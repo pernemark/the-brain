@@ -1,0 +1,79 @@
+# Lanes (ADR 0002): who may edit which paths. A pull request stays inside its item's lane.
+# Two lanes whose paths overlap (one path a prefix of another) never run at the same time.
+# `cross` overlaps everything.
+#
+# `shared` files are files that more than one lane must change. One running item holds each at a
+# time. Every item declares the shared files it will change in `agents/work-items.toml`, and the
+# scheduler starts it only when they are free. A Developer may edit the shared files its item
+# declares, even outside its lane, and no other file outside its lane.
+#
+# A running item holds its declared shared files until its pull request is open; from then on it
+# holds only those its diff changes, except `held_until_merge` files, held until merge or close.
+# `concurrent` files may be changed by several open pull requests; each keeps every entry from
+# both sides after merging main.
+
+shared = [
+  ".github/workflows/ci.yml",
+  "pyproject.toml",
+  "uv.lock",
+  "compose.yaml",
+  "Dockerfile",
+  "src/brain/config.py",
+  "migrations/",
+  "AGENTS.md",
+  "docs/adr/README.md",
+]
+
+held_until_merge = [
+  "pyproject.toml",
+  "uv.lock",
+  "migrations/",
+  "AGENTS.md",
+]
+
+concurrent = [
+  "docs/status.md",
+]
+
+[lanes.docs]
+paths = ["docs/"]
+
+[lanes.infra]
+paths = [".github/", "scripts/dev/", "compose.yaml", "Dockerfile", ".dockerignore"]
+
+[lanes.core]
+paths = ["src/brain/core/", "src/brain/testing/", "tests/core/", "tests/test_architecture.py"]
+
+[lanes.permissions]
+paths = ["src/brain/permissions/", "tests/permissions/"]
+
+[lanes.api]
+paths = ["src/brain/api/", "tests/api/"]
+
+[lanes.extraction]
+paths = ["src/brain/extraction/", "tests/extraction/"]
+
+[lanes.search]
+paths = ["src/brain/search/", "tests/search/"]
+
+[lanes.agents]
+paths = ["agents/", ".claude/", "scripts/agents/", "docs/agents.md"]
+
+[lanes.cross]
+paths = ["/"]
+
+# One lane per source connector: `connector/<id>` owns src/brain/connectors/<id>/ and nothing else.
+[lanes."connector/web"]
+paths = ["src/brain/connectors/web/", "tests/connectors/web/"]
+
+[lanes."connector/files"]
+paths = ["src/brain/connectors/files/", "tests/connectors/files/"]
+
+[lanes."connector/github"]
+paths = ["src/brain/connectors/github/", "tests/connectors/github/"]
+
+[lanes."connector/confluence"]
+paths = ["src/brain/connectors/confluence/", "tests/connectors/confluence/"]
+
+[lanes."connector/jira"]
+paths = ["src/brain/connectors/jira/", "tests/connectors/jira/"]

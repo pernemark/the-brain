@@ -1,0 +1,109 @@
+# Work items: one per pull request (ADR 0002). The Architect keeps this file in step with the
+# spec and writes docs/work/<key>.md (scope, acceptance criteria) before an item starts.
+# `depends` lists item keys ("M02-1") or whole milestones ("M01" = every M01 item).
+# `shared` lists the shared files (agents/lanes.toml) the item will change.
+# `security_critical` items get the stronger models and a Security review.
+# `owner_gate` names a decision only the owner can make; the item waits until it is lifted.
+# Only milestones in agents/models.toml [scope] are started.
+
+[[item]]
+key = "M01-1"
+lane = "infra"
+depends = []
+shared = ["pyproject.toml", "uv.lock", ".github/workflows/ci.yml"]
+title = "build: Python project tooling, lint, types, test runner and CI"
+
+[[item]]
+key = "M01-2"
+lane = "core"
+depends = ["M01-1"]
+shared = ["src/brain/config.py", "pyproject.toml", "uv.lock"]
+title = "feat(core): FastAPI service skeleton with settings, health and structured logging"
+
+[[item]]
+key = "M01-3"
+lane = "core"
+depends = ["M01-2"]
+shared = ["migrations/", "pyproject.toml", "uv.lock"]
+title = "feat(core): database layer, migrations base and real-PostgreSQL test harness with network guard"
+
+[[item]]
+key = "M01-4"
+lane = "infra"
+depends = ["M01-2"]
+shared = ["Dockerfile", "compose.yaml", ".github/workflows/ci.yml"]
+title = "build: container image and dev Compose stack (PostgreSQL, OpenSearch, S3-compatible store)"
+
+[[item]]
+key = "M01-5"
+lane = "core"
+depends = ["M01-3"]
+shared = ["docs/adr/README.md"]
+title = "test(core): architecture tests for package boundaries and the 300-line rule"
+
+[[item]]
+key = "M02-1"
+lane = "core"
+depends = ["M01-3"]
+shared = ["migrations/"]
+title = "feat(core): catalog schema for sources, assets, revisions and content hashes"
+
+[[item]]
+key = "M02-2"
+lane = "core"
+depends = ["M02-1"]
+title = "feat(core): connector API and shared contract test kit with a fake connector"
+
+[[item]]
+key = "M02-3"
+lane = "core"
+depends = ["M01-4", "M02-1"]
+title = "feat(core): S3-compatible content store adapter with versioned blobs and a fake"
+
+[[item]]
+key = "M02-4"
+lane = "core"
+depends = ["M01-3"]
+shared = ["migrations/"]
+title = "feat(core): durable PostgreSQL job queue with leases, retries and restart safety"
+
+[[item]]
+key = "M02-5"
+lane = "core"
+depends = ["M02-2", "M02-3", "M02-4"]
+title = "feat(core): scheduler with per-source cron, checkpoints, idempotent backfill and full reconciliation"
+
+[[item]]
+key = "M02-6"
+lane = "core"
+depends = ["M02-5"]
+title = "feat(core): coverage inventory (discovered, indexed, stale, denied, skipped, failed)"
+
+[[item]]
+key = "M03-1"
+lane = "permissions"
+depends = ["M02-1"]
+security_critical = true
+shared = ["migrations/"]
+title = "feat(permissions): principal model, namespaces and mapping provider interface"
+
+[[item]]
+key = "M03-2"
+lane = "permissions"
+depends = ["M03-1", "M02-2"]
+security_critical = true
+title = "feat(permissions): effective-permission evaluation with freshness window, failing closed"
+
+[[item]]
+key = "M03-3"
+lane = "api"
+depends = ["M03-2"]
+security_critical = true
+title = "feat(api): run identity and scope intersection for unattended and user-initiated lookups"
+
+[[item]]
+key = "M03-4"
+lane = "permissions"
+depends = ["M03-2", "M02-5"]
+security_critical = true
+title = "test(permissions): leak test suite for titles, snippets, counts, graph edges and caches"

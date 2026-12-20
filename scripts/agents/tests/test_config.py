@@ -1,0 +1,83 @@
+"""The agent configuration is consistent with itself and with the role files."""
+
+import re
+from pathlib import Path
+
+from agentlib import KEY, ROOT, load, lanes_overlap, key_from_branch
+
+config = load()
+
+
+def test_role_files_carry_the_model_of_models_toml():
+    for role, spec in config.roles.items():
+        path = ROOT / ".claude" / "agents" / f"{role}.md"
+        if not path.exists():
+            continue  # the orchestrator is the main session, not a role file
+        model = re.search(r"^model: (\w+)$", path.read_text(), re.M)
+        assert model and model[1] == spec.model, role
+
+
+def test_every_role_with_a_file_is_configured():
+    for path in (ROOT / ".claude" / "agents").glob("*.md"):
+        assert path.stem in config.roles, path.stem
+
+
+def test_item_keys_are_wellformed_and_in_known_milestones():
+    for key, item in config.items.items():
+        assert KEY.match(key), key
+        assert item.lane in config.lanes, key
+
+
+def test_dependencies_exist_and_have_no_cycles():
+    for item in config.items.values():
+        for dep in item.depends:
+            assert dep in config.items or any(i.milestone == dep for i in config.items.values()), (item.key, dep)
+    done: set[str] = set()
+    remaining = dict(config.items)
+    while remaining:
+        ready = [k for k, i in remaining.items() if config.dependencies(i) <= done]
+        assert ready, f"dependency cycle among {sorted(remaining)}"
+        done.update(ready)
+        for k in ready:
+            del remaining[k]
+
+
+def test_declared_shared_files_are_listed_shared_or_concurrent():
+    allowed = set(config.shared) | set(config.concurrent)
+    for item in config.items.values():
+        for f in item.shared:
+            assert f in allowed, (item.key, f)
+
+
+def test_held_and_concurrent_files_are_shared_and_disjoint():
+    assert set(config.held_until_merge) <= set(config.shared)
+    assert not set(config.concurrent) & set(config.shared)
+
+
+def test_security_critical_items_use_the_stronger_developer_model():
+    assert config.model_for("developer", True) == "opus"
+
+
+def test_lanes_overlap_rules():
+    assert lanes_overlap(config, "core", "core")
+    assert lanes_overlap(config, "cross", "docs")
+    assert not lanes_overlap(config, "connector/web", "connector/github")
+    assert not lanes_overlap(config, "core", "permissions")
+
+
+def test_branch_names_map_to_keys():
+    assert key_from_branch("m02-3-content-store") == "M02"+"-3"
+    assert key_from_branch("claude/foo") is None
+
+
+def test_no_forbidden_references_anywhere():
+    banned = re.compile("bio" + "pentra", re.I)
+    for path in ROOT.rglob("*"):
+        if ".git" in path.parts or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        assert not banned.search(text), path
+        assert not banned.search(path.name), path

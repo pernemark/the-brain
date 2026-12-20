@@ -1,0 +1,108 @@
+# The Brain: specification
+
+**Status: frozen.** Changes are dated amendments at the end. Decisions are numbered D1 to D12; milestones M01 to M12.
+
+## 1. Outcome
+
+Give a planner (a person or an agent) one place to discover and verify the knowledge needed to plan a software change. A work item should be enough to find relevant product rules, design decisions, interfaces, code, tests and owners across every connected source.
+
+The Brain is a **generic product**. Sources are plugins. You point it at a GitHub organisation, a web site, a wiki, a file share or an issue tracker, give it a schedule, and it keeps its copy current, follows links where the source type has them, and answers questions with citations that can be checked against the original.
+
+Nothing in the product, its tests or its fixtures names a particular company. Anything company-specific is configuration or an adapter supplied at deployment.
+
+## 2. Principles
+
+- **D1. Sources own content and permissions.** The platform holds approved copies, extracted representations and rebuildable indexes. Every item records its source identifier and revision, so a result can be checked against the original.
+- **D2. One connector contract.** Every source implements the same interface (section 5). Adding a source type adds a package, never a change to the core.
+- **D3. Schedules, not webhooks, by default.** Each source has a schedule (cron) and incremental checkpoints, plus periodic full reconciliation. Webhooks are an optional speed-up, never required, because a deployment may not be reachable from the source.
+- **D4. Every result is verifiable.** Each result carries a source link, revision, anchor (section, page, slide, line range or sheet range) and applicable warnings: `stale`, `inferred`, `scope_incomplete`, `permission_unverified`. Code is pinned to a commit. Documents are cited by version plus anchor. A mutable path is cited with the captured revision and timestamp.
+- **D5. Fail closed.** Effective permissions are resolved from the source, including inherited rights and groups. Unknown permission evidence, or evidence older than its approved freshness window, means the item is invisible. This covers titles, snippets, counts, graph endpoints and cached responses.
+- **D6. Rebuildable indexes.** The catalog (PostgreSQL) and the content store are the source of truth inside the platform. Search indexes can be dropped and rebuilt from them.
+- **D7. Adapters for everything external.** Storage, embeddings, identity and each source system are behind an adapter with a fake and a contract test.
+- **D8. Idempotent ingestion.** A backfill can be restarted without duplicate records. New versions, renames, deletions and permission changes reach the searchable view.
+- **D9. Coverage is visible.** For every source collection the platform records discovered, indexed, stale, denied, skipped and failed items, with the reason.
+- **D10. Relationships carry evidence.** A relationship stores subject, predicate, object, source revision, anchor, extraction method and review status. Inferred relationships are candidates with evidence, and conflicting evidence stays visible.
+- **D11. Fetched content is evidence, not instructions.** Content returned to an agent is marked as untrusted evidence.
+- **D12. Public by construction.** The repository is public. No private or company content enters it (`CLAUDE.md`).
+
+## 3. Source types
+
+| Type | Reads | Permissions | Stand-in for development |
+|---|---|---|---|
+| Web crawler | Seed URLs, scope rules, robots.txt, sitemaps, change detection, de-duplication | `public` | Any public site, or a local static server |
+| GitHub | Repositories through a GitHub App (token first), default branch, commits, files, PR and issue text | Repository and team access | Public repositories, recorded API fixtures |
+| File share | Directory tree, change detection by mtime and hash | POSIX ACLs and SMB-style ACLs mapped to principals | Local directory, Samba in a container |
+| Confluence (Data Center API) | Spaces, pages, versions, attachments | Space and page restrictions, groups | Confluence container with a developer licence, public wikis |
+| Jira (Data Center API) | Projects, issues, comments, links | Project roles and issue security | Jira container, public trackers |
+
+The Data Center and Cloud APIs differ. Each is its own connector.
+
+## 4. Architecture
+
+| Component | Stack | Responsibility |
+|---|---|---|
+| Service and workers | Python 3.12+, FastAPI | Read API, connector workers, extraction, indexing, reconciliation |
+| Catalog and jobs | PostgreSQL | Asset identities, revisions, permissions, relations, sync cursors, durable jobs (`FOR UPDATE SKIP LOCKED`) |
+| Content | S3-compatible storage; bare Git mirrors | Original copies where permitted, normalised document structure, renders, Git objects |
+| Documents | Docling, with Tika as fallback; OCR where needed | Headings, pages, slides, tables, sheet ranges, speaker notes, with anchors; extraction failures recorded |
+| Document search | OpenSearch, keyword plus multilingual vector search | Find by identifier or by meaning. Embeddings evaluated on English and Nordic text. |
+| Code search | Zoekt, with SCIP for chosen Java/Maven repositories | Exact identifiers across repositories; definitions and references where impact analysis needs them |
+| Agent access | The read API and an MCP server over it | Scoped retrieval; source credentials stay in the platform |
+
+Python is the implementation language. The speed that matters comes from the engines it calls, not from the glue (ADR 0001).
+
+Deployment target: containers on Kubernetes or OpenShift (non-root, arbitrary user ID, read-only root filesystem). Local development uses Docker Compose.
+
+## 5. Contracts
+
+**Connector interface** (`brain.core.connector_api`):
+
+- `discover(source)`: the collections and items the source offers, with coverage status.
+- `changes(source, checkpoint)`: items added, changed, renamed or deleted since the checkpoint, and the next checkpoint.
+- `fetch(source, item_ref)`: the item's content and metadata at a revision.
+- `permissions(source, item_ref)`: the item's effective permission as normalised principals, with the time it was read.
+- Every connector passes the shared contract test kit with a fake backend.
+
+**Asset and revision.** An item is identified by source instance and stable source ID. A revision records content hash, owner where known, effective permission reference, canonical link and crawl status.
+
+**Principals** are normalised and namespaced (`github:team/x`, `confluence:group/y`, `fs:gid/1000`, `public`). A mapping provider turns directory identities into principals. Deployment supplies the real provider.
+
+**Read API.** `search(query, filters, limit)`, `related(asset_id, types, depth)`, `read(ref, range)`. The run identity comes from the caller. For unattended runs the identity is an explicit service identity plus source scope. For user-initiated lookup the run scope is intersected with the caller's entitlement.
+
+## 6. Delivery sequence
+
+| Milestone | Work | Done when |
+|---|---|---|
+| **M01 Foundations** | Python project, CI, service skeleton, database layer and test harness, container image, dev Compose stack | `docker compose up` gives a healthy service with PostgreSQL, OpenSearch and an S3-compatible store; CI runs lint, types and tests against real services |
+| **M02 Catalog and ingestion engine** | Catalog schema, connector interface and contract test kit, content store, durable job queue, scheduler with checkpoints and reconciliation, coverage inventory | A fake connector backfills, restarts without duplicates, and shows new versions, renames and deletions; coverage counts are exact |
+| **M03 Permissions** | Principal model, mapping provider interface, effective-permission evaluation with freshness, run identity and scope intersection, the leak test suite harness | The leak suite proves no title, snippet, count, graph edge or cached response leaks for revoked, unknown or stale permissions |
+| **M04 Web and file connectors** | Web crawler; file share connector | Both sync on schedule against local stand-ins, including renames, deletes and permission changes |
+| **M05 GitHub connector** | GitHub connector with token, then GitHub App; Git mirrors; default-branch indexing; revision-pinned reads | A public organisation syncs from recorded fixtures; reads resolve at a SHA or are labelled unavailable |
+| **M06 Atlassian connectors** | Confluence and Jira Data Center connectors with page restrictions and issue security | Both pass the contract kit against recorded fixtures and the container stand-ins |
+| **M07 Extraction** | Docling and Tika pipeline, OCR, anchors, failure records | A scanned PDF and a slide deck return verifiable page or slide excerpts |
+| **M08 Search** | OpenSearch hybrid indexes, Zoekt code search, ranking, permission filtering in every query path | A query retrieves relevant evidence from every source type with no unauthorised results |
+| **M09 Relationships** | Typed links from explicit references, Maven, OpenAPI, SQL migrations and document references; candidate inference with evidence | `related` follows links across sources and shows conflicting evidence |
+| **M10 Knowledge API and MCP** | The three read operations, MCP server, warnings, run identity | An MCP client plans against the public corpus and cites sources that resolve |
+| **M11 Evaluation** | Public benchmark corpus, 20 replayable tasks, scorecard harness | Scorecard (section 7) runs in CI against the public corpus |
+| **M12 Operations** | Metrics, lag and cost tracking, reindex and retire tools, source onboarding, Kubernetes manifests | Operators can find gaps, reindex a source and retire a collection |
+
+## 7. Scorecard
+
+- **Retrieval quality.** At least 80% of reviewer-marked essential sources in the first ten hits across the benchmark, reported per source type.
+- **Responsiveness.** Warm-index search p95 under two seconds. Ingestion lag measured per connector, including revocations and deletes.
+- **Access.** Zero unauthorised disclosures in the dedicated suite: titles, snippets, graph edges, counts, stale permissions, cached results.
+
+## 8. Public benchmark corpus
+
+The development benchmark is built only from public material: an open-source Java/Maven project with its public design documents and tracker, and public regulatory texts in English and Nordic languages. It is recorded as fixtures. Real deployments bring their own benchmark.
+
+## 9. Definition of done
+
+- Tested against real PostgreSQL, OpenSearch, an S3-compatible store and the filesystem, in containers.
+- Source systems and identity providers are faked or stood in locally.
+- Tests never reach the network.
+- Agents set **Implemented** only. **Integration verified** and **Production ready** belong to the owner.
+
+## Amendments
+
+(none yet)
