@@ -8,7 +8,7 @@ Agents update this file with every merge.
 
 | Milestone | State | Evidence |
 |---|---|---|
-| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 not started; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) not started, M01-8 (work-file amendments, issue #24) **Implemented**, see below |
+| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 (architecture tests) **Implemented**, see below; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) not started, M01-8 (work-file amendments, issue #24) **Implemented**, see below |
 | M02 Catalog and ingestion engine | Not started | |
 | M03 Permissions | Not started | |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
@@ -48,8 +48,8 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   `Part of #N`, the warning for a PR that references only another issue, the `fix` and `start` lines, and issue integrity in the TOML. Not verified here: a live `merge_gate.py` run against a real pull request body (the PR itself is the first).
 - **M01-3 Implemented** (`brain.core.db` psycopg 3 async pool and `database` readiness check, `brain.core.migrate` and `migrations/0001_base.sql`, `brain.testing.{netguard,services,postgres}`,
   `brain` service wired to PostgreSQL in `compose.yaml`). Local, with Docker against the dev Compose stack (PostgreSQL 16.16, OpenSearch 3.10.1, SeaweedFS 4.58): `uv run ruff check .`, `uv run ruff format --check .` and
-  `uv run mypy` (strict) pass; `uv run pytest` 149 passed, 2 skipped (IPv6 sockets are missing in this sandbox);
-  without `BRAIN_TEST_DATABASE_URL` 35 tests skip locally and the same run with `CI=true` fails them; `uv run python scripts/dev/audit.py` reports no known vulnerabilities. Covered by tests:
+  `uv run mypy` (strict) pass; `uv run pytest` about 178 passed with the services, 0 skipped in CI (a sandbox without IPv6 sockets skips 2; corrected after M01-5, the first record said 149 passed, 2 skipped);
+  without `BRAIN_TEST_DATABASE_URL` 36 tests skip locally (142 passed, counted at the M01-3 head) and the same run with `CI=true` fails them; `uv run python scripts/dev/audit.py` reports no known vulnerabilities. Covered by tests:
   each migration applied once in its own transaction and recorded, three concurrent `upgrade` runs apply each file once, `upgrade` twice is a no-op, a modified, renamed or missing applied file, a gap, a
   duplicate, a malformed name and an out-of-order history each fail with nothing applied, a failing migration rolls back and releases the lock; `/readyz` is 503 with an unreachable loopback DSN, a
   wrong password and a missing secret file, and 200 with the real database; the password is read only from the `database_password` file, is ignored in the environment, and never appears in `repr`,
@@ -69,6 +69,20 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   a port published on `0.0.0.0`, a `DB_PASSWORD` variable and a `*_FILE` variable pointing at `/etc/passwd`, a `docker run` without `--read-only`, an untagged `registry.example:5000/team/postgres` (the old `awk` check let it pass), a symlinked `secrets/s3_access_key`
   (target unchanged), and `!secrets/` added to `.dockerignore` (sentinel reached the probe context). The three `test-*.sh` scripts pass; `test-make-dev-secrets.sh` fails 32 checks against the previous script. No allow-list entry was needed for the stack's images' variables.
   Only GitHub runners verify the `compose-smoke` and `ci` jobs (recorded on the PR). Not verified: the image under a Kubernetes or OpenShift security context (M12). The store's licence and maintenance statements are marked as not re-verified (re-check before M12).
+
+- **M01-5 Implemented** (`tests/test_architecture.py`: ADR 0003 rules 1 to 4 and AGENTS.md code rules 1, 3 and 4, by static scan of `src/brain/`, no module imported, no service needed). Local, without any `BRAIN_TEST_*`:
+  `uv run ruff check .`, `uv run ruff format --check .` and `uv run mypy` pass; `uv run pytest tests/test_architecture.py` 142 passed; full `uv run pytest` 284 passed, 36 skipped (the service-backed tests);
+  `uv run python scripts/dev/audit.py` reports no known vulnerabilities. Every rule is proved on synthetic trees in `tmp_path` (it fails on each violation form and passes the allowed forms): connectors (absolute,
+  relative, `import x.y`, `from brain.core import db`, other connector, `brain.permissions`, bare `brain`, star, `importlib.import_module` and `__import__` with a literal name, a non-literal dynamic import, nested and
+  `TYPE_CHECKING` imports; only `brain.core.connector_api` and the connector's own package pass), core and permissions (no import of `connectors`, `search`, `extraction`, `api`, including relative and
+  `TYPE_CHECKING`), the `permission_evidence` string (only `brain/permissions/` and `brain/core/catalog/evidence.py`, look-alike paths fail), pure `*_policy.py` and `*_calc.py` modules (every listed I/O module, `open()`),
+  and the 300-line cap (300 passes, 301 fails, no exemption, every offender printed with its count). Mutation check on the real tree: a forbidden connector import, a core import of `brain.api`, a relative
+  `TYPE_CHECKING` core import of `brain.search`, a permissions import of `brain.search`, the evidence string in `api/`, `import os` in a `*_policy.py`, and a 301-line file each turned exactly the matching
+  `test_real_tree_satisfies_rule[...]` red and were removed afterwards. The real tree already satisfied every rule (largest file 168 lines), so no split was needed. M01 stays **In progress**: M01-7 (issue #23) is
+  an M01 item added after the M01-5 work file, so criterion 7 (set M01 **Implemented**) waits for it; the evidence it asks for (the `ci` run, `docker compose up -d --wait`, `/readyz` 200) is the M01-3 entry above
+  and the `ci` run on this PR.
+  Not verified: runtime enforcement (out of scope); ADR 0003 rule 5 (adapters and fakes) stays a review check.
+  Follow-ups: a rule that `tests/` and `brain.testing` build PostgreSQL connections only from the fixtures or `services.database_url()` (no `psycopg.connect(` outside `brain.core.db`, `brain.testing` and a documented allow-list) is outside the M01-5 scope (rules for `tests/` are out) and needs a work item; today `tests/core/` calls `psycopg.connect` with URLs from the fixtures.
 
 ## Waiting for the owner
 
