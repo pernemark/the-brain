@@ -8,11 +8,21 @@ so concurrent applications for one asset are serialised.
 Effective kinds, by what the catalog already holds:
 
 * unknown asset, any kind but ``deleted``: ``added`` (the asset is created; ``path`` is required);
+* unknown asset, ``deleted``: a tombstone is created, already deleted (``path`` is the reported
+  path or else the external id), and ``deleted`` is logged, so the deletion is recorded and its key
+  is consumed even when the source reports it before the asset (D13);
 * live asset and a ``path`` that differs: ``renamed`` (id and revisions are kept), whatever kind
   the source reported; otherwise ``changed``;
-* deleted asset and a non-``deleted`` change: ``restored`` (``deleted_at`` is cleared);
-* ``deleted`` for a live asset: ``deleted`` (``deleted_at`` set in the same transaction);
-* ``deleted`` for an unknown or already deleted asset: nothing to record, ``applied`` is False.
+* live asset, ``deleted``: ``deleted`` (``deleted_at`` set in the same transaction);
+* deleted asset, ``added``: ``restored`` (``deleted_at`` is cleared). Only ``added`` restores;
+* deleted asset, any other kind (a stale ``changed`` or ``renamed``, a second ``deleted``):
+  ``ignored``. The asset is not touched and nothing is revived (D13); the key is logged as
+  ``ignored`` so that replaying it later stays a no-op.
+
+Idempotency (D8): every change that reaches an asset row, applied or ignored, leaves one
+``asset_changes`` row holding its ``change_key``, and a key already logged for the asset is a
+no-op forever, whatever happened to the asset since. A key is scoped to its asset. Nothing is
+stored for a change that raises, so the connector may retry it.
 
 This module decides nothing about who may see content; the deletion mark is data for
 ``brain.permissions`` (ADR 0003, D5).
@@ -66,7 +76,7 @@ class Change:
 
 @dataclass(frozen=True)
 class AppliedChange:
-    """``applied`` is False for a replayed key or a deletion with nothing to delete."""
+    """``applied`` is False for a replayed key and for an ``ignored`` change (kind ``ignored``)."""
 
     applied: bool
     asset_id: UUID | None
@@ -83,49 +93,66 @@ class _Locked:
     created: bool
 
 
-async def _lock(conn: psycopg.AsyncConnection[Any], change: Change) -> _Locked | None:
-    """Create the asset when the source reports it for the first time, and lock its row."""
+async def _lock(conn: psycopg.AsyncConnection[Any], change: Change) -> _Locked:
+    """Create the asset (or its tombstone) when first reported, and lock its row."""
     created = False
-    if change.kind != "deleted":
-        if change.path is None:
-            # Only a new asset needs a path; the insert below fails the NOT NULL for it.
-            cursor = await conn.execute(
-                "SELECT 1 FROM assets WHERE source_id = %s AND external_id = %s",
-                (change.source_id, change.external_id),
-            )
-            if await cursor.fetchone() is None:
-                raise InvalidInput("a new asset needs a path")
-        else:
-            cursor = await conn.execute(
-                "INSERT INTO assets (source_id, collection_id, external_id, path, title, "
-                "canonical_url) VALUES (%s, %s, %s, %s, %s, %s) "
-                "ON CONFLICT (source_id, external_id) DO NOTHING RETURNING id",
-                (
-                    change.source_id,
-                    change.collection_id,
-                    change.external_id,
-                    change.path,
-                    change.title,
-                    change.canonical_url,
-                ),
-            )
-            created = await cursor.fetchone() is not None
+    if change.kind == "deleted":
+        cursor = await conn.execute(
+            "INSERT INTO assets (source_id, collection_id, external_id, path, deleted_at) "
+            "VALUES (%s, %s, %s, %s, now()) ON CONFLICT (source_id, external_id) DO NOTHING "
+            "RETURNING id",
+            (
+                change.source_id,
+                change.collection_id,
+                change.external_id,
+                change.path or change.external_id,
+            ),
+        )
+        created = await cursor.fetchone() is not None
+    elif change.path is None:
+        # Only a new asset needs a path.
+        cursor = await conn.execute(
+            "SELECT 1 FROM assets WHERE source_id = %s AND external_id = %s",
+            (change.source_id, change.external_id),
+        )
+        if await cursor.fetchone() is None:
+            raise InvalidInput("a new asset needs a path")
+    else:
+        cursor = await conn.execute(
+            "INSERT INTO assets (source_id, collection_id, external_id, path, title, "
+            "canonical_url) VALUES (%s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (source_id, external_id) DO NOTHING RETURNING id",
+            (
+                change.source_id,
+                change.collection_id,
+                change.external_id,
+                change.path,
+                change.title,
+                change.canonical_url,
+            ),
+        )
+        created = await cursor.fetchone() is not None
     cursor = await conn.execute(
         "SELECT id, path, deleted_at IS NOT NULL FROM assets "
         "WHERE source_id = %s AND external_id = %s FOR UPDATE",
         (change.source_id, change.external_id),
     )
     row = await cursor.fetchone()
-    return None if row is None else _Locked(UUID(str(row[0])), row[1], row[2], created)
+    assert row is not None  # inserted above, or already there
+    return _Locked(UUID(str(row[0])), row[1], row[2], created)
 
 
 def _effective_kind(change: Change, asset: _Locked) -> tuple[str, str | None, str | None]:
     """The kind to log with its old and new path."""
     renamed = change.path is not None and change.path != asset.path
     if asset.created:
+        if change.kind == "deleted":
+            return "deleted", None, None
         return "added", None, change.path
     if asset.deleted:
-        return "restored", asset.path, change.path or asset.path
+        if change.kind == "added":
+            return "restored", asset.path, change.path or asset.path
+        return "ignored", None, None
     if change.kind == "deleted":
         return "deleted", asset.path, None
     if renamed:
@@ -133,12 +160,36 @@ def _effective_kind(change: Change, asset: _Locked) -> tuple[str, str | None, st
     return "changed", None, None
 
 
+async def _log(
+    conn: psycopg.AsyncConnection[Any],
+    asset_id: UUID,
+    kind: str,
+    source_revision: str | None,
+    old_path: str | None,
+    new_path: str | None,
+    change: Change,
+) -> UUID:
+    cursor = await conn.execute(
+        "INSERT INTO asset_changes (asset_id, kind, source_revision, old_path, new_path, "
+        "change_key) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+        (
+            asset_id,
+            kind,
+            source_revision or change.source_revision,
+            old_path,
+            new_path,
+            change.change_key,
+        ),
+    )
+    row = await cursor.fetchone()
+    assert row is not None
+    return UUID(str(row[0]))
+
+
 async def apply_change(conn: psycopg.AsyncConnection[Any], change: Change) -> AppliedChange:
     """Apply one reported change, once per ``(asset, change_key)``, in one transaction."""
     async with conn.transaction():
         asset = await _lock(conn, change)
-        if asset is None:  # a deletion of something never seen
-            return AppliedChange(False, None, None, None, None)
         cursor = await conn.execute(
             "SELECT c.id, c.kind, a.current_revision_id FROM asset_changes c "
             "JOIN assets a ON a.id = c.asset_id WHERE c.asset_id = %s AND c.change_key = %s",
@@ -147,10 +198,12 @@ async def apply_change(conn: psycopg.AsyncConnection[Any], change: Change) -> Ap
         seen = await cursor.fetchone()
         if seen is not None:
             return AppliedChange(False, asset.id, UUID(str(seen[0])), seen[1], seen[2])
-        if change.kind == "deleted" and asset.deleted:
-            return AppliedChange(False, asset.id, None, None, None)
         kind, old_path, new_path = _effective_kind(change, asset)
+        source_revision = change.revision.source_revision if change.revision else None
         revision_id = None
+        if kind == "ignored":
+            logged_id = await _log(conn, asset.id, kind, source_revision, None, None, change)
+            return AppliedChange(False, asset.id, logged_id, kind, None)
         if change.revision is not None:
             revision_id = await revisions.record(conn, asset.id, change.revision)
         # A deletion changes nothing but the mark; the other kinds may carry new metadata.
@@ -179,26 +232,12 @@ async def apply_change(conn: psycopg.AsyncConnection[Any], change: Change) -> Ap
                 asset.id,
             ),
         )
-        source_revision = change.revision.source_revision if change.revision else None
-        cursor = await conn.execute(
-            "INSERT INTO asset_changes (asset_id, kind, source_revision, old_path, new_path, "
-            "change_key) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-            (
-                asset.id,
-                kind,
-                source_revision or change.source_revision,
-                old_path,
-                new_path,
-                change.change_key,
-            ),
-        )
-        logged = await cursor.fetchone()
-        assert logged is not None
+        logged_id = await _log(conn, asset.id, kind, source_revision, old_path, new_path, change)
         current = await conn.execute(
             "SELECT current_revision_id FROM assets WHERE id = %s", (asset.id,)
         )
         row = await current.fetchone()
-        return AppliedChange(True, asset.id, UUID(str(logged[0])), kind, row[0] if row else None)
+        return AppliedChange(True, asset.id, logged_id, kind, row[0] if row else None)
 
 
 @dataclass(frozen=True)

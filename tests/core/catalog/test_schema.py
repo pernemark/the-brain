@@ -335,6 +335,7 @@ def test_change_checks(pg_conn: Conn) -> None:
             insert + "VALUES (%s, 'renamed', 'k', %s, %s)",
             (asset, old, new),
         )
+    pg_conn.execute(insert + "VALUES (%s, 'ignored', 'ok-ignored', NULL, NULL)", (asset,))
     pg_conn.execute(insert + "VALUES (%s, 'renamed', 'ok', 'a', 'b')", (asset,))
 
 

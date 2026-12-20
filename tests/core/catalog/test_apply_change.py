@@ -342,15 +342,42 @@ async def test_a_second_deletion_under_another_key_changes_nothing(
     await assets.apply_change(aconn, Change(source_id, "doc-1", "deleted", "d1"))
     before = await assets.get(aconn, source_id, "doc-1")
     again = await assets.apply_change(aconn, Change(source_id, "doc-1", "deleted", "d2"))
-    assert again.applied is False
+    assert (again.applied, again.kind) == (False, "ignored")
     assert await assets.get(aconn, source_id, "doc-1") == before
-    assert await totals(aconn, source_id) == (1, 1, 2)
+    assert await totals(aconn, source_id) == (1, 1, 3)  # the ignored key is logged
 
 
-async def test_deleting_an_unknown_asset_records_nothing(aconn: AConn, source_id: UUID) -> None:
+async def test_deleting_an_unknown_asset_records_a_tombstone(aconn: AConn, source_id: UUID) -> None:
     result = await assets.apply_change(aconn, Change(source_id, "never-seen", "deleted", "d1"))
-    assert (result.applied, result.asset_id) == (False, None)
-    assert await totals(aconn, source_id) == (0, 0, 0)
+    assert (result.applied, result.kind) == (True, "deleted")
+    asset = await assets.get(aconn, source_id, "never-seen")
+    assert asset is not None
+    assert asset.deleted_at is not None
+    assert asset.current_revision_id is None
+    assert asset.path == "never-seen"  # no path was reported: the external id stands in
+    assert await totals(aconn, source_id) == (1, 0, 1)
+
+
+async def test_a_tombstone_keeps_the_reported_path(aconn: AConn, source_id: UUID) -> None:
+    await assets.apply_change(aconn, Change(source_id, "x", "deleted", "d1", path="docs/x.md"))
+    asset = await assets.get(aconn, source_id, "x")
+    assert asset is not None
+    assert asset.path == "docs/x.md"
+
+
+async def test_a_delete_reported_before_the_add_is_not_replayed_over_it(
+    aconn: AConn, source_id: UUID
+) -> None:
+    """Delete for an unknown asset, then the add, then a replay of the delete: it stays a no-op."""
+    delete = Change(source_id, "doc-1", "deleted", "d1")
+    await assets.apply_change(aconn, delete)
+    back = await assets.apply_change(aconn, added(source_id))
+    assert back.kind == "restored"
+    replay = await assets.apply_change(aconn, delete)
+    assert replay.applied is False
+    asset = await assets.get(aconn, source_id, "doc-1")
+    assert asset is not None
+    assert asset.deleted_at is None
 
 
 async def test_a_later_added_clears_the_deletion_and_logs_restored(
@@ -371,16 +398,105 @@ async def test_a_later_added_clears_the_deletion_and_logs_restored(
     assert await totals(aconn, source_id) == (1, 2, 3)  # still one asset, history kept
 
 
-async def test_a_changed_event_on_a_deleted_asset_also_restores_it(
+@pytest.mark.parametrize("kind", ["changed", "renamed"])
+async def test_a_stale_event_on_a_deleted_asset_does_not_resurrect_it(
+    aconn: AConn, source_id: UUID, kind: str
+) -> None:
+    await assets.apply_change(aconn, added(source_id))
+    await assets.apply_change(aconn, Change(source_id, "doc-1", "deleted", "d1"))
+    before = await assets.get(aconn, source_id, "doc-1")
+    stale = await assets.apply_change(
+        aconn,
+        Change(
+            source_id,
+            "doc-1",
+            kind,
+            "stale",
+            path="docs/other.md",
+            title="Stale",
+            revision=RevisionInput("rev-0", content_hash=sha("rev-0")),
+        ),
+    )
+    assert (stale.applied, stale.kind, stale.revision_id) == (False, "ignored", None)
+    assert await assets.get(aconn, source_id, "doc-1") == before  # still deleted, untouched
+    assert before is not None
+    assert before.deleted_at is not None
+    assert await totals(aconn, source_id) == (1, 1, 3)  # the stale revision was not recorded
+    assert [k for k, *_ in await log(aconn, before.id)] == ["added", "deleted", "ignored"]
+
+
+async def test_a_stale_event_is_ignored_for_good_and_added_restores(
     aconn: AConn, source_id: UUID
 ) -> None:
     await assets.apply_change(aconn, added(source_id))
     await assets.apply_change(aconn, Change(source_id, "doc-1", "deleted", "d1"))
-    back = await assets.apply_change(aconn, Change(source_id, "doc-1", "changed", "c2"))
+    stale = Change(source_id, "doc-1", "changed", "stale")
+    await assets.apply_change(aconn, stale)
+    back = await assets.apply_change(aconn, added(source_id, key="c3"))
     assert back.kind == "restored"
+    replay = await assets.apply_change(aconn, stale)  # after the restore: still a no-op
+    assert (replay.applied, replay.kind) == (False, "ignored")
     asset = await assets.get(aconn, source_id, "doc-1")
     assert asset is not None
     assert asset.deleted_at is None
+    assert await totals(aconn, source_id) == (1, 1, 4)
+
+
+async def test_a_replayed_ignored_deletion_does_not_delete_the_restored_asset(
+    aconn: AConn, source_id: UUID
+) -> None:
+    """delete k2 applied, delete k3 ignored (already deleted), add k4 restores, replay of k3."""
+    await assets.apply_change(aconn, added(source_id))
+    await assets.apply_change(aconn, Change(source_id, "doc-1", "deleted", "k2"))
+    second = Change(source_id, "doc-1", "deleted", "k3")
+    assert (await assets.apply_change(aconn, second)).kind == "ignored"
+    await assets.apply_change(aconn, added(source_id, key="k4"))
+    replay = await assets.apply_change(aconn, second)
+    assert replay.applied is False
+    asset = await assets.get(aconn, source_id, "doc-1")
+    assert asset is not None
+    assert asset.deleted_at is None
+
+
+async def test_concurrent_stale_events_on_a_deleted_asset_log_each_key_once(
+    aconn: AConn, source_id: UUID, connect: Callable[[], Awaitable[AConn]]
+) -> None:
+    await assets.apply_change(aconn, added(source_id))
+    await assets.apply_change(aconn, Change(source_id, "doc-1", "deleted", "d1"))
+    connections = [await connect() for _ in range(6)]
+    stale = Change(source_id, "doc-1", "changed", "same-stale-key")
+    results = await asyncio.gather(*(assets.apply_change(c, stale) for c in connections))
+    assert len({r.change_id for r in results}) == 1
+    assert {r.kind for r in results} == {"ignored"}
+    assert await totals(aconn, source_id) == (1, 1, 3)
+    asset = await assets.get(aconn, source_id, "doc-1")
+    assert asset is not None
+    assert asset.deleted_at is not None
+
+
+async def test_concurrent_replays_of_a_delete_around_a_restore_never_delete_again(
+    aconn: AConn, source_id: UUID, connect: Callable[[], Awaitable[AConn]]
+) -> None:
+    await assets.apply_change(aconn, added(source_id))
+    delete = Change(source_id, "doc-1", "deleted", "d1")
+    await assets.apply_change(aconn, delete)
+    await assets.apply_change(aconn, added(source_id, key="c3"))
+    connections = [await connect() for _ in range(6)]
+    results = await asyncio.gather(*(assets.apply_change(c, delete) for c in connections))
+    assert not any(r.applied for r in results)
+    asset = await assets.get(aconn, source_id, "doc-1")
+    assert asset is not None
+    assert asset.deleted_at is None
+
+
+async def test_concurrent_unknown_deletes_create_one_tombstone(
+    aconn: AConn, source_id: UUID, connect: Callable[[], Awaitable[AConn]]
+) -> None:
+    connections = [await connect() for _ in range(6)]
+    delete = Change(source_id, "ghost", "deleted", "d1")
+    results = await asyncio.gather(*(assets.apply_change(c, delete) for c in connections))
+    assert sum(r.applied for r in results) == 1
+    assert await totals(aconn, source_id) == (1, 0, 1)
 
 
 async def test_restoring_under_a_new_path_logs_both_paths(aconn: AConn, source_id: UUID) -> None:

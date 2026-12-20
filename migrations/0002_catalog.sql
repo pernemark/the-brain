@@ -148,7 +148,7 @@ CREATE TABLE asset_changes (
         REFERENCES assets (id) ON DELETE CASCADE,
     CONSTRAINT asset_changes_asset_change_key UNIQUE (asset_id, change_key),
     CONSTRAINT asset_changes_kind_check
-        CHECK (kind IN ('added', 'changed', 'renamed', 'deleted', 'restored')),
+        CHECK (kind IN ('added', 'changed', 'renamed', 'deleted', 'restored', 'ignored')),
     CONSTRAINT asset_changes_change_key_not_blank CHECK (btrim(change_key) <> ''),
     CONSTRAINT asset_changes_rename_has_both_paths
         CHECK (kind <> 'renamed' OR (old_path IS NOT NULL AND new_path IS NOT NULL
@@ -156,4 +156,6 @@ CREATE TABLE asset_changes (
 );
 CREATE INDEX asset_changes_asset_idx ON asset_changes (asset_id, observed_at);
 COMMENT ON TABLE asset_changes IS
-    'The change log. change_key identifies one observed event, so applying it again is a no-op (D8).';
+    'The change log. change_key identifies one observed event, so applying it again is a no-op (D8). '
+    'Kind ignored records an event that changed nothing (for example a stale change to a deleted '
+    'asset), so that replaying its key stays a no-op.';
