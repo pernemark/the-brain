@@ -1,0 +1,602 @@
+"""Architecture tests: ADR 0003 package boundaries and AGENTS.md code rules 1, 3 and 4.
+
+The scanner reads ``src/brain`` as text and parses it with ``ast``; it never imports the
+scanned modules. Every rule is also run against synthetic package trees in ``tmp_path`` so a
+rule that cannot fail is caught. No service is needed.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import NamedTuple
+
+import pytest
+
+SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "brain"
+MAX_LINES = 300
+CONNECTOR_API = "brain.core.connector_api"
+# Packages that `brain.core` and `brain.permissions` must not depend on.
+HIGHER_LAYERS = ("brain.connectors", "brain.search", "brain.extraction", "brain.api")
+EVIDENCE_TABLE = "permission_evidence"
+EVIDENCE_WRITE_PATH = ("core", "catalog", "evidence.py")
+PURE_SUFFIXES = ("_policy.py", "_calc.py")
+IO_MODULES = (
+    "socket",
+    "ssl",
+    "os",
+    "io",
+    "pathlib",
+    "shutil",
+    "subprocess",
+    "asyncio",
+    "urllib",
+    "http",
+    "httpx",
+    "psycopg",
+    "psycopg_pool",
+    "boto3",
+    "botocore",
+    "aiobotocore",
+    "logging",
+    "brain.core.db",
+)
+DYNAMIC_IMPORTERS = ("__import__", "import_module")
+
+
+class Violation(NamedTuple):
+    path: str
+    line: int
+    rule: str
+    detail: str
+
+    def __str__(self) -> str:
+        return f"{self.path}:{self.line}: [{self.rule}] {self.detail}"
+
+
+class Ref(NamedTuple):
+    """One thing a module imports: the dotted name and the line. ``None`` names a dynamic import."""
+
+    name: str | None
+    line: int
+
+
+def under(name: str, prefix: str) -> bool:
+    return name == prefix or name.startswith(prefix + ".")
+
+
+def module_name(root: Path, path: Path) -> str:
+    parts = [root.name, *path.relative_to(root).with_suffix("").parts]
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def package_of(root: Path, path: Path) -> str:
+    name = module_name(root, path)
+    return name if path.name == "__init__.py" else name.rpartition(".")[0]
+
+
+def resolve_from(package: str, level: int, module: str | None) -> str:
+    """Absolute dotted name of the module a ``from`` import names (relative levels resolved)."""
+    if level == 0:
+        return module or ""
+    parts = package.split(".")
+    if level - 1 >= len(parts):
+        return "<beyond-top-level>" + ("." + module if module else "")
+    base = ".".join(parts[: len(parts) - (level - 1)])
+    return base + ("." + module if module else "")
+
+
+def dynamic_target(node: ast.Call) -> tuple[bool, str | None]:
+    """(is a dynamic import call, its literal module name or None)."""
+    func = node.func
+    called = (
+        func.id
+        if isinstance(func, ast.Name)
+        else func.attr
+        if isinstance(func, ast.Attribute)
+        else ""
+    )
+    if called not in DYNAMIC_IMPORTERS:
+        return False, None
+    arg = (
+        node.args[0]
+        if node.args
+        else next((k.value for k in node.keywords if k.arg == "name"), None)
+    )
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+        return True, arg.value
+    return True, None
+
+
+def imports_of(tree: ast.AST, package: str) -> Iterator[Ref]:
+    """Every import in the tree, at any depth (functions, ``TYPE_CHECKING`` blocks, ``try``)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield Ref(alias.name, node.lineno)
+        elif isinstance(node, ast.ImportFrom):
+            base = resolve_from(package, node.level, node.module)
+            for alias in node.names:
+                yield Ref(f"{base}.{alias.name}", node.lineno)
+        elif isinstance(node, ast.Call):
+            is_dynamic, literal = dynamic_target(node)
+            if is_dynamic:
+                yield Ref(literal, node.lineno)
+
+
+def modules(root: Path) -> Iterator[tuple[Path, str, ast.Module]]:
+    for path in sorted(root.rglob("*.py")):
+        yield path, str(path.relative_to(root.parent)), ast.parse(path.read_text(encoding="utf-8"))
+
+
+def check_connectors(root: Path) -> list[Violation]:
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        if len(parts) < 3 or parts[1] != "connectors":
+            continue
+        own = ".".join(parts[:3])
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                found.append(
+                    Violation(
+                        shown, ref.line, "connectors", "dynamic import without a literal name"
+                    )
+                )
+            elif under(ref.name, "brain") and not any(
+                under(ref.name, ok) for ok in (CONNECTOR_API, own)
+            ):
+                found.append(Violation(shown, ref.line, "connectors", f"imports {ref.name}"))
+            elif ref.name.startswith(".") or ref.name.startswith("<"):
+                found.append(
+                    Violation(shown, ref.line, "connectors", f"unresolvable import {ref.name}")
+                )
+    return found
+
+
+def check_no_higher_layers(root: Path, package: str, rule: str) -> list[Violation]:
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if not under(module_name(root, path), package):
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name and any(under(ref.name, layer) for layer in HIGHER_LAYERS):
+                found.append(Violation(shown, ref.line, rule, f"imports {ref.name}"))
+    return found
+
+
+def check_core(root: Path) -> list[Violation]:
+    return check_no_higher_layers(root, "brain.core", "core")
+
+
+def check_permissions_imports(root: Path) -> list[Violation]:
+    return check_no_higher_layers(root, "brain.permissions", "permissions")
+
+
+def check_evidence_table(root: Path) -> list[Violation]:
+    found: list[Violation] = []
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root).parts
+        if rel[0] == "permissions" or rel == EVIDENCE_WRITE_PATH:
+            continue
+        for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if EVIDENCE_TABLE in text:
+                found.append(
+                    Violation(
+                        str(path.relative_to(root.parent)), number, "evidence", EVIDENCE_TABLE
+                    )
+                )
+    return found
+
+
+def check_pure_modules(root: Path) -> list[Violation]:
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if not path.name.endswith(PURE_SUFFIXES):
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                found.append(
+                    Violation(shown, ref.line, "pure", "dynamic import without a literal name")
+                )
+            elif any(under(ref.name, banned) for banned in IO_MODULES):
+                found.append(Violation(shown, ref.line, "pure", f"imports {ref.name}"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "open"
+            ):
+                found.append(Violation(shown, node.lineno, "pure", "calls open()"))
+    return found
+
+
+def check_line_cap(root: Path) -> list[Violation]:
+    found: list[Violation] = []
+    for path in sorted(root.rglob("*.py")):
+        count = len(path.read_text(encoding="utf-8").splitlines())
+        if count > MAX_LINES:
+            found.append(
+                Violation(
+                    str(path.relative_to(root.parent)),
+                    count,
+                    "line-cap",
+                    f"{count} lines (max {MAX_LINES})",
+                )
+            )
+    return found
+
+
+RULES: dict[str, Callable[[Path], list[Violation]]] = {
+    "connectors": check_connectors,
+    "core": check_core,
+    "permissions": check_permissions_imports,
+    "evidence": check_evidence_table,
+    "pure": check_pure_modules,
+    "line-cap": check_line_cap,
+}
+
+
+def build_tree(base: Path, files: dict[str, str]) -> Path:
+    root = base / "brain"
+    root.mkdir()
+    (root / "__init__.py").write_text("", encoding="utf-8")
+    for rel, text in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    return root
+
+
+# --- the real tree ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("rule", sorted(RULES))
+def test_real_tree_satisfies_rule(rule: str) -> None:
+    assert SRC_ROOT.is_dir()
+    violations = RULES[rule](SRC_ROOT)
+    assert not violations, "\n" + "\n".join(str(v) for v in violations)
+
+
+def test_real_tree_is_scanned() -> None:
+    names = {module_name(SRC_ROOT, p) for p, _, _ in modules(SRC_ROOT)}
+    assert {"brain", "brain.core.db", "brain.api.app", "brain.config"} <= names
+
+
+# --- 1. connectors ---------------------------------------------------------------------------
+
+CONNECTOR_BAD = {
+    "from brain.core import db": "from brain.core import db\n",
+    "import brain.core.db": "import brain.core.db\n",
+    "relative into core": "from ...core import db\n",
+    "relative module into core": "from ...core.db import connect\n",
+    "other connector": "from brain.connectors.other import x\n",
+    "relative other connector": "from ..other import x\n",
+    "permissions": "from brain.permissions import x\n",
+    "bare brain": "import brain\n",
+    "star from core": "from brain.core import *\n",
+    "import_module literal": 'import importlib\nimportlib.import_module("brain.core.db")\n',
+    "from importlib import import_module": (
+        'from importlib import import_module\nimport_module("brain.api")\n'
+    ),
+    "__import__ literal": '__import__("brain.core.db")\n',
+    "import_module keyword": 'import importlib\nimportlib.import_module(name="brain.core.db")\n',
+    "relative dynamic": 'import importlib\nimportlib.import_module(".x", package="brain")\n',
+    "dynamic non-literal": "import importlib\nimportlib.import_module(name_from_config)\n",
+    "inside a function": "def f() -> None:\n    from brain.core import db\n",
+    "TYPE_CHECKING": (
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from brain.search import x\n"
+    ),
+    "beyond top level": "from .......x import y\n",
+}
+
+
+@pytest.mark.parametrize("source", CONNECTOR_BAD.values(), ids=CONNECTOR_BAD.keys())
+def test_connector_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/github/client.py": source})
+    assert check_connectors(root)
+
+
+CONNECTOR_GOOD = {
+    "connector_api module": "from brain.core.connector_api import Source\n",
+    "connector_api as name": "from brain.core import connector_api\n",
+    "connector_api submodule": "import brain.core.connector_api.types\n",
+    "own package absolute": "from brain.connectors.github import models\n",
+    "own package relative": "from . import models\nfrom .models import X\nfrom ..github import y\n",
+    "own package dynamic": (
+        'import importlib\nimportlib.import_module("brain.connectors.github.models")\n'
+    ),
+    "third party and stdlib": "import json\nimport httpx\nfrom pydantic import BaseModel\n",
+    "a name that only looks like brain": "import brainstorm\nfrom brain_extras import x\n",
+}
+
+
+@pytest.mark.parametrize("source", CONNECTOR_GOOD.values(), ids=CONNECTOR_GOOD.keys())
+def test_connector_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/github/client.py": source})
+    assert check_connectors(root) == []
+
+
+def test_connector_rule_covers_every_module_of_a_connector(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {
+            "connectors/github/__init__.py": "from . import sync\n",
+            "connectors/github/deep/pkg/mod.py": "from brain.core import db\n",
+            "connectors/single.py": "from brain.core import db\n",
+            "core/db.py": "",
+        },
+    )
+    shown = {v.path for v in check_connectors(root)}
+    assert shown == {"brain/connectors/github/deep/pkg/mod.py", "brain/connectors/single.py"}
+
+
+def test_connector_rule_reports_file_and_line(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path, {"connectors/github/client.py": "import json\n\nfrom brain.core import db\n"}
+    )
+    assert check_connectors(root) == [
+        Violation("brain/connectors/github/client.py", 3, "connectors", "imports brain.core.db")
+    ]
+
+
+def test_connector_rule_ignores_other_packages(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path, {"search/x.py": "from brain.core import db\n", "connectors/__init__.py": ""}
+    )
+    assert check_connectors(root) == []
+
+
+# --- 2. core imports nothing above it --------------------------------------------------------
+
+LAYER_BAD = {
+    "connectors": "from brain.connectors.github import x\n",
+    "search": "import brain.search\n",
+    "extraction": "from brain import extraction\n",
+    "api": "from brain.api.app import create_app\n",
+    "relative": "from ...api import app\n",
+    "relative from package root": "from ... import search\n",
+    "TYPE_CHECKING": (
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from brain.extraction import x\n"
+    ),
+    "function level": "def f() -> None:\n    import brain.connectors\n",
+    "try block": "try:\n    import brain.search\nexcept ImportError:\n    pass\n",
+    "dynamic": 'import importlib\nimportlib.import_module("brain.api")\n',
+    "__import__": '__import__("brain.search.query")\n',
+}
+
+
+@pytest.mark.parametrize("source", LAYER_BAD.values(), ids=LAYER_BAD.keys())
+def test_core_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"core/catalog/store.py": source})
+    assert check_core(root)
+
+
+def test_core_rule_allows_what_the_adr_allows(tmp_path: Path) -> None:
+    source = (
+        "from brain.config import Settings\nfrom brain.permissions import decide\n"
+        "from . import db\nimport psycopg\n"
+    )
+    root = build_tree(
+        tmp_path, {"core/store.py": source, "core/__init__.py": "from .store import x\n"}
+    )
+    assert check_core(root) == []
+
+
+def test_core_rule_applies_to_init_with_relative_import(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"core/__init__.py": "from ..api import app\n"})
+    assert [v.path for v in check_core(root)] == ["brain/core/__init__.py"]
+
+
+def test_core_rule_ignores_other_packages(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"api/app.py": "from brain.search import x\n", "core/db.py": ""})
+    assert check_core(root) == []
+
+
+# --- 3. permissions is the only decider ------------------------------------------------------
+
+
+@pytest.mark.parametrize("source", LAYER_BAD.values(), ids=LAYER_BAD.keys())
+def test_permissions_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"permissions/deep/decide.py": source})
+    assert check_permissions_imports(root)
+
+
+def test_permissions_rule_allows_core_and_siblings(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path, {"permissions/decide.py": "from brain.core import db\nfrom . import model\n"}
+    )
+    assert check_permissions_imports(root) == []
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "search/query.py",
+        "api/routes.py",
+        "core/other.py",
+        "core/catalog/store.py",
+        "connectors/github/x.py",
+        "extraction/x.py",
+        "config.py",
+    ],
+)
+def test_evidence_table_rule_fails_outside_the_allowlist(tmp_path: Path, rel: str) -> None:
+    root = build_tree(tmp_path, {rel: 'QUERY = "SELECT * FROM permission_evidence"\n'})
+    assert [v.path for v in check_evidence_table(root)] == [f"brain/{rel}"]
+
+
+def test_evidence_table_rule_catches_comments_and_other_forms(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {
+            "search/a.py": "x = 1  # reads permission_evidence\n",
+            "search/b.py": "'''permission_evidence'''\n",
+        },
+    )
+    assert {v.path for v in check_evidence_table(root)} == {
+        "brain/search/a.py",
+        "brain/search/b.py",
+    }
+
+
+@pytest.mark.parametrize(
+    "rel", ["permissions/store.py", "permissions/deep/pkg/x.py", "core/catalog/evidence.py"]
+)
+def test_evidence_table_rule_allows_permissions_and_write_path(tmp_path: Path, rel: str) -> None:
+    root = build_tree(tmp_path, {rel: 'T = "permission_evidence"\n'})
+    assert check_evidence_table(root) == []
+
+
+def test_evidence_table_rule_does_not_allow_lookalike_paths(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {
+            "core/evidence.py": "T = 'permission_evidence'\n",
+            "core/catalog/evidence2.py": "T = 'permission_evidence'\n",
+            "permissions_x/a.py": "T = 'permission_evidence'\n",
+        },
+    )
+    assert len(check_evidence_table(root)) == 3
+
+
+# --- 4. pure rule modules do no I/O ----------------------------------------------------------
+
+PURE_BAD = {name: f"import {name}\n" for name in IO_MODULES}
+PURE_BAD |= {
+    "from os import path": "from os import path\n",
+    "import os.path": "import os.path\n",
+    "from urllib.parse import quote": "from urllib.parse import quote\n",
+    "from psycopg import sql": "from psycopg import sql\n",
+    "from brain.core import db": "from brain.core import db\n",
+    "from brain.core.db import connect": "from brain.core.db import connect\n",
+    "relative db": "from . import db\n",
+    "open call": 'with open("x") as f:\n    f.read()\n',
+    "open in function": "def f() -> None:\n    open('x')\n",
+    "dynamic import": 'import importlib\nimportlib.import_module("socket")\n',
+    "dynamic non-literal": "__import__(name)\n",
+}
+
+
+@pytest.mark.parametrize("suffix", ["_policy.py", "_calc.py"])
+@pytest.mark.parametrize("source", PURE_BAD.values(), ids=PURE_BAD.keys())
+def test_pure_rule_fails_on(tmp_path: Path, suffix: str, source: str) -> None:
+    root = build_tree(
+        tmp_path, {f"core/some{suffix}": source, "core/__init__.py": "", "core/db.py": ""}
+    )
+    assert check_pure_modules(root)
+
+
+def test_pure_rule_allows_pure_code(tmp_path: Path) -> None:
+    source = (
+        "import dataclasses\nimport re\nfrom typing import Final\n"
+        "from brain.core.types import X\n\n\n"
+        "def f(x: int) -> int:\n    return x + 1\n"
+    )
+    root = build_tree(
+        tmp_path, {"permissions/rank_policy.py": source, "permissions/__init__.py": ""}
+    )
+    assert check_pure_modules(root) == []
+
+
+def test_pure_rule_only_applies_to_policy_and_calc_files(tmp_path: Path) -> None:
+    files = {
+        "core/store.py": "import os\n",
+        "core/policy.py": "import os\n",
+        "core/x_policy_extra.py": "import os\n",
+        "core/calc.py": "import os\n",
+    }
+    assert check_pure_modules(build_tree(tmp_path, files)) == []
+
+
+def test_pure_rule_does_not_flag_methods_named_open(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"core/x_calc.py": "def f(box):\n    return box.open()\n"})
+    assert check_pure_modules(root) == []
+
+
+# --- 5. the 300-line cap ---------------------------------------------------------------------
+
+
+def test_line_cap_allows_exactly_the_cap_and_flags_one_more(tmp_path: Path) -> None:
+    files = {"core/at_cap.py": "x = 1\n" * MAX_LINES, "core/over.py": "x = 1\n" * (MAX_LINES + 1)}
+    found = check_line_cap(build_tree(tmp_path, files))
+    assert found == [
+        Violation(
+            "brain/core/over.py",
+            MAX_LINES + 1,
+            "line-cap",
+            f"{MAX_LINES + 1} lines (max {MAX_LINES})",
+        )
+    ]
+
+
+def test_line_cap_counts_physical_lines_including_blanks_and_comments(tmp_path: Path) -> None:
+    text = "\n" * 150 + "# c\n" * 151
+    assert check_line_cap(build_tree(tmp_path, {"api/long.py": text}))
+
+
+def test_line_cap_has_no_exemption_for_special_files(tmp_path: Path) -> None:
+    long = "x = 1\n" * (MAX_LINES + 5)
+    files = {
+        "__init__.py": long,
+        "core/__init__.py": long,
+        "testing/fixture.py": long,
+        "api/__main__.py": long,
+    }
+    assert len(check_line_cap(build_tree(tmp_path, files))) == 4
+
+
+def test_line_cap_lists_every_offender_with_its_count(tmp_path: Path) -> None:
+    files = {"a.py": "\n" * 301, "core/b.py": "\n" * 450}
+    shown = [str(v) for v in check_line_cap(build_tree(tmp_path, files))]
+    assert shown == [
+        "brain/a.py:301: [line-cap] 301 lines (max 300)",
+        "brain/core/b.py:450: [line-cap] 450 lines (max 300)",
+    ]
+
+
+# --- scanner properties ----------------------------------------------------------------------
+
+
+def test_scanner_never_imports_the_scanned_modules(tmp_path: Path) -> None:
+    marker = tmp_path / "executed"
+    source = (
+        f'from pathlib import Path\nPath({str(marker)!r}).write_text("x")\n'
+        "import no_such_module_anywhere\n"
+    )
+    root = build_tree(tmp_path, {"connectors/github/boom.py": source})
+    for check in RULES.values():
+        check(root)
+    assert not marker.exists()
+
+
+def test_every_rule_can_fail(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {
+            "connectors/github/c.py": "from brain.core import db\n",
+            "core/c.py": "import brain.api\n",
+            "permissions/p.py": "import brain.search\n",
+            "search/s.py": "x = 'permission_evidence'\n",
+            "core/z_policy.py": "import os\n",
+            "core/long.py": "\n" * 400,
+        },
+    )
+    assert {rule for rule, check in RULES.items() if check(root)} == set(RULES)
+
+
+def test_a_clean_synthetic_tree_passes_every_rule(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {
+            "connectors/github/c.py": "from brain.core.connector_api import Source\n",
+            "core/connector_api.py": "class Source: ...\n",
+            "core/catalog/evidence.py": "T = 'permission_evidence'\n",
+            "permissions/p.py": "from brain.core import db\n",
+            "permissions/p_policy.py": "import re\n",
+        },
+    )
+    assert {rule: check(root) for rule, check in RULES.items()} == {rule: [] for rule in RULES}
