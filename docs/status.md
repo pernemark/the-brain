@@ -115,8 +115,8 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   another `up`, or `down` then `up`, recovers (troubleshooting note in `docs/developer-commands.md`). Not verified: the owner's integration and production gates.
 - **M01-9 Implemented** (work-file amendments, no product code): `### Amendments (M01-9)` in `docs/work/M02-1.md` (as built: kind `ignored`, tombstones, change keys consumed per asset, only `added` restores,
   `current_revision_id`, `RevisionConflict`, the same-or-newer `read_at` rule, restricted deletes, the heuristic secret-key refusal, the `validated_principals` hook, `applied` False for replay and `ignored`),
-  `M02-2.md`, `M02-4.md`, `M02-5.md` (decisions: `asset_revisions.reason` added by the M02-5 migration; integrity errors from `apply_change` wrapped, one failed item does not fail the batch; `read_at` for `unknown` and `error`
-  evidence is `max(now, current read_at)`), `M02-6.md` (stale evidence that never becomes current is not a coverage state), `M03-2.md`, `M03-4.md`; standing rules in `docs/work/README.md`; the troubleshooting note for issue #30 in `docs/developer-commands.md`;
+  `M02-2.md`, `M02-4.md`, `M02-5.md` (decisions: `asset_revisions.reason` added by the M02-5 migration; integrity errors from `apply_change` wrapped; a failing item is recorded `failed` with `error` evidence current and coverage `failed` before the checkpoint moves, while a failing deletion or a failing failure record rolls back the whole batch; `read_at` for `unknown` and `error`
+  evidence is `max(now, current read_at)`, computed inside `evidence.py` under the row lock), `M02-6.md` (stale evidence that never becomes current is not a coverage state), `M03-2.md`, `M03-4.md`; standing rules in `docs/work/README.md`; the troubleshooting note for issue #30 in `docs/developer-commands.md`;
   the follow-ups below. Local: `python3 -m pytest scripts/agents/tests -q` passes (every work file keeps the five standard headings); `scripts/agents/schedule.py` runs.
 
 ## Follow-ups
