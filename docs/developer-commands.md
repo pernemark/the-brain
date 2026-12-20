@@ -12,6 +12,16 @@ uv run pytest                                  # tests (strict markers, warnings
 uv run python scripts/dev/audit.py             # dependency audit against audit-allowlist.toml; needs network
 ```
 
+Run the service (uvicorn; settings from `BRAIN_*` variables, secrets only from files in `BRAIN_SECRETS_DIR`):
+
+```bash
+BRAIN_HTTP_PORT=8000 uv run python -m brain.api    # serves /healthz and /readyz on BRAIN_HTTP_HOST:BRAIN_HTTP_PORT
+curl -s localhost:8000/healthz                     # {"status":"ok"}
+```
+
+Defaults: `BRAIN_HTTP_HOST=127.0.0.1` (set `0.0.0.0` in a container), `BRAIN_HTTP_PORT=8000`, `BRAIN_LOG_LEVEL=INFO`,
+`BRAIN_SECRETS_DIR=/run/secrets`. Logs are one JSON object per line on stdout.
+
 Agent framework:
 
 ```bash

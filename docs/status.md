@@ -8,7 +8,7 @@ Agents update this file with every merge.
 
 | Milestone | State | Evidence |
 |---|---|---|
-| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**, see below; M01-2 to M01-5 not started |
+| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-3 to M01-5 not started |
 | M02 Catalog and ingestion engine | Not started | |
 | M03 Permissions | Not started | |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
@@ -19,8 +19,17 @@ Agents update this file with every merge.
   `uv sync --locked` ok; `uv run ruff check .` and `uv run ruff format --check .` pass; `uv run mypy` (strict, from `pyproject.toml`) passes;
   `uv run pytest` 9 passed (strict markers, warnings are errors); `uv run python -m pytest scripts/agents/tests -q` 49 passed, 1 skipped;
   `uv run python scripts/dev/audit.py` reports no known vulnerabilities. A deliberate lint error, format error, type error, failing test, warning
-  in a test, an incomplete allowlist entry, and an unreachable advisory service each exit non-zero (the audit fails closed). Not yet verified here:
-  the `ci` job on GitHub runners (recorded on the PR).
+  in a test, an incomplete allowlist entry, and an unreachable advisory service each exit non-zero (the audit fails closed). The `ci` job has run
+  green on GitHub runners for PR #2 (https://github.com/pernemark/the-brain/pull/2).
+- **M01-2 Implemented** (`brain.config` settings and secret files, `brain.core.log` JSON logging, `brain.core.health` readiness checks, `brain.api.app`
+  with `/healthz` and `/readyz`, `python -m brain.api`). Local, from `uv sync --locked`: `uv run ruff check .` and `uv run ruff format --check .` pass;
+  `uv run mypy` (strict) passes on 20 files; `uv run pytest` 63 passed; `uv run python -m pytest scripts/agents/tests -q` 49 passed, 1 skipped;
+  `uv run python scripts/dev/audit.py` reports no known vulnerabilities. Negative tests: a secret in the environment is ignored; a missing, empty,
+  non-UTF-8 or directory secret raises `MissingSecret` naming the file only; secret names with `/`, `\`, `..` or NUL are rejected; a sentinel secret
+  never appears in `repr`, `str` or logged settings; request ids that are too long or contain other characters are replaced and cannot forge a log line;
+  a raising readiness check returns 503 without exception text; an unhandled error returns a generic 500. `python -m brain.api` was started as a
+  subprocess on a free loopback port, answered `/healthz`, and left its working directory empty. Not verified here: a read-only root filesystem and an
+  arbitrary user ID in a container (M01-4); the `ci` job for this PR (recorded on the PR).
 
 ## Waiting for the owner
 
