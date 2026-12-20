@@ -1,0 +1,144 @@
+"""The agent configuration is consistent with itself and with the role files."""
+
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+from agentlib import KEY, ROOT, key_for_pull, key_from_branch, lanes_overlap, load
+from merge_gate import merge_args
+
+config = load()
+
+
+def test_role_files_carry_the_model_of_models_toml():
+    for role, spec in config.roles.items():
+        path = ROOT / ".claude" / "agents" / f"{role}.md"
+        if not path.exists():
+            continue  # the orchestrator is the main session, not a role file
+        model = re.search(r"^model: (\w+)$", path.read_text(), re.M)
+        assert model and model[1] == spec.model, role
+
+
+def test_every_role_with_a_file_is_configured():
+    for path in (ROOT / ".claude" / "agents").glob("*.md"):
+        assert path.stem in config.roles, path.stem
+
+
+def test_item_keys_are_wellformed_and_in_known_milestones():
+    for key, item in config.items.items():
+        assert KEY.match(key), key
+        assert item.lane in config.lanes, key
+
+
+def test_dependencies_exist_and_have_no_cycles():
+    for item in config.items.values():
+        for dep in item.depends:
+            assert dep in config.items or any(i.milestone == dep for i in config.items.values()), (item.key, dep)
+    done: set[str] = set()
+    remaining = dict(config.items)
+    while remaining:
+        ready = [k for k, i in remaining.items() if config.dependencies(i) <= done]
+        assert ready, f"dependency cycle among {sorted(remaining)}"
+        done.update(ready)
+        for k in ready:
+            del remaining[k]
+
+
+def test_declared_shared_files_are_listed_shared_or_concurrent():
+    allowed = set(config.shared) | set(config.concurrent)
+    for item in config.items.values():
+        for f in item.shared:
+            assert f in allowed, (item.key, f)
+
+
+def test_held_and_concurrent_files_are_shared_and_disjoint():
+    assert set(config.held_until_merge) <= set(config.shared)
+    assert not set(config.concurrent) & set(config.shared)
+
+
+def test_security_critical_items_use_the_stronger_developer_model():
+    assert config.model_for("developer", True) == "opus"
+
+
+def test_lanes_overlap_rules():
+    assert lanes_overlap(config, "core", "core")
+    assert lanes_overlap(config, "cross", "docs")
+    assert not lanes_overlap(config, "connector/web", "connector/github")
+    assert not lanes_overlap(config, "core", "permissions")
+
+
+def test_branch_names_map_to_keys():
+    assert key_from_branch("m02-3-content-store") == "M02-3"
+    assert key_from_branch("claude/foo") is None
+
+
+def test_no_forbidden_references_anywhere():
+    """Terms in BRAIN_FORBIDDEN_TERMS (comma-separated, case-insensitive) appear nowhere in the tree."""
+    terms = [x.strip() for x in os.environ.get("BRAIN_FORBIDDEN_TERMS", "").split(",") if x.strip()]
+    if not terms:
+        pytest.skip("BRAIN_FORBIDDEN_TERMS is not set")
+    banned = re.compile("|".join(re.escape(x) for x in terms), re.I)
+    for path in ROOT.rglob("*"):
+        if ".git" in path.parts or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        assert not banned.search(text), path
+        assert not banned.search(path.name), path
+
+
+def test_every_shared_file_is_listed_in_agents_md():
+    agents_md = (ROOT / "AGENTS.md").read_text()
+    for f in config.shared:
+        if f == "AGENTS.md":
+            continue  # the list calls it "this file"
+        assert f"`{f}`" in agents_md, f
+
+
+def test_merge_is_a_squash_pinned_to_the_reviewed_head():
+    args = merge_args("o/r", 7, "a" * 40)
+    assert args[0] == "repos/o/r/pulls/7/merge"
+    assert "merge_method=squash" in args
+    assert f"sha={'a' * 40}" in args
+    assert "-X" in args and args[args.index("-X") + 1] == "PUT"
+
+
+
+def test_body_line_supplies_the_key_only_when_the_branch_has_none():
+    assert key_for_pull("claude/foo", "Intro\n\nWork item: M01-0\n") == "M01-0"
+    assert key_for_pull("claude/foo", "work item: m01-0  \r\nmore") == "M01-0"
+    assert key_for_pull("m02-3-content-store", "Work item: M01-0") == "M02-3"  # branch wins
+    assert key_for_pull("claude/foo", None) is None
+    assert key_for_pull("claude/foo", "no key here") is None
+
+
+def test_two_different_body_keys_are_ambiguous_but_the_same_key_twice_is_fine():
+    assert key_for_pull("claude/foo", "Work item: M01-0\nWork item: M01-1") is None
+    assert key_for_pull("claude/foo", "Work item: M01-0\nWork item: m01-0") == "M01-0"
+
+
+def test_body_key_for_an_unknown_item_is_still_just_a_key():
+    assert key_for_pull("claude/foo", "Work item: M99-9") == "M99-9"
+    assert "M99-9" not in config.items  # the gate reports "no such work item"
+
+
+def test_body_line_in_the_middle_of_a_sentence_does_not_count():
+    assert key_for_pull("claude/foo", "This is the Work item: M01-0 for now") is None
+    assert key_for_pull("claude/foo", "- Work item: M01-0") is None
+    assert key_for_pull("claude/foo", "Work item: M01-0 and M01-1") is None
+
+
+def test_open_pull_requests_resolve_their_key_from_the_body():
+    from ghstate import pr_from_rest
+
+    pull = {
+        "number": 1, "state": "open", "draft": False, "body": "Work item: M01-0",
+        "head": {"sha": "a" * 40, "ref": "claude/foo"}, "base": {"ref": "main"},
+    }
+    assert pr_from_rest(pull, [], [], []).key == "M01-0"
+    pull["head"]["ref"] = "m02-3-x"
+    assert pr_from_rest(pull, [], [], []).key == "M02-3"

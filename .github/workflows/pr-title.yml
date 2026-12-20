@@ -1,0 +1,31 @@
+name: pr-title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    name: pr-title
+    runs-on: ubuntu-latest
+    steps:
+      - name: Title follows Conventional Commits and the branch names a work item
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          title, branch = os.environ["TITLE"], os.environ["BRANCH"]
+          types = "feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert"
+          ok_title = re.fullmatch(rf"(?:{types})(?:\([a-z0-9_/-]+\))?!?: .{{1,80}}", title)
+          ok_branch = re.match(r"m\d{2}-\d+-[a-z0-9-]+$", branch) or branch.startswith("claude/")
+          if not ok_title:
+              sys.exit(f"title is not Conventional Commits under 90 characters: {title!r}")
+          if not ok_branch:
+              sys.exit(f"branch must be <key>-<slug>, for example m02-3-content-store: {branch!r}")
+          PY

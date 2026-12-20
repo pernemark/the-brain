@@ -1,0 +1,39 @@
+# Model per role (ADR 0002). Names are model classes: use the current generation of each.
+# If a role's model cannot be spawned, the Orchestrator stops that work and records it under
+# "Waiting for the owner" in docs/status.md. It never substitutes another model silently.
+# The role files in .claude/agents/ carry the same default model (tested).
+
+[scope]
+# Milestones agents may start work in. The owner widens this; agents never do.
+milestones = ["M01", "M02", "M03"]
+
+[roles.orchestrator]
+model = "opus"          # the main session; schedules, never writes product code
+parallel = 1
+
+[roles.architect]
+model = "opus"          # work files, contracts, ADRs, integration review before merge
+parallel = 1
+
+[roles.developer]
+model = "sonnet"
+security_critical_model = "opus"
+parallel = 4
+
+[roles.reviewer]
+model = "sonnet"
+security_critical_model = "opus"
+parallel = 3
+
+[roles.security-reviewer]
+model = "opus"          # second, independent review of every security-critical PR
+parallel = 1
+pool = "reviewer"       # counts among the reviewers
+
+[roles.explorer]
+model = "haiku"
+parallel = 2
+
+[roles.verifier]
+model = "sonnet"
+parallel = 1
