@@ -42,7 +42,7 @@ def test_pg_conn_does_not_see_the_previous_tests_update(
 
 
 def test_temporary_database_is_dropped_at_the_end() -> None:
-    base = services.require(services.DATABASE_URL)
+    base = services.database_url()
     with temporary_database(base, migrate=False) as url:
         name = database_name(url)
         assert name != database_name(base)
@@ -57,7 +57,7 @@ def test_temporary_database_is_dropped_at_the_end() -> None:
 
 
 def test_temporary_database_is_dropped_after_an_error() -> None:
-    base = services.require(services.DATABASE_URL)
+    base = services.database_url()
     name = ""
     try:
         with temporary_database(base) as url:
@@ -72,7 +72,7 @@ def test_temporary_database_is_dropped_after_an_error() -> None:
 
 
 def test_two_temporary_databases_have_different_names() -> None:
-    base = services.require(services.DATABASE_URL)
+    base = services.database_url()
     with temporary_database(base, migrate=False) as a, temporary_database(base, migrate=False) as b:
         assert database_name(a) != database_name(b)
 

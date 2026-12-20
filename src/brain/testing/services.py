@@ -12,6 +12,8 @@ from collections.abc import Mapping
 
 import pytest
 
+from brain.testing.netguard import check_conninfo
+
 DATABASE_URL = "BRAIN_TEST_DATABASE_URL"
 OPENSEARCH_URL = "BRAIN_TEST_OPENSEARCH_URL"
 S3_ENDPOINT = "BRAIN_TEST_S3_ENDPOINT"
@@ -42,3 +44,14 @@ def require(name: str, env: Mapping[str, str] | None = None) -> str:
     if in_ci(env):
         pytest.fail(message, pytrace=False)
     pytest.skip(message)
+
+
+def database_url(env: Mapping[str, str] | None = None) -> str:
+    """``BRAIN_TEST_DATABASE_URL``, checked to name only a local PostgreSQL.
+
+    The network guard cannot see libpq's sockets, so every test connection that takes its target
+    from this variable goes through here. Raises ``NetworkAccessBlocked`` (before any connection
+    and without resolving a name) when a host is not a loopback IP literal or a Unix-socket
+    directory. A missing variable skips or fails as in :func:`require`.
+    """
+    return check_conninfo(require(DATABASE_URL, env))

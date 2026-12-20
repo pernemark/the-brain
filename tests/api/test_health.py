@@ -158,3 +158,19 @@ async def test_unhandled_error_returns_generic_500_with_request_id(
     assert response.headers["X-Request-ID"] == "rid-9"
     assert "secret-sentinel-text" not in response.text
     assert "secret-sentinel-text" not in capsys.readouterr().out
+
+
+async def test_readyz_leaks_no_exception_text_to_the_body_or_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def leaky() -> bool:
+        raise RuntimeError("postgresql://brain:sentinel-readyz-password@db.internal/brain")
+
+    caplog.set_level(logging.DEBUG)
+    async with _client({"database": leaky}) as client:
+        response = await client.get("/readyz")
+    assert response.status_code == 503
+    assert response.json() == {"status": "failed", "checks": {"database": "failed"}}
+    everything = response.text + caplog.text + " ".join(str(vars(r)) for r in caplog.records)
+    assert "sentinel-readyz-password" not in everything
+    assert "db.internal" not in everything

@@ -158,6 +158,26 @@ def test_a_failing_migration_rolls_back_itself_and_keeps_earlier_ones(
     assert upgrade(mdir, empty_database_url) == ["0003_bad"]
 
 
+def test_a_migration_and_its_history_row_commit_together(
+    empty_database_url: str, mdir: Path
+) -> None:
+    # The migration succeeds, then the runner's own history insert fails (the row exists): the
+    # table the migration created must roll back with it.
+    write(
+        mdir,
+        "0003_clash.sql",
+        "CREATE TABLE three (id int);\n"
+        "INSERT INTO schema_migrations (version, name, checksum) VALUES (3, 'clash', 'x');",
+    )
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        upgrade(mdir, empty_database_url)
+    assert "three" not in tables(empty_database_url)
+    assert rows(empty_database_url, "SELECT version FROM schema_migrations ORDER BY 1") == [
+        (1,),
+        (2,),
+    ]
+
+
 def test_concurrent_upgrades_apply_each_file_once(empty_database_url: str, tmp_path: Path) -> None:
     directory = tmp_path / "m"
     directory.mkdir()

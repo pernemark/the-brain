@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 import pytest
 
@@ -45,3 +46,18 @@ async def test_slow_check_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
         return True
 
     assert await run_checks({"slow": slow}) == {"slow": False}
+
+
+async def test_exception_text_never_reaches_the_log(caplog: pytest.LogCaptureFixture) -> None:
+    dsn = "postgresql://brain:sentinel-health-password@db.internal:5432/brain"
+
+    async def leaky() -> bool:
+        raise RuntimeError(f"could not connect to {dsn} with password sentinel-health-password")
+
+    caplog.set_level(logging.DEBUG)
+    assert await run_checks({"database": leaky}) == {"database": False}
+    assert caplog.records, "the failure was not logged at all"
+    everything = caplog.text + " ".join(str(vars(record)) for record in caplog.records)
+    assert "sentinel-health-password" not in everything
+    assert "db.internal" not in everything
+    assert any("RuntimeError" in str(vars(record)) for record in caplog.records)

@@ -97,7 +97,12 @@ Each test session gets a fresh database `brain_test_<random>` on that server wit
 `empty_database_url` for a database of their own. The network guard (`brain.testing.netguard`) is installed from
 `tests/conftest.py` for the whole run: it blocks every non-loopback `connect`, `connect_ex` and `sendto` with
 `NetworkAccessBlocked`, never resolves names, and has no allowance for any host, so the `BRAIN_TEST_*` services must be
-published on the loopback interface (the Compose stack and the CI service containers are). It sees Python sockets only; libpq (psycopg) opens its own.
+published on the loopback interface (the Compose stack and the CI service containers are). The socket guard sees Python sockets only (httpx, asyncio, `socket`); libpq (psycopg) opens its own, so it
+cannot intercept PostgreSQL. Instead `services.database_url()` (used by every test connection built from
+`BRAIN_TEST_DATABASE_URL`, and by `temporary_database` and `rolled_back_connection`) checks the URL first and raises
+`NetworkAccessBlocked` unless every `host` and `hostaddr` is a loopback IP literal or an absolute Unix-socket directory; names and
+`service` entries are blocked, `PGHOST`, `PGHOSTADDR` and `PGSERVICE` are checked too, and nothing is resolved. A PostgreSQL connection
+built by hand from some other string is not checked, so take the URL from `services.database_url()`.
 
 | Variable | Meaning |
 |---|---|

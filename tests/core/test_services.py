@@ -70,7 +70,7 @@ def test_failure_message_never_contains_a_value() -> None:
 
 
 def test_postgresql_answers_select_1() -> None:
-    url = services.require(services.DATABASE_URL)
+    url = services.database_url()
     with psycopg.connect(url, connect_timeout=5) as conn:
         assert conn.execute("SELECT 1").fetchone() == (1,)
 

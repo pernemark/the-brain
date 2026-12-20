@@ -25,14 +25,14 @@ def anyio_backend() -> str:
 @pytest.fixture(scope="session")
 def migrated_database_url() -> Iterator[str]:
     """Conninfo of a fresh `brain_test_<random>` database with all migrations applied."""
-    with temporary_database(services.require(services.DATABASE_URL)) as url:
+    with temporary_database(services.database_url()) as url:
         yield url
 
 
 @pytest.fixture
 def empty_database_url() -> Iterator[str]:
     """Conninfo of a fresh database of the test's own, with no migrations applied."""
-    with temporary_database(services.require(services.DATABASE_URL), migrate=False) as url:
+    with temporary_database(services.database_url(), migrate=False) as url:
         yield url
 
 

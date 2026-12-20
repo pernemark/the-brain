@@ -18,6 +18,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from brain.core.migrate import upgrade
+from brain.testing.netguard import check_conninfo
 
 MIGRATIONS = Path(__file__).resolve().parents[3] / "migrations"
 
@@ -28,12 +29,13 @@ def with_database(base_url: str, name: str) -> str:
 
 
 def _admin(base_url: str) -> psycopg.Connection[tuple[object, ...]]:
-    return psycopg.connect(base_url, autocommit=True, connect_timeout=5)
+    return psycopg.connect(check_conninfo(base_url), autocommit=True, connect_timeout=5)
 
 
 @contextmanager
 def temporary_database(base_url: str, *, migrate: bool = True) -> Iterator[str]:
     """Create ``brain_test_<random>``, yield its conninfo, drop it on exit."""
+    check_conninfo(base_url)  # before CREATE DATABASE and before any connection
     name = f"brain_test_{secrets.token_hex(8)}"
     ident = sql.Identifier(name)
     with _admin(base_url) as admin:
@@ -51,7 +53,7 @@ def temporary_database(base_url: str, *, migrate: bool = True) -> Iterator[str]:
 @contextmanager
 def rolled_back_connection(url: str) -> Iterator[psycopg.Connection[tuple[object, ...]]]:
     """A connection whose work is rolled back at the end, so no row outlives the test."""
-    with psycopg.connect(url, connect_timeout=5) as conn:
+    with psycopg.connect(check_conninfo(url), connect_timeout=5) as conn:
         try:
             yield conn
         finally:

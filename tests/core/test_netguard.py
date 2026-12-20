@@ -4,7 +4,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from brain.testing import netguard
+from brain.testing import netguard, services
 from brain.testing.netguard import NetworkAccessBlocked
 
 pytestmark = pytest.mark.anyio
@@ -139,10 +139,14 @@ def test_blocked_connection_with_a_test_service_url_naming_another_host(
     # No allowance for BRAIN_TEST_* endpoints: a URL naming a non-loopback host is still blocked.
     monkeypatch.setenv("BRAIN_TEST_OPENSEARCH_URL", "http://192.0.2.7:9200")
     monkeypatch.setenv("BRAIN_TEST_S3_ENDPOINT", "http://192.0.2.8:8333")
+    monkeypatch.setenv("BRAIN_TEST_DATABASE_URL", "postgresql://u:p@192.0.2.9:5432/db")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         for host, port in (("192.0.2.7", 9200), ("192.0.2.8", 8333)):
             with pytest.raises(NetworkAccessBlocked):
                 sock.connect((host, port))
+    # libpq opens its own sockets, so the database URL is checked before any connection.
+    with pytest.raises(NetworkAccessBlocked):
+        services.database_url()
 
 
 def test_guard_never_resolves_names(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,3 +205,97 @@ def test_install_twice_wraps_once() -> None:
     finally:
         netguard.install()
     assert netguard.is_installed()
+
+
+@pytest.fixture
+def no_resolver(monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a name was resolved")
+
+    for name in ("getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr"):
+        monkeypatch.setattr(socket, name, forbidden)
+    for var in ("PGHOST", "PGHOSTADDR", "PGSERVICE"):
+        monkeypatch.delenv(var, raising=False)
+
+
+@pytest.mark.parametrize(
+    "conninfo",
+    [
+        "postgresql://u@192.0.2.1/db",
+        "postgresql://u:p@192.0.2.1:5432/db",
+        "host=db.example.test dbname=x",
+        "postgresql://u@db.example.test/db",
+        "host=127.0.0.1,192.0.2.1 dbname=x",
+        "postgresql://u@127.0.0.1,192.0.2.1/db",
+        "hostaddr=2001:db8::1 dbname=x",
+        "host=127.0.0.1 hostaddr=192.0.2.1",
+        "host=localhost",
+        "host=::ffff:192.0.2.1",
+        "service=anything",
+    ],
+)
+def test_database_conninfo_with_a_non_loopback_host_is_blocked(
+    conninfo: str, no_resolver: None
+) -> None:
+    del no_resolver
+    with pytest.raises(NetworkAccessBlocked) as info:
+        netguard.check_conninfo(conninfo)
+    assert "192.0.2" not in str(info.value)
+
+
+@pytest.mark.parametrize(
+    "conninfo",
+    [
+        "postgresql://u:p@127.0.0.1:5432/db",
+        "host=127.0.0.1 dbname=x",
+        "host=127.0.0.2,::1 dbname=x",
+        "postgresql://u@[::1]/db",
+        "hostaddr=127.0.0.1 dbname=x",
+        "host=/var/run/postgresql dbname=x",
+        "host=/tmp,127.0.0.1",
+        "dbname=x",
+    ],
+)
+def test_database_conninfo_with_loopback_or_socket_hosts_passes(
+    conninfo: str, no_resolver: None
+) -> None:
+    del no_resolver
+    assert netguard.check_conninfo(conninfo) == conninfo
+
+
+@pytest.mark.parametrize("var", ["PGHOST", "PGHOSTADDR"])
+def test_database_host_from_the_libpq_environment_is_checked(
+    var: str, monkeypatch: pytest.MonkeyPatch, no_resolver: None
+) -> None:
+    del no_resolver
+    monkeypatch.setenv(var, "192.0.2.1")
+    with pytest.raises(NetworkAccessBlocked):
+        netguard.check_conninfo("dbname=x")
+    monkeypatch.setenv(var, "127.0.0.1")
+    netguard.check_conninfo("dbname=x")
+
+
+def test_service_env_is_blocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PGSERVICE", "somewhere")
+    with pytest.raises(NetworkAccessBlocked):
+        netguard.check_conninfo("dbname=x")
+
+
+def test_database_url_accessor_checks_before_returning(no_resolver: None) -> None:
+    del no_resolver
+    good = {services.DATABASE_URL: "postgresql://u:p@127.0.0.1:5432/db"}
+    assert services.database_url(good) == good[services.DATABASE_URL]
+    with pytest.raises(NetworkAccessBlocked):
+        services.database_url({services.DATABASE_URL: "postgresql://u:p@192.0.2.1/db"})
+    with pytest.raises(pytest.skip.Exception):
+        services.database_url({})
+
+
+def test_the_harness_connects_nowhere_with_an_unchecked_url(no_resolver: None) -> None:
+    del no_resolver
+    from brain.testing.postgres import rolled_back_connection, temporary_database
+
+    with pytest.raises(NetworkAccessBlocked), temporary_database("host=192.0.2.1 dbname=x"):
+        pass
+    with pytest.raises(NetworkAccessBlocked), rolled_back_connection("host=192.0.2.1 dbname=x"):
+        pass
