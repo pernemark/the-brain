@@ -95,6 +95,10 @@ docker compose down -v                           # stop and delete the stack's d
   relies on them (for example before production, M12).
 - The dev stack is for local work only. Its credentials are generated on your machine, and the CI service containers
   use different, fixed synthetic ones.
+- Troubleshooting (issue #30): if `up` failed with "address already in use" for a published port, free the port, then run
+  `docker compose down` (or `docker compose up -d --wait --force-recreate brain`) before `up` again. A plain second `up`
+  can report `brain` healthy while publishing no port: `docker port <project>-brain-1` prints nothing and `curl localhost:8000/readyz`
+  is refused. Another `up`, or `down` then `up`, recovers.
 
 Checks that `compose-smoke` runs (all plain bash with `jq`, under `scripts/dev/`; each has a `test-*.sh` that you can run
 without Docker):
