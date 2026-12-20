@@ -59,7 +59,7 @@ BRAIN_UID=$(id -u) docker compose up -d --wait && curl -fsS localhost:8000/ready
 
 ```bash
 docker build -t brain:dev .                    # multi-stage image from uv.lock (uv sync --locked --no-dev)
-docker run --rm --read-only --tmpfs /tmp --user 12345:0 -p 8000:8000 brain:dev   # any user ID in group 0, read-only root
+docker run --rm --read-only --tmpfs /tmp --user 12345:0 -p 127.0.0.1:8000:8000 brain:dev   # any user ID in group 0, read-only root
 curl -fsS localhost:8000/healthz               # {"status":"ok"}
 ```
 
@@ -102,7 +102,7 @@ without Docker):
 ```bash
 scripts/dev/test-check-pinned-images.sh && scripts/dev/test-check-containers.sh && scripts/dev/test-make-dev-secrets.sh
 docker compose config --images | scripts/dev/check-pinned-images.sh      # every image has a tag other than latest, or a digest
-docker inspect $(docker ps -q) | scripts/dev/check-containers.sh         # ports on 127.0.0.1 only; no PASSWORD/SECRET/TOKEN/... variable
+docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh  # the stack: ports on 127.0.0.1 only; no PASSWORD/SECRET/TOKEN/... variable
 docker inspect <container> | scripts/dev/check-containers.sh --read-only # also: HostConfig.ReadonlyRootfs is true
 scripts/dev/check-build-context.sh                                       # the build context holds no secrets/ or .env* file
 ```

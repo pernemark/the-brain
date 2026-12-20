@@ -57,6 +57,9 @@ random_secret() {
 
 # install_file <name>: the content on stdin becomes "$dir/<name>", mode 0600, through a temporary
 # file created exclusively (mktemp) in the same directory and renamed over the name.
+# Called at the end of a pipeline, it runs in a subshell: the EXIT trap above cannot see its `tmp`,
+# so an interruption between mktemp and mv can leave a `.tmp.*` file behind. That is harmless in the
+# 0700 directory (it is private, git-ignored and not read by anything) and the next run does not use it.
 install_file() {
   local path="$dir/$1"
   tmp="$(mktemp "$dir/.tmp.XXXXXX")"

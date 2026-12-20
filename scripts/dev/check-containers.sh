@@ -35,7 +35,7 @@ violations="$(jq -r --argjson readonly "$require_read_only" --argjson allow "$al
       [ [($c.NetworkSettings.Ports // {}), ($c.HostConfig.PortBindings // {})][]
         | to_entries[] | .key as $p | (.value // [])[]
         | select(.HostIp != "127.0.0.1")
-        | "\($n): port \($p) is published on \(if .HostIp == "" then "all interfaces" else .HostIp end), not 127.0.0.1" ]
+        | "\($n): port \($p) is published on \(if .HostIp == "" then "0.0.0.0" else .HostIp end), not 127.0.0.1" ]
       + [ ($c.Config.Env // [])[]
         | (capture("^(?<name>[^=]*)=(?<value>.*)$")? // {name: ., value: ""})
         | select((.name | secretish) and (file_secret | not) and ((.name as $x | $allow | index($x)) == null))

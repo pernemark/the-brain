@@ -6,5 +6,10 @@
 !README.md
 !src/
 !migrations/
+# Deny again inside the allowed directories: a secret or key file nested under src/ or migrations/
+# must not reach the context. These come after the allow lines, so they win.
+**/secrets
+**/.env*
+**/*.pem
 **/__pycache__
 **/*.pyc
