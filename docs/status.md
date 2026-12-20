@@ -8,7 +8,7 @@ Agents update this file with every merge.
 
 | Milestone | State | Evidence |
 |---|---|---|
-| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 (architecture tests) **Implemented**, see below; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) **Implemented**, see below, M01-8 (work-file amendments, issue #24) **Implemented**, see below |
+| M01 Foundations | **Implemented** | Verifier run on main 42702b4: `Verification: PASS`, see "M01 Implemented" below; M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 (architecture tests) **Implemented**, see below; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) **Implemented**, see below, M01-8 (work-file amendments, issue #24) **Implemented**, see below; M01-9 (work-file amendments after M01 verification and the M02-1 reviews, issue #31) **Implemented**, see below |
 | M02 Catalog and ingestion engine | In progress | M02-1 (catalog schema, issue #10) **Implemented**, see below |
 | M03 Permissions | Not started | |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
@@ -106,6 +106,29 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   or collection that still has assets fails (physical purge stays an owner decision, D13); `config` keys that look like secrets are refused unless they end in `_ref`. `evidence.validated_principals` is the single hook where M02-2
   plugs in `brain.core.principals`; until then it accepts only strings with no surrounding whitespace or control characters. The existing tests that expected exactly one applied migration now accept the shipped list.
   Not verified here: the `ci` job (recorded on the PR); the OpenSearch and object-store services (not used by this item).
+
+
+- **M01 Implemented** (milestone; the M01 "done when" of the spec, run by the Verifier on main 42702b4, Docker 29.9.3, Compose 5.7.1): `Verification: PASS`. The real Compose stack came up healthy with `docker compose up -d --wait`;
+  `/healthz` and `/readyz` answered 200; `/readyz` answered 503 with PostgreSQL stopped and 200 again after it was restarted; `python -m brain.core.migrate upgrade` ran twice from the image (applied, then up to date);
+  `uv run pytest` 318 passed, 2 skipped locally (no IPv6 sockets in that sandbox); the `ci` job 320 passed, 0 skipped; the build-context and container assertions (`check-build-context.sh`, `check-containers.sh`) passed.
+  This completes M01-5 criterion 7. Filed: issue #30 (low, infra): after a "port already in use" failure, the next plain `docker compose up -d --wait` reports `brain` healthy but publishes no port;
+  another `up`, or `down` then `up`, recovers (troubleshooting note in `docs/developer-commands.md`). Not verified: the owner's integration and production gates.
+- **M01-9 Implemented** (work-file amendments, no product code): `### Amendments (M01-9)` in `docs/work/M02-1.md` (as built: kind `ignored`, tombstones, change keys consumed per asset, only `added` restores,
+  `current_revision_id`, `RevisionConflict`, the same-or-newer `read_at` rule, restricted deletes, the heuristic secret-key refusal, the `validated_principals` hook, `applied` False for replay and `ignored`),
+  `M02-2.md`, `M02-4.md`, `M02-5.md` (decisions: `asset_revisions.reason` added by the M02-5 migration; integrity errors from `apply_change` wrapped, one failed item does not fail the batch; `read_at` for `unknown` and `error`
+  evidence is `max(now, current read_at)`), `M02-6.md` (stale evidence that never becomes current is not a coverage state), `M03-2.md`, `M03-4.md`; standing rules in `docs/work/README.md`; the troubleshooting note for issue #30 in `docs/developer-commands.md`;
+  the follow-ups below. Local: `python3 -m pytest scripts/agents/tests -q` passes (every work file keeps the five standard headings); `scripts/agents/schedule.py` runs.
+
+## Follow-ups
+
+Findings with no work item yet. The Architect turns each into an item, or folds it into one, when its milestone is in scope.
+
+- Infra (`scripts/dev/`): `check-containers.sh` exits 0 on a completely empty stdin (`</dev/null` or a blank line) although its header says it fails closed; only `[]` and invalid JSON are refused. A `[ -s ]` guard or `jq -e`, and a test in `test-check-containers.sh`. CI is not affected (`docker inspect` with no id fails under `pipefail`). From the M01-7 review (PR #28).
+- Infra: the CI "Container assertions" step uses `docker inspect $(docker ps -q)`, the docs `docker compose ps -q`; use the Compose form in CI too. From the M01-7 review.
+- Infra: issue #30 (port not published after a port-in-use failure), documented in `docs/developer-commands.md`; a fix only if the note proves insufficient.
+- Tests: an architecture rule that `tests/` and `brain.testing` build PostgreSQL connections only from the fixtures or `services.database_url()` (standing rule 1 in `docs/work/README.md` until then). From the M01-3 and M01-5 reviews.
+- M12: the role that runs migrations (a one-shot job or init container running `python -m brain.core.migrate upgrade` from the image) gets its own database credentials, separate from the serving process's, which need no DDL rights. From the M01-7 review.
+- M12: `.dockerignore` re-denies `**/secrets`, `**/.env*` and `**/*.pem` silently; an item that adds such a path under `src/` or `migrations/` (for example a CA bundle) must add an explicit allow line and a test. From the M01-7 review.
 
 ## Waiting for the owner
 
