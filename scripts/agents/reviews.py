@@ -7,13 +7,16 @@ A PR may merge only when, at its current head commit:
     the item is security-critical, each from the model class `agents/models.toml` gives that role
     for the tier (compared without regard to case);
   * no FAIL names the head;
-  * its item has not already been merged by another pull request.
+  * its item has not already been merged by another pull request;
+  * its body references an issue (`Closes #N` or `Part of #N`) and does not close an issue other
+    than its item's own. Referencing only other issues is a warning, not a blocker (`issues.py`).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from issues import CLOSES_OTHER, NO_REFERENCE, IssueCheck, check as check_issues
 from verdicts import KINDS, Comment, Verdict, parse_verdicts
 
 REQUIRED_CHECKS = ("ci", "pr-title")
@@ -32,6 +35,11 @@ class PR:
     comments: list[Comment] = field(default_factory=list)
     checks: dict[str, str] = field(default_factory=dict)  # name -> conclusion or "pending"
     trusted_authors: frozenset[str] | None = None  # None: any login may give a PASS
+    body: str = ""
+    repo: str | None = None  # owner/name: references to other repositories are ignored
+
+    def issue_check(self, item_issue: int | None) -> IssueCheck:
+        return check_issues(self.body, item_issue, self.repo, self.number)
 
     def verdicts(self) -> list[Verdict]:
         found: list[Verdict] = []
@@ -63,10 +71,21 @@ def required_kinds(security_critical: bool) -> tuple[str, ...]:
     return KINDS if security_critical else ("Agent", "Architect")
 
 
+def merge_warnings(pr: PR, item_issue: int | None) -> list[str]:
+    """Things worth a look that do not block a merge."""
+    warning = pr.issue_check(item_issue).warning
+    return [warning] if warning else []
+
+
 def merge_blockers(
-    pr: PR, security_critical: bool, models: dict[str, str], merged: frozenset[str] = frozenset()
+    pr: PR,
+    security_critical: bool,
+    models: dict[str, str],
+    merged: frozenset[str] = frozenset(),
+    item_issue: int | None = None,
 ) -> list[str]:
-    """`merged` is the set of item keys whose pull request already merged (an item merges once)."""
+    """`merged` is the set of item keys whose pull request already merged (an item merges once).
+    `item_issue` is the item's issue number; without it only the no-reference rule applies."""
     blockers: list[str] = []
     if pr.state != "open":
         blockers.append(f"pull request is {pr.state}")
@@ -78,6 +97,11 @@ def merge_blockers(
         blockers.append("branch name carries no work item key (<key>-<slug>)")
     elif pr.key in merged:
         blockers.append(f"item {pr.key} is already merged by another pull request")
+    problem = pr.issue_check(item_issue).problem
+    if problem == NO_REFERENCE:
+        blockers.append("pull request references no issue (add `Closes #N` or `Part of #N` to the body)")
+    elif problem == CLOSES_OTHER:
+        blockers.append(f"pull request closes another issue than the item's own (#{item_issue})")
     for name in REQUIRED_CHECKS:
         state = pr.checks.get(name, "missing")
         if state != "success":

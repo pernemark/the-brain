@@ -26,12 +26,12 @@ A FAIL goes straight back to a Developer; nobody waits for the owner. A blocked 
 | `.claude/agents/<role>.md` | Role instructions: architect, developer, reviewer, security-reviewer, explorer, verifier |
 | `.claude/commands/orchestrate.md` | The Orchestrator's loop |
 | `agents/models.toml` | Model and parallel limit per role; milestones in scope |
-| `agents/work-items.toml` | One entry per pull request: key, lane, dependencies, shared files, security tier, owner gate |
+| `agents/work-items.toml` | One entry per pull request: key, issue, lane, dependencies, shared files, security tier, owner gate |
 | `agents/lanes.toml` | Paths per lane; the shared files |
 | `docs/work/<key>.md` | Scope and acceptance criteria of one item, written by the Architect before it starts |
 | `scripts/agents/schedule.py` | What to do next, from GitHub state |
 | `scripts/agents/ghstate.py` | Reads GitHub with `gh api` (REST) |
-| `scripts/agents/reviews.py`, `verdicts.py` | Pure gate rules and verdict parsing |
+| `scripts/agents/reviews.py`, `verdicts.py`, `issues.py` | Pure gate rules, verdict parsing and issue-reference parsing |
 | `scripts/agents/merge_gate.py` | Whether a PR may merge, and the merge itself |
 | `scripts/agents/tests/` | Tests of the rules above, run in CI |
 
@@ -64,6 +64,17 @@ The SHA is the full 40-character head commit reviewed. `<Model>` is the model cl
 - `merge_gate.py --trusted-authors a,b` ignores PASSes from other logins. By default any login counts, because agents act under the owner's identity.
 - The gate cannot see an edited or deleted comment. Removing or editing a FAIL is a process violation the Orchestrator must not commit.
 - The merge is a squash matched to the reviewed head (`sha` in the merge request): GitHub refuses it if the head moved. Never auto-merge, never an admin override.
+
+## Issues
+
+Every work item has a GitHub issue; its number is `issue` in `agents/work-items.toml`, and the Architect opens it when adding the item. The issue is the place to track an item; the TOML entry and `docs/work/<key>.md` stay the source of scope.
+
+- **The rule.** A pull request may merge only if its body references an issue. Forms that count: `#123`, `GH-123`, `owner/repo#123` and `https://github.com/<owner>/<repo>/issues/123`. References to other repositories and the pull request's own number do not count.
+- **`Closes #N` or `Part of #N`.** The final pull request of an item says `Closes #N` (GitHub closes the issue when it merges to `main`); every other pull request of the item says `Part of #N`. If an item ended with `Part of`, the Orchestrator closes the issue once the last pull request has merged.
+- **Blocker.** No issue reference at all: the gate reports "pull request references no issue" and the scheduler prints `fix PR#n ... reason=no issue reference`. This needs only a body edit, not a new commit, so reviews already given stay valid.
+- **Closing-keyword caveat.** A closing keyword (close, closes, closed, fix, fixes, fixed, resolve, resolves, resolved, optional colon, directly before the reference) on an issue other than the item's own would close unrelated work when it merges, so it blocks ("closes another issue"). Use `Part of` or `Refs` for other issues. A keyword before another repository's issue is ignored by the gate.
+- **Warnings.** A body that references issues but not the item's own does not block. `merge_gate.py` prints `warning:` lines and the scheduler adds `warning=...` to the `merge` line; the Orchestrator checks the reference is intended before it merges.
+- Any text counts, including code blocks, and the gate does not ask GitHub whether a number is an issue or a pull request.
 
 ## Parallel work
 

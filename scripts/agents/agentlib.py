@@ -23,6 +23,7 @@ class Item:
     shared: tuple[str, ...] = ()
     security_critical: bool = False
     owner_gate: str | None = None
+    issue: int = 0  # the item's GitHub issue; `load` requires a positive, unique one
 
     @property
     def milestone(self) -> str:
@@ -122,9 +123,16 @@ def load(root: Path = ROOT) -> Config:
             shared=tuple(raw.get("shared", ())),
             security_critical=raw.get("security_critical", False),
             owner_gate=raw.get("owner_gate"),
+            issue=raw.get("issue", 0),
         )
         if item.key in items:
             raise ValueError(f"duplicate work item {item.key}")
+        if "issue" not in raw:
+            raise ValueError(f"work item {item.key} has no `issue` (its GitHub issue number)")
+        if not isinstance(item.issue, int) or isinstance(item.issue, bool) or item.issue < 1:
+            raise ValueError(f"work item {item.key}: `issue` must be a positive integer")
+        if item.issue in {other.issue for other in items.values()}:
+            raise ValueError(f"work item {item.key}: issue #{item.issue} belongs to another item")
         items[item.key] = item
     return Config(
         milestones=tuple(models["scope"]["milestones"]),

@@ -142,3 +142,50 @@ def test_open_pull_requests_resolve_their_key_from_the_body():
     assert pr_from_rest(pull, [], [], []).key == "M01-0"
     pull["head"]["ref"] = "m02-3-x"
     assert pr_from_rest(pull, [], [], []).key == "M02-3"
+
+
+def test_every_item_has_its_own_positive_issue():
+    issues = [item.issue for item in config.items.values()]
+    assert all(isinstance(i, int) and i > 0 for i in issues)
+    assert len(set(issues)) == len(issues)
+
+
+def test_load_rejects_a_missing_duplicate_or_invalid_issue(tmp_path):
+    import shutil
+
+    shutil.copytree(ROOT / "agents", tmp_path / "agents")
+    path = tmp_path / "agents" / "work-items.toml"
+    original = path.read_text()
+    for bad, text in {
+        "missing": original.replace("issue = 5\n", "", 1),
+        "duplicate": original.replace("issue = 5\n", "issue = 4\n", 1),
+        "zero": original.replace("issue = 5\n", "issue = 0\n", 1),
+        "text": original.replace("issue = 5\n", 'issue = "5"\n', 1),
+    }.items():
+        path.write_text(text)
+        with pytest.raises(ValueError):
+            load(tmp_path)
+        assert bad
+    path.write_text(original)
+    assert load(tmp_path).items["M01-1"].issue == 5
+
+
+def test_every_item_has_a_work_file_with_the_standard_headings():
+    headings = ["Scope", "Decisions implemented", "Lane and shared files", "Acceptance criteria", "Out of scope / follow-ups"]
+    for key in config.items:
+        text = (ROOT / "docs" / "work" / f"{key}.md").read_text()
+        found = re.findall(r"^## (.+)$", text, re.M)
+        assert found == headings, key
+
+
+def test_pr_body_is_populated_from_the_rest_payload():
+    from ghstate import pr_from_rest
+
+    pull = {
+        "number": 4, "state": "open", "draft": False, "body": "Closes #20",
+        "head": {"sha": "a" * 40, "ref": "m01-6-x"}, "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+    }
+    got = pr_from_rest(pull, [], [], [])
+    assert (got.body, got.repo) == ("Closes #20", "o/r")
+    pull["body"] = None
+    assert pr_from_rest(pull, [], [], []).body == ""

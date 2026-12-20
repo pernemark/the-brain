@@ -2,6 +2,10 @@
 
 <!-- What this changes and why, in a few sentences. -->
 
+<!-- Required: reference the item's issue (the `issue` number in agents/work-items.toml), as `Closes #<number>` if this pull request completes the item, or `Part of #<number>` if it does not. Replace the line below. A pull request without an issue reference cannot merge, and a closing keyword (Closes, Fixes, Resolves) before any other issue blocks it. -->
+
+Closes #
+
 Work item: <!-- key, e.g. M02-3 (the branch is <key>-<slug>). The key is read from the branch; only when the branch has none is this line used, and then it must be exactly `Work item: <KEY>`. -->
 
 ## Decisions implemented
