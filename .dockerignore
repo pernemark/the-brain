@@ -1,8 +1,10 @@
-# Allow-list: the build context holds only what the Dockerfile copies.
+# Allow-list: the build context holds only what the Dockerfile copies. `secrets/` and `.env*` are
+# never allowed; compose-smoke proves it (scripts/dev/check-build-context.sh).
 *
 !pyproject.toml
 !uv.lock
 !README.md
 !src/
+!migrations/
 **/__pycache__
 **/*.pyc

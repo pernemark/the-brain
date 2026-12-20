@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Tests for check-containers.sh against synthetic `docker inspect` JSON. Needs bash and jq.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+check="$here/check-containers.sh"
+failures=0
+
+# container <name> <ports-json> <env-json> <readonly true|false>
+container() {
+  jq -n --arg name "$1" --argjson ports "$2" --argjson env "$3" --argjson ro "$4" '
+    {Name: ("/" + $name), Config: {Env: $env},
+     HostConfig: {ReadonlyRootfs: $ro, PortBindings: $ports}, NetworkSettings: {Ports: $ports}}'
+}
+
+expect() { # expect pass|fail <description> <json-array> [check args...]
+  local want="$1" what="$2" json="$3" got=pass
+  shift 3
+  printf '%s\n' "$json" | "$check" "$@" >/dev/null 2>&1 || got=fail
+  if [ "$got" != "$want" ]; then
+    echo "FAIL: $what: should $want, got $got" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+loop='{"8000/tcp":[{"HostIp":"127.0.0.1","HostPort":"8000"}]}'
+env_ok='["PATH=/usr/bin","POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password","DISABLE_SECURITY_PLUGIN=true","PYTHONUNBUFFERED=1"]'
+
+good="[$(container app "$loop" "$env_ok" true), $(container db '{"5432/tcp":null}' '[]' true)]"
+expect pass "loopback port, *_FILE under /run/secrets, read-only" "$good" --read-only
+expect pass "no --read-only flag ignores a writable root" "[$(container db "$loop" '[]' false)]"
+
+# a. published ports
+expect fail "port on 0.0.0.0" "[$(container app '{"8000/tcp":[{"HostIp":"0.0.0.0","HostPort":"8000"}]}' '[]' true)]"
+expect fail "port on all interfaces (empty host IP)" "[$(container app '{"8000/tcp":[{"HostIp":"","HostPort":"8000"}]}' '[]' true)]"
+expect fail "port on ::" "[$(container app '{"8000/tcp":[{"HostIp":"::","HostPort":"8000"}]}' '[]' true)]"
+expect fail "port on a LAN address" "[$(container app '{"8000/tcp":[{"HostIp":"192.0.2.10","HostPort":"8000"}]}' '[]' true)]"
+expect fail "one bad port among good ones" "[$(container ok "$loop" '[]' true), $(container bad '{"1/tcp":[{"HostIp":"0.0.0.0","HostPort":"1"}]}' '[]' true)]"
+
+# b. password-like environment variables
+for name in DB_PASSWORD password MY_SECRET GITHUB_TOKEN S3_ACCESS_KEY Api_Key SSH_PRIVATE_KEY POSTGRES_PASSWORD; do
+  expect fail "env $name" "[$(container app "$loop" "[\"$name=x\"]" true)]"
+done
+expect fail "_FILE variable outside /run/secrets" "[$(container app "$loop" '["DB_PASSWORD_FILE=/etc/passwd"]' true)]"
+expect fail "_FILE variable climbing out of /run/secrets" "[$(container app "$loop" '["DB_PASSWORD_FILE=/run/secrets/../../etc/shadow"]' true)]"
+expect fail "_FILE variable naming the directory" "[$(container app "$loop" '["DB_PASSWORD_FILE=/run/secrets/"]' true)]"
+expect pass "_FILE variable under /run/secrets" "[$(container app "$loop" '["DB_PASSWORD_FILE=/run/secrets/database_password"]' true)]"
+
+# c. read-only root filesystem
+expect fail "writable root with --read-only" "[$(container app "$loop" '[]' false)]" --read-only
+expect fail "ReadonlyRootfs missing with --read-only" '[{"Name":"/x","Config":{"Env":[]},"HostConfig":{},"NetworkSettings":{"Ports":{}}}]' --read-only
+
+# Fail closed on empty or invalid input and on a bad argument.
+expect fail "no containers" "[]"
+expect fail "not JSON" "not json"
+expect fail "unknown argument" "$good" --bogus
+
+# The message names the variable and never prints its value.
+msg="$(printf '%s\n' "[$(container app "$loop" '["DB_PASSWORD=hunter2-sentinel"]' true)]" | "$check" 2>&1 || true)"
+case "$msg" in
+  *DB_PASSWORD*) ;;
+  *)
+    echo "FAIL: message does not name the variable: $msg" >&2
+    failures=$((failures + 1))
+    ;;
+esac
+case "$msg" in
+  *hunter2-sentinel*)
+    echo "FAIL: message prints the value" >&2
+    failures=$((failures + 1))
+    ;;
+esac
+
+if [ "$failures" -ne 0 ]; then
+  echo "test-check-containers: $failures failure(s)" >&2
+  exit 1
+fi
+echo "test-check-containers: ok"

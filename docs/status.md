@@ -42,7 +42,7 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   key and rejects anonymous and wrong-key requests; `make-dev-secrets.sh` is idempotent (identical checksums on a second run), 0600/0700, and `secrets/` is git-ignored;
   `test-env.sh` prints the five `BRAIN_TEST_*` variables for the running stack. Only GitHub runners verify: the `compose-smoke` and `ci` jobs (including the service
   containers' health and the `needs` ordering), recorded on the PR. Not verified: the image under a Kubernetes or OpenShift security context (M12).
-  S3 store: SeaweedFS (Apache-2.0, actively released, `wget` for a healthcheck, file-based identities). Not MinIO (AGPL, maintenance mode, no maintained images).
+  S3 store: SeaweedFS (Apache-2.0, actively released, `wget` for a healthcheck, file-based identities). Not MinIO (AGPL, maintenance mode, no maintained images). These licence and maintenance statements are as understood when this was written, not re-verified; they are re-checked before anyone relies on them (for example before production, M12).
 - **M01-6 Implemented** (issue per work item, `scripts/agents/issues.py` reference parser, the merge-gate rule and warnings, `fix` and `start` scheduler lines, template and docs). Local: `python3 -m pytest scripts/agents/tests -q`, `uv sync --locked`, `uv run ruff check .`,
   `uv run ruff format --check .`, `uv run mypy`, `uv run pytest` (results in the pull request). Tests cover every reference form and false friends, the blockers (no reference, closes another issue), the pass with
   `Part of #N`, the warning for a PR that references only another issue, the `fix` and `start` lines, and issue integrity in the TOML. Not verified here: a live `merge_gate.py` run against a real pull request body (the PR itself is the first).
@@ -61,6 +61,14 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
 - **M01-8 Implemented** (work-file amendments after the M01-4 reviews: new item M01-7 with `docs/work/M01-7.md`; additive `### Amendments (M01-8)` subsections in `docs/work/M01-3.md` and
   `docs/work/M02-3.md` for the long-form secret mounts, short-lived readiness connections, store client settings and content-addressed blobs). Local: `python3 -m pytest scripts/agents/tests -q`
   passes with the two new items (shared files declared, issues unique, no cycles); `scripts/agents/schedule.py` runs. No product code changed.
+- **M01-7 Implemented** (`compose-smoke` and `compose.yaml`, `Dockerfile`, `.dockerignore`, `scripts/dev/{check-pinned-images,check-containers,check-build-context,make-dev-secrets}.sh` with `test-*.sh`, `docs/developer-commands.md`).
+  Decisions: `migrations/` is in the image (option a: `.dockerignore` allows it, the runtime stage copies it to `/app/migrations`, root-owned and read-only) and the smoke step runs `python -m brain.core.migrate upgrade` from the image against the Compose PostgreSQL;
+  `make-dev-secrets.sh` refuses a symlink (exit non-zero naming the path, before writing anything) and does not replace it; the duplicate short-form `postgres_password` mount of `brain` is dropped (the smoke step now reads `/run/secrets/database_password`);
+  the smoke container publishes on `127.0.0.1` only. Verified locally with Docker 29 and Compose 5 (the Compose stack up, every step of `compose-smoke` run by hand): `curl -fsS localhost:8000/readyz` returns
+  `{"status":"ok","checks":{"database":"ok"}}` and returns 503 (curl exit 22) with `postgres` stopped; the migration step prints `applied 0001_base`, then `up to date`. Each assertion was shown failing against a deliberately broken input and the stack restored afterwards:
+  a port published on `0.0.0.0`, a `DB_PASSWORD` variable and a `*_FILE` variable pointing at `/etc/passwd`, a `docker run` without `--read-only`, an untagged `registry.example:5000/team/postgres` (the old `awk` check let it pass), a symlinked `secrets/s3_access_key`
+  (target unchanged), and `!secrets/` added to `.dockerignore` (sentinel reached the probe context). The three `test-*.sh` scripts pass; `test-make-dev-secrets.sh` fails 32 checks against the previous script. No allow-list entry was needed for the stack's images' variables.
+  Only GitHub runners verify the `compose-smoke` and `ci` jobs (recorded on the PR). Not verified: the image under a Kubernetes or OpenShift security context (M12). The store's licence and maintenance statements are marked as not re-verified (re-check before M12).
 
 ## Waiting for the owner
 
