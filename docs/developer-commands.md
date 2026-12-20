@@ -34,6 +34,14 @@ uv run python -m brain.core.migrate upgrade              # apply pending migrati
 uv run python -m brain.core.migrate upgrade --dir PATH   # another directory
 ```
 
+The image carries `migrations/` (read-only, owned by root, readable by any user ID) at `/app/migrations`, which is the default
+`BRAIN_MIGRATIONS_DIR` there. Against the Compose stack, run the same command from the image, with the stack's settings and
+`database_password` secret (the stack must be up; `postgres` must be healthy):
+
+```bash
+BRAIN_UID=$(id -u) docker compose run --rm --no-deps brain python -m brain.core.migrate upgrade   # prints "applied 0001_base", then "up to date"
+```
+
 Migrations are forward-only, numbered from `0001` without gaps or duplicates, each applied once in its own transaction under a
 PostgreSQL advisory lock, and recorded in `schema_migrations(version, name, checksum, applied_at)`. A changed, renamed or
 missing applied file, a gap, a duplicate, or a pending file older than the latest applied one makes `upgrade` fail before it applies
@@ -51,11 +59,11 @@ BRAIN_UID=$(id -u) docker compose up -d --wait && curl -fsS localhost:8000/ready
 
 ```bash
 docker build -t brain:dev .                    # multi-stage image from uv.lock (uv sync --locked --no-dev)
-docker run --rm --read-only --tmpfs /tmp --user 12345:0 -p 8000:8000 brain:dev   # any user ID in group 0, read-only root
+docker run --rm --read-only --tmpfs /tmp --user 12345:0 -p 127.0.0.1:8000:8000 brain:dev   # any user ID in group 0, read-only root
 curl -fsS localhost:8000/healthz               # {"status":"ok"}
 ```
 
-The runtime stage has no compiler, no `uv` and no `pip`. It runs as user `10001` with group 0, and the default command
+The runtime stage has no compiler, no `uv` and no `pip`. It holds only `/app/.venv` and `/app/migrations`. It runs as user `10001` with group 0, and the default command
 is `python -m brain.api`. The image sets `BRAIN_HTTP_HOST=0.0.0.0` (the code default is `127.0.0.1`, which a published
 port cannot reach); `BRAIN_HTTP_PORT` stays `8000`. The service writes nothing to disk. Secrets are read only from
 files under `BRAIN_SECRETS_DIR` (default `/run/secrets`), never from environment variables.
@@ -70,15 +78,40 @@ docker compose down -v                           # stop and delete the stack's d
 
 - `make-dev-secrets.sh` creates `secrets/postgres_password`, `s3_access_key`, `s3_secret_key` and `s3_config.json`
   (mode 0600, directory 0700) and keeps any file that already exists. Delete a file to rotate it. It prints nothing
-  secret. Compose mounts these as `secrets:` files under `/run/secrets`.
+  secret. Compose mounts these as `secrets:` files under `/run/secrets` (`brain` sees `postgres_password` as
+  `database_password`). It never writes through a symlink: if `secrets/` or one of the four files is a symlink (or not a
+  regular file) it exits non-zero naming the path, before writing anything, and leaves the link alone; new files are written
+  to a temporary file in `secrets/` and renamed into place. Delete the link yourself if you want the script to create a file there.
 - Compose does not change the owner of a mounted file, so `brain` runs as your own user ID (`BRAIN_UID`, group 0).
   Without `BRAIN_UID` it runs as `10001`, which cannot read your 0600 files.
+- `BRAIN_UID=0` (what `$(id -u)` gives when you are root, or in some CI containers) runs `brain` as root. That drops the non-root
+  property the image is built for. It is acceptable only for this local dev stack. The recommended way is a non-root user who owns
+  `secrets/`; only that user's ID needs to read the 0600 files.
 - Services (all pinned to a version tag; ports are published on `127.0.0.1` only):
   `brain` 8000; `postgres` 16 on 5432 (user `brain`, database `brain`); `opensearch` 3.x single node on 9200 with the
-  security plugin off (acceptable only because it is loopback-only); `s3` (SeaweedFS, Apache-2.0) on 8333. Each has a
-  healthcheck and `brain` starts only when the other three are healthy.
+  security plugin off (acceptable only because it is loopback-only); `s3` (SeaweedFS) on 8333. Each has a
+  healthcheck and `brain` starts only when the other three are healthy. The licence (Apache-2.0) and maintenance statements about
+  SeaweedFS, and the reasons against MinIO, are as understood when this was written, not re-verified; re-check them before anyone
+  relies on them (for example before production, M12).
 - The dev stack is for local work only. Its credentials are generated on your machine, and the CI service containers
   use different, fixed synthetic ones.
+
+Checks that `compose-smoke` runs (all plain bash with `jq`, under `scripts/dev/`; each has a `test-*.sh` that you can run
+without Docker):
+
+```bash
+scripts/dev/test-check-pinned-images.sh && scripts/dev/test-check-containers.sh && scripts/dev/test-make-dev-secrets.sh
+docker compose config --images | scripts/dev/check-pinned-images.sh      # every image has a tag other than latest, or a digest
+docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh  # the stack: ports on 127.0.0.1 only; no PASSWORD/SECRET/TOKEN/... variable
+docker inspect <container> | scripts/dev/check-containers.sh --read-only # also: HostConfig.ReadonlyRootfs is true
+scripts/dev/check-build-context.sh                                       # the build context holds no secrets/ or .env* file
+```
+
+`check-pinned-images.sh` treats a registry port as a port, not a tag: `localhost:5000/img` is unpinned, `registry.example:5000/team/img:1.2`
+and `name@sha256:<digest>` are pinned. `check-containers.sh` allows a `*_FILE` variable that points under `/run/secrets` and nothing else
+that matches the pattern; its message names the variable and never prints the value. `check-build-context.sh` plants sentinel files in
+`secrets/` and as `.env.<random>`, builds `scripts/dev/context-probe.Dockerfile` (it copies the whole context) with the repository's
+`.dockerignore`, and fails if a sentinel or any top-level entry outside the allow-list is in it.
 
 ## Backend tests against real services
 
