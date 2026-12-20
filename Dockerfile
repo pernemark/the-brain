@@ -28,6 +28,10 @@ FROM ${PYTHON_IMAGE} AS runtime
 RUN useradd --uid 10001 --gid 0 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin brain \
     && python -m pip uninstall --yes pip
 COPY --from=builder /app/.venv /app/.venv
+# SQL migrations, for `python -m brain.core.migrate upgrade` run from the image (cwd /app, so the
+# default BRAIN_MIGRATIONS_DIR=migrations). Owned by root, read-only, readable by every user ID.
+COPY --chown=0:0 migrations /app/migrations
+RUN chmod -R a=rX /app/migrations
 ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

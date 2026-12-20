@@ -13,6 +13,8 @@
 # longer publishes maintained container images. SeaweedFS is actively released (monthly tags), the
 # image is Alpine with `wget` for a healthcheck, and it reads its S3 identities from a file, which
 # fits a Compose secret. Docker Hub tags are not immutable; pin by digest if you need that.
+# The licence and maintenance statements above are as understood when this was written, not
+# re-verified; they are re-checked before anyone relies on them (for example before production, M12).
 #
 # Ports are published on the loopback interface only. OpenSearch runs single-node with its
 # security plugin off: acceptable only because nothing outside this machine can reach it.
@@ -37,10 +39,7 @@ services:
       BRAIN_DATABASE_HOST: postgres
     # Long form: the container sees /run/secrets/database_password (the name the service reads),
     # while the generated file under secrets/ stays postgres_password, one file per secret.
-    # `postgres_password` stays mounted too, only because the compose-smoke step in ci.yml still
-    # reads that path; M01-7 owns ci.yml and can drop this line when it updates the step.
     secrets:
-      - postgres_password
       - source: postgres_password
         target: database_password
       - s3_access_key
