@@ -122,6 +122,19 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   amendment 4 fails with its rule (`namespaces`, `unknown-permission`, `evidence-valid`/`evidence-read-at`, `changes-complete`, `fetch-ref`, `deleted-not-present`, `replay-keys`, `key-unique`, `recreate-added`), as do
   the kit's other rules. Mutation check: 61 mutations of the grammar rules, evidence and namespace checks, value types, registry checks, the catalog hook, the secret-key refusal, the secret reader and every kit rule each
   turned a test red and were restored. Catalog files stay under the cap (`sources.py` 188 lines, `evidence.py` 119), so no split was needed (amendment 8). Not verified here: the `ci` job (recorded on the PR).
+  After the reviews of f16da70 (Architect FAIL, Agent review FAIL, Security review PASS with hardening), second round: `Change.collection_id` (optional, non-blank, the one carrier of an item's collection
+  in a sync; `FetchedItem` does not repeat it) with kit rule `change-collection`; `DiscoveredItem` needs `ref.path` for every status (revision optional), checked by the kit (`discover`); the kit accepts `ItemGone`
+  only for an item last reported deleted (`live-not-gone`), refuses a run that reported changes but fetched nothing or checked no evidence (`vacuous`), refuses `public` for an item the source denies
+  (`denied-not-public`), and replays every step's starting checkpoint after all later events (`replay-earlier`); `read_at`/`fetched_at` must be exactly `datetime` (a subclass with overridden comparison is
+  refused in the value types, the kit and `evidence.record`); `register` refuses a namespace another type already claims; `CheckedConnector.fetch` refuses a forged `content_hash` and an item over
+  `max_item_bytes` and returns an item rebuilt from its fields; the reader on a `Source` is scoped to the secret names under that source's `*_ref` keys, and the core's file reader
+  (`secret_refs.read_secret_file`, `brain.config.read_secret` unchanged) reads only a regular file of at most 64 KiB that resolves inside the secrets directory: a symlink leaving the directory is refused,
+  one inside it is read, because Kubernetes mounts secrets through `..data` symlinks; it is never opened if it is not a regular file. `canonical_url` must be an absolute `http`/`https` URL with a host, no credentials,
+  space or control character, at most 2048 characters; paths must be relative with no empty, `.` or `..` segment and no control character, at most 4096 characters (nothing is fetched here: URL fetching is the SSRF-guarded
+  layer of M04); `*_ref` keys must end in lower-case `_ref` at write and in `Source` (`Token_REF` refused); the grammar also refuses invisible characters outside `C*`/`Z*` (variation selectors, U+034F,
+  Hangul fillers, braille blank) and an id that starts with a combining mark. Local: `ruff`, format check and `mypy --strict` pass; `uv run pytest` 934 passed, 4 skipped (701 passed, 237 skipped without
+  the database); `tests/test_architecture.py` unchanged and green. Mutation check repeated with 110 mutations (the first 61 plus every new rule and every kit branch the security review listed), each red, restored.
+  Follow-up: compatibility forms in principal ids (fullwidth letters, ligatures) are accepted; they never equal another principal, so they only mislead displays (M03 mapping and display).
 
 - **M01 Implemented** (milestone; the M01 "done when" of the spec, run by the Verifier on main 42702b4, Docker 29.9.3, Compose 5.7.1): `Verification: PASS`. The real Compose stack came up healthy with `docker compose up -d --wait`;
   `/healthz` and `/readyz` answered 200; `/readyz` answered 503 with PostgreSQL stopped and 200 again after it was restarted; `python -m brain.core.migrate upgrade` ran twice from the image (applied, then up to date);
