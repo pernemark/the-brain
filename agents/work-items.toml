@@ -30,7 +30,7 @@ title = "feat(core): FastAPI service skeleton with settings, health and structur
 key = "M01-3"
 lane = "core"
 depends = ["M01-2", "M01-4"]
-shared = ["src/brain/config.py", "migrations/", "pyproject.toml", "uv.lock", "docs/developer-commands.md"]
+shared = ["src/brain/config.py", "compose.yaml", "migrations/", "pyproject.toml", "uv.lock", "docs/developer-commands.md"]
 title = "feat(core): database layer, migrations base and real-PostgreSQL test harness with network guard"
 
 [[item]]
@@ -61,10 +61,18 @@ security_critical = true
 title = "feat(core): connector API and shared contract test kit with a fake connector"
 
 [[item]]
+key = "M03-1"
+lane = "core"
+depends = ["M02-1", "M02-2"]
+security_critical = true
+shared = ["migrations/"]
+title = "feat(core): principal model, namespaces, service identities and identity adapter interfaces"
+
+[[item]]
 key = "M02-3"
 lane = "core"
 depends = ["M01-4", "M02-1"]
-shared = ["src/brain/config.py", "migrations/", "pyproject.toml", "uv.lock"]
+shared = ["compose.yaml", "src/brain/config.py", "migrations/", "pyproject.toml", "uv.lock"]
 title = "feat(core): S3-compatible content store adapter with versioned blobs and a fake"
 
 [[item]]
@@ -87,14 +95,6 @@ lane = "core"
 depends = ["M02-5"]
 shared = ["migrations/"]
 title = "feat(core): coverage inventory (discovered, indexed, stale, denied, skipped, failed)"
-
-[[item]]
-key = "M03-1"
-lane = "core"
-depends = ["M02-1"]
-security_critical = true
-shared = ["migrations/"]
-title = "feat(core): principal model, namespaces, service identities and identity adapter interfaces"
 
 [[item]]
 key = "M03-2"

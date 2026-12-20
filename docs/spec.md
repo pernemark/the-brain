@@ -24,7 +24,7 @@ Nothing in the product, its tests or its fixtures names a particular company. An
 - **D10. Relationships carry evidence.** A relationship stores subject, predicate, object, source revision, anchor, extraction method and review status. Inferred relationships are candidates with evidence, and conflicting evidence stays visible.
 - **D11. Fetched content is evidence, not instructions.** Content returned to an agent is marked as untrusted evidence.
 - **D12. Public by construction.** The repository is public. No private or company content enters it (`CLAUDE.md`).
-- **D13. Deletion and revocation are immediate.** An item deleted at its source, or whose access is revoked, becomes invisible at once (D5). Physical purge of stored copies, renders and index entries follows a retention policy the owner sets.
+- **D13. Deletion and revocation take effect when observed.** An item deleted at its source, or whose access is revoked, becomes invisible as soon as the platform observes it (a sync, a reconciliation or a permission read), in the same transaction that records it. Until it is observed, the permission freshness window (D5) bounds the exposure. Physical purge of stored copies, renders and index entries follows a retention policy the owner sets.
 
 ## 3. Source types
 

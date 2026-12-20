@@ -6,7 +6,8 @@ A PR may merge only when, at its current head commit:
   * an `Agent review` PASS and an `Architect review` PASS exist, and a `Security review` PASS when
     the item is security-critical, each from the model class `agents/models.toml` gives that role
     for the tier (compared without regard to case);
-  * no FAIL names the head.
+  * no FAIL names the head;
+  * its item has not already been merged by another pull request.
 """
 
 from __future__ import annotations
@@ -62,7 +63,10 @@ def required_kinds(security_critical: bool) -> tuple[str, ...]:
     return KINDS if security_critical else ("Agent", "Architect")
 
 
-def merge_blockers(pr: PR, security_critical: bool, models: dict[str, str]) -> list[str]:
+def merge_blockers(
+    pr: PR, security_critical: bool, models: dict[str, str], merged: frozenset[str] = frozenset()
+) -> list[str]:
+    """`merged` is the set of item keys whose pull request already merged (an item merges once)."""
     blockers: list[str] = []
     if pr.state != "open":
         blockers.append(f"pull request is {pr.state}")
@@ -72,6 +76,8 @@ def merge_blockers(pr: PR, security_critical: bool, models: dict[str, str]) -> l
         blockers.append(f"base is {pr.base}, not main")
     if pr.key is None:
         blockers.append("branch name carries no work item key (<key>-<slug>)")
+    elif pr.key in merged:
+        blockers.append(f"item {pr.key} is already merged by another pull request")
     for name in REQUIRED_CHECKS:
         state = pr.checks.get(name, "missing")
         if state != "success":

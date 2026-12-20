@@ -115,14 +115,26 @@ def prepared_keys() -> set[str]:
     return {Path(n).stem.upper() for n in names if Path(n).stem.upper() != "README"}
 
 
+def merged_keys(closed_pulls: list[dict]) -> set[str]:
+    """Item keys of closed pull requests that were merged (`merged_at` set); a closed, unmerged
+    pull request does not count. The key comes from the branch, or the body for a keyless branch."""
+    found: set[str] = set()
+    for pull in closed_pulls:
+        key = key_for_pull(pull["head"]["ref"], pull.get("body"))
+        if key and pull.get("merged_at"):
+            found.add(key)
+    return found
+
+
+def load_merged(repo: str) -> set[str]:
+    return merged_keys(pages(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc", limit=30))
+
+
 def load_state(repo: str) -> State:
     state = State(prepared=prepared_keys())
     for pull in pages(f"repos/{repo}/pulls?state=open"):
         state.open_prs.append(load_pr(repo, pull["number"]))
-    for pull in pages(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc", limit=30):
-        key = key_for_pull(pull["head"]["ref"], pull.get("body"))
-        if key and pull.get("merged_at"):
-            state.merged.add(key)
+    state.merged = load_merged(repo)
     for branch in pages(f"repos/{repo}/branches"):
         key = key_from_branch(branch["name"])
         if key:

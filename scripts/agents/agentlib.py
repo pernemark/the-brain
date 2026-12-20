@@ -79,12 +79,13 @@ def key_from_branch(branch: str) -> str | None:
 
 def key_for_pull(branch: str, body: str | None) -> str | None:
     """The item key of a pull request: the branch key wins; otherwise a body line that is exactly
-    `Work item: <KEY>` (for a branch that cannot carry one, such as the bootstrap PR's)."""
+    `Work item: <KEY>` (for a branch that cannot carry one, such as the bootstrap PR's). Two lines
+    naming different keys are ambiguous and give None; the same key twice is fine."""
     from_branch = key_from_branch(branch)
     if from_branch:
         return from_branch
-    match = BODY_KEY.search(body or "")
-    return match[1].upper() if match else None
+    keys = {k.upper() for k in BODY_KEY.findall(body or "")}
+    return keys.pop() if len(keys) == 1 else None  # two different keys are ambiguous: no key
 
 
 def paths_overlap(a: str, b: str) -> bool:

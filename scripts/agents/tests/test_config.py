@@ -116,6 +116,11 @@ def test_body_line_supplies_the_key_only_when_the_branch_has_none():
     assert key_for_pull("claude/foo", "no key here") is None
 
 
+def test_two_different_body_keys_are_ambiguous_but_the_same_key_twice_is_fine():
+    assert key_for_pull("claude/foo", "Work item: M01-0\nWork item: M01-1") is None
+    assert key_for_pull("claude/foo", "Work item: M01-0\nWork item: m01-0") == "M01-0"
+
+
 def test_body_key_for_an_unknown_item_is_still_just_a_key():
     assert key_for_pull("claude/foo", "Work item: M99-9") == "M99-9"
     assert "M99-9" not in config.items  # the gate reports "no such work item"

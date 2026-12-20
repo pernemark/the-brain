@@ -53,3 +53,29 @@ def test_draft_wrong_base_and_unkeyed_branch_block():
     p = pr(AGENT, ARCH)
     p.key = None
     assert merge_blockers(p, False, MODELS)
+
+
+def test_an_item_already_merged_by_another_pull_request_blocks():
+    out = merge_blockers(pr(AGENT, ARCH), False, MODELS, frozenset({"M01-1"}))
+    assert any("already merged" in b for b in out)
+    assert merge_blockers(pr(AGENT, ARCH), False, MODELS, frozenset({"M01-2"})) == []
+
+
+def _closed(ref, body=None, merged_at="2026-01-01T00:00:00Z"):
+    return {"head": {"ref": ref}, "body": body, "merged_at": merged_at}
+
+
+def test_merged_scan_requires_merged_at():
+    from ghstate import merged_keys
+
+    pulls = [_closed("m02-3-store", merged_at=None), _closed("m02-4-queue")]
+    assert merged_keys(pulls) == {"M02-4"}
+
+
+def test_merged_scan_reads_the_body_key_for_a_keyless_branch():
+    from ghstate import merged_keys
+
+    pulls = [_closed("claude/boot", "Work item: M01-0"), _closed("claude/x", "no key"),
+             _closed("claude/y", "Work item: M01-1\nWork item: M01-2")]
+    assert merged_keys(pulls) == {"M01-0"}
+    assert merged_keys([_closed("claude/z", "Work item: M01-5", merged_at=None)]) == set()

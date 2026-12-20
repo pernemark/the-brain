@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agentlib import load
-from ghstate import default_repo, gh, load_pr
+from ghstate import default_repo, gh, load_merged, load_pr
 from reviews import merge_blockers
 
 
@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     config = load()
     item = config.items.get(pr.key or "")
     sc = bool(item and item.security_critical)
-    blockers = merge_blockers(pr, sc, config.verdict_models(sc))
+    blockers = merge_blockers(pr, sc, config.verdict_models(sc), frozenset(load_merged(repo)))
     if item is None and not blockers:
         blockers.append("no such work item in agents/work-items.toml")
     if blockers:
