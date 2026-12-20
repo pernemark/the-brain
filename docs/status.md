@@ -8,7 +8,7 @@ Agents update this file with every merge.
 
 | Milestone | State | Evidence |
 |---|---|---|
-| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 not started; follow-up items M01-7 and M01-8 not started; M01-6 (issue-linked work items) **Implemented**, see below |
+| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 not started; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) not started, M01-8 (work-file amendments, issue #24) **Implemented**, see below |
 | M02 Catalog and ingestion engine | Not started | |
 | M03 Permissions | Not started | |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
@@ -58,6 +58,9 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   `{"status":"ok","checks":{"database":"ok"}}` and answered 503 with PostgreSQL stopped; no secret is in the container environment or logs. Only GitHub runners verify: the `ci` job with its service containers and IPv6 sockets.
   Follow-ups for M01-7: `.dockerignore` keeps `migrations/` out of the image, so the container cannot run `upgrade` yet; a `/readyz` step for `compose-smoke`; the `compose-smoke` step still reads `/run/secrets/postgres_password`,
   so `brain` mounts that secret under both names until the step changes.
+- **M01-8 Implemented** (work-file amendments after the M01-4 reviews: new item M01-7 with `docs/work/M01-7.md`; additive `### Amendments (M01-8)` subsections in `docs/work/M01-3.md` and
+  `docs/work/M02-3.md` for the long-form secret mounts, short-lived readiness connections, store client settings and content-addressed blobs). Local: `python3 -m pytest scripts/agents/tests -q`
+  passes with the two new items (shared files declared, issues unique, no cycles); `scripts/agents/schedule.py` runs. No product code changed.
 
 ## Waiting for the owner
 

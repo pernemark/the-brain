@@ -143,3 +143,18 @@ lane = "agents"
 depends = ["M01-0"]
 shared = ["AGENTS.md"]
 title = "feat(agents): issue-linked work items; the merge gate requires an issue reference"
+
+[[item]]
+key = "M01-7"
+issue = 23
+lane = "infra"
+depends = ["M01-3"]
+shared = [".github/workflows/ci.yml", "compose.yaml", "Dockerfile", "docs/developer-commands.md"]
+title = "build: harden the M01-4 stack (readyz smoke step, smoke assertions, symlink-safe dev secrets, wording)"
+
+[[item]]
+key = "M01-8"
+issue = 24
+lane = "cross"
+depends = ["M01-0"]
+title = "docs(work): amend M01-3 and M02-3 work files and add M01-7 after the M01-4 reviews"
