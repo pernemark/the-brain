@@ -21,8 +21,8 @@ async def _boom() -> bool:
     raise RuntimeError("secret-sentinel-text")
 
 
-def test_default_checks_are_empty_at_m01_2() -> None:
-    assert default_checks(Settings()) == {}
+def test_default_checks_include_the_database() -> None:
+    assert list(default_checks(Settings())) == ["database"]
 
 
 async def test_run_checks_reports_each_check() -> None:

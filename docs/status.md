@@ -8,7 +8,7 @@ Agents update this file with every merge.
 
 | Milestone | State | Evidence |
 |---|---|---|
-| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 and M01-5 not started; M01-6 (issue-linked work items) **Implemented**, see below |
+| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 not started; follow-up items M01-7 and M01-8 not started; M01-6 (issue-linked work items) **Implemented**, see below |
 | M02 Catalog and ingestion engine | Not started | |
 | M03 Permissions | Not started | |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
@@ -46,6 +46,18 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
 - **M01-6 Implemented** (issue per work item, `scripts/agents/issues.py` reference parser, the merge-gate rule and warnings, `fix` and `start` scheduler lines, template and docs). Local: `python3 -m pytest scripts/agents/tests -q`, `uv sync --locked`, `uv run ruff check .`,
   `uv run ruff format --check .`, `uv run mypy`, `uv run pytest` (results in the pull request). Tests cover every reference form and false friends, the blockers (no reference, closes another issue), the pass with
   `Part of #N`, the warning for a PR that references only another issue, the `fix` and `start` lines, and issue integrity in the TOML. Not verified here: a live `merge_gate.py` run against a real pull request body (the PR itself is the first).
+- **M01-3 Implemented** (`brain.core.db` psycopg 3 async pool and `database` readiness check, `brain.core.migrate` and `migrations/0001_base.sql`, `brain.testing.{netguard,services,postgres}`,
+  `brain` service wired to PostgreSQL in `compose.yaml`). Local, against a real PostgreSQL 16.16 container from the dev Compose stack: `uv run ruff check .`, `uv run ruff format --check .` and
+  `uv run mypy` (strict) pass; `uv run pytest` 147 passed with the two OpenSearch and object-store tests failing only because those containers could not be pulled here (Docker Hub rate limit);
+  without `BRAIN_TEST_DATABASE_URL` 35 tests skip locally and the same run with `CI=true` fails them; `uv run python scripts/dev/audit.py` reports no known vulnerabilities. Covered by tests:
+  each migration applied once in its own transaction and recorded, three concurrent `upgrade` runs apply each file once, `upgrade` twice is a no-op, a modified, renamed or missing applied file, a gap, a
+  duplicate, a malformed name and an out-of-order history each fail with nothing applied, a failing migration rolls back and releases the lock; `/readyz` is 503 with an unreachable loopback DSN, a
+  wrong password and a missing secret file, and 200 with the real database; the password is read only from the `database_password` file, is ignored in the environment, and never appears in `repr`,
+  exceptions, logs, `/readyz` bodies or the migrate CLI output; the network guard blocks `192.0.2.1`, `2001:db8::1` (rule tested without an IPv6 socket, this sandbox has none), names, `sendto` and `sendmsg`,
+  also through `asyncio.open_connection`, allows loopback, has no allowance for `BRAIN_TEST_*` hosts, never resolves a name, and a suite run without it fails. Only GitHub runners verify: the three real
+  services in `tests/core/test_services.py` (OpenSearch and object store), and IPv6 sockets. Not verified: `curl -fsS localhost:8000/readyz` in the full Compose stack, see the pull request for what ran.
+  Follow-ups for M01-7: `.dockerignore` keeps `migrations/` out of the image, so the container cannot run `upgrade` yet; a `/readyz` step for `compose-smoke`; the `compose-smoke` step still reads `/run/secrets/postgres_password`,
+  so `brain` mounts that secret under both names until the step changes.
 
 ## Waiting for the owner
 

@@ -22,6 +22,31 @@ curl -s localhost:8000/healthz                     # {"status":"ok"}
 Defaults: `BRAIN_HTTP_HOST=127.0.0.1` (set `0.0.0.0` in a container), `BRAIN_HTTP_PORT=8000`, `BRAIN_LOG_LEVEL=INFO`,
 `BRAIN_SECRETS_DIR=/run/secrets`. Logs are one JSON object per line on stdout.
 
+## Database and migrations
+
+The service reads PostgreSQL settings from `BRAIN_DATABASE_HOST` (default `127.0.0.1`), `BRAIN_DATABASE_PORT` (5432),
+`BRAIN_DATABASE_NAME` (`brain`), `BRAIN_DATABASE_USER` (`brain`), `BRAIN_DATABASE_CONNECT_TIMEOUT`,
+`BRAIN_DATABASE_POOL_MIN`/`BRAIN_DATABASE_POOL_MAX` and `BRAIN_MIGRATIONS_DIR` (default `migrations`). The password is only
+the secret file `database_password` in `BRAIN_SECRETS_DIR`. Compose mounts the generated `postgres_password` file under that name.
+
+```bash
+uv run python -m brain.core.migrate upgrade              # apply pending migrations/NNNN_<slug>.sql (needs the secret and settings above)
+uv run python -m brain.core.migrate upgrade --dir PATH   # another directory
+```
+
+Migrations are forward-only, numbered from `0001` without gaps or duplicates, each applied once in its own transaction under a
+PostgreSQL advisory lock, and recorded in `schema_migrations(version, name, checksum, applied_at)`. A changed, renamed or
+missing applied file, a gap, a duplicate, or a pending file older than the latest applied one makes `upgrade` fail before it applies
+anything. Never edit an applied file; add a new migration. A file must not contain its own `BEGIN` or `COMMIT`.
+`/readyz` includes a `database` check (a fresh connection and `SELECT 1`, 3 s timeout) and is 503 while PostgreSQL is down.
+
+Check `/readyz` against the Compose stack (the `brain` container needs the image from `docker compose build`; run migrations
+first only if you want tables, `/readyz` needs none):
+
+```bash
+BRAIN_UID=$(id -u) docker compose up -d --wait && curl -fsS localhost:8000/readyz   # {"status":"ok","checks":{"database":"ok"}}
+```
+
 ## Container image
 
 ```bash
@@ -65,7 +90,14 @@ eval "$(scripts/dev/test-env.sh)" && uv run pytest
 `scripts/dev/test-env.sh` prints `export` lines built from `secrets/` for the running dev stack; the output contains
 secrets, so use it only with `eval`. The CI `ci` job sets the same variables for its throwaway service containers, using
 fixed synthetic values (commented in `.github/workflows/ci.yml`). Backend tests skip when a variable is unset locally and
-fail in CI (M01-3 adds the code that reads them).
+fail in CI (`brain.testing.services` reads them: a missing variable skips the test locally and fails it when `CI=true`).
+
+Each test session gets a fresh database `brain_test_<random>` on that server with every migration applied, dropped at the end
+(`brain.testing.postgres`; the URL's role needs `CREATEDB`). Tests use the `pg_conn` fixture (rolled back after each test), or
+`empty_database_url` for a database of their own. The network guard (`brain.testing.netguard`) is installed from
+`tests/conftest.py` for the whole run: it blocks every non-loopback `connect`, `connect_ex` and `sendto` with
+`NetworkAccessBlocked`, never resolves names, and has no allowance for any host, so the `BRAIN_TEST_*` services must be
+published on the loopback interface (the Compose stack and the CI service containers are). It sees Python sockets only; libpq (psycopg) opens its own.
 
 | Variable | Meaning |
 |---|---|

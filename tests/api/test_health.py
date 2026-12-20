@@ -26,7 +26,9 @@ async def _boom() -> bool:
 
 
 def _client(checks: dict[str, Check] | None = None) -> httpx.AsyncClient:
-    transport = httpx.ASGITransport(app=create_app(Settings(), checks), raise_app_exceptions=False)
+    transport = httpx.ASGITransport(
+        app=create_app(Settings(), {} if checks is None else checks), raise_app_exceptions=False
+    )
     return httpx.AsyncClient(transport=transport, base_url="http://test")
 
 
