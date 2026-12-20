@@ -12,9 +12,10 @@ from brain.testing.postgres import (
 def test_session_database_is_fresh_and_migrated(migrated_database_url: str) -> None:
     assert database_name(migrated_database_url).startswith("brain_test_")
     with psycopg.connect(migrated_database_url) as conn:
-        assert conn.execute("SELECT version, name FROM schema_migrations").fetchall() == [
-            (1, "base")
-        ]
+        # Every shipped migration, applied in order: the base first, later ones added by items.
+        applied = conn.execute("SELECT version, name FROM schema_migrations ORDER BY 1").fetchall()
+        assert applied[0] == (1, "base")
+        assert [version for version, _ in applied] == list(range(1, len(applied) + 1))
         assert conn.execute("SELECT count(*) FROM brain_instance").fetchone() == (1,)
 
 

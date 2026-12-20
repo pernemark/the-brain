@@ -1,0 +1,131 @@
+"""Sources and their collections (spec D1: every item names its source instance).
+
+``config`` holds no secrets: a credential is a ``credential_ref`` naming a secret file. A key whose
+name looks like a secret value is refused, at any depth, unless it ends in ``_ref``.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from brain.core.catalog.errors import InvalidInput, SourceConflict
+
+_SECRET_KEY = re.compile(r"password|passwd|secret|token|api[_-]?key|private[_-]?key|credential")
+_COLUMNS = (
+    "id, connector_type, name, config, schedule, reconcile_schedule, "
+    "enabled, created_at, updated_at"
+)
+
+
+@dataclass(frozen=True)
+class Source:
+    id: UUID
+    connector_type: str
+    name: str
+    config: dict[str, Any]
+    schedule: str | None
+    reconcile_schedule: str | None
+    enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+    def __repr__(self) -> str:
+        return f"<Source {self.id}>"  # config and name stay out of logs
+
+
+@dataclass(frozen=True)
+class Collection:
+    id: UUID
+    source_id: UUID
+    external_id: str
+    name: str
+
+
+def _check_config(value: object) -> None:
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if not isinstance(key, str):
+                raise InvalidInput("config keys must be strings")
+            lowered = key.lower()
+            if _SECRET_KEY.search(lowered) and not lowered.endswith("_ref"):
+                raise InvalidInput("config must not hold secrets: use a credential_ref")
+            _check_config(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            _check_config(inner)
+
+
+def _source(row: tuple[Any, ...]) -> Source:
+    return Source(*row)
+
+
+async def upsert(
+    conn: psycopg.AsyncConnection[Any],
+    *,
+    name: str,
+    connector_type: str,
+    config: dict[str, Any] | None = None,
+    schedule: str | None = None,
+    reconcile_schedule: str | None = None,
+    enabled: bool = True,
+) -> Source:
+    """Create the source named ``name``, or update its settings; the connector type is fixed.
+
+    Applying the same call again changes nothing but ``updated_at``. A different connector type for
+    an existing name raises :class:`SourceConflict`.
+    """
+    if not name.strip() or not connector_type.strip():
+        raise InvalidInput("source name and connector type must not be blank")
+    stored = {} if config is None else config
+    _check_config(stored)
+    async with conn.transaction():
+        cursor = await conn.execute(
+            f"INSERT INTO sources (name, connector_type, config, schedule, reconcile_schedule, "
+            f"enabled) VALUES (%s, %s, %s, %s, %s, %s) "
+            f"ON CONFLICT (name) DO UPDATE SET config = EXCLUDED.config, "
+            f"schedule = EXCLUDED.schedule, reconcile_schedule = EXCLUDED.reconcile_schedule, "
+            f"enabled = EXCLUDED.enabled, updated_at = now() "
+            f"WHERE sources.connector_type = EXCLUDED.connector_type RETURNING {_COLUMNS}",
+            (name, connector_type, Jsonb(stored), schedule, reconcile_schedule, enabled),
+        )
+        row = await cursor.fetchone()
+    if row is None:
+        raise SourceConflict("a source with this name has another connector type")
+    return _source(row)
+
+
+async def get(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> Source | None:
+    cursor = await conn.execute(f"SELECT {_COLUMNS} FROM sources WHERE id = %s", (source_id,))
+    row = await cursor.fetchone()
+    return None if row is None else _source(row)
+
+
+async def get_by_name(conn: psycopg.AsyncConnection[Any], name: str) -> Source | None:
+    cursor = await conn.execute(f"SELECT {_COLUMNS} FROM sources WHERE name = %s", (name,))
+    row = await cursor.fetchone()
+    return None if row is None else _source(row)
+
+
+async def upsert_collection(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str, name: str
+) -> Collection:
+    """Create the collection ``(source_id, external_id)`` or update its name; idempotent."""
+    if not external_id.strip():
+        raise InvalidInput("collection external id must not be blank")
+    async with conn.transaction():
+        cursor = await conn.execute(
+            "INSERT INTO collections (source_id, external_id, name) VALUES (%s, %s, %s) "
+            "ON CONFLICT (source_id, external_id) DO UPDATE SET name = EXCLUDED.name "
+            "RETURNING id, source_id, external_id, name",
+            (source_id, external_id, name),
+        )
+        row = await cursor.fetchone()
+    assert row is not None  # an upsert always returns its row
+    return Collection(*row)

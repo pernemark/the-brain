@@ -9,7 +9,7 @@ Agents update this file with every merge.
 | Milestone | State | Evidence |
 |---|---|---|
 | M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 (architecture tests) **Implemented**, see below; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) **Implemented**, see below, M01-8 (work-file amendments, issue #24) **Implemented**, see below |
-| M02 Catalog and ingestion engine | Not started | |
+| M02 Catalog and ingestion engine | In progress | M02-1 (catalog schema, issue #10) **Implemented**, see below |
 | M03 Permissions | Not started | |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
 
@@ -85,6 +85,27 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   and the `ci` run on this PR.
   Not verified: runtime enforcement (out of scope); ADR 0003 rule 5 (adapters and fakes) stays a review check.
   Follow-ups: a rule that `tests/` and `brain.testing` build PostgreSQL connections only from the fixtures or `services.database_url()` (no `psycopg.connect(` outside `brain.core.db`, `brain.testing` and a documented allow-list) is outside the M01-5 scope (rules for `tests/` are out) and needs a work item; today `tests/core/` calls `psycopg.connect` with URLs from the fixtures.
+
+- **M02-1 Implemented** (`migrations/0002_catalog.sql`, `brain.core.catalog` with `sources`, `assets`, `revisions`, `evidence` and `errors`, `tests/core/catalog/`). Local, with PostgreSQL 16.16 in a container:
+  `uv run ruff check .`, `uv run ruff format --check .` and `uv run mypy` (strict) pass; `uv run pytest` a full run of 489 passed, 4 skipped (services not started here); `tests/core/catalog` 173 passed; `tests/test_architecture.py` passes
+  (the evidence table is named only in `evidence.py`; every file under 300 lines). Covered on real PostgreSQL: the columns of all six tables, UUID keys and `timestamptz` times; every unique key, CHECK and foreign key
+  with a violating insert that names the constraint; no orphan revision, change or evidence row, no cross-asset or cross-source pointer, `ON DELETE` (an asset's own history cascades, a source or collection with assets,
+  a current revision and current evidence cannot be deleted); the migration on an empty database, after the base only, and through `python -m brain.core.migrate upgrade`; the same change applied twice and by 8 concurrent
+  connections (12 rounds) leaves one asset, one revision and one change row; rename keeps the asset id and revisions and logs old and new path; deletion sets `deleted_at` and logs `deleted` in one transaction (equal
+  transaction time), a later `added` clears it and logs `restored`, while a stale `changed` or `renamed` leaves it deleted and is logged `ignored`; a log row that fails rolls the asset change back; `evidence.record` stores the row and moves `current_evidence_id` in one transaction,
+  refuses naive and future `read_at`, empty, whitespace and unnormalised principals and principals on `unknown` or `error`, and puts no principal or row text in any error. Mutation check (each turned the named tests red and was
+  restored): `ON CONFLICT` removed from the asset insert and from the revision insert, `FOR UPDATE` removed, the transaction removed from `apply_change` and from `record`, the change-key unique constraint dropped, the
+  hash CHECK relaxed, the future and naive `read_at` checks removed, the stale-evidence guard removed, the connector-type guard of `sources.upsert` removed; after the review fixes, the logging of an ignored key removed, restoring on any non-delete kind, and the tombstone `ON CONFLICT` removed.
+  Decisions not fixed by the work file, for the Architect to fold into `docs/work/M02-1.md` after the merge: (a) `change_key` is supplied by the connector (one per observed event) and every change that reaches an asset row, applied or
+  not, logs its key, so a key already logged for the asset is a no-op forever (a delete replayed after a restore does not delete again); (b) a change that alters nothing is logged with a sixth log kind `ignored` (criterion 1 lists five),
+  added to the `asset_changes.kind` CHECK; (c) only `added` restores a deleted asset (criterion 5): a stale `changed` or `renamed` after a deletion, or a second `deleted`, is `ignored` and touches nothing, not even `deleted_at`; (d) a `deleted`
+  for an asset never seen creates a tombstone (already deleted, `path` is the reported path or else the external id) and logs `deleted`, so the deletion is recorded and its key consumed; an `added` after it logs `restored`; keys are scoped
+  to one asset, and nothing is stored for a change that raises; (e) `record` (criterion 6) always inserts the row, but `current_evidence_id` moves only when the new `read_at` is the same or newer than the current evidence's, so a late
+  report cannot undo a revocation; (f) a path that differs on a live asset is logged `renamed` whatever kind the source reported; the current-revision pointer follows the latest revision observed whatever its crawl status; a
+  fetched revision seen again with another hash raises `RevisionConflict`; deleting a source
+  or collection that still has assets fails (physical purge stays an owner decision, D13); `config` keys that look like secrets are refused unless they end in `_ref`. `evidence.validated_principals` is the single hook where M02-2
+  plugs in `brain.core.principals`; until then it accepts only strings with no surrounding whitespace or control characters. The existing tests that expected exactly one applied migration now accept the shipped list.
+  Not verified here: the `ci` job (recorded on the PR); the OpenSearch and object-store services (not used by this item).
 
 ## Waiting for the owner
 
