@@ -1,0 +1,141 @@
+# Development stack for The Brain (M01-4): the service plus PostgreSQL, OpenSearch and an
+# S3-compatible store (spec section 4). Local use only; production is Kubernetes or OpenShift.
+#
+#   scripts/dev/make-dev-secrets.sh                  # random dev secrets in secrets/ (git-ignored)
+#   BRAIN_UID=$(id -u) docker compose up -d --wait   # build and start; waits for every healthcheck
+#
+# Secrets are Compose `secrets:` files, mounted under /run/secrets, never environment variables.
+# Compose does not change the owner or mode of a mounted file, so `brain` runs as your own user ID
+# (BRAIN_UID, group 0) to be able to read the 0600 files. The image itself runs as any user ID.
+#
+# Every image is pinned to a version tag (no `latest`). Choice of the S3-compatible store: SeaweedFS
+# (Apache-2.0). Not MinIO: its community edition is AGPL-3.0, has been in maintenance mode, and no
+# longer publishes maintained container images. SeaweedFS is actively released (monthly tags), the
+# image is Alpine with `wget` for a healthcheck, and it reads its S3 identities from a file, which
+# fits a Compose secret. Docker Hub tags are not immutable; pin by digest if you need that.
+#
+# Ports are published on the loopback interface only. OpenSearch runs single-node with its
+# security plugin off: acceptable only because nothing outside this machine can reach it.
+
+name: brain
+
+services:
+  brain:
+    build:
+      context: .
+    image: brain:dev
+    user: "${BRAIN_UID:-10001}:0"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8000:8000"
+    secrets:
+      - postgres_password
+      - s3_access_key
+      - s3_secret_key
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16.16-bookworm
+    environment:
+      POSTGRES_USER: brain
+      POSTGRES_DB: brain
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U brain -d brain"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  opensearch:
+    image: opensearchproject/opensearch:3.10.1
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 20s
+
+  s3:
+    image: chrislusf/seaweedfs:4.58
+    # The image drops to its own user, which cannot read a 0600 file owned by you. The wrapper (still
+    # root) copies the secret file to a private tmpfs path owned by that user, then starts the image
+    # entrypoint. Telemetry is off: no outbound reporting from a dev stack.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - install -m 0400 -o seaweed -g seaweed /run/secrets/s3_config /tmp/s3_config.json && exec /entrypoint.sh "$$@"
+      - s3-entrypoint
+    command:
+      - server
+      - -dir=/data
+      - -ip.bind=0.0.0.0
+      - -master.telemetry=false
+      - -s3
+      - -s3.port=8333
+      - -s3.config=/tmp/s3_config.json
+    tmpfs:
+      - /tmp
+    secrets:
+      - s3_config
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - s3-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9333/cluster/status && nc -z localhost 8333"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  s3_access_key:
+    file: ./secrets/s3_access_key
+  s3_secret_key:
+    file: ./secrets/s3_secret_key
+  s3_config:
+    file: ./secrets/s3_config.json
+
+volumes:
+  postgres-data:
+  opensearch-data:
+  s3-data:

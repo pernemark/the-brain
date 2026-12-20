@@ -1,0 +1,8 @@
+# Allow-list: the build context holds only what the Dockerfile copies.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+**/__pycache__
+**/*.pyc
