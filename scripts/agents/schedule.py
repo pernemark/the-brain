@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agentlib import Config, Item, lanes_overlap, load, paths_overlap
 from ghstate import State, default_repo, load_state
-from reviews import PR, merge_blockers, required_kinds
+from reviews import PR, merge_blockers, merge_warnings, required_kinds
 
 WORK = ("fix", "review", "security-review", "integration-review", "merge", "prepare", "start")
 
@@ -51,8 +51,12 @@ def plan(config: Config, state: State, available: set[str] | None = None) -> lis
         sc, head = item.security_critical, pr.head
         models = config.verdict_models(sc)
         tag = f"PR#{pr.number} {item.key} sha={head}"
-        if pr.fails() or pr.checks_state() == "red":
-            why = "review FAIL" if pr.fails() else "check failed"
+        problem = pr.issue_check(item.issue).problem
+        if pr.fails() or pr.checks_state() == "red" or problem:
+            why = "review FAIL" if pr.fails() else "check failed" if pr.checks_state() == "red" else ""
+            if problem:
+                fix = "edit the pull request body, no new commit needed"
+                why = f"{why}; {problem} ({fix})" if why else f"{problem} ({fix})"
             dev = config.model_for("developer", sc)
             lines.append(gated(f"fix {tag} model={dev} reason={why}", dev, item.key))
         elif pr.checks_state() == "pending":
@@ -66,8 +70,9 @@ def plan(config: Config, state: State, available: set[str] | None = None) -> lis
                 lines.append(
                     gated(f"integration-review {tag} model={models['Architect']}", models["Architect"], item.key)
                 )
-            elif not todo and not merge_blockers(pr, sc, models):
-                lines.append(f"merge {tag}")
+            elif not todo and not merge_blockers(pr, sc, models, item_issue=item.issue):
+                warnings = merge_warnings(pr, item.issue)
+                lines.append(f"merge {tag}" + "".join(f" warning={w!r}" for w in warnings))
 
     running = {k for k in (*prs, *state.branches) if k not in state.merged}
     claimed_lanes = [config.items[k].lane for k in running if k in config.items]
@@ -101,7 +106,7 @@ def plan(config: Config, state: State, available: set[str] | None = None) -> lis
         ):
             continue
         lines.append(
-            gated(f"start {item.key} model={model} lane={item.lane} shared={','.join(sorted(wanted)) or '-'}", model, item.key)
+            gated(f"start {item.key} model={model} lane={item.lane} shared={','.join(sorted(wanted)) or '-'} issue=#{item.issue}", model, item.key)
         )
         claimed_lanes.append(item.lane)
         held |= wanted
