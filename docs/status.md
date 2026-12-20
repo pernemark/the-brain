@@ -47,15 +47,15 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   `uv run ruff format --check .`, `uv run mypy`, `uv run pytest` (results in the pull request). Tests cover every reference form and false friends, the blockers (no reference, closes another issue), the pass with
   `Part of #N`, the warning for a PR that references only another issue, the `fix` and `start` lines, and issue integrity in the TOML. Not verified here: a live `merge_gate.py` run against a real pull request body (the PR itself is the first).
 - **M01-3 Implemented** (`brain.core.db` psycopg 3 async pool and `database` readiness check, `brain.core.migrate` and `migrations/0001_base.sql`, `brain.testing.{netguard,services,postgres}`,
-  `brain` service wired to PostgreSQL in `compose.yaml`). Local, against a real PostgreSQL 16.16 container from the dev Compose stack: `uv run ruff check .`, `uv run ruff format --check .` and
-  `uv run mypy` (strict) pass; `uv run pytest` 147 passed with the two OpenSearch and object-store tests failing only because those containers could not be pulled here (Docker Hub rate limit);
+  `brain` service wired to PostgreSQL in `compose.yaml`). Local, with Docker against the dev Compose stack (PostgreSQL 16.16, OpenSearch 3.10.1, SeaweedFS 4.58): `uv run ruff check .`, `uv run ruff format --check .` and
+  `uv run mypy` (strict) pass; `uv run pytest` 149 passed, 2 skipped (IPv6 sockets are missing in this sandbox);
   without `BRAIN_TEST_DATABASE_URL` 35 tests skip locally and the same run with `CI=true` fails them; `uv run python scripts/dev/audit.py` reports no known vulnerabilities. Covered by tests:
   each migration applied once in its own transaction and recorded, three concurrent `upgrade` runs apply each file once, `upgrade` twice is a no-op, a modified, renamed or missing applied file, a gap, a
   duplicate, a malformed name and an out-of-order history each fail with nothing applied, a failing migration rolls back and releases the lock; `/readyz` is 503 with an unreachable loopback DSN, a
   wrong password and a missing secret file, and 200 with the real database; the password is read only from the `database_password` file, is ignored in the environment, and never appears in `repr`,
   exceptions, logs, `/readyz` bodies or the migrate CLI output; the network guard blocks `192.0.2.1`, `2001:db8::1` (rule tested without an IPv6 socket, this sandbox has none), names, `sendto` and `sendmsg`,
-  also through `asyncio.open_connection`, allows loopback, has no allowance for `BRAIN_TEST_*` hosts, never resolves a name, and a suite run without it fails. Only GitHub runners verify: the three real
-  services in `tests/core/test_services.py` (OpenSearch and object store), and IPv6 sockets. Not verified: `curl -fsS localhost:8000/readyz` in the full Compose stack, see the pull request for what ran.
+  also through `asyncio.open_connection`, allows loopback, has no allowance for `BRAIN_TEST_*` hosts, never resolves a name, and a suite run without it fails. `docker compose up -d --wait` brought the stack healthy with the `brain` container reading `/run/secrets/database_password`, `curl -fsS localhost:8000/readyz` answered
+  `{"status":"ok","checks":{"database":"ok"}}` and answered 503 with PostgreSQL stopped; no secret is in the container environment or logs. Only GitHub runners verify: the `ci` job with its service containers and IPv6 sockets.
   Follow-ups for M01-7: `.dockerignore` keeps `migrations/` out of the image, so the container cannot run `upgrade` yet; a `/readyz` step for `compose-smoke`; the `compose-smoke` step still reads `/run/secrets/postgres_password`,
   so `brain` mounts that secret under both names until the step changes.
 
