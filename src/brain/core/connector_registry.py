@@ -2,17 +2,22 @@
 
 ``register(connector_type, factory)`` builds one instance to read its declared type and
 ``principal_namespaces`` (a factory must be cheap and do no I/O: sources arrive per call), and
-refuses a type registered twice, a type the instance does not report, and namespaces that are not
-valid names or are reserved (``public``, ``service``, ``user``). ``get(connector_type)`` returns a
+refuses a type registered twice, a type the instance does not report, namespaces that are not
+valid names or are reserved (``public``, ``service``, ``user``), and a namespace another type
+already claims (each namespace has one owning type, so no type can speak for another's
+principals). ``get(connector_type)`` returns a
 factory whose connectors are wrapped in :class:`CheckedConnector`, so the core never trusts a
 connector's output on its word: evidence outside the registered namespaces, a fetch that returns
-another item, or a result of the wrong type is a :class:`ContractViolation`, and any other
+another item, a forged content hash or more than ``max_item_bytes``, or a result of the wrong type
+is a :class:`ContractViolation`, and any other
 exception becomes a :class:`ConnectorError` with fixed text. Nothing here turns a failure into
 evidence: every error path raises.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
@@ -93,7 +98,17 @@ class CheckedConnector:
             raise ContractViolation("fetch returned something other than a FetchedItem")
         if result.ref.external_id != item_ref.external_id:
             raise ContractViolation("fetch returned another item")
-        return result
+        if type(result.content) is not bytes or (
+            result.content_hash != hashlib.sha256(result.content).hexdigest()
+        ):
+            raise ContractViolation("fetch returned a content hash that is not the content's")
+        if len(result.content) > source.limits.max_item_bytes:
+            raise ContractViolation("fetch returned more than the source's item size limit")
+        try:
+            # Built again from its fields: every construction rule runs, the hash is recomputed.
+            return dataclasses.replace(result)
+        except ValueError:
+            raise ContractViolation("fetch returned an invalid item") from None
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         self._check_source(source)
@@ -114,6 +129,7 @@ class Registry:
 
     def __init__(self) -> None:
         self._entries: dict[str, tuple[ConnectorFactory, frozenset[str]]] = {}
+        self._owners: dict[str, str] = {}  # principal namespace -> the connector type owning it
 
     def register(self, connector_type: str, factory: ConnectorFactory) -> None:
         if not is_name(connector_type):
@@ -123,7 +139,12 @@ class Registry:
         probe = factory()
         if getattr(probe, "connector_type", None) != connector_type:
             raise RegistryError("the factory builds a connector of another type")
-        self._entries[connector_type] = (factory, declared_namespaces(probe))
+        namespaces = declared_namespaces(probe)
+        if any(namespace in self._owners for namespace in namespaces):
+            # Two types sharing a namespace could each speak for the other's principals.
+            raise RegistryError("a principal namespace is already claimed by another type")
+        self._entries[connector_type] = (factory, namespaces)
+        self._owners.update(dict.fromkeys(namespaces, connector_type))
 
     def get(self, connector_type: str) -> ConnectorFactory:
         entry = self._entries.get(connector_type)

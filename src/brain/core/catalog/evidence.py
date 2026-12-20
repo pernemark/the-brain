@@ -57,7 +57,8 @@ def validated_principals(principals: Sequence[str]) -> list[str]:
 
 
 def _check_read_at(read_at: datetime) -> None:
-    if read_at.tzinfo is None or read_at.utcoffset() is None:
+    # Exactly `datetime`: a subclass could override comparison and pass a future time as past.
+    if type(read_at) is not datetime or read_at.tzinfo is None or read_at.utcoffset() is None:
         raise InvalidInput("read_at must be timezone-aware")
     if read_at > datetime.now(UTC):
         raise InvalidInput("read_at must not be in the future")

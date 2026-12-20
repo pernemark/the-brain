@@ -127,6 +127,22 @@ async def test_a_future_read_at_in_another_zone_is_refused(aconn: AConn, asset_i
         )
 
 
+class SneakyTime(datetime):
+    """Claims to be in the past whatever it holds."""
+
+    def __gt__(self, other: object) -> bool:
+        return False
+
+
+async def test_a_datetime_subclass_is_refused(aconn: AConn, asset_id: UUID) -> None:
+    """Security 1: a subclass could pass a far-future read as current and block revocations."""
+    with pytest.raises(InvalidInput):
+        await evidence.record(
+            aconn, asset_id, "known", ["public"], SneakyTime(2999, 1, 1, tzinfo=UTC)
+        )
+    assert await evidence_rows(aconn, asset_id) == []
+
+
 async def test_an_aware_read_at_in_another_zone_is_stored_as_the_same_instant(
     aconn: AConn, asset_id: UUID
 ) -> None:

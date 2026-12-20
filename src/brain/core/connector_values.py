@@ -4,6 +4,13 @@ All are frozen dataclasses and validate on construction, raising :class:`Invalid
 text. Times are timezone-aware. Sequences are stored as tuples. A source revision is immutable:
 one value never names two contents; a source without native revision ids derives a deterministic
 one (a content digest, the source's own modification marker), never the time of the crawl.
+
+Paths are relative and normalised, canonical links absolute ``http``/``https`` URLs
+(``brain.core.connector_fields``); nothing here fetches anything.
+
+Collections: ``Change.collection_id`` is the one carrier of an item's collection in a sync (the
+engine creates the asset in that collection); ``FetchedItem`` does not repeat it. ``discover``
+reports the collections and, for each item, the same id.
 """
 
 from __future__ import annotations
@@ -15,36 +22,19 @@ from datetime import datetime
 from typing import Literal
 
 from brain.core.connector_errors import InvalidValue
+from brain.core.connector_fields import (
+    as_tuple,
+    aware,
+    canonical_url,
+    optional_path,
+    optional_text,
+    text,
+)
+from brain.core.connector_fields import path as relative_path
 
 CHANGE_KINDS = ("added", "changed", "renamed", "deleted")
 DISCOVERY_STATUSES = ("available", "skipped")
 MAX_CHECKPOINT_LENGTH = 4096
-
-
-def text(value: object, what: str) -> str:
-    """``value`` if it is a non-blank string, else :class:`InvalidValue` naming ``what`` only."""
-    if type(value) is not str or not value.strip():
-        raise InvalidValue(f"{what} must be a non-blank string")
-    return value
-
-
-def optional_text(value: object, what: str) -> str | None:
-    return None if value is None else text(value, what)
-
-
-def aware(value: object, what: str) -> datetime:
-    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
-        raise InvalidValue(f"{what} must be a timezone-aware datetime")
-    return value
-
-
-def as_tuple(value: object, item_type: type, what: str) -> tuple[object, ...]:
-    if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Sequence):
-        raise InvalidValue(f"{what} must be a sequence")
-    items = tuple(value)
-    if not all(type(item) is item_type for item in items):
-        raise InvalidValue(f"{what} holds a value of the wrong type")
-    return items
 
 
 @dataclass(frozen=True)
@@ -57,7 +47,7 @@ class ItemRef:
 
     def __post_init__(self) -> None:
         text(self.external_id, "external_id")
-        optional_text(self.path, "path")
+        optional_path(self.path)
         optional_text(self.source_revision, "source_revision")
 
 
@@ -74,7 +64,12 @@ class DiscoveredCollection:
 
 @dataclass(frozen=True)
 class DiscoveredItem:
-    """One item ``discover`` saw, with its coverage status (spec D9); ``skipped`` needs a reason."""
+    """One item ``discover`` saw, with its coverage status (spec D9); ``skipped`` needs a reason.
+
+    ``ref.path`` is required for every status: the engine creates an asset for a skipped item
+    too and never invents a path. ``ref.source_revision`` stays optional (a source cannot always
+    name a revision without reading the item).
+    """
 
     ref: ItemRef
     collection_id: str | None
@@ -84,6 +79,7 @@ class DiscoveredItem:
     def __post_init__(self) -> None:
         if type(self.ref) is not ItemRef:
             raise InvalidValue("ref must be an ItemRef")
+        relative_path(self.ref.path, "path of a discovered item")
         optional_text(self.collection_id, "collection_id")
         if self.status not in DISCOVERY_STATUSES:
             raise InvalidValue("unknown discovery status")
@@ -139,7 +135,8 @@ class Change:
     ``change_key`` identifies the event: the same event gives the same key when a checkpoint is
     replayed, and two events on one item never share a key. ``path`` and ``source_revision`` are
     required for every kind but ``deleted``: the engine never invents either. An item re-created
-    after its deletion is reported as ``added``.
+    after its deletion is reported as ``added``. ``collection_id`` is the external id of a
+    collection ``discover`` reports, None only where the source has no collections.
     """
 
     kind: Literal["added", "changed", "renamed", "deleted"]
@@ -148,6 +145,7 @@ class Change:
     path: str | None = None
     source_revision: str | None = None
     title: str | None = None
+    collection_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in CHANGE_KINDS:
@@ -155,13 +153,14 @@ class Change:
         text(self.external_id, "external_id")
         text(self.change_key, "change_key")
         if self.kind == "deleted":
-            optional_text(self.path, "path")
+            optional_path(self.path)
             optional_text(self.source_revision, "source_revision")
         else:
-            text(self.path, "path")
+            relative_path(self.path)
             text(self.source_revision, "source_revision")
         if self.title is not None and type(self.title) is not str:
             raise InvalidValue("title must be a string")
+        optional_text(self.collection_id, "collection_id")
 
     @property
     def ref(self) -> ItemRef:
@@ -214,8 +213,8 @@ class FetchedItem:
         text(self.media_type, "media_type")
         if type(self.title) is not str:
             raise InvalidValue("title must be a string")
-        text(self.path, "path")
-        text(self.canonical_url, "canonical_url")
+        relative_path(self.path)
+        canonical_url(self.canonical_url)
         optional_text(self.owner, "owner")
         aware(self.fetched_at, "fetched_at")
         object.__setattr__(self, "content_hash", hashlib.sha256(self.content).hexdigest())

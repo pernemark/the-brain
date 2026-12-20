@@ -16,8 +16,11 @@ Rules:
 - ``changes-complete``: every change a step made is reported, with its kind.
 - ``key-unique``: two events on one item never share a change key.
 - ``recreate-added``: an item seen again after its deletion is reported as ``added``.
-- ``fetch``: each changed item can be fetched or raises ``ItemGone`` (``ItemDenied`` and
-  ``ConnectorError`` only where the step scripts them).
+- ``replay-earlier``: after all steps, replaying each step's starting checkpoint gives that step's
+  changes again, with the same keys, before any later ones.
+- ``fetch``: each changed item can be fetched (``ItemDenied`` and ``ConnectorError`` only where the
+  step scripts them).
+- ``live-not-gone``: ``ItemGone`` only for an item last reported deleted, never for a live one.
 - ``fetch-ref`` / ``fetch-revision`` / ``content-hash`` / ``untrusted`` / ``revision-immutable``:
   a fetched item has the ref it was asked for, a non-empty revision, the hash of its content, is
   untrusted, and one revision never names two contents.
@@ -28,7 +31,12 @@ Rules:
   no ``public``, no default, no stale evidence.
 - ``namespaces``: every principal is ``public`` or in the connector's namespaces.
 - ``evidence-current``: where the step states the principals, the evidence has exactly those.
-- ``discover``: ``discover`` returns a ``Discovery`` with unique items, available ones fetchable.
+- ``denied-not-public``: an item the source denies the platform is never reported ``public``.
+- ``discover``: ``discover`` returns a ``Discovery`` with unique items, each with a path, available
+  ones fetchable.
+- ``change-collection``: a change's ``collection_id`` names a collection ``discover`` returns.
+- ``vacuous``: a run that reported changes fetched at least one item and checked at least one
+  piece of evidence.
 """
 
 from __future__ import annotations
@@ -86,6 +94,35 @@ def _signature(changes: Sequence[Change]) -> list[tuple[str, str, str | None, st
     return [(c.kind, c.external_id, c.path, c.source_revision) for c in changes]
 
 
+async def _read_all(
+    make_connector: Callable[[], Connector], source: Source, checkpoint: Checkpoint | None
+) -> list[Change]:
+    """Every change since ``checkpoint``, without the per-page replay."""
+    found: list[Change] = []
+    for _ in range(MAX_PAGES):
+        batch = await make_connector().changes(source, checkpoint)
+        found.extend(batch.changes)
+        if batch.complete:
+            return found
+        checkpoint = batch.next_checkpoint
+    raise ContractFailure("changes-progress", f"no complete batch in {MAX_PAGES} pages")
+
+
+async def _check_replay_earlier(
+    make_connector: Callable[[], Connector],
+    source: Source,
+    history: Sequence[tuple[Checkpoint | None, list[Change]]],
+) -> None:
+    for start, changes in history:
+        replayed = (await _read_all(make_connector, source, start))[: len(changes)]
+        if _signature(replayed) != _signature(changes) or [c.change_key for c in replayed] != [
+            c.change_key for c in changes
+        ]:
+            raise ContractFailure(
+                "replay-earlier", "an earlier checkpoint replayed after later events differs"
+            )
+
+
 async def _drain(
     make_connector: Callable[[], Connector], source: Source, checkpoint: Checkpoint | None
 ) -> tuple[list[Change], Checkpoint | None]:
@@ -132,9 +169,12 @@ async def run_contract(
     checkpoint: Checkpoint | None = None
     total = 0
     kinds: set[str] = set()
+    history: list[tuple[Checkpoint | None, list[Change]]] = []
     for step in scenario.steps:
         await _maybe_await(step.apply())
+        start = checkpoint
         changes, checkpoint = await _drain(make_connector, scenario.source, checkpoint)
+        history.append((start, changes))
         total += len(changes)
         kinds.update(c.kind for c in changes)
         checks.keys(changes)  # the structural rules first: they name the precise fault
@@ -147,6 +187,11 @@ async def run_contract(
             await checks.permissions(connector, step, external_id, deleted=False)
     final = scenario.steps[-1]
     discovered = await checks.discovery(make_connector(), final)
+    await _check_replay_earlier(make_connector, scenario.source, history)
+    if total and (checks.fetched == 0 or checks.evidence == 0):
+        raise ContractFailure(
+            "vacuous", "changes were reported but no item was fetched or no evidence checked"
+        )
     return ContractReport(
         steps=len(scenario.steps),
         changes=total,

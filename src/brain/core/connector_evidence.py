@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from brain.core.connector_errors import ContractViolation, InvalidValue
-from brain.core.connector_values import aware
+from brain.core.connector_fields import aware
 from brain.core.principals import PUBLIC, RESERVED_NAMESPACES, InvalidPrincipal, Principal
 
 # Namespaces a connector may never emit: the platform's own. `public` is the bare principal.

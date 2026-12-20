@@ -2,7 +2,8 @@
 
 :class:`FakeBackend` scripts adds, changes, renames, deletions (and re-creation), permission
 changes, denied items, failing items, unknown permissions and skipped items, and keeps an event
-log. :class:`FakeConnector` serves it through the contract: the checkpoint is the position in the
+log. Links use the reserved ``example.invalid`` name; nothing is ever fetched from them.
+:class:`FakeConnector` serves it through the contract: the checkpoint is the position in the
 log, a change key is the event's sequence number, and a source revision is the SHA-256 of the
 content, so one revision never names two contents. :func:`standard_scenario` exercises all of it
 and passes ``brain.testing.connector_contract``.
@@ -63,6 +64,7 @@ class FakeEvent:
     external_id: str
     path: str
     revision: str | None
+    collection: str | None
 
 
 class FakeBackend:
@@ -79,7 +81,8 @@ class FakeBackend:
 
     def _log(self, kind: Kind, external_id: str, item: FakeItem) -> None:
         revision = None if kind == "deleted" else revision_of(item.content)
-        self.events.append(FakeEvent(len(self.events) + 1, kind, external_id, item.path, revision))
+        seq = len(self.events) + 1
+        self.events.append(FakeEvent(seq, kind, external_id, item.path, revision, item.collection))
 
     def _live(self, external_id: str) -> FakeItem:
         item = self.items.get(external_id)
@@ -159,7 +162,14 @@ class FakeConnector:
 
     def change_of(self, event: FakeEvent) -> Change:
         key = f"event-{event.seq}"
-        return Change(event.kind, event.external_id, key, event.path, event.revision)
+        return Change(
+            event.kind,
+            event.external_id,
+            key,
+            event.path,
+            event.revision,
+            collection_id=event.collection,
+        )
 
     async def discover(self, source: Source) -> Discovery:
         self._check(source)
@@ -209,7 +219,7 @@ class FakeConnector:
             media_type="text/plain",
             title=item.path.rsplit("/", 1)[-1],
             path=item.path,
-            canonical_url=f"fake://items/{external_id}",
+            canonical_url=f"https://example.invalid/items/{external_id}",
             owner=None,
             fetched_at=self.clock(),
         )

@@ -2,13 +2,16 @@
 
 These checks are written independently of the core's own validation: a connector that bypasses a
 value type's constructor (``object.__setattr__``, ``object.__new__``) is still caught here.
+
+``ItemGone`` is the answer for a gone item only: for an item whose last reported change is not
+``deleted`` (or that ``discover`` lists, or whose evidence the step states), it is a failure
+(``live-not-gone``), so a connector cannot pass by answering ``ItemGone`` for everything.
 """
 
 from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from brain.core.connector_api import (
@@ -20,24 +23,16 @@ from brain.core.connector_api import (
     ItemDenied,
     ItemGone,
     ItemRef,
-    PermissionEvidence,
     PermissionUnknown,
-    Principal,
     Source,
-    parse_principal,
 )
 from brain.core.principals import RESERVED_NAMESPACES, is_name
+from brain.testing.connector_contract_evidence import ContractFailure, check_evidence
 
 if TYPE_CHECKING:
     from brain.testing.connector_contract import Step
 
-
-class ContractFailure(AssertionError):
-    """A connector broke a contract rule. ``rule`` names it; the message starts with it."""
-
-    def __init__(self, rule: str, detail: str) -> None:
-        super().__init__(f"[{rule}] {detail}")
-        self.rule = rule
+__all__ = ["Checks", "ContractFailure", "declared"]
 
 
 def declared(connector: Connector) -> frozenset[str]:
@@ -50,7 +45,7 @@ def declared(connector: Connector) -> frozenset[str]:
 
 
 class Checks:
-    """State carried across steps: keys seen, last kind per item, revisions seen."""
+    """State carried across steps: keys seen, last kind per item, revisions, collections named."""
 
     def __init__(self, source: Source, namespaces: frozenset[str]) -> None:
         self.source = source
@@ -58,27 +53,35 @@ class Checks:
         self.keys_seen: dict[str, set[str]] = {}
         self.last_kind: dict[str, str] = {}
         self.revisions: dict[tuple[str, str], str] = {}
+        self.collections_named: dict[str, str] = {}  # collection id -> an item that named it
         self.fetched = 0
         self.evidence = 0
         self.permission_unknown = 0
 
     def keys(self, changes: Sequence[Change]) -> None:
         for change in changes:
-            seen = self.keys_seen.setdefault(change.external_id, set())
+            external_id = change.external_id
+            seen = self.keys_seen.setdefault(external_id, set())
             if change.change_key in seen:
-                raise ContractFailure(
-                    "key-unique", f"two events on {change.external_id!r} share a change key"
-                )
+                raise ContractFailure("key-unique", f"two events on {external_id!r} share a key")
             seen.add(change.change_key)
-            if self.last_kind.get(change.external_id) == "deleted" and change.kind in (
+            if self.last_kind.get(external_id) == "deleted" and change.kind in (
                 "changed",
                 "renamed",
             ):
                 raise ContractFailure(
-                    "recreate-added",
-                    f"{change.external_id!r} came back after its deletion as {change.kind}",
+                    "recreate-added", f"{external_id!r} came back after deletion as {change.kind}"
                 )
-            self.last_kind[change.external_id] = change.kind
+            self.last_kind[external_id] = change.kind
+            if change.kind != "deleted" and change.collection_id is not None:
+                self.collections_named.setdefault(change.collection_id, external_id)
+
+    def _gone(self, call: str, external_id: str) -> None:
+        """``ItemGone`` was raised: acceptable only for an item last reported deleted."""
+        if self.last_kind.get(external_id) != "deleted":
+            raise ContractFailure(
+                "live-not-gone", f"{call} of live {external_id!r} raised ItemGone"
+            )
 
     async def item(self, connector: Connector, step: Step, change: Change) -> None:
         if change.kind == "deleted":
@@ -107,6 +110,7 @@ class Checks:
         try:
             item = await connector.fetch(self.source, ref)
         except ItemGone:
+            self._gone("fetch", external_id)
             return
         except ItemDenied:
             if external_id in step.denied:
@@ -154,6 +158,7 @@ class Checks:
             self.permission_unknown += 1
             return
         except ItemGone:
+            self._gone("permissions", external_id)
             return
         except ItemDenied:
             if external_id in step.denied:
@@ -175,38 +180,13 @@ class Checks:
                 f"{external_id!r} has unknown evidence but permissions returned evidence: "
                 "it must raise PermissionUnknown (fail closed)",
             )
-        self._evidence(evidence, external_id, step)
-
-    def _evidence(self, evidence: object, external_id: str, step: Step) -> None:
-        if type(evidence) is not PermissionEvidence:
-            raise ContractFailure("evidence-valid", f"{external_id!r} gave no PermissionEvidence")
-        read_at = evidence.read_at
-        if not isinstance(read_at, datetime) or read_at.utcoffset() is None:
-            raise ContractFailure("evidence-read-at", f"{external_id!r}: read_at is naive")
-        if read_at > datetime.now(UTC):
-            raise ContractFailure("evidence-read-at", f"{external_id!r}: read_at is in the future")
-        values: set[str] = set()
-        for principal in evidence.principals:
-            try:
-                if type(principal) is not Principal:
-                    raise TypeError
-                parsed = parse_principal(principal.value)
-            except (TypeError, ValueError):
-                raise ContractFailure(
-                    "evidence-valid", f"{external_id!r}: a principal is invalid"
-                ) from None
-            if parsed.namespace in RESERVED_NAMESPACES and not parsed.is_public:
-                raise ContractFailure("namespaces", f"{external_id!r}: a reserved namespace")
-            if not parsed.is_public and parsed.namespace not in self.namespaces:
-                raise ContractFailure(
-                    "namespaces", f"{external_id!r}: a principal outside the connector's namespaces"
-                )
-            values.add(parsed.value)
-        expected = step.principals.get(external_id)
-        if expected is not None and values != set(expected):
-            raise ContractFailure(
-                "evidence-current", f"{external_id!r}: evidence differs from the source's"
-            )
+        check_evidence(
+            evidence,
+            external_id,
+            self.namespaces,
+            step.principals.get(external_id),
+            denied=external_id in step.denied,
+        )
         self.evidence += 1
 
     async def discovery(self, connector: Connector, step: Step) -> int:
@@ -220,6 +200,16 @@ class Checks:
         if len(ids) != len(set(ids)):
             raise ContractFailure("discover", "an item is discovered twice")
         for item in discovery.items:
+            path = item.ref.path
+            if type(path) is not str or not path.strip():
+                raise ContractFailure("discover", f"{item.ref.external_id!r} has no path")
             if item.status == "available":
                 await self.fetch(connector, step, item.ref)
+        collections = {collection.external_id for collection in discovery.collections}
+        for collection_id, external_id in sorted(self.collections_named.items()):
+            if collection_id not in collections:
+                raise ContractFailure(
+                    "change-collection",
+                    f"a change of {external_id!r} names a collection discover does not return",
+                )
         return len(ids)

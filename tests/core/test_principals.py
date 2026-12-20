@@ -33,6 +33,7 @@ VALID = [
     "service:indexer/x",  # the grammar accepts platform namespaces; connectors may not use them
     "user:id/x",
     "github:team/public",
+    "github:team/x\u0301",  # NFC-stable: a mark after a base letter with no precomposed form
 ]
 
 ATTACKS = [
@@ -89,6 +90,20 @@ ATTACKS = [
     "public:team/x",
     "",
     " ",
+    "github:team/a\ufe0fb",  # variation selector
+    "github:team/\ufe0f",
+    "github:team/a\u034fb",  # combining grapheme joiner
+    "github:team/\u3164",  # Hangul filler
+    "github:team/a\u115fb",
+    "github:team/a\u1160b",
+    "github:team/a\uffa0b",  # halfwidth Hangul filler
+    "github:team/\u2800",  # braille blank
+    "github:team/a\u180bb",  # Mongolian variation selector
+    "github:team/a\U000e0100b",  # variation selector supplement
+    "github:team/\u0301",  # an id that is only a combining mark
+    "github:team/\u0301x",  # an id starting with one
+    "github:team/\u20dd",  # enclosing mark (Me)
+    "github:team/\u0903",  # spacing mark (Mc)
 ]
 
 

@@ -6,6 +6,7 @@ The secret files are synthetic and live in ``tmp_path``.
 
 from __future__ import annotations
 
+import os
 import pickle
 import traceback
 from pathlib import Path
@@ -24,7 +25,13 @@ from brain.core.connector_api import (
     Source,
     SourceLimits,
 )
-from brain.core.secret_refs import file_secret_reader, is_secret_name, no_secrets
+from brain.core.secret_refs import (
+    MAX_SECRET_BYTES,
+    file_secret_reader,
+    is_secret_name,
+    no_secrets,
+    read_secret_file,
+)
 
 SENTINEL = "sentinel-secret-value-5e1f"
 
@@ -194,3 +201,110 @@ def test_limits_have_a_default_and_are_validated() -> None:
 def test_invalid_sources_are_refused(args: tuple[Any, ...]) -> None:
     with pytest.raises(InvalidValue):
         Source(*args)
+
+
+# --- scope, symlinks, size (security review 3) ----------------------------------------------------
+
+
+def test_a_source_reads_only_the_secrets_its_config_names(secrets_dir: Path) -> None:
+    (secrets_dir / "other_token").write_text("sentinel-of-another-source\n")
+    reader = file_secret_reader(Settings(secrets_dir=secrets_dir))
+    mine = source_with(reader, credential_ref="fake_token", sites=[{"site_ref": "other_ok"}])
+    assert mine.secret("credential_ref").reveal() == SENTINEL
+    with pytest.raises(SecretUnavailable) as info:
+        mine.secrets.read("other_token")  # another source's secret, by name
+    assert "sentinel-of-another-source" not in "".join(traceback.format_exception(info.value))
+    other = source_with(reader, credential_ref="other_token")
+    assert other.secret("credential_ref").reveal() == "sentinel-of-another-source"
+    with pytest.raises(SecretUnavailable):
+        other.secrets.read("fake_token")
+
+
+def test_nested_refs_are_in_scope_and_upper_case_refs_are_not(secrets_dir: Path) -> None:
+    reader = file_secret_reader(Settings(secrets_dir=secrets_dir))
+    nested = source_with(reader, sites=[{"credential_ref": "fake_token"}])
+    assert nested.secrets.read("fake_token").reveal() == SENTINEL
+    upper = source_with(reader, Token_REF="fake_token")
+    with pytest.raises(SecretUnavailable):
+        upper.secret("Token_REF")
+    with pytest.raises(SecretUnavailable):
+        upper.secrets.read("fake_token")
+
+
+def test_scoping_never_widens() -> None:
+    reader = SecretReader(lambda name: SENTINEL).scoped(frozenset({"a"}))
+    widened = reader.scoped(frozenset({"a", "b"}))
+    assert widened.read("a").reveal() == SENTINEL
+    with pytest.raises(SecretUnavailable):
+        widened.read("b")
+
+
+def test_a_symlink_leaving_the_directory_is_refused(tmp_path: Path, secrets_dir: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.write_text(SENTINEL)
+    (secrets_dir / "link_token").symlink_to(outside)
+    source = source_with(
+        file_secret_reader(Settings(secrets_dir=secrets_dir)), credential_ref="link_token"
+    )
+    with pytest.raises(SecretUnavailable) as info:
+        source.secret("credential_ref")
+    assert SENTINEL not in "".join(traceback.format_exception(info.value))
+
+
+def test_a_symlink_inside_the_directory_is_read(secrets_dir: Path) -> None:
+    """Kubernetes mounts secret files as symlinks into ``..data`` inside the same directory."""
+    data = secrets_dir / "..data"
+    data.mkdir()
+    (data / "k8s_token").write_text("inside\n")
+    (secrets_dir / "k8s_token").symlink_to(Path("..data") / "k8s_token")
+    source = source_with(
+        file_secret_reader(Settings(secrets_dir=secrets_dir)), credential_ref="k8s_token"
+    )
+    assert source.secret("credential_ref").reveal() == "inside"
+
+
+def test_an_oversized_secret_is_refused(secrets_dir: Path) -> None:
+    (secrets_dir / "big_token").write_text(SENTINEL + "x" * MAX_SECRET_BYTES)
+    (secrets_dir / "max_token").write_text("y" * MAX_SECRET_BYTES)
+    reader = file_secret_reader(Settings(secrets_dir=secrets_dir))
+    big = source_with(reader, credential_ref="big_token")
+    with pytest.raises(SecretUnavailable) as info:
+        big.secret("credential_ref")
+    assert SENTINEL not in "".join(traceback.format_exception(info.value))
+    at_cap = source_with(reader, credential_ref="max_token")
+    assert len(at_cap.secret("credential_ref").reveal()) == MAX_SECRET_BYTES
+
+
+def test_a_directory_or_fifo_is_refused(secrets_dir: Path) -> None:
+    (secrets_dir / "dir_token").mkdir()
+    os.mkfifo(secrets_dir / "fifo_token")
+    reader = file_secret_reader(Settings(secrets_dir=secrets_dir))
+    for name in ("dir_token", "fifo_token"):
+        with pytest.raises(SecretUnavailable):
+            source_with(reader, credential_ref=name).secret("credential_ref")
+
+
+def test_a_non_regular_file_is_never_opened(
+    secrets_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Opening a FIFO or a device can block or have side effects: it is refused before open."""
+    (secrets_dir / "dir_token").mkdir()
+    os.mkfifo(secrets_dir / "fifo_token")
+    opened: list[object] = []
+    real_open = os.open
+
+    def spy(path: Any, *args: Any, **kwargs: Any) -> int:
+        opened.append(path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", spy)
+    for name in ("dir_token", "fifo_token"):
+        with pytest.raises(ValueError, match="regular file"):
+            read_secret_file(secrets_dir, name)
+    assert opened == []
+
+
+def test_read_secret_file_refuses_names_itself(secrets_dir: Path) -> None:
+    with pytest.raises(ValueError, match="invalid secret name"):
+        read_secret_file(secrets_dir, "../fake_token")
+    assert read_secret_file(secrets_dir, "fake_token") == SENTINEL

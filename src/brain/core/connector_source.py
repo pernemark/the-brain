@@ -3,7 +3,8 @@
 Connectors import only ``brain.core.connector_api`` (ADR 0003 rule 1), never ``brain.config`` or
 the catalog, so everything a connector needs about its source travels here: the source id, the
 connector type, a read-only deep copy of ``config``, the platform limits, and a
-:class:`~brain.core.secret_refs.SecretReader` for ``*_ref`` keys. ``repr`` and ``str`` show the id
+:class:`~brain.core.secret_refs.SecretReader` scoped to the names under this source's ``*_ref``
+keys. ``repr`` and ``str`` show the id
 and type only; no config value or secret appears in them.
 """
 
@@ -16,8 +17,8 @@ from typing import Any
 from uuid import UUID
 
 from brain.core.connector_errors import InvalidValue, SecretUnavailable
-from brain.core.connector_values import text
-from brain.core.secret_refs import Secret, SecretReader
+from brain.core.connector_fields import text
+from brain.core.secret_refs import Secret, SecretReader, is_secret_name
 
 DEFAULT_MAX_ITEM_BYTES = 50 * 1024 * 1024
 REF_SUFFIX = "_ref"
@@ -37,6 +38,20 @@ def frozen_copy(value: object) -> object:
     if value is None or type(value) in (str, int, float, bool):
         return value
     raise InvalidValue("config holds a value that is not JSON")
+
+
+def referenced_secrets(value: object) -> frozenset[str]:
+    """The secret names under ``*_ref`` keys (lower-case suffix), at any depth of ``value``."""
+    found: set[str] = set()
+    if isinstance(value, Mapping):
+        for key, inner in value.items():
+            if type(key) is str and key.endswith(REF_SUFFIX) and is_secret_name(inner):
+                found.add(inner)
+            found |= referenced_secrets(inner)
+    elif isinstance(value, tuple | list):
+        for inner in value:
+            found |= referenced_secrets(inner)
+    return frozenset(found)
 
 
 @dataclass(frozen=True)
@@ -70,13 +85,17 @@ class Source:
             raise InvalidValue("secrets must be a SecretReader")
         if type(self.limits) is not SourceLimits:
             raise InvalidValue("limits must be SourceLimits")
-        object.__setattr__(self, "config", frozen_copy(self.config))
+        config = frozen_copy(self.config)
+        object.__setattr__(self, "config", config)
+        # The connector reaches only the secrets this source's own config names.
+        object.__setattr__(self, "secrets", self.secrets.scoped(referenced_secrets(config)))
 
     def secret(self, key: str) -> Secret:
         """The secret named by the ``*_ref`` config key ``key`` (top level).
 
-        Raises :class:`SecretUnavailable` (fixed text) when ``key`` does not end in ``_ref``, is not
-        set, or names a secret that cannot be read.
+        The suffix is lower-case ``_ref`` exactly, as ``catalog.sources`` requires at write (a key
+        such as ``Token_REF`` is refused there). Raises :class:`SecretUnavailable` (fixed text)
+        when ``key`` does not end in ``_ref``, is not set, or names a secret that cannot be read.
         """
         if type(key) is not str or not key.endswith(REF_SUFFIX):
             raise SecretUnavailable("only a *_ref config key names a secret")

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -23,8 +24,10 @@ from brain.core.connector_api import (
     Registry,
     RegistryError,
     Source,
+    SourceLimits,
 )
 from brain.core.connector_registry import declared_namespaces
+from brain.core.secret_refs import no_secrets
 from brain.testing.fake_connector import FakeBackend, FakeConnector, make_source
 
 pytestmark = pytest.mark.anyio
@@ -67,6 +70,17 @@ def test_registering_a_type_twice_raises() -> None:
     registry, _ = registered(FakeBackend())
     with pytest.raises(RegistryError):
         registry.register("fake", lambda: FakeConnector(FakeBackend()))
+
+
+def test_registering_a_type_twice_raises_even_without_namespaces() -> None:
+    registry = Registry()
+    registry.register(
+        "fake", lambda: FakeConnector(FakeBackend(), principal_namespaces=frozenset())
+    )
+    with pytest.raises(RegistryError, match="already registered"):
+        registry.register(
+            "fake", lambda: FakeConnector(FakeBackend(), principal_namespaces=frozenset())
+        )
 
 
 def test_an_unknown_type_raises() -> None:
@@ -250,3 +264,79 @@ async def test_checked_discover_changes_and_fetch_pass_valid_results() -> None:
     assert len((await connector.discover(source())).items) == 2
     assert len((await connector.changes(source(), None)).changes) == 2
     assert (await connector.fetch(source(), ItemRef("a"))).ref.external_id == "a"
+
+
+# --- hardening after the M02-2 reviews --------------------------------------------------------
+
+
+def test_two_types_may_not_claim_the_same_namespace() -> None:
+    """Security 2: a ``web`` type declaring ``github`` could speak for GitHub's principals."""
+    registry = Registry()
+    registry.register(
+        "github",
+        lambda: FakeConnector(
+            FakeBackend(), connector_type="github", principal_namespaces=frozenset({"github"})
+        ),
+    )
+    with pytest.raises(RegistryError):
+        registry.register(
+            "web",
+            lambda: FakeConnector(
+                FakeBackend(),
+                connector_type="web",
+                principal_namespaces=frozenset({"web", "github"}),
+            ),
+        )
+    assert registry.types() == frozenset({"github"})
+    registry.register(
+        "web",
+        lambda: FakeConnector(
+            FakeBackend(), connector_type="web", principal_namespaces=frozenset({"web"})
+        ),
+    )
+    assert registry.types() == frozenset({"github", "web"})
+
+
+class ForgedHash(FakeConnector):
+    async def fetch(self, source: Source, item_ref: ItemRef) -> Any:
+        item = await super().fetch(source, item_ref)
+        object.__setattr__(item, "content_hash", "0" * 64)
+        return item
+
+
+class InvalidAfterConstruction(FakeConnector):
+    async def fetch(self, source: Source, item_ref: ItemRef) -> Any:
+        item = await super().fetch(source, item_ref)
+        object.__setattr__(item, "canonical_url", "javascript:alert(1)")
+        return item
+
+
+@pytest.mark.parametrize("cls", [ForgedHash, InvalidAfterConstruction])
+async def test_a_forged_or_tampered_fetch_is_a_contract_violation(cls: type) -> None:
+    """Security 4: the hash is recomputed and the item rebuilt by the core, never trusted."""
+    registry = Registry()
+    registry.register("fake", lambda: cls(backend_with(["public"])))
+    with pytest.raises(ContractViolation):
+        await registry.get("fake")().fetch(source(), ItemRef("a"))
+
+
+async def test_the_checked_fetch_returns_a_rebuilt_item() -> None:
+    registry, _ = registered(backend_with(["public"]))
+    item = await registry.get("fake")().fetch(source(), ItemRef("a"))
+    assert item.content == b"alpha"
+
+
+class IgnoresLimit(FakeConnector):
+    async def fetch(self, source: Source, item_ref: ItemRef) -> Any:
+        unlimited = Source(source.id, source.connector_type, {}, no_secrets())
+        return await super().fetch(unlimited, item_ref)
+
+
+async def test_the_item_size_limit_is_enforced_by_the_core() -> None:
+    registry = Registry()
+    registry.register("fake", lambda: IgnoresLimit(backend_with(["public"])))
+    small = Source(uuid4(), "fake", {}, no_secrets(), SourceLimits(max_item_bytes=3))
+    with pytest.raises(ContractViolation):
+        await registry.get("fake")().fetch(small, ItemRef("a"))
+    exact = Source(uuid4(), "fake", {}, no_secrets(), SourceLimits(max_item_bytes=5))
+    assert (await registry.get("fake")().fetch(exact, ItemRef("a"))).content == b"alpha"

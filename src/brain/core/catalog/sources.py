@@ -11,7 +11,9 @@ review. At any depth, a key is refused when:
   word in :data:`SECRET_WORDS` or the adjacent words ``api key``, ``private key`` or ``access key``
   (``author`` stays allowed, ``authToken`` and ``Authorization`` do not);
 - it ends in ``_ref`` and its value is not a secret name (``brain.core.secret_refs``), so a secret
-  value pasted under a ``*_ref`` key is refused.
+  value pasted under a ``*_ref`` key is refused (defence in depth only: a token of letters, digits
+  and ``_`` still looks like a name);
+- it ends in ``_REF`` or any other case of ``_ref``: only lower-case ``_ref`` names a secret.
 
 Messages are fixed text: they never carry a key's value.
 """
@@ -102,7 +104,10 @@ def _check_key(key: object, value: object) -> None:
         raise InvalidInput("config keys must be strings")
     if _KEY_CHARS.fullmatch(key) is None:
         raise InvalidInput("config keys must be ASCII letters, digits, '_', '.' or '-'")
-    if key.lower().endswith(REF_SUFFIX):
+    if key.lower().endswith(REF_SUFFIX) and not key.endswith(REF_SUFFIX):
+        # `Source.secret` reads only a lower-case `_ref` suffix: refuse other cases at write.
+        raise InvalidInput("a *_ref config key must end in lower-case _ref")
+    if key.endswith(REF_SUFFIX):
         if not is_secret_name(value):
             raise InvalidInput("a *_ref config key must hold a secret name, not a secret")
     elif _looks_secret(key):

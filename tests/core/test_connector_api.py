@@ -48,7 +48,7 @@ def fetched(**overrides: Any) -> FetchedItem:
         "media_type": "text/plain",
         "title": "a",
         "path": "docs/a.md",
-        "canonical_url": "fake://items/a",
+        "canonical_url": "https://example.invalid/items/a",
         "owner": None,
         "fetched_at": NOW,
     }
@@ -148,18 +148,118 @@ def test_a_change_gives_the_ref_to_fetch() -> None:
 
 def test_a_skipped_item_needs_a_reason() -> None:
     with pytest.raises(InvalidValue):
-        DiscoveredItem(ItemRef("a"), None, "skipped")
+        DiscoveredItem(ItemRef("a", "a.md"), None, "skipped")
     item = DiscoveredItem(ItemRef("a", "p.md", "r1"), None, "skipped", "too large")
     assert (item.path, item.source_revision) == ("p.md", "r1")
     with pytest.raises(InvalidValue):
-        DiscoveredItem(ItemRef("a"), None, "maybe")  # type: ignore[arg-type]
+        DiscoveredItem(ItemRef("a", "a.md"), None, "maybe")  # type: ignore[arg-type]
 
 
 def test_discovery_items_must_name_a_discovered_collection() -> None:
     collection = DiscoveredCollection("c1", "Docs")
-    Discovery([collection], [DiscoveredItem(ItemRef("a"), "c1", "available")])
+    Discovery([collection], [DiscoveredItem(ItemRef("a", "a.md"), "c1", "available")])
     with pytest.raises(InvalidValue):
-        Discovery([collection], [DiscoveredItem(ItemRef("a"), "c2", "available")])
+        Discovery([collection], [DiscoveredItem(ItemRef("a", "a.md"), "c2", "available")])
+
+
+def test_a_discovered_item_needs_a_path_but_not_a_revision() -> None:
+    """Architect blocking 2: the engine never invents a path, and ``assets.path`` is NOT NULL."""
+    for status, reason in (("available", None), ("skipped", "robots")):
+        with pytest.raises(InvalidValue):
+            DiscoveredItem(ItemRef("a"), None, status, reason)  # type: ignore[arg-type]
+        item = DiscoveredItem(ItemRef("a", "a.md"), None, status, reason)  # type: ignore[arg-type]
+        assert item.source_revision is None
+
+
+def test_a_change_carries_its_collection() -> None:
+    """Architect blocking 1: ``Change`` is the carrier of the collection in a sync."""
+    assert Change("added", "a", "k", "a.md", "r1", collection_id="c1").collection_id == "c1"
+    assert Change("added", "a", "k", "a.md", "r1").collection_id is None
+    for bad in ("", " ", 42):
+        with pytest.raises(InvalidValue):
+            Change("added", "a", "k", "a.md", "r1", collection_id=bad)  # type: ignore[arg-type]
+    assert "collection_id" not in {f.name for f in dataclasses.fields(FetchedItem)}
+
+
+BAD_PATHS = [
+    "/etc/passwd",
+    "../secret",
+    "docs/../../x",
+    "docs/./a.md",
+    "docs//a.md",
+    "docs/",
+    "a\x00b",
+    "a\nb",
+    "a\u202eb",
+    "x" * 4097,
+]
+
+
+@pytest.mark.parametrize("bad", BAD_PATHS)
+def test_paths_are_relative_and_normalised(bad: str) -> None:
+    with pytest.raises(InvalidValue):
+        ItemRef("a", bad)
+    with pytest.raises(InvalidValue):
+        Change("added", "a", "k", bad, "r1")
+    with pytest.raises(InvalidValue):
+        fetched(path=bad)
+    with pytest.raises(InvalidValue):
+        DiscoveredItem(ItemRef("a", bad), None, "available")
+
+
+@pytest.mark.parametrize("good", ["a.md", "docs/a b.md", "wiki/Page?id=3", "x" * 4096, "\u00e5/b"])
+def test_ordinary_paths_pass(good: str) -> None:
+    assert ItemRef("a", good).path == good
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "data:text/html,x",
+        "ftp://example.invalid/a",
+        "//example.invalid/a",
+        "/items/a",
+        "https://",
+        "https:///a",
+        "https://user:pw@example.invalid/a",
+        "https://example.invalid/a b",
+        "https://example.invalid/a\nb",
+        "https://example.invalid/\u2028",
+        "https://example.invalid/" + "x" * 2048,
+        "https://[::1/a",
+    ],
+)
+def test_canonical_urls_are_absolute_http_links(bad: str) -> None:
+    with pytest.raises(InvalidValue):
+        fetched(canonical_url=bad)
+
+
+@pytest.mark.parametrize(
+    "good", ["https://example.invalid/items/a", "http://example.invalid:8080/a?b=c#d"]
+)
+def test_http_links_pass(good: str) -> None:
+    assert fetched(canonical_url=good).canonical_url == good
+
+
+class Sneaky(datetime):
+    """A datetime that claims to be in the past whatever it holds."""
+
+    def __gt__(self, other: object) -> bool:
+        return False
+
+    def __ge__(self, other: object) -> bool:
+        return False
+
+
+def test_a_datetime_subclass_is_refused_everywhere() -> None:
+    """Security 1: a subclass could pass a future ``read_at`` past the comparison."""
+    future = Sneaky(2999, 1, 1, tzinfo=UTC)
+    with pytest.raises(InvalidValue):
+        PermissionEvidence(["public"], future)
+    with pytest.raises(InvalidValue):
+        fetched(fetched_at=Sneaky(2026, 1, 1, tzinfo=UTC))
 
 
 def test_sequences_are_stored_as_tuples_and_type_checked() -> None:

@@ -76,6 +76,7 @@ def standard_scenario(backend: FakeBackend, source: Source | None = None) -> Sce
             "denied, failing and unknown items",
             unscripted,
             expect={"e": "added", "f": "added", "g": "added"},
+            principals={"f": frozenset({READERS})},
             unknown=frozenset({"g"}),
             denied=denied,
             failing=failing,

@@ -138,6 +138,9 @@ WIDENED_REFUSALS = [
     {"credential_ref": 42},
     {"credential_ref": None},
     {"credential_ref": {"nested": "sentinel"}},
+    {"Token_REF": "fake-app.key"},  # only a lower-case _ref suffix names a secret
+    {"credential_Ref": "fake_token"},
+    {"nested": {"API_REF": "fake_token"}},
     {"nested": {"deep": [{"Authorization": "sentinel"}]}},
     {"nested": {"secret_ref": "sentinel value with spaces"}},
 ]
@@ -162,7 +165,6 @@ ALLOWED = [
     {"author": "someone"},
     {"authors": ["a", "b"]},
     {"credential_ref": "github_token"},
-    {"Token_REF": "fake-app.key"},
     {"nested": {"credential_ref": "a", "base-url": "fake://x", "page.size": 10}},
     {"items": [{"author": "x", "secret_ref": "c"}]},
     {"key": "value"},
