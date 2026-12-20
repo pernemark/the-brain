@@ -81,6 +81,8 @@ def pr_from_rest(pull: dict, issue_comments: list[dict], reviews: list[dict], ru
         draft=bool(pull.get("draft")),
         comments=comments,
         checks=checks_from_runs(runs),
+        body=pull.get("body") or "",
+        repo=((pull["base"].get("repo") or {}).get("full_name")),
     )
 
 

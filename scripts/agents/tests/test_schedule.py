@@ -9,11 +9,11 @@ HEAD = "d" * 40
 
 def config(**kw) -> Config:
     items = {
-        "M01-1": Item("M01-1", "infra", "t1", shared=("pyproject.toml",)),
-        "M01-2": Item("M01-2", "core", "t2", depends=("M01-1",), shared=("pyproject.toml",)),
-        "M01-3": Item("M01-3", "docs", "t3"),
-        "M02-1": Item("M02-1", "docs", "t4", depends=("M01",)),
-        "M01-4": Item("M01-4", "permissions", "sec", depends=("M01-1",), security_critical=True),
+        "M01-1": Item("M01-1", "infra", "t1", shared=("pyproject.toml",), issue=11),
+        "M01-2": Item("M01-2", "core", "t2", depends=("M01-1",), shared=("pyproject.toml",), issue=12),
+        "M01-3": Item("M01-3", "docs", "t3", issue=13),
+        "M02-1": Item("M02-1", "docs", "t4", depends=("M01",), issue=14),
+        "M01-4": Item("M01-4", "permissions", "sec", depends=("M01-1",), security_critical=True, issue=15),
     }
     return Config(
         milestones=("M01",),
@@ -31,8 +31,8 @@ def config(**kw) -> Config:
     )
 
 
-def pr(key="M01-1", *bodies, checks=None, number=1):
-    return PR(number, HEAD, key.lower() + "-x", key=key,
+def pr(key="M01-1", *bodies, checks=None, number=1, body="Part of #11"):
+    return PR(number, HEAD, key.lower() + "-x", key=key, body=body,
               comments=[Comment(b, "me") for b in bodies],
               checks={"ci": "success", "pr-title": "success"} if checks is None else checks)
 
@@ -150,3 +150,39 @@ def test_overlapping_lanes_do_not_start_together_but_disjoint_lanes_do():
     started = [l.split()[1] for l in out if l.startswith("start")]
     assert started == ["M01-1", "M01-4"]
 
+
+
+def test_start_line_carries_the_items_issue():
+    out = plan(config(), State(prepared=prepared("M01-1", "M01-3")), None)
+    assert any(l.startswith("start M01-1 ") and l.endswith(" issue=#11") for l in out)
+    assert any(l.startswith("start M01-3 ") and l.endswith(" issue=#13") for l in out)
+
+
+def test_pr_without_an_issue_reference_is_fixed_before_any_review():
+    out = plan(config(), State(open_prs=[pr(body="Work item: M01-1")]), None)
+    fix = [l for l in out if l.startswith("fix PR#1")]
+    assert fix and "reason=no issue reference" in fix[0] and "no new commit needed" in fix[0]
+    assert not any(l.startswith(("review", "integration-review", "merge")) for l in out)
+    pending = pr(body="", checks={})  # even while CI is pending
+    assert any(l.startswith("fix PR#1") for l in plan(config(), State(open_prs=[pending]), None))
+    assert not any(l.startswith("fix") for l in plan(config(), State(open_prs=[pr()]), None))
+
+
+def test_fix_reason_names_both_a_failure_and_the_missing_reference():
+    p = pr("M01-1", f"Agent review (Sonnet): FAIL {HEAD}", body="")
+    line = next(l for l in plan(config(), State(open_prs=[p]), None) if l.startswith("fix"))
+    assert "reason=review FAIL; no issue reference" in line
+
+
+def test_pr_that_closes_another_issue_is_sent_back_to_its_developer():
+    out = plan(config(), State(open_prs=[pr(body="Closes #11\nFixes #9")]), None)
+    assert any(l.startswith("fix PR#1") and "closes another issue" in l for l in out)
+
+
+def test_merge_line_carries_warnings_for_a_pr_that_references_another_issue():
+    both = (f"Agent review (Sonnet): PASS {HEAD}", f"Architect review (Opus): PASS {HEAD}")
+    lines = plan(config(), State(open_prs=[pr("M01-1", *both, body="Part of #9")]), None)
+    merge = next(l for l in lines if l.startswith("merge PR#1"))
+    assert "warning=" in merge and "#9" in merge
+    clean = plan(config(), State(open_prs=[pr("M01-1", *both)]), None)
+    assert next(l for l in clean if l.startswith("merge PR#1")) == f"merge PR#1 M01-1 sha={HEAD}"

@@ -8,10 +8,14 @@ Agents update this file with every merge.
 
 | Milestone | State | Evidence |
 |---|---|---|
-| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 and M01-5 not started |
+| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 and M01-5 not started; M01-6 (issue-linked work items) **Implemented**, see below |
 | M02 Catalog and ingestion engine | Not started | |
 | M03 Permissions | Not started | |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
+
+## Tracking
+
+Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issue (`issue = N`), and every pull request must reference an issue (`Closes #N` or `Part of #N`) to merge (`docs/agents.md`, "Issues").
 
 ## Evidence
 
@@ -39,6 +43,9 @@ Agents update this file with every merge.
   `test-env.sh` prints the five `BRAIN_TEST_*` variables for the running stack. Only GitHub runners verify: the `compose-smoke` and `ci` jobs (including the service
   containers' health and the `needs` ordering), recorded on the PR. Not verified: the image under a Kubernetes or OpenShift security context (M12).
   S3 store: SeaweedFS (Apache-2.0, actively released, `wget` for a healthcheck, file-based identities). Not MinIO (AGPL, maintenance mode, no maintained images).
+- **M01-6 Implemented** (issue per work item, `scripts/agents/issues.py` reference parser, the merge-gate rule and warnings, `fix` and `start` scheduler lines, template and docs). Local: `python3 -m pytest scripts/agents/tests -q`, `uv sync --locked`, `uv run ruff check .`,
+  `uv run ruff format --check .`, `uv run mypy`, `uv run pytest` (results in the pull request). Tests cover every reference form and false friends, the blockers (no reference, closes another issue), the pass with
+  `Part of #N`, the warning for a PR that references only another issue, the `fix` and `start` lines, and issue integrity in the TOML. Not verified here: a live `merge_gate.py` run against a real pull request body (the PR itself is the first).
 
 ## Waiting for the owner
 

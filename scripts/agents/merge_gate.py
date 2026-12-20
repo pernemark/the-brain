@@ -19,12 +19,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agentlib import load
 from ghstate import default_repo, gh, load_merged, load_pr
-from reviews import merge_blockers
+from reviews import merge_blockers, merge_warnings
 
 
 def merge_args(repo: str, number: int, head: str) -> list[str]:
     """`gh api` arguments for the merge: a squash pinned to the reviewed head (GitHub refuses if it moved)."""
     return [f"repos/{repo}/pulls/{number}/merge", "-X", "PUT", "-f", "merge_method=squash", "-f", f"sha={head}"]
+
+
+def print_warnings(warnings: list[str]) -> None:
+    for w in warnings:
+        print(f"warning: {w}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -41,14 +46,18 @@ def main(argv: list[str] | None = None) -> int:
     config = load()
     item = config.items.get(pr.key or "")
     sc = bool(item and item.security_critical)
-    blockers = merge_blockers(pr, sc, config.verdict_models(sc), frozenset(load_merged(repo)))
+    issue = item.issue if item else None
+    blockers = merge_blockers(pr, sc, config.verdict_models(sc), frozenset(load_merged(repo)), issue)
+    warnings = merge_warnings(pr, issue)
     if item is None and not blockers:
         blockers.append("no such work item in agents/work-items.toml")
     if blockers:
         print(f"PR {pr.number} @ {pr.head[:12]}: blocked")
         print("\n".join(f"  - {b}" for b in blockers))
+        print_warnings(warnings)
         return 1
     print(f"PR {pr.number} @ {pr.head[:12]}: gate open")
+    print_warnings(warnings)
     if args.execute:
         gh(*merge_args(repo, pr.number, pr.head))
         print("merged (squash)")
