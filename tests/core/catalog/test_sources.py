@@ -1,0 +1,147 @@
+"""Sources and collections (criterion 1: ``config`` holds no secrets; writes are idempotent)."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID, uuid4
+
+import psycopg
+import pytest
+
+from brain.core.catalog import sources
+from brain.core.catalog.errors import InvalidInput, SourceConflict
+from tests.core.catalog.conftest import AConn
+
+pytestmark = pytest.mark.anyio
+
+
+async def count(conn: AConn, query: str, *params: Any) -> int:
+    cursor = await conn.execute(query.encode(), params)
+    row = await cursor.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_upsert_creates_a_source(aconn: AConn) -> None:
+    name = f"s-{uuid4()}"
+    created = await sources.upsert(
+        aconn,
+        name=name,
+        connector_type="fake",
+        config={"base": "local", "credential_ref": "secrets/fake_token"},
+        schedule="every 15m",
+        reconcile_schedule="daily",
+    )
+    assert created.name == name
+    assert created.config == {"base": "local", "credential_ref": "secrets/fake_token"}
+    assert (created.schedule, created.reconcile_schedule, created.enabled) == (
+        "every 15m",
+        "daily",
+        True,
+    )
+    assert created.created_at.tzinfo is not None
+    assert await sources.get(aconn, created.id) == created
+    assert await sources.get_by_name(aconn, name) == created
+
+
+async def test_upsert_twice_leaves_one_source_with_the_same_id(aconn: AConn) -> None:
+    name = f"s-{uuid4()}"
+    first = await sources.upsert(aconn, name=name, connector_type="fake", config={"a": 1})
+    second = await sources.upsert(aconn, name=name, connector_type="fake", config={"a": 1})
+    assert second.id == first.id
+    assert second.created_at == first.created_at
+    assert await count(aconn, "SELECT count(*) FROM sources WHERE name = %s", name) == 1
+
+
+async def test_upsert_updates_the_settings_and_moves_updated_at(aconn: AConn) -> None:
+    name = f"s-{uuid4()}"
+    first = await sources.upsert(aconn, name=name, connector_type="fake", config={"a": 1})
+    changed = await sources.upsert(
+        aconn, name=name, connector_type="fake", config={"a": 2}, enabled=False, schedule="hourly"
+    )
+    assert changed.id == first.id
+    assert (changed.config, changed.enabled, changed.schedule) == ({"a": 2}, False, "hourly")
+    assert changed.updated_at > first.updated_at
+    assert changed.created_at == first.created_at
+
+
+async def test_a_different_connector_type_for_a_name_is_refused_and_changes_nothing(
+    aconn: AConn,
+) -> None:
+    name = f"s-{uuid4()}"
+    first = await sources.upsert(aconn, name=name, connector_type="fake", config={"a": 1})
+    with pytest.raises(SourceConflict):
+        await sources.upsert(aconn, name=name, connector_type="other", config={"a": 2})
+    assert await sources.get(aconn, first.id) == first
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"password": "sentinel"},
+        {"token": "sentinel"},
+        {"api_key": "sentinel"},
+        {"apiKey": "sentinel"},
+        {"client_secret": "sentinel"},
+        {"private-key": "sentinel"},
+        {"credentials": "sentinel"},
+        {"nested": {"deep": {"Password": "sentinel"}}},
+        {"items": [{"access_token": "sentinel"}]},
+    ],
+)
+async def test_config_with_secret_looking_keys_is_refused(
+    aconn: AConn, config: dict[str, Any]
+) -> None:
+    name = f"s-{uuid4()}"
+    with pytest.raises(InvalidInput) as info:
+        await sources.upsert(aconn, name=name, connector_type="fake", config=config)
+    assert "sentinel" not in str(info.value)
+    assert await sources.get_by_name(aconn, name) is None
+
+
+async def test_credential_references_are_allowed(aconn: AConn) -> None:
+    config = {"credential_ref": "a", "token_ref": "b", "nested": {"secret_ref": "c"}}
+    created = await sources.upsert(aconn, name=f"s-{uuid4()}", connector_type="fake", config=config)
+    assert created.config == config
+
+
+@pytest.mark.parametrize(
+    ("name", "connector"), [("", "fake"), (" ", "fake"), ("n", ""), ("n", " ")]
+)
+async def test_blank_names_are_refused(aconn: AConn, name: str, connector: str) -> None:
+    with pytest.raises(InvalidInput):
+        await sources.upsert(aconn, name=name, connector_type=connector)
+
+
+async def test_a_source_does_not_show_its_config_in_its_repr(aconn: AConn) -> None:
+    created = await sources.upsert(
+        aconn, name=f"s-{uuid4()}", connector_type="fake", config={"base": "sentinel-config"}
+    )
+    assert "sentinel-config" not in repr(created)
+    assert created.name not in repr(created)
+
+
+async def test_get_of_an_unknown_source_is_none(aconn: AConn) -> None:
+    assert await sources.get(aconn, uuid4()) is None
+    assert await sources.get_by_name(aconn, f"missing-{uuid4()}") is None
+
+
+async def test_collections_are_idempotent_and_renameable(aconn: AConn, source_id: UUID) -> None:
+    first = await sources.upsert_collection(aconn, source_id, "repo-1", "Repo one")
+    again = await sources.upsert_collection(aconn, source_id, "repo-1", "Repo one")
+    renamed = await sources.upsert_collection(aconn, source_id, "repo-1", "Repo uno")
+    assert first == again
+    assert (renamed.id, renamed.name) == (first.id, "Repo uno")
+    assert (
+        await count(aconn, "SELECT count(*) FROM collections WHERE source_id = %s", source_id) == 1
+    )
+
+
+async def test_a_collection_of_an_unknown_source_is_refused(aconn: AConn) -> None:
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        await sources.upsert_collection(aconn, uuid4(), "c", "C")
+
+
+async def test_a_blank_collection_id_is_refused(aconn: AConn, source_id: UUID) -> None:
+    with pytest.raises(InvalidInput):
+        await sources.upsert_collection(aconn, source_id, " ", "C")

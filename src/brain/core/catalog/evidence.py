@@ -1,0 +1,116 @@
+"""Raw permission evidence, as a connector reported it (spec D5, ADR 0003 rule 2).
+
+This is the only module in ``brain.core`` that names the evidence table. It stores what it is
+given and moves ``assets.current_evidence_id``; it never interprets a principal. Who may see content
+is decided only in ``brain.permissions``, from this evidence. Unknown evidence means no access:
+a NULL ``current_evidence_id``, a status of ``unknown`` or ``error``, and a ``known`` status with no
+principals all read as no access. Nothing here grants anything.
+
+Nothing in this module logs, and no error message carries a principal or a database row.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
+
+STATUSES = ("known", "unknown", "error")
+
+
+@dataclass(frozen=True)
+class RecordedEvidence:
+    """``is_current`` is False when a newer read of the asset's evidence already applies."""
+
+    id: UUID
+    is_current: bool
+
+
+def validated_principals(principals: Sequence[str]) -> list[str]:
+    """The single hook for the principal rules: M02-2 plugs ``brain.core.principals`` in here.
+
+    Until then only already-normalised strings are accepted: no empty or whitespace-only string,
+    no surrounding whitespace, no control character. Nothing is rewritten or interpreted.
+    """
+    if isinstance(principals, str):
+        raise InvalidInput("principals must be a sequence of strings")
+    checked: list[str] = []
+    for principal in principals:
+        if (
+            not isinstance(principal, str)
+            or not principal.strip()
+            or principal != principal.strip()
+            or any(ord(char) < 0x20 or ord(char) == 0x7F for char in principal)
+        ):
+            raise InvalidInput("a principal is empty, not normalised or not a string")
+        checked.append(principal)
+    return checked
+
+
+def _check_read_at(read_at: datetime) -> None:
+    if read_at.tzinfo is None or read_at.utcoffset() is None:
+        raise InvalidInput("read_at must be timezone-aware")
+    if read_at > datetime.now(UTC):
+        raise InvalidInput("read_at must not be in the future")
+
+
+async def record(
+    conn: psycopg.AsyncConnection[Any],
+    asset_id: UUID,
+    status: str,
+    principals: Sequence[str],
+    read_at: datetime,
+) -> RecordedEvidence:
+    """Store one read of an asset's permissions and make it the asset's current evidence.
+
+    The row and the pointer change in one transaction. A read older than the one already current
+    is stored but does not become current, so a late, stale report cannot undo a newer one
+    (for example a revocation). Principals other than ``known`` evidence must be empty.
+    """
+    if status not in STATUSES:
+        raise InvalidInput("unknown evidence status")
+    stored = validated_principals(principals)
+    if status != "known" and stored:
+        raise InvalidInput("principals are only stored with status known")
+    _check_read_at(read_at)
+    try:
+        async with conn.transaction():
+            # Lock the asset first, then read the current evidence in a second statement: a join
+            # under FOR UPDATE would keep the evidence row from before a concurrent writer's commit.
+            cursor = await conn.execute(
+                "SELECT current_evidence_id FROM assets WHERE id = %s FOR UPDATE", (asset_id,)
+            )
+            locked = await cursor.fetchone()
+            if locked is None:
+                raise UnknownAsset("unknown asset")
+            current_read_at = None
+            if locked[0] is not None:
+                cursor = await conn.execute(
+                    "SELECT read_at FROM permission_evidence WHERE id = %s", (locked[0],)
+                )
+                current = await cursor.fetchone()
+                current_read_at = None if current is None else current[0]
+            cursor = await conn.execute(
+                "INSERT INTO permission_evidence (asset_id, status, principals, read_at) "
+                "VALUES (%s, %s, %s, %s) RETURNING id",
+                (asset_id, status, stored, read_at),
+            )
+            row = await cursor.fetchone()
+            assert row is not None
+            evidence_id = UUID(str(row[0]))
+            is_current = current_read_at is None or read_at >= current_read_at
+            if is_current:
+                await conn.execute(
+                    "UPDATE assets SET current_evidence_id = %s WHERE id = %s",
+                    (evidence_id, asset_id),
+                )
+    except psycopg.errors.IntegrityError:
+        # The driver's text echoes the failing row, principals included: say nothing of it.
+        raise CatalogError("the database rejected the evidence") from None
+    return RecordedEvidence(evidence_id, is_current)

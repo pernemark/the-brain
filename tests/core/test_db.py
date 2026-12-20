@@ -166,7 +166,9 @@ async def test_pool_runs_queries_and_closes(real_settings: Settings) -> None:
     try:
         async with database.connection() as conn:
             cursor = await conn.execute("SELECT version FROM schema_migrations ORDER BY version")
-            assert await cursor.fetchall() == [(1,)]
+            versions = [row[0] for row in await cursor.fetchall()]
+            assert versions == list(range(1, len(versions) + 1))  # every shipped migration
+            assert versions
         assert PASSWORD not in repr(database)
     finally:
         await database.close()
