@@ -13,7 +13,7 @@ The agent framework (roles, scheduling, merge gate) is ADR 0002 and [docs/agents
 - Every milestone (M01 to M12) is split into work items in `agents/work-items.toml`, one per pull request. An item has a key (`M02-3`), a lane, `depends`, a title and the decisions it implements.
 - The Architect keeps `agents/work-items.toml` in step with the spec. Acceptance criteria are in `docs/work/<key>.md`, written by the Architect before the item starts.
 - A pull request implements one item. Its branch is `<key>-<slug>` in lower case (`m02-3-content-store`). Its body says how each acceptance criterion was tested. Use `.github/pull_request_template.md`.
-- Files many items need are changed by one open pull request at a time (`shared` in `agents/lanes.toml`): `pyproject.toml`, `uv.lock`, `compose.yaml`, `Dockerfile`, `.github/workflows/ci.yml`, `src/brain/config.py`, `migrations/`, this file.
+- Files many items need are changed by one open pull request at a time (`shared` in `agents/lanes.toml`): `pyproject.toml`, `uv.lock`, `compose.yaml`, `Dockerfile`, `.github/workflows/ci.yml`, `src/brain/config.py`, `migrations/`, `docs/adr/README.md`, this file.
 - Migrations take the next free number when the pull request opens, and renumber if another merges first.
 - A milestone is done when all its items are merged and its "done when" in the spec holds, with the evidence in `docs/status.md`.
 

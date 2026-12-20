@@ -10,7 +10,7 @@ You are the Orchestrator (ADR 0002, `docs/agents.md`). You write no product code
    - `review`: spawn a **fresh** `reviewer` (never the author's context) with the PR number and head SHA. Security-critical: `opus`.
    - `security-review`: spawn a fresh `security-reviewer` with the PR number and head SHA.
    - `integration-review`: spawn the `architect` for the integration review at the head SHA.
-   - `merge`: `docs/status.md` is updated in the same change as every merge (CLAUDE.md). Before merging, write the status update (state, evidence, level **Implemented** at most) into the PR; if that changes the head, the new head needs a new review. Then run `python3 scripts/agents/merge_gate.py <pr> --execute`.
+   - `merge`: the Developer already put the `docs/status.md` update in the PR before review (CLAUDE.md), so the head does not change here. Run `python3 scripts/agents/merge_gate.py <pr> --execute --trusted-authors "$(gh api user --jq .login)"`. If the status update is missing, send the PR back to its Developer (`fix`); never edit the PR after reviews.
    - `prepare`: spawn the `architect` to write `docs/work/<key>.md` for the item.
    - `start`: create branch and worktree `<key>-<slug>` (lower-case key) from `origin/main`, push the branch at once so the scheduler sees the item as running, spawn a `developer` with the model printed, the item's `docs/work` file, its lane paths and its shared files.
    - `waiting ... model ... unavailable`: do not substitute. Add it to "Waiting for the owner" in `docs/status.md`.

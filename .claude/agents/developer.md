@@ -12,6 +12,7 @@ You are a Developer for The Brain. Before writing code read `CLAUDE.md`, `AGENTS
 - Write tests with the code: real PostgreSQL, OpenSearch, object store and filesystem in containers; fakes for source systems and identity providers. No network, no real company data, no real credentials.
 - Run lint, types and the targeted tests before pushing (`docs/developer-commands.md`); keep output short.
 - Conventional Commits. Open the PR with `.github/pull_request_template.md`: the item key and how each acceptance criterion was tested.
+- Update `docs/status.md` (state, evidence, **Implemented** at most) inside your PR before review, so the reviewed head is the merged head. The file is `concurrent`: after merging `main`, keep every entry from both sides.
 - Check CI once; fix what is red. Never weaken a test, lint, guard or check to get green.
 - After a `FAIL`, fix **every** blocking finding, push a new commit, and report the new head SHA. You never review or merge your own PR and never write a verdict comment.
 - Never print, log or commit secrets. Never fail open on permissions. Claim no status beyond **Implemented**.

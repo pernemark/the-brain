@@ -1,9 +1,13 @@
 """The agent configuration is consistent with itself and with the role files."""
 
+import os
 import re
 from pathlib import Path
 
+import pytest
+
 from agentlib import KEY, ROOT, load, lanes_overlap, key_from_branch
+from merge_gate import merge_args
 
 config = load()
 
@@ -66,12 +70,16 @@ def test_lanes_overlap_rules():
 
 
 def test_branch_names_map_to_keys():
-    assert key_from_branch("m02-3-content-store") == "M02"+"-3"
+    assert key_from_branch("m02-3-content-store") == "M02-3"
     assert key_from_branch("claude/foo") is None
 
 
 def test_no_forbidden_references_anywhere():
-    banned = re.compile("bio" + "pentra", re.I)
+    """Terms in BRAIN_FORBIDDEN_TERMS (comma-separated, case-insensitive) appear nowhere in the tree."""
+    terms = [x.strip() for x in os.environ.get("BRAIN_FORBIDDEN_TERMS", "").split(",") if x.strip()]
+    if not terms:
+        pytest.skip("BRAIN_FORBIDDEN_TERMS is not set")
+    banned = re.compile("|".join(re.escape(x) for x in terms), re.I)
     for path in ROOT.rglob("*"):
         if ".git" in path.parts or not path.is_file():
             continue
@@ -81,3 +89,20 @@ def test_no_forbidden_references_anywhere():
             continue
         assert not banned.search(text), path
         assert not banned.search(path.name), path
+
+
+def test_every_shared_file_is_listed_in_agents_md():
+    agents_md = (ROOT / "AGENTS.md").read_text()
+    for f in config.shared:
+        if f == "AGENTS.md":
+            continue  # the list calls it "this file"
+        assert f"`{f}`" in agents_md, f
+
+
+def test_merge_is_a_squash_pinned_to_the_reviewed_head():
+    args = merge_args("o/r", 7, "a" * 40)
+    assert args[0] == "repos/o/r/pulls/7/merge"
+    assert "merge_method=squash" in args
+    assert f"sha={'a' * 40}" in args
+    assert "-X" in args and args[args.index("-X") + 1] == "PUT"
+

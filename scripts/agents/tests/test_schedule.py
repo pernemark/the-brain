@@ -134,3 +134,19 @@ def test_check_runs_use_only_github_actions_and_latest_attempt():
         {"id": 9, "name": "ci", "status": "completed", "conclusion": "failure", "app": {"slug": "other"}},
     ]
     assert checks_from_runs(runs) == {"ci": "success", "pr-title": "pending"}
+
+
+def test_overlapping_lanes_do_not_start_together_but_disjoint_lanes_do():
+    from dataclasses import replace
+
+    items = {
+        "M01-1": Item("M01-1", "core", "a"),
+        "M01-2": Item("M01-2", "core", "same lane as M01-1"),
+        "M01-3": Item("M01-3", "permissions", "path is a prefix-child of core's"),
+        "M01-4": Item("M01-4", "docs", "disjoint"),
+    }
+    cfg = replace(config(), items=items)
+    out = plan(cfg, State(prepared=prepared(*items)), None)
+    started = [l.split()[1] for l in out if l.startswith("start")]
+    assert started == ["M01-1", "M01-4"]
+

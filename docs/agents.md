@@ -67,7 +67,7 @@ The SHA is the full 40-character head commit reviewed. `<Model>` is the model cl
 
 ## Parallel work
 
-- At most the `parallel` count in `agents/models.toml` of Developers at once, and of Reviewers (the Security Reviewer counts among them).
+- `schedule.py` enforces the Developer cap (`parallel` in `agents/models.toml`) and the lane and shared-file rules below. The Orchestrator itself enforces the Reviewer pool (the Security Reviewer counts among them) and the Architect cap from `agents/models.toml`; the script does not.
 - A Reviewer may be reused across pull requests, but never on one it wrote or fixed, and reads each diff afresh.
 - Two items run together only if their lanes' paths do not overlap and they declare no common shared file.
 - A lane with a FAIL or red CI starts nothing new until it is fixed.

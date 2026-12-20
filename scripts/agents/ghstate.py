@@ -33,8 +33,8 @@ def pages(path: str, key: str | None = None, limit: int = 10) -> list[Any]:
         batch = data[key] if key else data
         found.extend(batch)
         if len(batch) < 100:
-            break
-    return found
+            return found
+    raise RuntimeError(f"{path}: more than {limit * 100} items; raise the page limit rather than truncate")
 
 
 def default_repo() -> str:
@@ -119,7 +119,7 @@ def load_state(repo: str) -> State:
     state = State(prepared=prepared_keys())
     for pull in pages(f"repos/{repo}/pulls?state=open"):
         state.open_prs.append(load_pr(repo, pull["number"]))
-    for pull in pages(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc", limit=5):
+    for pull in pages(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc", limit=30):
         key = key_from_branch(pull["head"]["ref"])
         if key and pull.get("merged_at"):
             state.merged.add(key)

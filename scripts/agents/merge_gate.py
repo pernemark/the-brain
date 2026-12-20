@@ -22,6 +22,11 @@ from ghstate import default_repo, gh, load_pr
 from reviews import merge_blockers
 
 
+def merge_args(repo: str, number: int, head: str) -> list[str]:
+    """`gh api` arguments for the merge: a squash pinned to the reviewed head (GitHub refuses if it moved)."""
+    return [f"repos/{repo}/pulls/{number}/merge", "-X", "PUT", "-f", "merge_method=squash", "-f", f"sha={head}"]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("pr", type=int)
@@ -45,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f"PR {pr.number} @ {pr.head[:12]}: gate open")
     if args.execute:
-        gh(f"repos/{repo}/pulls/{pr.number}/merge", "-X", "PUT", "-f", "merge_method=squash", "-f", f"sha={pr.head}")
+        gh(*merge_args(repo, pr.number, pr.head))
         print("merged (squash)")
     return 0
 

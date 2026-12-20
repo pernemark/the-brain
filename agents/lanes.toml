@@ -8,7 +8,7 @@
 # declares, even outside its lane, and no other file outside its lane.
 #
 # A running item holds its declared shared files until its pull request is open; from then on it
-# holds only those its diff changes, except `held_until_merge` files, held until merge or close.
+# holds only its declared `held_until_merge` files, until merge or close. The diff is never read.
 # `concurrent` files may be changed by several open pull requests; each keeps every entry from
 # both sides after merging main.
 
