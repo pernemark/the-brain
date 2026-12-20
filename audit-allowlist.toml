@@ -1,0 +1,8 @@
+# Dependency advisories that are accepted for now (AGENTS.md, "Dependency advisories").
+# Upgrade first. Each entry needs an advisory id, an ISO date and a reason; an entry without all three
+# fails the audit step.
+#
+# [[allow]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# date = "2026-01-31"
+# reason = "Why upgrading is not possible yet, and when to revisit."

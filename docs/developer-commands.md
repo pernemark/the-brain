@@ -1,6 +1,18 @@
 # Developer commands
 
-Filled in by M01-1 and M01-4. Until then:
+Python 3.12 and [`uv`](https://docs.astral.sh/uv/) are required. Service containers and `BRAIN_TEST_*` variables
+are added by M01-4.
+
+```bash
+uv sync --locked                               # install the locked dependencies (creates .venv)
+uv run ruff check .                            # lint (src/, tests/, scripts/dev/; not scripts/agents/)
+uv run ruff format --check .                   # format check; `uv run ruff format .` fixes it
+uv run mypy                                    # mypy --strict on src/, tests/ and scripts/dev/ (set in pyproject.toml)
+uv run pytest                                  # tests (strict markers, warnings are errors)
+uv run python scripts/dev/audit.py             # dependency audit against audit-allowlist.toml; needs network
+```
+
+Agent framework:
 
 ```bash
 python3 -m pytest scripts/agents/tests -q      # tests of the agent framework
