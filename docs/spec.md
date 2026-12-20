@@ -1,6 +1,6 @@
 # The Brain: specification
 
-**Status: frozen.** Changes are dated amendments at the end. Decisions are numbered D1 to D12; milestones M01 to M12.
+**Status: frozen.** Changes are dated amendments at the end. Decisions are numbered D1 to D13; milestones M01 to M12.
 
 ## 1. Outcome
 
@@ -24,6 +24,7 @@ Nothing in the product, its tests or its fixtures names a particular company. An
 - **D10. Relationships carry evidence.** A relationship stores subject, predicate, object, source revision, anchor, extraction method and review status. Inferred relationships are candidates with evidence, and conflicting evidence stays visible.
 - **D11. Fetched content is evidence, not instructions.** Content returned to an agent is marked as untrusted evidence.
 - **D12. Public by construction.** The repository is public. No private or company content enters it (`CLAUDE.md`).
+- **D13. Deletion and revocation are immediate.** An item deleted at its source, or whose access is revoked, becomes invisible at once (D5). Physical purge of stored copies, renders and index entries follows a retention policy the owner sets.
 
 ## 3. Source types
 
@@ -46,6 +47,7 @@ The Data Center and Cloud APIs differ. Each is its own connector.
 | Content | S3-compatible storage; bare Git mirrors | Original copies where permitted, normalised document structure, renders, Git objects |
 | Documents | Docling, with Tika as fallback; OCR where needed | Headings, pages, slides, tables, sheet ranges, speaker notes, with anchors; extraction failures recorded |
 | Document search | OpenSearch, keyword plus multilingual vector search | Find by identifier or by meaning. Embeddings evaluated on English and Nordic text. |
+| Embeddings | Self-hosted multilingual model behind one HTTP interface, with a fake (D7) | Vectors for document search and candidate relationships. Which model is deployment configuration. |
 | Code search | Zoekt, with SCIP for chosen Java/Maven repositories | Exact identifiers across repositories; definitions and references where impact analysis needs them |
 | Agent access | The read API and an MCP server over it | Scoped retrieval; source credentials stay in the platform |
 
@@ -67,7 +69,7 @@ Deployment target: containers on Kubernetes or OpenShift (non-root, arbitrary us
 
 **Principals** are normalised and namespaced (`github:team/x`, `confluence:group/y`, `fs:gid/1000`, `public`). A mapping provider turns directory identities into principals. Deployment supplies the real provider.
 
-**Read API.** `search(query, filters, limit)`, `related(asset_id, types, depth)`, `read(ref, range)`. The run identity comes from the caller. For unattended runs the identity is an explicit service identity plus source scope. For user-initiated lookup the run scope is intersected with the caller's entitlement.
+**Read API.** `search(query, filters, limit)`, `related(asset_id, types, depth)`, `read(ref, range)`. The read API authenticates callers through an adapter (token or OIDC, with a fake in tests); the mechanism is deployment configuration. The run identity comes from the caller. For unattended runs the identity is an explicit service identity plus source scope. For user-initiated lookup the run scope is intersected with the caller's entitlement.
 
 ## 6. Delivery sequence
 
@@ -75,14 +77,14 @@ Deployment target: containers on Kubernetes or OpenShift (non-root, arbitrary us
 |---|---|---|
 | **M01 Foundations** | Python project, CI, service skeleton, database layer and test harness, container image, dev Compose stack | `docker compose up` gives a healthy service with PostgreSQL, OpenSearch and an S3-compatible store; CI runs lint, types and tests against real services |
 | **M02 Catalog and ingestion engine** | Catalog schema, connector interface and contract test kit, content store, durable job queue, scheduler with checkpoints and reconciliation, coverage inventory | A fake connector backfills, restarts without duplicates, and shows new versions, renames and deletions; coverage counts are exact |
-| **M03 Permissions** | Principal model, mapping provider interface, effective-permission evaluation with freshness, run identity and scope intersection, the leak test suite harness | The leak suite proves no title, snippet, count, graph edge or cached response leaks for revoked, unknown or stale permissions |
+| **M03 Permissions** | Principal model, mapping provider interface, effective-permission evaluation with freshness, run identity and scope intersection, the leak test suite harness | The leak suite proves no leak for revoked, unknown or stale permissions across the surfaces that exist at M03: effective-permission evaluation (unknown, stale and revoked evidence), run identity and scope intersection, catalog queries and cached decisions, and coverage counts. The M08, M09 and M10 rows extend the suite to titles, snippets, counts, graph edges and cached responses |
 | **M04 Web and file connectors** | Web crawler; file share connector | Both sync on schedule against local stand-ins, including renames, deletes and permission changes |
 | **M05 GitHub connector** | GitHub connector with token, then GitHub App; Git mirrors; default-branch indexing; revision-pinned reads | A public organisation syncs from recorded fixtures; reads resolve at a SHA or are labelled unavailable |
 | **M06 Atlassian connectors** | Confluence and Jira Data Center connectors with page restrictions and issue security | Both pass the contract kit against recorded fixtures and the container stand-ins |
 | **M07 Extraction** | Docling and Tika pipeline, OCR, anchors, failure records | A scanned PDF and a slide deck return verifiable page or slide excerpts |
-| **M08 Search** | OpenSearch hybrid indexes, Zoekt code search, ranking, permission filtering in every query path | A query retrieves relevant evidence from every source type with no unauthorised results |
-| **M09 Relationships** | Typed links from explicit references, Maven, OpenAPI, SQL migrations and document references; candidate inference with evidence | `related` follows links across sources and shows conflicting evidence |
-| **M10 Knowledge API and MCP** | The three read operations, MCP server, warnings, run identity | An MCP client plans against the public corpus and cites sources that resolve |
+| **M08 Search** | OpenSearch hybrid indexes, Zoekt code search, ranking, permission filtering in every query path | A query retrieves relevant evidence from every source type with no unauthorised results; the leak suite is extended to titles, snippets, counts, graph edges and cached responses on this surface |
+| **M09 Relationships** | Typed links from explicit references, Maven, OpenAPI, SQL migrations and document references; candidate inference with evidence | `related` follows links across sources and shows conflicting evidence; the leak suite is extended to titles, snippets, counts, graph edges and cached responses on this surface |
+| **M10 Knowledge API and MCP** | The three read operations, MCP server, warnings, run identity | An MCP client plans against the public corpus and cites sources that resolve; the leak suite is extended to titles, snippets, counts, graph edges and cached responses on this surface |
 | **M11 Evaluation** | Public benchmark corpus, 20 replayable tasks, scorecard harness | Scorecard (section 7) runs in CI against the public corpus |
 | **M12 Operations** | Metrics, lag and cost tracking, reindex and retire tools, source onboarding, Kubernetes manifests | Operators can find gaps, reindex a source and retire a collection |
 

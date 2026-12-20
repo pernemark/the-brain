@@ -60,7 +60,7 @@ The SHA is the full 40-character head commit reviewed. `<Model>` is the model cl
 - A PASS counts only in exactly this format, with the full head SHA, from the model its role has for the tier. A PASS from another model is treated as no review.
 - A FAIL fails closed. It is read after HTML entities are decoded and invisible or combining characters are removed, so obfuscated spellings still block. A FAIL naming the head from any login blocks. A verdict for an older head is ignored; a new head needs new reviews.
 - Required checks are the GitHub Actions check runs `ci` and `pr-title`, latest attempt, at the exact head. A commit status or another app's check never satisfies them.
-- The item is read from the branch name (`m02-3-content-store` is `M02-3`).
+- The item is read from the branch name (`m02-3-content-store` is `M02-3`). Only when the branch carries no key (the bootstrap PR) is it read from a PR body line that is exactly `Work item: <KEY>` (case-insensitive, trailing spaces allowed); the branch key wins when both exist, and a line inside a sentence does not count.
 - `merge_gate.py --trusted-authors a,b` ignores PASSes from other logins. By default any login counts, because agents act under the owner's identity.
 - The gate cannot see an edited or deleted comment. Removing or editing a FAIL is a process violation the Orchestrator must not commit.
 - The merge is a squash matched to the reviewed head (`sha` in the merge request): GitHub refuses it if the head moved. Never auto-merge, never an admin override.
@@ -71,10 +71,11 @@ The SHA is the full 40-character head commit reviewed. `<Model>` is the model cl
 - A Reviewer may be reused across pull requests, but never on one it wrote or fixed, and reads each diff afresh.
 - Two items run together only if their lanes' paths do not overlap and they declare no common shared file.
 - A lane with a FAIL or red CI starts nothing new until it is fixed.
+- A branch of a pull request that was closed without merging counts as running until the branch is deleted; the Orchestrator deletes it when it sees the PR closed.
 - Only milestones in `[scope] milestones` are started. The owner widens the scope.
 
 ## Lanes
 
 `agents/lanes.toml` is the source. Each source connector has its own lane `connector/<id>`, so connectors are built in parallel. `cross` runs alone.
 
-Shared files need a declaration and are owned by no lane. One running item holds each at a time. A running item holds every shared file it declares until its pull request is open; from then on it holds only the `held_until_merge` ones until merge or close. `concurrent` files (`docs/status.md`) are never held; each pull request keeps every entry from both sides after merging `main`.
+Shared files need a declaration and are owned by no lane. One running item holds each at a time. A running item holds every shared file it declares until its pull request is open; from then on it holds only the `held_until_merge` ones until merge or close. `concurrent` files (`docs/status.md`, `docs/developer-commands.md`) are never held; each pull request keeps every entry from both sides after merging `main`.

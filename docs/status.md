@@ -17,6 +17,9 @@ Agents update this file with every merge.
 
 - **Licence.** Which licence applies to the repository. Agents do not choose one.
 - **Scope.** Widen `[scope] milestones` in `agents/models.toml` beyond M03 when ready.
+- **Retention and purge windows** for copies of deleted or revoked items (D13).
+- **Caller authentication.** Which caller-authentication mechanism a deployment uses (spec section 5).
+- **Action pinning.** Pin GitHub Actions in workflows to commit SHAs (public repository); needs lookups outside this session's scope.
 - **Branch protection.** Until it is enabled on `main`, `scripts/agents/merge_gate.py` is the only gate.
 
 ## Rulings

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agentlib import KEY, ROOT, load, lanes_overlap, key_from_branch
+from agentlib import KEY, ROOT, key_for_pull, key_from_branch, lanes_overlap, load
 from merge_gate import merge_args
 
 config = load()
@@ -106,3 +106,34 @@ def test_merge_is_a_squash_pinned_to_the_reviewed_head():
     assert f"sha={'a' * 40}" in args
     assert "-X" in args and args[args.index("-X") + 1] == "PUT"
 
+
+
+def test_body_line_supplies_the_key_only_when_the_branch_has_none():
+    assert key_for_pull("claude/foo", "Intro\n\nWork item: M01-0\n") == "M01-0"
+    assert key_for_pull("claude/foo", "work item: m01-0  \r\nmore") == "M01-0"
+    assert key_for_pull("m02-3-content-store", "Work item: M01-0") == "M02-3"  # branch wins
+    assert key_for_pull("claude/foo", None) is None
+    assert key_for_pull("claude/foo", "no key here") is None
+
+
+def test_body_key_for_an_unknown_item_is_still_just_a_key():
+    assert key_for_pull("claude/foo", "Work item: M99-9") == "M99-9"
+    assert "M99-9" not in config.items  # the gate reports "no such work item"
+
+
+def test_body_line_in_the_middle_of_a_sentence_does_not_count():
+    assert key_for_pull("claude/foo", "This is the Work item: M01-0 for now") is None
+    assert key_for_pull("claude/foo", "- Work item: M01-0") is None
+    assert key_for_pull("claude/foo", "Work item: M01-0 and M01-1") is None
+
+
+def test_open_pull_requests_resolve_their_key_from_the_body():
+    from ghstate import pr_from_rest
+
+    pull = {
+        "number": 1, "state": "open", "draft": False, "body": "Work item: M01-0",
+        "head": {"sha": "a" * 40, "ref": "claude/foo"}, "base": {"ref": "main"},
+    }
+    assert pr_from_rest(pull, [], [], []).key == "M01-0"
+    pull["head"]["ref"] = "m02-3-x"
+    assert pr_from_rest(pull, [], [], []).key == "M02-3"

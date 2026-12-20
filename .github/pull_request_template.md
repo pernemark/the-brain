@@ -2,7 +2,7 @@
 
 <!-- What this changes and why, in a few sentences. -->
 
-Work item: <!-- key, e.g. M02-3 (the branch is <key>-<slug>) -->
+Work item: <!-- key, e.g. M02-3 (the branch is <key>-<slug>). The key is read from the branch; only when the branch has none is this line used, and then it must be exactly `Work item: <KEY>`. -->
 
 ## Decisions implemented
 

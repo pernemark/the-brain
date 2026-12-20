@@ -33,6 +33,7 @@ held_until_merge = [
 
 concurrent = [
   "docs/status.md",
+  "docs/developer-commands.md",
 ]
 
 [lanes.docs]
@@ -42,7 +43,15 @@ paths = ["docs/"]
 paths = [".github/", "scripts/dev/", "compose.yaml", "Dockerfile", ".dockerignore"]
 
 [lanes.core]
-paths = ["src/brain/core/", "src/brain/testing/", "tests/core/", "tests/test_architecture.py"]
+paths = [
+  "src/brain/__init__.py",
+  "src/brain/py.typed",
+  "src/brain/core/",
+  "src/brain/testing/",
+  "tests/conftest.py",
+  "tests/core/",
+  "tests/test_architecture.py",
+]
 
 [lanes.permissions]
 paths = ["src/brain/permissions/", "tests/permissions/"]

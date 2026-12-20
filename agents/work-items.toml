@@ -7,15 +7,21 @@
 # Only milestones in agents/models.toml [scope] are started.
 
 [[item]]
-key = "M01-1"
-lane = "infra"
+key = "M01-0"
+lane = "cross"
 depends = []
+title = "feat(agents): bootstrap spec, agent framework and first work items"
+
+[[item]]
+key = "M01-1"
+lane = "cross"
+depends = ["M01-0"]
 shared = ["pyproject.toml", "uv.lock", ".github/workflows/ci.yml"]
 title = "build: Python project tooling, lint, types, test runner and CI"
 
 [[item]]
 key = "M01-2"
-lane = "core"
+lane = "cross"
 depends = ["M01-1"]
 shared = ["src/brain/config.py", "pyproject.toml", "uv.lock"]
 title = "feat(core): FastAPI service skeleton with settings, health and structured logging"
@@ -23,8 +29,8 @@ title = "feat(core): FastAPI service skeleton with settings, health and structur
 [[item]]
 key = "M01-3"
 lane = "core"
-depends = ["M01-2"]
-shared = ["migrations/", "pyproject.toml", "uv.lock"]
+depends = ["M01-2", "M01-4"]
+shared = ["src/brain/config.py", "migrations/", "pyproject.toml", "uv.lock"]
 title = "feat(core): database layer, migrations base and real-PostgreSQL test harness with network guard"
 
 [[item]]
@@ -32,7 +38,7 @@ key = "M01-4"
 lane = "infra"
 depends = ["M01-2"]
 shared = ["Dockerfile", "compose.yaml", ".github/workflows/ci.yml"]
-title = "build: container image and dev Compose stack (PostgreSQL, OpenSearch, S3-compatible store)"
+title = "build: container image, dev Compose stack and CI service containers (PostgreSQL, OpenSearch, S3-compatible store) with the BRAIN_TEST_* variables"
 
 [[item]]
 key = "M01-5"
@@ -52,12 +58,14 @@ title = "feat(core): catalog schema for sources, assets, revisions and content h
 key = "M02-2"
 lane = "core"
 depends = ["M02-1"]
+security_critical = true
 title = "feat(core): connector API and shared contract test kit with a fake connector"
 
 [[item]]
 key = "M02-3"
 lane = "core"
 depends = ["M01-4", "M02-1"]
+shared = ["src/brain/config.py", "migrations/"]
 title = "feat(core): S3-compatible content store adapter with versioned blobs and a fake"
 
 [[item]]
@@ -71,12 +79,14 @@ title = "feat(core): durable PostgreSQL job queue with leases, retries and resta
 key = "M02-5"
 lane = "core"
 depends = ["M02-2", "M02-3", "M02-4"]
+shared = ["src/brain/config.py", "migrations/"]
 title = "feat(core): scheduler with per-source cron, checkpoints, idempotent backfill and full reconciliation"
 
 [[item]]
 key = "M02-6"
 lane = "core"
 depends = ["M02-5"]
+shared = ["migrations/"]
 title = "feat(core): coverage inventory (discovered, indexed, stale, denied, skipped, failed)"
 
 [[item]]
@@ -92,6 +102,7 @@ key = "M03-2"
 lane = "permissions"
 depends = ["M03-1", "M02-2"]
 security_critical = true
+shared = ["src/brain/config.py", "migrations/"]
 title = "feat(permissions): effective-permission evaluation with freshness window, failing closed"
 
 [[item]]
@@ -104,6 +115,6 @@ title = "feat(api): run identity and scope intersection for unattended and user-
 [[item]]
 key = "M03-4"
 lane = "permissions"
-depends = ["M03-2", "M02-5"]
+depends = ["M03-2", "M02-5", "M02-6"]
 security_critical = true
 title = "test(permissions): leak test suite for titles, snippets, counts, graph edges and caches"

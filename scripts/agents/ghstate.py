@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agentlib import ROOT, key_from_branch
+from agentlib import ROOT, key_for_pull, key_from_branch
 from reviews import PR
 from verdicts import Comment
 
@@ -75,7 +75,7 @@ def pr_from_rest(pull: dict, issue_comments: list[dict], reviews: list[dict], ru
         number=pull["number"],
         head=pull["head"]["sha"],
         branch=pull["head"]["ref"],
-        key=key_from_branch(pull["head"]["ref"]),
+        key=key_for_pull(pull["head"]["ref"], pull.get("body")),
         base=pull["base"]["ref"],
         state=pull["state"],
         draft=bool(pull.get("draft")),
@@ -120,7 +120,7 @@ def load_state(repo: str) -> State:
     for pull in pages(f"repos/{repo}/pulls?state=open"):
         state.open_prs.append(load_pr(repo, pull["number"]))
     for pull in pages(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc", limit=30):
-        key = key_from_branch(pull["head"]["ref"])
+        key = key_for_pull(pull["head"]["ref"], pull.get("body"))
         if key and pull.get("merged_at"):
             state.merged.add(key)
     for branch in pages(f"repos/{repo}/branches"):

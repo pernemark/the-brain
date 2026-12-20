@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 KEY = re.compile(r"^M\d{2}-\d+$")
 BRANCH_KEY = re.compile(r"^(m\d{2}-\d+)(?:-|$)")
+BODY_KEY = re.compile(r"^Work item:[ \t]*(M\d{2}-\d+)[ \t\r]*$", re.I | re.M)
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,16 @@ class Config:
 def key_from_branch(branch: str) -> str | None:
     """`m02-3-content-store` -> `M02-3`."""
     match = BRANCH_KEY.match(branch.lower())
+    return match[1].upper() if match else None
+
+
+def key_for_pull(branch: str, body: str | None) -> str | None:
+    """The item key of a pull request: the branch key wins; otherwise a body line that is exactly
+    `Work item: <KEY>` (for a branch that cannot carry one, such as the bootstrap PR's)."""
+    from_branch = key_from_branch(branch)
+    if from_branch:
+        return from_branch
+    match = BODY_KEY.search(body or "")
     return match[1].upper() if match else None
 
 
