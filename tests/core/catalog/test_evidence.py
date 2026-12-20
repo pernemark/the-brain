@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import re
 import traceback
+import unicodedata
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -19,11 +20,12 @@ from brain.core.catalog import assets, evidence, sources
 from brain.core.catalog.assets import Change
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
+from brain.core.principals import InvalidPrincipal
 from tests.core.catalog.conftest import AConn
 from tests.core.catalog.helpers import past, sha
 
 pytestmark = pytest.mark.anyio
-SENTINEL = "sentinel-principal-7f3a"
+SENTINEL = "fake:group/sentinel-principal-7f3a"
 
 
 async def rows(conn: AConn, query: str, *params: Any) -> list[tuple[Any, ...]]:
@@ -169,10 +171,79 @@ async def test_a_bare_string_is_not_a_list_of_principals(aconn: AConn, asset_id:
 
 
 async def test_principals_are_stored_exactly_as_given(aconn: AConn, asset_id: UUID) -> None:
-    given = ["zeta:grp/Z", "alpha:grp/A", "alpha:grp/A", "confluence:group/Team 1"]
+    given = ["zeta:grp/Z", "alpha:grp/A", "alpha:grp/A", "confluence:group/Team-1"]
     await evidence.record(aconn, asset_id, "known", given, past())
     [(_, stored, _)] = await evidence_rows(aconn, asset_id)
     assert stored == given
+
+
+# --- M02-2: the principal grammar at write (criterion 6, amendments 1 and 2) ---------------------
+
+PRINCIPAL_ATTACKS = [
+    "user:id/x ",
+    "PUBLIC",
+    "github:team/x,public",
+    " public",
+    "public\n",
+    "\u0440ublic",
+    "github:team/",
+    ":team/x",
+    unicodedata.normalize("NFD", "fake:user/\u00e5sa"),
+    "x" * 10_000,
+    "github:team/a\u200bb",
+    "github:team/a\x85b",
+    "github:team/a\u2028b",
+    "github:team/a\ud800b",
+    "\ud800",
+    "confluence:group/Team 1",
+]
+
+
+@pytest.mark.parametrize("bad", PRINCIPAL_ATTACKS)
+async def test_principals_outside_the_grammar_are_refused_and_nothing_is_written(
+    aconn: AConn, asset_id: UUID, bad: str
+) -> None:
+    with pytest.raises(InvalidInput) as info:
+        await evidence.record(aconn, asset_id, "known", [SENTINEL, bad], past())
+    rendered = "".join(traceback.format_exception(info.value))
+    assert SENTINEL not in rendered
+    assert bad.strip() == "" or bad not in rendered
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__
+    assert await evidence_rows(aconn, asset_id) == []
+    assert await assets.current_evidence_id(aconn, asset_id) is None
+
+
+def test_a_lone_surrogate_is_invalid_input_never_a_unicode_error() -> None:
+    with pytest.raises(InvalidInput):
+        evidence.validated_principals(["fake:group/\udfff"])
+
+
+@pytest.mark.parametrize("reserved", ["service:indexer/x", "user:id/x"])
+async def test_principals_in_platform_namespaces_are_refused(
+    aconn: AConn, asset_id: UUID, reserved: str
+) -> None:
+    with pytest.raises(InvalidInput):
+        await evidence.record(aconn, asset_id, "known", [reserved], past())
+    assert await evidence_rows(aconn, asset_id) == []
+
+
+def test_valid_principals_pass_the_hook_unchanged() -> None:
+    given = ["public", "github:team/x", "fs:gid/1000", "fake:user/\u00e5sa"]
+    assert evidence.validated_principals(given) == given
+
+
+def test_the_hook_uses_parse_principal(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[object] = []
+
+    def parse(value: object) -> object:
+        seen.append(value)
+        raise InvalidPrincipal("refused")
+
+    monkeypatch.setattr(evidence, "parse_principal", parse)
+    with pytest.raises(InvalidInput):
+        evidence.validated_principals(["public"])
+    assert seen == ["public"]
 
 
 async def test_the_principal_rules_have_one_hook(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -260,7 +331,7 @@ async def test_an_unknown_asset_is_refused_and_nothing_is_written(aconn: AConn) 
 
 async def test_a_newer_read_replaces_the_current_evidence(aconn: AConn, asset_id: UUID) -> None:
     older = await evidence.record(aconn, asset_id, "known", ["public"], past(60))
-    newer = await evidence.record(aconn, asset_id, "known", ["team:a"], past(10))
+    newer = await evidence.record(aconn, asset_id, "known", ["team:group/a"], past(10))
     assert (older.is_current, newer.is_current) == (True, True)
     assert await assets.current_evidence_id(aconn, asset_id) == newer.id
     assert len(await evidence_rows(aconn, asset_id)) == 2
@@ -269,9 +340,9 @@ async def test_a_newer_read_replaces_the_current_evidence(aconn: AConn, asset_id
 async def test_a_stale_report_is_stored_but_does_not_undo_a_newer_revocation(
     aconn: AConn, asset_id: UUID
 ) -> None:
-    await evidence.record(aconn, asset_id, "known", ["team:a"], past(60))
+    await evidence.record(aconn, asset_id, "known", ["team:group/a"], past(60))
     revoked = await evidence.record(aconn, asset_id, "known", [], past(10))
-    stale = await evidence.record(aconn, asset_id, "known", ["team:a"], past(30))
+    stale = await evidence.record(aconn, asset_id, "known", ["team:group/a"], past(30))
     assert stale.is_current is False
     assert await assets.current_evidence_id(aconn, asset_id) == revoked.id
     assert len(await evidence_rows(aconn, asset_id)) == 3
@@ -294,7 +365,7 @@ async def test_concurrent_records_leave_the_newest_read_current(
     reads = [past(100 - 10 * n) for n in range(8)]  # increasing; the last is the newest
     results = await asyncio.gather(
         *(
-            evidence.record(c, asset_id, "known", [f"team:{n}"], when)
+            evidence.record(c, asset_id, "known", [f"team:group/{n}"], when)
             for n, (c, when) in enumerate(zip(connections, reads, strict=True))
         )
     )
@@ -306,7 +377,7 @@ async def test_concurrent_records_leave_the_newest_read_current(
         "SELECT e.principals FROM assets a JOIN permission_evidence e "
         "ON e.id = a.current_evidence_id WHERE a.id = %s",
         asset_id,
-    ) == [(["team:7"],)]
+    ) == [(["team:group/7"],)]
 
 
 # --- evidence on deleted assets and on revisions ---------------------------------------------

@@ -1,0 +1,158 @@
+"""The shared connector contract test kit (spec 5, D7): every connector passes it with a fake
+backend.
+
+``await run_contract(make_connector, scenario)`` applies each :class:`Step` of the scenario to the
+backend, then reads ``changes`` from the last checkpoint (every page, each replayed on a fresh
+connector) and checks the rules below. Any broken rule raises :class:`ContractFailure`, whose
+message starts with the rule name in brackets. Messages name external ids and kinds, never
+principals or content.
+
+Rules:
+
+- ``namespaces-declared``: ``principal_namespaces`` is a frozenset of valid names, none reserved.
+- ``replay-changes`` / ``replay-keys``: a checkpoint replayed gives the same changes, with the
+  same change keys.
+- ``changes-progress``: an incomplete batch moves the checkpoint on; the pass ends.
+- ``changes-complete``: every change a step made is reported, with its kind.
+- ``key-unique``: two events on one item never share a change key.
+- ``recreate-added``: an item seen again after its deletion is reported as ``added``.
+- ``fetch``: each changed item can be fetched or raises ``ItemGone`` (``ItemDenied`` and
+  ``ConnectorError`` only where the step scripts them).
+- ``fetch-ref`` / ``fetch-revision`` / ``content-hash`` / ``untrusted`` / ``revision-immutable``:
+  a fetched item has the ref it was asked for, a non-empty revision, the hash of its content, is
+  untrusted, and one revision never names two contents.
+- ``deleted-not-present``: a deleted item is never fetched as present and has no evidence.
+- ``evidence-valid`` / ``evidence-read-at``: ``permissions`` returns valid evidence (aware, past
+  ``read_at``) or raises ``PermissionUnknown``.
+- ``unknown-permission``: where the step makes evidence unknown, ``PermissionUnknown`` is raised:
+  no ``public``, no default, no stale evidence.
+- ``namespaces``: every principal is ``public`` or in the connector's namespaces.
+- ``evidence-current``: where the step states the principals, the evidence has exactly those.
+- ``discover``: ``discover`` returns a ``Discovery`` with unique items, available ones fetchable.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+
+from brain.core.connector_api import Change, Checkpoint, Connector, Source
+from brain.testing.connector_contract_checks import Checks, ContractFailure, declared
+
+__all__ = ["ContractFailure", "ContractReport", "Scenario", "Step", "run_contract"]
+
+MAX_PAGES = 1000
+
+
+@dataclass(frozen=True)
+class Step:
+    """One change to the backend and what the connector must then report.
+
+    ``expect`` maps an external id to the kind ``changes`` must report for it. ``principals`` maps
+    an external id to the exact principals its evidence must hold afterwards; ``unknown`` lists ids
+    whose evidence the backend cannot establish; ``denied`` and ``failing`` list ids whose fetch
+    may raise ``ItemDenied`` or ``ConnectorError``.
+    """
+
+    name: str
+    apply: Callable[[], object]
+    expect: Mapping[str, str] = field(default_factory=dict)
+    principals: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    unknown: frozenset[str] = frozenset()
+    denied: frozenset[str] = frozenset()
+    failing: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class Scenario:
+    source: Source
+    steps: Sequence[Step]
+
+
+@dataclass(frozen=True)
+class ContractReport:
+    """What the run exercised, so a test can tell a vacuous pass from a real one."""
+
+    steps: int
+    changes: int
+    kinds: frozenset[str]
+    fetched: int
+    evidence: int
+    permission_unknown: int
+    discovered: int
+
+
+def _signature(changes: Sequence[Change]) -> list[tuple[str, str, str | None, str | None]]:
+    return [(c.kind, c.external_id, c.path, c.source_revision) for c in changes]
+
+
+async def _drain(
+    make_connector: Callable[[], Connector], source: Source, checkpoint: Checkpoint | None
+) -> tuple[list[Change], Checkpoint | None]:
+    """Every change since ``checkpoint``, each page replayed on a fresh connector."""
+    found: list[Change] = []
+    for _ in range(MAX_PAGES):
+        batch = await make_connector().changes(source, checkpoint)
+        replay = await make_connector().changes(source, checkpoint)
+        if _signature(batch.changes) != _signature(replay.changes):
+            raise ContractFailure("replay-changes", "a replayed checkpoint gave other changes")
+        if [c.change_key for c in batch.changes] != [c.change_key for c in replay.changes]:
+            raise ContractFailure("replay-keys", "a replayed checkpoint gave other change keys")
+        found.extend(batch.changes)
+        if batch.complete:
+            return found, batch.next_checkpoint
+        if batch.next_checkpoint == checkpoint:
+            raise ContractFailure("changes-progress", "an incomplete batch did not move on")
+        checkpoint = batch.next_checkpoint
+    raise ContractFailure("changes-progress", f"no complete batch in {MAX_PAGES} pages")
+
+
+def _check_expected(step: Step, changes: Sequence[Change]) -> None:
+    reported = {(c.external_id, c.kind) for c in changes}
+    for external_id, kind in sorted(step.expect.items()):
+        if (external_id, kind) not in reported:
+            raise ContractFailure(
+                "changes-complete", f"step {step.name!r}: {kind} of {external_id!r} not reported"
+            )
+
+
+async def _maybe_await(value: object) -> None:
+    if isinstance(value, Awaitable):
+        await value
+
+
+async def run_contract(
+    make_connector: Callable[[], Connector], scenario: Scenario
+) -> ContractReport:
+    """Run every rule against connectors from ``make_connector``; raise on the first broken one."""
+    if not scenario.steps:
+        raise ContractFailure("scenario", "a scenario needs at least one step")
+    namespaces = declared(make_connector())
+    checks = Checks(scenario.source, namespaces)
+    checkpoint: Checkpoint | None = None
+    total = 0
+    kinds: set[str] = set()
+    for step in scenario.steps:
+        await _maybe_await(step.apply())
+        changes, checkpoint = await _drain(make_connector, scenario.source, checkpoint)
+        total += len(changes)
+        kinds.update(c.kind for c in changes)
+        checks.keys(changes)  # the structural rules first: they name the precise fault
+        _check_expected(step, changes)
+        connector = make_connector()
+        last = {c.external_id: c for c in changes}
+        for change in last.values():
+            await checks.item(connector, step, change)
+        for external_id in sorted((set(step.principals) | step.unknown) - set(last)):
+            await checks.permissions(connector, step, external_id, deleted=False)
+    final = scenario.steps[-1]
+    discovered = await checks.discovery(make_connector(), final)
+    return ContractReport(
+        steps=len(scenario.steps),
+        changes=total,
+        kinds=frozenset(kinds),
+        fetched=checks.fetched,
+        evidence=checks.evidence,
+        permission_unknown=checks.permission_unknown,
+        discovered=discovered,
+    )
