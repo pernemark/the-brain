@@ -8,7 +8,7 @@ Agents update this file with every merge.
 
 | Milestone | State | Evidence |
 |---|---|---|
-| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 and M01-5 not started; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) not started, M01-8 (work-file amendments, issue #24) **Implemented**, see below |
+| M01 Foundations | In progress | M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 not started; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) not started, M01-8 (work-file amendments, issue #24) **Implemented**, see below |
 | M02 Catalog and ingestion engine | Not started | |
 | M03 Permissions | Not started | |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
@@ -46,6 +46,18 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
 - **M01-6 Implemented** (issue per work item, `scripts/agents/issues.py` reference parser, the merge-gate rule and warnings, `fix` and `start` scheduler lines, template and docs). Local: `python3 -m pytest scripts/agents/tests -q`, `uv sync --locked`, `uv run ruff check .`,
   `uv run ruff format --check .`, `uv run mypy`, `uv run pytest` (results in the pull request). Tests cover every reference form and false friends, the blockers (no reference, closes another issue), the pass with
   `Part of #N`, the warning for a PR that references only another issue, the `fix` and `start` lines, and issue integrity in the TOML. Not verified here: a live `merge_gate.py` run against a real pull request body (the PR itself is the first).
+- **M01-3 Implemented** (`brain.core.db` psycopg 3 async pool and `database` readiness check, `brain.core.migrate` and `migrations/0001_base.sql`, `brain.testing.{netguard,services,postgres}`,
+  `brain` service wired to PostgreSQL in `compose.yaml`). Local, with Docker against the dev Compose stack (PostgreSQL 16.16, OpenSearch 3.10.1, SeaweedFS 4.58): `uv run ruff check .`, `uv run ruff format --check .` and
+  `uv run mypy` (strict) pass; `uv run pytest` 149 passed, 2 skipped (IPv6 sockets are missing in this sandbox);
+  without `BRAIN_TEST_DATABASE_URL` 35 tests skip locally and the same run with `CI=true` fails them; `uv run python scripts/dev/audit.py` reports no known vulnerabilities. Covered by tests:
+  each migration applied once in its own transaction and recorded, three concurrent `upgrade` runs apply each file once, `upgrade` twice is a no-op, a modified, renamed or missing applied file, a gap, a
+  duplicate, a malformed name and an out-of-order history each fail with nothing applied, a failing migration rolls back and releases the lock; `/readyz` is 503 with an unreachable loopback DSN, a
+  wrong password and a missing secret file, and 200 with the real database; the password is read only from the `database_password` file, is ignored in the environment, and never appears in `repr`,
+  exceptions, logs, `/readyz` bodies or the migrate CLI output; the network guard blocks `192.0.2.1`, `2001:db8::1` (rule tested without an IPv6 socket, this sandbox has none), names, `sendto` and `sendmsg`,
+  also through `asyncio.open_connection`, allows loopback, has no allowance for `BRAIN_TEST_*` hosts, never resolves a name, and a suite run without it fails. The socket guard cannot see libpq, so `services.database_url()` checks `BRAIN_TEST_DATABASE_URL` before any PostgreSQL test connects (non-loopback or named hosts, comma lists, `hostaddr`, `service`, `PGHOST` blocked, no resolver call); a PostgreSQL connection built by hand from another string is not covered. `docker compose up -d --wait` brought the stack healthy with the `brain` container reading `/run/secrets/database_password`, `curl -fsS localhost:8000/readyz` answered
+  `{"status":"ok","checks":{"database":"ok"}}` and answered 503 with PostgreSQL stopped; no secret is in the container environment or logs. Only GitHub runners verify: the `ci` job with its service containers and IPv6 sockets.
+  Follow-ups for M01-7: `.dockerignore` keeps `migrations/` out of the image, so the container cannot run `upgrade` yet; a `/readyz` step for `compose-smoke`; the `compose-smoke` step still reads `/run/secrets/postgres_password`,
+  so `brain` mounts that secret under both names until the step changes.
 - **M01-8 Implemented** (work-file amendments after the M01-4 reviews: new item M01-7 with `docs/work/M01-7.md`; additive `### Amendments (M01-8)` subsections in `docs/work/M01-3.md` and
   `docs/work/M02-3.md` for the long-form secret mounts, short-lived readiness connections, store client settings and content-addressed blobs). Local: `python3 -m pytest scripts/agents/tests -q`
   passes with the two new items (shared files declared, issues unique, no cycles); `scripts/agents/schedule.py` runs. No product code changed.

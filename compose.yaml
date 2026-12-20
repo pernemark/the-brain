@@ -33,8 +33,16 @@ services:
       - no-new-privileges:true
     ports:
       - "127.0.0.1:8000:8000"
+    environment:
+      BRAIN_DATABASE_HOST: postgres
+    # Long form: the container sees /run/secrets/database_password (the name the service reads),
+    # while the generated file under secrets/ stays postgres_password, one file per secret.
+    # `postgres_password` stays mounted too, only because the compose-smoke step in ci.yml still
+    # reads that path; M01-7 owns ci.yml and can drop this line when it updates the step.
     secrets:
       - postgres_password
+      - source: postgres_password
+        target: database_password
       - s3_access_key
       - s3_secret_key
     healthcheck:

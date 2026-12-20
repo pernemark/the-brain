@@ -7,6 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 
 from brain.config import Settings
+from brain.core.db import database_check
 
 Check = Callable[[], Awaitable[bool]]
 
@@ -16,9 +17,8 @@ _log = logging.getLogger(__name__)
 
 
 def default_checks(settings: Settings) -> dict[str, Check]:
-    """Checks for the configured dependencies. Empty at M01-2; adapters add theirs later."""
-    del settings
-    return {}
+    """Checks for the configured dependencies. Adapters add theirs as they land."""
+    return {"database": database_check(settings)}
 
 
 async def _run_one(name: str, check: Check) -> bool:
