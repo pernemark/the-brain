@@ -324,7 +324,7 @@ key = "M04-4"
 issue = 55
 lane = "connector/web"
 depends = ["M04-3", "M02-7", "M02-12", "M02-15"]
-shared = ["pyproject.toml", "uv.lock"]
+security_critical = true
 title = "feat(connector/web): web connector with link following and change detection"
 
 [[item]]
