@@ -1,0 +1,16 @@
+# SYNTHETIC: original text written for this repository about an invented town. Not a quality benchmark; the language may contain mistakes.
+format = 1
+id = "bikes-da-en"
+title = "da query for the English bikes page"
+origin = "synthetic"
+corpus = "synthetic-nordic"
+caller = "planner"
+work_item = "Find the page that answers a question about the invented town of Ormvik."
+
+[[queries]]
+text = "reparere cykel punktering"
+
+[[essential]]
+link = "https://bikes.example.org/en"
+source_type = "web"
+marked_by = "reviewer-a"
