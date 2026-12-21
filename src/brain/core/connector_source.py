@@ -1,0 +1,111 @@
+"""``Source``: the per-source settings a connector receives on every call (spec 5).
+
+Connectors import only ``brain.core.connector_api`` (ADR 0003 rule 1), never ``brain.config`` or
+the catalog, so everything a connector needs about its source travels here: the source id, the
+connector type, a read-only deep copy of ``config``, the platform limits, and a
+:class:`~brain.core.secret_refs.SecretReader` scoped to the names under this source's ``*_ref``
+keys. ``repr`` and ``str`` show the id
+and type only; no config value or secret appears in them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any
+from uuid import UUID
+
+from brain.core.connector_errors import InvalidValue, SecretUnavailable
+from brain.core.connector_fields import text
+from brain.core.secret_refs import Secret, SecretReader, is_secret_name
+
+DEFAULT_MAX_ITEM_BYTES = 50 * 1024 * 1024
+REF_SUFFIX = "_ref"
+
+
+def frozen_copy(value: object) -> object:
+    """A deep, read-only copy: mappings become ``MappingProxyType``, lists become tuples."""
+    if isinstance(value, Mapping):
+        copied: dict[str, object] = {}
+        for key, inner in value.items():
+            if type(key) is not str:
+                raise InvalidValue("config keys must be strings")
+            copied[key] = frozen_copy(inner)
+        return MappingProxyType(copied)
+    if isinstance(value, (list, tuple)):
+        return tuple(frozen_copy(inner) for inner in value)
+    if value is None or type(value) in (str, int, float, bool):
+        return value
+    raise InvalidValue("config holds a value that is not JSON")
+
+
+def referenced_secrets(value: object) -> frozenset[str]:
+    """The secret names under ``*_ref`` keys (lower-case suffix), at any depth of ``value``."""
+    found: set[str] = set()
+    if isinstance(value, Mapping):
+        for key, inner in value.items():
+            if type(key) is str and key.endswith(REF_SUFFIX) and is_secret_name(inner):
+                found.add(inner)
+            found |= referenced_secrets(inner)
+    elif isinstance(value, tuple | list):
+        for inner in value:
+            found |= referenced_secrets(inner)
+    return frozenset(found)
+
+
+@dataclass(frozen=True)
+class SourceLimits:
+    """Platform limits a connector must honour."""
+
+    max_item_bytes: int = DEFAULT_MAX_ITEM_BYTES
+
+    def __post_init__(self) -> None:
+        if type(self.max_item_bytes) is not int or self.max_item_bytes < 1:
+            raise InvalidValue("max_item_bytes must be a positive integer")
+
+
+@dataclass(frozen=True, repr=False)
+class Source:
+    """One configured source instance, as a connector sees it."""
+
+    id: UUID
+    connector_type: str
+    config: Mapping[str, Any]
+    secrets: SecretReader = field(compare=False)
+    limits: SourceLimits = field(default_factory=SourceLimits)
+
+    def __post_init__(self) -> None:
+        if type(self.id) is not UUID:
+            raise InvalidValue("source id must be a UUID")
+        text(self.connector_type, "connector_type")
+        if not isinstance(self.config, Mapping):
+            raise InvalidValue("config must be a mapping")
+        if type(self.secrets) is not SecretReader:
+            raise InvalidValue("secrets must be a SecretReader")
+        if type(self.limits) is not SourceLimits:
+            raise InvalidValue("limits must be SourceLimits")
+        config = frozen_copy(self.config)
+        object.__setattr__(self, "config", config)
+        # The connector reaches only the secrets this source's own config names.
+        object.__setattr__(self, "secrets", self.secrets.scoped(referenced_secrets(config)))
+
+    def secret(self, key: str) -> Secret:
+        """The secret named by the ``*_ref`` config key ``key`` (top level).
+
+        The suffix is lower-case ``_ref`` exactly, as ``catalog.sources`` requires at write (a key
+        such as ``Token_REF`` is refused there). Raises :class:`SecretUnavailable` (fixed text)
+        when ``key`` does not end in ``_ref``, is not set, or names a secret that cannot be read.
+        """
+        if type(key) is not str or not key.endswith(REF_SUFFIX):
+            raise SecretUnavailable("only a *_ref config key names a secret")
+        name = self.config.get(key)
+        if name is None:
+            raise SecretUnavailable("the secret reference is not set")
+        return self.secrets.read(name)
+
+    def __repr__(self) -> str:
+        return f"<Source {self.id} {self.connector_type}>"
+
+    def __str__(self) -> str:
+        return self.__repr__()

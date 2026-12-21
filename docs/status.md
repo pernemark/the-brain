@@ -9,7 +9,7 @@ Agents update this file with every merge.
 | Milestone | State | Evidence |
 |---|---|---|
 | M01 Foundations | **Implemented** | Verifier run on main 42702b4: `Verification: PASS`, see "M01 Implemented" below; M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 (architecture tests) **Implemented**, see below; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) **Implemented**, see below, M01-8 (work-file amendments, issue #24) **Implemented**, see below; M01-9 (work-file amendments after M01 verification and the M02-1 reviews, issue #31) **Implemented**, see below |
-| M02 Catalog and ingestion engine | In progress | M02-1 (catalog schema, issue #10) **Implemented**, see below |
+| M02 Catalog and ingestion engine | In progress | M02-1 (catalog schema, issue #10) **Implemented**, see below; M02-2 (connector API and contract test kit, issue #11) **Implemented**, see below |
 | M03 Permissions | Not started | |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
 
@@ -106,6 +106,35 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   or collection that still has assets fails (physical purge stays an owner decision, D13); `config` keys that look like secrets are refused unless they end in `_ref`. `evidence.validated_principals` is the single hook where M02-2
   plugs in `brain.core.principals`; until then it accepts only strings with no surrounding whitespace or control characters. The existing tests that expected exactly one applied migration now accept the shipped list.
   Not verified here: the `ci` job (recorded on the PR); the OpenSearch and object-store services (not used by this item).
+
+- **M02-2 Implemented** (security-critical; `brain.core.connector_api` and its parts `connector_values`, `connector_evidence`, `connector_errors`, `connector_protocol`, `connector_registry`, `connector_source`, `secret_refs`,
+  `brain.core.principals`, the kit `brain.testing.connector_contract` (+ `connector_contract_checks`), `brain.testing.fake_connector` and `fake_scenario`; `catalog.evidence.validated_principals` now calls `parse_principal`;
+  `catalog.sources` widened secret-key refusal). Local, with PostgreSQL 16.16 in a container: `uv run ruff check .`, `uv run ruff format --check .` and `uv run mypy` (strict) pass; `uv run pytest` 843 passed, 4 skipped
+  (no IPv6 sockets in this sandbox; OpenSearch and the object store not started, unused here); `tests/test_architecture.py` passes unchanged (every file under 300 lines, the evidence table named only where allowed, no
+  `permission_evidence` name outside them). Covered: the principal grammar and every attack of criterion 4 and amendment 2 (`PUBLIC`, ` public`, `public\n`, Cyrillic and fullwidth look-alikes, NFD, 10 000 characters,
+  zero-width, C1, U+2028/2029, lone surrogates raise `InvalidPrincipal`, internal whitespace, the `public` namespace), never normalised into a match; `PermissionEvidence` refuses empty, invalid and reserved (`service`, `user`)
+  principals, a bare string, naive and future `read_at`, has no defaults, and hides principals in `repr`; `FetchedItem.content_hash` is computed and cannot be supplied, `untrusted` is a read-only property; `Change` needs a key,
+  and a path and revision except for `deleted`; the registry refuses a second registration, an unknown type, reserved or invalid namespaces (a fake granting `service:indexer/x`), and its checked connectors turn a spoofed
+  namespace, another item's ref, a wrong result type or tampered evidence into `ContractViolation` and any raw exception into a fixed-text `ConnectorError`; `Source` carries a read-only config copy, limits and a
+  `SecretReader`, and a sentinel secret appears in no `repr`, `str` or error of the source, the reader or the secret; `evidence.record` refuses every grammar attack and reserved principal as `InvalidInput` (`from None`)
+  and writes no row; `sources.upsert` refuses `Authorization`, `bearer`, `passphrase`, `pwd`, `auth`, `access_key`, fullwidth and Cyrillic look-alike keys and a secret value under a `*_ref`, and accepts `author`,
+  `credential_ref` with a secret name and nested allowed keys. The fake passes the kit (page sizes 1, 2 and 100; all four change kinds, denied, failing, unknown, skipped, re-creation); each broken fake of criterion 9 and
+  amendment 4 fails with its rule (`namespaces`, `unknown-permission`, `evidence-valid`/`evidence-read-at`, `changes-complete`, `fetch-ref`, `deleted-not-present`, `replay-keys`, `key-unique`, `recreate-added`), as do
+  the kit's other rules. Mutation check: 61 mutations of the grammar rules, evidence and namespace checks, value types, registry checks, the catalog hook, the secret-key refusal, the secret reader and every kit rule each
+  turned a test red and were restored. Catalog files stay under the cap (`sources.py` 188 lines, `evidence.py` 119), so no split was needed (amendment 8). Not verified here: the `ci` job (recorded on the PR).
+  After the reviews of f16da70 (Architect FAIL, Agent review FAIL, Security review PASS with hardening), second round: `Change.collection_id` (optional, non-blank, the one carrier of an item's collection
+  in a sync; `FetchedItem` does not repeat it) with kit rule `change-collection`; `DiscoveredItem` needs `ref.path` for every status (revision optional), checked by the kit (`discover`); the kit accepts `ItemGone`
+  only for an item last reported deleted (`live-not-gone`), refuses a run that reported changes but fetched nothing or checked no evidence (`vacuous`), refuses `public` for an item the source denies
+  (`denied-not-public`), and replays every step's starting checkpoint after all later events (`replay-earlier`); `read_at`/`fetched_at` must be exactly `datetime` (a subclass with overridden comparison is
+  refused in the value types, the kit and `evidence.record`); `register` refuses a namespace another type already claims; `CheckedConnector.fetch` refuses a forged `content_hash` and an item over
+  `max_item_bytes` and returns an item rebuilt from its fields; the reader on a `Source` is scoped to the secret names under that source's `*_ref` keys, and the core's file reader
+  (`secret_refs.read_secret_file`, `brain.config.read_secret` unchanged) reads only a regular file of at most 64 KiB that resolves inside the secrets directory: a symlink leaving the directory is refused,
+  one inside it is read, because Kubernetes mounts secrets through `..data` symlinks; it is never opened if it is not a regular file. `canonical_url` must be an absolute `http`/`https` URL with a host, no credentials,
+  space or control character, at most 2048 characters; paths must be relative with no empty, `.` or `..` segment and no control character, at most 4096 characters (nothing is fetched here: URL fetching is the SSRF-guarded
+  layer of M04); `*_ref` keys must end in lower-case `_ref` at write and in `Source` (`Token_REF` refused); the grammar also refuses invisible characters outside `C*`/`Z*` (variation selectors, U+034F,
+  Hangul fillers, braille blank) and an id that starts with a combining mark. Local: `ruff`, format check and `mypy --strict` pass; `uv run pytest` 934 passed, 4 skipped (701 passed, 237 skipped without
+  the database); `tests/test_architecture.py` unchanged and green. Mutation check repeated with 110 mutations (the first 61 plus every new rule and every kit branch the security review listed), each red, restored.
+  Follow-up: compatibility forms in principal ids (fullwidth letters, ligatures) are accepted; they never equal another principal, so they only mislead displays (M03 mapping and display).
 
 - **M01 Implemented** (milestone; the M01 "done when" of the spec, run by the Verifier on main 42702b4, Docker 29.9.3, Compose 5.7.1): `Verification: PASS`. The real Compose stack came up healthy with `docker compose up -d --wait`;
   `/healthz` and `/readyz` answered 200; `/readyz` answered 503 with PostgreSQL stopped and 200 again after it was restarted; `python -m brain.core.migrate upgrade` ran twice from the image (applied, then up to date);

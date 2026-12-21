@@ -1,0 +1,166 @@
+"""The connector registry, and the checks the core applies to every connector it hands out.
+
+``register(connector_type, factory)`` builds one instance to read its declared type and
+``principal_namespaces`` (a factory must be cheap and do no I/O: sources arrive per call), and
+refuses a type registered twice, a type the instance does not report, namespaces that are not
+valid names or are reserved (``public``, ``service``, ``user``), and a namespace another type
+already claims (each namespace has one owning type, so no type can speak for another's
+principals). ``get(connector_type)`` returns a
+factory whose connectors are wrapped in :class:`CheckedConnector`, so the core never trusts a
+connector's output on its word: evidence outside the registered namespaces, a fetch that returns
+another item, a forged content hash or more than ``max_item_bytes``, or a result of the wrong type
+is a :class:`ContractViolation`, and any other
+exception becomes a :class:`ConnectorError` with fixed text. Nothing here turns a failure into
+evidence: every error path raises.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+from collections.abc import Awaitable, Callable
+from typing import TypeVar
+
+from brain.core.connector_errors import ConnectorError, ContractViolation, RegistryError
+from brain.core.connector_evidence import PermissionEvidence, check_namespaces
+from brain.core.connector_protocol import Connector, ConnectorFactory
+from brain.core.connector_source import Source
+from brain.core.connector_values import ChangeBatch, Checkpoint, Discovery, FetchedItem, ItemRef
+from brain.core.principals import RESERVED_NAMESPACES, is_name
+
+T = TypeVar("T")
+
+
+def declared_namespaces(connector: object) -> frozenset[str]:
+    """The connector's ``principal_namespaces``, checked; :class:`RegistryError` otherwise."""
+    namespaces = getattr(connector, "principal_namespaces", None)
+    if type(namespaces) is not frozenset:
+        raise RegistryError("principal_namespaces must be a frozenset")
+    for namespace in namespaces:
+        if not is_name(namespace):
+            raise RegistryError("a principal namespace is not a valid name")
+        if namespace in RESERVED_NAMESPACES:
+            raise RegistryError("a connector may not claim a reserved principal namespace")
+    return namespaces
+
+
+class CheckedConnector:
+    """A registered connector, with every result checked against the contract."""
+
+    def __init__(self, inner: Connector, connector_type: str, namespaces: frozenset[str]) -> None:
+        if getattr(inner, "connector_type", None) != connector_type:
+            raise RegistryError("the factory built a connector of another type")
+        if declared_namespaces(inner) != namespaces:
+            raise RegistryError("the factory built a connector with other namespaces")
+        self._inner = inner
+        self._type = connector_type
+        self._namespaces = namespaces
+
+    @property
+    def connector_type(self) -> str:
+        return self._type
+
+    @property
+    def principal_namespaces(self) -> frozenset[str]:
+        return self._namespaces
+
+    async def _guard(self, call: Callable[[], Awaitable[T]]) -> T:
+        try:
+            return await call()
+        except ConnectorError:
+            raise
+        except Exception:
+            # The original text may carry principals, paths or secrets: keep none of it.
+            raise ConnectorError("the connector failed") from None
+
+    def _check_source(self, source: Source) -> None:
+        if type(source) is not Source or source.connector_type != self._type:
+            raise ContractViolation("the source is not of this connector's type")
+
+    async def discover(self, source: Source) -> Discovery:
+        self._check_source(source)
+        result = await self._guard(lambda: self._inner.discover(source))
+        if type(result) is not Discovery:
+            raise ContractViolation("discover returned something other than a Discovery")
+        return result
+
+    async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
+        self._check_source(source)
+        result = await self._guard(lambda: self._inner.changes(source, checkpoint))
+        if type(result) is not ChangeBatch:
+            raise ContractViolation("changes returned something other than a ChangeBatch")
+        return result
+
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        self._check_source(source)
+        result = await self._guard(lambda: self._inner.fetch(source, item_ref))
+        if type(result) is not FetchedItem:
+            raise ContractViolation("fetch returned something other than a FetchedItem")
+        if result.ref.external_id != item_ref.external_id:
+            raise ContractViolation("fetch returned another item")
+        if type(result.content) is not bytes or (
+            result.content_hash != hashlib.sha256(result.content).hexdigest()
+        ):
+            raise ContractViolation("fetch returned a content hash that is not the content's")
+        if len(result.content) > source.limits.max_item_bytes:
+            raise ContractViolation("fetch returned more than the source's item size limit")
+        try:
+            # Built again from its fields: every construction rule runs, the hash is recomputed.
+            return dataclasses.replace(result)
+        except ValueError:
+            raise ContractViolation("fetch returned an invalid item") from None
+
+    async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+        self._check_source(source)
+        result = await self._guard(lambda: self._inner.permissions(source, item_ref))
+        if type(result) is not PermissionEvidence:
+            raise ContractViolation("permissions returned something other than evidence")
+        try:
+            # Built again from its fields, so every construction rule runs on what is returned.
+            evidence = PermissionEvidence(result.principals, result.read_at)
+        except ValueError:
+            raise ContractViolation("permissions returned invalid evidence") from None
+        check_namespaces(evidence, self._namespaces)
+        return evidence
+
+
+class Registry:
+    """Connector types and their factories. The module-level ``register``/``get`` use one."""
+
+    def __init__(self) -> None:
+        self._entries: dict[str, tuple[ConnectorFactory, frozenset[str]]] = {}
+        self._owners: dict[str, str] = {}  # principal namespace -> the connector type owning it
+
+    def register(self, connector_type: str, factory: ConnectorFactory) -> None:
+        if not is_name(connector_type):
+            raise RegistryError("a connector type must match [a-z][a-z0-9-]{0,31}")
+        if connector_type in self._entries:
+            raise RegistryError("this connector type is already registered")
+        probe = factory()
+        if getattr(probe, "connector_type", None) != connector_type:
+            raise RegistryError("the factory builds a connector of another type")
+        namespaces = declared_namespaces(probe)
+        if any(namespace in self._owners for namespace in namespaces):
+            # Two types sharing a namespace could each speak for the other's principals.
+            raise RegistryError("a principal namespace is already claimed by another type")
+        self._entries[connector_type] = (factory, namespaces)
+        self._owners.update(dict.fromkeys(namespaces, connector_type))
+
+    def get(self, connector_type: str) -> ConnectorFactory:
+        entry = self._entries.get(connector_type)
+        if entry is None:
+            raise RegistryError("unknown connector type")
+        factory, namespaces = entry
+
+        def build() -> Connector:
+            return CheckedConnector(factory(), connector_type, namespaces)
+
+        return build
+
+    def types(self) -> frozenset[str]:
+        return frozenset(self._entries)
+
+
+_DEFAULT = Registry()
+register = _DEFAULT.register
+get = _DEFAULT.get

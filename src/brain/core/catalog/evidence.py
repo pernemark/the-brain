@@ -20,6 +20,7 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
+from brain.core.principals import RESERVED_NAMESPACES, InvalidPrincipal, parse_principal
 
 STATUSES = ("known", "unknown", "error")
 
@@ -33,28 +34,31 @@ class RecordedEvidence:
 
 
 def validated_principals(principals: Sequence[str]) -> list[str]:
-    """The single hook for the principal rules: M02-2 plugs ``brain.core.principals`` in here.
+    """The single hook for the principal rules (``brain.core.principals.parse_principal``).
 
-    Until then only already-normalised strings are accepted: no empty or whitespace-only string,
-    no surrounding whitespace, no control character. Nothing is rewritten or interpreted.
+    Every principal must parse; one that does not raises :class:`InvalidInput` (fixed text, the
+    ``InvalidPrincipal`` dropped with ``from None``) and nothing is written. A principal in a
+    platform namespace (``service``, ``user``) is refused too: evidence comes from connectors,
+    which may never report one. Nothing is rewritten or interpreted: the strings are stored as
+    given, and a valid principal is already in its canonical form.
     """
-    if isinstance(principals, str):
+    if isinstance(principals, (str, bytes, bytearray)) or not isinstance(principals, Sequence):
         raise InvalidInput("principals must be a sequence of strings")
     checked: list[str] = []
-    for principal in principals:
-        if (
-            not isinstance(principal, str)
-            or not principal.strip()
-            or principal != principal.strip()
-            or any(ord(char) < 0x20 or ord(char) == 0x7F for char in principal)
-        ):
-            raise InvalidInput("a principal is empty, not normalised or not a string")
-        checked.append(principal)
+    for value in principals:
+        try:
+            principal = parse_principal(value)
+        except InvalidPrincipal:
+            raise InvalidInput("a principal is invalid") from None
+        if principal.namespace in RESERVED_NAMESPACES and not principal.is_public:
+            raise InvalidInput("a principal is in a reserved namespace")
+        checked.append(principal.value)
     return checked
 
 
 def _check_read_at(read_at: datetime) -> None:
-    if read_at.tzinfo is None or read_at.utcoffset() is None:
+    # Exactly `datetime`: a subclass could override comparison and pass a future time as past.
+    if type(read_at) is not datetime or read_at.tzinfo is None or read_at.utcoffset() is None:
         raise InvalidInput("read_at must be timezone-aware")
     if read_at > datetime.now(UTC):
         raise InvalidInput("read_at must not be in the future")

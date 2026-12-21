@@ -28,12 +28,12 @@ async def test_upsert_creates_a_source(aconn: AConn) -> None:
         aconn,
         name=name,
         connector_type="fake",
-        config={"base": "local", "credential_ref": "secrets/fake_token"},
+        config={"base": "local", "credential_ref": "fake_token"},
         schedule="every 15m",
         reconcile_schedule="daily",
     )
     assert created.name == name
-    assert created.config == {"base": "local", "credential_ref": "secrets/fake_token"}
+    assert created.config == {"base": "local", "credential_ref": "fake_token"}
     assert (created.schedule, created.reconcile_schedule, created.enabled) == (
         "every 15m",
         "daily",
@@ -101,6 +101,80 @@ async def test_config_with_secret_looking_keys_is_refused(
 
 async def test_credential_references_are_allowed(aconn: AConn) -> None:
     config = {"credential_ref": "a", "token_ref": "b", "nested": {"secret_ref": "c"}}
+    created = await sources.upsert(aconn, name=f"s-{uuid4()}", connector_type="fake", config=config)
+    assert created.config == config
+
+
+# --- M02-2 amendment 7: the widened secret-key refusal -------------------------------------------
+
+WIDENED_REFUSALS = [
+    {"Authorization": "sentinel"},
+    {"authorization": "sentinel"},
+    {"bearer": "sentinel"},
+    {"bearerValue": "sentinel"},
+    {"passphrase": "sentinel"},
+    {"pwd": "sentinel"},
+    {"db.pwd": "sentinel"},
+    {"auth": "sentinel"},
+    {"authToken": "sentinel"},
+    {"basic-auth": "sentinel"},
+    {"access_key": "sentinel"},
+    {"accessKey": "sentinel"},
+    {"AWSAccessKeyId": "sentinel"},
+    {"APIKey": "sentinel"},
+    {"api.key": "sentinel"},
+    {"privateKey": "sentinel"},
+    {"apikey": "sentinel"},
+    {"credential": "sentinel"},
+    {"mytoken": "sentinel"},  # still refused by the M02-1 substring rule
+    {"\uff34\uff2f\uff2b\uff25\uff2e": "sentinel"},  # fullwidth TOKEN
+    {"t\u043eken": "sentinel"},  # Cyrillic o
+    {"pass word": "sentinel"},
+    {"": "sentinel"},
+    {"token_ref": "sentinel/secret+value=="},  # a secret value under a *_ref key
+    {"credential_ref": "sentinel secret value"},
+    {"credential_ref": "../sentinel"},
+    {"credential_ref": ""},
+    {"credential_ref": 42},
+    {"credential_ref": None},
+    {"credential_ref": {"nested": "sentinel"}},
+    {"Token_REF": "fake-app.key"},  # only a lower-case _ref suffix names a secret
+    {"credential_Ref": "fake_token"},
+    {"nested": {"API_REF": "fake_token"}},
+    {"nested": {"deep": [{"Authorization": "sentinel"}]}},
+    {"nested": {"secret_ref": "sentinel value with spaces"}},
+]
+
+
+@pytest.mark.parametrize("config", WIDENED_REFUSALS)
+def test_widened_secret_keys_are_refused_before_any_write(config: dict[str, Any]) -> None:
+    with pytest.raises(InvalidInput) as info:
+        sources._check_config(config)
+    assert "sentinel" not in str(info.value)
+
+
+@pytest.mark.parametrize("config", WIDENED_REFUSALS[:3] + WIDENED_REFUSALS[-9:])
+async def test_widened_secret_keys_write_no_source(aconn: AConn, config: dict[str, Any]) -> None:
+    name = f"s-{uuid4()}"
+    with pytest.raises(InvalidInput):
+        await sources.upsert(aconn, name=name, connector_type="fake", config=config)
+    assert await sources.get_by_name(aconn, name) is None
+
+
+ALLOWED = [
+    {"author": "someone"},
+    {"authors": ["a", "b"]},
+    {"credential_ref": "github_token"},
+    {"nested": {"credential_ref": "a", "base-url": "fake://x", "page.size": 10}},
+    {"items": [{"author": "x", "secret_ref": "c"}]},
+    {"key": "value"},
+    {"cache_key": "x"},
+    {"public_key_path": "x"},
+]
+
+
+@pytest.mark.parametrize("config", ALLOWED)
+async def test_allowed_keys_pass(aconn: AConn, config: dict[str, Any]) -> None:
     created = await sources.upsert(aconn, name=f"s-{uuid4()}", connector_type="fake", config=config)
     assert created.config == config
 
