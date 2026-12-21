@@ -193,14 +193,18 @@ async def test_one_restart_per_listing() -> None:
     issues = _issues(60)
     pages = [
         search_page(jql, 0, issues[:50], total=60, times=1),
+        search_page(jql, 50, issues[50:55], total=55, times=1),  # the total falls: restart
+        search_page(jql, 0, issues[:50], total=55, times=1),
+        search_page(jql, 50, issues[45:50], total=55, times=1),  # 50 distinct ids, not 55
+        # A clean third pass, never asked: the second trigger (another rule) already raised.
+        search_page(jql, 0, issues[:50], total=55, times=1),
         search_page(jql, 50, issues[50:55], total=55, times=1),
-        search_page(jql, 0, issues[:50], total=56, times=1),
-        search_page(jql, 50, issues[50:55], total=56, times=1, isLast=True),
     ]
     site = FakeSite(projects=[project("10000", "ALPHA")], issues=issues)
     transport = serve(site, *pages)
-    with pytest.raises(JiraError):
+    with pytest.raises(JiraError) as raised:
         await connector().discover(source(transport, "ALPHA"))
+    assert raised.value.reason == "listing"
     assert _starts(transport) == [0, 50, 0, 50]
 
 
@@ -408,6 +412,14 @@ async def test_changing_total_does_not_stop_a_pass() -> None:
         batch = await connector().changes(given, checkpoint)
         checkpoint = batch.next_checkpoint
     assert batch.complete
+    # Comments in changes are listed without discover's count rules: a comment repeated within
+    # one listing (1 distinct id against a total of 2) neither restarts nor raises.
+    one = _issues(1)
+    site = FakeSite(projects=[project("10000", "ALPHA")], issues=one)
+    repeated = comment_page("20000", 0, [comment("30000"), comment("30000")], 2)
+    transport = serve(site, search_page(jql, 0, one), repeated)
+    batch = await connector().changes(source(transport, "ALPHA"), None)
+    assert [c.external_id for c in batch.changes] == ["20000", "comment:30000"]
 
 
 async def test_search_400_keeps_checkpoint() -> None:
@@ -436,6 +448,12 @@ async def test_comment_bound_advances(caplog: pytest.LogCaptureFixture) -> None:
     asked = [u for u in transport.urls_asked() if "/issue/20001/comment?" in u]
     assert len(asked) == 200
     assert all("maxResults=100" in url for url in asked)
+    # The pass is complete and the checkpoint advances past it all the same.
+    assert _state(batch) == {
+        "since": (NOW - timedelta(hours=36)).strftime("%Y-%m-%d %H:%M"),
+        "pass_start": NOW.isoformat(),
+        "start": 0,
+    }
 
 
 async def test_changes_budget() -> None:

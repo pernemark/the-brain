@@ -230,7 +230,7 @@ def test_empty_visibility_value() -> None:
                 parse_comment_visibility({"visibility": {"type": kind, "value": value}})
 
 
-def test_malformed_lookup_is_unknown() -> None:
+def test_malformed_lookup_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
     """(f) ``with_users`` given a malformed lookup raises ``PermissionUnknown`` only."""
     holders = (Holder("user", None, UserRef("name", "alias-1")),)
     bad_lookups: list[object] = [
@@ -249,6 +249,19 @@ def test_malformed_lookup_is_unknown() -> None:
         assert type(raised.value) is PermissionUnknown
         assert raised.value.__cause__ is None
         assert raised.value.__context__ is None
+    # Past the shape checks, any other failure is still PermissionUnknown, unchained.
+    from brain.connectors.jira import payload_policy
+
+    def broken(*_: object) -> object:
+        raise TypeError("JIRA-CANARY-91")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(payload_policy, "_with_users", broken)
+        with pytest.raises(PermissionUnknown) as raised:
+            with_users(holders, [])
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+    assert "JIRA-CANARY" not in str(raised.value)
     # A reference whose name is not a string is never looked up: it stays unresolved.
     weird = (Holder("user", None, UserRef("name", ["alias-1"])),)  # type: ignore[arg-type]
     assert with_users(weird, [lookup("alias-1", "k")]) == weird

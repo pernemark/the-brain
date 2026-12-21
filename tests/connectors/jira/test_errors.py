@@ -181,6 +181,7 @@ async def test_errors_carry_no_text() -> None:
         connector(reads).discover(given),
         connector(reads).permissions(given, ISSUE),
         connector(reads).fetch(given, ISSUE),
+        connector(reads).changes(given, None),  # the search is not served: a failed fetch
     ):
         with pytest.raises(ConnectorError) as caught:
             await call

@@ -378,10 +378,15 @@ async def test_bounds_and_budget(caplog: pytest.LogCaptureFixture) -> None:
     assert len(members) == 20
     assert not any("groupname=g20&" in u for u in members)
     assert _reasons(caplog).get("membership_unknown") == 1
-    # More than 100 roles named: unknown.
-    roles = [grant({"type": "projectRole", "parameter": str(10000 + n)}) for n in range(101)]
+    # More than 100 roles named, every one served: unknown for the bound alone.
+    ids = [str(10000 + n) for n in range(101)]
+    roles = [grant({"type": "projectRole", "parameter": rid}) for rid in ids]
+    actors = [{"type": "atlassian-group-role-actor", "name": "g"}]
+    served = {("10000", rid): {"id": int(rid), "name": f"r{rid}", "actors": actors} for rid in ids}
     with pytest.raises(PermissionUnknown):
-        await _evidence(_site(roles))
+        await _evidence(_site(roles, roles=served))
+    evidence, _ = await _evidence(_site(roles[:100], roles=served))
+    assert values(evidence) == {group("g")}
     # A membership listing of 5,000 members or more is cut short: incomplete.
     big = [{"key": f"m{n:04d}"} for n in range(5050)]
     site = _site(
