@@ -417,6 +417,7 @@ key = "M05-4"
 issue = 65
 lane = "connector/github"
 depends = ["M05-3", "M02-7", "M02-12", "M02-15", "M05-7"]
+security_critical = true
 title = "feat(connector/github): default-branch commits and files with SHA-pinned reads"
 
 [[item]]
