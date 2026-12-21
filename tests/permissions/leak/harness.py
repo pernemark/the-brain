@@ -55,6 +55,18 @@ async def connect(url: str) -> AsyncIterator[AConn]:
         yield conn
 
 
+class CountingConnection:
+    """The given connection, counting the statements sent through it."""
+
+    def __init__(self, inner: AConn) -> None:
+        self.inner = inner
+        self.statements = 0
+
+    async def execute(self, query: Any, params: Any = None) -> Any:
+        self.statements += 1
+        return await self.inner.execute(query, params)
+
+
 async def get(
     conn: AConn,
     subject: Subject,

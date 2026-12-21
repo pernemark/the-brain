@@ -28,6 +28,7 @@ from tests.permissions.leak.harness import (
     EMPTY_LIST,
     NEVER,
     AConn,
+    CountingConnection,
     assert_no_canary,
     every_surface,
     get,
@@ -323,6 +324,61 @@ async def test_a_lookalike_scope_or_subject_type_gets_the_empty_answer(
     assert await get(conn, subject, loose, corpus.ids["a1"]) == EMPTY_ASSET
     assert await listed(conn, subject, loose, corpus.source) == EMPTY_LIST
     assert await get(conn, subject, scope, corpus.ids["a1"]) != EMPTY_ASSET
+
+
+class LooseScope(EffectiveScope):
+    pass
+
+
+class LooseSubject(Subject):
+    pass
+
+
+def unanswered_pairs(corpus: Corpus) -> dict[str, tuple[Subject, EffectiveScope]]:
+    subject, scope = corpus.subject("alice"), corpus.scope("alice")
+    readers = parse_principal(corpus.rig.principal("readers"))
+    editors = parse_principal(corpus.rig.principal("editors"))
+    wide = Subject("user", "alice", [readers, editors])
+    return {
+        "lookalike scope": (subject, LooseScope(scope.sources, scope.principals, narrowed=False)),
+        "lookalike subject": (LooseSubject("user", "alice", [readers]), scope),
+        "subject wider than scope": (wide, scope),
+        "scope wider than subject": (Subject("user", "alice", []), scope),
+        "empty mapping": (Subject("user", "alice", []), intersect(None, EMPTY_ENTITLEMENT)),
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "lookalike scope",
+        "lookalike subject",
+        "subject wider than scope",
+        "scope wider than subject",
+        "empty mapping",
+    ],
+)
+async def test_a_pair_views_does_not_answer_for_reads_nothing(
+    conn: AConn, corpus: Corpus, case: str
+) -> None:
+    """Amendment M03-4 prep 3: the uniform empty answer, before any query."""
+    subject, scope = unanswered_pairs(corpus)[case]
+    counting: Any = CountingConnection(conn)
+    a3 = corpus.ids["a3"]  # public
+    assert await views.get_asset(counting, subject, scope, a3, freshness=FRESHNESS) is None
+    listed_out = await views.visible_assets(
+        counting, subject, scope, corpus.source, limit=10, freshness=FRESHNESS
+    )
+    counts = await views.visible_counts(
+        counting, subject, scope, corpus.source, freshness=FRESHNESS
+    )
+    assert listed_out == counts == []
+    assert counting.statements == 0
+    # Control: the pair resolve builds does read.
+    own: Any = CountingConnection(conn)
+    alice = corpus.subject("alice")
+    assert await views.get_asset(own, alice, corpus.scope("alice"), a3, freshness=FRESHNESS)
+    assert own.statements > 0
 
 
 # --- amendment M03-4 prep 6: no reason in any output ---------------------------------------------
