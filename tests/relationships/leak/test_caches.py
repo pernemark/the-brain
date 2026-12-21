@@ -7,15 +7,15 @@ No response cache exists: an AST check over ``src/brain/relationships/``.
 from __future__ import annotations
 
 import ast
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 import brain.relationships
 from brain.core.catalog import evidence
-from brain.permissions.decision_cache import DecisionCache
-from brain.permissions.permission_policy import Freshness
+from brain.permissions.decision_cache import CacheKey, DecisionCache
+from brain.permissions.permission_policy import Decision, Freshness
 from tests.relationships.leak.cases import build_case
 from tests.relationships.leak.graph_corpus import (
     FRESHNESS,
@@ -34,8 +34,26 @@ from tests.relationships.support import AConn, Doc, new_enabled_source, new_revi
 PACKAGE = Path(brain.relationships.__file__).parent
 
 
-def shared() -> DecisionCache:
-    return DecisionCache(max_seconds=3600)
+class Shared(DecisionCache):
+    """A ``DecisionCache`` that counts its hits, so each test can show the cache was used.
+
+    ``DecisionCache`` defines ``__len__``: an empty one is falsy. ``Graph.call`` therefore takes
+    a given cache with an ``is None`` test; the assertions on ``len`` and ``hits`` below fail if
+    a shared cache is ever replaced by a new one.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(max_seconds=3600)
+        self.hits = 0
+
+    def get(self, key: CacheKey, now: datetime) -> Decision | None:
+        found = super().get(key, now)
+        self.hits += found is not None
+        return found
+
+
+def shared() -> Shared:
+    return Shared()
 
 
 @pytest.mark.anyio
@@ -51,9 +69,12 @@ async def test_across_subjects(aconn: AConn, first: str) -> None:
         subject = subjects[name]
         scope = graph.scope(subject=subject)
         warm = await graph.call(root, subject=subject, scope=scope, cache=cache)
+        assert len(cache) > 0
         fresh = await graph.call(root, subject=subject, scope=scope)
         assert public_view(warm) == public_view(fresh)
+    hits = cache.hits
     sam = await graph.call(root, cache=cache)
+    assert cache.hits > hits  # the repeated subject is answered from the shared cache
     assert leaks(full_text(sam), graph.part.all_canaries(), await graph.hidden_ids()) == []
 
 
@@ -67,9 +88,14 @@ async def test_across_scopes(aconn: AConn, first: str) -> None:
     results = {}
     for name in [first, "narrow" if first == "wide" else "wide"]:
         warm = await graph.call(root, scope=scopes[name], cache=cache)
+        assert len(cache) > 0
         assert public_view(warm) == public_view(await graph.call(root, scope=scopes[name]))
         results[name] = warm
     assert public_view(results["wide"]) != public_view(results["narrow"])
+    hits = cache.hits
+    again = await graph.call(root, scope=scopes[first], cache=cache)
+    assert cache.hits > hits
+    assert public_view(again) == public_view(results[first])
 
 
 @pytest.mark.anyio
@@ -85,11 +111,16 @@ async def test_across_windows(aconn: AConn) -> None:
     long, short = FRESHNESS, Freshness(3600)
     cache = shared()
     first = await graph.call(root.asset_id, cache=cache, freshness=long)
+    assert len(cache) > 0
     second = await graph.call(root.asset_id, cache=cache, freshness=short)
     assert len(first.edges) == 1
     assert second.edges == ()
     assert public_view(second) == public_view(await graph.call(root.asset_id, freshness=short))
     assert public_view(first) == public_view(await graph.call(root.asset_id, freshness=long))
+    hits = cache.hits
+    again = await graph.call(root.asset_id, cache=cache, freshness=long)
+    assert cache.hits > hits
+    assert public_view(again) == public_view(first)
 
 
 @pytest.mark.anyio
@@ -103,8 +134,10 @@ async def test_a_change_between_two_calls_with_one_cache(
     graph, root = case.graph, case.root.asset_id
     cache = shared()
     before = await graph.call(root, scope=case.scope_off, cache=cache)
+    assert len(cache) > 0
     await case.switch_on()
     after = await graph.call(root, scope=case.scope_on, cache=cache)
+    assert cache.hits > 0  # the unchanged assets are answered from the shared cache
     await case.remove()
     removed = await graph.call(root, scope=case.scope_on)
     assert public_view(after) == public_view(removed)
@@ -131,12 +164,14 @@ async def test_a_new_revision_between_two_calls(aconn: AConn, moved: str) -> Non
     cache = shared()
     first = await graph.call(root.asset_id, cache=cache)
     assert len(first.edges) == 2
+    assert len(cache) > 0
     if moved == "evidence":
         await new_revision(aconn, e.asset_id)
     else:
         status = moved.removeprefix("endpoint-")
         revision = await new_revision(aconn, a.asset_id, status=status)
     second = await graph.call(root.asset_id, cache=cache)
+    assert cache.hits > 0
     assert public_view(second) == public_view(await graph.call(root.asset_id))
     if moved == "evidence":
         assert second.edges == ()  # the row at e's old revision is not shown

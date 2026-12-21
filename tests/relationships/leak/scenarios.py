@@ -63,6 +63,12 @@ class OnH:
             assert cursor.rowcount == len(self.rows)
         if self.rels:
             cursor = await conn.execute(
+                "SELECT count(*) FROM relationship_evidence WHERE relationship_id = ANY(%s) "
+                "GROUP BY relationship_id",
+                (self.rels,),
+            )
+            assert [row[0] for row in await cursor.fetchall()] == [1] * len(self.rels)
+            cursor = await conn.execute(
                 "DELETE FROM relationship_evidence WHERE relationship_id = ANY(%s)", (self.rels,)
             )
             assert cursor.rowcount == len(self.rels)  # one row each

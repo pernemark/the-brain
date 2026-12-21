@@ -249,7 +249,8 @@ class Graph:
         return [*assets, *revisions, *others]
 
     def scope(self, *sources: UUID, subject: Subject = SAM) -> EffectiveScope:
-        return EffectiveScope(frozenset(sources or self.sources), subject.principals, False)
+        named = sources if len(sources) > 0 else self.sources
+        return EffectiveScope(frozenset(named), subject.principals, False)
 
     async def call(
         self,
@@ -263,17 +264,21 @@ class Graph:
         limit: int = 100,
         freshness: Freshness = FRESHNESS,
     ) -> Related:
-        """``related`` with a new ``DecisionCache`` unless one is given."""
+        """``related`` with a new ``DecisionCache`` unless one is given.
+
+        Every default is chosen with ``is None``: ``DecisionCache`` defines ``__len__``, so an
+        empty shared cache is falsy and ``cache or ...`` would replace it with a new one.
+        """
         return await traversal.related(
-            conn or self.conn,
+            self.conn if conn is None else conn,
             subject,
-            scope or self.scope(subject=subject),
+            self.scope(subject=subject) if scope is None else scope,
             root,
             predicates=None,
             depth=depth,
             limit=limit,
             freshness=freshness,
-            cache=cache or DecisionCache(max_seconds=3600),
+            cache=DecisionCache(max_seconds=3600) if cache is None else cache,
             clock=self.clock,
         )
 
