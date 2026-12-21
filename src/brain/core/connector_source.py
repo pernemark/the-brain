@@ -18,6 +18,7 @@ from uuid import UUID
 
 from brain.core.connector_errors import InvalidValue, SecretUnavailable
 from brain.core.connector_fields import text
+from brain.core.exact_types import is_exactly
 from brain.core.secret_refs import Secret, SecretReader, is_secret_name
 
 DEFAULT_MAX_ITEM_BYTES = 50 * 1024 * 1024
@@ -25,17 +26,23 @@ REF_SUFFIX = "_ref"
 
 
 def frozen_copy(value: object) -> object:
-    """A deep, read-only copy: mappings become ``MappingProxyType``, lists become tuples."""
-    if isinstance(value, Mapping):
+    """A deep, read-only copy: mappings become ``MappingProxyType``, lists become tuples.
+
+    Types are checked by identity (``is_exactly``), never with ``isinstance`` against an ABC or
+    ``in``: a class whose metaclass answers those could pass as a mapping or as a ``str``.
+    """
+    if is_exactly(value, dict, MappingProxyType):
+        assert isinstance(value, dict | MappingProxyType)  # for the type checker: exact already
         copied: dict[str, object] = {}
         for key, inner in value.items():
             if type(key) is not str:
                 raise InvalidValue("config keys must be strings")
             copied[key] = frozen_copy(inner)
         return MappingProxyType(copied)
-    if isinstance(value, (list, tuple)):
+    if is_exactly(value, list, tuple):
+        assert isinstance(value, list | tuple)  # for the type checker: exact already
         return tuple(frozen_copy(inner) for inner in value)
-    if value is None or type(value) in (str, int, float, bool):
+    if value is None or is_exactly(value, str, int, float, bool):
         return value
     raise InvalidValue("config holds a value that is not JSON")
 
@@ -79,7 +86,7 @@ class Source:
         if type(self.id) is not UUID:
             raise InvalidValue("source id must be a UUID")
         text(self.connector_type, "connector_type")
-        if not isinstance(self.config, Mapping):
+        if not is_exactly(self.config, dict, MappingProxyType):
             raise InvalidValue("config must be a mapping")
         if type(self.secrets) is not SecretReader:
             raise InvalidValue("secrets must be a SecretReader")

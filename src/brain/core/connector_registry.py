@@ -43,6 +43,11 @@ def _too_large_outside() -> ConnectorError:
     return ContractViolation("the connector raised ItemTooLarge outside fetch")
 
 
+def _same_type(declared: object, connector_type: str) -> bool:
+    """Exactly a ``str`` equal to ``connector_type``: a subclass's ``__eq__`` is never asked."""
+    return type(declared) is str and declared == connector_type
+
+
 def declared_namespaces(connector: object) -> frozenset[str]:
     """The connector's ``principal_namespaces``, checked; :class:`RegistryError` otherwise."""
     namespaces = getattr(connector, "principal_namespaces", None)
@@ -60,7 +65,7 @@ class CheckedConnector:
     """A registered connector, with every result checked against the contract."""
 
     def __init__(self, inner: Connector, connector_type: str, namespaces: frozenset[str]) -> None:
-        if getattr(inner, "connector_type", None) != connector_type:
+        if not _same_type(getattr(inner, "connector_type", None), connector_type):
             raise RegistryError("the factory built a connector of another type")
         if declared_namespaces(inner) != namespaces:
             raise RegistryError("the factory built a connector with other namespaces")
@@ -156,7 +161,7 @@ class Registry:
         if connector_type in self._entries:
             raise RegistryError("this connector type is already registered")
         probe = factory()
-        if getattr(probe, "connector_type", None) != connector_type:
+        if not _same_type(getattr(probe, "connector_type", None), connector_type):
             raise RegistryError("the factory builds a connector of another type")
         namespaces = declared_namespaces(probe)
         if any(namespace in self._owners for namespace in namespaces):

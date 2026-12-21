@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import pytest
 
-from brain.core import connector_api
+from brain.core import connector_api, connector_rebuild
 from brain.core.connector_api import (
     Change,
     ChangeBatch,
@@ -416,6 +416,34 @@ async def test_a_field_whose_own_methods_raise_is_a_clean_contract_violation(
 ) -> None:
     with pytest.raises(ContractViolation) as info:
         await call(method, checked(cls))
+    assert type(info.value) is ContractViolation
+    assert_clean(info.value)
+
+
+def raises_runtime_error(*args: object, **kwargs: object) -> Any:
+    raise RuntimeError(CANARY)
+
+
+# Since round 4 a swapped field must be exactly a tuple, list or frozenset before it is iterated,
+# so no connector value is known to raise anything but ValueError, TypeError or AttributeError in a
+# rebuild. The guard still turns any Exception into fixed text: each rebuild is made to raise a
+# RuntimeError (a stand-in for a future field or a core bug) and must give a clean violation.
+INJECTED: dict[str, tuple[str, str]] = {
+    "changes": ("changes", "as_tuple"),
+    "discover": ("discover", "as_tuple"),
+    "fetch": ("fetch", "_ref"),
+    "permissions": ("permissions", "PermissionEvidence"),
+}
+
+
+@pytest.mark.parametrize(("method", "target"), INJECTED.values(), ids=INJECTED.keys())
+async def test_any_exception_in_a_rebuild_is_a_clean_contract_violation(
+    method: str, target: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connector = checked(FakeConnector)
+    monkeypatch.setattr(connector_rebuild, target, raises_runtime_error)
+    with pytest.raises(ContractViolation) as info:
+        await call(method, connector)
     assert type(info.value) is ContractViolation
     assert_clean(info.value)
 

@@ -45,6 +45,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from brain.core.exact_types import is_exactly
+
 PUBLIC = "public"
 # `public` is the bare token; `service` and `user` belong to the platform (M03-1).
 RESERVED_NAMESPACES = frozenset({PUBLIC, "service", "user"})
@@ -210,7 +212,7 @@ class Subject:
 
     def __init__(self, kind: SubjectKind, identity: str, principals: Iterable[Principal]) -> None:
         own = own_principal(kind, identity)
-        if isinstance(principals, (str, bytes, bytearray)) or not isinstance(principals, Iterable):
+        if not is_exactly(principals, frozenset, set, tuple, list):  # never an ABC isinstance
             raise InvalidPrincipal("a subject's principals must be a collection of principals")
         held = frozenset(_subject_principal(value, own) for value in principals) | {own}
         object.__setattr__(self, "kind", kind)

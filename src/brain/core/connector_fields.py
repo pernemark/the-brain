@@ -11,11 +11,12 @@ canonical link is limited here to an absolute ``http``/``https`` URL without cre
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Sequence
 from datetime import datetime
+from typing import cast
 from urllib.parse import urlsplit
 
 from brain.core.connector_errors import InvalidValue
+from brain.core.exact_types import is_exactly
 from brain.core.media_types import is_media_type
 from brain.core.principals import INVISIBLE_CODE_POINTS
 from brain.core.utc_times import to_utc
@@ -79,9 +80,9 @@ def aware(value: object, what: str) -> datetime:
 
 
 def as_tuple(value: object, item_type: type, what: str) -> tuple[object, ...]:
-    if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Sequence):
-        raise InvalidValue(f"{what} must be a sequence")
-    items = tuple(value)
+    if not is_exactly(value, tuple, list):  # never isinstance: a metaclass could answer it
+        raise InvalidValue(f"{what} must be a tuple or a list")
+    items = tuple(cast("tuple[object, ...] | list[object]", value))
     if not all(type(item) is item_type for item in items):
         raise InvalidValue(f"{what} holds a value of the wrong type")
     return items
