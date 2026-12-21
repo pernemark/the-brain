@@ -78,6 +78,7 @@ def test_p95() -> None:
     assert calc.p95_millis(list(range(1, 20))) is None
     assert calc.p95_millis(list(range(1, 21))) == 19
     assert calc.p95_millis(list(range(100, 0, -1))) == 95
+    assert calc.p95_millis(list(range(1, 22))) == 20  # nearest rank rounds up, not down
     assert calc.p95_millis([]) is None
 
 
