@@ -13,6 +13,7 @@ import pytest
 
 from brain.connectors.web import identity_policy, polite_fetch
 from brain.connectors.web.budget_calc import BATCH_BYTES
+from brain.connectors.web.observation_calc import MAX_CALL_OBSERVATIONS, Observations
 from brain.connectors.web.url_policy import WebUrl, normalise
 from brain.core import connector_api
 from brain.testing.connector_contract import ContractFailure
@@ -94,6 +95,50 @@ async def test_public_with_one_request_on_a_fresh_instance() -> None:
     assert_public(evidence)
     assert evidence.read_at == START
     assert w.asked() == [f"{SITE}/robots.txt", f"{SITE}/a"]
+
+
+async def test_a_new_pass_drops_the_previous_pass_observations() -> None:
+    # /b answered 2xx in the first pass; the second pass no longer reaches it and /b now answers
+    # 401, so permissions must ask again and never say public from the first pass's observation
+    w = site()
+    connector = w.connector()
+    await drain(connector, w.source)
+    w.transport.pages[f"{SITE}/"] = html("/a")
+    w.transport.pages[f"{SITE}/b"] = status(401)
+    await drain(connector, w.source)
+    w.reset_requests()
+    with pytest.raises(connector_api.ItemDenied):
+        await connector.permissions(w.source, ref(f"{SITE}/b"))
+    assert w.asked() == [f"{SITE}/b"]
+
+
+def test_call_observations_are_capped_and_pass_observations_kept() -> None:
+    observed = Observations()
+    observed.observe(f"{SITE}/pass", "item", START, call=False)
+    observed.observe(f"{SITE}/first-call", "item", START, call=True)
+    for n in range(MAX_CALL_OBSERVATIONS - 1):
+        observed.observe(f"{SITE}/c{n}", "item", START, call=True)
+    assert observed.get(f"{SITE}/first-call") == ("item", START)  # at the cap: all kept
+    observed.observe(f"{SITE}/one-more", "item", START, call=True)
+    assert observed.get(f"{SITE}/first-call") is None  # the oldest call observation is evicted
+    assert f"{SITE}/first-call" not in observed
+    assert observed.get(f"{SITE}/c0") == ("item", START)
+    assert observed.get(f"{SITE}/one-more") == ("item", START)
+    assert observed.get(f"{SITE}/pass") == ("item", START)  # a pass observation is never evicted
+
+
+async def test_an_evicted_call_observation_is_asked_again() -> None:
+    w = site()
+    connector = w.connector()
+    assert_public(await connector.permissions(w.source, ref(f"{SITE}/a")))
+    for n in range(MAX_CALL_OBSERVATIONS):
+        w.transport.pages[f"{SITE}/c{n}"] = html(title="C")
+        await connector.permissions(w.source, ref(f"{SITE}/c{n}"))
+    w.transport.pages[f"{SITE}/a"] = status(401)
+    w.reset_requests()
+    with pytest.raises(connector_api.ItemDenied):
+        await connector.permissions(w.source, ref(f"{SITE}/a"))
+    assert w.asked() == [f"{SITE}/a"]
 
 
 async def test_a_duplicate_is_public() -> None:

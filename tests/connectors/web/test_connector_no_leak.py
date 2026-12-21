@@ -1,7 +1,8 @@
 """Criterion 11 of M04-4: no page, header or robots text leaves the connector.
 
 The canary is placed in turn in a page body, a ``<title>``, an ``href`` that is refused, an
-``X-Robots-Tag``, a ``Location`` header and a 500 body. It must appear in no exception (``str``,
+``X-Robots-Tag``, a ``Location`` header (out of scope, malformed, a downgrade, and an in-scope
+target disallowed by robots.txt) and a 500 body. It must appear in no exception (``str``,
 ``repr``, ``args``, ``__cause__``, ``__context__``), no report key, no checkpoint, no change or
 listing field other than a page's own title, and no log record at ``DEBUG`` on the root logger.
 Every host is under ``.test`` and every page is synthetic.
@@ -17,7 +18,7 @@ import pytest
 from brain.connectors.web.connector import WebConnector
 from brain.core import connector_api
 
-from .crawl_support import HTML, SITE, Page, Web, drain, html, redirect, status, web
+from .crawl_support import HTML, SITE, Page, Web, drain, html, redirect, status, text, web
 
 pytestmark = pytest.mark.anyio
 
@@ -75,6 +76,13 @@ PLACES: dict[str, dict[str, Page]] = {
         )
     },
     "location": {f"{SITE}/p": redirect(f"https://far.test/{CANARY}")},
+    # an in-scope redirect target that robots.txt disallows: the fetch layer follows it, the
+    # crawl never offers it, and its URL text must not reach the ItemGone that fetch raises
+    "in-scope location": {
+        f"{SITE}/robots.txt": text("User-agent: *\nDisallow: /private/\n"),
+        f"{SITE}/p": redirect(f"{SITE}/private/{CANARY}"),
+        f"{SITE}/private/{CANARY}": html(title="Target"),
+    },
     "bad location": {f"{SITE}/p": redirect(f"http://[{CANARY}]/")},
     "downgrade location": {f"{SITE}/p": redirect(f"http://site.test/{CANARY}")},
     "500 body": {
@@ -165,3 +173,14 @@ async def test_an_unexpected_error_carrying_page_text_is_not_wrapped(
     with pytest.raises(Boom) as raised:
         await WebConnector().fetch(w.source, connector_api.ItemRef(f"{SITE}/p", "p"))
     clean_error(raised.value)
+
+
+async def test_an_in_scope_redirect_target_stays_out_of_the_fetch_error() -> None:
+    """Security review of M04-4: ``fetch`` of a page that redirects raises ``ItemGone`` that
+    names neither the requested URL's target nor anything else from the response."""
+    w = site("in-scope location")
+    for connector in (w.connector(), WebConnector(sleep=w.clock.sleep, clock=w.clock.clock)):
+        with pytest.raises(connector_api.ItemGone) as raised:
+            await connector.fetch(w.source, connector_api.ItemRef(f"{SITE}/p", "p"))
+        clean_error(raised.value)
+    assert f"{SITE}/private/{CANARY}" in w.asked()  # the fetch layer did follow the redirect

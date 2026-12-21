@@ -282,6 +282,54 @@ async def test_a_link_smuggled_past_a_skipped_tag_still_meets_scope_and_robots()
     assert counts["robots_disallowed"] == 1
 
 
+@pytest.mark.parametrize("disallowed", [False, True])
+async def test_a_redirect_to_an_origin_not_yet_loaded_loads_its_robots_first(
+    disallowed: bool,
+) -> None:
+    # criterion 14 (4): the final URL of a redirect is offered only after its origin's robots.txt
+    # is loaded; other.test is reached only through the redirect
+    rules = "User-agent: *\nDisallow: /landing\n" if disallowed else "User-agent: *\nAllow: /\n"
+    w = web(
+        {
+            f"{SITE}/": html("/hop", title="Home"),
+            f"{SITE}/hop": redirect(f"{OTHER}/landing"),
+            f"{OTHER}/robots.txt": text(rules),
+            f"{OTHER}/landing": html(title="Landing"),
+        },
+        {"include": [{"host": "site.test"}, {"host": "other.test"}]},
+    )
+    crawl = w.crawl()
+    kinds = {o.url.text: o.kind for o in await run(crawl)}
+    asked = w.asked()
+    assert kinds[f"{SITE}/hop"] == "redirected"
+    # the fetch layer follows the redirect within the request for /hop (criterion 4, "keeping the
+    # fetch layer's redirect limit"); only the popped request for the final URL is the crawl's own
+    hop_end = asked.index(f"{SITE}/hop") + 1
+    assert asked[hop_end] == f"{OTHER}/landing"
+    after_hop = asked[hop_end + 1 :]
+    if disallowed:
+        assert after_hop == [f"{OTHER}/robots.txt"]
+        assert f"{OTHER}/landing" not in kinds
+        assert crawl.report().counts["robots_disallowed"] == 1
+    else:
+        assert after_hop == [f"{OTHER}/robots.txt", f"{OTHER}/landing"]
+        assert kinds[f"{OTHER}/landing"] == "item"
+    assert crawl.report().transient is False
+
+
+@pytest.mark.parametrize("media_type", ["application/xhtml+xml", "text/html"])
+async def test_an_xhtml_page_is_html(media_type: str) -> None:
+    page = html("/child", title="X")
+    typed = Page(200, (("Content-Type", f"{media_type}; charset=utf-8"),), page.body)
+    w = web({f"{SITE}/": typed, f"{SITE}/child": html(title="Child")})
+    outcomes = await run(w.crawl())
+    assert [(o.url.text, o.kind) for o in outcomes] == [
+        (f"{SITE}/", "item"),
+        (f"{SITE}/child", "item"),
+    ]
+    assert outcomes[0].media_type == media_type
+
+
 async def test_a_second_pass_gives_the_same_outcomes_in_the_same_order() -> None:
     w = site()
     first = summary(await run(w.crawl()))
