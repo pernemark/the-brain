@@ -17,8 +17,10 @@ grants view to anonymous and no node has a view restriction (decision 4).
 
 Fail closed (decision 2): leaving out a principal only narrows, and marks the result inexact with a
 fixed reason. A level is never left out: a restriction whose state is unknown, an incomplete empty
-listing, a status that is not known, more than 1000 ancestors or more than 10,000 principals raise
-:class:`PermissionUnknown`; a gone item raises :class:`ItemGone`. All error text is fixed.
+listing (of a restriction or of the space grants), a status that is not known, more than 1000
+ancestors or more than 10,000 principals raise :class:`PermissionUnknown`; a gone item raises
+:class:`ItemGone`. A level whose entries all drop (users without a key, entries of an unknown type,
+an anonymous entry the parser ignored) stays, and nobody satisfies it. All error text is fixed.
 """
 
 from __future__ import annotations
