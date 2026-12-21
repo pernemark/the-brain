@@ -8,12 +8,14 @@ and the key, never a value (``hide_input_in_errors``).
 from __future__ import annotations
 
 from ipaddress import ip_network
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
-from brain.core import address_policy, fetch_policy
+from brain import __version__
+from brain.core import address_policy, fetch_header_policy, fetch_policy
 from brain.core.connector_errors import FetchRefused
 
 
@@ -87,3 +89,34 @@ def no_bool_items(value: object) -> object:
     if isinstance(value, list) and any(isinstance(item, bool) for item in value):
         raise ValueError("a port is a number, not a boolean")
     return value
+
+
+class FetchFields(BaseModel):
+    """The fetch layer's settings (M04-1, ``brain.core.fetch_settings``), declared here and
+    inherited by ``brain.config.Settings`` (whose configuration applies): the operator allow-list
+    for internal hosts, the ports reachable without it, time-outs, the redirect limit, extra
+    trusted CA certificates (PEM, never a secret) and the User-Agent."""
+
+    fetch_allow: list[FetchAllow] = Field(default_factory=list)
+    fetch_ports: list[Port] = Field(default_factory=lambda: [80, 443], min_length=1)
+    fetch_connect_timeout_seconds: Seconds = Field(default=10.0, gt=0, le=60)
+    fetch_read_timeout_seconds: Seconds = Field(default=30.0, gt=0, le=300)
+    fetch_total_timeout_seconds: Seconds = Field(default=120.0, gt=0, le=900)
+    fetch_dns_timeout_seconds: Seconds = Field(default=5.0, gt=0, le=30)
+    fetch_max_redirects: Annotated[int, BeforeValidator(no_bool_number)] = Field(
+        default=5, ge=0, le=10
+    )
+    fetch_ca_file: Path | None = None
+    fetch_user_agent: str = Field(default=f"brain/{__version__}", min_length=1, max_length=200)
+
+    @field_validator("fetch_user_agent")
+    @classmethod
+    def _user_agent(cls, value: str) -> str:
+        if not fetch_header_policy.value_ok(value):
+            raise ValueError("fetch_user_agent must be visible ASCII, spaces or tabs")
+        return value
+
+    @field_validator("fetch_ports", mode="before")
+    @classmethod
+    def _ports_no_bool(cls, value: object) -> object:
+        return no_bool_items(value)
