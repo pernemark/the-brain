@@ -8,7 +8,11 @@ with ``errors="replace"``, and feeds it once to a standard-library ``html.parser
 expression with nested quantifiers here), so work is linear in the input; a timing test holds it.
 Its tag scanner keeps state per attribute, so a tag is scanned within a window of at most
 ``MAX_TAG_CHARS`` characters: a tag longer than that is skipped up to its next ``>`` and counted
-as ``links_truncated``. Memory per page is therefore bounded too.
+as ``links_truncated``. Memory per page is therefore bounded too. The skip ends at the first
+``>`` past the window, even one inside a quoted attribute, so the facts read after a skipped tag
+are best-effort: markup in the rest of that attribute may be read as tags. They never widen
+access: a link read there is only a candidate that the crawl still puts through scope, robots.txt
+and the guarded fetch, and a ``noindex`` or ``nofollow`` read there can only keep content out.
 
 It collects the raw ``href`` of every ``<a>`` and ``<area>`` in document order (at most
 ``MAX_LINKS_PER_PAGE``), the first ``<base href>``, the text of the first ``<title>`` (at most
