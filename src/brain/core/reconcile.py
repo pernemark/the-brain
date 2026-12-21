@@ -62,9 +62,14 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
         return
     async with env.connect() as conn:
         run_id = await runs.start(
-            conn, source_id, "reconcile", read_clock(env.clock), job_key=job.idempotency_key
+            conn,
+            source_id,
+            "reconcile",
+            read_clock(env.clock),
+            job_key=job.idempotency_key,
+            job_attempt=job.attempts,
         )
-    writer = Writer(env, source_id, run_id)
+    writer = Writer(env, source_id, run_id, job.attempts)
     totals = Counts()
     try:
         await _run(
@@ -77,7 +82,7 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
     except Exception as error:
         if writer.identified is not None:
             await hide_item(env.connect, env.clock, source_id, writer.identified)
-        await engine_finish.fail(env, run_id, totals.with_error(error))
+        await engine_finish.fail(env, run_id, totals.with_error(error), job_attempt=job.attempts)
         raise
     if totals.get("skipped_concurrent"):
         logger.warning(
@@ -89,7 +94,9 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
                 }
             },
         )
-    await engine_finish.succeed(env, source_id, run_id, totals.as_dict(), after_run)
+    await engine_finish.succeed(
+        env, source_id, run_id, totals.as_dict(), after_run, job_attempt=job.attempts
+    )
 
 
 async def _run(
@@ -171,4 +178,4 @@ async def _write(env: Env, w: Writer, totals: Counts, units: Sequence[Unit]) -> 
             await write_unit(w, conn, unit)
     totals.merge(w.counts)  # after the commit
     async with env.connect() as conn:
-        await runs.set_counts(conn, w.run_id, totals.as_dict())
+        await runs.set_counts(conn, w.run_id, totals.as_dict(), job_attempt=w.job_attempt)

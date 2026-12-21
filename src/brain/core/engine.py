@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from brain.config import Settings
-from brain.core import ingest, job_registry, reconcile, scheduler, worker
+from brain.core import ingest, job_registry, maintenance, reconcile, scheduler, worker
 from brain.core.connector_api import registered_types
 from brain.core.engine_env import Env
 from brain.core.engine_errors import PoolTooSmall
@@ -81,7 +81,7 @@ async def run_worker(
 
 
 async def serve(env: Env, stop_event: asyncio.Event, *, extra: Iterable[JobHandler] = ()) -> None:
-    """The scheduler and the worker, together."""
+    """The scheduler, the worker and the queue maintenance (``maintenance``), together."""
     registrations = tuple(extra)
     build_registry(env, registrations)  # a bad registration is raised before anything starts
     check_pool(env.settings)
@@ -98,3 +98,4 @@ async def serve(env: Env, stop_event: asyncio.Event, *, extra: Iterable[JobHandl
             )
         )
         group.create_task(run_worker(env, stop_event, extra=registrations))
+        group.create_task(maintenance.run(env.connect, env.settings, stop_event, clock=env.clock))

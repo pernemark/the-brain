@@ -112,15 +112,17 @@ async def _locked_read(conn: AConn, source_id: UUID) -> str | None:
 
 
 async def test_a_run_is_started_and_finished_with_its_counts(aconn: AConn, source_id: UUID) -> None:
-    run_id = await runs.start(aconn, source_id, "backfill", NOW, "sync:x:1")
+    run_id = await runs.start(aconn, source_id, "backfill", NOW, job_key="sync:x:1", job_attempt=1)
     cursor = await aconn.execute(
         "SELECT kind, job_key, started_at, finished_at, status, counts FROM sync_runs "
         "WHERE id = %s",
         (run_id,),
     )
     assert await cursor.fetchone() == ("backfill", "sync:x:1", NOW, None, "running", {})
-    await runs.set_counts(aconn, run_id, {"added": 3})
-    await runs.finish(aconn, run_id, "failed", {"added": 3, "error_class": "OperationalError"}, NOW)
+    await runs.set_counts(aconn, run_id, {"added": 3}, job_attempt=1)
+    await runs.finish(
+        aconn, run_id, "failed", {"added": 3, "error_class": "OperationalError"}, NOW, job_attempt=1
+    )
     cursor = await aconn.execute(
         "SELECT finished_at, status, counts FROM sync_runs WHERE id = %s", (run_id,)
     )
@@ -134,26 +136,35 @@ async def test_a_run_is_started_and_finished_with_its_counts(aconn: AConn, sourc
 async def test_a_reconcile_run_is_reused_by_its_job_key_and_a_sync_run_is_not(
     aconn: AConn, source_id: UUID
 ) -> None:
-    first = await runs.start(aconn, source_id, "reconcile", NOW, "reconcile:x:1")
-    await runs.finish(aconn, first, "failed", {"error_class": "X"}, NOW)
+    first = await runs.start(
+        aconn, source_id, "reconcile", NOW, job_key="reconcile:x:1", job_attempt=1
+    )
+    await runs.finish(aconn, first, "failed", {"error_class": "X"}, NOW, job_attempt=1)
     retry = await runs.start(
-        aconn, source_id, "reconcile", NOW + timedelta(minutes=5), "reconcile:x:1"
+        aconn,
+        source_id,
+        "reconcile",
+        NOW + timedelta(minutes=5),
+        job_key="reconcile:x:1",
+        job_attempt=2,
     )
     assert retry == first
     cursor = await aconn.execute(
         "SELECT status, finished_at, counts, started_at FROM sync_runs WHERE id = %s", (first,)
     )
     assert await cursor.fetchone() == ("running", None, {}, NOW + timedelta(minutes=5))
-    other = await runs.start(aconn, source_id, "reconcile", NOW, "reconcile:x:2")
+    other = await runs.start(
+        aconn, source_id, "reconcile", NOW, job_key="reconcile:x:2", job_attempt=1
+    )
     assert other != first
-    a = await runs.start(aconn, source_id, "incremental", NOW, "sync:x:1")
-    b = await runs.start(aconn, source_id, "incremental", NOW, "sync:x:1")
+    a = await runs.start(aconn, source_id, "incremental", NOW, job_key="sync:x:1", job_attempt=1)
+    b = await runs.start(aconn, source_id, "incremental", NOW, job_key="sync:x:1", job_attempt=1)
     assert a != b  # one row per attempt of a sync
 
 
 async def test_a_run_of_an_unknown_source_is_refused(aconn: AConn) -> None:
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
-        await runs.start(aconn, UUID(int=1), "backfill", NOW)
+        await runs.start(aconn, UUID(int=1), "backfill", NOW, job_key="k", job_attempt=1)
 
 
 async def test_list_enabled_holds_only_enabled_sources(aconn: AConn) -> None:
