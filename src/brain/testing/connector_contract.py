@@ -30,10 +30,15 @@ Rules:
 - ``unknown-permission``: where the step makes evidence unknown, ``PermissionUnknown`` is raised:
   no ``public``, no default, no stale evidence.
 - ``namespaces``: every principal is ``public`` or in the connector's namespaces.
-- ``evidence-current``: where the step states the principals, the evidence has exactly those.
+- ``evidence-current``: where the step states the principals, the evidence has exactly those;
+  ``PermissionUnknown`` there fails too, unless the step also scripts the evidence as unknown.
 - ``denied-not-public``: an item the source denies the platform is never reported ``public``.
 - ``discover``: ``discover`` returns a ``Discovery`` with unique items, each with a path, available
   ones fetchable.
+- ``discover-live``: ``discover`` never lists (``available`` or ``skipped``) an item whose last
+  reported change is ``deleted``; an item ``added`` again after its deletion is live.
+- ``collection-agree``: for every item both report, ``discover`` and the item's last
+  non-``deleted`` change name the same ``collection_id`` (``None`` on one side only fails too).
 - ``change-collection``: a change's ``collection_id`` names a collection ``discover`` returns.
 - ``vacuous``: a run that reported changes fetched at least one item and checked at least one
   piece of evidence.
@@ -60,6 +65,10 @@ class Step:
     an external id to the exact principals its evidence must hold afterwards; ``unknown`` lists ids
     whose evidence the backend cannot establish; ``denied`` and ``failing`` list ids whose fetch
     may raise ``ItemDenied`` or ``ConnectorError``.
+
+    For an id that is a key of ``principals`` and not in ``unknown``, ``permissions`` must return
+    exactly those principals: ``PermissionUnknown`` fails (``evidence-current``). For an id in
+    ``unknown``, ``PermissionUnknown`` is required (``unknown-permission``).
     """
 
     name: str
