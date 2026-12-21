@@ -169,7 +169,10 @@ def test_canaries_never_appear() -> None:
 # M06-2 criterion 13: the connector's sync, fetch and permission reads ---------------------------
 
 SPACE = "CANARYSPACE77"  # space keys hold letters and digits only; this one is unique
-IDS = ("7770001", "7770002", "7770003", "att7770004")
+# Content ids are digits only. The canary is a 15-digit run that no counter, clock or thread id
+# reaches by chance, and numeric LogRecord fields are left out of the scan (they are not text).
+ID_TAG = "98765432123"
+IDS = (f"{ID_TAG}0001", f"{ID_TAG}0002", f"{ID_TAG}0003", f"att{ID_TAG}0004")
 
 
 def _leak_site() -> tuple[Any, Any]:
@@ -217,7 +220,7 @@ BASE_LEAKS = [
     "CONF-CANARY",
     "conf-canary",
     SPACE,
-    "7770",
+    ID_TAG,
     "wiki.example.test",
     "/rest/api",
     "elsewhere",
@@ -229,7 +232,9 @@ def _clean_records(records: list[logging.LogRecord], leaks: list[str]) -> None:
         texts = [record.getMessage(), repr(record.args), repr(getattr(record, "fields", ""))]
         if record.exc_info:
             texts.append(logging.Formatter().formatException(record.exc_info))
-        texts.append(repr(record.__dict__))
+        texts.append(
+            repr({k: v for k, v in record.__dict__.items() if not isinstance(v, int | float)})
+        )
         for text in texts:
             for tag in leaks:
                 assert tag.lower() not in text.lower(), record.getMessage()
@@ -261,7 +266,7 @@ async def test_canaries_never_appear_in_sync(caplog: pytest.LogCaptureFixture) -
         assert_repr_clean(evidence, leaks)
         assert fetched.content
     raised = 0
-    for ident in (*IDS, "7770009"):
+    for ident in (*IDS, f"{ID_TAG}0009"):
         try:
             await connector().permissions(given, ItemRef(ident, "x"))
         except ConnectorError as error:

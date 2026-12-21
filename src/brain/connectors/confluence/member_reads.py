@@ -44,6 +44,18 @@ class StateReads(Protocol):
     ) -> Awaitable[Sequence[object]]: ...
 
 
+async def guarded[T](call: Awaitable[T]) -> T:
+    """A ``PermissionReads`` call. Whatever it raises (``ItemGone`` and ``ItemDenied`` included,
+    which only the item's own read may give) is ``PermissionUnknown``, with no cause or context."""
+    failed = False
+    try:
+        return await call
+    except Exception:
+        failed = True
+    assert failed
+    raise unknown("a Confluence permission read failed")
+
+
 def levels(space: Grants, restrictions: Sequence[Grants | NoRestriction]) -> list[Grants]:
     return [space, *(r for r in restrictions if type(r) is Grants)]
 
@@ -117,7 +129,7 @@ async def states(reads: StateReads, source: Source, keys: Sequence[str]) -> tupl
     if not asked:
         return ()
     wanted = set(asked)
-    given = await reads.user_states(source, tuple(asked))
+    given = await guarded(reads.user_states(source, tuple(asked)))
     if type(given) is not tuple and type(given) is not list:
         raise unknown("the Confluence user states are not a sequence")
     found = []

@@ -5,7 +5,8 @@ Reads, each with the platform clock read before it; nothing outlives the call:
 1. the item (``ancestors`` for a page or blog post, the container for an attachment, then the
    container with its ``ancestors``). Its space must be a configured space (moved out:
    ``PermissionUnknown``). A page response with no ``ancestors`` key raises; ``[]`` is a root page.
-   Ancestors are root first and in the item's space;
+   Ancestors are root first; an ancestor entry that names a space other than the item's raises
+   (a Confluence page tree does not cross spaces, so an entry without one is taken as the item's);
 2. each node's view restriction (ancestors root first, the container, the item) in the
    ``byOperation`` shape, the first page only: a ``read`` user or group listing whose ``start`` is
    not exactly ``0`` raises before the parser runs, and no later page is ever requested. A node's
@@ -15,7 +16,8 @@ Reads, each with the platform clock read before it; nothing outlives the call:
 4. memberships and user states (:mod:`member_reads`).
 
 ``ItemGone`` and ``ItemDenied`` come only from the read of the item itself; every other failure is
-``PermissionUnknown`` (the client). :func:`build_input` is the connector's only builder of an
+``PermissionUnknown`` (the client, and :func:`member_reads.guarded` for ``PermissionReads``).
+:func:`build_input` is the connector's only builder of an
 ``AccessInput``: the same ``UserState`` values go to ``with_user_states`` and to
 ``AccessInput.user_states``, and ``ancestors`` is always given.
 """
@@ -44,7 +46,13 @@ from brain.connectors.confluence.client import Client
 from brain.connectors.confluence.config import ConfluenceConfig
 from brain.connectors.confluence.items import as_dict, space_key
 from brain.connectors.confluence.items_policy import CONTAINER_TYPES, attachment_id, content_id
-from brain.connectors.confluence.member_reads import levels, memberships, states, user_keys
+from brain.connectors.confluence.member_reads import (
+    guarded,
+    levels,
+    memberships,
+    states,
+    user_keys,
+)
 from brain.connectors.confluence.restriction_policy import parse_restrictions, with_user_states
 from brain.core.connector_api import Source
 
@@ -137,7 +145,7 @@ def _node(body: dict[str, object], kind: str, at: datetime) -> NodeRead:
     return found, kind, status, at
 
 
-def _ancestors(body: dict[str, object], kind: str, at: datetime) -> list[NodeRead]:
+def _ancestors(body: dict[str, object], kind: str, key: str, at: datetime) -> list[NodeRead]:
     if "ancestors" not in body:
         if kind == "page":
             raise unknown("a Confluence page read has no ancestors")
@@ -147,7 +155,10 @@ def _ancestors(body: dict[str, object], kind: str, at: datetime) -> list[NodeRea
         raise unknown("Confluence ancestors are not a list")
     if len(listed) > MAX_ANCESTORS:
         raise unknown("the page tree has more than 1000 ancestors")
-    return [_node(as_dict(entry), "page", at) for entry in listed]
+    entries = [as_dict(entry) for entry in listed]
+    if any("space" in entry and space_key(entry) != key for entry in entries):
+        raise unknown("a Confluence ancestor is in another space")
+    return [_node(entry, "page", at) for entry in entries]
 
 
 async def _read(client: Client, ident: str, expand: str, item: bool) -> dict[str, object]:
@@ -189,7 +200,7 @@ async def _chain(client: Client, config: ConfluenceConfig, ident: str, clock: Cl
         chain.container = _node(holder, holder_kind, at)
         if chain.container[0] != container_id:
             raise unknown("the Confluence container read is not the container asked")
-    chain.ancestors = _ancestors(holder, str(holder.get("type")), at)
+    chain.ancestors = _ancestors(holder, str(holder.get("type")), key, at)
     return chain
 
 
@@ -216,7 +227,7 @@ async def _space(
     status = body.get("status")
     if body.get("key") != key or type(status) is not str:
         raise unknown("a Confluence space read is not in the documented shape")
-    granted = await reads.space_grants(source, key)
+    granted = await guarded(reads.space_grants(source, key))
     if type(granted) is not SpaceGrants or type(granted.grants) is not Grants:
         raise unknown("the Confluence space grants have the wrong type")
     read_at = min(at, granted.read_at)

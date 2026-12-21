@@ -208,6 +208,23 @@ async def test_shifting_listing_restarts_then_raises() -> None:
     assert _starts(transport, PAGES) == [0, 100, 0, 100]
 
 
+async def test_request_budget_covers_the_restart(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The 10,000-request bound is per listing, the one restart included (decision 14): it is
+    lowered here so the restart's requests are counted against what the first pass spent."""
+    from brain.connectors.confluence import listing
+
+    items = _pages(150)
+    monkeypatch.setattr(listing, "MAX_REQUESTS", 3)
+    transport = serve(_restart_site(), *_fall(items))
+    with pytest.raises(ConfluenceError):
+        await connector().discover(source(transport, "ALPHA"))
+    assert _starts(transport, PAGES) == [0, 100, 0]
+    monkeypatch.setattr(listing, "MAX_REQUESTS", 4)
+    transport = serve(_restart_site(), *_fall(items))
+    found = await connector().discover(source(transport, "ALPHA"))
+    assert sorted(_ids(found)) == sorted(str(c["id"]) for c in items)
+
+
 async def test_missing_total_raises() -> None:
     items = _pages(10)
     transport = serve(_site(*items), search_page(PAGES, 0, items, total="absent"))

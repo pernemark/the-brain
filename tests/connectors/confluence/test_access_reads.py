@@ -13,7 +13,13 @@ import pytest
 from brain.connectors.confluence import access_reads, map_access
 from brain.connectors.confluence.access_model import AccessInput, Grants
 from brain.connectors.confluence.access_reads import SpaceGrants
-from brain.core.connector_api import ItemRef, PermissionUnknown
+from brain.core.connector_api import (
+    ItemDenied,
+    ItemGone,
+    ItemRef,
+    ItemTooLarge,
+    PermissionUnknown,
+)
 from brain.testing.fake_fetch import Exchange, ReplayTransport
 
 from .server import (
@@ -392,3 +398,114 @@ async def test_user_bound_narrows() -> None:
     assert user("u2000") not in values(found)
     assert user("u1999") in values(found)
     assert len(values(found)) == 2000
+
+
+@pytest.mark.parametrize(
+    "member", [{"type": "known"}, {"type": "known", "userKey": ""}, {"type": "known", "userKey": 7}]
+)
+async def test_member_without_key_leaves_listing_incomplete(
+    member: Json, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A member entry with no usable ``userKey`` makes its group's listing incomplete."""
+    item = page("1001", "ALPHA")
+    site = _site(item, restrictions={"1001": restriction(groups=["all", "team"])})
+    site.groups = {"all": ["u1"], "team": ["u1", "u2"]}
+    reads = Reads(
+        spaces={"ALPHA": SpaceGrants(grants(groups=["staff", "all"]), False, NOW)},
+        active={"u1": True, "u2": True},
+    )
+    listing = Exchange(
+        "GET",
+        api("group", "staff", "member", query=[("start", "0"), ("limit", "200")]),
+        200,
+        JSON,
+        json.dumps(
+            {
+                "results": [{"type": "known", "userKey": "u1"}, member],
+                "start": 0,
+                "limit": 200,
+                "size": 2,
+                "_links": {},
+            }
+        ).encode(),
+    )
+    transport = serve(site, listing)
+    with caplog.at_level(logging.DEBUG, logger="brain.connectors.confluence"):
+        found = await connector(reads).permissions(source(transport, "ALPHA"), ItemRef("1001", "x"))
+    assert values(found) == {group("all"), user("u1")}
+    record = [r for r in caplog.records if r.getMessage() == "confluence permissions"][-1]
+    assert record.levelno == logging.INFO
+    assert dict(record.fields["reasons"]).get("listing_incomplete")  # type: ignore[attr-defined]
+
+
+class _Raising(Reads):
+    """``PermissionReads`` that raise what an implementation must never pass through."""
+
+    def __init__(self, error: Exception, where: str) -> None:
+        super().__init__(active={"u1": True})
+        self.error = error
+        self.where = where
+
+    async def space_grants(self, source: Any, space_key: str) -> SpaceGrants:
+        if self.where == "space":
+            raise self.error
+        return await super().space_grants(source, space_key)
+
+    async def user_states(self, source: Any, user_keys: Any) -> Any:
+        if self.where == "states":
+            raise self.error
+        return await super().user_states(source, user_keys)
+
+
+@pytest.mark.parametrize("where", ["space", "states"])
+@pytest.mark.parametrize(
+    "error",
+    [ItemGone("x"), ItemDenied("x"), ItemTooLarge("x"), RuntimeError("x"), KeyError("x")],
+    ids=lambda e: type(e).__name__,
+)
+async def test_permission_reads_failures_are_unknown(error: Exception, where: str) -> None:
+    """``ItemGone`` and ``ItemDenied`` come only from the item's own read: anything a
+    ``PermissionReads`` raises is ``PermissionUnknown``, unchained."""
+    site = _site(page("1001", "ALPHA"), restrictions={"1001": restriction(users=["u1"])})
+    with pytest.raises(PermissionUnknown) as raised:
+        await connector(_Raising(error, where)).permissions(
+            source(serve(site), "ALPHA"), ItemRef("1001", "x")
+        )
+    assert type(raised.value) is PermissionUnknown
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    "error", [RuntimeError("x"), KeyError("x"), ValueError("x"), AssertionError("x")]
+)
+async def test_unexpected_errors_are_unknown(
+    error: Exception, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The connector's catch-all turns any other exception into ``PermissionUnknown``."""
+
+    async def broken(*args: object) -> object:
+        raise error
+
+    monkeypatch.setattr(access_reads, "permissions", broken)
+    with pytest.raises(PermissionUnknown) as raised:
+        await connector(Reads()).permissions(
+            source(serve(_site(page("1001", "ALPHA"))), "ALPHA"), ItemRef("1001", "x")
+        )
+    assert type(raised.value) is PermissionUnknown
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+
+
+async def test_ancestor_in_another_space_is_unknown() -> None:
+    pages = _tree(2)
+    pages[1]["ancestors"][0]["space"] = {"key": "BETA"}
+    with pytest.raises(PermissionUnknown):
+        await _evidence(_site(*pages), "1002")
+    pages[1]["ancestors"][0]["space"] = {"key": "ALPHA"}
+    found, _ = await _evidence(_site(*pages), "1002")
+    assert values(found) == {group("staff")}
+    att = attachment("att2001", pages[1])
+    pages[1]["ancestors"][0]["space"] = {"key": "BETA"}
+    with pytest.raises(PermissionUnknown):
+        await _evidence(_site(*pages, att), "att2001")

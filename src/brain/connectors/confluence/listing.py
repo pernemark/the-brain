@@ -40,7 +40,11 @@ SEARCH = ("content", "search")
 
 
 class Restart(Exception):
-    """A count rule asks for the listing to be read again from ``start`` 0."""
+    """A count rule asks for the listing to be read again from ``start`` 0, after ``requests``."""
+
+    def __init__(self, requests: int) -> None:
+        super().__init__()
+        self.requests = requests
 
 
 async def read_space(client: Client, key: str) -> str:
@@ -88,6 +92,7 @@ class Counted:
     results: list[object]
     seen: set[str]
     total: int | None = None
+    requests: int = 0
 
     def __repr__(self) -> str:
         return f"<Counted {len(self.results)} results>"
@@ -96,19 +101,20 @@ class Counted:
 def _count(counted: Counted, current: Page) -> None:
     assert current.total is not None
     if counted.total is not None and current.total < counted.total:
-        raise Restart
+        raise Restart(counted.requests)
     counted.total = current.total
     for result in current.entries:
         counted.seen.add(raw_id(result))
         counted.results.append(result)
 
 
-async def _pass(client: Client, cql: str) -> list[object]:
-    counted = Counted([], set())
-    start = requests = 0
+async def _pass(client: Client, cql: str, spent: int) -> list[object]:
+    """One pass; ``spent`` requests of the listing's budget went to an earlier pass."""
+    counted = Counted([], set(), requests=spent)
+    start = 0
     while True:
-        requests += 1
-        if requests > MAX_REQUESTS:
+        counted.requests += 1
+        if counted.requests > MAX_REQUESTS:
             raise ConfluenceError("listing")
         current = await page(client, cql, start, need_total=True)
         _count(counted, current)
@@ -118,7 +124,7 @@ async def _pass(client: Client, cql: str) -> list[object]:
             break
         start = current.next_start
     if len(counted.seen) != counted.total:
-        raise Restart
+        raise Restart(counted.requests)
     return counted.results
 
 
@@ -126,14 +132,16 @@ async def content(client: Client, space_key: str, kind: str) -> list[object]:
     """Every search result of ``kind`` in the space, under the count rules (duplicates kept)."""
     cql = discover_cql(space_key, kind)
     restarted = False
+    spent = 0  # the request budget covers the whole listing, the restart included
     while True:
         malformed = False
         try:
-            return await _pass(client, cql)
-        except Restart:
+            return await _pass(client, cql, spent)
+        except Restart as again:
             if restarted:
                 raise ConfluenceError("listing") from None
             restarted = True
+            spent = again.requests
         except PageRefused:
             malformed = True
         if malformed:
