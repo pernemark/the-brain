@@ -22,6 +22,7 @@ shared = [
   "migrations/",
   "AGENTS.md",
   "docs/adr/README.md",
+  "src/brain/worker/registry.py",  # the composition root's handler registration (M04-12)
 ]
 
 held_until_merge = [
@@ -66,7 +67,7 @@ paths = ["src/brain/extraction/", "tests/extraction/"]
 [lanes.search]
 paths = ["src/brain/search/", "tests/search/"]
 
-# Packages added for M09 to M12 (M02-13). Their import rules are ADR 0003 as amended by M09-1.
+# Packages added for M04 to M12 (M02-13). Their import rules are ADR 0003 as amended by M09-1.
 [lanes.relationships]
 paths = ["src/brain/relationships/", "tests/relationships/"]
 
@@ -81,6 +82,9 @@ paths = ["src/brain/evaluation/", "tests/evaluation/", "evaluation/"]
 
 [lanes.operations]
 paths = ["src/brain/operations/", "tests/operations/", "deploy/"]
+
+[lanes.worker]
+paths = ["src/brain/worker/", "tests/worker/"]
 
 [lanes.agents]
 paths = ["agents/", ".claude/", "scripts/agents/", "docs/agents.md"]

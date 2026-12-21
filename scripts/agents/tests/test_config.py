@@ -32,6 +32,13 @@ def test_item_keys_are_wellformed_and_in_known_milestones():
         assert item.lane in config.lanes, key
 
 
+def test_every_item_milestone_is_in_scope():
+    # The owner widened [scope] to M01-M12 (M02-13); narrowing it while items exist must fail here.
+    assert config.milestones == tuple(f"M{n:02d}" for n in range(1, 13))
+    for key, item in config.items.items():
+        assert item.milestone in config.milestones, key
+
+
 def test_dependencies_exist_and_have_no_cycles():
     for item in config.items.values():
         for dep in item.depends:

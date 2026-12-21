@@ -11,15 +11,15 @@ Agents update this file with every merge.
 | M01 Foundations | **Implemented** | Verifier run on main 42702b4: `Verification: PASS`, see "M01 Implemented" below; M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 (architecture tests) **Implemented**, see below; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) **Implemented**, see below, M01-8 (work-file amendments, issue #24) **Implemented**, see below; M01-9 (work-file amendments after M01 verification and the M02-1 reviews, issue #31) **Implemented**, see below |
 | M02 Catalog and ingestion engine | In progress | M02-1 (catalog schema, issue #10) **Implemented**, see below; M02-2 (connector API and contract test kit, issue #11, PR #33, a7e821f) **Implemented**, see below; M02-3 (content store, issue #13, PR #38, f28a04d) **Implemented**, see below; M02-7 (contract-kit gaps from the M02-2 reviews, issue #34, PR #42, 6ac6d26) **Implemented**, see below; M02-8 (work-file amendments after the M02-2 reviews, issue #35) **Implemented**, see below; M02-9 (work-file amendments after the M03-1 and M02-3 reviews, issue #39) **Implemented**, see below; M02-10 (work-file amendments after the M02-7 and M03-2 reviews, issue #43, PR #44, f197426) **Implemented**, see below; M02-4 (durable job queue, issue #14, PR #46, c0a1110) **Implemented**, see below; M02-11 (work-file amendments after the M03-3 and M02-4 reviews, issue #47) **Implemented**, see below; M02-5 (scheduler, sync engine, checkpoints, idempotent backfill and full reconciliation, issue #15) **Implemented**, see below; M02-12 (remaining contract-kit and guard gaps, issue #48) Not started; M02-13 (scope widened to M01 to M12 by the owner, M04 to M12 split into work items, issue #51) **Implemented**, see below |
 | M03 Permissions | In progress | M03-1 (principal subjects, identity adapters and service identities, issue #12, PR #37, 615b4e9) **Implemented**, see below; M03-2 (effective-permission evaluation, issue #17, PR #41, 78a1ce5) **Implemented**, see below; M03-3 (run identity and scope intersection, issue #18, PR #45, 52fa66b) **Implemented**, see below |
-| M04 Web and file connectors | Not started | 10 work items, M04-1 to M04-10 (issues #52 to #61), see "Plan for M04 to M12" |
-| M05 GitHub connector | Not started | 6 work items, M05-1 to M05-6 (issues #62 to #67), see "Plan for M04 to M12" |
-| M06 Atlassian connectors | Not started | 8 work items, M06-1 to M06-8 (issues #68 to #75), see "Plan for M04 to M12" |
-| M07 Extraction | Not started | 7 work items, M07-1 to M07-7 (issues #76 to #82), see "Plan for M04 to M12" |
-| M08 Search | Not started | 8 work items, M08-1 to M08-8 (issues #83 to #90), see "Plan for M04 to M12" |
-| M09 Relationships | Not started | 12 work items, M09-1 to M09-12 (issues #91 to #102), see "Plan for M04 to M12" |
-| M10 Knowledge API and MCP | Not started | 9 work items, M10-1 to M10-9 (issues #103 to #111), see "Plan for M04 to M12" |
-| M11 Evaluation | Not started | 5 work items, M11-1 to M11-5 (issues #112 to #116), see "Plan for M04 to M12" |
-| M12 Operations | Not started | 11 work items, M12-1 to M12-11 (issues #117 to #127), see "Plan for M04 to M12" |
+| M04 Web and file connectors | Not started | 12 work items (M04-1, M04-2, M04-3, M04-4, M04-5, M04-6, M04-7, M04-8, M04-9, M04-10, M04-11, M04-12; issues #52, #53, #54, #55, #56, #57, #58, #59, #60, #61, #129, #130), see "Plan for M04 to M12" |
+| M05 GitHub connector | Not started | 8 work items (M05-1, M05-2, M05-3, M05-4, M05-5, M05-6, M05-7, M05-8; issues #62, #63, #64, #65, #66, #67, #131, #132), see "Plan for M04 to M12" |
+| M06 Atlassian connectors | Not started | 8 work items (M06-1, M06-2, M06-3, M06-4, M06-5, M06-6, M06-7, M06-8; issues #68, #69, #70, #71, #72, #73, #74, #75), see "Plan for M04 to M12" |
+| M07 Extraction | Not started | 7 work items (M07-1, M07-2, M07-3, M07-4, M07-5, M07-6, M07-7; issues #76, #77, #78, #79, #80, #81, #82), see "Plan for M04 to M12" |
+| M08 Search | Not started | 9 work items (M08-1, M08-2, M08-3, M08-4, M08-5, M08-6, M08-7, M08-8, M08-9; issues #83, #84, #85, #86, #87, #88, #89, #90, #133), see "Plan for M04 to M12" |
+| M09 Relationships | Not started | 12 work items (M09-1, M09-2, M09-3, M09-4, M09-5, M09-6, M09-7, M09-8, M09-9, M09-10, M09-11, M09-12; issues #91, #92, #93, #94, #95, #96, #97, #98, #99, #100, #101, #102), see "Plan for M04 to M12" |
+| M10 Knowledge API and MCP | Not started | 9 work items (M10-1, M10-2, M10-3, M10-4, M10-5, M10-6, M10-7, M10-8, M10-9; issues #103, #104, #105, #106, #107, #108, #109, #110, #111), see "Plan for M04 to M12" |
+| M11 Evaluation | Not started | 5 work items (M11-1, M11-2, M11-3, M11-4, M11-5; issues #112, #113, #114, #115, #116), see "Plan for M04 to M12" |
+| M12 Operations | Not started | 11 work items (M12-1, M12-2, M12-3, M12-4, M12-5, M12-6, M12-7, M12-8, M12-9, M12-10, M12-11; issues #117, #118, #119, #120, #121, #122, #123, #124, #125, #126, #127), see "Plan for M04 to M12" |
 
 ## Tracking
 
@@ -27,7 +27,7 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
 
 ## Plan for M04 to M12
 
-The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] milestones` in `agents/models.toml`, recorded by M02-13) and asked for as much parallel development as possible. M02-13 split the spec's M04 to M12 rows into 76 work items, one pull request each, with one GitHub issue each; the design of the split is in `docs/work/M02-13.md`. Each item's work file is written by an Architect at the scheduler's `prepare` step just before it starts. Every item is Not started.
+The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] milestones` in `agents/models.toml`, recorded by M02-13) and asked for as much parallel development as possible. M02-13 split the spec's M04 to M12 rows into 81 work items, one pull request each, with one GitHub issue each; the design of the split is in `docs/work/M02-13.md`. Each item's work file is written by an Architect at the scheduler's `prepare` step just before it starts. Every item is Not started.
 
 | Item | Issue | Lane | Depends on | Security-critical | What |
 |---|---|---|---|---|---|
@@ -39,53 +39,58 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M04-6 | #57 | `connector/files` | M02-7, M02-12 | yes | local file share with contained paths and change detection |
 | M04-7 | #58 | `connector/files` | M04-6, M02-7, M02-12 | yes | POSIX ACL and owner mapping to fs: principals |
 | M04-8 | #59 | `connector/files` | M04-7, M02-7, M02-12 | yes | renames, deletes and permission changes on scheduled sync |
-| M04-9 | #60 | `infra` | - | - | Samba, Tika and Zoekt stand-in containers in Compose and CI |
-| M04-10 | #61 | `connector/files` | M04-8, M04-9, M02-7, M02-12 | yes | SMB backend with SMB-style ACL mapping against Samba |
+| M04-9 | #60 | `infra` | - | - | Samba stand-in and the Tika and Zoekt services in Compose and CI |
+| M04-10 | #61 | `connector/files` | M04-8, M04-9, M02-7, M02-12, M04-1 | yes | SMB backend with SMB-style ACL mapping against Samba |
+| M04-11 | #129 | `core` | M02-6 | yes | pluggable job handlers and the pipeline trigger after a sync |
+| M04-12 | #130 | `worker` | M04-11, M09-1 | yes | composition root and worker command registering every job handler |
 | M05-1 | #62 | `connector/github` | M02-7, M02-12 | yes | repository and team permission mapping to github: principals |
 | M05-2 | #63 | `connector/github` | M04-1, M02-7, M02-12 | yes | REST client over the guarded fetch layer with token auth |
-| M05-3 | #64 | `connector/github` | M05-1, M05-2, M02-7, M02-12 | yes | discover and changes for repositories, PRs and issues |
-| M05-4 | #65 | `connector/github` | M05-3, M02-7, M02-12 | yes | bare Git mirrors, default-branch files and SHA-pinned reads |
+| M05-3 | #64 | `connector/github` | M05-1, M05-2, M02-7, M02-12 | yes | discover and changes for repositories and their renames |
+| M05-4 | #65 | `connector/github` | M05-3, M02-7, M02-12, M05-7 | yes | default-branch commits and files with SHA-pinned reads |
 | M05-5 | #66 | `connector/github` | M05-2, M02-7, M02-12 | yes | GitHub App authentication with installation tokens |
-| M05-6 | #67 | `connector/github` | M05-4, M05-5, M02-7, M02-12 | yes | recorded public-organisation fixtures and the contract kit |
+| M05-6 | #67 | `connector/github` | M05-4, M05-5, M02-7, M02-12, M05-8 | yes | synthetic organisation fixtures and the contract kit |
+| M05-7 | #131 | `core` | M04-1 | yes | Git mirror store in connector_api with guarded clone and fetch |
+| M05-8 | #132 | `connector/github` | M05-3, M02-7, M02-12 | yes | pull request and issue text with their permissions |
 | M06-1 | #68 | `connector/confluence` | M02-7, M02-12 | yes | space permissions and page restrictions to principals |
 | M06-2 | #69 | `connector/confluence` | M04-1, M06-1, M02-7, M02-12 | yes | Data Center REST client and space, page, attachment sync |
-| M06-3 | #70 | `connector/confluence` | M06-2, M02-7, M02-12 | yes | recorded fixtures, contract kit and restriction changes |
+| M06-3 | #70 | `connector/confluence` | M06-2, M02-7, M02-12 | yes | synthetic fixtures, contract kit and restriction changes |
 | M06-4 | #71 | `connector/confluence` | M06-3, M02-7, M02-12 | yes | contract kit against a Confluence Data Center container (owner gate) |
 | M06-5 | #72 | `connector/jira` | M02-7, M02-12 | yes | project roles and issue security to principals |
 | M06-6 | #73 | `connector/jira` | M04-1, M06-5, M02-7, M02-12 | yes | Data Center REST client and project, issue, comment, link sync |
-| M06-7 | #74 | `connector/jira` | M06-6, M02-7, M02-12 | yes | recorded fixtures, contract kit, moves and security changes |
+| M06-7 | #74 | `connector/jira` | M06-6, M02-7, M02-12 | yes | synthetic fixtures, contract kit, moves and security changes |
 | M06-8 | #75 | `connector/jira` | M06-7, M02-7, M02-12 | yes | contract kit against a Jira Data Center container (owner gate) |
 | M07-1 | #76 | `extraction` | M02-5 | - | document model with anchors and the extractor adapter with a fake |
-| M07-2 | #77 | `extraction` | M07-1 | - | extraction records, failure records and the extract job |
+| M07-2 | #77 | `extraction` | M07-1, M04-11, M04-12 | - | extraction records, failure records and the extract job |
 | M07-3 | #78 | `extraction` | M07-2 | - | text, Markdown, HTML and source-code extraction with anchors |
-| M07-4 | #79 | `extraction` | M07-2, M04-9 | - | Tika fallback extractor against the Tika stand-in |
+| M07-4 | #79 | `extraction` | M07-2, M04-9 | - | Tika fallback extractor against the Tika service |
 | M07-5 | #80 | `extraction` | M07-2 | - | Docling extractor for PDF, Office and slides with anchors |
 | M07-6 | #81 | `extraction` | M07-5 | - | OCR for scanned PDFs and images with page anchors |
 | M07-7 | #82 | `extraction` | M07-4, M07-6 | - | verifiable excerpts at an anchor for scanned PDFs and slide decks |
-| M08-1 | #83 | `core` | M04-1 | - | embeddings adapter over one HTTP interface with a deterministic fake |
+| M08-1 | #83 | `core` | - | - | embeddings adapter over one HTTP interface with a deterministic fake |
 | M08-2 | #84 | `permissions` | M03-4 | yes | index filter terms and per-hit verification for search paths |
-| M08-3 | #85 | `search` | M07-2, M08-1, M08-2 | yes | OpenSearch document index with keyword and vector fields, rebuildable |
+| M08-3 | #85 | `search` | M07-2, M08-1, M08-2, M04-11, M04-12 | yes | OpenSearch document index with keyword and vector fields, rebuildable |
 | M08-4 | #86 | `search` | M08-3 | yes | hybrid keyword and vector query with permission filtering on every hit |
-| M08-5 | #87 | `search` | M05-4, M08-2, M04-9 | yes | Zoekt code search over Git mirrors at pinned SHAs, permission-filtered |
+| M08-5 | #87 | `search` | M08-2, M04-9, M04-12, M05-7 | yes | Zoekt code search over Git mirrors at pinned SHAs, permission-filtered |
 | M08-6 | #88 | `search` | M08-4, M08-5 | yes | ranked results across documents and code with citations and warnings |
 | M08-7 | #89 | `search` | M08-6 | yes | leak suite extended to titles, snippets, counts and cached results |
-| M08-8 | #90 | `search` | M08-6, M04-5, M04-10, M05-6, M06-3, M06-7 | yes | relevant evidence from every source type over recorded fixtures |
-| M09-1 | #91 | `core` | M01-5 | yes | ADR 0003 rules for the M09 to M12 packages |
+| M08-8 | #90 | `search` | M08-6, M04-5, M05-6, M06-3, M06-7, M07-3, M07-7, M04-12, M04-8 | yes | relevant evidence from every source type over recorded fixtures |
+| M08-9 | #133 | `search` | M08-3 | yes | full rebuild of the document index from the catalog |
+| M09-1 | #91 | `core` | M01-5 | yes | ADR 0003 rules for the M04 to M12 packages |
 | M09-2 | #92 | `relationships` | M09-1 | - | relationship store with evidence, review status and conflicts |
 | M09-3 | #93 | `references` | M09-1 | - | explicit and document references parsed from text |
 | M09-4 | #94 | `references` | M09-1 | yes | Maven module and dependency references from POM files |
 | M09-5 | #95 | `references` | M09-4 | yes | OpenAPI operation and schema references |
 | M09-6 | #96 | `references` | M09-4 | - | table and column references from SQL migrations |
-| M09-7 | #97 | `references` | M09-4 | - | SCIP definitions and references for Java/Maven repositories |
-| M09-8 | #98 | `relationships` | M09-2, M09-3, M09-4, M09-5, M09-6, M09-7, M07-3 | - | typed links from parsed references resolved across sources |
-| M09-9 | #99 | `relationships` | M09-2, M08-1 | - | inferred candidate relationships with evidence |
+| M09-7 | #97 | `references` | M09-4 | yes | SCIP definitions and references for Java/Maven repositories |
+| M09-8 | #98 | `relationships` | M09-2, M09-3, M09-4, M09-5, M09-6, M09-7, M07-3, M04-11, M04-12 | - | typed links from parsed references resolved across sources |
+| M09-9 | #99 | `relationships` | M09-2, M08-1, M04-11, M04-12 | - | inferred candidate relationships with evidence |
 | M09-10 | #100 | `relationships` | M09-2, M03-4 | yes | related traversal with permission-filtered edges and endpoints |
 | M09-11 | #101 | `relationships` | M09-10 | yes | leak suite for graph edges, endpoint titles, counts and caches |
 | M09-12 | #102 | `relationships` | M09-8, M09-9, M09-11 | yes | related follows links across sources with conflicting evidence |
 | M10-1 | #103 | `api` | M03-4 | yes | pooled run identity and one-snapshot reads for the read operations |
 | M10-2 | #104 | `api` | M10-1 | yes | result envelope with citations, anchors and D4 warnings |
 | M10-3 | #105 | `api` | M10-2, M08-6 | yes | search operation with filters and limit over permission-filtered search |
-| M10-4 | #106 | `api` | M10-2, M07-7 | yes | read operation by ref and range, pinned or labelled unavailable |
+| M10-4 | #106 | `api` | M10-2, M07-7, M05-7, M05-4 | yes | read operation by ref and range, pinned or labelled unavailable |
 | M10-5 | #107 | `api` | M10-2, M09-10 | yes | related operation over the permission-filtered relationship graph |
 | M10-6 | #108 | `api` | M10-3, M10-4, M10-5 | yes | leak suite on the read API: titles, snippets, counts, edges and caches |
 | M10-7 | #109 | `mcp` | M09-1, M10-3, M10-4, M10-5 | yes | MCP server over the read API with run identity at the edge |
@@ -94,19 +99,19 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M11-1 | #112 | `evaluation` | M09-1 | - | replayable task format and scorecard harness |
 | M11-2 | #113 | `evaluation` | M09-1, M04-5, M05-6, M06-7 | - | public benchmark corpus recorded as labelled fixtures (owner gate) |
 | M11-3 | #114 | `evaluation` | M11-1, M11-2 | - | 20 replayable tasks with reviewer-marked essential sources |
-| M11-4 | #115 | `evaluation` | M11-3, M10-3, M10-4, M10-5, M08-8 | - | scorecard job against the public corpus |
+| M11-4 | #115 | `evaluation` | M11-3, M10-3, M10-4, M10-5, M08-8, M10-6, M10-8, M12-2 | - | scorecard job against the public corpus |
 | M11-5 | #116 | `evaluation` | M11-1, M08-1 | - | embedding evaluation on English and Nordic text |
-| M12-1 | #117 | `operations` | M09-1 | - | metrics for sync runs, jobs, extraction and index state |
+| M12-1 | #117 | `operations` | M09-1 | - | operator-only metrics for sync runs, jobs, extraction and index |
 | M12-2 | #118 | `operations` | M12-1 | - | ingestion lag per connector, revocations included, and cost |
 | M12-3 | #119 | `operations` | M12-1, M02-6, M03-4 | yes | coverage-gap report per source and collection |
-| M12-4 | #120 | `operations` | M09-1, M08-3, M08-5 | yes | reindex a source from the catalog and content store |
+| M12-4 | #120 | `operations` | M09-1, M08-3, M08-5, M04-11, M04-12, M08-9 | yes | reindex a source from the catalog and content store |
 | M12-5 | #121 | `operations` | M09-1, M02-6 | yes | retire a collection, invisible at once with coverage kept |
 | M12-6 | #122 | `operations` | M12-5 | yes | purge of deleted and retired content under a retention policy |
 | M12-7 | #123 | `core` | M02-12 | yes | per-source secret allow-list bound by the operator |
 | M12-8 | #124 | `operations` | M09-1, M12-7 | yes | source onboarding with validation, secret binding and dry run |
 | M12-9 | #125 | `core` | M02-6 | - | stale sync-run sweep and retention of finished jobs |
 | M12-10 | #126 | `api` | M10-1 | yes | rate limit before authentication and request metrics |
-| M12-11 | #127 | `operations` | M09-1, M09-4 | yes | Kubernetes and OpenShift manifests with a separate migration job |
+| M12-11 | #127 | `operations` | M09-1, M04-12 | yes | Kubernetes and OpenShift manifests with a separate migration job |
 
 
 ## Evidence
@@ -338,7 +343,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
   Mutation checks: 48 mutants of the engine (listed in the PR body), each applied alone against the tests of its module and restored; 8 first survived (the three redundant terms of the snapshot comparison, the unknown-asset branch of the evidence-only path, cancellation in reconcile, evidence on a deleted asset's failure record, a checkpoint saved after the commit, a no-progress loop that hung instead of failing); a test was added for each and all are now killed. Cron, scheduler and evidence-normalisation mutants were run in the commits that introduced them.
   Decisions not fixed by the work file, for the Architect: see the PR body, "Decisions (please check)". Not verified here: a real connector, a real object store, a real identity provider, load at the sizes of the spec, and the follow-ups below (purge, the sweep of a stale `running` run row, the lag metrics).
 
-- **M02-13 Implemented** (issue #51, branch `m02-13-widen-scope`): `[scope] milestones` widened to M01 to M12 by the owner, parallel limits raised (Developer 6, Reviewer 5, Architect 3, Security Reviewer 2), 76 work items for M04 to M12 with issues #52 to #127, lanes `relationships`, `references`, `mcp`, `evaluation` and `operations`. Evidence: `python3 -m pytest scripts/agents/tests -q` passes; a separate check found every dependency and lane known, every item with a unique issue and no cycle (longest chain from M02-12: 10 items); `python3 -I scripts/agents/schedule.py --repo pernemark/the-brain --available opus,sonnet,haiku` from the head printed `prepare` lines for M09-1, M04-9 and M07-1 only (the items whose dependencies have merged and whose lanes are free); each of the 76 issues was read back (title, labels, milestone, body). No product code changed.
+- **M02-13 Implemented** (issue #51, PR #128, branch `m02-13-widen-scope`): `[scope] milestones` widened to M01 to M12 by the owner, parallel limits raised (Developer 6, Reviewer 5, Architect 3, Security Reviewer 2), 81 work items for M04 to M12 with issues #52 to #127 and #129 to #133, lanes `worker`, `relationships`, `references`, `mcp`, `evaluation` and `operations`, and `src/brain/worker/registry.py` a shared file. The second round (after the Architect review FAIL at 2e8d4d8) added M04-11 (pluggable job handlers and the pipeline trigger), M04-12 (the `brain.worker` composition root), M05-7 (the Git mirror store), M05-8 (pull request and issue text) and M08-9 (index rebuild). Evidence: `python3 -m pytest scripts/agents/tests -q` passes; a separate check found every dependency and lane known, every item with a unique issue and no cycle (longest chain from today's state: 11 items); `python3 -I scripts/agents/schedule.py --repo pernemark/the-brain --available opus,sonnet,haiku` from the head printed `prepare` lines for M09-1, M04-9, M07-1 and M08-1 only (the items whose dependencies have merged) besides the lines for open pull requests; each of the 81 issues was read back (title, labels, milestone, body). No product code changed.
 
 ## Follow-ups
 
@@ -376,7 +381,9 @@ Findings with no work item yet. The Architect turns each into an item, or folds 
 
 - **Licence.** Which licence applies to the repository. Agents do not choose one.
 - **Atlassian developer licences.** A Confluence and a Jira Data Center developer licence for the container stand-ins (owner gates of M06-4 and M06-8). Obtaining one is an account action agents may not take; until then both connectors are tested on recorded fixtures (M06-3, M06-7).
-- **Benchmark corpus.** Approve the public benchmark corpus sources and their licences before third-party texts are committed to this public repository (spec section 8; owner gate of M11-2, which M10-9, M11-3 and M11-4 wait on).
+- **Embedding model.** Which multilingual embedding model (and its licence and serving container) a deployment evaluates and runs; M11-5 builds the evaluation on English and Nordic text and tests it with the fake, and running it on a real model is the owner's call (spec section 4).
+- **SCIP index generation.** Generating SCIP indexes (scip-java) runs a Maven build that executes an untrusted repository's plugins and downloads dependencies; whether and how the platform isolates that is the owner's decision. Until then no item generates indexes; M09-7 only reads them.
+- **Benchmark corpus.** Approve the public benchmark corpus sources and their licences before third-party texts are committed to this public repository (spec section 8; owner gate of M11-2, which M10-9, M11-3 and M11-4 wait on). The approval also covers recording a public GitHub organisation for the M05 "done when" (until then M05-6, M06-3 and M06-7 use hand-written synthetic fixtures).
 - **Retention and purge windows** for copies of deleted or revoked items (D13).
 - **Caller authentication.** Which caller-authentication mechanism a deployment uses (spec section 5).
 - **Action pinning.** Pin GitHub Actions in workflows to commit SHAs (public repository); needs lookups outside this session's scope.

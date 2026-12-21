@@ -15,7 +15,7 @@ The agent framework (roles, scheduling, merge gate) is ADR 0002 and [docs/agents
 - Every item has one GitHub issue, opened by the Architect when the item is added and recorded as `issue = N` in `agents/work-items.toml`. The scheduler prints it on the `start` line.
 - A pull request implements one item. Its branch is `<key>-<slug>` in lower case (`m02-3-content-store`). Its body says how each acceptance criterion was tested. Use `.github/pull_request_template.md`.
 - A pull request may merge only if its body references an issue: `Closes #N` in the final pull request of an item (GitHub then closes the issue on merge), `Part of #N` in any other. The rule is deliberately light: any issue reference counts, one to the item's own issue is only a warning when missing, but closing an issue other than the item's own blocks.
-- Files many items need are changed by one open pull request at a time (`shared` in `agents/lanes.toml`): `pyproject.toml`, `uv.lock`, `compose.yaml`, `Dockerfile`, `.github/workflows/ci.yml`, `src/brain/config.py`, `migrations/`, `docs/adr/README.md`, this file.
+- Files many items need are changed by one open pull request at a time (`shared` in `agents/lanes.toml`): `pyproject.toml`, `uv.lock`, `compose.yaml`, `Dockerfile`, `.github/workflows/ci.yml`, `src/brain/config.py`, `migrations/`, `docs/adr/README.md`, `src/brain/worker/registry.py` (where every job handler is registered), this file.
 - Migrations take the next free number when the pull request opens, and renumber if another merges first.
 - A milestone is done when all its items are merged and its "done when" in the spec holds, with the evidence in `docs/status.md`.
 
