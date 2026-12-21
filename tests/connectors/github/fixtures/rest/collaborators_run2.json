@@ -1,0 +1,41 @@
+{
+  "synthetic": true,
+  "exchanges": [
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1002/collaborators?affiliation=all&per_page=100",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ],
+        [
+          "Link",
+          "<https://api.github.com/repositories/1002/collaborators?affiliation=all&per_page=100&page=2>; rel=\"next\""
+        ],
+        [
+          "ETag",
+          "W/\"synthetic-page-1\""
+        ]
+      ],
+      "body": "[{\"login\":\"synthetic-user-7\",\"id\":7,\"type\":\"User\",\"role_name\":\"read\",\"permissions\":{\"pull\":true,\"push\":false,\"admin\":false}},{\"login\":\"synthetic-user-8\",\"id\":8,\"type\":\"User\",\"role_name\":\"read\",\"permissions\":{\"pull\":true,\"push\":false,\"admin\":false}}]"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1002/collaborators?affiliation=all&per_page=100&page=2",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ],
+        [
+          "ETag",
+          "W/\"synthetic-page-2b\""
+        ]
+      ],
+      "body": "[{\"login\":\"synthetic-user-9\",\"id\":9,\"type\":\"User\",\"role_name\":\"read\",\"permissions\":{\"pull\":true,\"push\":false,\"admin\":false}}]"
+    }
+  ]
+}

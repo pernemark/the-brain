@@ -5,6 +5,13 @@ from __future__ import annotations
 
 from brain.references.errors import REFUSAL_REASONS, InvalidReference, ParseRefused
 from brain.references.maven_refs import parse_pom
+from brain.references.openapi_refs import parse_openapi
+from brain.references.openapi_yaml import (
+    MAX_OPENAPI_BYTES,
+    MAX_OPENAPI_DEPTH,
+    MAX_OPENAPI_NODES,
+    MAX_SCALAR_CHARS,
+)
 from brain.references.pom_xml import (
     MAX_ELEMENT_CHARS,
     MAX_POM_BYTES,
@@ -25,11 +32,15 @@ from brain.references.text_refs import parse_document
 __all__ = [
     "DROP_REASONS",
     "MAX_ELEMENT_CHARS",
+    "MAX_OPENAPI_BYTES",
+    "MAX_OPENAPI_DEPTH",
+    "MAX_OPENAPI_NODES",
     "MAX_POM_BYTES",
     "MAX_POM_DEPTH",
     "MAX_POM_ELEMENTS",
     "MAX_QUALIFIER_BYTES",
     "MAX_REFERENCES",
+    "MAX_SCALAR_CHARS",
     "REFERENCE_KINDS",
     "REFUSAL_REASONS",
     "TARGET_PREFIXES",
@@ -38,5 +49,6 @@ __all__ = [
     "Parsed",
     "Reference",
     "parse_document",
+    "parse_openapi",
     "parse_pom",
 ]
