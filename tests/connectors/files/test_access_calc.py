@@ -265,6 +265,16 @@ def test_decision_5_inputs_are_unknown() -> None:
     assert _evidence([top(), OPEN_ROOT, _file(0o644, 65534)], overflow_uid=5000) is None
     assert _evidence([top(), OPEN_ROOT, _file(0o644)], overflow_uid=None) is not None
     assert _evidence([top(), OPEN_ROOT, _file(0o644, 65534)], overflow_uid=None) is None
+    # Both overflow ids reported other than 65534: 65534 is still refused wherever it appears.
+    both = {"overflow_uid": 5000, "overflow_gid": 5001}
+    assert _evidence([top(), OPEN_ROOT, _file(0o644, 1002, 300)], **both) is not None
+    for file in (
+        _file(0o644, 65534, 300),
+        _file(0o644, 1002, 65534),
+        _file(0o640, 1002, 300, acl_value=acl(6, 4, 0, mask=4, users=[(65534, 4)])),
+        _file(0o640, 1002, 300, acl_value=acl(6, 4, 0, mask=4, groups=[(65534, 4)])),
+    ):
+        assert _evidence([top(), OPEN_ROOT, file], **both) is None, file
 
 
 def _chain(flag: int | None = None, mount_id: int = MOUNT_ID) -> list[NodeAccess]:

@@ -296,8 +296,8 @@ async def test_an_acl_changed_between_the_two_fstats(
         value = original(link)
         if not changed and os.stat(link).st_ino == os.stat(file).st_ino:
             changed.append(1)
-            time.sleep(0.02)  # past the coarse clock tick, so the ctime moves as well
-            set_acl(file, acl(6, 6, 4, mask=6, users=[(CANARY_UID, 6)]))
+            time.sleep(0.02)  # past the coarse clock tick, so the ctime moves
+            set_acl(file, acl(6, 4, 0, mask=4, groups=[(5002, 4)]))  # the same mode: ctime only
         return value
 
     monkeypatch.setattr(local_access, "get_attribute", get_attribute)
