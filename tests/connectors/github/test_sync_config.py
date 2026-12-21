@@ -1,4 +1,5 @@
-"""M05-3 criterion 1: the GitHub source settings (decision 2). Synthetic values only."""
+"""M05-3 criterion 1: the GitHub source settings (decision 2), with M05-5 criterion 1's App
+settings. Synthetic values only."""
 
 from __future__ import annotations
 
@@ -8,10 +9,21 @@ from typing import Any
 
 import pytest
 
-from brain.connectors.github import ConfigInvalid, GitHubConnector
+from brain.connectors.github import (
+    ConfigInvalid,
+    GitHubConnector,
+    InstallationTokens,
+    default_client_factory,
+)
 from brain.connectors.github.rest_errors import CONFIG_REASONS
 from brain.connectors.github.sync_config_policy import parse_settings
 from brain.core.connector_api import InvalidValue, ItemRef
+from tests.connectors.github.app_support import (
+    KeyReads,
+    app_rig,
+    refused_app_settings,
+    sync_app_config,
+)
 from tests.connectors.github.rest_support import Reads
 from tests.connectors.github.sync_support import (
     GHES_API,
@@ -118,6 +130,8 @@ REFUSED: dict[str, tuple[Any, str]] = {
     ),
     "ipv4-host": (_with(api_url="https://10.0.0.5/api/v3"), "host"),
     "bad-api-url": (_with(api_url="http://ghes.example.test/api/v3"), "api_url"),
+    # M05-5 criterion 1: the authentication mode.
+    **refused_app_settings(config()),
 }
 
 
@@ -167,6 +181,23 @@ def test_no_io_when_built() -> None:
     assert built.transport.asked == []
     assert built.ticks.calls == 0
     assert repr(GitHubConnector()) == "<GitHubConnector>"
+
+
+def test_no_io_when_built_in_app_mode() -> None:
+    """M05-5 criterion 1: building the connector (and its default client) in App mode reads no
+    secret and makes no request."""
+    reads = KeyReads()
+    built = app_rig([], config=sync_app_config(config()), reads=reads)
+    GitHubConnector()
+    connector = GitHubConnector(
+        client_factory=default_client_factory(
+            InstallationTokens(), clock=built.clock, sleep=built.clock.sleep
+        )
+    )
+    built.client()
+    assert repr(connector) == "<GitHubConnector>"
+    assert reads.count == 0
+    assert built.transport.asked == []
 
 
 async def test_ghes_host_is_derived() -> None:

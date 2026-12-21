@@ -9,12 +9,21 @@ per client, on first use (never in a constructor: no secret is read where a fact
 wraps it as ``Credential.bearer(api_origin, secret)``. The fetch layer writes ``Authorization``
 only on a hop of that origin. The token never enters a header the client builds, a URL, a log
 record, an error or a ``repr``; nothing here reveals the secret.
+
+:func:`credentials_for` chooses the provider from the source's settings (``docs/work/M05-5.md``
+decision 1): :class:`TokenCredentials` in token mode, ``AppCredentials`` (GitHub App installation
+tokens, cached in the connector instance's ``InstallationTokens``) in App mode. It reads no secret
+and does no I/O, and there is no fallback from one mode to the other.
 """
 
 from __future__ import annotations
 
 from typing import Protocol
 
+from brain.connectors.github.api_config_policy import ApiBase
+from brain.connectors.github.app_config_policy import auth_mode
+from brain.connectors.github.app_credentials import AppCredentials, InstallationTokens
+from brain.connectors.github.app_tokens import Clock, Sleep
 from brain.core.connector_api import Credential, Source
 
 TOKEN_REF = "token_ref"
@@ -49,3 +58,13 @@ class TokenCredentials:
 
     def __reduce__(self) -> str | tuple[object, ...]:
         raise TypeError("TokenCredentials cannot be pickled")
+
+
+def credentials_for(
+    source: Source, api: ApiBase, *, tokens: InstallationTokens, clock: Clock, sleep: Sleep
+) -> CredentialProvider:
+    """The provider of the mode ``source.config`` configures; ``ConfigInvalid`` for none."""
+    app = auth_mode(source.config)
+    if app is None:
+        return TokenCredentials(source, api.origin)
+    return AppCredentials(source, api, app, tokens=tokens, clock=clock, sleep=sleep)

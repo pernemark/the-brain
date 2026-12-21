@@ -39,3 +39,16 @@ from made-up values (organisations `synthetic-org` 500 and `synthetic-org-2` 600
 | --- | --- |
 | `two_organisations.json` | the organisation checks and repository listings of two configured organisations, two pages each |
 | `private_repository.json` | `GET /repositories/1001` (private), its collaborators (two pages; 40 without pull), its teams (10 with read, 20 without) and the organisation's team tree (1 > 10 > 11 > 12, 1 > 15, 20 > 21) |
+
+## `app/` (M05-5)
+
+The files under `app/` are hand-written replay exchanges (`{"synthetic": true, "exchanges": [...]}`) for the GitHub App tests,
+in the shape of the public GitHub REST documentation for `POST /app/installations/{installation_id}/access_tokens`. Nothing is
+recorded from GitHub or any other server. The App id (1001), the installation id (2002) and the token
+(`synthetic-installation-token-0001`, deliberately without any real token prefix) are made up. No private key is committed:
+the tests generate RSA, EC and Ed25519 keys at run time (`tests/connectors/github/app_support.py`).
+
+| File | Shape of |
+| --- | --- |
+| `mint_github.json` | a 201 from `https://api.github.com/app/installations/2002/access_tokens`: a token and an `expires_at` one hour after the tests' clock |
+| `mint_ghes.json` | the same 201 from GitHub Enterprise Server, under `https://ghes.example.test/api/v3` |
