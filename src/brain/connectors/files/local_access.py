@@ -1,0 +1,185 @@
+"""The local backend's ``access`` (blocking; ``docs/work/M04-7.md`` decisions 6, 9, 10 and
+criterion 4).
+
+Every node is read on its own descriptor, never by path:
+
+1. ``/``, every directory above the root and the root itself from the descriptors of the call's
+   component-wise root open (``local_fs.Root``), read while each is open;
+2. each directory of the path from the call's root descriptor, one checked component at a time
+   (``local_fs.open_dir``), and the file with ``O_PATH | O_NOFOLLOW | O_CLOEXEC``, checked to be a
+   regular file with the requested id, on the root's volume, with one link
+   (``local_read.open_path``); the file is never opened for reading;
+3. per node (:func:`read_node`): ``fstat``; the attribute names and the
+   ``system.posix_acl_access`` value through ``/proc/self/fd/<n>`` of that descriptor with
+   ``follow_symlinks=True`` (the magic link resolves to the descriptor's own file); ``fstat``
+   again, a changed ``ctime``, mode, owner or group being :class:`Vanished`; the mount id from the
+   descriptor's own ``fdinfo``;
+4. the M04-6 re-lookup of every segment from the root descriptor, then the chain from ``/``
+   opened again component-wise, each ``(st_dev, st_ino)`` equal to the one read (else
+   :class:`Vanished`);
+5. the maps and overflow ids, then ``mountinfo`` last, while every node's descriptor is still
+   open (a mount id is not reused while a descriptor on that mount is held).
+
+Attribute errors: ``ENODATA`` and ``ENOTSUP``/``EOPNOTSUPP`` mean no ACL; ``ERANGE`` and a value
+over 65536 bytes :class:`TooLarge`; ``EACCES``/``EPERM`` :class:`Unreadable`; anything else
+:class:`BackendFailure`. Every descriptor this call opened is closed in ``finally``.
+"""
+
+from __future__ import annotations
+
+import errno
+import os
+import stat
+
+from brain.connectors.files import local_proc
+from brain.connectors.files.backend import (
+    BackendError,
+    BackendFailure,
+    ItemAccess,
+    NodeAccess,
+    TooLarge,
+    Unreadable,
+    Vanished,
+)
+from brain.connectors.files.local_fs import (
+    Descriptors,
+    Root,
+    chain,
+    enter_root,
+    open_dir,
+    syscall,
+)
+from brain.connectors.files.local_read import PROC_FD, open_path, recheck
+
+ACL_ATTRIBUTE = "system.posix_acl_access"
+# Decision 5: attributes of an access-control mechanism the evidence does not model.
+OTHER_MECHANISMS = frozenset({"system.nfs4_acl", "system.richacl", "security.NTACL", "user.NTACL"})
+MAX_ACL_BYTES = 65536
+_NONE = (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP)
+_DENIED = (errno.EACCES, errno.EPERM)
+
+
+def _attribute_error(code: int | None) -> type[BackendError] | None:
+    """The backend error for an attribute call's ``errno``; ``None`` for "no such attribute"."""
+    if code in _NONE:
+        return None
+    if code == errno.ERANGE:
+        return TooLarge
+    if code in _DENIED:
+        return Unreadable
+    return BackendFailure
+
+
+def list_attributes(link: str) -> list[str]:
+    failure: type[BackendError] | None = None
+    try:
+        return os.listxattr(link, follow_symlinks=True)
+    except OSError as error:
+        failure = _attribute_error(error.errno)
+    if failure is not None:
+        raise failure()
+    return []
+
+
+def get_attribute(link: str) -> bytes | None:
+    failure: type[BackendError] | None = None
+    try:
+        return os.getxattr(link, ACL_ATTRIBUTE, follow_symlinks=True)
+    except OSError as error:
+        failure = _attribute_error(error.errno)
+    if failure is not None:
+        raise failure()
+    return None
+
+
+def _facts(status: os.stat_result) -> tuple[int, ...]:
+    return (
+        status.st_dev,
+        status.st_ino,
+        status.st_mode,
+        status.st_uid,
+        status.st_gid,
+        status.st_ctime_ns,
+    )
+
+
+def _same(before: os.stat_result, after: os.stat_result) -> bool:
+    return _facts(before) == _facts(after)
+
+
+def read_node(fd: int, kind: str) -> tuple[NodeAccess, os.stat_result]:
+    """The facts of the node open as ``fd`` (a directory or a regular file, as ``kind`` says)."""
+    before = syscall(os.fstat, fd)
+    wanted = stat.S_ISDIR if kind == "directory" else stat.S_ISREG
+    if kind not in ("directory", "file") or not wanted(before.st_mode):
+        raise Vanished
+    link = f"{PROC_FD}{fd}"
+    names = list_attributes(link)
+    acl = get_attribute(link)
+    if acl is not None and len(acl) > MAX_ACL_BYTES:
+        raise TooLarge
+    after = syscall(os.fstat, fd)
+    if not _same(before, after):
+        raise Vanished  # changed while it was read
+    node = NodeAccess(
+        kind="file" if kind == "file" else "directory",
+        uid=after.st_uid,
+        gid=after.st_gid,
+        mode=after.st_mode & 0o777,
+        ctime_ns=after.st_ctime_ns,
+        acl=acl,
+        other_mechanism=any(name in OTHER_MECHANISMS for name in names),
+        mount_id=local_proc.mount_id(fd),
+    )
+    return node, after
+
+
+def recheck_chain(scope: Descriptors, path: str, expected: list[os.stat_result]) -> None:
+    """The chain from ``/`` to the root, opened again component-wise, is still the one read."""
+    if not path.startswith("/"):
+        raise BackendFailure
+    fds = chain(scope, path)
+    if len(fds) != len(expected):
+        raise Vanished
+    for fd, status in zip(fds, expected, strict=True):
+        now = syscall(os.fstat, fd)
+        if (now.st_dev, now.st_ino) != (status.st_dev, status.st_ino):
+            raise Vanished
+
+
+def _above(root: Root) -> tuple[list[NodeAccess], list[os.stat_result]]:
+    nodes: list[NodeAccess] = []
+    statuses: list[os.stat_result] = []
+    for fd in (*root.ancestors, root.fd):
+        node, status = read_node(fd, "directory")
+        nodes.append(node)
+        statuses.append(status)
+    if (statuses[-1].st_dev, statuses[-1].st_ino) != (root.dev, root.ino):
+        raise BackendFailure  # not the root this call opened
+    return nodes, statuses
+
+
+def access(root: Root, names: tuple[str, ...], file_id: int) -> ItemAccess:
+    if not names:
+        raise Vanished
+    scope = Descriptors()
+    try:
+        nodes, above = _above(root)
+        root_fd, dev = enter_root(scope, root)
+        path: list[tuple[str, int, os.stat_result]] = []
+        parent = root_fd
+        for name in names[:-1]:
+            parent, opened = open_dir(scope, parent, name, dev)
+            path.append((name, parent, opened))
+            nodes.append(read_node(parent, "directory")[0])
+        path_fd, opened = open_path(scope, parent, names[-1], file_id, dev)
+        path.append((names[-1], path_fd, opened))
+        nodes.append(read_node(path_fd, "file")[0])
+        recheck(root_fd, path)
+        recheck_chain(scope, root.path, above)
+        uid_map, gid_map = local_proc.uid_map(), local_proc.gid_map()
+        overflow_uid, overflow_gid = local_proc.overflow_uid(), local_proc.overflow_gid()
+        mountinfo = local_proc.mountinfo()  # last, with every node's descriptor still open
+        return ItemAccess(uid_map, gid_map, mountinfo, overflow_uid, overflow_gid, tuple(nodes))
+    finally:
+        scope.close_all()

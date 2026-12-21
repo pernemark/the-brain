@@ -8,6 +8,17 @@ directory descriptor with ``O_NOFOLLOW`` and either ``O_DIRECTORY`` or ``O_PATH`
 ``stat`` of one component relative to a descriptor without following links; ``scandir`` of a
 descriptor; ``read`` of a descriptor opened through ``/proc/self/fd``. Anything else (``lstat``,
 ``readlink``, ``listdir`` or ``scandir`` of a path, a joined or absolute path) is a violation.
+
+For ``access`` (``docs/work/M04-7.md`` criterion 4) it also stands in for ``os`` in ``local_access``
+and ``local_proc``. ``listxattr``/``getxattr`` are allowed only on ``/proc/self/fd/<n>`` of a
+descriptor the backend got from ``os.open``, still holds and has ``fstat``-ed, with
+``follow_symlinks=True`` (and only for ``system.posix_acl_access``). Between :meth:`begin_access`
+and :meth:`end_access` (the conftest wraps ``local_access.access``), and never outside, the
+``/proc`` files of decision 10 are allowed: each of :data:`PROC_FILES` once per call, and
+``/proc/self/fdinfo/<n>`` once per ``<n>`` for a descriptor the backend got from ``os.open`` and has
+not closed; only with exactly :data:`PROC_FLAGS`, read for at most bound + 1 bytes in all (each
+size asked for plus the bytes already returned), and closed before the call ends. Every ``/proc``
+open is recorded in :attr:`events` with the descriptors open at that moment.
 """
 
 from __future__ import annotations
@@ -18,6 +29,17 @@ from types import ModuleType
 from typing import Any
 
 PROC = "/proc/self/fd/"
+FDINFO = "/proc/self/fdinfo/"
+FDINFO_BYTES = 4096
+PROC_FILES = {
+    "/proc/self/uid_map": 4096,
+    "/proc/self/gid_map": 4096,
+    "/proc/self/mountinfo": 1024 * 1024,
+    "/proc/sys/fs/overflowuid": 64,
+    "/proc/sys/fs/overflowgid": 64,
+}
+PROC_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NOCTTY | os.O_CLOEXEC
+ACL = "system.posix_acl_access"
 
 
 def _one_component(name: object) -> bool:
@@ -41,6 +63,13 @@ class OsRecorder:
         self.read_fds: dict[int, bytes] = {}  # reading descriptor -> the name behind it
         self.reopened: list[bytes] = []  # every name opened for reading
         self.reads: list[bytes] = []  # the name behind every read call
+        self.opened: set[int] = set()  # every descriptor from ``open`` not yet closed
+        self.checked_any: set[int] = set()  # of those, the ``fstat``-ed ones
+        self.in_access = False
+        self.proc_seen: set[str] = set()  # ``/proc`` paths opened in this ``access`` call
+        self.proc_fds: dict[int, list[Any]] = {}  # descriptor -> [path, bound, bytes returned]
+        self.events: list[tuple[str, str, frozenset[int]]] = []  # ("proc", path, open fds)
+        self.attributes: list[tuple[str, int]] = []  # (call, descriptor) of attribute calls
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._real, name)
@@ -60,6 +89,13 @@ class OsRecorder:
         elif type(dir_fd) is int and _one_component(path):
             if not nofollow or not (flags & os.O_DIRECTORY or flags & o_path):
                 self._bad("a component opened without O_NOFOLLOW and O_DIRECTORY or O_PATH")
+        elif (
+            dir_fd is None
+            and type(path) is str
+            and path.startswith(("/proc/self/", "/proc/sys/"))
+            and not path.startswith(PROC)
+        ):
+            return self._open_proc(path, flags)
         elif dir_fd is None and type(path) is str and path.startswith(PROC):
             number = int(path[len(PROC) :])
             if number not in self.path_fds or number not in self.checked or flags & o_path:
@@ -69,6 +105,7 @@ class OsRecorder:
             self._bad("an open of a joined, absolute or relative path")
         fd: int = self._real.open(path, flags, mode, dir_fd=dir_fd)
         with self.lock:
+            self.opened.add(fd)
             if flags & o_path and type(path) is bytes:
                 self.path_fds[fd] = path
             if reading is not None:
@@ -80,6 +117,8 @@ class OsRecorder:
         with self.lock:
             if fd in self.path_fds:
                 self.checked.add(fd)
+            if fd in self.opened:
+                self.checked_any.add(fd)
         status: os.stat_result = self._real.fstat(fd)
         return status
 
@@ -96,6 +135,8 @@ class OsRecorder:
         return self._real.scandir(path)
 
     def read(self, fd: int, size: int) -> bytes:
+        if fd in self.proc_fds:
+            return self._read_proc(fd, size)
         with self.lock:
             name = self.read_fds.get(fd)
             self.reads.append(name or b"?")
@@ -106,6 +147,9 @@ class OsRecorder:
 
     def close(self, fd: int) -> None:
         with self.lock:
+            self.opened.discard(fd)
+            self.checked_any.discard(fd)
+            self.proc_fds.pop(fd, None)
             self.path_fds.pop(fd, None)
             self.checked.discard(fd)
             self.read_fds.pop(fd, None)
@@ -126,3 +170,99 @@ class OsRecorder:
     def walk(self, *args: Any, **kwargs: Any) -> Any:
         self._bad("walk")
         return self._real.walk(*args, **kwargs)
+
+    # --- ``access``: attributes and ``/proc`` (``docs/work/M04-7.md`` criterion 4) ----------
+
+    def begin_access(self) -> None:
+        with self.lock:
+            self.in_access = True
+            self.proc_seen = set()
+
+    def end_access(self) -> None:
+        with self.lock:
+            self.in_access = False
+            still_open = list(self.proc_fds)
+        if still_open:
+            self._bad("a /proc file left open after the access call")
+
+    def _attribute_target(self, call: str, path: Any, follow_symlinks: bool) -> None:
+        number = -1
+        if type(path) is str and path.startswith(PROC) and path[len(PROC) :].isdigit():
+            number = int(path[len(PROC) :])
+        with self.lock:
+            held = number in self.opened and number in self.checked_any
+            self.attributes.append((call, number))
+        if not held:
+            self._bad(f"{call} of something but /proc/self/fd of a checked descriptor")
+        if not follow_symlinks:
+            self._bad(f"{call} without following the /proc/self/fd magic link")
+
+    def listxattr(self, path: Any, *, follow_symlinks: bool = True) -> list[str]:
+        self.calls.append(("listxattr", path))
+        self._attribute_target("listxattr", path, follow_symlinks)
+        names: list[str] = self._real.listxattr(path, follow_symlinks=follow_symlinks)
+        return names
+
+    def getxattr(self, path: Any, attribute: Any, *, follow_symlinks: bool = True) -> bytes:
+        self.calls.append(("getxattr", path))
+        self._attribute_target("getxattr", path, follow_symlinks)
+        if attribute != ACL:
+            self._bad("getxattr of another attribute")
+        value: bytes = self._real.getxattr(path, attribute, follow_symlinks=follow_symlinks)
+        return value
+
+    def setxattr(self, *args: Any, **kwargs: Any) -> Any:
+        self._bad("setxattr")
+        return self._real.setxattr(*args, **kwargs)
+
+    def removexattr(self, *args: Any, **kwargs: Any) -> Any:
+        self._bad("removexattr")
+        return self._real.removexattr(*args, **kwargs)
+
+    def _proc_bound(self, path: str) -> int | None:
+        if path in PROC_FILES:
+            return PROC_FILES[path]
+        if path.startswith(FDINFO) and path[len(FDINFO) :].isdigit():
+            number = int(path[len(FDINFO) :])
+            if number in self.opened and number not in self.proc_fds:
+                return FDINFO_BYTES
+            self._bad("fdinfo of a descriptor the backend does not hold from open")
+            return FDINFO_BYTES
+        return None
+
+    def _open_proc(self, path: str, flags: int) -> int:
+        self.calls.append(("open", path))
+        with self.lock:
+            active = self.in_access
+            repeated = path in self.proc_seen
+            self.proc_seen.add(path)
+            self.events.append(("proc", path, frozenset(self.opened)))
+        bound = self._proc_bound(path)
+        if not active:
+            self._bad("a /proc open outside an access call")
+        if bound is None:
+            self._bad("a /proc file outside the allow-list")
+        if repeated:
+            self._bad("a /proc file opened twice in one access call")
+        if flags != PROC_FLAGS:
+            self._bad("a /proc file opened with other flags")
+        fd: int = self._real.open(path, flags)
+        with self.lock:
+            # An unlisted file is already a violation; its reads are not counted again.
+            self.proc_fds[fd] = [path, 1 << 30 if bound is None else bound, 0]
+        return fd
+
+    def _read_proc(self, fd: int, size: int) -> bytes:
+        with self.lock:
+            entry = self.proc_fds[fd]
+            over = entry[2] + size > entry[1] + 1  # bytes returned so far plus bytes asked
+        if over:
+            self._bad("a /proc read past its bound")
+        data: bytes = self._real.read(fd, size)
+        with self.lock:
+            entry[2] += len(data)
+        return data
+
+    def write(self, *args: Any, **kwargs: Any) -> Any:
+        self._bad("write")
+        return self._real.write(*args, **kwargs)
