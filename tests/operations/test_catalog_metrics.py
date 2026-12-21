@@ -68,6 +68,7 @@ RUNS = [
 ]
 JOB_KINDS = ("sync", "reconcile", "extract", "index")
 STATES = ("queued", "running", "succeeded", "failed", "dead")
+NOT_DUE_KIND = "purge"
 
 
 def jobs() -> list[Job]:
@@ -79,6 +80,10 @@ def jobs() -> list[Job]:
             found.append(Job(kind, state, due, due - 7 * H))
             found.append(Job(kind, state, NOW + H, NOW - 9 * H))  # not yet due
     found.append(Job("index", "queued", NOW, NOW - 2 * H))  # due exactly now
+    # A kind with queued and failed jobs, none due yet (and a due one in a state never counted).
+    found.append(Job(NOT_DUE_KIND, "queued", NOW + H, NOW - H))
+    found.append(Job(NOT_DUE_KIND, "failed", NOW + 2 * H, NOW - H))
+    found.append(Job(NOT_DUE_KIND, "dead", NOW - 3 * H, NOW - 4 * H))
     return found
 
 
@@ -194,6 +199,9 @@ async def test_the_absent_families_are_absent(db_url: str, aconn: AConn) -> None
     assert (cm.LAST_SUCCESS, labels(**c, kind="backfill")) not in found  # never succeeded
     assert (cm.RUNNING_OLDEST, labels(**c)) not in found  # nothing running
     assert (cm.RUNNING_OLDEST, labels(**b)) not in found
+    # A kind whose queued and failed jobs are all not yet due has counts but no due age.
+    assert found[(cm.JOBS, labels(kind=NOT_DUE_KIND, state="queued"))] == 1
+    assert (cm.JOBS_OLDEST_DUE, labels(kind=NOT_DUE_KIND)) not in found
 
 
 async def test_an_empty_catalog_has_no_job_or_run_samples(db_url: str, aconn: AConn) -> None:
@@ -226,3 +234,15 @@ async def test_a_shorter_window_counts_fewer_runs(db_url: str, aconn: AConn) -> 
     assert found[(cm.SYNC_RUNS, labels(**a, kind="reconcile", status="running"))] == 1
     assert found[(cm.SYNC_RUNS, labels(**a, kind="backfill", status="succeeded"))] == 1
     assert (cm.SYNC_RUNS, labels(**a, kind="incremental", status="failed")) not in found
+
+
+async def test_a_running_run_started_after_now_has_age_exactly_zero(
+    db_url: str, aconn: AConn
+) -> None:
+    # A clock behind the database's rows (or a skewed writer) never gives a negative age.
+    a = await source(aconn, "web", "synthetic-a")
+    await run(aconn, a, "reconcile", "running", NOW + H)
+    found = exported(await scrape(db_url, aconn))
+    pair = {"source_id": str(a), "connector_type": "web"}
+    assert found[(cm.RUNNING_OLDEST, labels(**pair))] == 0
+    assert found[(cm.SYNC_RUNS, labels(**pair, kind="reconcile", status="running"))] == 1

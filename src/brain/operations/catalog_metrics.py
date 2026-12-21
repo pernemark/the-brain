@@ -127,7 +127,8 @@ async def _run_samples(conn: Connection, now: datetime, since: datetime) -> list
             found.append((RUNS_ABANDONED, labels, abandoned))
         if started is not None:
             # One age per source: its oldest running run, whatever the kind.
-            oldest[pair] = max(_age(now, started), oldest.get(pair, 0.0))
+            age = _age(now, started)  # the floor at 0 is _age's alone, not a default here
+            oldest[pair] = max(age, oldest.get(pair, age))
     found.extend((RUNNING_OLDEST, pair, age) for pair, age in oldest.items())
     return found
 

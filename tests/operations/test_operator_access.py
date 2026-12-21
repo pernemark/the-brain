@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -16,6 +17,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from brain.core import service_identities
 from brain.core.identity import Caller
 from brain.operations import operator_access
 from brain.operations.app import create_operator_app
@@ -25,6 +27,7 @@ from tests.operations.support import (
     OPERATOR,
     REQUEST_ID,
     UNAUTHORIZED_BODY,
+    UNAVAILABLE_BODY,
     AConn,
     Harness,
     build,
@@ -253,3 +256,40 @@ def test_operator_identities_hold_at_most_32_names() -> None:
     with pytest.raises(ValidationError):
         settings(operator_identities=names)
     assert len(settings(operator_identities=names[:32]).operator_identities) == 32
+
+
+class LoadFailed(RuntimeError):
+    """Not ``UnknownServiceIdentity``: the identity read itself failed (synthetic)."""
+
+
+async def test_a_failing_identity_load_is_the_fixed_503_logged_by_class_only(
+    db_url: str,
+    aconn: AConn,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await operator(aconn)
+    canary = "canary-load-failure-7f3a"
+
+    async def failing(conn: object, name: str) -> object:
+        raise LoadFailed(canary)
+
+    harness = build(db_url)
+    token = harness.token()
+    baseline = await harness.get(token)
+    assert baseline.status_code == 200  # control: the real load lets the operator in
+    monkeypatch.setattr(service_identities, "load", failing)
+    with caplog.at_level(logging.DEBUG):
+        answers = [await harness.get(token), await harness.get(token)]
+    for response in answers:
+        assert response.status_code == 503
+        assert response.content == UNAVAILABLE_BODY
+        assert response.headers["cache-control"] == "no-store"
+        assert "www-authenticate" not in response.headers
+        assert raw(response) == raw(answers[0])
+    logged = caplog.text + "".join(repr(r.__dict__) for r in caplog.records)
+    assert canary not in logged
+    assert all(r.exc_info is None for r in caplog.records)
+    unavailable = [r for r in caplog.records if r.getMessage() == "operator scrape unavailable"]
+    assert [r.__dict__["fields"] for r in unavailable] == [{"error": "LoadFailed"}] * 2
+    assert not [r for r in caplog.records if r.getMessage() == "operator refused"]

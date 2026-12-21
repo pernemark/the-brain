@@ -157,6 +157,22 @@ async def test_a_connection_that_is_not_idle_is_refused(db_url: str, aconn: ACon
         assert conn.info.transaction_status == TransactionStatus.INTRANS  # left alone
 
 
+async def test_the_snapshot_sends_nothing_on_a_connection_that_is_not_idle(db_url: str) -> None:
+    # The guard itself: refused with its fixed text before any statement or savepoint.
+    async with await psycopg.AsyncConnection.connect(db_url) as conn:
+        await conn.execute("SELECT 1")  # opens a transaction (not autocommit)
+        recorder = Recorder(conn)
+        proxy: Any = recorder
+        with pytest.raises(read_snapshot.SnapshotUnavailable) as refused:
+            async with read_snapshot.read_snapshot(proxy, timeout_seconds=5):
+                raise AssertionError("unreachable")
+        assert str(refused.value) == "the connection is not idle"
+        assert recorder.seen == []
+        assert conn.info.transaction_status == TransactionStatus.INTRANS
+        cursor = await conn.execute("SELECT current_setting('transaction_isolation')")
+        assert await cursor.fetchone() == ("read committed",)  # nothing was set
+
+
 class DisableAfterSnapshot:
     """Commits a disable of the operator on another connection after the snapshot is taken,
     just before the operator check reads the identity."""
