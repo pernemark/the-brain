@@ -15,6 +15,7 @@ import dataclasses
 from collections.abc import Callable
 
 from brain.core.connector_errors import ContractViolation, InvalidValue
+from brain.core.connector_evidence import PermissionEvidence
 from brain.core.connector_fields import as_tuple
 from brain.core.connector_values import (
     Change,
@@ -26,6 +27,8 @@ from brain.core.connector_values import (
     FetchedItem,
     ItemRef,
 )
+
+FORGED_HASH = "fetch returned a content hash that is not the content's"
 
 
 def _each[T](values: object, item_type: type[T], what: str) -> tuple[T, ...]:
@@ -40,11 +43,18 @@ def _ref(ref: object) -> ItemRef:
 
 
 def _rebuilt[T](build: Callable[[], T], message: str) -> T:
+    """``build()``, or :class:`ContractViolation` with ``message`` for any exception it raises.
+
+    Any ``Exception``, not only ``ValueError``: a connector can swap a field for an object whose
+    own methods raise (a list subclass whose ``__iter__`` raises with a value in its text). The
+    violation is raised outside the ``except`` block, so the original is neither its cause nor its
+    context. ``BaseException`` (cancellation, interrupts) passes through.
+    """
     try:
         return build()
-    except (ValueError, TypeError, AttributeError):
-        # A field that is invalid, of the wrong type or removed: keep none of the original text.
-        raise ContractViolation(message) from None
+    except Exception:
+        pass
+    raise ContractViolation(message) from None
 
 
 def _change_batch(batch: ChangeBatch) -> ChangeBatch:
@@ -73,6 +83,15 @@ def _fetched(item: FetchedItem) -> FetchedItem:
     return dataclasses.replace(item, ref=_ref(item.ref))
 
 
+def _same_hash(given: FetchedItem, rebuilt: FetchedItem) -> bool:
+    supplied = given.content_hash
+    return type(supplied) is str and supplied == rebuilt.content_hash
+
+
+def _evidence(result: PermissionEvidence) -> PermissionEvidence:
+    return PermissionEvidence(result.principals, result.read_at)
+
+
 def change_batch(batch: ChangeBatch) -> ChangeBatch:
     """A new batch with every :class:`Change` and the checkpoint built again."""
     return _rebuilt(lambda: _change_batch(batch), "changes returned an invalid batch")
@@ -84,5 +103,14 @@ def discovery(result: Discovery) -> Discovery:
 
 
 def fetched(item: FetchedItem) -> FetchedItem:
-    """A new item, its ref built again and its content hash recomputed."""
-    return _rebuilt(lambda: _fetched(item), "fetch returned an invalid item")
+    """A new item, its ref built again and its content hash recomputed; the hash the connector's
+    item carries must be exactly that one."""
+    rebuilt = _rebuilt(lambda: _fetched(item), "fetch returned an invalid item")
+    if not _rebuilt(lambda: _same_hash(item, rebuilt), FORGED_HASH):
+        raise ContractViolation(FORGED_HASH) from None
+    return rebuilt
+
+
+def evidence(result: PermissionEvidence) -> PermissionEvidence:
+    """New evidence: every principal parsed again from its string, ``read_at`` checked again."""
+    return _rebuilt(lambda: _evidence(result), "permissions returned invalid evidence")

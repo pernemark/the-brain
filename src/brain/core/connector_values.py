@@ -1,9 +1,11 @@
 """Value types a connector returns (spec 5; re-exported by ``brain.core.connector_api``).
 
 All are frozen dataclasses and validate on construction, raising :class:`InvalidValue` with fixed
-text. Times are timezone-aware. Sequences are stored as tuples. A source revision is immutable:
-one value never names two contents; a source without native revision ids derives a deterministic
-one (a content digest, the source's own modification marker), never the time of the crawl.
+text. Every text field is exactly a ``str`` and every flag exactly a ``bool``: a subclass could
+override comparison and match any value. Times are timezone-aware. Sequences are stored as
+tuples. A source revision is immutable: one value never names two contents; a source without
+native revision ids derives a deterministic one (a content digest, the source's own modification
+marker), never the time of the crawl.
 
 Paths are relative and normalised, canonical links absolute ``http``/``https`` URLs
 (``brain.core.connector_fields``); nothing here fetches anything.
@@ -27,6 +29,7 @@ from brain.core.connector_fields import (
     aware,
     canonical_url,
     media_type,
+    one_of,
     optional_path,
     optional_text,
     text,
@@ -82,8 +85,7 @@ class DiscoveredItem:
             raise InvalidValue("ref must be an ItemRef")
         relative_path(self.ref.path, "path of a discovered item")
         optional_text(self.collection_id, "collection_id")
-        if self.status not in DISCOVERY_STATUSES:
-            raise InvalidValue("unknown discovery status")
+        one_of(self.status, DISCOVERY_STATUSES, "discovery status")
         if self.status == "skipped":
             text(self.reason, "reason of a skipped item")
         else:
@@ -154,8 +156,7 @@ class Change:
     collection_id: str | None = None
 
     def __post_init__(self) -> None:
-        if self.kind not in CHANGE_KINDS:
-            raise InvalidValue("unknown change kind")
+        one_of(self.kind, CHANGE_KINDS, "change kind")
         text(self.external_id, "external_id")
         text(self.change_key, "change_key")
         if self.kind == "deleted":

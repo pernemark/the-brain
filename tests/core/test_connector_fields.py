@@ -40,6 +40,8 @@ BAD_PORTS = [
     "https://h:65536/",
     "https://h:0/",
     "https://h:00/",
+    "https://h:0443/",
+    "https://h:080/",
     "https://h:abc/",
     "https://h:-1/",
     "https://h:+1/",
@@ -82,7 +84,7 @@ def test_canonical_url_accepts_ports_from_1_to_65535(good: str) -> None:
 @pytest.mark.parametrize(
     "netloc",
     [
-        *("h:0", "h:00", "h:65536", "h:99999", "h:", "h:abc", "h:-1"),
+        *("h:0", "h:00", "h:0443", "h:01", "h:65536", "h:99999", "h:", "h:abc", "h:-1"),
         *("h:\uff18\uff10", "h:\u0668\u0660", "h:1:2"),
         *("[::1]:0", "[::1]:65536", "[::1]x:443", "[::1]:"),
     ],
@@ -117,7 +119,10 @@ def test_a_port_the_url_parser_cannot_read_never_leaks(monkeypatch: pytest.Monke
 
 # --- criterion 6: paths --------------------------------------------------------------------------
 
-LOOKALIKE_SLASHES = ["\\", "\u2215", "\u2044", "\u29f8", "\uff0f", "\ufe68", "\uff3c"]
+LOOKALIKE_SLASHES = [
+    *("\\", "\u2215", "\u2044", "\u29f8", "\uff0f", "\ufe68", "\uff3c"),
+    *("\u2216", "\u2571", "\u27cb", "\u2f03"),  # security review N2
+]
 
 BAD_PATHS = [
     # M02-2 cases
@@ -150,6 +155,21 @@ BAD_PATHS = [
     "c:x.md",
     "Z:\\x",
     "C:\\Windows",
+    # security review N2: dot look-alikes, blanks, invisible characters, non-NFC text
+    "docs/\uff0e\uff0e/x",
+    "\uff0e/a",
+    "docs/\uff0e",
+    "docs/\u2024\u2024/x",
+    "docs/ /a",
+    "docs/   /a",
+    "a/\u3164/b",
+    "a\u3164b",
+    "a\u2028b",
+    "a\u2029b",
+    "a\u3000b",
+    "a\u00a0b",
+    "docs/e\u0301.md",
+    "\u3164",
 ]
 
 
@@ -201,6 +221,10 @@ def test_a_first_segment_with_a_drive_letter_is_refused(drive: str) -> None:
         "ab:c",  # nor two letters before it
         "1:x",
         "docs/a/b",
+        "docs/.hidden",
+        "docs/a..b",
+        "docs/\u00e9.md",  # NFC
+        "docs/a  b.md",
     ],
 )
 def test_ordinary_paths_pass(good: str) -> None:

@@ -59,7 +59,7 @@ _REFUSED_CATEGORY_CLASSES = ("C", "Z")
 # Invisible or blank-looking characters whose category is not C* or Z*: U+034F combining grapheme
 # joiner, Hangul fillers, Khmer inherent vowels, Mongolian variation selectors, the braille blank,
 # variation selectors (and their supplement).
-_INVISIBLE = frozenset(
+INVISIBLE_CODE_POINTS = frozenset(
     {
         0x034F,
         0x115F,
@@ -92,7 +92,7 @@ def _check_characters(value: str) -> None:
         if (
             unicodedata.category(char)[0] in _REFUSED_CATEGORY_CLASSES
             or char.isspace()
-            or ord(char) in _INVISIBLE
+            or ord(char) in INVISIBLE_CODE_POINTS
         ):
             raise InvalidPrincipal(
                 "a principal contains a control, format, unassigned, space or invisible character"

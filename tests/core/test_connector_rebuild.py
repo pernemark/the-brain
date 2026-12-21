@@ -9,6 +9,7 @@ Synthetic values only.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any, ClassVar
 from uuid import uuid4
@@ -28,6 +29,7 @@ from brain.core.connector_api import (
     FetchedItem,
     ItemRef,
     ItemTooLarge,
+    PermissionEvidence,
     Registry,
     Source,
     SourceLimits,
@@ -344,3 +346,207 @@ async def test_valid_results_pass_through() -> None:
     assert len((await connector.discover(make_source())).items) == 2
     assert (await connector.fetch(make_source(), ItemRef("b"))).content == b"bravo"
     assert isinstance(Change("deleted", "a", "k"), Change)
+
+
+# --- security review B1: no raw exception and no leaked context from any rebuild ----------------
+
+
+class RaisingList(list[Any]):
+    """A sequence whose iteration raises with a value in its text."""
+
+    def __iter__(self) -> Any:
+        raise RuntimeError(CANARY)
+
+
+def assert_clean(error: BaseException) -> None:
+    """No canary in the message, the repr, or anywhere on the cause and context chain."""
+    assert error.__cause__ is None
+    assert error.__context__ is None
+    assert error.__suppress_context__
+    assert CANARY not in str(error)
+    assert CANARY not in repr(error)
+
+
+class SwapsEvidencePrincipals(FakeConnector):
+    async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+        evidence = await super().permissions(source, item_ref)
+        object.__setattr__(evidence, "principals", RaisingList())
+        return evidence
+
+
+class DeletesContentHash(FakeConnector):
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        item = await super().fetch(source, item_ref)
+        object.__delattr__(item, "content_hash")
+        return item
+
+
+async def call(method: str, connector: Any) -> None:
+    if method == "changes":
+        await connector.changes(make_source(), None)
+    elif method == "discover":
+        await connector.discover(make_source())
+    elif method == "fetch":
+        await connector.fetch(make_source(), ItemRef("a"))
+    else:
+        await connector.permissions(make_source(), ItemRef("a"))
+
+
+SWAPPED: dict[str, tuple[str, type[FakeConnector]]] = {
+    "ChangeBatch.changes": (
+        "changes",
+        mutating_changes(lambda b: object.__setattr__(b, "changes", RaisingList())),
+    ),
+    "Discovery.items": (
+        "discover",
+        mutating_discovery(lambda d: object.__setattr__(d, "items", RaisingList())),
+    ),
+    "Discovery.collections": (
+        "discover",
+        mutating_discovery(lambda d: object.__setattr__(d, "collections", RaisingList())),
+    ),
+    "PermissionEvidence.principals": ("permissions", SwapsEvidencePrincipals),
+    "FetchedItem.content_hash deleted": ("fetch", DeletesContentHash),
+}
+
+
+@pytest.mark.parametrize(("method", "cls"), SWAPPED.values(), ids=SWAPPED.keys())
+async def test_a_field_whose_own_methods_raise_is_a_clean_contract_violation(
+    method: str, cls: type[FakeConnector]
+) -> None:
+    with pytest.raises(ContractViolation) as info:
+        await call(method, checked(cls))
+    assert type(info.value) is ContractViolation
+    assert_clean(info.value)
+
+
+class RaisesEverywhere(FakeConnector):
+    async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
+        raise RuntimeError(CANARY)
+
+    async def discover(self, source: Source) -> Discovery:
+        raise RuntimeError(CANARY)
+
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        raise RuntimeError(CANARY)
+
+    async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+        raise RuntimeError(CANARY)
+
+
+@pytest.mark.parametrize("method", ["changes", "discover", "fetch", "permissions"])
+async def test_a_raw_exception_leaves_no_context(method: str) -> None:
+    with pytest.raises(ConnectorError) as info:
+        await call(method, checked(RaisesEverywhere))
+    assert type(info.value) is ConnectorError
+    assert str(info.value) == "the connector failed"
+    assert_clean(info.value)
+
+
+async def test_cancellation_passes_through_the_guard() -> None:
+    class Cancelled(FakeConnector):
+        async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+            raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await checked(Cancelled).fetch(make_source(), ItemRef("a"))
+
+
+# --- security review N4: ItemTooLarge is fetch's answer only ------------------------------------
+
+
+class TooLargeEverywhere(FakeConnector):
+    async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
+        raise ItemTooLarge(CANARY)
+
+    async def discover(self, source: Source) -> Discovery:
+        raise ItemTooLarge(CANARY)
+
+    async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+        raise ItemTooLarge(CANARY)
+
+
+@pytest.mark.parametrize("method", ["changes", "discover", "permissions"])
+async def test_item_too_large_outside_fetch_is_a_fixed_text_violation(method: str) -> None:
+    with pytest.raises(ContractViolation) as info:
+        await call(method, checked(TooLargeEverywhere))
+    assert type(info.value) is ContractViolation
+    assert str(info.value) == "the connector raised ItemTooLarge outside fetch"
+    assert_clean(info.value)
+
+
+async def test_item_too_large_from_fetch_has_no_context() -> None:
+    with pytest.raises(ItemTooLarge) as info:
+        await checked(TooLargeEarly).fetch(limited(10), ItemRef("a"))
+    assert_clean(info.value)
+
+
+# --- security review B2: kinds and statuses are exactly str --------------------------------------
+
+
+class AlwaysEqual(str):
+    """Compares equal to everything: would match every kind, status or id."""
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    def __ne__(self, other: object) -> bool:
+        return False
+
+    __hash__ = str.__hash__
+
+
+def test_a_str_subclass_is_refused_for_kinds_statuses_and_ids() -> None:
+    with pytest.raises(connector_api.InvalidValue):
+        Change(AlwaysEqual("changed"), "a", "k", "a.md", "r1")  # type: ignore[arg-type]
+    with pytest.raises(connector_api.InvalidValue):
+        Change("added", AlwaysEqual("a"), "k", "a.md", "r1")
+    with pytest.raises(connector_api.InvalidValue):
+        Change("added", "a", "k", "a.md", "r1", collection_id=AlwaysEqual("c1"))
+    with pytest.raises(connector_api.InvalidValue):
+        DiscoveredItem(ItemRef("a", "a.md"), None, AlwaysEqual("available"))  # type: ignore[arg-type]
+    with pytest.raises(connector_api.InvalidValue):
+        DiscoveredItem(ItemRef("a", "a.md"), AlwaysEqual("c1"), "available")
+
+
+SUBCLASSED: dict[str, tuple[str, type[FakeConnector]]] = {
+    "Change.kind": (
+        "changes",
+        mutating_changes(set_change("kind", AlwaysEqual("changed"))),
+    ),
+    "Change.external_id": (
+        "changes",
+        mutating_changes(set_change("external_id", AlwaysEqual("a"))),
+    ),
+    "Change.collection_id": (
+        "changes",
+        mutating_changes(set_change("collection_id", AlwaysEqual("c1"))),
+    ),
+    "DiscoveredItem.status": (
+        "discover",
+        mutating_discovery(lambda d: object.__setattr__(d.items[0], "status", AlwaysEqual("x"))),
+    ),
+    "DiscoveredItem.collection_id": (
+        "discover",
+        mutating_discovery(
+            lambda d: object.__setattr__(d.items[0], "collection_id", AlwaysEqual("c1"))
+        ),
+    ),
+    "FetchedItem.content_hash": (
+        "fetch",
+        mutating_fetch(lambda i: object.__setattr__(i, "content_hash", AlwaysEqual("0" * 64))),
+    ),
+    "FetchedItem.media_type": (
+        "fetch",
+        mutating_fetch(lambda i: object.__setattr__(i, "media_type", AlwaysEqual("text/plain"))),
+    ),
+}
+
+
+@pytest.mark.parametrize(("method", "cls"), SUBCLASSED.values(), ids=SUBCLASSED.keys())
+async def test_a_str_subclass_set_after_construction_is_refused_by_the_rebuild(
+    method: str, cls: type[FakeConnector]
+) -> None:
+    with pytest.raises(ContractViolation) as info:
+        await call(method, checked(cls))
+    assert_clean(info.value)

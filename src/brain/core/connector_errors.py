@@ -43,7 +43,8 @@ class ItemTooLarge(ContractViolation):
     item ``skipped`` (reason ``max_item_bytes``) by its type, never by reading the message.
 
     A connector may raise it from ``fetch`` before reading the whole content (from a size the
-    source reports); the core raises its own, with fixed text, in either case.
+    source reports); the core raises its own, with fixed text, in either case. From any other
+    method it is a plain :class:`ContractViolation` with fixed text.
     """
 
 

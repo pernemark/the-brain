@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from brain.core.connector_errors import InvalidValue
 from brain.core.media_types import is_media_type
+from brain.core.principals import INVISIBLE_CODE_POINTS
 
 MAX_PATH_LENGTH = 4096
 MAX_URL_LENGTH = 2048
@@ -31,6 +32,10 @@ SLASH_LOOKALIKES = frozenset(
     "\uff0f"  # fullwidth solidus
     "\ufe68"  # small reverse solidus
     "\uff3c"  # fullwidth reverse solidus
+    "\u2216"  # set minus
+    "\u2571"  # box drawings light diagonal
+    "\u27cb"  # mathematical rising diagonal
+    "\u2f03"  # Kangxi radical slash
 )
 _ASCII_LETTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
@@ -39,6 +44,16 @@ def text(value: object, what: str) -> str:
     """``value`` if it is a non-blank string, else :class:`InvalidValue` naming ``what`` only."""
     if type(value) is not str or not value.strip():
         raise InvalidValue(f"{what} must be a non-blank string")
+    return value
+
+
+def one_of(value: object, allowed: tuple[str, ...], what: str) -> str:
+    """``value`` if it is exactly a ``str`` equal to one of ``allowed``, else :class:`InvalidValue`.
+
+    Exactly ``str``: a subclass could override ``__eq__`` and match every allowed value.
+    """
+    if type(value) is not str or value not in allowed:
+        raise InvalidValue(f"unknown {what}")
     return value
 
 
@@ -69,6 +84,22 @@ def _has_control(value: str) -> bool:
     return any(unicodedata.category(char)[0] == "C" for char in value)
 
 
+def _has_blank_or_hidden(value: str) -> bool:
+    """A separator other than the ASCII space (U+2028, U+3000, no-break spaces) or an invisible
+    character of another category (U+3164 Hangul filler and the rest of
+    :data:`brain.core.principals.INVISIBLE_CODE_POINTS`)."""
+    return any(
+        (unicodedata.category(char)[0] == "Z" and char != " ") or ord(char) in INVISIBLE_CODE_POINTS
+        for char in value
+    )
+
+
+def _bad_segment(segment: str) -> bool:
+    """Empty, only spaces, or only dots once compatibility forms are folded (``.``, ``..``,
+    two fullwidth full stops U+FF0E, one-dot leaders)."""
+    return not segment.strip(" ") or set(unicodedata.normalize("NFKC", segment)) <= {"."}
+
+
 def _drive_letter(segment: str) -> bool:
     return len(segment) >= 2 and segment[0] in _ASCII_LETTERS and segment[1] == ":"
 
@@ -76,9 +107,11 @@ def _drive_letter(segment: str) -> bool:
 def path(value: object, what: str = "path") -> str:
     """A relative path at the source: ``/``-separated, at most 4096 characters.
 
-    Refused: a leading ``/`` (and ``//``), a trailing ``/``, an empty, ``.`` or ``..`` segment, a
-    control character (NUL included), a backslash or a character that looks like a slash
-    (:data:`SLASH_LOOKALIKES`), and a first segment that starts with a drive letter (``C:``,
+    Refused: a leading ``/`` (and ``//``), a trailing ``/``, an empty segment, one of spaces only,
+    or one of dots only after compatibility folding (``.``, ``..``, two U+FF0E); a control
+    character (NUL included), a separator other than the ASCII space (U+2028, U+3000), an
+    invisible character (U+3164); text that is not NFC; a backslash or a character that looks like
+    a slash (:data:`SLASH_LOOKALIKES`); and a first segment that starts with a drive letter (``C:``,
     ``c:x``). A trailing ``/`` makes an empty last segment: a connector maps a directory-like or
     root location to a stable name of its own (a web root or ``docs/`` to a fixed segment such as
     ``index`` or ``docs``), never to an empty one.
@@ -89,10 +122,12 @@ def path(value: object, what: str = "path") -> str:
     checked = text(value, what)
     if len(checked) > MAX_PATH_LENGTH or _has_control(checked):
         raise InvalidValue(f"{what} is too long or holds a control character")
+    if _has_blank_or_hidden(checked) or not unicodedata.is_normalized("NFC", checked):
+        raise InvalidValue(f"{what} holds a separator or invisible character, or is not NFC")
     if not SLASH_LOOKALIKES.isdisjoint(checked):
         raise InvalidValue(f"{what} holds a backslash or a character that looks like a slash")
     segments = checked.split("/")
-    if any(segment in ("", ".", "..") for segment in segments):
+    if any(_bad_segment(segment) for segment in segments):
         raise InvalidValue(f"{what} must be relative, without empty, '.' or '..' segments")
     if _drive_letter(segments[0]):
         raise InvalidValue(f"{what} must not start with a drive letter")
@@ -119,13 +154,15 @@ def _port_ok(netloc: str) -> bool:
     host, _, port = rest.partition(":")
     if netloc.startswith("[") and host:
         return False  # something between the bracketed host and the colon
-    return port.isascii() and port.isdigit() and 1 <= int(port) <= MAX_PORT
+    # Normal form only: no leading zero (``:0443`` is refused, as is ``:0``).
+    return port.isascii() and port.isdigit() and port[0] != "0" and int(port) <= MAX_PORT
 
 
 def canonical_url(value: object) -> str:
     """An absolute ``http``/``https`` URL with a host, no credentials, no whitespace or control
-    character, at most 2048 characters, and either no port or a port of ASCII digits from 1 to
-    65535 (an empty port, ``:0`` and ``:65536`` are refused)."""
+    character, at most 2048 characters, and either no port or a port in normal form: ASCII digits
+    from 1 to 65535 without a leading zero (an empty port, ``:0``, ``:0443`` and ``:65536`` are
+    refused)."""
     checked = text(value, "canonical_url")
     if (
         len(checked) > MAX_URL_LENGTH

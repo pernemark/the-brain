@@ -38,6 +38,11 @@ T = TypeVar("T")
 TOO_LARGE = "the item is larger than the source's item size limit"
 
 
+def _too_large_outside() -> ConnectorError:
+    """``ItemTooLarge`` is the answer of ``fetch`` only; elsewhere it is a contract violation."""
+    return ContractViolation("the connector raised ItemTooLarge outside fetch")
+
+
 def declared_namespaces(connector: object) -> frozenset[str]:
     """The connector's ``principal_namespaces``, checked; :class:`RegistryError` otherwise."""
     namespaces = getattr(connector, "principal_namespaces", None)
@@ -71,14 +76,23 @@ class CheckedConnector:
     def principal_namespaces(self) -> frozenset[str]:
         return self._namespaces
 
-    async def _guard(self, call: Callable[[], Awaitable[T]]) -> T:
+    async def _guard(self, call: Callable[[], Awaitable[T]], too_large: ConnectorError) -> T:
+        """``await call()``; ``ConnectorError`` passes, ``ItemTooLarge`` becomes ``too_large``.
+
+        Any other ``Exception`` becomes a fixed-text ``ConnectorError``: the original text may carry
+        principals, paths or secrets, so it is raised outside the ``except`` block and is neither
+        the cause nor the context of what the core sees. ``BaseException`` passes through.
+        """
+        replacement: ConnectorError
         try:
             return await call()
+        except ItemTooLarge:
+            replacement = too_large  # its message may carry a size or another value
         except ConnectorError:
             raise
         except Exception:
-            # The original text may carry principals, paths or secrets: keep none of it.
-            raise ConnectorError("the connector failed") from None
+            replacement = ConnectorError("the connector failed")
+        raise replacement from None
 
     def _check_source(self, source: Source) -> None:
         if type(source) is not Source or source.connector_type != self._type:
@@ -86,47 +100,45 @@ class CheckedConnector:
 
     async def discover(self, source: Source) -> Discovery:
         self._check_source(source)
-        result = await self._guard(lambda: self._inner.discover(source))
+        result = await self._guard(lambda: self._inner.discover(source), _too_large_outside())
         if type(result) is not Discovery:
             raise ContractViolation("discover returned something other than a Discovery")
         return connector_rebuild.discovery(result)
 
     async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
         self._check_source(source)
-        result = await self._guard(lambda: self._inner.changes(source, checkpoint))
+        result = await self._guard(
+            lambda: self._inner.changes(source, checkpoint), _too_large_outside()
+        )
         if type(result) is not ChangeBatch:
             raise ContractViolation("changes returned something other than a ChangeBatch")
         return connector_rebuild.change_batch(result)
 
     async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
         self._check_source(source)
-        try:
-            result = await self._guard(lambda: self._inner.fetch(source, item_ref))
-        except ItemTooLarge:
-            # Raised by the connector before reading it all; its message may carry a value.
-            raise ItemTooLarge(TOO_LARGE) from None
+        # A connector may raise ItemTooLarge before reading it all; the core raises its own.
+        result = await self._guard(
+            lambda: self._inner.fetch(source, item_ref), ItemTooLarge(TOO_LARGE)
+        )
         if type(result) is not FetchedItem:
             raise ContractViolation("fetch returned something other than a FetchedItem")
         # Built again from its fields: every construction rule runs, the hash is recomputed.
         item = connector_rebuild.fetched(result)
         if item.ref.external_id != item_ref.external_id:
             raise ContractViolation("fetch returned another item")
-        if result.content_hash != item.content_hash:
-            raise ContractViolation("fetch returned a content hash that is not the content's")
         if len(item.content) > source.limits.max_item_bytes:
             raise ItemTooLarge(TOO_LARGE)
         return item
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         self._check_source(source)
-        result = await self._guard(lambda: self._inner.permissions(source, item_ref))
+        result = await self._guard(
+            lambda: self._inner.permissions(source, item_ref), _too_large_outside()
+        )
         if type(result) is not PermissionEvidence:
             raise ContractViolation("permissions returned something other than evidence")
-        try:
-            # Built again from its fields, so every construction rule runs on what is returned.
-            evidence = PermissionEvidence(result.principals, result.read_at)
-        except ValueError:
-            raise ContractViolation("permissions returned invalid evidence") from None
+        # Built again from its fields, so every construction rule runs on what is returned.
+        evidence = connector_rebuild.evidence(result)
         check_namespaces(evidence, self._namespaces)
         return evidence
 
