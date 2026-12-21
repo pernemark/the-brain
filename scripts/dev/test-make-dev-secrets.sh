@@ -17,9 +17,9 @@ mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
 run() { BRAIN_SECRETS_OUT="$1" "$script"; }
 
-files=(postgres_password s3_access_key s3_secret_key s3_config.json)
+files=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password)
 
-# Fresh run: all four files, mode 0600, directory 0700; a second run changes nothing.
+# Fresh run: all five files, mode 0600, directory 0700; a second run changes nothing.
 out="$work/fresh/secrets"
 mkdir -p "$work/fresh"
 run "$out" >/dev/null || fail "fresh run failed"
@@ -28,11 +28,20 @@ for f in "${files[@]}"; do
   [ -f "$out/$f" ] && [ ! -L "$out/$f" ] || fail "$f is not a regular file"
   [ "$(mode "$out/$f")" = 600 ] || fail "$f mode is $(mode "$out/$f"), want 600"
 done
-[ "$(find "$out" -mindepth 1 | wc -l)" -eq 4 ] || fail "unexpected extra files after a run"
+[ "$(find "$out" -mindepth 1 | wc -l)" -eq 5 ] || fail "unexpected extra files after a run"
 before="$(cd "$out" && cat "${files[@]}" | sha256sum)"
 run "$out" >/dev/null || fail "second run failed"
 after="$(cd "$out" && cat "${files[@]}" | sha256sum)"
 [ "$before" = "$after" ] || fail "a second run changed the files"
+
+# The Samba stand-in's password (M04-9): 32 random alphanumeric characters, newly random per directory.
+case "$(cat "$out/smb_password")" in
+  *[!A-Za-z0-9]*) fail "smb_password holds a non-alphanumeric character" ;;
+esac
+[ "$(wc -c <"$out/smb_password")" -eq 32 ] || fail "smb_password is not 32 characters"
+mkdir -p "$work/other"
+run "$work/other/secrets" >/dev/null || fail "second fresh run failed"
+[ "$(cat "$work/other/secrets/smb_password")" != "$(cat "$out/smb_password")" ] || fail "smb_password is not random"
 
 # A deleted file is recreated; the others are kept.
 keep="$(cat "$out/s3_access_key")"

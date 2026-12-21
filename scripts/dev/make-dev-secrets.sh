@@ -14,7 +14,7 @@ umask 077
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 dir="${BRAIN_SECRETS_OUT:-$root/secrets}"
-names=(postgres_password s3_access_key s3_secret_key s3_config.json)
+names=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password)
 
 refuse() {
   echo "make-dev-secrets: refusing to use $1: $2" >&2
@@ -81,6 +81,8 @@ ensure_secret() {
 ensure_secret postgres_password
 ensure_secret s3_access_key
 ensure_secret s3_secret_key
+# The password of the one login account of the Samba stand-in (M04-9).
+ensure_secret smb_password
 
 # The S3 store reads its identities from one JSON file. It is derived from the two key files, so
 # the three always agree; rewritten on every run (same content when the keys are unchanged).

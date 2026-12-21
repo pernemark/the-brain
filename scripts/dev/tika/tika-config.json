@@ -1,0 +1,11 @@
+{
+  "server": {
+    "allowPipes": false,
+    "allowPerRequestConfig": false,
+    "allowHttp2": false
+  },
+  "pipes": {
+    "numClients": 1,
+    "forkedJvmArgs": ["-Xms64m", "-Xmx512m"]
+  }
+}

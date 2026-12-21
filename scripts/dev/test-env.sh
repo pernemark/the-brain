@@ -3,6 +3,8 @@
 # Values come from secrets/ (scripts/dev/make-dev-secrets.sh). Usage:
 #   eval "$(scripts/dev/test-env.sh)" && uv run pytest
 # The output contains the dev secrets; use it with eval, never paste it into a log or an issue.
+# Also prints the Samba and Tika variables (the password only as a FILE path). The two Zoekt
+# variables come only from scripts/dev/test-services.sh: the dev stack keeps its index in a named volume.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -35,3 +37,12 @@ emit BRAIN_TEST_OPENSEARCH_URL "http://127.0.0.1:9200"
 emit BRAIN_TEST_S3_ENDPOINT "http://127.0.0.1:8333"
 emit BRAIN_TEST_S3_ACCESS_KEY "$s3_access_key"
 emit BRAIN_TEST_S3_SECRET_KEY "$s3_secret_key"
+
+# The password of the Samba stand-in stays in its file (the path is printed, never the value).
+read_secret smb_password >/dev/null
+emit BRAIN_TEST_SMB_HOST "127.0.0.1"
+emit BRAIN_TEST_SMB_PORT "${BRAIN_SMB_PORT:-1445}"
+emit BRAIN_TEST_SMB_SHARE "brain-test"
+emit BRAIN_TEST_SMB_USER "brain_test"
+emit BRAIN_TEST_SMB_PASSWORD_FILE "$dir/smb_password"
+emit BRAIN_TEST_TIKA_URL "http://127.0.0.1:${BRAIN_TIKA_PORT:-9998}"

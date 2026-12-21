@@ -115,10 +115,10 @@ BRAIN_UID=$(id -u) docker compose up -d --wait   # brain, postgres, opensearch, 
 docker compose down -v                           # stop and delete the stack's data
 ```
 
-- `make-dev-secrets.sh` creates `secrets/postgres_password`, `s3_access_key`, `s3_secret_key` and `s3_config.json`
-  (mode 0600, directory 0700) and keeps any file that already exists. Delete a file to rotate it. It prints nothing
+- `make-dev-secrets.sh` creates `secrets/postgres_password`, `s3_access_key`, `s3_secret_key`, `s3_config.json` and
+  `smb_password` (the one login account of the Samba stand-in; 32 random alphanumeric characters; mode 0600, directory 0700) and keeps any file that already exists. Delete a file to rotate it. It prints nothing
   secret. Compose mounts these as `secrets:` files under `/run/secrets` (`brain` sees `postgres_password` as
-  `database_password`). It never writes through a symlink: if `secrets/` or one of the four files is a symlink (or not a
+  `database_password`). It never writes through a symlink: if `secrets/` or one of the five files is a symlink (or not a
   regular file) it exits non-zero naming the path, before writing anything, and leaves the link alone; new files are written
   to a temporary file in `secrets/` and renamed into place. Delete the link yourself if you want the script to create a file there.
 - Compose does not change the owner of a mounted file, so `brain` runs as your own user ID (`BRAIN_UID`, group 0).
@@ -130,7 +130,8 @@ docker compose down -v                           # stop and delete the stack's d
   content store bucket and exits 0; `brain` starts after it.
   `brain` 8000; `postgres` 16 on 5432 (user `brain`, database `brain`); `opensearch` 3.x single node on 9200 with the
   security plugin off (acceptable only because it is loopback-only); `s3` (SeaweedFS) on 8333. Each has a
-  healthcheck and `brain` starts only when the other three are healthy. The licence (Apache-2.0) and maintenance statements about
+  healthcheck and `brain` starts only when the other three are healthy. `samba`, `tika` and `zoekt` (below) start with the
+  rest but nothing depends on them yet. The licence (Apache-2.0) and maintenance statements about
   SeaweedFS, and the reasons against MinIO, are as understood when this was written, not re-verified; re-check them before anyone
   relies on them (for example before production, M12).
 - The dev stack is for local work only. Its credentials are generated on your machine, and the CI service containers
@@ -145,9 +146,13 @@ without Docker):
 
 ```bash
 scripts/dev/test-check-pinned-images.sh && scripts/dev/test-check-containers.sh && scripts/dev/test-make-dev-secrets.sh
-docker compose config --images | scripts/dev/check-pinned-images.sh      # every image has a tag other than latest, or a digest
+scripts/dev/test-check-compose-services.sh                                # the configuration check, on synthetic JSON
+scripts/dev/test-check-jvm-heaps.sh                                       # Tika's forked-JVM heap check, on a fake /proc tree
+docker compose --profile tools config --images | scripts/dev/check-pinned-images.sh   # every image has a tag other than latest, or a digest
+docker compose --profile tools config --format json | scripts/dev/check-compose-services.sh   # see below
 docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh  # the stack: ports on 127.0.0.1 only; no PASSWORD/SECRET/TOKEN/... variable
 docker inspect <container> | scripts/dev/check-containers.sh --read-only # also: HostConfig.ReadonlyRootfs is true
+docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh --limits   # also: a memory and a CPU limit (Memory, NanoCpus above 0)
 scripts/dev/check-build-context.sh                                       # the build context holds no secrets/ or .env* file
 ```
 
@@ -157,6 +162,51 @@ that matches the pattern; its message names the variable and never prints the va
 `secrets/` and as `.env.<random>`, builds `scripts/dev/context-probe.Dockerfile` (it copies the whole context) with the repository's
 `.dockerignore`, and fails if a sentinel or any top-level entry outside the allow-list is in it.
 
+## Samba, Tika and Zoekt stand-ins
+
+Three more services in `compose.yaml` (M04-9), for the file-share connector (M04-10), extraction (M07-4) and code search (M08-5).
+Nothing in `brain` uses them yet; each of those items adds its own setting and the Compose dependency when it first uses the service.
+Ports are on `127.0.0.1` only, with the host port from a variable:
+
+| Service | Port (variable, default) | What it is |
+|---|---|---|
+| `samba` | `BRAIN_SMB_PORT`, 1445 (container 445) | Samba 4.24 as a standalone server, one share `brain-test`, the synthetic users and groups of `scripts/dev/samba/users.list` (`fs-user-a`..`c`, `fs-group-x`..`z`, fixed IDs), one login account `brain_test` whose password is the secret file `secrets/smb_password`. SMB2 or later only, no guest, no anonymous listing; NT ACLs are stored in the `user.NTACL` attribute (`acl_xattr`: it needs no extra capability, unlike a mapping to POSIX ACLs, and the share is an ordinary volume). The share is empty at start. Only five capabilities are added (each commented in `compose.yaml`) |
+| `tika` | `BRAIN_TIKA_PORT`, 9998 | Apache Tika server 4.3.0, the plain image. `scripts/dev/tika/tika-config.json`: no pipes, fetchers or emitters, no per-request configuration; the parsing child JVM has `-Xmx512m` (`pipes.forkedJvmArgs`) and the server process `-Xmx256m` (`JDK_JAVA_OPTIONS`, the image's entrypoint takes no JVM options). Read-only root, `/tmp` is a 128 MiB tmpfs. `GET /version`, `PUT /tika` with `Accept: text/plain` |
+| `zoekt` | `BRAIN_ZOEKT_PORT`, 6070 | `zoekt-webserver` with the JSON API (`POST /api/search`, `GET /healthz`) over the `zoekt-index` volume, mounted read-only. **Zoekt has no authentication** and returns every indexed shard to any caller: the port stays on loopback and permission filtering is the platform's job (M08-5) |
+| `zoekt-index` | none | One-shot tool, profile `tools`, not started by `up`: `docker compose --profile tools run --rm --no-deps -v /path/to/repo:/repos/r:ro zoekt-index zoekt-git-index -index /data/index /repos/r` |
+
+Images (as understood when written, not re-verified; re-check licences and maintenance before relying on them, M12): `quay.io/samba.org/samba-server:v0.10`
+(the Samba project's container images from the samba-in-kubernetes team; build files MIT, Samba GPL-3.0; Fedora base; ships `smbd`, `smbclient`, `smbcacls`
+and `smbcontrol`, so the healthcheck and the tests need no other image; about 770 MB; for development and tests only, never in the `brain` image),
+`apache/tika:4.3.0` (Apache Tika, Apache-2.0, build files Apache-2.0; Ubuntu base, JRE only; the plain tag, not `-full`, which adds OCR and GIS tools; it has neither `curl` nor `wget`, so the healthcheck is a shell-only
+HTTP request) and `ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963` (Zoekt, Apache-2.0, build files Apache-2.0; Alpine, non-root; one image holds the web server and the indexing tools; Zoekt has no release
+tags, this tag is one build's timestamp and commit and does not move). Docker Hub is anonymous and rate-limited per address: a `429` on a pull means wait, not that the image is gone.
+
+**Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 384 MiB, `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
+`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB; the default stack adds up to 4992 MiB; no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
+`docker stats --no-stream` after a run shows the peak against each limit. `check-compose-services.sh` (needs `jq`; `test-check-compose-services.sh` runs it on synthetic JSON without Docker) fails, naming the service and the rule
+and never a value, when any service has an image without an exact version tag or digest (`latest`, `main`, `3` and `3.2` are floating; `postgres`, `chrislusf/seaweedfs` and `quay.io/samba.org/samba-server` are exact at two numbers,
+listed in the script), a published port not on `127.0.0.1`, `privileged`, `network_mode: host`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
+`/run/secrets` is allowed), a `-full` image tag (Tika's OCR and GIS extras), a capability added outside the list in the script (only `samba` adds any: `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`), or, for the
+hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, a writable root file system (the services that are read-only in `compose.yaml`) or a configuration directory or the Zoekt index of
+`zoekt` that is not mounted read-only; or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit. No input fails.
+
+**Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika` and `zoekt` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
+fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600) and the Zoekt index directory, and prints the `BRAIN_TEST_*` variables below. On a shared machine, agents use it
+with a suffix of their own instead of `docker compose up` with the default project (which clashes on fixed ports and names), and run `down` when done:
+
+```bash
+eval "$(scripts/dev/test-services.sh up mytask)"   # project brain-mytask; or without a suffix for a random one (printed on a # line)
+scripts/dev/check-test-env.sh                      # every variable is set, Tika, Zoekt and an SMB login (password file) answer
+uv run pytest
+scripts/dev/test-services.sh down mytask           # removes the containers, volumes, network and the temporary directory
+```
+
+`smoke-stand-ins.sh` (the behaviour of the three services on the running dev stack: login, write, wrong password, anonymous, guest and SMB1 refused, an NT ACL for a synthetic group set and read back;
+Tika's version and text extraction, no `/pipes`, no fetch header, the heap limits (`scripts/dev/tika/check-jvm-heaps.sh` in the container: every forked JVM, found by its first argument ending in `/java`, has exactly `-Xmx512m`, and at least one exists; the server has `-Xmx256m`); a synthetic Git repository indexed with `zoekt-index` and found through the published port, and an absent identifier not found),
+`check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, the `tools` profile included; reports found or not found, never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs) and `smoke-test-services.sh` (two
+`test-services.sh` runs at once: different ports and passwords, both answer, both leave nothing behind) are the `compose-smoke` steps for these services.
+
 ## Backend tests against real services
 
 ```bash
@@ -164,7 +214,8 @@ BRAIN_UID=$(id -u) docker compose up -d --wait postgres opensearch s3
 eval "$(scripts/dev/test-env.sh)" && uv run pytest
 ```
 
-`scripts/dev/test-env.sh` prints `export` lines built from `secrets/` for the running dev stack; the output contains
+`scripts/dev/test-env.sh` prints `export` lines built from `secrets/` for the running dev stack (including the Samba and Tika variables; the Zoekt
+variables come only from `scripts/dev/test-services.sh`, because the dev stack's index is a named volume); the output contains
 secrets, so use it only with `eval`. The CI `ci` job sets the same variables for its throwaway service containers, using
 fixed synthetic values (commented in `.github/workflows/ci.yml`). Backend tests skip when a variable is unset locally and
 fail in CI (`brain.testing.services` reads them: a missing variable skips the test locally and fails it when `CI=true`).
@@ -188,6 +239,14 @@ built by hand from some other string is not checked, so take the URL from `servi
 | `BRAIN_TEST_S3_ENDPOINT` | Endpoint URL of the S3-compatible store (path-style requests) |
 | `BRAIN_TEST_S3_ACCESS_KEY` | Access key for that store |
 | `BRAIN_TEST_S3_SECRET_KEY` | Secret key for that store |
+| `BRAIN_TEST_SMB_HOST` | Host of the Samba stand-in (always `127.0.0.1`: the network guard has no allowance for another) |
+| `BRAIN_TEST_SMB_PORT` | Port of the Samba stand-in (SMB over TCP) |
+| `BRAIN_TEST_SMB_SHARE` | Name of the share (`brain-test`; empty at start) |
+| `BRAIN_TEST_SMB_USER` | The login account (`brain_test`) |
+| `BRAIN_TEST_SMB_PASSWORD_FILE` | Path of a file holding that account's password; the password itself is never in a variable |
+| `BRAIN_TEST_TIKA_URL` | Base URL of the Tika server (`GET /version`, `PUT /tika`) |
+| `BRAIN_TEST_ZOEKT_URL` | Base URL of the Zoekt web server (`GET /healthz`, `POST /api/search`) |
+| `BRAIN_TEST_ZOEKT_INDEX_DIR` | A host directory the tests may write index shards into, which that Zoekt web server serves (from `test-services.sh` only) |
 
 Agent framework:
 
