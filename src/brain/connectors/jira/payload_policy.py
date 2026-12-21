@@ -56,6 +56,7 @@ from brain.connectors.jira.value_check import (
     unknown,
     utc_time,
 )
+from brain.core.connector_api import PermissionUnknown
 
 BROWSE_PROJECTS = "BROWSE_PROJECTS"
 GROUP_ACTOR = "atlassian-group-role-actor"
@@ -170,7 +171,7 @@ def parse_comment_visibility(comment: object) -> Visibility:
 
 
 def _resolve(ref: UserRef, found: dict[str, UserLookup]) -> UserRef:
-    if ref.by != "name" or ref.value is None or ref.value not in found:
+    if ref.by != "name" or type(ref.value) is not str or ref.value not in found:
         return ref  # unchanged: a name not in the lookup stays unresolved
     lookup = found[ref.value]
     return UserRef("key", lookup.key, lookup.active, lookup.read_at)
@@ -207,6 +208,18 @@ def with_users(
     joins the evidence's ``read_at``; a lookup without a key leaves the user unresolved. A name the
     lookup does not hold is left as it is and drops in the mapping (``user_unresolved``).
     """
+    try:
+        return _with_users(parsed, users)
+    except PermissionUnknown as error:
+        failure = PermissionUnknown(*error.args)
+    except Exception:
+        failure = unknown("a Jira user lookup is not in the documented shape")
+    raise failure  # outside the ``except`` block: nothing is chained (M06-6 criterion 14(f))
+
+
+def _with_users(
+    parsed: tuple[Holder, ...] | Actors, users: Sequence[UserLookup]
+) -> tuple[Holder, ...] | Actors:
     found = _lookups(users)
     if type(parsed) is Actors:
         refs = tuple(_resolve(of_type(ref, UserRef), found) for ref in items(parsed.users))

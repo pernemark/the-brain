@@ -1,4 +1,5 @@
-"""Package boundaries of ``brain.connectors.jira`` (M06-5 criterion 1).
+"""Package boundaries of ``brain.connectors.jira`` (M06-5 criterion 1, M06-6 criterion 1 and
+decision 12).
 
 Synthetic: no fixture data; the tests parse the package's own source, independently of
 ``tests/test_architecture.py`` (which also runs).
@@ -39,13 +40,35 @@ MODULES = {
     "access_check.py",
     "access_model.py",
     "access_policy.py",
+    "access_reads.py",
     "access_walk.py",
+    "changes.py",
+    "checkpoint_policy.py",
+    "client.py",
+    "config.py",
+    "connector.py",
+    "content.py",
+    "content_policy.py",
+    "errors.py",
     "holder_policy.py",
     "instance.py",
+    "items.py",
+    "items_policy.py",
+    "json_policy.py",
+    "listing.py",
+    "paging_policy.py",
     "payload_policy.py",
     "principal_policy.py",
+    "reads_policy.py",
+    "sync.py",
+    "user_reads.py",
     "value_check.py",
 }
+# Decision 12: only the connector class module and the client module may log.
+LOGGING = {"connector.py", "client.py"}
+# The platform clock is read in the connector class module only; every other module is given it.
+CLOCK = {"connector.py"}
+MAX_LINES = 300
 
 
 def _trees() -> dict[str, ast.Module]:
@@ -93,13 +116,16 @@ def test_imports_only_the_contract() -> None:
             assert "open" not in _calls(tree), name
 
 
-def test_no_factory_no_registration() -> None:
-    banned = ("register", "ConnectorFactory", "Connector", "registered_types")
+def test_no_registration_factory_only_in_the_connector() -> None:
+    """Decision 13: the factory ``create`` is in ``connector.py``; nothing registers (M06-7)."""
+    banned = ("register", "registered_types", "Registry")
     for name, tree in _trees().items():
         for node in ast.walk(tree):
             if isinstance(node, ast.Name | ast.Attribute):
                 ident = node.id if isinstance(node, ast.Name) else node.attr
                 assert ident not in banned, name
+                if name != "connector.py":
+                    assert ident not in ("Connector", "ConnectorFactory", "create"), name
             if isinstance(node, ast.alias):
                 assert node.name not in banned, name
             if isinstance(node, ast.FunctionDef | ast.ClassDef):
@@ -129,11 +155,23 @@ def test_no_module_state() -> None:
 
 
 def test_no_logging_no_clock() -> None:
+    """Logging only in the connector class and client modules (decision 12); the clock only in the
+    connector class module; every ``*_policy.py`` and the model free of both."""
     for name, tree in _trees().items():
-        assert not any(m.split(".")[0] == "logging" for m in _imports(tree)), name
+        logs = any(m.split(".")[0] == "logging" for m in _imports(tree))
+        assert not logs or name in LOGGING, name
         calls = _calls(tree)
         assert "print" not in calls, name
-        assert not {"now", "utcnow", "today", "time", "monotonic"} & calls, name
+        if name not in CLOCK:
+            assert not {"now", "utcnow", "today", "time", "monotonic"} & calls, name
+    for path in ROOT.glob("*.py"):
+        if path.name.endswith("_policy.py") or path.name == "access_model.py":
+            assert path.name not in LOGGING | CLOCK
+
+
+def test_modules_are_short() -> None:
+    for path in ROOT.glob("*.py"):
+        assert len(path.read_text("utf-8").splitlines()) < MAX_LINES, path.name
 
 
 def test_exports() -> None:
@@ -156,13 +194,5 @@ def test_exports() -> None:
         assert callable(getattr(package, binding))
     assert set(package.__all__) == {n for n in dir(package) if not n.startswith("_")} - {
         "annotations",
-        "access_check",
-        "access_model",
-        "access_policy",
-        "access_walk",
-        "holder_policy",
-        "instance",
-        "payload_policy",
-        "principal_policy",
-        "value_check",
+        *(module.removesuffix(".py") for module in MODULES if module != "__init__.py"),
     }

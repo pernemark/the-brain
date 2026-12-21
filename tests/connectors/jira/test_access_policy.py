@@ -660,3 +660,67 @@ def test_parsed_grants_map() -> None:
     holders = parse_browse_grants(payload)
     assert got(request(project(*holders))) == {G("dev-team")}
     assert NOBODY is not None
+
+
+# --- M06-6 criterion 14: hardening of M06-5 ----------------------------------------------------
+
+
+def test_custom_field_kinds_do_not_cross() -> None:
+    """(a) A user field holding a group, or a group field holding a user, gives nobody."""
+    crossed = [
+        FieldValue("customfield_1", (), ("dev",)),
+        FieldValue("customfield_2", (ref(U1),), ()),
+    ]
+    browse = project(user_field("customfield_1"), group_field("customfield_2"))
+    result = run(
+        request(browse, issue_value=issue(fields=crossed), memberships=[membership("dev", [U1])])
+    )
+    assert principals(result) == set()
+    straight = [
+        FieldValue("customfield_1", (ref(U1),), ()),
+        FieldValue("customfield_2", (), ("dev",)),
+    ]
+    assert got(request(browse, issue_value=issue(fields=straight))) == {U(U1), G("dev")}
+
+
+def test_user_key_case_sensitive() -> None:
+    """(b) User keys match by exact case: in states, memberships and lookups."""
+    folded = U1.upper()
+    unknown = run(request(project(user(U1, None)), user_states=[state(folded)]))
+    assert principals(unknown) == set()
+    assert reasons(unknown) == {"user_state_unknown": 1}
+    member = run(
+        request(
+            project(group("a"), user(U1), levels=["L1"]),
+            security_level=level("L1", group("a")),
+            issue_value=issue("L1"),
+            memberships=[membership("a", [folded])],
+        )
+    )
+    assert U(U1) not in principals(member)
+    assert got(request(project(user(U1, None)), user_states=[state(U1)])) == {U(U1)}
+
+
+def test_unexpected_error_is_unknown_unchained(monkeypatch: pytest.MonkeyPatch) -> None:
+    """(d) An unexpected exception inside the mapping is ``PermissionUnknown``, unchained."""
+    from brain.connectors.jira import access_policy
+
+    def broken(*_: object) -> object:
+        raise KeyError("JIRA-CANARY-90")
+
+    for name in ("_map", "_needed"):
+        with monkeypatch.context() as patched:
+            patched.setattr(access_policy, name, broken)
+            run_it = access_policy.map_access if name == "_map" else access_policy.needed
+            with pytest.raises(PermissionUnknown) as raised:
+                run_it(request(project(group("a"))))
+            assert type(raised.value) is PermissionUnknown
+            assert raised.value.__cause__ is None
+            assert raised.value.__context__ is None
+            assert raised.value.__suppress_context__ is False
+            assert "JIRA-CANARY" not in repr(raised.value) + str(raised.value)
+    weird = replace(request(project(group("a"))), memberships=[object()])  # type: ignore[list-item]
+    with pytest.raises(PermissionUnknown) as raised:
+        map_access(weird)
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None

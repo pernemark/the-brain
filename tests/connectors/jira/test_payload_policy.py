@@ -17,7 +17,19 @@ import json
 from pathlib import Path
 
 import pytest
-from tests.connectors.jira.builders import at, lookup
+from tests.connectors.jira.builders import (
+    G,
+    actors,
+    at,
+    comment,
+    group,
+    lookup,
+    membership,
+    principals,
+    project,
+    request,
+    role_vis,
+)
 from tests.connectors.jira.cases import payloads
 
 from brain.connectors.jira import (
@@ -25,8 +37,10 @@ from brain.connectors.jira import (
     Actors,
     GroupVisibility,
     Holder,
+    RoleRef,
     RoleVisibility,
     UserRef,
+    map_access,
     parse_browse_grants,
     parse_comment_visibility,
     parse_role_actors,
@@ -179,3 +193,62 @@ def test_with_users_resolves_only_known_names() -> None:
         with_users(holders, [lookup("alias-1", "k"), lookup("alias-1", "k")])
     with pytest.raises(PermissionUnknown):
         with_users(holders, [lookup("alias-1", 5)])  # type: ignore[arg-type]
+
+
+# --- M06-6 criterion 14: hardening of M06-5 ----------------------------------------------------
+
+
+def test_role_name_exact_case() -> None:
+    """(c) A visibility role name resolves only by exact case: ``Dev`` is not ``dev``."""
+    names = [RoleRef("R1", "Dev"), RoleRef("R2", "dev")]
+    roles = [actors("R1", [], ["exact"]), actors("R2", [], ["folded"])]
+    memberships = [membership("exact", []), membership("folded", [])]
+
+    def mapped_for(name: str) -> set[str]:
+        value = request(
+            project(group("exact"), group("folded"), roles=names),
+            comment_value=comment(role_vis(name=name)),
+            roles=roles,
+            memberships=memberships,
+        )
+        return principals(map_access(value))
+
+    assert mapped_for("Dev") == {G("exact")}
+    assert mapped_for("dev") == {G("folded")}
+    assert mapped_for("DEV") == set()
+    assert parse_comment_visibility({"visibility": {"type": "role", "value": "Dev"}}) == (
+        RoleVisibility(None, "Dev")
+    )
+
+
+def test_empty_visibility_value() -> None:
+    """(e) A visibility with an empty ``value`` raises; it is never read as no visibility."""
+    for kind in ("group", "role"):
+        value: object
+        for value in ("", None, 5, [], {}):
+            with pytest.raises(PermissionUnknown):
+                parse_comment_visibility({"visibility": {"type": kind, "value": value}})
+
+
+def test_malformed_lookup_is_unknown() -> None:
+    """(f) ``with_users`` given a malformed lookup raises ``PermissionUnknown`` only."""
+    holders = (Holder("user", None, UserRef("name", "alias-1")),)
+    bad_lookups: list[object] = [
+        [lookup("alias-1", 5)],  # type: ignore[arg-type]
+        [lookup(5, "k")],  # type: ignore[arg-type]
+        [lookup("alias-1", "k", "yes")],  # type: ignore[arg-type]
+        ["alias-1"],
+        [None],
+        [{"name": "alias-1", "key": "k"}],
+        None,
+        5,
+    ]
+    for bad in bad_lookups:
+        with pytest.raises(PermissionUnknown) as raised:
+            with_users(holders, bad)  # type: ignore[call-overload]
+        assert type(raised.value) is PermissionUnknown
+        assert raised.value.__cause__ is None
+        assert raised.value.__context__ is None
+    # A reference whose name is not a string is never looked up: it stays unresolved.
+    weird = (Holder("user", None, UserRef("name", ["alias-1"])),)  # type: ignore[arg-type]
+    assert with_users(weird, [lookup("alias-1", "k")]) == weird
