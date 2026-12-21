@@ -1,0 +1,21 @@
+# SYNTHETIC example task. Invented text; every link uses the reserved example.org domain.
+format = 1
+id = "example-fix-timeout"
+title = "Fix a timeout in a fictional import job"
+origin = "synthetic"
+corpus = "synthetic-example"
+caller = "planner"
+work_item = "The fictional nightly import job times out after 30 seconds. Find where and why."
+
+[[queries]]
+text = "import job timeout"
+
+[[essential]]
+link = "https://git.example.org/acme/importer/blob/main/src/job.py"
+source_type = "github"
+marked_by = "reviewer-b"
+
+[[essential]]
+link = "https://issues.example.org/browse/IMP-7"
+source_type = "jira"
+marked_by = "reviewer-b"
