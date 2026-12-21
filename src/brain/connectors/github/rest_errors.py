@@ -28,6 +28,11 @@ CONFIG_REASONS: Mapping[str, str] = MappingProxyType(
         "anonymous_public": "the GitHub anonymous_public setting is not exactly true or false",
         "organisations": "the GitHub organisations setting is not allowed",
         "host": "the GitHub web host derived from api_url is not allowed",
+        "auth": "the GitHub source must configure token_ref, or app_id, installation_id and "
+        "private_key_ref, and not both",
+        "app_id": "the GitHub app_id setting is not an integer in range",
+        "installation_id": "the GitHub installation_id setting is not an integer in range",
+        "private_key": "the GitHub App private key is not an unencrypted RSA key that is accepted",
     }
 )
 API_REASONS: Mapping[str, str] = MappingProxyType(
@@ -36,6 +41,14 @@ API_REASONS: Mapping[str, str] = MappingProxyType(
         "content_type": "the GitHub API answered with a content type other than JSON",
         "json": "the GitHub API answered with JSON that is not accepted",
         "status": "the GitHub API answered with an unexpected status",
+    }
+)
+APP_AUTH_REASONS: Mapping[str, str] = MappingProxyType(
+    {
+        "jwt": "the GitHub API refused the GitHub App's signed token",
+        "installation": "the GitHub API refused the configured GitHub App installation",
+        "token": "the GitHub API answered with an installation token that is not accepted",
+        "expiry": "the GitHub API answered with an installation token expiry that is not accepted",
     }
 )
 AUTH_FAILED = "the GitHub API refused the configured credential"
@@ -72,6 +85,13 @@ class ApiError(_Reasoned):
     """The API answered with something the client does not use as data."""
 
     table = API_REASONS
+
+
+class AppAuthFailed(_Reasoned):
+    """Minting a GitHub App installation token failed (``docs/work/M05-5.md`` decisions 6 and 9):
+    the JWT or the installation was refused, or the answer's token or expiry is not accepted."""
+
+    table = APP_AUTH_REASONS
 
 
 class AuthFailed(ConnectorError):
