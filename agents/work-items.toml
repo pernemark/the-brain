@@ -300,6 +300,7 @@ key = "M04-3"
 issue = 54
 lane = "connector/web"
 depends = ["M04-1", "M04-2", "M02-7", "M02-12", "M02-15"]
+shared = ["pyproject.toml", "uv.lock"]
 title = "feat(connector/web): robots.txt, sitemaps and per-host politeness"
 
 [[item]]
