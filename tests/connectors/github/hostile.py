@@ -11,9 +11,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from tests.connectors.github.support import ORG_ID, canary_strings, from_raw, raw_org
-
 from brain.connectors.github import Listing, TeamTree
+from tests.connectors.github.support import ORG_ID, canary_strings, from_raw, raw_org
 
 Case = Callable[..., dict[str, Any]]
 

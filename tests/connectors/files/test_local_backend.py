@@ -8,6 +8,9 @@ from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 
 import pytest
+
+from brain.connectors.files import local_access
+from brain.connectors.files.backend import ShareBackend, open_backend
 from tests.connectors.files.acl_support import acl, set_acl
 from tests.connectors.files.backend_conformance import AccessConformance, Facts, ShareUnderTest
 from tests.connectors.files.support import (
@@ -17,9 +20,6 @@ from tests.connectors.files.support import (
     open_fds,
     source,
 )
-
-from brain.connectors.files import local_access
-from brain.connectors.files.backend import ShareBackend, open_backend
 
 pytestmark = pytest.mark.anyio
 

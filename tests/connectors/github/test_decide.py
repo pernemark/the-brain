@@ -11,6 +11,11 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+
+from brain.core.connector_api import PermissionEvidence, Principal
+from brain.core.principals import Subject
+from brain.permissions.permission_policy import AssetFacts, Decision, Freshness, decide
+from brain.permissions.scope_policy import EffectiveScope
 from tests.connectors.github.support import (
     HOST,
     evaluate,
@@ -20,11 +25,6 @@ from tests.connectors.github.support import (
     team,
     user,
 )
-
-from brain.core.connector_api import PermissionEvidence, Principal
-from brain.core.principals import Subject
-from brain.permissions.permission_policy import AssetFacts, Decision, Freshness, decide
-from brain.permissions.scope_policy import EffectiveScope
 
 SOURCE = UUID("00000000-0000-4000-8000-000000000051")
 WINDOW = timedelta(hours=6)

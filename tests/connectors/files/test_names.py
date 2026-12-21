@@ -8,14 +8,14 @@ import random
 from pathlib import Path
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.recorder import OsRecorder
-from tests.connectors.files.support import file_id, write
 
 from brain.connectors.files import fetching, local_backend, names_policy
 from brain.connectors.files.backend import FileRead
 from brain.connectors.files.errors import ItemUnavailable
 from brain.core.connector_api import ItemRef
+from tests.connectors.files import support
+from tests.connectors.files.recorder import OsRecorder
+from tests.connectors.files.support import file_id, write
 
 pytestmark = pytest.mark.anyio
 

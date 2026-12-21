@@ -8,6 +8,9 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
+
+from brain.connectors.github import Listing
+from brain.core.connector_api import PUBLIC
 from tests.connectors.github.support import (
     HOST,
     ORG_ID,
@@ -21,9 +24,6 @@ from tests.connectors.github.support import (
     tree_entry,
     user,
 )
-
-from brain.connectors.github import Listing
-from brain.core.connector_api import PUBLIC
 
 
 def _remove_collaborator(raw: dict[str, Any]) -> None:
