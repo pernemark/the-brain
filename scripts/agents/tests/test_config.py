@@ -69,6 +69,18 @@ def test_lanes_overlap_rules():
     assert not lanes_overlap(config, "core", "permissions")
 
 
+def test_only_intended_lane_pairs_overlap():
+    # `cross` overlaps everything; `docs` holds docs/agents.md (agents) and ADR 0003 (core, with
+    # tests/test_architecture.py). Every other pair runs in parallel.
+    intended = {frozenset({"docs", "agents"}), frozenset({"docs", "core"})}
+    lanes = sorted(config.lanes)
+    for i, first in enumerate(lanes):
+        for second in lanes[i + 1 :]:
+            if "cross" in (first, second) or frozenset({first, second}) in intended:
+                continue
+            assert not lanes_overlap(config, first, second), (first, second)
+
+
 def test_branch_names_map_to_keys():
     assert key_from_branch("m02-3-content-store") == "M02-3"
     assert key_from_branch("claude/foo") is None
@@ -170,12 +182,25 @@ def test_load_rejects_a_missing_duplicate_or_invalid_issue(tmp_path):
     assert load(tmp_path).items["M01-1"].issue == 5
 
 
-def test_every_item_has_a_work_file_with_the_standard_headings():
-    headings = ["Scope", "Decisions implemented", "Lane and shared files", "Acceptance criteria", "Out of scope / follow-ups"]
-    for key in config.items:
-        text = (ROOT / "docs" / "work" / f"{key}.md").read_text()
-        found = re.findall(r"^## (.+)$", text, re.M)
-        assert found == headings, key
+# Items of these milestones were all prepared before the scheduler's `prepare` step wrote work files
+# just before an item starts (M02-13); later items get theirs from `prepare`.
+PREPARED_UP_FRONT = ("M01", "M02", "M03")
+HEADINGS = ["Scope", "Decisions implemented", "Lane and shared files", "Acceptance criteria", "Out of scope / follow-ups"]
+
+
+def test_every_work_file_names_an_item_and_has_the_standard_headings():
+    files = [p for p in (ROOT / "docs" / "work").glob("*.md") if p.name != "README.md"]
+    assert files
+    for path in files:
+        assert path.stem in config.items, path.name
+        found = re.findall(r"^## (.+)$", path.read_text(), re.M)
+        assert found == HEADINGS, path.name
+
+
+def test_every_item_prepared_up_front_has_a_work_file():
+    for key, item in config.items.items():
+        if item.milestone in PREPARED_UP_FRONT:
+            assert (ROOT / "docs" / "work" / f"{key}.md").is_file(), key
 
 
 def test_pr_body_is_populated_from_the_rest_payload():

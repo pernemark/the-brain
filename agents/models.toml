@@ -5,7 +5,8 @@
 
 [scope]
 # Milestones agents may start work in. The owner widens this; agents never do.
-milestones = ["M01", "M02", "M03"]
+# Widened to M01 to M12 by the owner on 2026-12-21 (recorded by M02-13).
+milestones = ["M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10", "M11", "M12"]
 
 [roles.orchestrator]
 model = "opus"          # the main session; schedules, never writes product code
@@ -13,21 +14,21 @@ parallel = 1
 
 [roles.architect]
 model = "opus"          # work files, contracts, ADRs, integration review before merge
-parallel = 1
+parallel = 3
 
 [roles.developer]
 model = "sonnet"
 security_critical_model = "opus"
-parallel = 4
+parallel = 6
 
 [roles.reviewer]
 model = "sonnet"
 security_critical_model = "opus"
-parallel = 3
+parallel = 5
 
 [roles.security-reviewer]
 model = "opus"          # second, independent review of every security-critical PR
-parallel = 1
+parallel = 2
 pool = "reviewer"       # counts among the reviewers
 
 [roles.explorer]

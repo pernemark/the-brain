@@ -209,3 +209,641 @@ lane = "core"
 depends = ["M02-7"]
 security_critical = true
 title = "feat(core): close the remaining contract-kit and guard gaps"
+
+
+[[item]]
+key = "M02-13"
+issue = 51
+lane = "cross"
+depends = []
+title = "feat(agents): widen scope to M01-M12 and split M04-M12 into work items"
+
+# ---- M04 -------------------------------------------------------------------------------
+
+[[item]]
+key = "M04-1"
+issue = 52
+lane = "core"
+depends = ["M02-7", "M02-12"]
+security_critical = true
+shared = ["pyproject.toml", "uv.lock", "src/brain/config.py"]
+title = "feat(core): SSRF-guarded HTTP fetch layer in connector_api with a replay fake"
+
+# M09-1 is listed here so the scheduler starts it early in lane core (it gates M09 to M12).
+
+[[item]]
+key = "M09-1"
+issue = 91
+lane = "core"
+depends = ["M01-5"]
+security_critical = true
+title = "test(core): ADR 0003 rules for the M09 to M12 packages"
+
+[[item]]
+key = "M04-2"
+issue = 53
+lane = "connector/web"
+depends = ["M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/web): crawl scope rules, URL normalisation and de-duplication"
+
+[[item]]
+key = "M04-3"
+issue = 54
+lane = "connector/web"
+depends = ["M04-1", "M04-2", "M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/web): robots.txt, sitemaps and per-host politeness"
+
+[[item]]
+key = "M04-4"
+issue = 55
+lane = "connector/web"
+depends = ["M04-3", "M02-7", "M02-12"]
+security_critical = true
+shared = ["pyproject.toml", "uv.lock"]
+title = "feat(connector/web): web connector with link following and change detection"
+
+[[item]]
+key = "M04-5"
+issue = 56
+lane = "connector/web"
+depends = ["M04-4", "M02-7", "M02-12"]
+security_critical = true
+title = "test(connector/web): contract kit and scheduled sync against a local static server"
+
+[[item]]
+key = "M04-6"
+issue = 57
+lane = "connector/files"
+depends = ["M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/files): local file share with contained paths and change detection"
+
+[[item]]
+key = "M04-7"
+issue = 58
+lane = "connector/files"
+depends = ["M04-6", "M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/files): POSIX ACL and owner mapping to fs: principals"
+
+[[item]]
+key = "M04-8"
+issue = 59
+lane = "connector/files"
+depends = ["M04-7", "M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/files): renames, deletes and permission changes on scheduled sync"
+
+[[item]]
+key = "M04-9"
+issue = 60
+lane = "infra"
+depends = []
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
+title = "build: Samba, Tika and Zoekt stand-in containers in Compose and CI"
+
+[[item]]
+key = "M04-10"
+issue = 61
+lane = "connector/files"
+depends = ["M04-8", "M04-9", "M02-7", "M02-12"]
+security_critical = true
+shared = ["pyproject.toml", "uv.lock"]
+title = "feat(connector/files): SMB backend with SMB-style ACL mapping against Samba"
+
+# ---- M05 -------------------------------------------------------------------------------
+
+[[item]]
+key = "M05-1"
+issue = 62
+lane = "connector/github"
+depends = ["M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/github): repository and team permission mapping to github: principals"
+
+[[item]]
+key = "M05-2"
+issue = 63
+lane = "connector/github"
+depends = ["M04-1", "M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/github): REST client over the guarded fetch layer with token auth"
+
+[[item]]
+key = "M05-3"
+issue = 64
+lane = "connector/github"
+depends = ["M05-1", "M05-2", "M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/github): discover and changes for repositories, PRs and issues"
+
+[[item]]
+key = "M05-4"
+issue = 65
+lane = "connector/github"
+depends = ["M05-3", "M02-7", "M02-12"]
+security_critical = true
+shared = ["Dockerfile"]
+title = "feat(connector/github): bare Git mirrors, default-branch files and SHA-pinned reads"
+
+[[item]]
+key = "M05-5"
+issue = 66
+lane = "connector/github"
+depends = ["M05-2", "M02-7", "M02-12"]
+security_critical = true
+shared = ["pyproject.toml", "uv.lock"]
+title = "feat(connector/github): GitHub App authentication with installation tokens"
+
+[[item]]
+key = "M05-6"
+issue = 67
+lane = "connector/github"
+depends = ["M05-4", "M05-5", "M02-7", "M02-12"]
+security_critical = true
+title = "test(connector/github): recorded public-organisation fixtures and the contract kit"
+
+# ---- M06 -------------------------------------------------------------------------------
+
+[[item]]
+key = "M06-1"
+issue = 68
+lane = "connector/confluence"
+depends = ["M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/confluence): space permissions and page restrictions to principals"
+
+[[item]]
+key = "M06-2"
+issue = 69
+lane = "connector/confluence"
+depends = ["M04-1", "M06-1", "M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/confluence): Data Center REST client and space, page, attachment sync"
+
+[[item]]
+key = "M06-3"
+issue = 70
+lane = "connector/confluence"
+depends = ["M06-2", "M02-7", "M02-12"]
+security_critical = true
+title = "test(connector/confluence): recorded fixtures, contract kit and restriction changes"
+
+[[item]]
+key = "M06-4"
+issue = 71
+lane = "connector/confluence"
+depends = ["M06-3", "M02-7", "M02-12"]
+security_critical = true
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
+owner_gate = "a Confluence Data Center developer licence for the container stand-in (an Atlassian account action agents may not take)"
+title = "test(connector/confluence): contract kit against a Confluence Data Center container"
+
+[[item]]
+key = "M06-5"
+issue = 72
+lane = "connector/jira"
+depends = ["M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/jira): project roles and issue security to principals"
+
+[[item]]
+key = "M06-6"
+issue = 73
+lane = "connector/jira"
+depends = ["M04-1", "M06-5", "M02-7", "M02-12"]
+security_critical = true
+title = "feat(connector/jira): Data Center REST client and project, issue, comment, link sync"
+
+[[item]]
+key = "M06-7"
+issue = 74
+lane = "connector/jira"
+depends = ["M06-6", "M02-7", "M02-12"]
+security_critical = true
+title = "test(connector/jira): recorded fixtures, contract kit, moves and security changes"
+
+[[item]]
+key = "M06-8"
+issue = 75
+lane = "connector/jira"
+depends = ["M06-7", "M02-7", "M02-12"]
+security_critical = true
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
+owner_gate = "a Jira Data Center developer licence for the container stand-in (an Atlassian account action agents may not take)"
+title = "test(connector/jira): contract kit against a Jira Data Center container"
+
+# ---- M07 -------------------------------------------------------------------------------
+
+[[item]]
+key = "M07-1"
+issue = 76
+lane = "extraction"
+depends = ["M02-5"]
+title = "feat(extraction): document model with anchors and the extractor adapter with a fake"
+
+[[item]]
+key = "M07-2"
+issue = 77
+lane = "extraction"
+depends = ["M07-1"]
+shared = ["migrations/"]
+title = "feat(extraction): extraction records, failure records and the extract job"
+
+[[item]]
+key = "M07-3"
+issue = 78
+lane = "extraction"
+depends = ["M07-2"]
+title = "feat(extraction): text, Markdown, HTML and source-code extraction with anchors"
+
+[[item]]
+key = "M07-4"
+issue = 79
+lane = "extraction"
+depends = ["M07-2", "M04-9"]
+shared = ["src/brain/config.py"]
+title = "feat(extraction): Tika fallback extractor against the Tika stand-in"
+
+[[item]]
+key = "M07-5"
+issue = 80
+lane = "extraction"
+depends = ["M07-2"]
+shared = ["pyproject.toml", "uv.lock", "Dockerfile"]
+title = "feat(extraction): Docling extractor for PDF, Office and slides with anchors"
+
+[[item]]
+key = "M07-6"
+issue = 81
+lane = "extraction"
+depends = ["M07-5"]
+shared = ["Dockerfile"]
+title = "feat(extraction): OCR for scanned PDFs and images with page anchors"
+
+[[item]]
+key = "M07-7"
+issue = 82
+lane = "extraction"
+depends = ["M07-4", "M07-6"]
+title = "feat(extraction): verifiable excerpts at an anchor for scanned PDFs and slide decks"
+
+# ---- M08 -------------------------------------------------------------------------------
+
+[[item]]
+key = "M08-1"
+issue = 83
+lane = "core"
+depends = ["M04-1"]
+shared = ["src/brain/config.py"]
+title = "feat(core): embeddings adapter over one HTTP interface with a deterministic fake"
+
+[[item]]
+key = "M08-2"
+issue = 84
+lane = "permissions"
+depends = ["M03-4"]
+security_critical = true
+title = "feat(permissions): index filter terms and per-hit verification for search paths"
+
+[[item]]
+key = "M08-3"
+issue = 85
+lane = "search"
+depends = ["M07-2", "M08-1", "M08-2"]
+security_critical = true
+shared = ["migrations/", "src/brain/config.py", "pyproject.toml", "uv.lock"]
+title = "feat(search): OpenSearch document index with keyword and vector fields, rebuildable"
+
+[[item]]
+key = "M08-4"
+issue = 86
+lane = "search"
+depends = ["M08-3"]
+security_critical = true
+title = "feat(search): hybrid keyword and vector query with permission filtering on every hit"
+
+[[item]]
+key = "M08-5"
+issue = 87
+lane = "search"
+depends = ["M05-4", "M08-2", "M04-9"]
+security_critical = true
+shared = ["src/brain/config.py"]
+title = "feat(search): Zoekt code search over Git mirrors at pinned SHAs, permission-filtered"
+
+[[item]]
+key = "M08-6"
+issue = 88
+lane = "search"
+depends = ["M08-4", "M08-5"]
+security_critical = true
+title = "feat(search): ranked results across documents and code with citations and warnings"
+
+[[item]]
+key = "M08-7"
+issue = 89
+lane = "search"
+depends = ["M08-6"]
+security_critical = true
+title = "test(search): leak suite extended to titles, snippets, counts and cached results"
+
+[[item]]
+key = "M08-8"
+issue = 90
+lane = "search"
+depends = ["M08-6", "M04-5", "M04-10", "M05-6", "M06-3", "M06-7"]
+security_critical = true
+title = "test(search): relevant evidence from every source type over recorded fixtures"
+
+# ---- M09 -------------------------------------------------------------------------------
+
+[[item]]
+key = "M09-2"
+issue = 92
+lane = "relationships"
+depends = ["M09-1"]
+shared = ["migrations/"]
+title = "feat(relationships): relationship store with evidence, review status and conflicts"
+
+[[item]]
+key = "M09-3"
+issue = 93
+lane = "references"
+depends = ["M09-1"]
+title = "feat(references): explicit and document references parsed from text"
+
+[[item]]
+key = "M09-4"
+issue = 94
+lane = "references"
+depends = ["M09-1"]
+security_critical = true
+shared = ["pyproject.toml", "uv.lock"]
+title = "feat(references): Maven module and dependency references from POM files"
+
+[[item]]
+key = "M09-5"
+issue = 95
+lane = "references"
+depends = ["M09-4"]
+security_critical = true
+title = "feat(references): OpenAPI operation and schema references"
+
+[[item]]
+key = "M09-6"
+issue = 96
+lane = "references"
+depends = ["M09-4"]
+title = "feat(references): table and column references from SQL migrations"
+
+[[item]]
+key = "M09-7"
+issue = 97
+lane = "references"
+depends = ["M09-4"]
+title = "feat(references): SCIP definitions and references for Java/Maven repositories"
+
+[[item]]
+key = "M09-8"
+issue = 98
+lane = "relationships"
+depends = ["M09-2", "M09-3", "M09-4", "M09-5", "M09-6", "M09-7", "M07-3"]
+title = "feat(relationships): typed links from parsed references resolved across sources"
+
+[[item]]
+key = "M09-9"
+issue = 99
+lane = "relationships"
+depends = ["M09-2", "M08-1"]
+title = "feat(relationships): inferred candidate relationships with evidence"
+
+[[item]]
+key = "M09-10"
+issue = 100
+lane = "relationships"
+depends = ["M09-2", "M03-4"]
+security_critical = true
+title = "feat(relationships): related traversal with permission-filtered edges and endpoints"
+
+[[item]]
+key = "M09-11"
+issue = 101
+lane = "relationships"
+depends = ["M09-10"]
+security_critical = true
+title = "test(relationships): leak suite for graph edges, endpoint titles, counts and caches"
+
+[[item]]
+key = "M09-12"
+issue = 102
+lane = "relationships"
+depends = ["M09-8", "M09-9", "M09-11"]
+security_critical = true
+title = "test(relationships): related follows links across sources with conflicting evidence"
+
+# ---- M10 -------------------------------------------------------------------------------
+
+[[item]]
+key = "M10-1"
+issue = 103
+lane = "api"
+depends = ["M03-4"]
+security_critical = true
+title = "feat(api): pooled run identity and one-snapshot reads for the read operations"
+
+[[item]]
+key = "M10-2"
+issue = 104
+lane = "api"
+depends = ["M10-1"]
+security_critical = true
+title = "feat(api): result envelope with citations, anchors and D4 warnings"
+
+[[item]]
+key = "M10-3"
+issue = 105
+lane = "api"
+depends = ["M10-2", "M08-6"]
+security_critical = true
+title = "feat(api): search operation with filters and limit over permission-filtered search"
+
+[[item]]
+key = "M10-4"
+issue = 106
+lane = "api"
+depends = ["M10-2", "M07-7"]
+security_critical = true
+title = "feat(api): read operation by ref and range, pinned or labelled unavailable"
+
+[[item]]
+key = "M10-5"
+issue = 107
+lane = "api"
+depends = ["M10-2", "M09-10"]
+security_critical = true
+title = "feat(api): related operation over the permission-filtered relationship graph"
+
+[[item]]
+key = "M10-6"
+issue = 108
+lane = "api"
+depends = ["M10-3", "M10-4", "M10-5"]
+security_critical = true
+title = "test(api): leak suite on the read API: titles, snippets, counts, edges and caches"
+
+[[item]]
+key = "M10-7"
+issue = 109
+lane = "mcp"
+depends = ["M09-1", "M10-3", "M10-4", "M10-5"]
+security_critical = true
+shared = ["pyproject.toml", "uv.lock", "src/brain/config.py"]
+title = "feat(mcp): MCP server over the read API with run identity at the edge"
+
+[[item]]
+key = "M10-8"
+issue = 110
+lane = "mcp"
+depends = ["M10-7", "M10-6"]
+security_critical = true
+title = "test(mcp): leak suite extended to the MCP surface"
+
+[[item]]
+key = "M10-9"
+issue = 111
+lane = "mcp"
+depends = ["M10-7", "M11-2"]
+title = "test(mcp): an MCP client plans against the public corpus with resolving citations"
+
+# ---- M11 -------------------------------------------------------------------------------
+
+[[item]]
+key = "M11-1"
+issue = 112
+lane = "evaluation"
+depends = ["M09-1"]
+title = "feat(evaluation): replayable task format and scorecard harness"
+
+[[item]]
+key = "M11-2"
+issue = 113
+lane = "evaluation"
+depends = ["M09-1", "M04-5", "M05-6", "M06-7"]
+owner_gate = "approve the public benchmark corpus sources and their licences before third-party texts are committed to this public repository (spec section 8)"
+title = "test(evaluation): public benchmark corpus recorded as labelled fixtures"
+
+[[item]]
+key = "M11-3"
+issue = 114
+lane = "evaluation"
+depends = ["M11-1", "M11-2"]
+title = "test(evaluation): 20 replayable tasks with reviewer-marked essential sources"
+
+[[item]]
+key = "M11-4"
+issue = 115
+lane = "evaluation"
+depends = ["M11-3", "M10-3", "M10-4", "M10-5", "M08-8"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: scorecard job against the public corpus"
+
+[[item]]
+key = "M11-5"
+issue = 116
+lane = "evaluation"
+depends = ["M11-1", "M08-1"]
+title = "feat(evaluation): embedding evaluation on English and Nordic text"
+
+# ---- M12 -------------------------------------------------------------------------------
+
+[[item]]
+key = "M12-1"
+issue = 117
+lane = "operations"
+depends = ["M09-1"]
+shared = ["pyproject.toml", "uv.lock", "src/brain/config.py"]
+title = "feat(operations): metrics for sync runs, jobs, extraction and index state"
+
+[[item]]
+key = "M12-2"
+issue = 118
+lane = "operations"
+depends = ["M12-1"]
+shared = ["migrations/"]
+title = "feat(operations): ingestion lag per connector, revocations included, and cost"
+
+[[item]]
+key = "M12-3"
+issue = 119
+lane = "operations"
+depends = ["M12-1", "M02-6", "M03-4"]
+security_critical = true
+title = "feat(operations): coverage-gap report per source and collection"
+
+[[item]]
+key = "M12-4"
+issue = 120
+lane = "operations"
+depends = ["M09-1", "M08-3", "M08-5"]
+security_critical = true
+title = "feat(operations): reindex a source from the catalog and content store"
+
+[[item]]
+key = "M12-5"
+issue = 121
+lane = "operations"
+depends = ["M09-1", "M02-6"]
+security_critical = true
+shared = ["migrations/"]
+title = "feat(operations): retire a collection, invisible at once with coverage kept"
+
+[[item]]
+key = "M12-6"
+issue = 122
+lane = "operations"
+depends = ["M12-5"]
+security_critical = true
+title = "feat(operations): purge of deleted and retired content under a retention policy"
+
+[[item]]
+key = "M12-7"
+issue = 123
+lane = "core"
+depends = ["M02-12"]
+security_critical = true
+title = "feat(core): per-source secret allow-list bound by the operator"
+
+[[item]]
+key = "M12-8"
+issue = 124
+lane = "operations"
+depends = ["M09-1", "M12-7"]
+security_critical = true
+title = "feat(operations): source onboarding with validation, secret binding and dry run"
+
+[[item]]
+key = "M12-9"
+issue = 125
+lane = "core"
+depends = ["M02-6"]
+title = "feat(core): stale sync-run sweep and retention of finished jobs"
+
+[[item]]
+key = "M12-10"
+issue = 126
+lane = "api"
+depends = ["M10-1"]
+security_critical = true
+shared = ["src/brain/config.py"]
+title = "feat(api): rate limit before authentication and request metrics"
+
+[[item]]
+key = "M12-11"
+issue = 127
+lane = "operations"
+depends = ["M09-1", "M09-4"]
+security_critical = true
+title = "feat(operations): Kubernetes and OpenShift manifests with a separate migration job"
