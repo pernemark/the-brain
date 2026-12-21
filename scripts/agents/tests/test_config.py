@@ -249,3 +249,13 @@ def test_pr_body_is_populated_from_the_rest_payload():
     assert (got.body, got.repo) == ("Closes #20", "o/r")
     pull["body"] = None
     assert pr_from_rest(pull, [], [], []).body == ""
+
+
+# M02-14: the items that add a Compose dependency for the M04-9 stand-ins hold compose.yaml while
+# they run (from the M04-9 Architect review); dropping it from one must turn this test red.
+COMPOSE_USERS = ("M04-10", "M07-4", "M08-5")
+
+
+def test_items_using_the_stand_ins_declare_compose_yaml():
+    for key in COMPOSE_USERS:
+        assert "compose.yaml" in config.items[key].shared, key
