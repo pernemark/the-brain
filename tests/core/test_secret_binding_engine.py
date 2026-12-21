@@ -168,6 +168,10 @@ async def test_the_settings_named_platform_secret_is_never_a_source_secret(
         await rig.sync()
         assert probe(rig).outcomes == [REFUSED]
         assert file_reads == []
+        loaded = await engine_source.load_source(rig.env, rig.source_id)
+        assert loaded is not None
+        # The effective set excludes it on its own, not only the reader's refusal.
+        assert engine_source.bound_names(loaded, rig.settings) == frozenset()
 
 
 async def test_a_failing_binding_read_fails_the_job_without_fallback(
