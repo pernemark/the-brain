@@ -20,8 +20,9 @@ from brain.permissions.decision_cache import (
     principals_digest,
     scope_digest,
 )
-from brain.permissions.permission_policy import VISIBLE, Decision, invisible
+from brain.permissions.permission_policy import VISIBLE, Decision, Freshness, invisible
 from tests.permissions.support import (
+    DAY,
     FRESHNESS,
     change,
     facts,
@@ -168,7 +169,7 @@ async def test_cache_is_keyed_on_scope(aconn: AConn) -> None:
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 
 
-BASE_KEY = key_for(ALICE.principals, scope(UUID(int=1)), facts(UUID(int=1)))
+BASE_KEY = key_for(ALICE.principals, scope(UUID(int=1)), facts(UUID(int=1)), FRESHNESS)
 
 
 def a_key(**changes: Any) -> CacheKey:
@@ -178,14 +179,19 @@ def a_key(**changes: Any) -> CacheKey:
 def test_key_covers_every_input() -> None:
     src = uuid4()
     f = facts(src)
-    key = key_for(ALICE.principals, scope(src), f)
+    key = key_for(ALICE.principals, scope(src), f, FRESHNESS)
     assert key.asset_id == f.asset_id
     assert key.evidence_id == f.evidence_id
     assert key.deleted is False
     assert key.source_enabled is True
-    assert key != key_for(user("bob", "github:team/x").principals, scope(src), f)
-    assert key != key_for(ALICE.principals, scope(src, uuid4()), f)
-    assert key != key_for(ALICE.principals, scope(src, principals=ALICE), f)
+    assert key.window == timedelta(days=1)
+    assert key != key_for(user("bob", "github:team/x").principals, scope(src), f, FRESHNESS)
+    assert key != key_for(ALICE.principals, scope(src, uuid4()), f, FRESHNESS)
+    assert key != key_for(ALICE.principals, scope(src, principals=ALICE), f, FRESHNESS)
+    assert key != key_for(ALICE.principals, scope(src), f, Freshness(3600))
+    # The window of the asset's own connector type, not the default.
+    assert key == key_for(ALICE.principals, scope(src), f, Freshness(DAY, {"wiki": 60}))
+    assert key != key_for(ALICE.principals, scope(src), f, Freshness(3600, {"fake": DAY - 1}))
     assert scope_digest(scope(src)) != scope_digest(scope(src, principals=ALICE))
 
 
@@ -229,6 +235,7 @@ def test_new_evidence_or_deletion_misses() -> None:
     assert cache.get(a_key(evidence_id=uuid4()), NOW) is None
     assert cache.get(a_key(deleted=True), NOW) is None
     assert cache.get(a_key(source_enabled=False), NOW) is None
+    assert cache.get(a_key(window=timedelta(hours=1)), NOW) is None
     assert cache.get(a_key(), NOW) == VISIBLE
 
 
@@ -250,6 +257,32 @@ def test_invalid_cache_lifetime_is_refused(bad: object) -> None:
 
 
 def test_keys_hold_no_principal() -> None:
-    key = key_for(user("alice", "github:team/secret").principals, scope(uuid4()), facts(uuid4()))
+    key = key_for(
+        user("alice", "github:team/secret").principals, scope(uuid4()), facts(uuid4()), FRESHNESS
+    )
     assert b"secret" not in key.principals
     assert "secret" not in repr(key)
+
+
+async def test_a_shorter_window_never_gets_a_decision_made_under_a_longer_one(
+    aconn: AConn,
+) -> None:
+    """Amendment M02-10 5: one cache, a one-day and a one-hour caller, evidence two hours old."""
+    source = await new_source(aconn)
+    asset = await new_asset(aconn, source)
+    await grant(aconn, asset, ["github:team/x"], read_at=datetime.now(UTC) - timedelta(hours=2))
+    cache = DecisionCache(3600)
+    in_scope = scope(source)
+    long = await evaluator.decide(
+        aconn, ALICE, in_scope, asset, freshness=Freshness(DAY), cache=cache
+    )
+    assert long.reason == "visible"
+    assert len(cache) == 1
+    short = await evaluator.decide(
+        aconn, ALICE, in_scope, asset, freshness=Freshness(3600), cache=cache
+    )
+    assert short.reason == "evidence_stale"
+    shown = await evaluator.visible(
+        aconn, ALICE, in_scope, [asset], freshness=Freshness(3600), cache=cache
+    )
+    assert shown == set()

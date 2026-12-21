@@ -2,8 +2,10 @@
 
 A decision is keyed on everything it depends on: a digest of the subject's principals, a digest
 of the scope (its sources and principals), the asset id, the current evidence id, the deletion
-marker and whether the source is enabled. New evidence, a deletion, a restore or a disabled source
-changes the key, so it misses. Digests are SHA-256 over a length-prefixed encoding of the sorted
+marker, whether the source is enabled, and the freshness window that applied to the decision (the
+window of the asset's connector type). New evidence, a deletion, a restore or a disabled source
+changes the key, so it misses; a caller with a shorter window never gets a decision made under a
+longer one. Digests are SHA-256 over a length-prefixed encoding of the sorted
 values, so two different principal sets never share a key, whatever their concatenation looks like.
 
 An entry lives at most ``min(max_seconds, remaining freshness of its evidence)``: a cached decision
@@ -21,7 +23,7 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from brain.core.principals import Principal
-from brain.permissions.permission_policy import AssetFacts, Decision
+from brain.permissions.permission_policy import AssetFacts, Decision, Freshness
 from brain.permissions.scope_policy import EffectiveScope
 
 DEFAULT_MAX_ENTRIES = 100_000
@@ -53,9 +55,15 @@ class CacheKey:
     evidence_id: UUID | None
     deleted: bool
     source_enabled: bool
+    window: timedelta
 
 
-def key_for(principals: Iterable[Principal], scope: EffectiveScope, facts: AssetFacts) -> CacheKey:
+def key_for(
+    principals: Iterable[Principal],
+    scope: EffectiveScope,
+    facts: AssetFacts,
+    freshness: Freshness,
+) -> CacheKey:
     return CacheKey(
         principals_digest(principals),
         scope_digest(scope),
@@ -63,6 +71,7 @@ def key_for(principals: Iterable[Principal], scope: EffectiveScope, facts: Asset
         facts.evidence_id,
         facts.deleted,
         facts.source_enabled,
+        freshness.window(facts.connector_type),
     )
 
 
