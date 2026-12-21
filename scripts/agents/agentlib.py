@@ -12,6 +12,9 @@ ROOT = Path(__file__).resolve().parents[2]
 KEY = re.compile(r"^M\d{2}-\d+$")
 BRANCH_KEY = re.compile(r"^(m\d{2}-\d+)(?:-|$)")
 BODY_KEY = re.compile(r"^Work item:[ \t]*(M\d{2}-\d+)[ \t\r]*$", re.I | re.M)
+# The Architect's `prepare` pull request: acceptance criteria only, for one or more items
+# (`m04-11-work-files`, `m12-1-m12-10-work-files`). It never implements the item it is named after.
+WORK_FILES_BRANCH = re.compile(r"^m\d{2}-\d+(?:-m\d{2}-\d+)*-work-files$")
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,11 @@ def key_from_branch(branch: str) -> str | None:
     """`m02-3-content-store` -> `M02-3`."""
     match = BRANCH_KEY.match(branch.lower())
     return match[1].upper() if match else None
+
+
+def is_work_files_branch(branch: str) -> bool:
+    """`m04-11-work-files` -> True; `m04-11-fetch` or `m02-11-amend-work-files` (an item) -> False."""
+    return bool(WORK_FILES_BRANCH.match(branch.lower()))
 
 
 def key_for_pull(branch: str, body: str | None) -> str | None:

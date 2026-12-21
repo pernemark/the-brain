@@ -123,3 +123,61 @@ def test_referencing_only_another_issue_warns_without_blocking():
 def test_without_an_item_issue_only_the_no_reference_rule_applies():
     assert merge_blockers(pr(AGENT, ARCH, body="Closes #9"), False, MODELS) == []
     assert merge_blockers(pr(AGENT, ARCH, body=""), False, MODELS)
+
+
+# M02-17: a merged work-file pull request (the Architect's `prepare` step) merges acceptance
+# criteria only; counting it as the item merged let the scheduler skip the item and start its
+# dependants, and made the gate block the item's real pull request.
+def test_merged_work_file_pull_request_does_not_mark_its_items_merged():
+    from ghstate import merged_keys
+
+    work_files = ["m04-11-work-files", "m09-1-work-files", "m12-1-m12-10-work-files", "M04-3-M04-12-work-files"]
+    assert merged_keys([_closed(ref, "Part of #1") for ref in work_files]) == set()
+
+
+def test_merged_code_pull_request_still_marks_its_item_merged():
+    from ghstate import merged_keys
+
+    pulls = [_closed("m04-11-work-files"), _closed("m04-11-fix-x"), _closed("m02-11-amend-work-files"),
+             _closed("m04-12-work-files-loader")]
+    assert merged_keys(pulls) == {"M04-11", "M02-11", "M04-12"}
+
+
+def test_work_file_branch_is_recognised_exactly():
+    from agentlib import is_work_files_branch
+
+    assert is_work_files_branch("m05-2-work-files")
+    assert is_work_files_branch("m10-2-m11-1-work-files")
+    for ref in ("m05-2-fix-x", "m02-11-amend-work-files", "m05-2-work-files-x", "claude/m05-2-work-files", "work-files"):
+        assert not is_work_files_branch(ref), ref
+
+
+def _work_file_pr(*bodies: str) -> PR:
+    return PR(1, HEAD, "m05-2-work-files", key="M05-2", comments=[Comment(b, "me") for b in bodies],
+              checks=dict(GREEN), body="Part of #63")
+
+
+def test_gate_accepts_an_open_work_file_pull_request():
+    from agentlib import key_for_pull
+
+    assert key_for_pull("m05-2-work-files", "Part of #63") == "M05-2"
+    assert merge_blockers(_work_file_pr(AGENT, ARCH), False, MODELS, frozenset(), 63) == []
+    assert merge_blockers(_work_file_pr(AGENT, ARCH), False, MODELS, frozenset({"M05-2"}), 63) == []
+    assert merge_blockers(_work_file_pr(AGENT), False, MODELS, frozenset(), 63)  # reviews still required
+
+
+def test_gate_still_blocks_a_second_code_pull_request_for_a_merged_item():
+    p = PR(1, HEAD, "m05-2-again", key="M05-2", comments=[Comment(AGENT, "me"), Comment(ARCH, "me")],
+           checks=dict(GREEN), body="Part of #63")
+    assert any("already merged" in b for b in merge_blockers(p, False, MODELS, frozenset({"M05-2"}), 63))
+
+
+def test_a_left_over_work_file_branch_does_not_mark_its_item_running(monkeypatch):
+    import ghstate
+
+    lists = {"pulls?state=open": [], "pulls?state=closed": [_closed("m04-11-work-files")],
+             "branches": [{"name": "m04-11-work-files"}, {"name": "m04-12-worker"}]}
+    monkeypatch.setattr(ghstate, "prepared_keys", lambda: set())
+    monkeypatch.setattr(ghstate, "pages", lambda path, **_: next(v for k, v in lists.items() if k in path))
+    state = ghstate.load_state("o/r")
+    assert (state.merged, state.branches) == (set(), {"M04-12"})

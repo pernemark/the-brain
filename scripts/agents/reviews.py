@@ -7,7 +7,8 @@ A PR may merge only when, at its current head commit:
     the item is security-critical, each from the model class `agents/models.toml` gives that role
     for the tier (compared without regard to case);
   * no FAIL names the head;
-  * its item has not already been merged by another pull request;
+  * its item has not already been merged by another pull request (a work-file pull request,
+    `agentlib.is_work_files_branch`, implements no item, so this does not apply to it);
   * its body references an issue (`Closes #N` or `Part of #N`) and does not close an issue other
     than its item's own. Referencing only other issues is a warning, not a blocker (`issues.py`).
 """
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from agentlib import is_work_files_branch
 from issues import CLOSES_OTHER, NO_REFERENCE, IssueCheck, check as check_issues
 from verdicts import KINDS, Comment, Verdict, parse_verdicts
 
@@ -95,7 +97,7 @@ def merge_blockers(
         blockers.append(f"base is {pr.base}, not main")
     if pr.key is None:
         blockers.append("branch name carries no work item key (<key>-<slug>)")
-    elif pr.key in merged:
+    elif pr.key in merged and not is_work_files_branch(pr.branch):
         blockers.append(f"item {pr.key} is already merged by another pull request")
     problem = pr.issue_check(item_issue).problem
     if problem == NO_REFERENCE:
