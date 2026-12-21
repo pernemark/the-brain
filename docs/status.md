@@ -10,7 +10,7 @@ Agents update this file with every merge.
 |---|---|---|
 | M01 Foundations | **Implemented** | Verifier run on main 42702b4: `Verification: PASS`, see "M01 Implemented" below; M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 (architecture tests) **Implemented**, see below; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) **Implemented**, see below, M01-8 (work-file amendments, issue #24) **Implemented**, see below; M01-9 (work-file amendments after M01 verification and the M02-1 reviews, issue #31) **Implemented**, see below |
 | M02 Catalog and ingestion engine | In progress | M02-1 (catalog schema, issue #10) **Implemented**, see below; M02-2 (connector API and contract test kit, issue #11, PR #33, a7e821f) **Implemented**, see below; M02-3 (content store, issue #13, PR #38, f28a04d) **Implemented**, see below; M02-7 (contract-kit gaps from the M02-2 reviews, issue #34) Not started; M02-8 (work-file amendments after the M02-2 reviews, issue #35) **Implemented**, see below; M02-9 (work-file amendments after the M03-1 and M02-3 reviews, issue #39) **Implemented**, see below |
-| M03 Permissions | In progress | M03-1 (principal subjects, identity adapters and service identities, issue #12, PR #37, 615b4e9) **Implemented**, see below |
+| M03 Permissions | In progress | M03-1 (principal subjects, identity adapters and service identities, issue #12, PR #37, 615b4e9) **Implemented**, see below; M03-2 (effective-permission evaluation, issue #17, PR #41) **Implemented**, see below |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
 
 ## Tracking
@@ -184,6 +184,15 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   `map_principals`, with a check; `InvalidServiceIdentity` gives 503 with the fixed body; exact service names; `__suppress_context__` respected; API-level tests of the guard fix), `M03-4.md` (fixtures as built; disabled and deleted sources in a service scope), `M03-1.md` (CHECK follow-up, GitHub hosts); standing rule 4
   (content hashes, per-revision access, cache keys) and "Connector items" rule 10 (hosts in principal ids) in `docs/work/README.md`; the follow-ups below. Local: `python3 -m pytest scripts/agents/tests -q` passes (every work file keeps the
   five standard headings); `scripts/agents/schedule.py` runs.
+
+- **M03-2 Implemented** (issue #17, PR #41; security-critical; `brain.permissions`: `permission_policy`, `scope_policy`, `evaluator`, `decision_cache`; `BRAIN_PERMISSION_FRESHNESS_SECONDS`, `BRAIN_PERMISSION_FRESHNESS__<type>` and
+  `BRAIN_PERMISSION_CACHE_SECONDS` in `brain.config`; `tests/permissions/`). Local, with PostgreSQL 16.16 in a container: `uv run ruff check .`, `uv run ruff format --check .` and `uv run mypy` (strict) pass; `uv run pytest` 1363 passed,
+  40 skipped (OpenSearch and the object store not started here); `tests/test_architecture.py` passes unchanged. Covered: every reason of the rule (deleted and tombstones, no evidence, `unknown`/`error`/malformed evidence,
+  future `read_at`, stale at exactly one window, out of scope and disabled sources, no grant), freshness boundaries at window minus one second, exactly and plus one second, per-type overrides and 0; settings that fail at start-up;
+  the scope table (never widens; a disabled source, a deleted one and an id that never existed answer identically; empty request or entitlement gives an empty scope); service entitlements intersected with the enabled sources;
+  grants to a caller's own platform principal; the evaluator equal to the pure rule for 15 catalog cases, one query per call; revocation and deletion seen by the next decision with and without the cache; cache keys that never
+  collide across subjects; `facts_unavailable` for a raising or malformed connection; look-alike principals `no_grant`, refused forms never stored. Mutation checks: 41 mutants of the security rules, 40 caught by a failing test,
+  one equivalent (see the PR). Decisions for the Architect: see the PR body. Not verified here: the `ci` job (recorded on the PR); callers (M03-3, M03-4) and the `permission_unverified` warning (M10).
 
 ## Follow-ups
 
