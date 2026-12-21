@@ -1,0 +1,58 @@
+"""Identical page content within one crawl pass (pure; criterion 11 of ``docs/work/M04-2.md``).
+
+``observe(url, digest)`` is called for each fetched page with ``identity_policy.revision_of`` of
+its body. It returns ``True`` the first time a digest is seen (the connector then extracts and
+offers the page's links) and ``False`` for every later URL with the same digest: equal content
+gives equal absolute links, and not following them stops soft-404 and relative-path traps
+(decision 8).
+
+``representative(url)`` is the one URL of the digest group that becomes the item, chosen
+independently of the order the URLs were observed in (D8: the same site gives the same items in any
+crawl order): ``https`` before ``http``, then the shorter text, then the smaller text in code-point
+order. Every other URL of the group is not an item: the connector lists it as skipped with the
+reason ``duplicate_content`` or leaves it out of its changes. ``group(url)`` lists the whole group,
+the representative first.
+"""
+
+from __future__ import annotations
+
+from brain.connectors.web.url_policy import WebUrl
+from brain.core import connector_api
+
+
+def _rank(url: WebUrl) -> tuple[bool, int, str]:
+    text = url.text
+    return (url.scheme != "https", len(text), text)
+
+
+class ContentIndex:
+    """The digests observed in one pass and the URLs that carry each."""
+
+    def __init__(self) -> None:
+        self._groups: dict[str, dict[str, WebUrl]] = {}
+        self._digest_of: dict[str, str] = {}
+
+    def observe(self, url: WebUrl, digest: str) -> bool:
+        """Record that ``url`` has body ``digest``; true only for the first URL of a digest."""
+        if type(url) is not WebUrl:
+            raise connector_api.InvalidValue("url must be a WebUrl")
+        if not connector_api.text_ok(digest, connector_api.MAX_KEY_BYTES) or digest == "":
+            raise connector_api.InvalidValue("digest must be non-empty text")
+        seen = self._digest_of.get(url.text)
+        if seen is not None and seen != digest:
+            raise connector_api.InvalidValue("url was observed with another digest")
+        first = digest not in self._groups
+        self._groups.setdefault(digest, {})[url.text] = url
+        self._digest_of[url.text] = digest
+        return first
+
+    def group(self, url: WebUrl) -> tuple[WebUrl, ...]:
+        """Every observed URL with the same digest as ``url``, the representative first."""
+        digest = self._digest_of.get(url.text) if type(url) is WebUrl else None
+        if digest is None:
+            raise connector_api.InvalidValue("url was not observed")
+        return tuple(sorted(self._groups[digest].values(), key=_rank))
+
+    def representative(self, url: WebUrl) -> WebUrl:
+        """The one URL of ``url``'s digest group that becomes the item."""
+        return self.group(url)[0]
