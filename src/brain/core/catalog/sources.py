@@ -31,6 +31,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from brain.core.catalog.errors import InvalidInput, SourceConflict
+from brain.core.principals import is_name
 from brain.core.secret_refs import is_secret_name
 
 _SECRET_KEY = re.compile(r"password|passwd|secret|token|api[_-]?key|private[_-]?key|credential")
@@ -143,8 +144,13 @@ async def upsert(
     Applying the same call again changes nothing but ``updated_at``. A different connector type for
     an existing name raises :class:`SourceConflict`.
     """
-    if not name.strip() or not connector_type.strip():
-        raise InvalidInput("source name and connector type must not be blank")
+    if not name.strip():
+        raise InvalidInput("source name must not be blank")
+    # The grammar of the connector registry and of `BRAIN_PERMISSION_FRESHNESS__<type>`: a source
+    # stored as `Wiki` or ` wiki` could never match its type's freshness override and would
+    # silently get the default window (M03-2 Security note 5).
+    if not is_name(connector_type):
+        raise InvalidInput("connector type must match [a-z][a-z0-9-]{0,31}")
     stored = {} if config is None else config
     _check_config(stored)
     async with conn.transaction():

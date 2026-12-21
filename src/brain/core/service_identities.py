@@ -15,13 +15,14 @@ Messages are fixed text: they never carry a name, a principal or a database row.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
+from brain.core.exact_types import is_exactly
 from brain.core.principals import (
     RESERVED_NAMESPACES,
     InvalidPrincipal,
@@ -66,9 +67,9 @@ def _check_name(name: object) -> str:
     return name
 
 
-def validated_principals(principals: Iterable[str]) -> list[str]:
+def validated_principals(principals: Collection[str]) -> list[str]:
     """Each principal parsed with ``parse_principal``; ``public`` and platform ones refused."""
-    if isinstance(principals, (str, bytes, bytearray)) or not isinstance(principals, Iterable):
+    if not is_exactly(principals, frozenset, set, tuple, list):
         raise InvalidServiceIdentity("principals must be a collection of strings")
     checked: set[str] = set()
     for value in principals:
@@ -82,8 +83,8 @@ def validated_principals(principals: Iterable[str]) -> list[str]:
     return sorted(checked)
 
 
-def _source_ids(source_ids: Iterable[UUID]) -> list[UUID]:
-    if isinstance(source_ids, (str, bytes, bytearray)) or not isinstance(source_ids, Iterable):
+def _source_ids(source_ids: Collection[UUID]) -> list[UUID]:
+    if not is_exactly(source_ids, frozenset, set, tuple, list):
         raise InvalidServiceIdentity("sources must be a collection of UUIDs")
     checked = set(source_ids)
     if any(type(value) is not UUID for value in checked):
@@ -115,7 +116,7 @@ async def _require(conn: psycopg.AsyncConnection[Any], name: str) -> None:
 
 
 async def set_principals(
-    conn: psycopg.AsyncConnection[Any], name: str, principals: Iterable[str]
+    conn: psycopg.AsyncConnection[Any], name: str, principals: Collection[str]
 ) -> None:
     """Replace the identity's principals. All are validated before anything is written."""
     _check_name(name)
@@ -135,7 +136,7 @@ async def set_principals(
 
 
 async def set_sources(
-    conn: psycopg.AsyncConnection[Any], name: str, source_ids: Iterable[UUID]
+    conn: psycopg.AsyncConnection[Any], name: str, source_ids: Collection[UUID]
 ) -> None:
     """Replace the identity's source scope. An empty collection means no sources, never all."""
     _check_name(name)

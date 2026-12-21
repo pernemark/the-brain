@@ -15,6 +15,7 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog.errors import InvalidInput, RevisionConflict
+from brain.core.exact_types import is_exactly
 from brain.core.utc_times import to_utc
 
 CRAWL_STATUSES = ("fetched", "failed", "denied", "skipped")
@@ -34,6 +35,12 @@ class RevisionInput:
     fetched_at: datetime | None = None
 
     def __post_init__(self) -> None:
+        # Exactly `str`, checked before any strip, comparison or hash: a subclass could answer
+        # `==` for any value and skip `RevisionConflict`, and a non-`str` must not reach `.strip()`.
+        if not is_exactly(self.source_revision, str):
+            raise InvalidInput("source revision must be a string")
+        if self.content_hash is not None and not is_exactly(self.content_hash, str):
+            raise InvalidInput("content hash must be a string")
         if not self.source_revision.strip():
             raise InvalidInput("source revision must not be blank")
         if type(self.crawl_status) is not str or self.crawl_status not in CRAWL_STATUSES:

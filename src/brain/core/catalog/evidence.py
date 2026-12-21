@@ -11,7 +11,7 @@ Nothing in this module logs, and no error message carries a principal or a datab
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -20,6 +20,7 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
+from brain.core.exact_types import is_exactly
 from brain.core.principals import RESERVED_NAMESPACES, InvalidPrincipal, parse_principal
 from brain.core.utc_times import to_utc
 
@@ -34,7 +35,7 @@ class RecordedEvidence:
     is_current: bool
 
 
-def validated_principals(principals: Sequence[str]) -> list[str]:
+def validated_principals(principals: Collection[str]) -> list[str]:
     """The single hook for the principal rules (``brain.core.principals.parse_principal``).
 
     Every principal must parse; one that does not raises :class:`InvalidInput` (fixed text, the
@@ -43,8 +44,10 @@ def validated_principals(principals: Sequence[str]) -> list[str]:
     which may never report one. Nothing is rewritten or interpreted: the strings are stored as
     given, and a valid principal is already in its canonical form.
     """
-    if isinstance(principals, (str, bytes, bytearray)) or not isinstance(principals, Sequence):
-        raise InvalidInput("principals must be a sequence of strings")
+    # Exactly a frozenset, set, tuple or list, by identity (never an ABC `isinstance`, never a
+    # subclass): the object is iterated here, so its own `__iter__` must not be code of a caller.
+    if not is_exactly(principals, frozenset, set, tuple, list):
+        raise InvalidInput("principals must be a collection of strings")
     checked: list[str] = []
     for value in principals:
         try:
@@ -72,7 +75,7 @@ async def record(
     conn: psycopg.AsyncConnection[Any],
     asset_id: UUID,
     status: str,
-    principals: Sequence[str],
+    principals: Collection[str],
     read_at: datetime,
 ) -> RecordedEvidence:
     """Store one read of an asset's permissions and make it the asset's current evidence.
