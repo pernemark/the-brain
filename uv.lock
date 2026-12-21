@@ -146,6 +146,7 @@ source = { editable = "." }
 dependencies = [
     { name = "anyio" },
     { name = "boto3" },
+    { name = "cryptography" },
     { name = "defusedxml" },
     { name = "fastapi" },
     { name = "httpcore" },
@@ -173,6 +174,7 @@ dev = [
 requires-dist = [
     { name = "anyio", specifier = ">=4.16" },
     { name = "boto3", specifier = ">=1.40" },
+    { name = "cryptography", specifier = ">=51" },
     { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "fastapi", specifier = ">=0.168.3" },
     { name = "httpcore", specifier = ">=1.0.9" },

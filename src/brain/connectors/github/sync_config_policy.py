@@ -2,7 +2,9 @@
 
 The configuration is exactly a ``dict`` or ``MappingProxyType`` with these keys and no other:
 
-- ``api_url`` (M05-2's rule, ``api_config_policy``) and ``token_ref`` (read by the client only);
+- ``api_url`` (M05-2's rule, ``api_config_policy``);
+- the credential: ``token_ref``, or ``app_id``, ``installation_id`` and ``private_key_ref`` (exactly
+  one mode, ``app_config_policy``; the secrets are read by the client's provider only);
 - ``anonymous_public``: required, exactly ``bool``;
 - ``organisations``: exactly a ``list`` or ``tuple`` of 1 to 100 objects (``dict`` or
   ``MappingProxyType``), each with exactly ``login`` (exactly ``str`` matching
@@ -22,6 +24,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from brain.connectors.github.api_config_policy import ApiBase, api_base
+from brain.connectors.github.app_config_policy import auth_mode
 from brain.connectors.github.principal_ids_policy import valid_host, valid_id
 from brain.connectors.github.rest_errors import ConfigInvalid
 
@@ -29,7 +32,17 @@ GITHUB_API = "https://api.github.com"
 GITHUB_HOST = "github.com"
 GITHUB_WEB = "https://github.com"
 MAX_ORGANISATIONS = 100
-KEYS = frozenset({"api_url", "token_ref", "anonymous_public", "organisations"})
+KEYS = frozenset(
+    {
+        "api_url",
+        "token_ref",
+        "app_id",
+        "installation_id",
+        "private_key_ref",
+        "anonymous_public",
+        "organisations",
+    }
+)
 ENTRY_KEYS = frozenset({"login", "id"})
 LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 _LAST_LABEL_START = re.compile(r"[a-z]")
@@ -123,6 +136,7 @@ def parse_settings(config: object) -> SyncSettings:
     assert isinstance(config, dict | MappingProxyType)  # for the type checker: exact already
     if not all(type(key) is str and key in KEYS for key in config):
         raise ConfigInvalid("settings")
+    auth_mode(config)
     api = api_base(config.get("api_url"))
     host, web_origin = _web(api)
     if "anonymous_public" not in config or type(config["anonymous_public"]) is not bool:

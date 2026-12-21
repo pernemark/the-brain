@@ -31,10 +31,26 @@ and the repository view are ``repository_policy``. :func:`repository_permissions
 (``evidence_reads``) reads one repository's evidence by numeric id, without a conditional request
 and with ``read_at`` taken first, and hands every listing unchanged to :func:`repository_evidence`.
 An incomplete or unreadable inventory raises (``sync_errors``), so reconcile deletes nothing.
+
+GitHub App authentication (M05-5): a source configures ``token_ref`` or ``app_id``,
+``installation_id`` and ``private_key_ref`` (``app_config_policy``). In App mode
+:class:`AppCredentials` (``app_credentials``) mints an installation token with
+``POST /app/installations/{installation_id}/access_tokens`` (``app_tokens``, the second module that
+calls ``source.fetcher``), authenticated by an RS256 App JWT (``jwt_policy``; key loading and the
+signature in ``app_jwt``, the only module that reveals a secret or imports ``cryptography``). The
+answer is checked by ``token_policy``; the token is cached in the connector instance's
+:class:`InstallationTokens` and refreshed before it expires. :func:`default_client_factory`
+(``client_factory``) builds each client with the provider :func:`credentials_for` chooses.
 """
 
 from __future__ import annotations
 
+from brain.connectors.github.app_credentials import (
+    MAX_CACHED_TOKENS,
+    AppCredentials,
+    InstallationTokens,
+)
+from brain.connectors.github.client_factory import default_client_factory
 from brain.connectors.github.connector import CHANGES_PER_BATCH, GitHubConnector
 from brain.connectors.github.evidence_policy import MAX_PRINCIPALS, repository_evidence
 from brain.connectors.github.evidence_reads import repository_permissions
@@ -48,11 +64,16 @@ from brain.connectors.github.principal_ids_policy import (
     user_principal,
 )
 from brain.connectors.github.records_policy import MAX_ENTRIES, Listing, TeamTree
-from brain.connectors.github.rest_auth import CredentialProvider, TokenCredentials
+from brain.connectors.github.rest_auth import (
+    CredentialProvider,
+    TokenCredentials,
+    credentials_for,
+)
 from brain.connectors.github.rest_client import MAX_PAGE_BYTES, MAX_PAGES, GitHubClient
 from brain.connectors.github.rest_errors import (
     ApiError,
     ApiUnavailable,
+    AppAuthFailed,
     AuthFailed,
     ConfigInvalid,
     RateLimited,
@@ -64,26 +85,33 @@ from brain.connectors.github.sync_errors import (
     ListingUnavailable,
     ScopeMismatch,
 )
+from brain.connectors.github.token_policy import MAX_TOKEN_LIFETIME, REFRESH_MARGIN
 from brain.connectors.github.unknown_policy import MESSAGES
 
 __all__ = [
     "CHANGES_PER_BATCH",
     "CONNECTOR_TYPE",
+    "MAX_CACHED_TOKENS",
     "MAX_ENTRIES",
     "MAX_PAGES",
     "MAX_PAGE_BYTES",
     "MAX_PRINCIPALS",
     "MAX_REPOSITORIES",
+    "MAX_TOKEN_LIFETIME",
     "MESSAGES",
     "NAMESPACE",
+    "REFRESH_MARGIN",
     "ApiError",
     "ApiObject",
     "ApiUnavailable",
+    "AppAuthFailed",
+    "AppCredentials",
     "AuthFailed",
     "ConfigInvalid",
     "CredentialProvider",
     "GitHubClient",
     "GitHubConnector",
+    "InstallationTokens",
     "Listing",
     "ListingIncomplete",
     "ListingInvalid",
@@ -93,6 +121,8 @@ __all__ = [
     "ScopeMismatch",
     "TeamTree",
     "TokenCredentials",
+    "credentials_for",
+    "default_client_factory",
     "instance_users_principal",
     "org_members_principal",
     "repository_evidence",

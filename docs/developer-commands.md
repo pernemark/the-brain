@@ -390,3 +390,16 @@ skipped when the variable is unset. Keep the list in your own environment, never
 ```bash
 BRAIN_FORBIDDEN_TERMS="term1,term2" python3 -m pytest scripts/agents/tests -q
 ```
+
+## Queue maintenance (M12-9)
+
+The worker process (`engine.serve`) runs a maintenance loop: it marks `sync_runs` rows that no live job attempt owns as `failed` (`counts.error_class` `RunAbandoned`), and deletes finished jobs (`succeeded`, `dead`) past their window, in batches of 1000. The newest job of each scheduler key (sync and reconcile, per source) and the jobs of a still-open pipeline run are kept. `sync_runs` rows are never deleted. Settings:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_JOB_RETENTION_SUCCEEDED_SECONDS` | `604800` (7 days) | Age (from `updated_at`) at which a `succeeded` job is deleted (1 day to 10 years) |
+| `BRAIN_JOB_RETENTION_DEAD_SECONDS` | `2592000` (30 days) | The same for a `dead` job (1 day to 10 years) |
+| `BRAIN_SYNC_RUN_STALE_GRACE_SECONDS` | `300` | Time after a lease expired before its run is swept (0 to 86400) |
+| `BRAIN_MAINTENANCE_INTERVAL_SECONDS` | `300` | Pause between maintenance ticks (10 to 86400) |
+
+Lease, retry, sweep and retention times come from each process's own clock, so a deployment on several hosts needs synchronised clocks.
