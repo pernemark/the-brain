@@ -300,6 +300,18 @@ def a_document(**changes: Any) -> dict[str, object]:
     return stored
 
 
+class Number(int):
+    pass
+
+
+class Text(str):
+    __slots__ = ()
+
+
+class Terms(list[str]):
+    pass
+
+
 NOT_MATCHING: dict[str, dict[str, Any]] = {
     "no version": {FIELD_VERSION: KeyError},
     "no terms": {FIELD_TERMS: KeyError},
@@ -321,6 +333,11 @@ NOT_MATCHING: dict[str, dict[str, Any]] = {
     "empty terms": {FIELD_TERMS: []},
     "unrelated terms": {FIELD_TERMS: [principal_term("github:team/other")]},
     "raw principal as term": {FIELD_TERMS: ["github:team/x", "public"]},
+    "version an int subclass": {FIELD_VERSION: Number(TERMS_VERSION)},
+    "fresh until an int subclass": {FIELD_FRESH_UNTIL: Number(ms(NOW) + 1000)},
+    "terms a list subclass": {FIELD_TERMS: Terms([principal_term("github:team/x")])},
+    "terms holding a str subclass": {FIELD_TERMS: [Text(principal_term("github:team/x"))]},
+    "source a str subclass": {FIELD_SOURCE: Text(str(SOURCE))},
     "source a UUID": {FIELD_SOURCE: SOURCE},
     "source outside": {FIELD_SOURCE: str(OTHER)},
     "source upper case": {FIELD_SOURCE: str(SOURCE).upper()},
