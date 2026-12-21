@@ -72,6 +72,9 @@ def test_errors_and_their_reasons() -> None:
         "dns", "connect", "tls", "timeout", "protocol", "headers_too_large", "content_type",
         "encoding",
     }  # fmt: skip
+    for table in (REFUSED_REASONS, FAILED_REASONS, connector_api.TOO_LARGE_REASONS):
+        with pytest.raises(TypeError):
+            table["url"] = "LEAK"  # type: ignore[index]
     for reason, text in REFUSED_REASONS.items():
         error = FetchRefused(reason)
         assert error.reason == reason

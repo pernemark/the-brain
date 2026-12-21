@@ -304,3 +304,41 @@ def test_module_tables_are_the_spec_tables() -> None:
     assert list(module_forbidden) == FORBIDDEN_NETS
     assert list(module_internal) == INTERNAL_NETS
     assert list(address_policy.EMBEDDED_V4) == EMBEDDING
+
+
+@pytest.mark.parametrize("bad", ["169.254.169.254", "0.0.0.0", "fe80::1", "ff02::1"])
+@pytest.mark.parametrize("position", [1, 2])
+def test_every_answer_is_checked_not_only_the_first(bad: str, position: int) -> None:
+    """A forbidden answer after public ones is refused even by an entry whose networks would
+    hold it (an entry built directly: the settings refuse such networks)."""
+    wide = AllowEntry(
+        frozenset({SOURCE}),
+        "mixed.test",
+        frozenset({443}),
+        (ip_network("0.0.0.0/0"), ip_network("::/0")),
+    )
+    answers = [ip_address("100.128.0.1"), ip_address("2600:db8::1")]
+    answers.insert(position, ip_address(bad))
+    assert not addresses_allowed((wide,), SOURCE, "mixed.test", 443, tuple(answers))
+    assert addresses_allowed((wide,), SOURCE, "mixed.test", 443, tuple(answers[:1]))
+
+
+def test_a_scope_identifier_on_a_later_answer_is_refused() -> None:
+    answers = (ip_address("2600:db8::1"), IPv6Address("2600:db8::2%eth0"))
+    assert not addresses_allowed((), SOURCE, "scoped.test", 443, answers)
+
+
+def test_entry_matches_its_sources_host_and_port_exactly() -> None:
+    other = UUID("00000000-0000-4000-8000-00000000000b")
+    item = AllowEntry(
+        frozenset({SOURCE}), "wiki.test", frozenset({8443}), (ip_network("10.0.0.0/8"),)
+    )
+    assert item.matches(SOURCE, "wiki.test", 8443)
+    assert not item.matches(other, "wiki.test", 8443)
+    assert not item.matches(SOURCE, "wiki2.test", 8443)
+    assert not item.matches(SOURCE, "wiki.test", 443)
+    assert address_policy.entries_for((item,), other, "wiki.test", 8443) == ()
+    assert not address_policy.port_allowed((item,), frozenset({443}), other, "wiki.test", 8443)
+    internal = (ip_address("10.1.2.3"),)
+    assert addresses_allowed((item,), SOURCE, "wiki.test", 8443, internal)
+    assert not addresses_allowed((item,), other, "wiki.test", 8443, internal)

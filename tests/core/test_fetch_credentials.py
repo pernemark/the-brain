@@ -219,3 +219,18 @@ async def test_the_secret_leaks_nowhere(caplog: pytest.LogCaptureFixture) -> Non
     assert TOKEN not in repr(response)
     assert all(TOKEN not in v for _, v in response.headers)
     assert TOKEN not in repr(ok_rig.transport.asked[0])
+
+
+async def test_the_transport_refuses_a_credential_over_plain_http_without_the_flag() -> None:
+    plain = "http://site.test"
+    probe = rig([ok(f"{plain}/")])
+    await probe.fetcher.get(f"{plain}/")
+    hop = probe.transport.asked[0]
+    with_credential = Hop(
+        hop.method, hop.url, hop.addresses, hop.headers, bearer(plain), b"", hop.policy
+    )
+    r = rig([ok(f"{plain}/")])
+    with pytest.raises(FetchRefused) as info:
+        await r.transport.send(with_credential)
+    assert info.value.reason == "credential"
+    assert r.transport.sent == []

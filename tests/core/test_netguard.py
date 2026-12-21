@@ -332,6 +332,20 @@ async def test_the_event_loop_lookup_is_blocked() -> None:
         await asyncio.get_running_loop().getaddrinfo("example.test", 80)
 
 
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1%example.test", "127.0.0.1%", "192.0.2.1%lo", b"127.0.0.1%x", "1.2.3.4%25"]
+)
+def test_a_zone_suffix_on_an_ipv4_literal_is_a_name(host: str | bytes) -> None:
+    assert not netguard.is_ip_literal(host)
+    with pytest.raises(NetworkAccessBlocked):
+        socket.getaddrinfo(host, 80, type=socket.SOCK_STREAM)
+
+
+@pytest.mark.parametrize("host", ["fe80::1%lo", "fe80::1%1", b"::1%1"])
+def test_a_zone_on_an_ipv6_literal_is_a_literal(host: str | bytes) -> None:
+    assert netguard.is_ip_literal(host)
+
+
 @pytest.mark.parametrize("host", ["127.0.0.1", "::1", "192.0.2.1", None])
 def test_literals_pass_the_lookup_guard(host: str | None) -> None:
     assert socket.getaddrinfo(host, 80, type=socket.SOCK_STREAM)

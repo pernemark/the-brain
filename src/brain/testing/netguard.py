@@ -65,7 +65,8 @@ def is_loopback_address(address: object) -> bool:
 
 
 def is_ip_literal(host: object) -> bool:
-    """True for an IPv4 or IPv6 literal (``str`` or ``bytes``; a zone identifier allowed)."""
+    """True for an IPv4 or IPv6 literal (``str`` or ``bytes``). A zone identifier is allowed
+    on an IPv6 literal only: the C resolver takes ``127.0.0.1%x`` for a name and asks DNS."""
     if isinstance(host, bytes):
         try:
             host = host.decode("ascii")
@@ -74,7 +75,7 @@ def is_ip_literal(host: object) -> bool:
     if not isinstance(host, str):
         return False
     try:
-        ipaddress.ip_address(host.split("%", 1)[0])
+        ipaddress.ip_address(host)  # accepts ``%zone`` on IPv6 only
     except ValueError:
         return False
     return True

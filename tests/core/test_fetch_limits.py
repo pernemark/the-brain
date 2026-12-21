@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import random
 import time
 import tracemalloc
 import zlib
@@ -14,13 +15,13 @@ from collections.abc import AsyncIterator, Iterator
 
 import pytest
 
-from brain.core.connector_errors import FetchFailed, ResponseTooLarge
+from brain.core.connector_errors import FetchFailed, FetchRefused, ResponseTooLarge
 from brain.core.fetch_client import Fetcher
 from brain.core.fetch_header_policy import MAX_RESPONSE_HEADER_BYTES, MAX_RESPONSE_HEADERS
 from brain.core.fetch_settings import for_source
 from brain.core.fetch_transport import HttpTransport
 from brain.testing.fake_fetch import CHUNK, Exchange, FakeResolver
-from tests.core.fetch_support import SITE, SOURCE, entry, rig, settings
+from tests.core.fetch_support import SITE, SOURCE, entry, ok, rig, settings
 
 pytestmark = pytest.mark.anyio
 
@@ -286,3 +287,30 @@ async def test_a_slow_server_stops_at_the_total_deadline() -> None:
     elapsed = time.monotonic() - started
     assert info.value.reason == "timeout"
     assert 2.5 <= elapsed < 6, elapsed
+
+
+async def test_a_coded_body_over_the_limit_is_too_large_although_it_decodes_within() -> None:
+    """The bytes received are limited as well as the decoded bytes: incompressible data
+    gzip-coded is a little longer than itself."""
+    plain = random.Random(7).randbytes(LIMIT)
+    coded = gzip.compress(plain)
+    assert len(coded) > LIMIT
+    r = rig([_get(coded, (("Content-Encoding", "gzip"),))], max_item_bytes=LIMIT)
+    with pytest.raises(ResponseTooLarge):
+        await r.fetcher.get(SITE)
+
+
+# The criterion's bound, written out here so a change to the module's constant turns this red.
+DNS_ANSWERS_BOUND = 32
+
+
+async def test_the_dns_answer_bound_is_exact() -> None:
+    many = tuple(f"100.128.0.{i}" for i in range(1, DNS_ANSWERS_BOUND + 2))
+    r = rig([ok(f"{SITE}/")], answers={"site.test": many[:DNS_ANSWERS_BOUND]})
+    assert (await r.fetcher.get(SITE)).status == 200
+    assert len(r.transport.asked[0].addresses) == DNS_ANSWERS_BOUND
+    r = rig([], answers={"site.test": many})
+    with pytest.raises(FetchRefused) as info:
+        await r.fetcher.get(SITE)
+    assert info.value.reason == "address"
+    assert r.transport.asked == []

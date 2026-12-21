@@ -6,6 +6,8 @@ A connector that wraps a library error raises one of these ``from None``.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import ClassVar
 
 
@@ -55,39 +57,45 @@ class RegistryError(Exception):
 
 
 # The fetch layer's reasons (``docs/work/M04-1.md`` 1, 13): each error's text is the table's,
-# never a URL, host, address, header, credential or response byte.
-REFUSED_REASONS: dict[str, str] = {
-    "url": "the URL is not allowed",
-    "scheme": "the URL scheme is not allowed",
-    "host": "the URL host is not allowed",
-    "port": "the URL port is not allowed",
-    "address": "the network address is not allowed",
-    "method": "the HTTP method is not allowed",
-    "request_header": "a request header is not allowed",
-    "credential": "the credential may not be sent",
-    "redirect_limit": "too many redirects",
-    "redirect_loop": "a redirect loop",
-    "redirect_downgrade": "a redirect from https to http",
-    "redirect_url": "the redirect target is not allowed",
-    "no_network": "this source has no network access",
-}
-FAILED_REASONS: dict[str, str] = {
-    "dns": "the host name could not be resolved",
-    "connect": "the connection failed",
-    "tls": "the TLS handshake or certificate check failed",
-    "timeout": "the request timed out",
-    "protocol": "the HTTP exchange failed",
-    "headers_too_large": "the response headers are too large",
-    "content_type": "the response content type is not accepted",
-    "encoding": "the response content encoding is not supported or corrupt",
-}
-TOO_LARGE_REASONS: dict[str, str] = {"too_large": "the response is larger than the limit"}
+# never a URL, host, address, header, credential or response byte. Read-only.
+REFUSED_REASONS: Mapping[str, str] = MappingProxyType(
+    {
+        "url": "the URL is not allowed",
+        "scheme": "the URL scheme is not allowed",
+        "host": "the URL host is not allowed",
+        "port": "the URL port is not allowed",
+        "address": "the network address is not allowed",
+        "method": "the HTTP method is not allowed",
+        "request_header": "a request header is not allowed",
+        "credential": "the credential may not be sent",
+        "redirect_limit": "too many redirects",
+        "redirect_loop": "a redirect loop",
+        "redirect_downgrade": "a redirect from https to http",
+        "redirect_url": "the redirect target is not allowed",
+        "no_network": "this source has no network access",
+    }
+)
+FAILED_REASONS: Mapping[str, str] = MappingProxyType(
+    {
+        "dns": "the host name could not be resolved",
+        "connect": "the connection failed",
+        "tls": "the TLS handshake or certificate check failed",
+        "timeout": "the request timed out",
+        "protocol": "the HTTP exchange failed",
+        "headers_too_large": "the response headers are too large",
+        "content_type": "the response content type is not accepted",
+        "encoding": "the response content encoding is not supported or corrupt",
+    }
+)
+TOO_LARGE_REASONS: Mapping[str, str] = MappingProxyType(
+    {"too_large": "the response is larger than the limit"}
+)
 
 
 class _FetchError(ConnectorError):
     """A fetch error: ``reason`` is a key of the class's table and the text is its value."""
 
-    table: ClassVar[dict[str, str]] = {}
+    table: ClassVar[Mapping[str, str]] = MappingProxyType({})
 
     def __init__(self, reason: str) -> None:
         if type(reason) is not str or reason not in self.table:

@@ -112,6 +112,10 @@ Settings (JSON for lists, as for every `BRAIN_*` list):
 | `BRAIN_FETCH_CA_FILE` | none | Extra PEM CA file, added to the system's compiled-in trust store (the `SSL_CERT_*` variables are ignored) |
 | `BRAIN_FETCH_USER_AGENT` | `brain/<version>` | Visible ASCII, at most 200 characters |
 
+6to4 (`2002::/16`) and Teredo (`2001::/32`) addresses are classed internal, and the IPv4 address they carry is not
+unwrapped: an entry whose networks hold, for example, `2002:a9fe:a9fe::/48` would reach a host that relays to a
+link-local IPv4 address. List exact, narrow networks only.
+
 The layer ignores every proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `.netrc`. Tests use
 `brain.testing.fake_fetch` (`replay_fetcher`, `ReplayTransport`, `FakeResolver`): recorded exchanges, synthetic names, no network.
 

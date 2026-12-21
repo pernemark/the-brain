@@ -56,6 +56,37 @@ NETWORK_MODULES = (
     "ctypes",
     "multiprocessing",
     "pty",
+    # Raw and server-side sockets, other protocols, processes and clients of other services.
+    "_socket",
+    "_ssl",
+    "_posixsubprocess",
+    "_multiprocessing",
+    "_overlapped",
+    "_winapi",
+    "socketserver",
+    "asyncio.subprocess",
+    "concurrent.futures.process",
+    "imaplib",
+    "poplib",
+    "nntplib",
+    "smtpd",
+    "asyncore",
+    "asynchat",
+    "wsgiref",
+    "webbrowser",
+    "pycurl",
+    "trio",
+    "grpc",
+    "paramiko",
+    "uvicorn",
+    "pip",
+    "cachecontrol",
+    "boto3",
+    "botocore",
+    "aiobotocore",
+    "s3transfer",
+    "psycopg",
+    "psycopg_pool",
 )
 OS_PROCESS_CALLS = (
     *tuple(
@@ -68,18 +99,54 @@ OS_PROCESS_CALLS = (
     ),
     "posix_spawn",
     "posix_spawnp",
+    "fork",
+    "forkpty",
 )
-NETWORK_CALLS = (
+# asyncio's stream, server, socket and subprocess helpers (module functions and loop methods).
+ASYNCIO_CALLS = (
     "open_connection",
     "open_unix_connection",
+    "start_server",
+    "start_unix_server",
     "create_connection",
-    "create_datagram_endpoint",
     "create_unix_connection",
+    "create_datagram_endpoint",
+    "create_server",
+    "create_unix_server",
+    "connect_accepted_socket",
+    "create_subprocess_exec",
+    "create_subprocess_shell",
+    "subprocess_exec",
+    "subprocess_shell",
+    "connect_read_pipe",
+    "connect_write_pipe",
     "sock_connect",
+    "sock_accept",
+    "sock_sendall",
+    "sock_sendto",
+    "sock_sendfile",
+    "sock_recv",
+    "sock_recv_into",
+    "sock_recvfrom",
+    "sock_recvfrom_into",
     "getaddrinfo",
-    "system",
-    "popen",
-    *OS_PROCESS_CALLS,
+    "getnameinfo",
+)
+# anyio's network and process helpers (anyio is installed with httpcore).
+ANYIO_CALLS = (
+    "connect_tcp",
+    "connect_unix",
+    "create_tcp_listener",
+    "create_unix_listener",
+    "create_udp_socket",
+    "create_connected_udp_socket",
+    "create_unix_datagram_socket",
+    "create_connected_unix_datagram_socket",
+    "run_process",
+    "open_process",
+)
+NETWORK_CALLS = tuple(
+    dict.fromkeys((*ASYNCIO_CALLS, *ANYIO_CALLS, "system", "popen", *OS_PROCESS_CALLS))
 )
 TRANSPORT_LIBRARIES = ("httpcore", "h11", "ssl")
 TRANSPORT_PATH = ("core", "fetch_transport.py")
@@ -397,23 +464,21 @@ def check_s3_client(root: Path) -> list[Violation]:
 
 
 def network_calls(tree: ast.AST) -> Iterator[tuple[int, str]]:
-    """(line, name) of each call of a banned name: as an attribute of anything, as a bare name, or
-    through ``getattr`` with a literal name."""
+    """(line, name) of each use of a banned name, called or not: as an attribute of anything, as
+    a bare name, as a name imported from any module (an alias included), or through ``getattr``
+    with a literal name."""
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        name = (
-            func.attr
-            if isinstance(func, ast.Attribute)
-            else func.id
-            if isinstance(func, ast.Name)
-            else ""
-        )
-        if name in NETWORK_CALLS:
-            yield node.lineno, name
+        if isinstance(node, ast.Attribute) and node.attr in NETWORK_CALLS:
+            yield node.lineno, node.attr
+        elif isinstance(node, ast.Name) and node.id in NETWORK_CALLS:
+            yield node.lineno, node.id
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name in NETWORK_CALLS:
+                    yield node.lineno, alias.name
         elif (
-            name in NAMED_ATTRIBUTE_CALLS
+            isinstance(node, ast.Call)
+            and called_name(node) in NAMED_ATTRIBUTE_CALLS
             and len(node.args) >= 2
             and isinstance(node.args[1], ast.Constant)
             and node.args[1].value in NETWORK_CALLS
@@ -424,8 +489,9 @@ def network_calls(tree: ast.AST) -> Iterator[tuple[int, str]]:
 def check_network(root: Path) -> list[Violation]:
     """Connectors open no network connection or process of their own (M04-1 criterion 16).
 
-    A module under ``brain.connectors`` imports none of :data:`NETWORK_MODULES` and calls none of
-    :data:`NETWORK_CALLS` (on anything, by name or through ``getattr``); it reaches HTTP through
+    A module under ``brain.connectors`` imports none of :data:`NETWORK_MODULES` and uses none of
+    :data:`NETWORK_CALLS` (on anything, by name, imported under any alias or through
+    ``getattr``, called or not); it reaches HTTP through
     ``source.fetcher`` and other protocols through ``Fetcher.pin``'s addresses. Under
     ``src/brain``, ``httpcore``, ``h11`` and ``ssl`` are imported only by the fetch transport.
     The rule guards against mistakes, not against hostile in-process code (as the private-access
@@ -1165,9 +1231,16 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "api/counts.py": "from brain.core import coverage\n",
             "core/connector_x.py": "def f(x: object) -> bool:\n    return type(x) == str\n",
             "connectors/github/n.py": "import socket\n",
+            **{
+                f"connectors/github/net_{i}.py": source
+                for i, source in enumerate(ASYNC_NETWORK_FORMS.values())
+            },
         },
     )
     assert {rule for rule, check in RULES.items() if check(root)} == set(RULES)
+    flagged = {v.path for v in check_network(root)}
+    for i in range(len(ASYNC_NETWORK_FORMS)):
+        assert f"brain/connectors/github/net_{i}.py" in flagged
 
 
 def test_a_clean_synthetic_tree_passes_every_rule(tmp_path: Path) -> None:
@@ -1269,6 +1342,35 @@ def test_exact_type_rule_covers_only_the_value_checking_modules(tmp_path: Path) 
 
 # --- M04-1 criterion 16: connectors open no connections of their own ------------------------
 
+# The ordinary async ways to open a socket or run a process (B2 of the M04-1 security review).
+ASYNC_NETWORK_FORMS = {
+    "anyio.connect_tcp": "import anyio\n\n\nasync def f():\n    await anyio.connect_tcp('h', 1)\n",
+    "anyio.run_process": "import anyio\n\n\nasync def f():\n    await anyio.run_process(['git'])\n",
+    "anyio.open_process": "import anyio\n\n\nasync def f():\n    await anyio.open_process('x')\n",
+    "from anyio import connect_tcp as c": "from anyio import connect_tcp as c\n",
+    "asyncio.create_subprocess_exec": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.create_subprocess_exec('git', 'fetch')\n",
+    "asyncio.create_subprocess_shell": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.create_subprocess_shell('git fetch')\n",
+    "from asyncio import create_subprocess_exec as run": "from asyncio import "
+    "create_subprocess_exec as run\n\n\nasync def f():\n    await run('git')\n",
+    "asyncio.start_server": "import asyncio\n\n\nasync def f(h):\n"
+    "    await asyncio.start_server(h, '0.0.0.0', 1)\n",
+    "loop.create_server": "async def f(loop, p):\n    await loop.create_server(p, port=1)\n",
+    "loop.sock_sendto": "async def f(loop, s):\n    await loop.sock_sendto(s, b'x', ('h', 1))\n",
+    "loop.subprocess_exec": "async def f(loop, p):\n    await loop.subprocess_exec(p, 'git')\n",
+    "import asyncio.subprocess": "import asyncio.subprocess\n",
+    "from asyncio import subprocess": "from asyncio import subprocess\n",
+    "socketserver": "import socketserver\n",
+    "_socket": "import _socket\n",
+    "multiprocessing.connection": "from multiprocessing.connection import Client\n",
+    "concurrent process pool": "from concurrent.futures.process import ProcessPoolExecutor\n",
+    "imaplib": "import imaplib\n",
+    "psycopg": "import psycopg\n",
+    "boto3": "import boto3\n",
+    "os.fork": "import os\n\n\ndef f():\n    return os.fork()\n",
+    "assigned then called": "import asyncio\n\nconnect = asyncio.open_connection\n",
+}
 NETWORK_BAD = {f"import {name}": f"import {name}\n" for name in NETWORK_MODULES} | {
     f"from {name}": f"from {name} import x\n" for name in NETWORK_MODULES
 }
@@ -1281,6 +1383,13 @@ NETWORK_BAD |= {
 }
 NETWORK_BAD |= {f"call .{name}": f"def f(x):\n    return x.{name}(1)\n" for name in NETWORK_CALLS}
 NETWORK_BAD |= {f"call {name}": f"def f():\n    return {name}(1)\n" for name in NETWORK_CALLS}
+NETWORK_BAD |= {
+    f"from-import alias {name}": f"from x import {name} as harmless\n" for name in NETWORK_CALLS
+}
+NETWORK_BAD |= {f"reference .{name}": f"handle = x.{name}\n" for name in NETWORK_CALLS}
+NETWORK_BAD |= {f"reference {name}": f"handles = [{name}]\n" for name in NETWORK_CALLS}
+NETWORK_BAD |= {f"getattr {name}": f"g = getattr(x, '{name}')\n" for name in NETWORK_CALLS}
+NETWORK_BAD |= ASYNC_NETWORK_FORMS
 NETWORK_BAD |= {
     "os.system": "import os\n\n\ndef f():\n    os.system('x')\n",
     "asyncio.open_connection": "import asyncio\n\n\nasync def f():\n"
