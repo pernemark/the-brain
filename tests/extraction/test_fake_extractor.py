@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -247,7 +248,8 @@ async def test_invalid_input_is_a_corrupt_failure_never_an_exception(data: bytes
 
 async def test_faults_give_the_guards_failures() -> None:
     assert failure_of(await extract("fault raise\n")) == "extractor_error"
-    assert failure_of(await extract("fault hang\n", timeout=0.05)) == "timeout"
+    async with asyncio.timeout(3):
+        assert failure_of(await extract("fault hang\n", timeout=0.05)) == "timeout"
     assert failure_of(await extract("fault invalid\n")) == "invalid_output"
 
 
@@ -282,6 +284,9 @@ sys.stdout.write(hashlib.sha256(encode(result)).hexdigest())
 """
 
 
+REASONS = ["unreadable", "ocr_unreadable", "unsupported", "too_large"] * 3
+
+
 def digest_with_seed(seed: str, source: str) -> str:
     environment = {key: value for key, value in os.environ.items() if key != "PYTHONHASHSEED"}
     environment["PYTHONHASHSEED"] = seed
@@ -299,6 +304,7 @@ def digest_with_seed(seed: str, source: str) -> str:
 
 
 def test_output_is_the_same_under_different_hash_seeds() -> None:
-    source = PAGED + "at page=7\nh3 Deep\ntext more\n"
+    lost = "".join(f"at page={n}\nlost {r}\n" for n, r in enumerate(REASONS, start=10))
+    source = PAGED + "at page=7\nh3 Deep\ntext more\n" + lost
     digests = {digest_with_seed(seed, source) for seed in ("0", "1", "12345", "random")}
     assert len(digests) == 1

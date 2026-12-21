@@ -87,7 +87,8 @@ async def test_an_exception_is_extractor_error_and_leaves_no_trace() -> None:
 
 async def test_a_hanging_adapter_times_out() -> None:
     started = time.monotonic()
-    result = await go(Adapter(hang), timeout=0.05)
+    async with asyncio.timeout(3):  # a guard without a time-out fails here, not by hanging
+        result = await go(Adapter(hang), timeout=0.05)
     assert reason_of(result) == "timeout"
     assert time.monotonic() - started < 1.0
 
@@ -234,10 +235,19 @@ async def test_cancelling_the_task_that_awaits_the_guard_propagates() -> None:
         await task
 
 
+async def converted(error: BaseException) -> str:
+    """The reason the guard recorded for ``error``; fails the test if it propagated."""
+    try:
+        result = await go(raising(error))
+    except BaseException:  # a guard that classifies wrongly lets it through
+        pytest.fail("the guard let the exception propagate")
+    return reason_of(result)
+
+
 async def test_other_base_exceptions_are_extractor_errors() -> None:
-    assert reason_of(await go(raising(Boom("LEAK-CANARY-9")))) == "extractor_error"
-    assert reason_of(await go(raising(Liar("LEAK-CANARY-9")))) == "extractor_error"
-    assert reason_of(await go(raising(GeneratorExit()))) == "extractor_error"
+    assert await converted(Boom("LEAK-CANARY-9")) == "extractor_error"
+    assert await converted(Liar("LEAK-CANARY-9")) == "extractor_error"
+    assert await converted(GeneratorExit()) == "extractor_error"
 
 
 class Sneaky(BaseExceptionGroup):
@@ -278,7 +288,7 @@ async def test_a_group_holding_an_interrupt_propagates(build: Any) -> None:
 
 async def test_a_member_that_only_claims_to_be_an_interrupt_does_not_count() -> None:
     group = BaseExceptionGroup("g", [Liar("LEAK-CANARY-9")])
-    assert reason_of(await go(raising(group))) == "extractor_error"
+    assert await converted(group) == "extractor_error"
 
 
 async def cancelled_run(error_on_cancel: BaseException) -> Any:
