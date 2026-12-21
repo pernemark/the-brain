@@ -6,6 +6,12 @@ loopback) or a Unix socket path. Any other target raises :class:`NetworkAccessBl
 packet is sent. The guard never resolves a name: a host that is not an IP literal is blocked, and
 there is no allowance for any host, including the ``BRAIN_TEST_*`` endpoints.
 
+It also wraps the name lookups ``socket.getaddrinfo``, ``gethostbyname`` and
+``gethostbyname_ex`` (a lookup of anything but an IP literal, or ``None``, is blocked: the C
+resolver would send it to the system's DNS server) and ``gethostbyaddr`` (a reverse lookup of
+anything but a loopback literal is blocked). The event loop's ``getaddrinfo`` calls
+``socket.getaddrinfo``, so it is covered.
+
 Limit: the socket guard sees Python sockets only. libpq (psycopg) opens its own sockets, so it
 is not intercepted. PostgreSQL is covered a different way: :func:`check_conninfo` inspects the
 connection string before any connection is made, and ``brain.testing.services.database_url`` and
@@ -30,7 +36,9 @@ class NetworkAccessBlocked(RuntimeError):
 
 
 _METHODS = ("connect", "connect_ex", "sendto", "sendmsg")
+_LOOKUPS = ("getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr")
 _originals: dict[str, Callable[..., Any]] = {}
+_lookup_originals: dict[str, Callable[..., Any]] = {}
 
 
 def is_loopback_host(host: str) -> bool:
@@ -54,6 +62,43 @@ def is_loopback_address(address: object) -> bool:
     if not isinstance(host, str):
         return False
     return is_loopback_host(host)
+
+
+def is_ip_literal(host: object) -> bool:
+    """True for an IPv4 or IPv6 literal (``str`` or ``bytes``). A zone identifier is allowed
+    on an IPv6 literal only: the C resolver takes ``127.0.0.1%x`` for a name and asks DNS."""
+    if isinstance(host, bytes):
+        try:
+            host = host.decode("ascii")
+        except UnicodeDecodeError:
+            return False
+    if not isinstance(host, str):
+        return False
+    try:
+        ipaddress.ip_address(host)  # accepts ``%zone`` on IPv6 only
+    except ValueError:
+        return False
+    return True
+
+
+def _lookup_allowed(name: str, host: object) -> bool:
+    if name == "gethostbyaddr":
+        return isinstance(host, str) and is_loopback_host(host)
+    if name == "getaddrinfo" and host is None:
+        return True  # a passive or local lookup: no name is resolved
+    return is_ip_literal(host)
+
+
+def _wrap_lookup(name: str, original: Callable[..., Any]) -> Callable[..., Any]:
+    def guarded(*args: Any, **kwargs: Any) -> Any:
+        host = kwargs["host"] if "host" in kwargs else (args[0] if args else None)
+        if not _lookup_allowed(name, host):
+            raise NetworkAccessBlocked("network access blocked: a name lookup")
+        return original(*args, **kwargs)
+
+    guarded.__name__ = name
+    guarded._brain_netguard = True  # type: ignore[attr-defined]
+    return guarded
 
 
 def _check(sock: socket.socket, address: object) -> None:
@@ -99,6 +144,10 @@ def install() -> None:
         original = getattr(socket.socket, method)
         _originals[method] = original
         setattr(socket.socket, method, _wrap(method, original))
+    for name in _LOOKUPS:
+        lookup = getattr(socket, name)
+        _lookup_originals[name] = lookup
+        setattr(socket, name, _wrap_lookup(name, lookup))
 
 
 def uninstall() -> None:
@@ -106,10 +155,15 @@ def uninstall() -> None:
     for method, original in _originals.items():
         setattr(socket.socket, method, original)
     _originals.clear()
+    for name, lookup in _lookup_originals.items():
+        setattr(socket, name, lookup)
+    _lookup_originals.clear()
 
 
 def is_installed() -> bool:
-    return all(getattr(getattr(socket.socket, m), "_brain_netguard", False) for m in _METHODS)
+    return all(
+        getattr(getattr(socket.socket, m), "_brain_netguard", False) for m in _METHODS
+    ) and all(getattr(getattr(socket, n), "_brain_netguard", False) for n in _LOOKUPS)
 
 
 def assert_installed() -> None:

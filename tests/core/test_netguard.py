@@ -299,3 +299,67 @@ def test_the_harness_connects_nowhere_with_an_unchecked_url(no_resolver: None) -
         pass
     with pytest.raises(NetworkAccessBlocked), rolled_back_connection("host=192.0.2.1 dbname=x"):
         pass
+
+
+# --- M04-1 criterion 15: tests never resolve names ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("getaddrinfo", ("example.test", 80)),
+        ("getaddrinfo", (b"example.test", 80)),
+        ("gethostbyname", ("example.test",)),
+        ("gethostbyname_ex", ("example.test",)),
+        ("gethostbyaddr", ("example.test",)),
+        ("gethostbyaddr", ("192.0.2.1",)),  # a reverse lookup goes to the DNS server too
+        ("getaddrinfo", ("localhost", 80)),
+    ],
+)
+def test_a_name_lookup_is_blocked(name: str, args: tuple[object, ...]) -> None:
+    with pytest.raises(NetworkAccessBlocked) as info:
+        getattr(socket, name)(*args)
+    assert "example" not in str(info.value)
+
+
+def test_a_keyword_lookup_is_blocked() -> None:
+    with pytest.raises(NetworkAccessBlocked):
+        socket.getaddrinfo(host="example.test", port=80)
+
+
+async def test_the_event_loop_lookup_is_blocked() -> None:
+    with pytest.raises(NetworkAccessBlocked):
+        await asyncio.get_running_loop().getaddrinfo("example.test", 80)
+
+
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1%example.test", "127.0.0.1%", "192.0.2.1%lo", b"127.0.0.1%x", "1.2.3.4%25"]
+)
+def test_a_zone_suffix_on_an_ipv4_literal_is_a_name(host: str | bytes) -> None:
+    assert not netguard.is_ip_literal(host)
+    with pytest.raises(NetworkAccessBlocked):
+        socket.getaddrinfo(host, 80, type=socket.SOCK_STREAM)
+
+
+@pytest.mark.parametrize("host", ["fe80::1%lo", "fe80::1%1", b"::1%1"])
+def test_a_zone_on_an_ipv6_literal_is_a_literal(host: str | bytes) -> None:
+    assert netguard.is_ip_literal(host)
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "192.0.2.1", None])
+def test_literals_pass_the_lookup_guard(host: str | None) -> None:
+    assert socket.getaddrinfo(host, 80, type=socket.SOCK_STREAM)
+
+
+def test_loopback_reverse_lookup_and_literal_lookups_pass() -> None:
+    assert socket.gethostbyname("127.0.0.1") == "127.0.0.1"
+    assert socket.gethostbyname_ex("127.0.0.1")[2] == ["127.0.0.1"]
+
+
+def test_is_installed_covers_the_lookup_wrappers(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert netguard.is_installed()
+    for name in ("getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr"):
+        with monkeypatch.context() as patch:
+            patch.setattr(socket, name, lambda *a, **k: None)
+            assert not netguard.is_installed(), name
+    assert netguard.is_installed()
