@@ -18,6 +18,27 @@
 #
 # Ports are published on the loopback interface only. OpenSearch runs single-node with its
 # security plugin off: acceptable only because nothing outside this machine can reach it.
+#
+# M04-9 adds three stand-ins for the file share, extraction and code search work: `samba`, `tika` and
+# `zoekt` (and the one-shot `zoekt-index` tool, profile `tools`, not started by `up`). Nothing in
+# `brain` uses them yet; the item that first uses each adds the dependency. Agents on a shared machine
+# start them with scripts/dev/test-services.sh (unique project name, ephemeral ports), not with the
+# default project. Image choices, as understood when this was written and not re-verified (re-check
+# the licence and maintenance statements before anyone relies on them, M12):
+#   samba   quay.io/samba.org/samba-server:v0.10  the Samba project's own container images (the
+#           samba-in-kubernetes team; build files MIT, Samba GPL-3.0 as installed). Fedora base, 4.24;
+#           ships smbd, smbclient, smbcacls and smbcontrol, so one image is server and test client.
+#           About 770 MB. Pulled for development and tests only; it never enters the `brain` image.
+#   tika    apache/tika:4.3.0  upstream Apache Tika server (Apache-2.0; build files Apache-2.0), the
+#           plain image, not `-full` (no OCR or GIS extras). Ubuntu base, JRE only; it has no curl or
+#           wget, so the healthcheck is a shell-only HTTP request through /dev/tcp.
+#   zoekt   ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963  upstream Zoekt (Apache-2.0;
+#           build files Apache-2.0), Alpine base, non-root. One image holds zoekt-webserver and
+#           zoekt-git-index, so the web server and the indexing tool cannot drift. Zoekt publishes
+#           no release tags; this is the timestamp-and-commit tag of one build (it never moves).
+# Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
+# agents' stacks: the memory limits of the default stack add up to 4992 MiB, no service has more than
+# 2 CPUs. A service over its memory limit is killed by the kernel, not slowed down.
 
 name: brain
 
@@ -33,6 +54,8 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+    mem_limit: 384m
+    cpus: 1
     ports:
       - "127.0.0.1:8000:8000"
     environment:
@@ -83,6 +106,8 @@ services:
       - no-new-privileges:true
     command: ["python", "-m", "brain.core.s3_content_store", "ensure-bucket"]
     restart: "no"
+    mem_limit: 128m
+    cpus: 1
     environment:
       BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
     secrets:
@@ -102,6 +127,8 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     secrets:
       - postgres_password
+    mem_limit: 512m
+    cpus: 1
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -120,6 +147,9 @@ services:
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
       OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    # 512 MiB heap plus off-heap, metaspace and the page cache the node needs: about 1.5 GiB.
+    mem_limit: 1536m
+    cpus: 2
     ports:
       - "127.0.0.1:9200:9200"
     volumes:
@@ -153,6 +183,8 @@ services:
       - /tmp
     secrets:
       - s3_config
+    mem_limit: 512m
+    cpus: 1
     ports:
       - "127.0.0.1:8333:8333"
     volumes:
@@ -164,6 +196,133 @@ services:
       retries: 12
       start_period: 10s
 
+  # Stand-in for a file share (spec section 3): Samba as a standalone server with one share, the
+  # synthetic users and groups of scripts/dev/samba/users.list and one login account, `brain_test`,
+  # whose password is the secret file smb_password (entrypoint.sh gives it to smbpasswd on standard
+  # input). smb.conf refuses SMB1, guests and anonymous listing; NT ACLs are kept in the user.NTACL
+  # extended attribute (acl_xattr), which the named volume's file system takes without extra
+  # capabilities. The share is empty at start; M04-10 creates its own fixture tree.
+  # The server runs as root inside the container (smbd must switch to the account it serves), so the
+  # root file system stays writable (Samba writes its state under /var/lib/samba and /run/samba); every
+  # capability but five is dropped:
+  #   CHOWN, FOWNER  entrypoint.sh gives the share to brain_test; smbd sets owners and modes of files
+  #   SETUID, SETGID smbd serves each session as the logged-in account (force user) and its groups
+  #   DAC_OVERRIDE   read the 0600 secret file mounted from the host, and files the account does not own
+  # No NET_BIND_SERVICE: Docker lets a container bind 445 without it.
+  samba:
+    image: quay.io/samba.org/samba-server:v0.10
+    entrypoint: ["/etc/samba-dev/entrypoint.sh"]
+    command: []
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, SETUID, SETGID, DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1
+    secrets:
+      - smb_password
+    ports:
+      - "127.0.0.1:${BRAIN_SMB_PORT:-1445}:445"
+    volumes:
+      - ./scripts/dev/samba:/etc/samba-dev:ro
+      - samba-share:/share
+    healthcheck:
+      # smbd answers a message on its control socket: a live server, not only an open port.
+      test: ["CMD-SHELL", "smbcontrol -s /etc/samba-dev/smb.conf smbd ping >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  # Apache Tika server: the extraction fallback (spec section 4). The server has no authentication; it
+  # is reachable only from the Compose network and the loopback port. Configuration is the committed
+  # scripts/dev/tika/tika-config.json: no fetchers, emitters or pipes (`allowPipes` false, so /pipes is
+  # 404), no per-request configuration, and the forked parsing JVM has -Xmx512m. The server process
+  # itself is limited to 256 MiB by JDK_JAVA_OPTIONS (set here because the image's entrypoint takes no
+  # JVM arguments; JAVA_TOOL_OPTIONS stays the image's own XML limits). Checked: no URL-fetching header
+  # (fileUrl, fetcherName, fetchKey) is honoured. There is no -enableUnsecureFeatures in Tika 4.
+  # Runs as the image's own non-root user 35002 on a read-only root file system with a 128 MiB /tmp.
+  tika:
+    image: apache/tika:4.3.0
+    command: ["-c", "/etc/tika/tika-config.json"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      JDK_JAVA_OPTIONS: "-Xmx256m"
+    mem_limit: 1024m
+    cpus: 2
+    ports:
+      - "127.0.0.1:${BRAIN_TIKA_PORT:-9998}:9998"
+    volumes:
+      - ./scripts/dev/tika:/etc/tika:ro
+    healthcheck:
+      # The image has neither curl nor wget: a shell-only HTTP request that must answer 200.
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/9998 && printf "GET /version HTTP/1.0\r\nHost: tika\r\n\r\n" >&3 && head -n 1 <&3 | grep -q " 200 "'
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Zoekt web server (code search, spec section 4) over the zoekt-index volume, mounted read-only,
+  # with the JSON API on (-rpc; POST /api/search). Zoekt has NO authentication and returns every
+  # indexed shard to any caller, so the port stays on loopback, and permission filtering is the
+  # platform's job (M08-5), never Zoekt's. No -pprof (the image's default command turns it on).
+  # Non-root (the image's `zoekt` user), read-only root file system, nothing writable.
+  zoekt:
+    image: ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963
+    command: ["zoekt-webserver", "-index", "/data/index", "-rpc", "-listen", ":6070"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1
+    ports:
+      - "127.0.0.1:${BRAIN_ZOEKT_PORT:-6070}:6070"
+    volumes:
+      - zoekt-index:/data/index:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:6070/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  # One-shot tool, not started by `up` (profile `tools`): indexes one Git repository into the volume
+  # the web server reads. Same image and user as `zoekt`, read-only root, writable index volume only.
+  #   docker compose --profile tools run --rm --no-deps -v /path/to/repo:/repos/r:ro zoekt-index \
+  #     zoekt-git-index -index /data/index /repos/r
+  # git sees a repository owned by another user; safe.directory says that is expected here.
+  zoekt-index:
+    image: ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963
+    profiles: [tools]
+    restart: "no"
+    command: ["zoekt-git-index", "-index", "/data/index"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: "*"
+    mem_limit: 512m
+    cpus: 1
+    volumes:
+      - zoekt-index:/data/index
+
 secrets:
   postgres_password:
     file: ./secrets/postgres_password
@@ -173,8 +332,12 @@ secrets:
     file: ./secrets/s3_secret_key
   s3_config:
     file: ./secrets/s3_config.json
+  smb_password:
+    file: ./secrets/smb_password
 
 volumes:
   postgres-data:
   opensearch-data:
   s3-data:
+  samba-share:
+  zoekt-index:

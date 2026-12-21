@@ -1,0 +1,14 @@
+# Synthetic identities for the Samba stand-in (M04-9). NOT real people, groups or organisations:
+# fixed names and numeric IDs so ACL tests are reproducible. One entry per line:
+#   user  <name> <uid> <primary-gid> <login: yes|no>
+#   group <name> <gid>
+# Only entries marked "login yes" may log in, and only with the secret under /run/secrets.
+# The others exist as identities for ACL entries.
+group fs-group-x 20001
+group fs-group-y 20002
+group fs-group-z 20003
+group brain_test 20000
+user brain_test 20000 20000 yes
+user fs-user-a 20101 20001 no
+user fs-user-b 20102 20002 no
+user fs-user-c 20103 20003 no
