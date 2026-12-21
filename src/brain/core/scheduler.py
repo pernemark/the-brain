@@ -1,0 +1,166 @@
+"""The scheduler: enqueue a ``sync`` job per due source schedule and a ``reconcile`` job per due
+reconcile schedule (spec D3, M02-5 criterion 3).
+
+``tick(conn, now, freshness)`` is a function of the clock it is given (UTC, injected: no test
+sleeps). For each enabled source and each schedule it takes the latest due time not after ``now``
+(never a backlog, so the queue holds about one job per enabled source and schedule) and enqueues
+a job with the idempotency key ``sync:<source_id>:<due time>`` or
+``reconcile:<source_id>:<due time>``. The queue's key makes a second tick, or a tick in another
+process, a no-op: ``jobs.enqueue`` re-reads the key after a conflict, which is correct at READ
+COMMITTED, so ``tick`` never runs inside a REPEATABLE READ or SERIALIZABLE transaction. A source
+with a schedule that does not parse is logged (its id and the schedule kind only) and left out;
+the others are scheduled.
+
+D5 and amendment M02-9 1: a reconcile schedule whose longest gap, over the next year, exceeds the
+permission freshness window of the source's connector type cannot keep its evidence fresh. The
+scheduler **warns** (one log record per source and tick: the source id, the connector type and
+both durations) and still schedules the source; a source with no reconcile schedule gets the same
+warning. At start-up it logs one warning per ``BRAIN_PERMISSION_FRESHNESS__<type>`` key whose type
+is not registered (the type only), since such an override can never apply.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Collection
+from contextlib import AbstractAsyncContextManager, suppress
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from brain.core import jobs
+from brain.core.catalog import sources
+from brain.core.catalog.sources import Source
+from brain.core.cron_calc import InvalidCron, longest_gap, previous_at_or_before
+from brain.core.job_types import Clock, read_clock
+from brain.permissions.permission_policy import Freshness
+
+SYNC = "sync"
+RECONCILE = "reconcile"
+logger = logging.getLogger(__name__)
+Connect = Callable[[], AbstractAsyncContextManager[psycopg.AsyncConnection[Any]]]
+Wait = Callable[[float], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class ScheduledJob:
+    kind: str
+    source_id: UUID
+    due: datetime
+    job_id: UUID
+
+
+def job_key(kind: str, source_id: UUID, due: datetime) -> str:
+    """``sync:<source_id>:<due time>`` or ``reconcile:<source_id>:<due time>`` (UTC)."""
+    return f"{kind}:{source_id}:{due.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+
+
+def _fields(**values: object) -> dict[str, dict[str, object]]:
+    return {"fields": dict(values)}
+
+
+def _warn_freshness(source: Source, now: datetime, freshness: Freshness) -> None:
+    window = freshness.window(source.connector_type)
+    gap = None
+    if source.reconcile_schedule is not None:
+        try:
+            gap = longest_gap(source.reconcile_schedule, now)
+        except InvalidCron:
+            gap = None
+    if gap is not None and gap <= window:
+        return
+    logger.warning(
+        "reconcile schedule cannot meet the permission freshness window",
+        extra=_fields(
+            source_id=str(source.id),
+            connector_type=source.connector_type,
+            reconcile_gap_seconds=None if gap is None else int(gap.total_seconds()),
+            freshness_seconds=int(window.total_seconds()),
+        ),
+    )
+
+
+async def _due(
+    conn: psycopg.AsyncConnection[Any],
+    source: Source,
+    kind: str,
+    schedule: str | None,
+    now: datetime,
+) -> ScheduledJob | None:
+    if schedule is None:
+        return None
+    try:
+        due = previous_at_or_before(schedule, now)
+    except InvalidCron:
+        logger.warning(
+            "invalid schedule", extra=_fields(source_id=str(source.id), schedule_kind=kind)
+        )
+        return None
+    job_id = await jobs.enqueue(
+        conn,
+        kind,
+        {"source_id": str(source.id)},
+        job_key(kind, source.id, due),
+        due,
+        clock=lambda: now,
+    )
+    return ScheduledJob(kind, source.id, due, job_id)
+
+
+async def tick(
+    conn: psycopg.AsyncConnection[Any], now: datetime, freshness: Freshness
+) -> list[ScheduledJob]:
+    """Enqueue what is due at ``now``; returns each job (new or already queued) it found due."""
+    now = read_clock(lambda: now)
+    async with conn.transaction():  # one read; each enqueue below is its own transaction
+        enabled = await sources.list_enabled(conn)
+    scheduled: list[ScheduledJob] = []
+    for source in enabled:
+        _warn_freshness(source, now, freshness)
+        for kind, schedule in ((SYNC, source.schedule), (RECONCILE, source.reconcile_schedule)):
+            found = await _due(conn, source, kind, schedule, now)
+            if found is not None:
+                scheduled.append(found)
+    return scheduled
+
+
+def warn_unregistered_overrides(overrides: Collection[str], registered: Collection[str]) -> None:
+    """One warning per freshness override whose connector type is not registered (type only)."""
+    for connector_type in sorted(set(overrides) - set(registered)):
+        logger.warning(
+            "permission freshness override for a connector type that is not registered",
+            extra=_fields(connector_type=connector_type),
+        )
+
+
+async def _stoppable_wait(stop_event: asyncio.Event, seconds: float) -> None:
+    with suppress(TimeoutError):
+        await asyncio.wait_for(stop_event.wait(), timeout=seconds)
+
+
+async def run(
+    connect: Connect,
+    freshness: Freshness,
+    stop_event: asyncio.Event,
+    *,
+    tick_seconds: float,
+    overrides: Collection[str] = (),
+    registered: Collection[str] = (),
+    clock: Clock,
+    wait: Wait | None = None,
+) -> None:
+    """Tick until ``stop_event`` is set. A failing tick (the database away) is logged by class
+    name and tried again at the next one; cancellation is never swallowed."""
+    warn_unregistered_overrides(overrides, registered)
+    pause = wait if wait is not None else (lambda seconds: _stoppable_wait(stop_event, seconds))
+    while not stop_event.is_set():
+        try:
+            async with connect() as conn:
+                await tick(conn, read_clock(clock), freshness)
+        except Exception as exc:
+            logger.warning("scheduler tick failed", extra=_fields(error_class=type(exc).__name__))
+        await pause(tick_seconds)

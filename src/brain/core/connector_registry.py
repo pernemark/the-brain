@@ -188,3 +188,4 @@ class Registry:
 _DEFAULT = Registry()
 register = _DEFAULT.register
 get = _DEFAULT.get
+types = _DEFAULT.types
