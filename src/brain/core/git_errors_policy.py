@@ -15,7 +15,11 @@ MARKERS: tuple[tuple[bytes, Reason], ...] = (
     (b"SSL certificate problem", ("fetch", "tls")),
     (b"SSL: no alternative certificate subject name", ("fetch", "tls")),
     (b"SSL: certificate subject name", ("fetch", "tls")),
-    (b"server certificate verification failed", ("fetch", "tls")),
+    (b"server certificate verification failed", ("fetch", "tls")),  # curl with GnuTLS, older
+    (b"server verification failed", ("fetch", "tls")),  # curl with GnuTLS, newer
+    (b"certificate signer not trusted", ("fetch", "tls")),
+    (b"SSL certificate OpenSSL verify result", ("fetch", "tls")),
+    (b"certificate verify failed", ("fetch", "tls")),
     (b"unable to get local issuer certificate", ("fetch", "tls")),
     (b"gnutls_handshake() failed", ("fetch", "tls")),
     (b"OpenSSL SSL_connect", ("fetch", "tls")),

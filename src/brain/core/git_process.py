@@ -8,8 +8,9 @@ variables for its origin), in its own process group under ``RLIMIT_FSIZE`` and a
 time-out. On time-out, cancellation or a ``watch`` reporting the size bound passed, the group is
 killed and the process reaped; at most ``git_max_processes`` run at once per worker process.
 stdout is read up to its limit, stderr up to :data:`MAX_STDERR`; stderr only chooses a reason
-(``git_errors_policy``) and is dropped. A remote call is traced (``GIT_TRACE2_EVENT``) into a
-private 0700 directory, read (at most 4 MiB) and deleted when the process has exited.
+(``git_errors_policy``) and is dropped. A remote call is traced (``GIT_TRACE2_EVENT``, nesting
+raised: newer Git sends the handshake event deeper than the default 2 regions) into a private 0700
+directory, read (at most 4 MiB) and deleted when the process has exited.
 """
 
 from __future__ import annotations
@@ -207,6 +208,7 @@ class ProcessRunner:
         env = dict(call.env)
         if trace_dir is not None:
             env["GIT_TRACE2_EVENT"] = str(trace_dir / "trace")
+            env["GIT_TRACE2_EVENT_NESTING"] = "16"
         size = call.max_bytes
 
         def limit() -> None:

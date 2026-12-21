@@ -3,6 +3,7 @@ the worker's environment, no hook, no submodule. Real ``git`` against loopback s
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 from pathlib import Path
@@ -10,7 +11,8 @@ from pathlib import Path
 import pytest
 import trustme
 
-from brain.core.git_calls import GitCall
+from brain.core.git_calls import GitCall, GitResult
+from brain.core.git_process import ProcessRunner
 from brain.testing.fake_git import Submodule, add_commits, make_repository
 from tests.core.git_servers import git_server
 from tests.core.git_support import (
@@ -248,6 +250,32 @@ async def test_read_arguments(tmp_path: Path) -> None:
         ["cat-file", "-s", eoo, blob],
         ["cat-file", "blob", eoo, blob],
     ]  # fmt: skip
+
+
+async def test_trace_keeps_nested_events(tmp_path: Path) -> None:
+    """The trace is not cut at Git's default nesting of 2 regions: newer Git (2.5x) writes the
+    fetch's ``negotiated-version`` event inside ``fetch-one`` and ``remote_refs``, which the default
+    would drop. Every traced call here holds an event nested deeper than 2."""
+    from brain.testing.fake_git import local_mirrors
+
+    repo = tmp_path / "repo.git"
+    await make_repository(repo, [{b"a": b"1"}])
+    traces: dict[str, bytes] = {}
+    inner = ProcessRunner(4)
+
+    async def keep(call: GitCall) -> GitResult:
+        result = await inner.run(call)
+        if call.trace_dir is not None:
+            traces[subcommand(call)] = result.trace or b""
+        return result
+
+    url = "https://git.test/org/repo.git"
+    (tmp_path / "m").mkdir()
+    store = local_mirrors(SOURCE, tmp_path / "m", {url: repo}, runner=RecordingRunner(answer=keep))
+    await store.sync("r1", url, branches=["main"])
+    assert sorted(traces) == ["fetch", "ls-remote"]
+    events = [json.loads(line) for line in traces["fetch"].splitlines()]
+    assert max(event.get("nesting", 0) for event in events) > 2
 
 
 async def test_hooks_never_run(ca: trustme.CA, tmp_path: Path) -> None:  # noqa: F811
