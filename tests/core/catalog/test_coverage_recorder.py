@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -279,3 +279,18 @@ async def test_is_fetched_is_true_only_for_a_fetched_revision_of_that_asset(
     assert await revisions.is_fetched(aconn, source_id, "a", "r2") is False  # failed
     assert await revisions.is_fetched(aconn, source_id, "a", "r9") is False  # unknown
     assert await revisions.is_fetched(aconn, source_id, "b", "r1") is False  # another asset
+
+
+async def test_is_fetched_looks_only_at_the_asset_of_the_given_source(
+    aconn: AConn, source_id: UUID
+) -> None:
+    """The same external id and revision in two sources: only the one holding it is true.
+    Mutation: drop the ``a.source_id`` term from the query."""
+    other = (await sources.upsert(aconn, name=f"other-{uuid4()}", connector_type="fake")).id
+    good = RevisionInput("r1", content_hash="a" * 64)
+    await assets.apply_change(
+        aconn, Change(source_id, "a", "added", "k1", path="docs/a.md", revision=good)
+    )
+    await assets.apply_change(aconn, Change(other, "a", "added", "k2", path="docs/a.md"))
+    assert await revisions.is_fetched(aconn, source_id, "a", "r1") is True
+    assert await revisions.is_fetched(aconn, other, "a", "r1") is False
