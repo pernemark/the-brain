@@ -22,6 +22,16 @@ An answer that arrives after the deadline is refused even when the adapter swall
 cancellation and returns a value: the guard asks the timeout itself (``expired()``), not only
 whether ``TimeoutError`` was raised. The guard cannot bound the wait of an adapter that swallows
 the cancellation and never returns; no answer is used then either.
+
+A ``BaseException`` that is not an ``Exception`` is decided by
+:func:`brain.core.guard_exceptions.propagates`, asked only after the guard's own time-out context
+has exited: cancellation and interpreter exits propagate unchanged, and anything else (a custom
+subclass, ``GeneratorExit``, a group) gets the guard's fixed answer unless the surrounding task is
+being cancelled. So ``close()`` on a guard coroutine suspended in the adapter raises the guard's
+error instead of closing quietly; nothing in the core closes one that way. On Python 3.12,
+``asyncio.timeout`` turns only a ``CancelledError`` of exactly that class into ``TimeoutError``: a
+real ``CancelledError`` subclass an adapter raises after the guard's own time-out fired propagates
+as a cancellation, by intent (cancellation is never swallowed, and no answer is used).
 Nothing here decides what a subject may see. Error messages are fixed text: they never carry an
 identity, a principal or a credential.
 """
@@ -34,6 +44,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
+from brain.core import guard_exceptions
 from brain.core.principals import (
     RESERVED_NAMESPACES,
     InvalidPrincipal,
@@ -141,8 +152,10 @@ async def map_principals(
             answer = await provider.principals_for(identity)
         # False if the provider swallowed the cancellation and answered after the deadline.
         answered = not cm.expired()
-    except Exception:
-        pass  # raised below, outside this block: the provider's error is not even the context
+    except BaseException as error:  # decided after the time-out context exited
+        if guard_exceptions.propagates(error, guard_exceptions.cancelling()):
+            raise
+        # Otherwise raised below, outside this block: the provider's error is not even the context.
     if not answered:
         raise MappingUnavailable("the mapping provider is unavailable") from None
     if type(answer) is not frozenset:
@@ -177,6 +190,8 @@ async def authenticate(
             checked = Caller(caller.kind, caller.identity, caller.expires_at)
             if now() < checked.expires_at:
                 return checked
-    except Exception:
-        pass  # raised below, outside this block: the adapter's error is not even the context
+    except BaseException as error:  # decided after the time-out context exited
+        if guard_exceptions.propagates(error, guard_exceptions.cancelling()):
+            raise
+        # Otherwise raised below, outside this block: the adapter's error is not even the context.
     raise AuthenticationFailed("authentication failed") from None
