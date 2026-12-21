@@ -4,8 +4,9 @@ Connectors import only ``brain.core.connector_api`` (ADR 0003 rule 1), never ``b
 the catalog, so everything a connector needs about its source travels here: the source id, the
 connector type, a read-only deep copy of ``config``, the platform limits, and a
 :class:`~brain.core.secret_refs.SecretReader` scoped to the names under this source's ``*_ref``
-keys. ``repr`` and ``str`` show the id
-and type only; no config value or secret appears in them.
+keys, and the :class:`~brain.core.fetch_client.Fetcher` the core built for this source (the only
+way a connector reaches the network; by default ``no_network()``, which reaches nothing).
+``repr`` and ``str`` show the id and type only; no config value or secret appears in them.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from uuid import UUID
 from brain.core.connector_errors import InvalidValue, SecretUnavailable
 from brain.core.connector_fields import text
 from brain.core.exact_types import is_exactly
+from brain.core.fetch_client import Fetcher, no_network
 from brain.core.secret_refs import Secret, SecretReader, is_secret_name
 
 DEFAULT_MAX_ITEM_BYTES = 50 * 1024 * 1024
@@ -87,6 +89,7 @@ class Source:
     config: Mapping[str, Any]
     secrets: SecretReader = field(compare=False)
     limits: SourceLimits = field(default_factory=SourceLimits)
+    fetcher: Fetcher = field(default_factory=no_network, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.id) is not UUID:
@@ -98,6 +101,8 @@ class Source:
             raise InvalidValue("secrets must be a SecretReader")
         if type(self.limits) is not SourceLimits:
             raise InvalidValue("limits must be SourceLimits")
+        if type(self.fetcher) is not Fetcher:
+            raise InvalidValue("fetcher must be the core's Fetcher")
         config = frozen_copy(self.config)
         object.__setattr__(self, "config", config)
         # The connector reaches only the secrets this source's own config names.

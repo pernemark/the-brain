@@ -32,6 +32,53 @@ CALLER_FACING = ("api", "search", "extraction", "connectors", "other")  # sample
 # The S3 client library is imported by the S3 content store adapter only (M02-3, ADR 0003 rule 5).
 S3_CLIENT_LIBRARIES = ("boto3", "botocore", "aiobotocore", "s3transfer")
 S3_ADAPTER_PATH = ("core", "s3_content_store.py")
+# M04-1 criterion 16: connectors open no connection of their own; the HTTP and TLS libraries are
+# imported by the fetch layer's transport only.
+NETWORK_MODULES = (
+    "socket",
+    "ssl",
+    "http.client",
+    "http.server",
+    "urllib.request",
+    "urllib3",
+    "httpx",
+    "httpcore",
+    "h11",
+    "h2",
+    "aiohttp",
+    "requests",
+    "websockets",
+    "ftplib",
+    "smtplib",
+    "telnetlib",
+    "xmlrpc",
+    "subprocess",
+    "ctypes",
+    "multiprocessing",
+    "pty",
+)
+OS_PROCESS_CALLS = tuple(
+    f"{kind}{suffix}"
+    for kind, suffixes in (
+        ("exec", ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")),
+        ("spawn", ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")),
+    )
+    for suffix in suffixes
+) + ("posix_spawn", "posix_spawnp")
+NETWORK_CALLS = (
+    "open_connection",
+    "open_unix_connection",
+    "create_connection",
+    "create_datagram_endpoint",
+    "create_unix_connection",
+    "sock_connect",
+    "getaddrinfo",
+    "system",
+    "popen",
+    *OS_PROCESS_CALLS,
+)
+TRANSPORT_LIBRARIES = ("httpcore", "h11", "ssl")
+TRANSPORT_PATH = ("core", "fetch_transport.py")
 IO_MODULES = (
     "socket",
     "ssl",
@@ -345,6 +392,62 @@ def check_s3_client(root: Path) -> list[Violation]:
     return found
 
 
+def network_calls(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    """(line, name) of each call of a banned name: as an attribute of anything, as a bare name, or
+    through ``getattr`` with a literal name."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = (
+            func.attr
+            if isinstance(func, ast.Attribute)
+            else func.id
+            if isinstance(func, ast.Name)
+            else ""
+        )
+        if name in NETWORK_CALLS:
+            yield node.lineno, name
+        elif (
+            name in NAMED_ATTRIBUTE_CALLS
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value in NETWORK_CALLS
+        ):
+            yield node.lineno, str(node.args[1].value)
+
+
+def check_network(root: Path) -> list[Violation]:
+    """Connectors open no network connection or process of their own (M04-1 criterion 16).
+
+    A module under ``brain.connectors`` imports none of :data:`NETWORK_MODULES` and calls none of
+    :data:`NETWORK_CALLS` (on anything, by name or through ``getattr``); it reaches HTTP through
+    ``source.fetcher`` and other protocols through ``Fetcher.pin``'s addresses. Under
+    ``src/brain``, ``httpcore``, ``h11`` and ``ssl`` are imported only by the fetch transport.
+    The rule guards against mistakes, not against hostile in-process code (as the private-access
+    rule says): code that builds a name at run time is out of its reach.
+    """
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        connector = len(parts) >= 3 and parts[1] == "connectors"
+        transport = path.relative_to(root).parts == TRANSPORT_PATH
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                if connector:
+                    detail = "dynamic import without a literal name"
+                    found.append(Violation(shown, ref.line, "network", detail))
+                continue
+            if connector and any(under(ref.name, banned) for banned in NETWORK_MODULES):
+                found.append(Violation(shown, ref.line, "network", f"imports {ref.name}"))
+            elif not transport and any(under(ref.name, lib) for lib in TRANSPORT_LIBRARIES):
+                found.append(Violation(shown, ref.line, "network", f"imports {ref.name}"))
+        if connector:
+            for line, name in network_calls(tree):
+                found.append(Violation(shown, line, "network", f"calls {name}"))
+    return found
+
+
 def mentions_coverage(name: str) -> bool:
     """A name that can stand for the raw counts (the pure ``coverage_policy`` is allowed)."""
     lowered = name.lower()
@@ -500,6 +603,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "pure": check_pure_modules,
     "line-cap": check_line_cap,
     "s3-client": check_s3_client,
+    "network": check_network,
     "coverage-counts": check_coverage_counts,
     "exact-type": check_exact_type,
 }
@@ -1056,6 +1160,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "connectors/github/p.py": "def f(source):\n    return source.secrets._read\n",
             "api/counts.py": "from brain.core import coverage\n",
             "core/connector_x.py": "def f(x: object) -> bool:\n    return type(x) == str\n",
+            "connectors/github/n.py": "import socket\n",
         },
     )
     assert {rule for rule, check in RULES.items() if check(root)} == set(RULES)
@@ -1156,3 +1261,85 @@ def test_exact_type_rule_covers_only_the_value_checking_modules(tmp_path: Path) 
     }
     violations = check_exact_type(build_tree(tmp_path, files))
     assert [v.path for v in violations] == ["brain/core/guard_exceptions.py"]
+
+
+# --- M04-1 criterion 16: connectors open no connections of their own ------------------------
+
+NETWORK_BAD = {f"import {name}": f"import {name}\n" for name in NETWORK_MODULES} | {
+    f"from {name}": f"from {name} import x\n" for name in NETWORK_MODULES
+}
+NETWORK_BAD |= {
+    "submodule": "import urllib3.util\n",
+    "inside a function": "def f() -> None:\n    import socket\n",
+    "dynamic literal": 'import importlib\nimportlib.import_module("socket")\n',
+    "dynamic non-literal": "import importlib\nimportlib.import_module(name)\n",
+    "__import__": '__import__("httpx")\n',
+}
+NETWORK_BAD |= {f"call .{name}": f"def f(x):\n    return x.{name}(1)\n" for name in NETWORK_CALLS}
+NETWORK_BAD |= {f"call {name}": f"def f():\n    return {name}(1)\n" for name in NETWORK_CALLS}
+NETWORK_BAD |= {
+    "os.system": "import os\n\n\ndef f():\n    os.system('x')\n",
+    "asyncio.open_connection": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.open_connection('h', 1)\n",
+    "loop.getaddrinfo": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.get_running_loop().getaddrinfo('h', 1)\n",
+    "getattr literal": "import os\n\n\ndef f():\n    getattr(os, 'popen')('x')\n",
+}
+
+
+@pytest.mark.parametrize("source", NETWORK_BAD.values(), ids=NETWORK_BAD.keys())
+def test_network_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/web/client.py": source})
+    assert check_network(root)
+
+
+NETWORK_GOOD = {
+    "the contract": "from brain.core.connector_api import Fetcher, Source\n",
+    "the fetcher": "async def f(source, url):\n    return await source.fetcher.get(url)\n",
+    "pin": "async def f(source):\n    return await source.fetcher.pin('files.test', 445)\n",
+    "stdlib without network": "import json\nimport zlib\nimport urllib.parse\nimport http\n",
+    "names that only look alike": "import sockets_extra\nimport requests_toolbelt_x\n",
+    "a method named like no banned call": "def f(cursor):\n    return cursor.execute('x')\n",
+}
+
+
+@pytest.mark.parametrize("source", NETWORK_GOOD.values(), ids=NETWORK_GOOD.keys())
+def test_network_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/web/client.py": source})
+    assert check_network(root) == []
+
+
+def test_network_rule_reports_file_and_line(tmp_path: Path) -> None:
+    source = "import json\n\n\ndef f(x):\n    return x.create_connection(1)\n"
+    root = build_tree(tmp_path, {"connectors/web/client.py": source})
+    assert check_network(root) == [
+        Violation("brain/connectors/web/client.py", 5, "network", "calls create_connection")
+    ]
+
+
+def test_network_rule_ignores_other_packages_for_connector_bans(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {
+            "core/fetch_resolver.py": "import socket\n\n\ndef f(loop):\n    loop.getaddrinfo()\n",
+            "testing/netguard.py": "import socket\nimport subprocess\n",
+            "connectors/__init__.py": "",
+        },
+    )
+    assert check_network(root) == []
+
+
+@pytest.mark.parametrize("library", TRANSPORT_LIBRARIES)
+def test_transport_libraries_only_in_the_transport(tmp_path: Path, library: str) -> None:
+    files = {
+        "core/fetch_transport.py": f"import {library}\n",
+        "core/fetch_client.py": f"import {library}\n",
+        "testing/fake_fetch.py": f"from {library} import x\n",
+        "api/app.py": f"import {library}.sub\n",
+    }
+    shown = {v.path for v in check_network(build_tree(tmp_path, files))}
+    assert shown == {
+        "brain/core/fetch_client.py",
+        "brain/testing/fake_fetch.py",
+        "brain/api/app.py",
+    }
