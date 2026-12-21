@@ -294,3 +294,13 @@ def test_module_is_data_with_registry_comments() -> None:
         lines = [line for line in handle if line.strip().startswith(("_V4(", "_V6("))]
     assert lines
     assert all("#" in line for line in lines)
+
+
+def test_module_tables_are_the_spec_tables() -> None:
+    """Each table row is named even when a broader rule covers it (``::1`` and ``fc00::/7`` are
+    outside 2000::/3 and internal anyway): the tables are the documented list, row for row."""
+    module_forbidden = address_policy.FORBIDDEN_V4 + address_policy.FORBIDDEN_V6
+    module_internal = address_policy.INTERNAL_V4 + address_policy.INTERNAL_V6
+    assert list(module_forbidden) == FORBIDDEN_NETS
+    assert list(module_internal) == INTERNAL_NETS
+    assert list(address_policy.EMBEDDED_V4) == EMBEDDING

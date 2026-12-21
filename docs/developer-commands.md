@@ -94,6 +94,27 @@ that leases jobs and dispatches them by kind to handlers (`async def handler(job
   `heartbeat_seconds`, so concurrency is bounded by the pool (M02-5: `BRAIN_DATABASE_POOL_MAX // 2`). Setting `stop_event` stops leasing and lets running jobs finish;
   cancelling `run` cancels the handlers and re-raises `CancelledError`, and the job is leased again when its lease expires.
 
+## Fetch layer (outbound HTTP)
+
+Connectors reach the network only through `Source.fetcher` (M04-1, `brain.core.connector_api.Fetcher`): every hop's URL, port and
+every DNS answer are checked before a socket opens, the connection goes to the checked address, and TLS verifies the host name.
+Settings (JSON for lists, as for every `BRAIN_*` list):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_FETCH_ALLOW` | `[]` | Operator allow-list for internal addresses: a list of `{"sources": [<source id>, ...], "host": "<name or literal>", "ports": [...], "networks": ["10.1.2.0/24", ...], "plain_http_credentials": false}`. An entry never permits a `forbidden` address (link-local, metadata, multicast, unspecified) |
+| `BRAIN_FETCH_PORTS` | `[80,443]` | Ports any public host may use; others only through an entry |
+| `BRAIN_FETCH_CONNECT_TIMEOUT_SECONDS` | `10` | Per connection (at most 60) |
+| `BRAIN_FETCH_READ_TIMEOUT_SECONDS` | `30` | Per read (at most 300) |
+| `BRAIN_FETCH_TOTAL_TIMEOUT_SECONDS` | `120` | Whole request, redirects included (at most 900) |
+| `BRAIN_FETCH_DNS_TIMEOUT_SECONDS` | `5` | Per resolution (at most 30) |
+| `BRAIN_FETCH_MAX_REDIRECTS` | `5` | 0 to 10 |
+| `BRAIN_FETCH_CA_FILE` | none | Extra PEM CA file, added to the system's compiled-in trust store (the `SSL_CERT_*` variables are ignored) |
+| `BRAIN_FETCH_USER_AGENT` | `brain/<version>` | Visible ASCII, at most 200 characters |
+
+The layer ignores every proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `.netrc`. Tests use
+`brain.testing.fake_fetch` (`replay_fetcher`, `ReplayTransport`, `FakeResolver`): recorded exchanges, synthetic names, no network.
+
 ## Container image
 
 ```bash

@@ -6,11 +6,14 @@ import pytest
 
 from brain.core import fetch_header_policy, text_policy
 from brain.core.connector_errors import FetchRefused, InvalidValue
-from brain.core.fetch_header_policy import LAYER_HEADERS, MAX_HEADER_VALUE_BYTES
+from brain.core.fetch_header_policy import LAYER_HEADERS
 from brain.testing.fake_fetch import Exchange
 from tests.core.fetch_support import SITE, ok, redirect, rig
 
 pytestmark = pytest.mark.anyio
+
+# The criterion's bound, written out so a change to the module's constant turns a test red.
+MAX_HEADER_VALUE_BYTES = 8 * 1024
 
 BAD_VALUES = {
     "nul": "a\x00b",
