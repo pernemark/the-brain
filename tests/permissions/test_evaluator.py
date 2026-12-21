@@ -368,3 +368,27 @@ async def test_the_failure_log_names_only_the_error_class(caplog: pytest.LogCapt
     await evaluator.decide(conn, ALICE, scope(uuid4()), uuid4(), freshness=FRESHNESS)
     assert "RuntimeError" in caplog.text
     assert "secret-group" not in caplog.text
+
+
+class CountingConn:
+    """Passes statements to a real connection and counts them."""
+
+    def __init__(self, conn: AConn) -> None:
+        self.conn = conn
+        self.statements = 0
+
+    async def execute(self, *args: Any, **kwargs: Any) -> Any:
+        self.statements += 1
+        return await self.conn.execute(*args, **kwargs)
+
+
+async def test_one_query_per_call(world: World) -> None:
+    assets = [await _visible_public(world), await _no_grant(world), await _stale(world)]
+    counting = CountingConn(world.conn)
+    conn: Any = counting
+    got = await evaluator.decide(conn, ALICE, run_scope(world), assets[0], freshness=FRESHNESS)
+    assert got.visible
+    assert counting.statements == 1
+    shown = await evaluator.visible(conn, ALICE, run_scope(world), assets, freshness=FRESHNESS)
+    assert shown == {assets[0]}
+    assert counting.statements == 2
