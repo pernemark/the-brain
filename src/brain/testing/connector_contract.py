@@ -54,6 +54,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from brain.core.connector_api import Change, Checkpoint, Connector, Source
+from brain.testing import connector_contract_discovery as discovery_rules
 from brain.testing import connector_contract_values as values
 from brain.testing.connector_contract_checks import Checks, ContractFailure, declared
 
@@ -211,7 +212,7 @@ async def run_contract(
         for external_id in sorted((set(step.principals) | step.unknown) - set(last)):
             await checks.permissions(connector, step, external_id, deleted=False)
     final = scenario.steps[-1]
-    discovered = await checks.discovery(make_connector(), final)
+    discovered = await discovery_rules.discovery(checks, make_connector(), final)
     await _check_replay_earlier(make_connector, scenario.source, history)
     if total and (checks.fetched == 0 or checks.evidence == 0):
         raise ContractFailure(
