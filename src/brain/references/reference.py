@@ -41,6 +41,8 @@ REFERENCE_KINDS: frozenset[str] = frozenset(
         "sql_foreign_key",
         "sql_table_use",
         "sql_column_use",
+        "scip_definition",
+        "scip_reference",
     }
 )
 TARGET_PREFIXES = MappingProxyType(
@@ -64,6 +66,8 @@ TARGET_PREFIXES = MappingProxyType(
         "sql_foreign_key": "sql:",
         "sql_table_use": "sql:",
         "sql_column_use": "sql:",
+        "scip_definition": "scip:",
+        "scip_reference": "scip:",
     }
 )
 DROP_REASONS: frozenset[str] = frozenset(
@@ -84,6 +88,9 @@ DROP_REASONS: frozenset[str] = frozenset(
         "statement",
         "unsupported",
         "type",
+        "local",
+        "symbol",
+        "range",
     }
 )
 _ANCHOR_CLASSES: tuple[type, ...] = get_args(Anchor)
@@ -121,6 +128,21 @@ class Reference:
             raise InvalidReference("reference qualifier is not valid")
 
 
+def check_dropped(dropped: tuple[tuple[str, int], ...]) -> None:
+    """``dropped`` is ``(reason, count)`` pairs, reasons in ``DROP_REASONS``, sorted, distinct,
+    counts at least 1; else :class:`InvalidReference`."""
+    last = ""
+    for pair in dropped:
+        if type(pair) is not tuple or len(pair) != 2:
+            raise InvalidReference("dropped counts are not valid")
+        reason, count = pair
+        if not (is_exactly(reason, str) and is_exactly(count, int)):
+            raise InvalidReference("dropped counts are not valid")
+        if reason not in DROP_REASONS or count < 1 or reason <= last:
+            raise InvalidReference("dropped counts are not valid")
+        last = reason
+
+
 @dataclass(frozen=True, slots=True)
 class Parsed:
     """References in document order, each distinct one once; ``dropped`` counts refused
@@ -137,13 +159,4 @@ class Parsed:
             raise InvalidReference("references are not valid")
         if type(self.dropped) is not tuple or type(self.truncated) is not bool:
             raise InvalidReference("parse result is not valid")
-        last = ""
-        for pair in self.dropped:
-            if type(pair) is not tuple or len(pair) != 2:
-                raise InvalidReference("dropped counts are not valid")
-            reason, count = pair
-            if not (is_exactly(reason, str) and is_exactly(count, int)):
-                raise InvalidReference("dropped counts are not valid")
-            if reason not in DROP_REASONS or count < 1 or reason <= last:
-                raise InvalidReference("dropped counts are not valid")
-            last = reason
+        check_dropped(self.dropped)
