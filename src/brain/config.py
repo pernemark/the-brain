@@ -27,6 +27,10 @@ MAX_PERMISSION_FRESHNESS_SECONDS = 366 * 86_400
 DEFAULT_PERMISSION_CACHE_SECONDS = 60
 MAX_PERMISSION_CACHE_SECONDS = 3_600
 
+# The size an item may have before the engine does not store it: 50 MiB by default, at most 4 GiB.
+DEFAULT_MAX_ITEM_BYTES = 50 * 1024 * 1024
+MAX_MAX_ITEM_BYTES = 4 * 1024 * 1024 * 1024
+
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
@@ -91,6 +95,17 @@ class Settings(BaseSettings):
     permission_cache_seconds: int = Field(
         default=DEFAULT_PERMISSION_CACHE_SECONDS, ge=0, le=MAX_PERMISSION_CACHE_SECONDS
     )
+
+    # The sync engine (M02-5). The scheduler checks for due sources every
+    # `scheduler_tick_seconds`; a change batch is processed in one transaction and may hold at
+    # most `sync_batch_size` changes; an item over `max_item_bytes` is not stored (recorded
+    # `skipped`, reason `max_item_bytes`). `worker_concurrency` is the number of sync and reconcile
+    # handlers that run at once: each needs two pool connections, so it is at most
+    # `database_pool_max // 2` (the worker refuses to start otherwise).
+    scheduler_tick_seconds: float = Field(default=15.0, ge=1, le=3600)
+    sync_batch_size: int = Field(default=1000, ge=1, le=100_000)
+    max_item_bytes: int = Field(default=DEFAULT_MAX_ITEM_BYTES, ge=1, le=MAX_MAX_ITEM_BYTES)
+    worker_concurrency: int = Field(default=1, ge=1, le=50)
 
     @model_validator(mode="after")
     def _pool_bounds(self) -> Settings:

@@ -330,11 +330,15 @@ async def test_every_other_contract_violation_stays_as_it_is() -> None:
     assert str(own.value) == "own violation"
 
 
-async def test_the_fakes_own_size_refusal_is_unchanged() -> None:
-    """The M02-2 fake raises ``ConnectorError`` over the limit; its behaviour is kept."""
-    with pytest.raises(ConnectorError) as info:
+async def test_the_fake_raises_item_too_large_over_the_limit() -> None:
+    """M02-5 amendment M02-10 2: the fake models a real connector, which raises ``ItemTooLarge``
+    (a ``ContractViolation``); the registry hands on its own, with fixed text."""
+    with pytest.raises(ItemTooLarge) as info:
+        await FakeConnector(backend()).fetch(limited(4), ItemRef("a"))
+    assert str(info.value) == "the item exceeds the size limit"  # the fake's own
+    with pytest.raises(ItemTooLarge) as checked_info:
         await checked(FakeConnector).fetch(limited(4), ItemRef("a"))
-    assert not isinstance(info.value, ContractViolation)
+    assert str(checked_info.value) == "the item is larger than the source's item size limit"
 
 
 async def test_valid_results_pass_through() -> None:
