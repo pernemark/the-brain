@@ -23,11 +23,22 @@ strict bounded JSON (``json_policy``), status and rate-limit rules (``status_pol
 ``rate_policy``), all-or-nothing pagination (``paging_policy``) and fixed-text errors
 (``rest_errors``). The ``*_policy`` modules stay pure; ``rest_client`` does the I/O through the
 source's fetcher and logs one fixed record per failed call (no URL, body or secret).
+
+The connector (M05-3) is :class:`GitHubConnector` (``connector``): one item and one collection
+``repo/<id>`` per repository of the configured organisations (``sync_config_policy``), read by
+login after the organisation's numeric id is checked (``inventory``); ids, paths, links, revisions
+and the repository view are ``repository_policy``. :func:`repository_permissions`
+(``evidence_reads``) reads one repository's evidence by numeric id, without a conditional request
+and with ``read_at`` taken first, and hands every listing unchanged to :func:`repository_evidence`.
+An incomplete or unreadable inventory raises (``sync_errors``), so reconcile deletes nothing.
 """
 
 from __future__ import annotations
 
+from brain.connectors.github.connector import CHANGES_PER_BATCH, GitHubConnector
 from brain.connectors.github.evidence_policy import MAX_PRINCIPALS, repository_evidence
+from brain.connectors.github.evidence_reads import repository_permissions
+from brain.connectors.github.inventory import MAX_REPOSITORIES
 from brain.connectors.github.principal_ids_policy import (
     CONNECTOR_TYPE,
     NAMESPACE,
@@ -47,14 +58,22 @@ from brain.connectors.github.rest_errors import (
     RateLimited,
 )
 from brain.connectors.github.rest_values import ApiObject, NotModified
+from brain.connectors.github.sync_errors import (
+    ListingIncomplete,
+    ListingInvalid,
+    ListingUnavailable,
+    ScopeMismatch,
+)
 from brain.connectors.github.unknown_policy import MESSAGES
 
 __all__ = [
+    "CHANGES_PER_BATCH",
     "CONNECTOR_TYPE",
     "MAX_ENTRIES",
     "MAX_PAGES",
     "MAX_PAGE_BYTES",
     "MAX_PRINCIPALS",
+    "MAX_REPOSITORIES",
     "MESSAGES",
     "NAMESPACE",
     "ApiError",
@@ -64,14 +83,20 @@ __all__ = [
     "ConfigInvalid",
     "CredentialProvider",
     "GitHubClient",
+    "GitHubConnector",
     "Listing",
+    "ListingIncomplete",
+    "ListingInvalid",
+    "ListingUnavailable",
     "NotModified",
     "RateLimited",
+    "ScopeMismatch",
     "TeamTree",
     "TokenCredentials",
     "instance_users_principal",
     "org_members_principal",
     "repository_evidence",
+    "repository_permissions",
     "team_principal",
     "user_principal",
 ]

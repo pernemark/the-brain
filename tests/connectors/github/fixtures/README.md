@@ -28,3 +28,14 @@ GitHub or any other server; `api.github.com` appears only as a replayed host tha
 | `collaborators_run1.json`, `collaborators_run2.json` | the same two-page listing twice: page 1 unchanged (same ETag), page 2 one entry shorter |
 | `object_repository.json` | `GET /repositories/1001` with an `ETag` |
 | `redirect_other_origin.json` | a 307 from the API to `https://other.test/...`, which answers 200 |
+
+## `sync/` (M05-3)
+
+The files under `sync/` are hand-written replay exchanges in the same format as `rest/`, written once by a short script
+from made-up values (organisations `synthetic-org` 500 and `synthetic-org-2` 600, repositories 1001 and up, users 7, 8,
+9 and 40, teams 1 to 21; every repository link is under `example.test`). Nothing is recorded from GitHub, from any real account or from any other server.
+
+| File | Shape of |
+| --- | --- |
+| `two_organisations.json` | the organisation checks and repository listings of two configured organisations, two pages each |
+| `private_repository.json` | `GET /repositories/1001` (private), its collaborators (two pages; 40 without pull), its teams (10 with read, 20 without) and the organisation's team tree (1 > 10 > 11 > 12, 1 > 15, 20 > 21) |

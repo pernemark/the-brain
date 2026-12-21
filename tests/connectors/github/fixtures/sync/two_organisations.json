@@ -1,0 +1,69 @@
+{
+  "synthetic": true,
+  "exchanges": [
+    {
+      "method": "GET",
+      "url": "https://api.github.com/orgs/synthetic-org",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "{\"login\":\"synthetic-org\",\"id\":500,\"type\":\"Organization\"}"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/orgs/synthetic-org/repos?type=all&sort=created&direction=asc&per_page=100",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ],
+        [
+          "Link",
+          "<https://api.github.com/orgs/synthetic-org/repos?type=all&sort=created&direction=asc&per_page=100&page=2>; rel=\"next\""
+        ]
+      ],
+      "body": "[{\"id\":1001,\"name\":\"synthetic-repo-1001\",\"owner\":{\"login\":\"synthetic-org\",\"id\":500,\"type\":\"Organization\"},\"private\":true,\"visibility\":\"private\",\"disabled\":false,\"archived\":false,\"description\":\"Synthetic repository 1001\",\"default_branch\":\"main\",\"updated_at\":\"2026-05-01T10:00:00Z\",\"pushed_at\":\"2026-05-01T10:00:00Z\",\"html_url\":\"https://example.test/synthetic-org/1001\"},{\"id\":1002,\"name\":\"synthetic-repo-1002\",\"owner\":{\"login\":\"synthetic-org\",\"id\":500,\"type\":\"Organization\"},\"private\":false,\"visibility\":\"public\",\"disabled\":false,\"archived\":false,\"description\":\"Synthetic repository 1002\",\"default_branch\":\"main\",\"updated_at\":\"2026-05-01T10:00:00Z\",\"pushed_at\":\"2026-05-01T10:00:00Z\",\"html_url\":\"https://example.test/synthetic-org/1002\"}]"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/orgs/synthetic-org/repos?type=all&sort=created&direction=asc&per_page=100&page=2",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "[{\"id\":1003,\"name\":\"synthetic-repo-1003\",\"owner\":{\"login\":\"synthetic-org\",\"id\":500,\"type\":\"Organization\"},\"private\":true,\"visibility\":\"internal\",\"disabled\":false,\"archived\":false,\"description\":\"Synthetic repository 1003\",\"default_branch\":\"main\",\"updated_at\":\"2026-05-01T10:00:00Z\",\"pushed_at\":\"2026-05-01T10:00:00Z\",\"html_url\":\"https://example.test/synthetic-org/1003\"}]"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/orgs/synthetic-org-2",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "{\"login\":\"synthetic-org-2\",\"id\":600,\"type\":\"Organization\"}"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/orgs/synthetic-org-2/repos?type=all&sort=created&direction=asc&per_page=100",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "[{\"id\":2001,\"name\":\"synthetic-repo-2001\",\"owner\":{\"login\":\"synthetic-org-2\",\"id\":600,\"type\":\"Organization\"},\"private\":true,\"visibility\":\"private\",\"disabled\":false,\"archived\":false,\"description\":\"Synthetic repository 2001\",\"default_branch\":\"main\",\"updated_at\":\"2026-05-01T10:00:00Z\",\"pushed_at\":\"2026-05-01T10:00:00Z\",\"html_url\":\"https://example.test/synthetic-org-2/2001\"}]"
+    }
+  ]
+}
