@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_validator
+from pydantic.functional_validators import PlainValidator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from brain import __version__
@@ -20,6 +21,8 @@ from brain.core import embeddings_endpoint, fetch_header_policy
 from brain.core.embeddings_errors import InvalidEmbeddingSpace
 from brain.core.embeddings_space import EmbeddingSpace
 from brain.core.fetch_config import FetchAllow, Port, Seconds, no_bool_items, no_bool_number
+from brain.core.secret_names_policy import is_secret_name
+from brain.core.trusted_proxy_policy import Network, trusted_network
 
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _IPV4 = re.compile(r"[0-9]+(\.[0-9]+){3}")
@@ -38,6 +41,7 @@ DEFAULT_MAX_ITEM_BYTES = 50 * 1024 * 1024
 MAX_MAX_ITEM_BYTES = 4 * 1024 * 1024 * 1024
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+Count = Annotated[int, BeforeValidator(no_bool_number)]
 
 
 def _no_bool(value: object) -> object:
@@ -74,6 +78,18 @@ class Settings(BaseSettings):
     http_port: int = Field(default=8000, ge=1, le=65535)
     log_level: LogLevel = "INFO"
     secrets_dir: Path = Path("/run/secrets")
+
+    # The API (M12-10, `brain.api.rate_limiter`): per-process limits checked before authentication,
+    # the proxies whose X-Forwarded-For is read, and the bound on how long a run holds its snapshot.
+    api_rate_limit_per_second: Seconds = Field(default=20.0, gt=0, le=10_000)
+    api_rate_limit_burst: Count = Field(default=40, ge=1, le=100_000)
+    api_auth_failure_per_second: Seconds = Field(default=0.2, gt=0, le=100)
+    api_auth_failure_burst: Count = Field(default=10, ge=1, le=10_000)
+    api_rate_limit_clients: Count = Field(default=10_000, ge=100, le=1_000_000)
+    api_trusted_proxies: list[Annotated[Network, PlainValidator(trusted_network)]] = Field(
+        default_factory=list, max_length=64
+    )
+    api_run_timeout_seconds: Seconds = Field(default=10.0, ge=1, le=300)
 
     # PostgreSQL (ADR 0001). The password is the secret file `database_password`, never a setting.
     database_host: str = Field(default="127.0.0.1", min_length=1)
@@ -161,8 +177,6 @@ class Settings(BaseSettings):
     @field_validator("embeddings_credential_ref")
     @classmethod
     def _embeddings_credential_ref(cls, value: str | None) -> str | None:
-        from brain.core.secret_refs import is_secret_name  # it imports this module
-
         if value is not None and not is_secret_name(value):
             raise ValueError("embeddings_credential_ref is not a valid secret name")
         return value

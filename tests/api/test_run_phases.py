@@ -135,7 +135,7 @@ async def test_scope_in_reads_in_the_callers_snapshot_only(db_url: str, aconn: A
     fake = FakeAuthenticator()
     config = RunIdentityConfig(fake, MAPPING, connections_to(db_url))
     run = await authenticate_run(config, [f"Bearer {fake.issue('user', 'alice', HOUR)}"], [])
-    async with config.connections() as conn, snapshot(conn):
+    async with config.connections() as conn, snapshot(conn, statement_timeout_ms=10_000):
         ctx = await scope_in(conn, run)
         cursor = await conn.execute(b"SELECT pg_current_xact_id_if_assigned()")
         assert await cursor.fetchone() == (None,)
@@ -202,7 +202,7 @@ async def test_scope_in_refusals_have_no_context(db_url: str) -> None:
     fake = FakeAuthenticator()
     config = RunIdentityConfig(fake, MAPPING, connections_to(db_url))
     run = await authenticate_run(config, [f"Bearer {fake.issue('service', 'nobody', HOUR)}"], [])
-    async with config.connections() as conn, snapshot(conn):
+    async with config.connections() as conn, snapshot(conn, statement_timeout_ms=10_000):
         with pytest.raises(HTTPException) as raised:
             await scope_in(conn, run)
     assert raised.value.status_code == 403

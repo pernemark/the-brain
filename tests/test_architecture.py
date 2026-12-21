@@ -21,7 +21,19 @@ SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "brain"
 MAX_LINES = 300
 CONNECTOR_API = "brain.core.connector_api"
 # Packages that `brain.core` and `brain.permissions` must not depend on.
-HIGHER_LAYERS = ("brain.connectors", "brain.search", "brain.extraction", "brain.api")
+HIGHER_LAYERS = (
+    "brain.connectors",
+    "brain.search",
+    "brain.extraction",
+    "brain.api",
+    "brain.relationships",
+    "brain.references",
+    "brain.mcp",
+    "brain.evaluation",
+    "brain.operations",
+    "brain.worker",
+    "brain.testing",
+)
 EVIDENCE_TABLE = "permission_evidence"
 EVIDENCE_WRITE_PATH = ("core", "catalog", "evidence.py")
 PURE_SUFFIXES = ("_policy.py", "_calc.py")
@@ -253,6 +265,12 @@ ABC_ORIGINS = ("collections.abc", "typing", "numbers", "abc")
 TYPE_COMPARISONS = (ast.Eq, ast.NotEq, ast.In, ast.NotIn)
 TYPE_CHECK_CALLS = ("isinstance", "issubclass")
 NAMESPACE_DUNDERS = ("__dict__", "__slots__")
+# M09-1 criterion 9 (the gaps the PR #141 Security review listed).
+ABC_MODULES = ("collections", "collections.abc", "typing", "numbers", "abc")
+TYPE_CHECK_FUNCTIONS = ("isinstance", "issubclass", "builtins.isinstance", "builtins.issubclass")
+TYPE_NAME_ATTRIBUTES = ("__name__", "__qualname__", "__module__")
+TYPE_COMPARE_METHODS = ("__eq__", "__ne__", "__contains__")
+OPERATOR_COMPARISONS = ("eq", "ne", "contains", "is_", "countOf", "indexOf")
 
 
 class Violation(NamedTuple):
@@ -611,7 +629,9 @@ def check_network(root: Path) -> list[Violation]:
 
 
 # M08-1 criterion 14: the embeddings wire format lives in one module and the HTTP adapter is built
-# only by the composition root (`worker/`), the readiness registration and the local stand-in.
+# only by the composition root (`worker/`), the readiness registration, the local stand-in and
+# `evaluation/embedding_main.py` (M11-5). The `evaluation` row of the package table does not lift
+# this rule: `evaluation` may import `core`, but the adapter is named only in these paths.
 WIRE_LITERAL = "v1/embeddings"
 WIRE_MODULES = ("brain.core.http_embedder", "brain.core.embeddings_wire")
 WIRE_LITERAL_PATHS = (("core", "embeddings_wire.py"), ("testing", "embeddings_stand_in.py"))
@@ -620,6 +640,7 @@ WIRE_IMPORT_PATHS = (
     ("core", "embeddings_wire.py"),
     ("core", "health.py"),
     ("testing", "embeddings_stand_in.py"),
+    ("evaluation", "embedding_main.py"),  # M11-5: the one entry point that builds the adapter
 )
 
 
@@ -704,15 +725,6 @@ def check_coverage_counts(root: Path) -> list[Violation]:
     return found
 
 
-def in_exact_type_scope(root: Path, path: Path) -> bool:
-    parts = path.relative_to(root).parts
-    return (
-        len(parts) == 2
-        and parts[0] == "core"
-        and (parts[1].startswith("connector_") or parts[1] in EXACT_TYPE_MODULES)
-    )
-
-
 def is_type_call(node: ast.expr) -> bool:
     return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "type"
 
@@ -757,38 +769,139 @@ def from_abc_origin(name: str | None) -> bool:
 
 
 def check_exact_type(root: Path) -> list[Violation]:
-    """No ``type(...)`` compared with ``==``/``!=``/``in``/``not in``, and no ``isinstance`` or
-    ``issubclass`` against a class from ``collections.abc``, ``typing``, ``numbers`` or ``abc``,
-    in the modules that check connector- or adapter-supplied values (a metaclass can answer
-    both). ``type(x) is C``, ``is_exactly`` and ``isinstance`` with concrete classes are allowed.
+    """No exact-type check that a metaclass, a property or a protocol could answer differently,
+    in the modules that check connector- or adapter-supplied values (``core/connector_*.py`` and
+    the modules of ``EXACT_TYPE_MODULES``, directly under ``core/``, and every module of
+    ``brain.extraction``). Refused, with file and line: ``type(...)`` compared with ``==``, ``!=``,
+    ``in`` or ``not in``, or reached through ``__name__``, ``__qualname__`` or ``__module__`` in a
+    comparison, or ``type(...).__eq__``, ``__ne__`` or ``__contains__``; ``isinstance`` or
+    ``issubclass`` (bare, or through ``builtins``) against a class from ``collections.abc``,
+    ``typing``, ``numbers`` or ``abc``, also through a name assigned such a class (``=``, ``:=``,
+    an annotated assignment, a ``type`` statement); any assignment of ``isinstance`` or
+    ``issubclass``; a ``match`` class pattern against such a class; any read of ``__class__``;
+    ``getattr`` of ``collections``, ``collections.abc``, ``typing``, ``numbers`` or ``abc``, or a
+    dynamic import of one of them; an ``operator`` comparison function given a ``type(...)``
+    argument; the name ``runtime_checkable``. ``type(x) is C``, ``is_exactly`` and ``isinstance``
+    or a class pattern with a concrete class are allowed.
+
+    It does NOT catch: a name built at run time; an alias imported from another module (``from
+    brain.core.x import M`` where ``x`` holds ``M = Mapping``); an alias made by tuple unpacking;
+    ``functools.partial(isinstance, ...)``; ``__builtins__``; ``vars()`` or ``dir()`` of an ABC
+    module; a metaclass on a concrete class.
     """
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         if not in_exact_type_scope(root, path):
             continue
         bound = import_bindings(tree)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Compare):
-                operands = [node.left, *node.comparators]
-                for index, op in enumerate(node.ops):
-                    pair = (operands[index], operands[index + 1])
-                    if isinstance(op, TYPE_COMPARISONS) and any(is_type_call(o) for o in pair):
-                        found.append(
-                            Violation(shown, node.lineno, "exact-type", "type(...) compared")
-                        )
-            elif (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id in TYPE_CHECK_CALLS
-                and len(node.args) >= 2
-            ):
-                for argument in class_arguments(node.args[1]):
-                    name = dotted(argument, bound)
-                    if from_abc_origin(name):
-                        found.append(
-                            Violation(shown, node.lineno, "exact-type", f"{node.func.id} {name}")
-                        )
+        aliases = abc_aliases(tree, bound)
+        scope = {**bound, **aliases}
+        for line, detail in exact_type_problems(tree, scope):
+            found.append(Violation(shown, line, "exact-type", detail))
     return found
+
+
+def in_exact_type_scope(root: Path, path: Path) -> bool:
+    parts = path.relative_to(root).parts
+    if parts[0] == "extraction" and len(parts) >= 2:
+        return True
+    return (
+        len(parts) == 2
+        and parts[0] == "core"
+        and (parts[1].startswith("connector_") or parts[1] in EXACT_TYPE_MODULES)
+    )
+
+
+def assignments(tree: ast.AST) -> Iterator[tuple[ast.AST, str, ast.expr]]:
+    """(node, name, value) of each assignment to a plain name: ``=``, ``:=``, ``x: T = v`` and
+    ``type X = v``."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    yield node, target.id, node.value
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.value is not None:
+                yield node, node.target.id, node.value
+        elif isinstance(node, ast.NamedExpr):
+            yield node, node.target.id, node.value
+        elif isinstance(node, ast.TypeAlias):
+            yield node, node.name.id, node.value
+
+
+def abc_aliases(tree: ast.AST, bound: dict[str, str]) -> dict[str, str]:
+    """Names assigned a class that resolves to an ABC origin, to a fixed point (``M2 = M``)."""
+    aliases: dict[str, str] = {}
+    changed = True
+    while changed:
+        changed = False
+        scope = {**bound, **aliases}
+        for _, name, value in assignments(tree):
+            origin = dotted(value, scope)
+            if from_abc_origin(origin) and aliases.get(name) != origin and origin is not None:
+                aliases[name] = origin
+                changed = True
+    return aliases
+
+
+def is_type_attribute(node: ast.expr, names: tuple[str, ...]) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr in names and is_type_call(node.value)
+
+
+def exact_type_problems(tree: ast.AST, scope: dict[str, str]) -> Iterator[tuple[int, str]]:
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", 0)
+        if isinstance(node, ast.Compare):
+            operands = [node.left, *node.comparators]
+            for index, op in enumerate(node.ops):
+                pair = (operands[index], operands[index + 1])
+                if isinstance(op, TYPE_COMPARISONS) and any(is_type_call(o) for o in pair):
+                    yield line, "type(...) compared"
+            if any(is_type_attribute(o, TYPE_NAME_ATTRIBUTES) for o in operands):
+                yield line, "type(...) name compared"
+        elif isinstance(node, ast.Attribute):
+            if node.attr == "__class__":
+                yield line, "reads __class__"
+            elif is_type_attribute(node, TYPE_COMPARE_METHODS):
+                yield line, f"type(...).{node.attr}"
+            elif node.attr == "runtime_checkable":
+                yield line, "runtime_checkable"
+        elif isinstance(node, ast.Name):
+            if node.id == "runtime_checkable":
+                yield line, "runtime_checkable"
+        elif isinstance(node, ast.ImportFrom):
+            if any(alias.name == "runtime_checkable" for alias in node.names):
+                yield line, "imports runtime_checkable"
+        elif isinstance(node, ast.MatchClass):
+            name = dotted(node.cls, scope)
+            if from_abc_origin(name):
+                yield line, f"match class pattern {name}"
+        elif isinstance(node, ast.Call):
+            yield from exact_type_call_problems(node, scope)
+    for node, _, value in assignments(tree):
+        if dotted(value, scope) in TYPE_CHECK_FUNCTIONS:
+            yield getattr(node, "lineno", 0), f"aliases {dotted(value, scope)}"
+
+
+def exact_type_call_problems(node: ast.Call, scope: dict[str, str]) -> Iterator[tuple[int, str]]:
+    function = dotted(node.func, scope)
+    if function in TYPE_CHECK_FUNCTIONS and len(node.args) >= 2:
+        for argument in class_arguments(node.args[1]):
+            name = dotted(argument, scope)
+            if from_abc_origin(name):
+                yield node.lineno, f"{function} {name}"
+    elif function == "getattr" and node.args and dotted(node.args[0], scope) in ABC_MODULES:
+        yield node.lineno, f"getattr of {dotted(node.args[0], scope)}"
+    elif (
+        function is not None
+        and under(function, "operator")
+        and function.rpartition(".")[2] in OPERATOR_COMPARISONS
+        and any(is_type_call(argument) for argument in node.args)
+    ):
+        yield node.lineno, f"{function} of type(...)"
+    is_dynamic, literal = dynamic_target(node)
+    if is_dynamic and literal in ABC_MODULES:
+        yield node.lineno, f"dynamic import of {literal}"
 
 
 # --- M12-7 criterion 8: only the operator writes secret bindings; one file reader -------------
@@ -964,6 +1077,422 @@ def check_platform_secrets(root: Path) -> list[Violation]:
     return found
 
 
+# --- M09-1: the package table and the rules the new packages need -----------------------------
+
+ALL_PACKAGES = frozenset(
+    {
+        "config",
+        "core",
+        "permissions",
+        "testing",
+        "connectors",
+        "extraction",
+        "references",
+        "search",
+        "relationships",
+        "api",
+        "mcp",
+        "operations",
+        "worker",
+        "evaluation",
+    }
+)
+# ADR 0003 as amended by M09-1: the packages each package may import besides itself. A package
+# missing here fails the rule (fail closed). ``brain`` is ``brain/__init__.py``; ``config`` is
+# ``brain/config.py``; ``brain.__version__`` is allowed to every package but ``connectors``.
+ALLOWED_PACKAGES: dict[str, frozenset[str]] = {
+    "brain": frozenset(),
+    "config": frozenset({"core"}),  # only the modules of CONFIG_CORE_MODULES (rule `config`)
+    "core": frozenset({"config", "permissions"}),
+    "permissions": frozenset({"config", "core"}),
+    "testing": frozenset({"config", "core", "permissions"}),
+    "connectors": frozenset({"core"}),  # only connector_api, never another connector
+    "extraction": frozenset({"config", "core"}),
+    "references": frozenset({"core", "extraction"}),  # narrowed by rule `references`
+    "search": frozenset({"config", "core", "permissions", "extraction"}),
+    "relationships": frozenset({"config", "core", "permissions", "extraction", "references"}),
+    "api": frozenset({"config", "core", "permissions", "extraction", "search", "relationships"}),
+    "mcp": frozenset({"config", "core", "api"}),
+    "operations": frozenset(
+        {"config", "core", "permissions", "extraction", "search", "relationships"}
+    ),
+    "worker": ALL_PACKAGES - {"worker", "testing", "evaluation"},
+    "evaluation": ALL_PACKAGES - {"evaluation"},
+}
+VERSION_MODULE = "brain.__version__"
+FAKE_MODULES = ("brain.testing", "brain.extraction.fake_extractor")
+FAKE_IMPORTERS = ("brain.testing", "brain.evaluation")
+EXTRACTION_MODEL_MODULES = (
+    "__init__.py",
+    "anchor_calc.py",
+    "anchors.py",
+    "document.py",
+    "document_codec.py",
+    "document_policy.py",
+    "errors.py",
+    "extractor.py",
+    "extractor_guard.py",
+    "fake_extractor.py",
+    "result.py",
+)
+EXTRACTION_ASYNCIO_MODULES = ("extractor_guard.py", "fake_extractor.py")
+EXTRACTION_CORE_NAMES = (
+    "brain.core.exact_types",
+    "brain.core.media_types",
+    "brain.core.content_store.hash_bytes",
+    "brain.core.content_store.validate_hash",
+)
+REFERENCES_CORE_NAMES = (
+    "brain.core.exact_types",
+    "brain.core.media_types",
+    "brain.core.text_policy",
+)
+REFERENCES_BARRED_MODULES = ("extractor_guard", "fake_extractor")
+BARE_BUILTIN_CALLS = ("open", "print", "input", "eval", "exec", "compile")
+XML_MODULES = (
+    "xml",
+    "lxml",
+    "pyexpat",
+    "_elementtree",
+    "xmltodict",
+    "xmlrpc",
+    "plistlib",
+    "defusedxml.lxml",
+    "defusedxml.cElementTree",
+)
+XML_SAFETY_KEYWORDS = ("forbid_dtd", "forbid_entities", "forbid_external")
+# The `brain.core` modules `brain.config` imports (the settings types the fetch layer and the
+# embeddings adapter validate); no module they reach may import `brain.config`.
+CONFIG_CORE_MODULES = frozenset(
+    {
+        "brain.core.embeddings_endpoint",
+        "brain.core.embeddings_errors",
+        "brain.core.embeddings_space",
+        "brain.core.fetch_config",
+        "brain.core.fetch_header_policy",
+        "brain.core.secret_names_policy",
+        "brain.core.trusted_proxy_policy",
+    }
+)
+REGISTRY_NAMES = ("get", "Registry", "CheckedConnector", "register", "registered_types")
+REFUSALS_MODULE = "brain.core.connector_refusals"
+NO_LITERAL = "dynamic import without a literal name"
+
+
+def package_key(root: Path, path: Path) -> str:
+    """The key of ``ALLOWED_PACKAGES`` a file lies in: ``brain`` for ``brain/__init__.py``, the
+    module name for a top-level module (``config``), else the first name under ``brain``."""
+    parts = module_name(root, path).split(".")
+    return parts[1] if len(parts) > 1 else "brain"
+
+
+def package_import_problem(own: str, name: str | None) -> str | None:
+    """Why a module of package ``own`` may not import ``name``, or None."""
+    if name is None:
+        return NO_LITERAL
+    if name.startswith("<beyond-top-level>"):
+        return "relative import climbs above brain"
+    if not under(name, "brain"):
+        return None
+    parts = name.split(".")
+    if len(parts) == 1 or parts[1] == "*":
+        if ALL_PACKAGES - {own} <= ALLOWED_PACKAGES[own]:
+            return None
+        return f"imports {name}, which reaches every package"
+    target = parts[1]
+    if name == VERSION_MODULE or under(name, VERSION_MODULE):
+        return "imports brain.__version__" if own == "connectors" else None
+    if target not in ALL_PACKAGES:
+        return f"imports {name}: brain.{target} is not a package of ALLOWED_PACKAGES"
+    if target == own or target in ALLOWED_PACKAGES[own]:
+        return None
+    return f"imports {name}: {own} may not import {target}"
+
+
+def check_packages(root: Path) -> list[Violation]:
+    """Every module imports only the packages its row of ``ALLOWED_PACKAGES`` allows (ADR 0003 as
+    amended by M09-1), at any depth, relative imports resolved. Refused with file and line: an
+    import of another package, ``import brain`` or ``from brain import *`` unless the row is every
+    package, a relative import above ``brain``, an import of ``brain.<name>`` that is no package of
+    the table, a dynamic import without a literal name, and a module in a package without a row.
+    It does NOT catch: a name built at run time, or a module reached through an attribute of an
+    allowed package (the ``core`` row is narrowed by the rules ``config`` and ``connectors``)."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        own = package_key(root, path)
+        if own not in ALLOWED_PACKAGES:
+            found.append(Violation(shown, 1, "packages", f"{own} has no row in ALLOWED_PACKAGES"))
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            problem = package_import_problem(own, ref.name)
+            if problem is not None:
+                found.append(Violation(shown, ref.line, "packages", problem))
+    return found
+
+
+def check_fakes(root: Path) -> list[Violation]:
+    """``brain.testing`` and ``brain.extraction.fake_extractor`` are imported only by
+    ``brain.testing`` and ``brain.evaluation``: no production path runs on a fake. It does NOT
+    catch a fake reached through a ``*`` import of a package that re-exports it, or a name built
+    at run time."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if any(under(module_name(root, path), importer) for importer in FAKE_IMPORTERS):
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                found.append(Violation(shown, ref.line, "fakes", NO_LITERAL))
+            elif any(under(ref.name, fake) for fake in FAKE_MODULES):
+                found.append(Violation(shown, ref.line, "fakes", f"imports the fake {ref.name}"))
+    return found
+
+
+def bare_calls(tree: ast.AST, names: tuple[str, ...]) -> Iterator[tuple[int, str]]:
+    """(line, name) of each call of a builtin by its bare name (``re.compile`` is not one)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in names:
+            yield node.lineno, node.func.id
+
+
+def io_import(name: str) -> bool:
+    return any(under(name, banned) for banned in IO_MODULES)
+
+
+def check_extraction_model(root: Path) -> list[Violation]:
+    """The M07-1 modules of ``brain.extraction`` (``EXTRACTION_MODEL_MODULES``) import from
+    ``brain`` only ``brain.extraction``, ``brain.core.exact_types``, ``brain.core.media_types`` and
+    ``hash_bytes``/``validate_hash`` of ``brain.core.content_store``; import none of ``IO_MODULES``
+    (``asyncio`` only in ``EXTRACTION_ASYNCIO_MODULES``); and call none of ``open``, ``print``,
+    ``input``, ``eval``, ``exec`` or ``compile`` by name. The other modules of the package are
+    bound by the rule ``packages`` only. It does NOT catch I/O through a name built at run time or
+    through an attribute of an allowed import."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        rel = path.relative_to(root).parts
+        if len(rel) != 2 or rel[0] != "extraction" or rel[1] not in EXTRACTION_MODEL_MODULES:
+            continue
+        asyncio_ok = rel[1] in EXTRACTION_ASYNCIO_MODULES
+        for ref in imports_of(tree, package_of(root, path)):
+            name = ref.name
+            if name is None:
+                found.append(Violation(shown, ref.line, "extraction-model", NO_LITERAL))
+            elif under(name, "brain"):
+                if not (
+                    under(name, "brain.extraction")
+                    or any(under(name, allowed) for allowed in EXTRACTION_CORE_NAMES)
+                ):
+                    found.append(Violation(shown, ref.line, "extraction-model", f"imports {name}"))
+            elif io_import(name) and not (
+                asyncio_ok and under(name, "asyncio") and not under(name, "asyncio.subprocess")
+            ):
+                found.append(Violation(shown, ref.line, "extraction-model", f"imports {name}"))
+        for line, called in bare_calls(tree, BARE_BUILTIN_CALLS):
+            found.append(Violation(shown, line, "extraction-model", f"calls {called}()"))
+    return found
+
+
+def extraction_module_exists(root: Path, name: str) -> bool:
+    base = root / "extraction" / name
+    return base.with_suffix(".py").is_file() or (base / "__init__.py").is_file()
+
+
+def references_import_problem(root: Path, name: str) -> str | None:
+    if under(name, "brain.references") or any(under(name, ok) for ok in REFERENCES_CORE_NAMES):
+        return None
+    if name == "brain.extraction":
+        return None
+    if under(name, "brain.extraction"):
+        first = name.split(".")[2]
+        if first in REFERENCES_BARRED_MODULES:
+            return f"imports {name}"
+        if f"{first}.py" in EXTRACTION_MODEL_MODULES or not extraction_module_exists(root, first):
+            return None  # a model module, or a name the package root exports
+    return f"imports {name}"
+
+
+def check_references(root: Path) -> list[Violation]:
+    """``brain.references`` is pure: every module (``__init__.py`` too) imports none of
+    ``IO_MODULES``, calls none of ``open``, ``print``, ``input``, ``eval``, ``exec`` or ``compile``
+    by name, and imports from ``brain`` only ``brain.references``, ``brain.core.exact_types``,
+    ``brain.core.media_types``, ``brain.core.text_policy`` and ``brain.extraction`` (the package
+    root or a model module other than ``extractor_guard`` and ``fake_extractor``). It does NOT
+    catch I/O through a third-party library's own file or network access."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if not under(module_name(root, path), "brain.references"):
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                found.append(Violation(shown, ref.line, "references", NO_LITERAL))
+                continue
+            if under(ref.name, "brain"):
+                problem = references_import_problem(root, ref.name)
+            else:
+                problem = f"imports {ref.name}" if io_import(ref.name) else None
+            if problem is not None:
+                found.append(Violation(shown, ref.line, "references", problem))
+        for line, called in bare_calls(tree, BARE_BUILTIN_CALLS):
+            found.append(Violation(shown, line, "references", f"calls {called}()"))
+    return found
+
+
+def soup_xml_argument(node: ast.Call) -> bool:
+    arguments = [*node.args[1:], *(k.value for k in node.keywords if k.arg == "features")]
+    return any(
+        isinstance(a, ast.Constant) and isinstance(a.value, str) and "xml" in a.value.lower()
+        for a in arguments
+    )
+
+
+def check_xml(root: Path) -> list[Violation]:
+    """XML is parsed only through ``defusedxml`` (spec D11). Under ``src/brain``, an import (static,
+    or dynamic with a literal name) of ``xml``, ``lxml``, ``pyexpat``, ``_elementtree``,
+    ``xmltodict``, ``xmlrpc``, ``plistlib``, ``defusedxml.lxml`` or ``defusedxml.cElementTree`` is
+    refused, as is a dynamic import without a literal name, a call with ``forbid_dtd``,
+    ``forbid_entities`` or ``forbid_external`` set to anything but the constant ``True``, and a
+    ``BeautifulSoup`` call whose parser argument (second positional or ``features=``) is a string
+    containing ``xml``. It does NOT catch an XML parser reached through a third-party library's
+    own XML support, or a parser name built at run time."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                found.append(Violation(shown, ref.line, "xml", NO_LITERAL))
+            elif any(under(ref.name, banned) for banned in XML_MODULES):
+                found.append(Violation(shown, ref.line, "xml", f"imports {ref.name}"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            for keyword in node.keywords:
+                value = keyword.value
+                if keyword.arg in XML_SAFETY_KEYWORDS and not (
+                    isinstance(value, ast.Constant) and value.value is True
+                ):
+                    found.append(Violation(shown, node.lineno, "xml", f"{keyword.arg} turned off"))
+            if called_name(node) == "BeautifulSoup" and soup_xml_argument(node):
+                found.append(
+                    Violation(shown, node.lineno, "xml", "BeautifulSoup with an XML parser")
+                )
+    return found
+
+
+def module_graph(root: Path) -> dict[str, tuple[str, list[Ref]]]:
+    """Each module of the tree by dotted name: (shown path, its imports)."""
+    graph: dict[str, tuple[str, list[Ref]]] = {}
+    for path, shown, tree in modules(root):
+        graph[module_name(root, path)] = (shown, list(imports_of(tree, package_of(root, path))))
+    return graph
+
+
+def known_module(graph: dict[str, tuple[str, list[Ref]]], name: str) -> str | None:
+    """The longest prefix of a dotted import name that is a module of the tree."""
+    parts = name.split(".")
+    for end in range(len(parts), 0, -1):
+        candidate = ".".join(parts[:end])
+        if candidate in graph:
+            return candidate
+    return None
+
+
+def config_violations(root: Path, core_modules: frozenset[str]) -> list[Violation]:
+    found: list[Violation] = []
+    graph = module_graph(root)
+    if "brain.config" in graph:
+        shown, refs = graph["brain.config"]
+        for ref in refs:
+            if ref.name is None:
+                found.append(Violation(shown, ref.line, "config", NO_LITERAL))
+            elif under(ref.name, "brain") and not (
+                ref.name == VERSION_MODULE or any(under(ref.name, m) for m in core_modules)
+            ):
+                found.append(Violation(shown, ref.line, "config", f"imports {ref.name}"))
+    chains: dict[str, list[str]] = {}
+    for start in sorted(core_modules):
+        parts = start.split(".")  # importing a module runs its parent packages first
+        for end in range(len(parts), 0, -1):
+            step = ".".join(parts[:end])
+            if start in graph and step in graph:
+                chains.setdefault(step, [step])
+    queue = list(chains)
+    while queue:
+        current = queue.pop(0)
+        shown, refs = graph[current]
+        for ref in refs:
+            if ref.name is None or not under(ref.name, "brain"):
+                continue
+            if under(ref.name, "brain.config"):
+                chain = " -> ".join([*chains[current], "brain.config"])
+                found.append(Violation(shown, ref.line, "config", f"reaches brain.config: {chain}"))
+                continue
+            reached = known_module(graph, ref.name)
+            if reached is None:
+                continue
+            parts = reached.split(".")  # importing a module runs its parent packages first
+            for end in range(len(parts), 0, -1):
+                step = ".".join(parts[:end])
+                if step in graph and step not in chains:
+                    chains[step] = [*chains[current], step]
+                    queue.append(step)
+    return found
+
+
+def check_config(root: Path) -> list[Violation]:
+    """``brain.config`` imports from ``brain`` only ``brain.__version__`` and the modules of
+    ``CONFIG_CORE_MODULES`` (a name imported from one counts as the module); and no module reached
+    from those, following every ``brain`` import within the tree transitively, imports
+    ``brain.config``: there is no cycle and no setting is read at import time. It does NOT follow
+    an import made through a name built at run time."""
+    return config_violations(root, CONFIG_CORE_MODULES)
+
+
+def check_connector_registry(root: Path) -> list[Violation]:
+    """A connector module uses none of ``get``, ``Registry``, ``CheckedConnector``, ``register``,
+    ``registered_types`` of ``brain.core.connector_api`` (imported, a ``*`` import, an attribute of
+    the module under any alias, or ``getattr`` of the module with such a name or a computed one):
+    registration is the composition root's. ``brain.core.connector_api`` itself imports nothing from
+    ``brain.core.connector_refusals``. It does NOT catch a name built at run time."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        package = package_of(root, path)
+        if module == CONNECTOR_API:
+            for ref in imports_of(tree, package):
+                if ref.name is None:
+                    found.append(Violation(shown, ref.line, "connector-registry", NO_LITERAL))
+                elif under(ref.name, REFUSALS_MODULE):
+                    found.append(
+                        Violation(shown, ref.line, "connector-registry", f"imports {ref.name}")
+                    )
+        if not under(module, "brain.connectors"):
+            continue
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "connector-registry", detail))
+
+        for ref in imports_of(tree, package):
+            if ref.name is None:
+                add(ref.line, NO_LITERAL)
+            elif under(ref.name, CONNECTOR_API) and ref.name != CONNECTOR_API:
+                last = ref.name.rpartition(".")[2]
+                if ref.name.count(".") == CONNECTOR_API.count(".") + 1 and (
+                    last in REGISTRY_NAMES or last == "*"
+                ):
+                    add(ref.line, f"imports {ref.name}")
+        bound = name_bindings(tree, package)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in REGISTRY_NAMES:
+                if dotted(node, bound) == f"{CONNECTOR_API}.{node.attr}":
+                    add(node.lineno, f"uses connector_api.{node.attr}")
+            elif isinstance(node, ast.Call) and called_name(node) == "getattr" and node.args:
+                if dotted(node.args[0], bound) != CONNECTOR_API:
+                    continue
+                name = node.args[1] if len(node.args) > 1 else None
+                literal = name.value if isinstance(name, ast.Constant) else None
+                if literal is None or literal in REGISTRY_NAMES:
+                    add(node.lineno, "getattr of connector_api with a registry or computed name")
+    return found
+
+
 RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "connectors": check_connectors,
     "private-access": check_private_access,
@@ -980,6 +1509,13 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "secret-bindings-write": check_secret_bindings,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
+    "packages": check_packages,
+    "fakes": check_fakes,
+    "extraction-model": check_extraction_model,
+    "references": check_references,
+    "xml": check_xml,
+    "config": check_config,
+    "connector-registry": check_connector_registry,
 }
 
 
@@ -1187,6 +1723,13 @@ LAYER_BAD = {
     "search": "import brain.search\n",
     "extraction": "from brain import extraction\n",
     "api": "from brain.api.app import create_app\n",
+    "relationships": "import brain.relationships\n",
+    "references": "from brain.references import parse_document\n",
+    "mcp": "from brain import mcp\n",
+    "evaluation": "from brain.evaluation import harness\n",
+    "operations": "import brain.operations.onboard\n",
+    "worker": "from brain.worker import main\n",
+    "testing": "from brain.testing import fake_fetch\n",
     "relative": "from ...api import app\n",
     "relative from package root": "from ... import search\n",
     "TYPE_CHECKING": (
@@ -1539,6 +2082,12 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "core/ingest.py": "from brain.core.catalog.secret_bindings import bind\n",
             "core/other.py": "from brain.core.secret_refs import file_secret_reader\n",
             "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
+            "config.py": "from brain.core.engine import Engine\n",
+            "mcp/f.py": "from brain.testing import fake_fetch\n",
+            "extraction/document.py": "import logging\n",
+            "references/m.py": "import os\n",
+            "core/x.py": "import xml.etree.ElementTree\n",
+            "connectors/github/r.py": "from brain.core.connector_api import get\n",
             **{
                 f"connectors/github/net_{i}.py": source
                 for i, source in enumerate(ASYNC_NETWORK_FORMS.values())
@@ -1563,9 +2112,34 @@ def test_a_clean_synthetic_tree_passes_every_rule(tmp_path: Path) -> None:
             "core/coverage.py": "T = 'coverage_counts'\n",
             "permissions/views.py": "from brain.core import coverage\nT = 'coverage_items'\n",
             "api/rules.py": "from brain.core import coverage_policy\n",
+            # M09-1: a module in every package of the table, each importing a package it may.
+            "config.py": "from brain.core.fetch_config import FetchAllow\n",
+            "core/fetch_config.py": "FetchAllow = 1\n",
+            "core/db.py": "",
+            "testing/services.py": "from brain.core import db\n",
+            "extraction/anchors.py": "x = 1\n",
+            "extraction/extractor_guard.py": "import asyncio\n",
+            "extraction/fake_extractor.py": "import asyncio\n",
+            **{
+                f"extraction/{name}": ""
+                for name in EXTRACTION_MODEL_MODULES
+                if name not in ("anchors.py", "extractor_guard.py", "fake_extractor.py")
+            },
+            "references/maven.py": (
+                "from defusedxml.ElementTree import fromstring\n"
+                "from brain.extraction.anchors import LineAnchor\n"
+            ),
+            "search/query.py": "from brain.permissions import p\n",
+            "relationships/links.py": "from brain.references import maven\n",
+            "mcp/server.py": "from brain.api import rules\n",
+            "operations/metrics.py": "from brain.search import query\n",
+            "worker/main.py": "from brain.connectors.web import c\n",
+            "connectors/web/c.py": "from brain.core.connector_api import Source\n",
+            "evaluation/run.py": "from brain.testing import services\n",
         },
     )
     assert {rule: check(root) for rule, check in RULES.items()} == {rule: [] for rule in RULES}
+    assert {package_key(root, p) for p, _, _ in modules(root)} == set(ALLOWED_PACKAGES)
 
 
 # --- M02-12 criterion 10: exact types in the modules that check connector values ----------------
@@ -1597,18 +2171,103 @@ EXACT_BAD = {
     "issubclass numbers": (
         "import numbers as n\n\n\ndef f(t):\n    return issubclass(t, n.Number)\n"
     ),
+    # M09-1 criterion 9: the forms of the PR #141 Security review.
+    "alias": (
+        "from collections.abc import Mapping\n\nM = Mapping\n\n\n"
+        "def f(x):\n    return isinstance(x, M)\n"
+    ),
+    "alias dotted": (
+        "import collections.abc\n\nM = collections.abc.Mapping\n\n\n"
+        "def f(x):\n    return isinstance(x, (str, M))\n"
+    ),
+    "alias walrus": (
+        "from collections.abc import Mapping\n\n\n"
+        "def f(x):\n    return (M := Mapping) and isinstance(x, M)\n"
+    ),
+    "alias annotated": (
+        "from collections.abc import Mapping\n\nM: type = Mapping\n\n\n"
+        "def f(x):\n    return issubclass(x, M)\n"
+    ),
+    "alias of an alias": (
+        "from collections.abc import Mapping\n\nA = Mapping\nB = A\n\n\n"
+        "def f(x):\n    return isinstance(x, B)\n"
+    ),
+    "alias type statement": (
+        "from collections.abc import Mapping\n\ntype M = Mapping\n\n\n"
+        "def f(x):\n    return isinstance(x, M)\n"
+    ),
+    "isinstance alias": "check = isinstance\n",
+    "issubclass alias": "check = issubclass\n",
+    "match Mapping": (
+        "from collections.abc import Mapping\n\n\ndef f(x):\n    match x:\n"
+        "        case Mapping(): return 1\n"
+    ),
+    "match abc.Sequence": (
+        "import abc\n\n\ndef f(x):\n    match x:\n        case abc.Sequence(): return 1\n"
+    ),
+    "match or-pattern": (
+        "from collections.abc import Mapping\n\n\ndef f(x):\n    match x:\n"
+        "        case None | Mapping(): return 1\n"
+    ),
+    "match alias": (
+        "from collections.abc import Mapping\n\nM = Mapping\n\n\ndef f(x):\n    match x:\n"
+        "        case M(): return 1\n"
+    ),
+    "__class__ ==": "def f(x):\n    return x.__class__ == str\n",
+    "__class__ is": "def f(x):\n    return x.__class__ is str\n",
+    "__class__ name": "def f(x):\n    return x.__class__.__name__\n",
+    "type name": 'def f(x):\n    return type(x).__name__ == "str"\n',
+    "type qualname": 'def f(x):\n    return "str" == type(x).__qualname__\n',
+    "type module in": 'def f(x):\n    return type(x).__module__ in ("builtins",)\n',
+    "type __eq__": "def f(x):\n    return type(x).__eq__(str)\n",
+    "type __contains__": "def f(x, s):\n    return type(x).__contains__(s)\n",
+    "builtins.isinstance": (
+        "import builtins\nfrom collections.abc import Mapping\n\n\n"
+        "def f(x):\n    return builtins.isinstance(x, Mapping)\n"
+    ),
+    "builtins alias": "import builtins as b\n\ncheck = b.isinstance\n",
+    "builtins as b": (
+        "import builtins as b\nfrom typing import Hashable\n\n\n"
+        "def f(t):\n    return b.issubclass(t, Hashable)\n"
+    ),
+    "getattr abc": 'import collections.abc as cabc\n\nM = getattr(cabc, "Mapping")\n',
+    "getattr typing": 'import typing\n\nP = getattr(typing, "Protocol")\n',
+    "import_module abc": (
+        'from importlib import import_module\n\nM = import_module("collections.abc")\n'
+    ),
+    "__import__ numbers": '__import__("numbers")\n',
+    "operator.eq": "import operator\n\n\ndef f(x):\n    return operator.eq(type(x), str)\n",
+    "operator.contains": (
+        "import operator\n\n\ndef f(x):\n    return operator.contains((str,), type(x))\n"
+    ),
+    "from operator import eq": (
+        "from operator import eq\n\n\ndef f(x):\n    return eq(type(x), str)\n"
+    ),
+    "runtime_checkable": "from typing import runtime_checkable\n",
+    "typing.runtime_checkable": (
+        "import typing\n\n\nclass P(typing.Protocol): ...\n\n\nQ = typing.runtime_checkable(P)\n"
+    ),
 }
 
 
 @pytest.mark.parametrize("source", EXACT_BAD.values(), ids=EXACT_BAD.keys())
 @pytest.mark.parametrize(
-    "module", ["connector_values.py", "connector_new.py", "utc_times.py", "identity.py"]
+    "module",
+    [
+        "core/connector_values.py",
+        "core/connector_new.py",
+        "core/utc_times.py",
+        "core/identity.py",
+        "extraction/anchors.py",
+        "extraction/document.py",
+        "extraction/sub/x.py",
+    ],
 )
 def test_exact_type_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
-    root = build_tree(tmp_path, {f"core/{module}": source})
+    root = build_tree(tmp_path, {module: source})
     violations = check_exact_type(root)
     assert [(v.path, v.line, v.rule) for v in violations] == [
-        (f"brain/core/{module}", source.count("\n"), "exact-type")
+        (f"brain/{module}", source.count("\n"), "exact-type")
     ]
 
 
@@ -1628,12 +2287,31 @@ EXACT_GOOD = {
         "    return x == {}\n"
     ),
     "comparison without type()": "def f(x):\n    return x in (1, 2) and x == 3\n",
+    "match str": "def f(x):\n    match x:\n        case str(): return 1\n",
+    "match PageAnchor": (
+        "def f(x):\n    match x:\n        case PageAnchor(): return 1\n"
+        "        case PageAnchor() | LineAnchor(): return 2\n"
+    ),
+    "getattr with a field name": "def f(obj, field):\n    return getattr(obj, field.name)\n",
+    "getattr with a literal": 'def f(c):\n    return getattr(c, "connector_type", None)\n',
+    "a variable named match": "def f(text):\n    match = text.find('x')\n    return match\n",
+    "a Protocol that is not runtime": (
+        "from typing import Protocol\n\n\nclass P(Protocol):\n    def f(self) -> int: ...\n"
+    ),
+    "class compared": "def f(x):\n    return x == str\n",
+    "an alias of a concrete class": "M = dict\n\n\ndef f(x):\n    return isinstance(x, M)\n",
+    "dynamic import of another module": (
+        'from importlib import import_module\n\nm = import_module("json")\n'
+    ),
+    "operator without type()": ("import operator\n\n\ndef f(x):\n    return operator.eq(x, 1)\n"),
+    "__class__ in a docstring": 'def f(x):\n    """x.__class__ can lie."""\n    return x\n',
 }
 
 
 @pytest.mark.parametrize("source", EXACT_GOOD.values(), ids=EXACT_GOOD.keys())
-def test_exact_type_rule_allows(tmp_path: Path, source: str) -> None:
-    assert check_exact_type(build_tree(tmp_path, {"core/connector_values.py": source})) == []
+@pytest.mark.parametrize("module", ["core/connector_values.py", "extraction/anchors.py"])
+def test_exact_type_rule_allows(tmp_path: Path, module: str, source: str) -> None:
+    assert check_exact_type(build_tree(tmp_path, {module: source})) == []
 
 
 def test_exact_type_rule_covers_only_the_value_checking_modules(tmp_path: Path) -> None:
@@ -1643,9 +2321,18 @@ def test_exact_type_rule_covers_only_the_value_checking_modules(tmp_path: Path) 
         "core/sub/connector_x.py": bad,
         "api/connector_x.py": bad,
         "core/guard_exceptions.py": bad,
+        "extraction/anchors.py": bad,
+        "extraction/sub/deep/x.py": bad,
+        "references/x.py": bad,  # brain.references is not in the scope (M09-1 criterion 8)
+        "evaluation/x.py": bad,
+        "connectors/web/connector_x.py": bad,
     }
     violations = check_exact_type(build_tree(tmp_path, files))
-    assert [v.path for v in violations] == ["brain/core/guard_exceptions.py"]
+    assert [v.path for v in violations] == [
+        "brain/core/guard_exceptions.py",
+        "brain/extraction/anchors.py",
+        "brain/extraction/sub/deep/x.py",
+    ]
 
 
 # --- M04-1 criterion 16: connectors open no connections of their own ------------------------
@@ -2033,6 +2720,26 @@ def test_embeddings_rule_fails_on_the_path_literal_anywhere_else(
     }
 
 
+def test_embeddings_rule_allows_the_evaluation_entry_point_and_no_other_module(
+    tmp_path: Path,
+) -> None:
+    source = "from brain.core.http_embedder import HttpEmbedder\n"
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    allowed = build_tree(tmp_path / "a", {"evaluation/embedding_main.py": source})
+    assert check_embeddings_wire(allowed) == []
+    others = ("embedding_run.py", "embedding_retriever.py", "harness.py")
+    files = {f"evaluation/{name}": source for name in others}
+    shown = {v.path for v in check_embeddings_wire(build_tree(tmp_path / "b", files))}
+    assert shown == {f"brain/evaluation/{name}" for name in others}
+
+
+def test_the_evaluation_entry_point_may_not_hold_the_wire_literal(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"evaluation/embedding_main.py": 'PATH = "/v1/embeddings"\n'})
+    (violation,) = check_embeddings_wire(root)
+    assert violation.path == "brain/evaluation/embedding_main.py"
+
+
 def test_embeddings_rule_reports_file_and_line(tmp_path: Path) -> None:
     root = build_tree(tmp_path, {"core/other.py": "x = 1\nPATH = '/v1/embeddings'\n"})
     (violation,) = check_embeddings_wire(root)
@@ -2242,3 +2949,761 @@ def test_the_platform_names_are_the_constants_the_real_tree_reads() -> None:
                 assert isinstance(argument, ast.Name)
                 read.add(constants[argument.id])
     assert read == PLATFORM_SECRET_NAMES
+
+
+# --- M09-1 criterion 2: the package table ------------------------------------------------------
+
+
+def package_file(package: str) -> str:
+    """The synthetic file of a package: ``__init__.py``, ``config.py`` or ``<package>/x.py``."""
+    return {"brain": "__init__.py", "config": "config.py"}.get(package, f"{package}/x.py")
+
+
+FORBIDDEN_PAIRS = [
+    (package, target)
+    for package in ALLOWED_PACKAGES
+    for target in sorted(ALL_PACKAGES)
+    if target != package and target not in ALLOWED_PACKAGES[package]
+]
+ALLOWED_PAIRS = [
+    (package, target)
+    for package, row in ALLOWED_PACKAGES.items()
+    for target in sorted(row)
+    if target != package
+]
+
+
+@pytest.mark.parametrize(("package", "target"), FORBIDDEN_PAIRS)
+def test_package_rule_fails_on(tmp_path: Path, package: str, target: str) -> None:
+    root = build_tree(tmp_path, {package_file(package): f"import json\n\nimport brain.{target}\n"})
+    assert [(v.path, v.line, v.rule) for v in check_packages(root)] == [
+        (f"brain/{package_file(package)}", 3, "packages")
+    ]
+
+
+@pytest.mark.parametrize(("package", "target"), ALLOWED_PAIRS)
+def test_package_rule_allows(tmp_path: Path, package: str, target: str) -> None:
+    source = f"import json\n\nfrom brain.{target} import x\nimport brain.{target}.sub\n"
+    assert check_packages(build_tree(tmp_path, {package_file(package): source})) == []
+
+
+def test_the_table_has_a_row_for_every_package_and_no_other() -> None:
+    assert set(ALLOWED_PACKAGES) == ALL_PACKAGES | {"brain"}
+    for package, row in ALLOWED_PACKAGES.items():
+        assert row <= ALL_PACKAGES, package
+
+
+def test_the_table_keeps_the_architect_decisions() -> None:
+    importing = {p: row for p, row in ALLOWED_PACKAGES.items() if p != "brain"}
+    assert {p for p, row in importing.items() if "connectors" in row} == {"worker", "evaluation"}
+    assert {p for p, row in importing.items() if "worker" in row} == {"evaluation"}
+    assert not any("evaluation" in row for row in importing.values())
+    assert not any("testing" in row for p, row in importing.items() if p != "evaluation")
+    assert ALLOWED_PACKAGES["mcp"] == {"config", "core", "api"}
+    assert "api" not in ALLOWED_PACKAGES["operations"]
+    assert "operations" not in ALLOWED_PACKAGES["api"]
+    assert ALLOWED_PACKAGES["connectors"] == {"core"}
+
+
+PACKAGE_RULE_BAD = {
+    "from brain import search in mcp": ("mcp/x.py", "from brain import search\n"),
+    "relative into search from mcp": ("mcp/x.py", "from .. import search\n"),
+    "relative module into permissions": ("mcp/x.py", "from ..permissions import decide\n"),
+    "TYPE_CHECKING": (
+        "mcp/x.py",
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from brain.search import q\n",
+    ),
+    "inside a function": ("mcp/x.py", "def f() -> None:\n    from brain.relationships import r\n"),
+    "importlib literal": (
+        "mcp/x.py",
+        'import importlib\nimportlib.import_module("brain.search")\n',
+    ),
+    "__import__ literal": ("api/x.py", '__import__("brain.operations")\n'),
+    "dynamic without a literal": (
+        "search/x.py",
+        "import importlib\nimportlib.import_module(name)\n",
+    ),
+    "import brain": ("mcp/x.py", "import brain\n"),
+    "from brain import star": ("search/x.py", "from brain import *\n"),
+    "worker imports a fake": ("worker/x.py", "from brain.testing import fake_fetch\n"),
+    "unknown package": ("mcp/x.py", "import brain.newpkg\n"),
+    "unknown name": ("core/x.py", "from brain import newmod\n"),
+    "beyond the top": ("mcp/x.py", "from ... import x\n"),
+    "beyond the top, module": ("core/x.py", "from ...core import x\n"),
+    "version in a connector": ("connectors/web/x.py", "from brain import __version__\n"),
+    "version module in a connector": ("connectors/web/x.py", "import brain.__version__\n"),
+    "brain package imports a package": ("__init__.py", "from brain import core\n"),
+    "config imports a package it may not": ("config.py", "from brain.permissions import x\n"),
+    "evaluation reaching an unknown name": ("evaluation/x.py", "import brain.newpkg\n"),
+}
+
+
+@pytest.mark.parametrize(("rel", "source"), PACKAGE_RULE_BAD.values(), ids=PACKAGE_RULE_BAD.keys())
+def test_package_rule_fails_on_these_forms(tmp_path: Path, rel: str, source: str) -> None:
+    found = check_packages(build_tree(tmp_path, {rel: source}))
+    assert found
+    assert {v.rule for v in found} == {"packages"}
+
+
+PACKAGE_RULE_GOOD = {
+    "relative into api from mcp": ("mcp/x.py", "from .. import api\n"),
+    "relative within the package": ("mcp/x.py", "from . import y\nfrom .z import w\n"),
+    "own package absolute": ("search/x.py", "from brain.search import y\n"),
+    "version": ("core/x.py", "from brain import __version__\n"),
+    "version module": ("api/x.py", "import brain.__version__\n"),
+    "import brain in the top package": ("evaluation/x.py", "import brain\nfrom brain import *\n"),
+    "config from core": ("core/x.py", "from brain import config\nfrom brain.config import S\n"),
+    "third party and the standard library": ("mcp/x.py", "import json\nimport httpx\n"),
+    "a name that only looks like brain": ("mcp/x.py", "import brainstorm\n"),
+    "dynamic literal that is allowed": (
+        "mcp/x.py",
+        'import importlib\nimportlib.import_module("brain.api.app")\n',
+    ),
+    "worker takes the connectors": ("worker/x.py", "from brain.connectors.web import c\n"),
+    "evaluation takes the fakes": ("evaluation/x.py", "from brain.testing import fake_fetch\n"),
+}
+
+
+@pytest.mark.parametrize(
+    ("rel", "source"), PACKAGE_RULE_GOOD.values(), ids=PACKAGE_RULE_GOOD.keys()
+)
+def test_package_rule_allows_these_forms(tmp_path: Path, rel: str, source: str) -> None:
+    assert check_packages(build_tree(tmp_path, {rel: source})) == []
+
+
+@pytest.mark.parametrize("rel", ["newpkg/__init__.py", "newmod.py", "newpkg/deep/x.py"])
+def test_package_rule_refuses_a_package_without_a_row(tmp_path: Path, rel: str) -> None:
+    found = check_packages(build_tree(tmp_path, {rel: ""}))
+    assert [(v.path, v.rule) for v in found] == [(f"brain/{rel}", "packages")]
+
+
+def test_package_rule_says_when_a_name_is_no_package(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"evaluation/x.py": "import brain.newpkg\nfrom brain import n\n"})
+    assert [v.detail for v in check_packages(root)] == [
+        "imports brain.newpkg: brain.newpkg is not a package of ALLOWED_PACKAGES",
+        "imports brain.n: brain.n is not a package of ALLOWED_PACKAGES",
+    ]
+
+
+def test_package_rule_reports_file_and_line(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"mcp/server.py": "import json\n\n\nfrom brain.search import q\n"})
+    assert check_packages(root) == [
+        Violation(
+            "brain/mcp/server.py",
+            4,
+            "packages",
+            "imports brain.search.q: mcp may not import search",
+        )
+    ]
+
+
+def test_every_package_of_the_real_tree_has_a_row() -> None:
+    packages = {package_key(SRC_ROOT, path) for path, _, _ in modules(SRC_ROOT)}
+    assert packages <= set(ALLOWED_PACKAGES)
+    assert {"core", "evaluation", "references", "connectors", "config"} <= packages
+
+
+ADR_PATH = SRC_ROOT.parents[1] / "docs" / "adr" / "0003-package-boundaries.md"
+ADR_FROZEN_START = (
+    "# ADR 0003: Package boundaries\n\nStatus: accepted.\n\n## Decision\n\n"
+    "1. `brain.connectors.<id>` imports the core only through `brain.core.connector_api`, "
+    "and never another connector.\n"
+    "2. Only `brain.permissions` decides who may see content. `search`, `api` and `core` ask it; "
+    "they never compute access themselves.\n"
+    "3. `brain.core` imports nothing from `connectors`, `search`, `extraction` or `api`.\n"
+    "4. Pure rule modules (`*_policy.py`, `*_calc.py`) do no I/O.\n"
+    "5. External services (storage, embeddings, identity, source systems) are used through "
+    "adapters defined in `brain.core` with an in-memory fake in `brain.testing`.\n\n"
+    "`tests/test_architecture.py` enforces 1 to 3 by scanning imports.\n\n## Reasons\n\n"
+    "A new source type must add a package without touching the core. A single place for access "
+    "decisions makes the permission suite meaningful: if any other module decides access, the "
+    "suite proves nothing.\n"
+)
+
+
+def adr_amendment() -> str:
+    text = ADR_PATH.read_text(encoding="utf-8")
+    assert "\n## Amendments\n" in text
+    return text.partition("\n## Amendments\n")[2]
+
+
+def adr_table() -> dict[str, frozenset[str]]:
+    """The amendment's table of packages: each row's first cell and the package names in its
+    second cell (a name in backticks that is a package of the table)."""
+    rows: dict[str, frozenset[str]] = {}
+    for line in adr_amendment().splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if not line.startswith("|") or len(cells) != 2 or set(cells[0]) <= {"-", " ", ":"}:
+            continue
+        first = re.fullmatch(r"`([a-z]+)`.*", cells[0])
+        if first is None:
+            continue
+        names = re.findall(r"`([a-z_]+)`", cells[1])
+        rows[first.group(1)] = frozenset(n for n in names if n in ALL_PACKAGES)
+    return rows
+
+
+def test_adr_table_matches_the_rule() -> None:
+    assert adr_table() == ALLOWED_PACKAGES
+
+
+def test_adr_frozen_text_is_unchanged_and_the_amendment_follows_it() -> None:
+    text = ADR_PATH.read_text(encoding="utf-8")
+    assert text.startswith(ADR_FROZEN_START)
+    assert text[len(ADR_FROZEN_START) :].lstrip("\n").startswith("## Amendments\n")
+
+
+def test_adr_amendment_names_every_rule_and_every_new_constant() -> None:
+    amendment = adr_amendment()
+    assert re.search(r"^### 20\d\d-\d\d-\d\d \(M09-1\)$", amendment, re.MULTILINE)
+    for rule in RULES:
+        assert f"`{rule}`" in amendment, rule
+    for module in sorted(CONFIG_CORE_MODULES):
+        assert f"`{module}`" in amendment, module
+    for module in EXTRACTION_MODEL_MODULES:
+        assert f"`{module}`" in amendment, module
+
+
+# --- M09-1 criterion 3: the fakes ---------------------------------------------------------------
+
+FAKE_BAD = {
+    "extraction imports the fake": (
+        "extraction/x.py",
+        "from brain.extraction.fake_extractor import FakeExtractor\n",
+    ),
+    "worker imports the fake": (
+        "worker/x.py",
+        "from brain.extraction.fake_extractor import FakeExtractor\n",
+    ),
+    "api imports the fake": (
+        "api/x.py",
+        "from brain.extraction.fake_extractor import FakeExtractor\n",
+    ),
+    "search imports the fake module": (
+        "search/x.py",
+        "from brain.extraction import fake_extractor\n",
+    ),
+    "relative": ("extraction/x.py", "from .fake_extractor import FakeExtractor\n"),
+    "import statement": ("worker/x.py", "import brain.extraction.fake_extractor\n"),
+    "brain.testing from core": ("core/x.py", "from brain.testing import fake_fetch\n"),
+    "brain.testing from api": ("api/x.py", "import brain.testing.services\n"),
+    "brain.testing as a name": ("worker/x.py", "from brain import testing\n"),
+    "inside a function": (
+        "operations/x.py",
+        "def f() -> None:\n    from brain.testing import fake_fetch\n",
+    ),
+    "TYPE_CHECKING": (
+        "mcp/x.py",
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from brain.testing import x\n",
+    ),
+    "dynamic literal": (
+        "worker/x.py",
+        'import importlib\nimportlib.import_module("brain.testing.services")\n',
+    ),
+    "dynamic without a literal": ("worker/x.py", "__import__(name)\n"),
+    "the fake extractor from config": ("config.py", "import brain.extraction.fake_extractor\n"),
+}
+
+
+@pytest.mark.parametrize(("rel", "source"), FAKE_BAD.values(), ids=FAKE_BAD.keys())
+def test_fakes_rule_fails_on(tmp_path: Path, rel: str, source: str) -> None:
+    found = check_fakes(build_tree(tmp_path, {rel: source}))
+    assert [(v.path, v.rule) for v in found] == [(f"brain/{rel}", "fakes")]
+
+
+@pytest.mark.parametrize("package", ["testing", "evaluation"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from brain.extraction.fake_extractor import FakeExtractor\n",
+        "from brain.extraction import fake_extractor\n",
+        "from brain.testing import fake_fetch\n",
+        "import brain.testing.services\n",
+    ],
+)
+def test_fakes_rule_allows(tmp_path: Path, package: str, source: str) -> None:
+    assert check_fakes(build_tree(tmp_path, {f"{package}/x.py": source})) == []
+
+
+@pytest.mark.parametrize("package", ["extraction", "search", "worker", "api", "relationships"])
+def test_fakes_rule_allows_the_extractor_port(tmp_path: Path, package: str) -> None:
+    source = (
+        "from brain.extraction import Extractor\nfrom brain.extraction.extractor import Extractor\n"
+    )
+    assert check_fakes(build_tree(tmp_path, {f"{package}/x.py": source})) == []
+
+
+def test_fakes_rule_does_not_allow_a_lookalike_importer(tmp_path: Path) -> None:
+    source = "from brain.testing import x\n"
+    files = {"testing_x/a.py": source, "evaluation_x/a.py": source}
+    assert {v.path for v in check_fakes(build_tree(tmp_path, files))} == {
+        "brain/testing_x/a.py",
+        "brain/evaluation_x/a.py",
+    }
+
+
+# --- M09-1 criterion 5: the extraction model modules ---------------------------------------------
+
+EXTRACTION_BAD = {
+    "logging": ("document.py", "import logging\n"),
+    "asyncio in a model module": ("document.py", "import asyncio\n"),
+    "asyncio in anchors": ("anchors.py", "from asyncio import Event\n"),
+    "asyncio.subprocess in the guard": ("extractor_guard.py", "import asyncio.subprocess\n"),
+    "os": ("document_codec.py", "import os\n"),
+    "pathlib": ("result.py", "from pathlib import Path\n"),
+    "from brain.core import catalog": ("document.py", "from brain.core import catalog\n"),
+    "import brain.core.content_store": ("document.py", "import brain.core.content_store\n"),
+    "from brain.core import content_store": (
+        "document.py",
+        "from brain.core import content_store\n",
+    ),
+    "another name of content_store": (
+        "document.py",
+        "from brain.core.content_store import ContentStore\n",
+    ),
+    "from brain.core.db": ("document.py", "from brain.core.db import Database\n"),
+    "another core module": ("errors.py", "from brain.core.text_policy import text_ok\n"),
+    "another package": ("extractor.py", "from brain.search import q\n"),
+    "import brain": ("document.py", "import brain\n"),
+    "relative into core": ("document.py", "from ..core import db\n"),
+    "dynamic without a literal": ("document.py", "__import__(name)\n"),
+    "print": ("document.py", 'print("x")\n'),
+    "open": ("anchors.py", 'open("f")\n'),
+    "input": ("anchor_calc.py", "input()\n"),
+    "eval": ("document_policy.py", 'eval("1")\n'),
+    "exec": ("document_policy.py", 'exec("x = 1")\n'),
+    "compile": ("result.py", 'compile("1", "f", "eval")\n'),
+    "open in a function": ("__init__.py", "def f() -> None:\n    open('x')\n"),
+}
+
+
+@pytest.mark.parametrize(("name", "source"), EXTRACTION_BAD.values(), ids=EXTRACTION_BAD.keys())
+def test_extraction_model_rule_fails_on(tmp_path: Path, name: str, source: str) -> None:
+    found = check_extraction_model(build_tree(tmp_path, {f"extraction/{name}": source}))
+    assert found
+    assert {(v.path, v.rule) for v in found} == {(f"brain/extraction/{name}", "extraction-model")}
+
+
+EXTRACTION_GOOD = {
+    "asyncio in the guard": (
+        "extractor_guard.py",
+        "import asyncio\nfrom asyncio import wait_for\n",
+    ),
+    "asyncio in the fake": ("fake_extractor.py", "import asyncio\n"),
+    "the four allowed core names": (
+        "document.py",
+        "from brain.core.exact_types import is_exactly\n"
+        "from brain.core import exact_types\n"
+        "from brain.core.media_types import canonical\n"
+        "from brain.core.content_store import hash_bytes, validate_hash\n",
+    ),
+    "relative sibling": ("document.py", "from .anchors import PageAnchor\nfrom . import errors\n"),
+    "absolute sibling": ("document.py", "from brain.extraction.anchors import PageAnchor\n"),
+    "a method named open": ("document.py", "def f(box):\n    return box.open()\n"),
+    "re.compile": ("document.py", 'import re\n\nP = re.compile("x")\n'),
+    "logging in a module outside the list": ("records.py", "import logging\n"),
+    "os in a module outside the list": (
+        "jobs.py",
+        "import os\nfrom brain.core.db import Database\n",
+    ),
+    "a nested module of the same name": ("sub/document.py", "import logging\nprint('x')\n"),
+}
+
+
+@pytest.mark.parametrize(("name", "source"), EXTRACTION_GOOD.values(), ids=EXTRACTION_GOOD.keys())
+def test_extraction_model_rule_allows(tmp_path: Path, name: str, source: str) -> None:
+    assert check_extraction_model(build_tree(tmp_path, {f"extraction/{name}": source})) == []
+
+
+def test_extraction_model_modules_exist() -> None:
+    for name in EXTRACTION_MODEL_MODULES:
+        assert (SRC_ROOT / "extraction" / name).is_file(), name
+
+
+def test_extraction_model_asyncio_modules_are_model_modules() -> None:
+    assert set(EXTRACTION_ASYNCIO_MODULES) <= set(EXTRACTION_MODEL_MODULES)
+
+
+def test_extraction_model_rule_reports_file_and_line(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"extraction/document.py": "import re\n\nprint(1)\n"})
+    assert check_extraction_model(root) == [
+        Violation("brain/extraction/document.py", 3, "extraction-model", "calls print()")
+    ]
+
+
+# --- M09-1 criterion 6: brain.references is pure -------------------------------------------------
+
+REFERENCES_BAD = {
+    "os": "import os\n",
+    "httpx": "import httpx\n",
+    "pathlib": "from pathlib import Path\n",
+    "logging": "import logging\n",
+    "db": "from brain.core import db\n",
+    "connector_api": "from brain.core.connector_api import Source\n",
+    "extractor_guard": "from brain.extraction.extractor_guard import run\n",
+    "fake_extractor": "from brain.extraction import fake_extractor\n",
+    "a module outside the model": "from brain.extraction.records import Record\n",
+    "import brain": "import brain\n",
+    "another package": "from brain.search import q\n",
+    "dynamic without a literal": "__import__(name)\n",
+    "open": 'open("pom.xml")\n',
+    "print": "print(1)\n",
+    "input": "input()\n",
+    "eval": 'eval("1")\n',
+    "exec": 'exec("x")\n',
+    "compile": 'compile("1", "f", "eval")\n',
+}
+
+
+@pytest.mark.parametrize("source", REFERENCES_BAD.values(), ids=REFERENCES_BAD.keys())
+def test_references_rule_fails_on(tmp_path: Path, source: str) -> None:
+    (tmp_path / "x").mkdir()
+    root = build_tree(tmp_path / "x", {"references/maven.py": source, "extraction/records.py": ""})
+    found = check_references(root)
+    assert [(v.path, v.rule) for v in found] == [("brain/references/maven.py", "references")]
+
+
+REFERENCES_GOOD = {
+    "a line anchor": "from brain.extraction.anchors import LineAnchor\n",
+    "the package root": "from brain.extraction import Document\n",
+    "exact types": "from brain.core.exact_types import is_exactly\n",
+    "media types": "from brain.core.media_types import canonical\n",
+    "text policy": "from brain.core.text_policy import MAX_KEY_BYTES, text_ok\n",
+    "own package": "from brain.references.reference import Reference\nfrom . import url_calc\n",
+    "a model module": "from brain.extraction.document import Document\n",
+    "re": "import re\n\nP = re.compile('x')\n",
+    "defusedxml": "from defusedxml.ElementTree import fromstring\n",
+    "a method named open": "def f(box):\n    return box.open()\n",
+}
+
+
+@pytest.mark.parametrize("source", REFERENCES_GOOD.values(), ids=REFERENCES_GOOD.keys())
+def test_references_rule_allows(tmp_path: Path, source: str) -> None:
+    files = {"references/maven.py": source, "extraction/records.py": ""}
+    assert check_references(build_tree(tmp_path, files)) == []
+
+
+def test_references_rule_covers_the_package_init(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"references/__init__.py": "import os\n"})
+    assert [v.path for v in check_references(root)] == ["brain/references/__init__.py"]
+
+
+def test_references_rule_covers_nested_modules_and_only_the_package(tmp_path: Path) -> None:
+    files = {
+        "references/sub/deep/x.py": "import os\n",
+        "references_x/y.py": "import os\n",
+        "relationships/z.py": "import os\n",
+    }
+    assert [v.path for v in check_references(build_tree(tmp_path, files))] == [
+        "brain/references/sub/deep/x.py"
+    ]
+
+
+def test_references_rule_covers_the_real_package() -> None:
+    names = {module_name(SRC_ROOT, p) for p, _, _ in modules(SRC_ROOT)}
+    assert {"brain.references", "brain.references.text_refs", "brain.references.url_calc"} <= names
+    assert check_references(SRC_ROOT) == []
+
+
+# --- M09-1 criterion 7: XML only through defusedxml -----------------------------------------------
+
+XML_BAD = {
+    "from xml.etree import ElementTree": "from xml.etree import ElementTree\n",
+    "import xml.etree.ElementTree": "import xml.etree.ElementTree as ET\n",
+    "import xml.dom.minidom": "import xml.dom.minidom\n",
+    "from xml.sax import make_parser": "from xml.sax import make_parser\n",
+    "import xml": "import xml\n",
+    "import lxml": "import lxml.etree\n",
+    "from lxml import etree": "from lxml import etree\n",
+    "pyexpat": "import pyexpat\n",
+    "_elementtree": "import _elementtree\n",
+    "xmltodict": "import xmltodict\n",
+    "xmlrpc": "import xmlrpc.client\n",
+    "plistlib": "import plistlib\n",
+    "defusedxml.lxml": "import defusedxml.lxml\n",
+    "from defusedxml import lxml": "from defusedxml import lxml\n",
+    "defusedxml.cElementTree": "from defusedxml.cElementTree import fromstring\n",
+    "import_module lxml": (
+        'from importlib import import_module\n\nm = import_module("lxml.etree")\n'
+    ),
+    "__import__ xml": '__import__("xml.dom.minidom")\n',
+    "dynamic without a literal": "import importlib\nm = importlib.import_module(name)\n",
+    "forbid_dtd=False": (
+        "from defusedxml.ElementTree import fromstring\n\nfromstring(d, forbid_dtd=False)\n"
+    ),
+    "forbid_entities=False": (
+        "from defusedxml.ElementTree import fromstring\n\nfromstring(data, forbid_entities=False)\n"
+    ),
+    "forbid_external=False": (
+        "from defusedxml.minidom import parseString\n\nparseString(d, forbid_external=False)\n"
+    ),
+    "forbid_dtd not constant": (
+        "from defusedxml.ElementTree import fromstring\n\nfromstring(d, forbid_dtd=flag)\n"
+    ),
+    "BeautifulSoup features": (
+        'from bs4 import BeautifulSoup\n\nBeautifulSoup(data, features="lxml-xml")\n'
+    ),
+    "BeautifulSoup positional": 'from bs4 import BeautifulSoup\n\nBeautifulSoup(data, "xml")\n',
+    "bs4.BeautifulSoup": 'import bs4\n\nbs4.BeautifulSoup(data, "lxml-xml")\n',
+}
+
+
+@pytest.mark.parametrize("rel", ["references/x.py", "connectors/web/x.py"])
+@pytest.mark.parametrize("source", XML_BAD.values(), ids=XML_BAD.keys())
+def test_xml_rule_fails_on(tmp_path: Path, rel: str, source: str) -> None:
+    found = check_xml(build_tree(tmp_path, {rel: source}))
+    assert found
+    assert {(v.path, v.rule) for v in found} == {(f"brain/{rel}", "xml")}
+
+
+XML_GOOD = {
+    "defusedxml": "import defusedxml\n",
+    "defusedxml.ElementTree": (
+        "import defusedxml.ElementTree as ET\nfrom defusedxml.ElementTree import fromstring\n"
+    ),
+    "defusedxml.minidom": "from defusedxml.minidom import parseString\n",
+    "defusedxml.sax": "import defusedxml.sax\n",
+    "defusedxml.expatbuilder": "from defusedxml import expatbuilder\n",
+    "forbid_dtd=True": (
+        "from defusedxml.ElementTree import fromstring\n\nfromstring(d, forbid_dtd=True)\n"
+    ),
+    "BeautifulSoup html": 'from bs4 import BeautifulSoup\n\nBeautifulSoup(data, "html.parser")\n',
+    "BeautifulSoup markup that says xml": (
+        'from bs4 import BeautifulSoup\n\nBeautifulSoup("<xml/>", "html.parser")\n'
+    ),
+    "BeautifulSoup without a parser": "from bs4 import BeautifulSoup\n\nBeautifulSoup(data)\n",
+    "a name that only looks like xml": "import xmlx\nimport lxmlx\n",
+    "a method named fromstring": "def f(x):\n    return x.fromstring(1)\n",
+}
+
+
+@pytest.mark.parametrize("rel", ["references/x.py", "connectors/web/x.py", "core/x.py"])
+@pytest.mark.parametrize("source", XML_GOOD.values(), ids=XML_GOOD.keys())
+def test_xml_rule_allows(tmp_path: Path, rel: str, source: str) -> None:
+    assert check_xml(build_tree(tmp_path, {rel: source})) == []
+
+
+def test_xml_rule_reports_file_and_line(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"references/x.py": "import json\n\nimport xml.etree\n"})
+    assert check_xml(root) == [Violation("brain/references/x.py", 3, "xml", "imports xml.etree")]
+
+
+# --- M09-1 criterion 10: what brain.config imports --------------------------------------------
+
+CONFIG_BAD = {
+    "from brain.core.db import Database": "from brain.core.db import Database\n",
+    "from brain import core": "from brain import core\n",
+    "import brain.permissions": "import brain.permissions\n",
+    "a core module not in the set": "from brain.core.engine import Engine\n",
+    "import brain.core": "import brain.core\n",
+    "relative": "from .core.db import Database\n",
+    "inside a function": "def f() -> None:\n    from brain.core.db import Database\n",
+    "dynamic without a literal": "__import__(name)\n",
+    "dynamic literal": 'import importlib\nimportlib.import_module("brain.core.db")\n',
+}
+
+
+@pytest.mark.parametrize("source", CONFIG_BAD.values(), ids=CONFIG_BAD.keys())
+def test_config_rule_fails_on(tmp_path: Path, source: str) -> None:
+    found = check_config(build_tree(tmp_path, {"config.py": source}))
+    assert found
+    assert {(v.path, v.rule) for v in found} == {("brain/config.py", "config")}
+
+
+CONFIG_GOOD = (
+    "from brain import __version__\n"
+    "from brain.core import fetch_header_policy\n"
+    "from brain.core.fetch_config import FetchAllow\n"
+    "import brain.core.embeddings_space\n"
+    "from . import __version__ as v\n"
+)
+
+
+def test_config_rule_allows(tmp_path: Path) -> None:
+    files = {
+        "config.py": CONFIG_GOOD,
+        "core/fetch_config.py": "",
+        "core/x.py": "from brain import config\n",
+    }
+    root = build_tree(tmp_path, files)
+    assert config_violations(root, CONFIG_CORE_MODULES) == []
+
+
+def test_config_rule_follows_the_imports_of_the_named_modules(tmp_path: Path) -> None:
+    files = {
+        "core/fetch_config.py": "from brain.core import x\n",
+        "core/x.py": "from brain import config\n",
+    }
+    found = config_violations(build_tree(tmp_path, files), frozenset({"brain.core.fetch_config"}))
+    assert found == [
+        Violation(
+            "brain/core/x.py",
+            1,
+            "config",
+            "reaches brain.config: brain.core.fetch_config -> brain.core.x -> brain.config",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from brain import config\n",
+        "import brain.config\n",
+        "from brain.config import Settings\n",
+        "from . import config\n",
+        "def f() -> None:\n    from brain.config import Settings\n",
+    ],
+)
+def test_config_rule_finds_a_cycle_of_any_depth(tmp_path: Path, source: str) -> None:
+    files = {
+        "core/fetch_config.py": "from brain.core.a import A\n",
+        "core/a.py": "from brain.core import b\n",
+        "core/b.py": "import brain.core.c.d\n",
+        "core/c/d.py": source.replace("from . import", "from ... import"),
+    }
+    found = config_violations(build_tree(tmp_path, files), frozenset({"brain.core.fetch_config"}))
+    assert [(v.path, v.line) for v in found] == [("brain/core/c/d.py", source.count("\n"))]
+    assert "brain.core.a -> brain.core.b -> brain.core.c.d -> brain.config" in found[0].detail
+
+
+def test_config_rule_follows_the_parent_package_that_an_import_runs(tmp_path: Path) -> None:
+    files = {
+        "core/fetch_config.py": "",
+        "core/__init__.py": "from brain import config\n",
+    }
+    found = config_violations(build_tree(tmp_path, files), frozenset({"brain.core.fetch_config"}))
+    assert [v.path for v in found] == ["brain/core/__init__.py"]
+
+
+def test_config_rule_ignores_modules_the_named_ones_do_not_reach(tmp_path: Path) -> None:
+    files = {
+        "core/fetch_config.py": "from brain.core import a\nimport json\n",
+        "core/a.py": "from brain import __version__\n",
+        "core/other.py": "from brain import config\n",
+        "api/app.py": "from brain import config\n",
+    }
+    root = build_tree(tmp_path, files)
+    assert config_violations(root, frozenset({"brain.core.fetch_config"})) == []
+
+
+def test_config_core_modules_exist() -> None:
+    for module in CONFIG_CORE_MODULES:
+        assert under(module, "brain.core")
+        assert (SRC_ROOT / "core" / f"{module.rpartition('.')[2]}.py").is_file(), module
+
+
+def test_config_core_modules_are_what_config_imports() -> None:
+    """The set neither lacks a module `config.py` imports nor names one it does not."""
+    tree = ast.parse((SRC_ROOT / "config.py").read_text(encoding="utf-8"))
+    imported = {
+        ref.name for ref in imports_of(tree, "brain") if ref.name and under(ref.name, "brain.core")
+    }
+    assert {m for m in CONFIG_CORE_MODULES if any(under(i, m) for i in imported)} == (
+        CONFIG_CORE_MODULES
+    )
+    assert all(any(under(i, m) for m in CONFIG_CORE_MODULES) for i in imported)
+
+
+# --- M09-1 criterion 11: connectors never reach the registry ----------------------------------
+
+REGISTRY_BAD = {
+    f"from import {name}": f"from brain.core.connector_api import {name}\n"
+    for name in REGISTRY_NAMES
+}
+REGISTRY_BAD |= {
+    f"attribute {name}": f"from brain.core import connector_api\n\nx = connector_api.{name}\n"
+    for name in REGISTRY_NAMES
+}
+REGISTRY_BAD |= {
+    f"alias attribute {name}": (f"import brain.core.connector_api as api\n\nx = api.{name}\n")
+    for name in REGISTRY_NAMES
+}
+REGISTRY_BAD |= {
+    "from import as": "from brain.core.connector_api import get as g\n",
+    "star": "from brain.core.connector_api import *\n",
+    "dotted attribute": (
+        "import brain.core.connector_api\n\nx = brain.core.connector_api.Registry\n"
+    ),
+    "relative": "from ...core.connector_api import get\n",
+    "module alias": "from brain.core import connector_api as c\n\nx = c.register\n",
+    "call": "from brain.core import connector_api\n\nconnector_api.get('github')\n",
+    "inside a function": "def f() -> None:\n    from brain.core.connector_api import Registry\n",
+    "getattr literal": (
+        'from brain.core import connector_api\n\nx = getattr(connector_api, "registered_types")\n'
+    ),
+    "getattr computed": (
+        "from brain.core import connector_api\n\nx = getattr(connector_api, name)\n"
+    ),
+    "dynamic without a literal": "import importlib\nimportlib.import_module(name)\n",
+}
+
+
+@pytest.mark.parametrize("source", REGISTRY_BAD.values(), ids=REGISTRY_BAD.keys())
+def test_connector_registry_rule_fails_on(tmp_path: Path, source: str) -> None:
+    found = check_connector_registry(build_tree(tmp_path, {"connectors/web/x.py": source}))
+    assert found
+    assert {(v.path, v.rule) for v in found} == {
+        ("brain/connectors/web/x.py", "connector-registry")
+    }
+
+
+def test_connector_registry_rule_fails_on_a_refusals_import_in_connector_api(
+    tmp_path: Path,
+) -> None:
+    for i, source in enumerate(
+        (
+            "from brain.core.connector_refusals import RefusedChange\n",
+            "from brain.core import connector_refusals\n",
+            "import brain.core.connector_refusals\n",
+            "from .connector_refusals import RefusedChange\n",
+            "def f() -> None:\n    from brain.core.connector_refusals import RefusedChange\n",
+        )
+    ):
+        (tmp_path / str(i)).mkdir()
+        root = build_tree(tmp_path / str(i), {"core/connector_api.py": source})
+        found = check_connector_registry(root)
+        assert [(v.path, v.rule) for v in found] == [
+            ("brain/core/connector_api.py", "connector-registry")
+        ]
+
+
+REGISTRY_GOOD = {
+    "the contract": "from brain.core import connector_api\n\nx = connector_api.InvalidValue\n",
+    "text_ok": "from brain.core import connector_api\n\nok = connector_api.text_ok('x')\n",
+    "names": "from brain.core.connector_api import Source, Secret, ConnectorError\n",
+    "limits": "from brain.core.connector_api import MAX_ITEM_BYTES\n",
+    "a method named get": "def f(d):\n    return d.get('k')\n",
+    "an own function named register": "def register() -> None: ...\n\n\nregister()\n",
+    "getattr of something else": "def f(o):\n    return getattr(o, 'get')\n",
+    "another module's get": "from brain.core.engine import get\n",
+}
+
+
+@pytest.mark.parametrize("source", REGISTRY_GOOD.values(), ids=REGISTRY_GOOD.keys())
+def test_connector_registry_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/web/x.py": source})
+    assert check_connector_registry(root) == []
+
+
+def test_connector_registry_rule_does_not_scan_the_composition_root(tmp_path: Path) -> None:
+    source = (
+        "from brain.core import connector_api\n"
+        "from brain.core.connector_api import get, Registry\n\n"
+        "x = connector_api.get('github')\n"
+    )
+    files = {"worker/x.py": source, "core/connector_registry.py": source, "testing/x.py": source}
+    assert check_connector_registry(build_tree(tmp_path, files)) == []
+
+
+def test_connector_registry_rule_reports_file_and_line(tmp_path: Path) -> None:
+    source = "import json\n\nfrom brain.core.connector_api import get\n"
+    root = build_tree(tmp_path, {"connectors/web/x.py": source})
+    assert check_connector_registry(root) == [
+        Violation(
+            "brain/connectors/web/x.py",
+            3,
+            "connector-registry",
+            "imports brain.core.connector_api.get",
+        )
+    ]

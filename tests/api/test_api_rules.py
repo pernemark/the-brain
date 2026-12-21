@@ -1,4 +1,4 @@
-"""Static rules on ``src/brain/api`` (M10-1 criteria 6, 12 and 14).
+"""Static rules on ``src/brain/api`` (M10-1 criteria 6, 12 and 14; M12-10 criterion 9).
 
 AST checks in the style of ``tests/test_architecture.py``: the modules are read as text and never
 imported. Every rule also runs on synthetic modules, so a rule that cannot fail is caught; each
@@ -7,10 +7,13 @@ failure names the file and the line.
 - Session state (criterion 6): no SQL that changes session state (no ``SET`` but ``SET
   TRANSACTION``, no ``set_config(``, ``RESET``, ``LISTEN``, ``PREPARE``, temporary tables, advisory
   locks or ``DISCARD``); nothing assigns or sets ``autocommit``, ``isolation_level``, ``read_only``,
-  ``deferrable`` or ``prepare_threshold`` on a connection.
+  ``deferrable`` or ``prepare_threshold`` on a connection. One exception (M12-10 decision 8): the
+  exact ``SET LOCAL statement_timeout = %d`` of the hold bound, in ``snapshot.py`` only.
 - Storage (criterion 6): no ``ContextVar``, no caching decorator, no ``global``/``nonlocal``, no
   ``setattr``, no state on ``app.state``/``request.state`` but the two installed configurations, no
-  class attribute written from code and no module-level container mutated.
+  class attribute written from code and no module-level container mutated. No instance keeps a
+  table it mutates, except ``RateLimiter`` in ``rate_limiter.py`` and ``RequestMetrics`` in
+  ``request_metrics.py`` (M12-10 decision 8), which hold only client keys, fixed labels and numbers.
 - Mechanisms (criterion 12): no authentication mechanism is named.
 - Boundaries (criterion 14): only ``run_reads.py`` and ``resolve`` in ``run_identity.py`` call a
   connection factory and nothing opens a connection itself; only ``snapshot.py`` opens or ends a
@@ -47,6 +50,13 @@ MUTATORS = frozenset(
     {"append", "add", "update", "setdefault", "extend", "insert", "__setitem__", "appendleft"}
 )
 INSTALLED = frozenset({"run_identity", "run_reads"})
+# M12-10 decision 8: the one session setting a run may change, only in snapshot.py, only as this
+# exact text (a transaction-local bound, formatted from a checked integer).
+ALLOWED_SESSION_SQL = {"snapshot.py": re.compile(r"SET LOCAL statement_timeout = %d")}
+# M12-10 decision 8: the only classes whose instances keep containers they change. They hold
+# client keys, labels from fixed sets and numbers (criterion 9 tests this).
+STATEFUL = frozenset({("rate_limiter.py", "RateLimiter"), ("request_metrics.py", "RequestMetrics")})
+INSTANCE_MUTATORS = MUTATORS | {"move_to_end", "pop", "popitem", "clear", "remove", "discard"}
 MECHANISMS = re.compile(r"jwt|jose|oidc|oauth|saml|cookie|session|ldap|kerberos", re.IGNORECASE)
 RUN_ONLY_NAMES = frozenset({"run_context", "resolve"})
 
@@ -96,12 +106,17 @@ def _called(node: ast.Call) -> str:
     return ""
 
 
+def _allowed_sql(name: str, text: str) -> bool:
+    allowed = ALLOWED_SESSION_SQL.get(name)
+    return allowed is not None and allowed.fullmatch(text) is not None
+
+
 def session_state(name: str, source: str) -> list[str]:
     tree = ast.parse(source)
     found = [
         f"{name}:{line}: SQL that changes session state"
         for line, text in _strings(tree)
-        if SESSION_SQL.search(text)
+        if SESSION_SQL.search(text) and not _allowed_sql(name, text)
     ]
     for node in ast.walk(tree):
         for target in _targets(node):
@@ -121,9 +136,39 @@ def _module_names(tree: ast.Module) -> set[str]:
     return names
 
 
+def _on_self(node: ast.expr) -> bool:
+    """Whether ``node`` is ``self.<attr>`` or something reached from it."""
+    while isinstance(node, (ast.Attribute, ast.Subscript)):
+        node = node.value
+        if isinstance(node, ast.Name) and node.id == "self":
+            return True
+    return False
+
+
+def instance_state(name: str, tree: ast.Module) -> list[str]:
+    """Containers held by an instance and changed by its methods, outside :data:`STATEFUL`."""
+    found: list[str] = []
+    for cls in ast.walk(tree):
+        if not isinstance(cls, ast.ClassDef) or (name, cls.name) in STATEFUL:
+            continue
+        for node in ast.walk(cls):
+            targets = list(node.targets) if isinstance(node, ast.Delete) else _targets(node)
+            for target in targets:
+                if isinstance(target, ast.Subscript) and _on_self(target):
+                    found.append(f"{name}:{target.lineno}: {cls.name} changes its own container")
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in INSTANCE_MUTATORS
+                and _on_self(node.func)
+            ):
+                found.append(f"{name}:{node.lineno}: {cls.name} changes its own container")
+    return found
+
+
 def storage(name: str, source: str) -> list[str]:
     tree = ast.parse(source)
-    found: list[str] = []
+    found: list[str] = instance_state(name, tree)
     module_names = _module_names(tree)
     classes = {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
     for node in ast.walk(tree):
@@ -289,6 +334,7 @@ SESSION_BAD = {
     "advisory": "Q = 'SELECT pg_advisory_lock(1)'\n",
     "discard": "Q = 'DISCARD ALL'\n",
     "f-string": "def f(x):\n    return f'SET search_path = {x}'\n",
+    "set local timeout elsewhere": "Q = b'SET LOCAL statement_timeout = %d'\n",
     "autocommit": "def f(c):\n    c.autocommit = True\n",
     "isolation": "def f(c, v):\n    c.isolation_level = v\n",
     "read_only": "def f(c):\n    c.read_only = True\n",
@@ -309,6 +355,35 @@ STORAGE_BAD = {
     "module dict": "SEEN = {}\ndef f(t, ctx):\n    SEEN[t] = ctx\n",
     "class attribute": "class R:\n    last = None\ndef f(ctx):\n    R.last = ctx\n",
     "setattr": "def f(conn, ctx):\n    setattr(conn, 'brain_run', ctx)\n",
+    "new app.state attribute": "def f(app, m):\n    app.state.metrics = m\n",
+    "instance dict": (
+        "class Seen:\n    def __init__(self):\n        self._by = {}\n"
+        "    def put(self, k, v):\n        self._by[k] = v\n"
+    ),
+    "instance list": (
+        "class Seen:\n    def __init__(self):\n        self._all = []\n"
+        "    def put(self, v):\n        self._all.append(v)\n"
+    ),
+    "nested instance dict": (
+        "class Seen:\n    def put(self, k, v):\n        self.by.kind[k] = v\n"
+    ),
+    "instance augmented": ("class Seen:\n    def put(self, k):\n        self._n[k] += 1\n"),
+}
+
+# The exemption names a file and a class: the same class elsewhere, or another class in the same
+# file, is still caught (M12-10 criterion 9).
+_LIMITER_LIKE = (
+    "class RateLimiter:\n    def __init__(self):\n        self._table = {}\n"
+    "    def admit(self, k, v):\n        self._table[k] = v\n"
+)
+_METRICS_LIKE = (
+    "class Other:\n    def __init__(self):\n        self._c = {}\n"
+    "    def count(self, k):\n        self._c.setdefault(k, 0)\n"
+)
+STORAGE_EXEMPTION_BAD = {
+    "limiter class in another module": ("run_identity.py", _LIMITER_LIKE),
+    "another class in rate_limiter.py": ("rate_limiter.py", _METRICS_LIKE),
+    "another class in request_metrics.py": ("request_metrics.py", _METRICS_LIKE),
 }
 
 MECHANISM_BAD = {
@@ -343,6 +418,53 @@ GOOD = {
     "installed": "def f(app, c):\n    app.state.run_identity = c\n    app.state.run_reads = c\n",
     "local list": "def f(ctx):\n    seen = []\n    seen.append(ctx)\n    return seen\n",
 }
+
+
+# M12-10 criterion 9: the narrowed rule still refuses everything but the one exact text in
+# snapshot.py.
+SNAPSHOT_SQL_BAD = {
+    "set local work_mem": ("snapshot.py", "Q = b'SET LOCAL work_mem = %d'\n"),
+    "set statement_timeout": ("snapshot.py", "Q = b'SET statement_timeout = %d'\n"),
+    "set session statement_timeout": (
+        "snapshot.py",
+        "Q = b'SET SESSION statement_timeout = %d'\n",
+    ),
+    "set local timeout with more": (
+        "snapshot.py",
+        "Q = b'SET LOCAL statement_timeout = %d; SET ROLE x'\n",
+    ),
+    "set local timeout from text": ("snapshot.py", "Q = 'SET LOCAL statement_timeout = %s'\n"),
+    "set_config in snapshot": ("snapshot.py", "Q = \"SELECT set_config('statement_timeout')\"\n"),
+    "set local timeout in run_reads": (
+        "run_reads.py",
+        "Q = b'SET LOCAL statement_timeout = %d'\n",
+    ),
+}
+
+
+@pytest.mark.parametrize(("name", "source"), SNAPSHOT_SQL_BAD.values(), ids=list(SNAPSHOT_SQL_BAD))
+def test_the_narrowed_session_rule_refuses_everything_else(name: str, source: str) -> None:
+    assert session_state(name, source)
+
+
+def test_the_bound_is_allowed_in_snapshot_only() -> None:
+    allowed = "Q = b'SET LOCAL statement_timeout = %d'\n"
+    assert session_state("snapshot.py", allowed) == []
+    assert session_state("run_identity.py", allowed)
+
+
+@pytest.mark.parametrize(
+    ("name", "source"), STORAGE_EXEMPTION_BAD.values(), ids=list(STORAGE_EXEMPTION_BAD)
+)
+def test_the_storage_exemption_is_one_class_in_one_module(name: str, source: str) -> None:
+    assert storage(name, source)
+
+
+def test_the_exempt_classes_may_keep_their_tables() -> None:
+    limiter = _LIMITER_LIKE
+    metrics = _LIMITER_LIKE.replace("RateLimiter", "RequestMetrics")
+    assert storage("rate_limiter.py", limiter) == []
+    assert storage("request_metrics.py", metrics) == []
 
 
 @pytest.mark.parametrize("source", SESSION_BAD.values(), ids=list(SESSION_BAD))

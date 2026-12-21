@@ -34,7 +34,7 @@ from brain.core import text_policy
 from brain.core.catalog import text_checks
 from brain.core.catalog.errors import InvalidInput, SourceConflict
 from brain.core.principals import is_name
-from brain.core.secret_refs import is_secret_name
+from brain.core.secret_names_policy import is_secret_name
 
 _SECRET_KEY = re.compile(r"password|passwd|secret|token|api[_-]?key|private[_-]?key|credential")
 _KEY_CHARS = re.compile(r"[A-Za-z0-9_.-]+")

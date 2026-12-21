@@ -35,7 +35,7 @@ from brain.core.secret_binding_policy import (
     config_digest,
     platform_secret_names,
 )
-from brain.core.secret_refs import is_secret_name
+from brain.core.secret_names_policy import is_secret_name
 
 __all__ = ["Binding", "bind", "get", "unbind"]
 

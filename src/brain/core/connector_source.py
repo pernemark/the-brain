@@ -21,7 +21,8 @@ from brain.core.connector_errors import InvalidValue, SecretUnavailable
 from brain.core.connector_fields import text
 from brain.core.exact_types import is_exactly
 from brain.core.fetch_client import Fetcher, no_network
-from brain.core.secret_refs import Secret, SecretReader, is_secret_name
+from brain.core.secret_names_policy import is_secret_name
+from brain.core.secret_refs import Secret, SecretReader
 
 DEFAULT_MAX_ITEM_BYTES = 50 * 1024 * 1024
 REF_SUFFIX = "_ref"

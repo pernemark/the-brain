@@ -28,7 +28,6 @@ letters, digits and ``_`` still looks like a name. The rule is ``*_ref`` plus re
 from __future__ import annotations
 
 import os
-import re
 import stat
 from collections.abc import Callable
 from pathlib import Path
@@ -36,13 +35,10 @@ from pathlib import Path
 from brain.config import Settings
 from brain.core.connector_errors import SecretUnavailable
 from brain.core.secret_binding_policy import PLATFORM_SECRET_NAMES, platform_secret_names
+from brain.core.secret_names_policy import is_secret_name
 
 MAX_SECRET_BYTES = 64 * 1024
 
-# A strict subset of the names `brain.config.read_secret` accepts: no path separator, no `..`,
-# no NUL, no space, at most 128 ASCII characters. A secret *value* pasted under a `*_ref` key is
-# refused when it is not of this form (catalog.sources checks the same rule at write).
-_SECRET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _REDACTED = "**********"
 NOT_REFERENCED = "the secret is not referenced by this source's config"
 NOT_BOUND = "the secret is not bound to this source by the operator"
@@ -53,11 +49,6 @@ class SecretNotBound(SecretUnavailable):
 
     def __init__(self) -> None:
         super().__init__(NOT_BOUND)
-
-
-def is_secret_name(value: object) -> bool:
-    """True when ``value`` is a usable secret file name."""
-    return type(value) is str and _SECRET_NAME.fullmatch(value) is not None and ".." not in value
 
 
 class Secret:

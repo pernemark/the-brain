@@ -1,0 +1,17 @@
+# SYNTHETIC: original text written for this repository about an invented town. Not a quality benchmark; the language may contain mistakes.
+format = 1
+id = "noshared-word-en-fi"
+title = "English query with no word in common with the Finnish page"
+origin = "synthetic"
+corpus = "synthetic-nordic"
+caller = "planner"
+work_item = "Find the page that answers a question about the invented town of Ormvik."
+
+[[queries]]
+text = "wintertime departure"
+
+[[essential]]
+link = "https://ferry.example.org/fi"
+source_type = "web"
+marked_by = "reviewer-a"
+note = "Cross-lingual pair that shares no word: the page holds talvella lahto and liput."

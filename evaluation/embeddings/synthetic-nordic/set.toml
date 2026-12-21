@@ -1,0 +1,288 @@
+# SYNTHETIC: original text written for this repository about an invented town. Not a quality benchmark; the language may contain mistakes.
+format = 1
+corpus = "synthetic-nordic"
+origin = "synthetic"
+
+[[documents]]
+link = "https://library.example.org/en"
+language = "en"
+text = "Ormvik town library is open Monday to Friday from nine to six and on Saturdays from ten to two. Members can borrow up to ten books for four weeks and renew them online."
+
+[[documents]]
+link = "https://library.example.org/sv"
+language = "sv"
+text = "Ormviks stadsbibliotek är öppet måndag till fredag klockan nio till arton och på lördagar klockan tio till fjorton. Medlemmar kan låna upp till tio böcker i fyra veckor och förnya dem på nätet."
+
+[[documents]]
+link = "https://library.example.org/nb"
+language = "nb"
+text = "Ormvik bibliotek er åpent mandag til fredag fra klokken ni til atten og på lørdager fra ti til fjorten. Medlemmer kan låne inntil ti bøker i fire uker og fornye dem på nett."
+
+[[documents]]
+link = "https://library.example.org/da"
+language = "da"
+text = "Ormvik bibliotek har åbent mandag til fredag fra klokken ni til atten og om lørdagen fra ti til fjorten. Medlemmer kan låne op til ti bøger i fire uger og forny dem på nettet."
+
+[[documents]]
+link = "https://library.example.org/fi"
+language = "fi"
+text = "Ormvikin kaupunginkirjasto on avoinna maanantaista perjantaihin kello yhdeksästä kahdeksaantoista ja lauantaisin kello kymmenestä neljääntoista. Jäsenet voivat lainata enintään kymmenen kirjaa neljäksi viikoksi ja uusia lainat verkossa."
+
+[[documents]]
+link = "https://bikes.example.org/en"
+language = "en"
+text = "The Ormvik cycle workshop repairs punctures, brakes and gears while you wait. Bring your bicycle on weekdays before noon and the mechanic will give you a price at once."
+
+[[documents]]
+link = "https://bikes.example.org/sv"
+language = "sv"
+text = "Ormviks cykelverkstad lagar punktering, bromsar och växlar medan du väntar. Lämna in cykeln vardagar före lunch så får du ett pris direkt av mekanikern."
+
+[[documents]]
+link = "https://bikes.example.org/nb"
+language = "nb"
+text = "Sykkelverkstedet i Ormvik reparerer punktering, bremser og gir mens du venter. Ta med sykkelen på hverdager før lunsj, så får du pris med en gang av mekanikeren."
+
+[[documents]]
+link = "https://bikes.example.org/da"
+language = "da"
+text = "Cykelværkstedet i Ormvik reparerer punkteringer, bremser og gear, mens du venter. Kom med cyklen på hverdage før frokost, så får du en pris med det samme af mekanikeren."
+
+[[documents]]
+link = "https://bikes.example.org/fi"
+language = "fi"
+text = "Ormvikin polkupyöräkorjaamo korjaa puhjenneet renkaat, jarrut ja vaihteet odottaessasi. Tuo polkupyörä arkisin ennen puoltapäivää, niin asentaja kertoo hinnan heti."
+
+[[documents]]
+link = "https://ferry.example.org/en"
+language = "en"
+text = "The ferry to Skerry Island leaves Ormvik harbour at eight, noon and four in summer. In winter there is only one departure, at noon, and tickets are bought on board."
+
+[[documents]]
+link = "https://ferry.example.org/sv"
+language = "sv"
+text = "Färjan till Skärön avgår från Ormviks hamn klockan åtta, tolv och sexton på sommaren. På vintern går bara en tur, klockan tolv, och biljetter köps ombord."
+
+[[documents]]
+link = "https://ferry.example.org/nb"
+language = "nb"
+text = "Ferja til Skjærøya går fra Ormvik havn klokken åtte, tolv og seksten om sommeren. Om vinteren er det bare én avgang, klokken tolv, og billetter kjøpes om bord."
+
+[[documents]]
+link = "https://ferry.example.org/da"
+language = "da"
+text = "Færgen til Skærøen sejler fra Ormvik havn klokken otte, tolv og seksten om sommeren. Om vinteren er der kun én afgang, klokken tolv, og billetter købes om bord."
+
+[[documents]]
+link = "https://ferry.example.org/fi"
+language = "fi"
+text = "Lautta Kari-saarelle lähtee Ormvikin satamasta kello kahdeksan, kaksitoista ja kuusitoista kesällä. Talvella lähtö on vain yksi, kello kaksitoista, ja liput ostetaan laivalla."
+
+[[documents]]
+link = "https://weather.example.org/en"
+language = "en"
+text = "The Ormvik weather station measures temperature, wind speed and rainfall every ten minutes. The readings are published on the town website and kept for five years."
+
+[[documents]]
+link = "https://weather.example.org/sv"
+language = "sv"
+text = "Ormviks väderstation mäter temperatur, vindhastighet och nederbörd var tionde minut. Mätvärdena publiceras på stadens webbplats och sparas i fem år."
+
+[[documents]]
+link = "https://weather.example.org/nb"
+language = "nb"
+text = "Værstasjonen i Ormvik måler temperatur, vindhastighet og nedbør hvert tiende minutt. Målingene publiseres på byens nettside og lagres i fem år."
+
+[[documents]]
+link = "https://weather.example.org/da"
+language = "da"
+text = "Vejrstationen i Ormvik måler temperatur, vindhastighed og nedbør hvert tiende minut. Målingerne offentliggøres på byens hjemmeside og gemmes i fem år."
+
+[[documents]]
+link = "https://weather.example.org/fi"
+language = "fi"
+text = "Ormvikin sääasema mittaa lämpötilaa, tuulen nopeutta ja sademäärää kymmenen minuutin välein. Mittaustulokset julkaistaan kaupungin verkkosivuilla ja säilytetään viisi vuotta."
+
+[[documents]]
+link = "https://recycling.example.org/en"
+language = "en"
+text = "The recycling centre on Mill Road accepts glass, paper, metal and electronics free of charge. Garden waste costs a small fee and must be sorted before it is unloaded."
+
+[[documents]]
+link = "https://recycling.example.org/sv"
+language = "sv"
+text = "Återvinningscentralen vid Kvarnvägen tar emot glas, papper, metall och elektronik utan avgift. Trädgårdsavfall kostar en liten avgift och ska sorteras innan det lastas av."
+
+[[documents]]
+link = "https://recycling.example.org/nb"
+language = "nb"
+text = "Gjenvinningsstasjonen i Kvernveien tar imot glass, papir, metall og elektronikk gratis. Hageavfall koster en liten avgift og må sorteres før det losses."
+
+[[documents]]
+link = "https://recycling.example.org/da"
+language = "da"
+text = "Genbrugspladsen på Møllevej modtager glas, papir, metal og elektronik uden beregning. Haveaffald koster et lille gebyr og skal sorteres, før det læsses af."
+
+[[documents]]
+link = "https://recycling.example.org/fi"
+language = "fi"
+text = "Myllytien kierrätyskeskus ottaa vastaan lasia, paperia, metallia ja elektroniikkaa maksutta. Puutarhajäte maksaa pienen maksun ja se on lajiteltava ennen purkamista."
+
+[[documents]]
+link = "https://pool.example.org/en"
+language = "en"
+text = "The swimming hall has a twenty-five metre pool, a children's pool and a sauna. Lane swimming is reserved for adults on Tuesday and Thursday mornings."
+
+[[documents]]
+link = "https://pool.example.org/sv"
+language = "sv"
+text = "Simhallen har en tjugofem meter lång bassäng, en barnbassäng och en bastu. Banor för vuxensim är reserverade tisdag och torsdag förmiddag."
+
+[[documents]]
+link = "https://pool.example.org/nb"
+language = "nb"
+text = "Svømmehallen har et tjuefem meter langt basseng, et barnebasseng og en badstue. Banene er reservert for voksne på tirsdag og torsdag formiddag."
+
+[[documents]]
+link = "https://pool.example.org/da"
+language = "da"
+text = "Svømmehallen har et femogtyve meter langt bassin, et børnebassin og en sauna. Banerne er forbeholdt voksne tirsdag og torsdag formiddag."
+
+[[documents]]
+link = "https://pool.example.org/fi"
+language = "fi"
+text = "Uimahallissa on kahdenkymmenenviiden metrin allas, lastenallas ja sauna. Radat on varattu aikuisille tiistai- ja torstaiaamuisin."
+
+[[documents]]
+link = "https://market.example.org/en"
+language = "en"
+text = "The Saturday market in the town square sells vegetables, bread, fish and handmade candles from seven in the morning until one. Stall holders apply for a place through the town office."
+
+[[documents]]
+link = "https://market.example.org/sv"
+language = "sv"
+text = "Lördagsmarknaden på torget säljer grönsaker, bröd, fisk och handgjorda ljus från sju på morgonen till ett. Försäljare ansöker om plats via stadskontoret."
+
+[[documents]]
+link = "https://market.example.org/nb"
+language = "nb"
+text = "Lørdagsmarkedet på torget selger grønnsaker, brød, fisk og håndlagde lys fra sju om morgenen til ett. Standholdere søker om plass gjennom bykontoret."
+
+[[documents]]
+link = "https://market.example.org/da"
+language = "da"
+text = "Lørdagsmarkedet på torvet sælger grøntsager, brød, fisk og håndlavede lys fra syv om morgenen til ét. Sælgere søger om plads gennem bykontoret."
+
+[[documents]]
+link = "https://market.example.org/fi"
+language = "fi"
+text = "Lauantaimarkkinoilla torilla myydään vihanneksia, leipää, kalaa ja käsintehtyjä kynttilöitä aamuseitsemästä yhteen. Kauppiaat hakevat paikkaa kaupungintoimiston kautta."
+
+[[documents]]
+link = "https://buscard.example.org/en"
+language = "en"
+text = "The Ormvik travel card can be topped up at the bus station or in the mobile app. A monthly card for students costs half the adult price and is valid on all town buses."
+
+[[documents]]
+link = "https://buscard.example.org/sv"
+language = "sv"
+text = "Ormviks reskort kan laddas på busstationen eller i mobilappen. Ett månadskort för studerande kostar hälften av vuxenpriset och gäller på alla stadsbussar."
+
+[[documents]]
+link = "https://buscard.example.org/nb"
+language = "nb"
+text = "Ormvik reisekort kan fylles på ved bussstasjonen eller i mobilappen. Et månedskort for studenter koster halvparten av voksenprisen og gjelder på alle bybusser."
+
+[[documents]]
+link = "https://buscard.example.org/da"
+language = "da"
+text = "Ormvik rejsekort kan lades op på busstationen eller i mobilappen. Et månedskort til studerende koster halvdelen af voksenprisen og gælder i alle bybusser."
+
+[[documents]]
+link = "https://buscard.example.org/fi"
+language = "fi"
+text = "Ormvikin matkakortti voidaan ladata linja-autoasemalla tai mobiilisovelluksessa. Opiskelijan kuukausilippu maksaa puolet aikuisen hinnasta ja kelpaa kaikissa kaupungin busseissa."
+
+[[documents]]
+link = "https://library.example.org/sv-storytime"
+language = "sv"
+text = "Berättarstunden för barn i Ormviks bibliotek är rolig och full av sånger. Den hålls på söndagar klockan elva och varar i en timme."
+
+[[documents]]
+link = "https://library.example.org/da-quiet"
+language = "da"
+text = "Læsesalen på Ormvik bibliotek er rolig og stille. Her kan man arbejde i fred uden samtaler og telefoner."
+
+[[documents]]
+link = "https://library.example.org/nb-quiet"
+language = "nb"
+text = "Studiesalen på Ormvik bibliotek er rolig og stille. Her kan man lese i fred uten samtaler og mobiltelefoner."
+
+[query_languages]
+library-en = ["en"]
+library-sv = ["sv", "en"]
+library-sv-en = ["sv"]
+library-nb = ["nb", "en"]
+library-nb-en = ["nb"]
+library-da = ["da", "en"]
+library-da-en = ["da"]
+library-fi = ["fi", "en"]
+library-fi-en = ["fi"]
+bikes-en = ["en"]
+bikes-sv = ["sv", "en"]
+bikes-sv-en = ["sv"]
+bikes-nb = ["nb", "en"]
+bikes-nb-en = ["nb"]
+bikes-da = ["da", "en"]
+bikes-da-en = ["da"]
+bikes-fi = ["fi", "en"]
+bikes-fi-en = ["fi"]
+ferry-en = ["en"]
+ferry-sv = ["sv", "en"]
+ferry-sv-en = ["sv"]
+ferry-nb = ["nb", "en"]
+ferry-nb-en = ["nb"]
+ferry-da = ["da", "en"]
+ferry-da-en = ["da"]
+ferry-fi = ["fi", "en"]
+ferry-fi-en = ["fi"]
+weather-en = ["en"]
+weather-sv = ["sv", "en"]
+weather-sv-en = ["sv"]
+weather-nb = ["nb", "en"]
+weather-nb-en = ["nb"]
+weather-da = ["da", "en"]
+weather-da-en = ["da"]
+weather-fi = ["fi", "en"]
+weather-fi-en = ["fi"]
+recycling-en = ["en"]
+recycling-sv = ["sv"]
+recycling-nb = ["nb"]
+recycling-da = ["da"]
+recycling-fi = ["fi"]
+pool-en = ["en"]
+pool-sv = ["sv"]
+pool-nb = ["nb"]
+pool-da = ["da"]
+pool-fi = ["fi"]
+market-en = ["en"]
+market-sv = ["sv"]
+market-nb = ["nb"]
+market-da = ["da"]
+market-fi = ["fi"]
+buscard-en = ["en"]
+buscard-sv = ["sv"]
+buscard-nb = ["nb"]
+buscard-da = ["da"]
+buscard-fi = ["fi"]
+falsefriend-sv-fun = ["sv"]
+falsefriend-da-calm = ["da"]
+falsefriend-nb-calm = ["nb"]
+compound-sv = ["sv"]
+compound-fi = ["fi"]
+inflection-fi-library = ["fi"]
+inflection-fi-ferry = ["fi"]
+spelling-da-aa = ["da"]
+spelling-sv-plain = ["sv"]
+spelling-da-sv = ["da"]
+noshared-word-en-fi = ["en"]

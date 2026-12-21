@@ -1,0 +1,16 @@
+# SYNTHETIC: original text written for this repository about an invented town. Not a quality benchmark; the language may contain mistakes.
+format = 1
+id = "recycling-fi"
+title = "fi page for recycling"
+origin = "synthetic"
+corpus = "synthetic-nordic"
+caller = "planner"
+work_item = "Find the page that answers a question about the invented town of Ormvik."
+
+[[queries]]
+text = "mihin elektroniikkajäte viedään"
+
+[[essential]]
+link = "https://recycling.example.org/fi"
+source_type = "web"
+marked_by = "reviewer-a"
