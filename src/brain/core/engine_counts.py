@@ -6,7 +6,7 @@ import logging
 from collections import Counter
 from uuid import UUID
 
-from brain.core.engine_reasons import is_class_name
+from brain.core import engine_reasons
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ def class_name(error: BaseException) -> str:
     """The class name if it is an ASCII identifier of at most 100 characters (the rule of
     ``engine_reasons.reason_of``), else ``Exception``."""
     name = type(error).__name__
-    return name if is_class_name(name) else "Exception"
+    return name if engine_reasons.is_class_name(name) else "Exception"
 
 
 def log_refused(source_id: UUID, count: int, fields: tuple[str, ...]) -> None:
