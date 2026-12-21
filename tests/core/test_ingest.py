@@ -28,7 +28,7 @@ from brain.core.connector_api import (
     PermissionUnknown,
 )
 from brain.core.content_store import ContentStoreUnavailable
-from brain.core.engine_source import source_for
+from brain.core.engine_source import Loaded, source_for
 from brain.core.job_types import read_clock
 from tests.core.engine_support import Rig, make_job, make_rig
 
@@ -390,7 +390,7 @@ async def test_the_source_the_engine_builds_carries_the_configured_limit(engine_
         async with await psycopg.AsyncConnection.connect(engine_url, autocommit=True) as conn:
             row = await sources.get(conn, small.source_id)
         assert row is not None
-        built = source_for(row, small.settings)
+        built = source_for(Loaded(row, None), small.settings)
         assert built.limits.max_item_bytes == 1234
         assert built.connector_type == small.connector_type
 

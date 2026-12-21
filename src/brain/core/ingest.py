@@ -49,8 +49,8 @@ logger = logging.getLogger(__name__)
 
 async def sync(env: Env, job: Job) -> None:
     source_id = job_source(job)
-    row = await engine_source.load_source(env, source_id)
-    if row is None:
+    loaded = await engine_source.load_source(env, source_id)
+    if loaded is None:
         return
     async with env.connect() as conn:
         kind = "incremental" if await checkpoints.peek(conn, source_id) else "backfill"
@@ -58,8 +58,8 @@ async def sync(env: Env, job: Job) -> None:
     totals = Counts()
     ctx = Context(
         source_id,
-        engine_source.connector_for(row),
-        engine_source.source_for(row, env.settings),
+        engine_source.connector_for(loaded.row),
+        engine_source.source_for(loaded, env.settings),
         env.store,
         env.clock,
         Counts(),

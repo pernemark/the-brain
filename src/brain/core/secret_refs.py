@@ -6,8 +6,15 @@ A source's ``config`` holds no secret, only ``*_ref`` keys naming a secret file 
 opens secret files itself and cannot reach ``brain.config``.
 
 The reader on a ``Source`` is scoped to the secret names that source's config declares under
-``*_ref`` keys: another source's secret is out of its reach. The core's file reader reads only a
-regular file of at most 64 KiB that resolves inside the secrets directory: a symlink leaving the
+``*_ref`` keys: another source's secret is out of its reach. The core's file reader
+(:func:`file_secret_reader`) is built by the engine for one source and reads only the names the
+operator bound to that source (``brain.core.secret_binding_policy``: referenced, bound to the
+current configuration, and not a platform secret). Its read function itself refuses every other
+name before any filesystem call, so reaching the reader's private function gives no more than
+``read``. The threat this answers is a configuration author less trusted than the operator, not
+hostile code in the worker process; rotating a credential at its source is the operator's real
+revocation (a job already running keeps the reader it started with). It reads only a regular
+file of at most 64 KiB that resolves inside the secrets directory: a symlink leaving the
 directory is refused, one inside it (as Kubernetes mounts secrets, through ``..data``) is read.
 
 No ``repr``, ``str`` or error message here contains a secret value or a secret name: every error
@@ -28,6 +35,7 @@ from pathlib import Path
 
 from brain.config import Settings
 from brain.core.connector_errors import SecretUnavailable
+from brain.core.secret_binding_policy import PLATFORM_SECRET_NAMES, platform_secret_names
 
 MAX_SECRET_BYTES = 64 * 1024
 
@@ -36,6 +44,15 @@ MAX_SECRET_BYTES = 64 * 1024
 # refused when it is not of this form (catalog.sources checks the same rule at write).
 _SECRET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _REDACTED = "**********"
+NOT_REFERENCED = "the secret is not referenced by this source's config"
+NOT_BOUND = "the secret is not bound to this source by the operator"
+
+
+class SecretNotBound(SecretUnavailable):
+    """Raised by the bound read function of :func:`file_secret_reader` (fixed text)."""
+
+    def __init__(self) -> None:
+        super().__init__(NOT_BOUND)
 
 
 def is_secret_name(value: object) -> bool:
@@ -69,27 +86,37 @@ class SecretReader:
 
     A scoped reader (:meth:`scoped`) reads only the names it was given. Every failure (a name out
     of scope or invalid, a missing, unreadable or oversized file, an empty value, any error of the
-    underlying function) raises :class:`SecretUnavailable` with fixed text.
+    underlying function) raises :class:`SecretUnavailable` with fixed text. ``refusal`` is the text
+    for a name out of scope; scoped readers keep it.
     """
 
-    __slots__ = ("_allowed", "_read")
+    __slots__ = ("_allowed", "_read", "_refusal")
 
-    def __init__(self, read: Callable[[str], str], allowed: frozenset[str] | None = None) -> None:
+    def __init__(
+        self,
+        read: Callable[[str], str],
+        allowed: frozenset[str] | None = None,
+        *,
+        refusal: str = NOT_REFERENCED,
+    ) -> None:
         self._read = read
         self._allowed = allowed
+        self._refusal = refusal
 
     def scoped(self, names: frozenset[str]) -> SecretReader:
         """A reader for ``names`` only (within this reader's own scope)."""
         allowed = names if self._allowed is None else self._allowed & names
-        return SecretReader(self._read, frozenset(allowed))
+        return SecretReader(self._read, frozenset(allowed), refusal=self._refusal)
 
     def read(self, name: str) -> Secret:
         if not is_secret_name(name):
             raise SecretUnavailable("the secret reference is not a valid secret name")
         if self._allowed is not None and name not in self._allowed:
-            raise SecretUnavailable("the secret is not referenced by this source's config")
+            raise SecretUnavailable(self._refusal)
         try:
             value = self._read(name)
+        except SecretNotBound:
+            raise SecretUnavailable(NOT_BOUND) from None
         except Exception:
             # The underlying error may name the file or carry bytes from it: say nothing of it.
             raise SecretUnavailable("the secret is missing or unreadable") from None
@@ -136,11 +163,35 @@ def read_secret_file(directory: Path, name: str) -> str:
     return data.decode("utf-8").removesuffix("\n")
 
 
-def file_secret_reader(settings: Settings | None = None) -> SecretReader:
-    """The core's reader: files in ``settings.secrets_dir`` (see :func:`read_secret_file`)."""
-    directory = (settings or Settings()).secrets_dir
+def file_secret_reader(settings: Settings, *, bound: frozenset[str]) -> SecretReader:
+    """The core's reader for one source: files in ``settings.secrets_dir`` (see
+    :func:`read_secret_file`), for the names in ``bound`` only (the effective names of
+    ``secret_binding_policy``; required, so no caller gets an unbound reader by accident).
+
+    The read function refuses, before any filesystem call, every name outside ``bound`` and every
+    platform secret name, with :class:`SecretNotBound`; the reader refuses them with the same text.
+    """
+    directory = settings.secrets_dir
+    refused = platform_secret_names(settings.embeddings_credential_ref)
+    allowed = frozenset(name for name in bound if is_secret_name(name) and name not in refused)
 
     def read(name: str) -> str:
+        if type(name) is not str or name not in allowed or name in refused:
+            raise SecretNotBound()
         return read_secret_file(directory, name)
 
-    return SecretReader(read)
+    return SecretReader(read, allowed, refusal=NOT_BOUND)
+
+
+def settings_secret(settings: Settings, name: str) -> Secret:
+    """A secret a platform setting names (``BRAIN_EMBEDDINGS_CREDENTIAL_REF``), never a source's
+    config: only that one name is readable, and never a :data:`PLATFORM_SECRET_NAMES` name (those
+    are read by ``brain.config.read_secret``). Raises :class:`SecretUnavailable` (fixed text)."""
+    directory = settings.secrets_dir
+
+    def read(asked: str) -> str:
+        if asked != name or asked in PLATFORM_SECRET_NAMES:
+            raise SecretNotBound()
+        return read_secret_file(directory, asked)
+
+    return SecretReader(read, frozenset({name}), refusal=NOT_BOUND).read(name)
