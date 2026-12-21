@@ -54,8 +54,8 @@ _KEEP_SCHEDULED = (
 _KEEP_PIPELINE = (
     "(j.idempotency_key LIKE 'pipeline:%%' AND ("
     f"EXISTS (SELECT 1 FROM sync_runs r WHERE r.id = {_RUN} AND r.status = 'running') "
-    f"OR EXISTS (SELECT 1 FROM sync_runs r JOIN jobs o ON o.idempotency_key = r.job_key "
-    f"WHERE r.id = {_RUN} AND o.state NOT IN {_FINISHED}) "
+    "OR EXISTS (SELECT 1 FROM jobs o WHERE o.idempotency_key = "
+    f"(SELECT r.job_key FROM sync_runs r WHERE r.id = {_RUN}) AND o.state NOT IN {_FINISHED}) "
     "OR EXISTS (SELECT 1 FROM jobs p WHERE p.idempotency_key LIKE 'pipeline:%%' "
     "AND p.payload->>'run_id' = j.payload->>'run_id' AND p.id <> j.id "
     f"AND p.state NOT IN {_FINISHED})))"
