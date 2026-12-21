@@ -99,7 +99,7 @@ title = "feat(core): durable PostgreSQL job queue with leases, retries and resta
 key = "M02-5"
 issue = 15
 lane = "core"
-depends = ["M02-2", "M02-3", "M02-4"]
+depends = ["M02-2", "M02-3", "M02-4", "M02-7"]
 shared = ["src/brain/config.py", "migrations/"]
 title = "feat(core): scheduler with per-source cron, checkpoints, idempotent backfill and full reconciliation"
 
@@ -165,3 +165,18 @@ issue = 31
 lane = "cross"
 depends = ["M01-0"]
 title = "docs(work): amend work files after M01 verification and the M02-1 reviews"
+
+[[item]]
+key = "M02-7"
+issue = 34
+lane = "core"
+depends = ["M02-2"]
+security_critical = true
+title = "Close contract-kit gaps from the M02-2 reviews"
+
+[[item]]
+key = "M02-8"
+issue = 35
+lane = "cross"
+depends = ["M02-2"]
+title = "docs(work): amend work files after the M02-2 reviews"
