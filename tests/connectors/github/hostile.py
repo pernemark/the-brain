@@ -8,6 +8,7 @@ not read set to the canary first), changes one thing and returns the keyword arg
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from tests.connectors.github.support import ORG_ID, canary_strings, from_raw, raw_org
@@ -141,4 +142,7 @@ HOSTILE: dict[str, Case] = {
     "collaborators-null": _argument("collaborators", None),
     "teams-null": _argument("teams", None),
     "tree-null": _argument("team_tree", None),
+    "read-at-naive": _argument("read_at", datetime(2026, 6, 1, 12, 0)),
+    "read-at-future": _argument("read_at", datetime(9000, 1, 1, tzinfo=UTC)),
+    "read-at-str": _argument("read_at", "2026-06-01T12:00:00Z"),
 }
