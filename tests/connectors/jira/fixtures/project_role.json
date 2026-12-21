@@ -1,0 +1,13 @@
+{
+  "self": "https://jira.example.test/rest/api/2/project/SYN/role/10002",
+  "name": "Synthetic Developers",
+  "id": 10002,
+  "description": "Synthetic test data",
+  "actors": [
+    {"id": 20001, "displayName": "Synthetic-Testers", "type": "atlassian-group-role-actor",
+     "name": "Synthetic-Testers"},
+    {"id": 20002, "displayName": "Synthetic User Two", "type": "atlassian-user-role-actor",
+     "name": "synthetic-user-2",
+     "avatarUrl": "https://jira.example.test/secure/useravatar?size=xsmall&ownerId=synthetic-user-2"}
+  ]
+}
