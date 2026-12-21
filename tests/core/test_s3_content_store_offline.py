@@ -174,6 +174,8 @@ async def test_unreachable_store_raises_fixed_text_without_credentials(
             await call
         text = "".join(traceback.format_exception(caught.value))
         assert caught.value.__cause__ is None
+        assert caught.value.__suppress_context__
+        assert "During handling" not in text
         assert str(caught.value) == "content store unavailable"
         for secret in (ACCESS, SECRET):
             assert secret not in text
