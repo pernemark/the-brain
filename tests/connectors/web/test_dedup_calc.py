@@ -61,6 +61,31 @@ def test_the_rule_https_then_shorter_then_smaller() -> None:
         "https://s.test/very/long/path"
     )
     assert winner("http://s.test/a", "http://s.test/b") == url("http://s.test/a")
+    # shorter text first, even when its code points are larger
+    assert winner("https://s.test/b", "https://s.test/a/x") == url("https://s.test/b")
+    assert winner("https://s.test/a/x", "https://s.test/b") == url("https://s.test/b")
+    assert winner("http://s.test/b", "http://s.test/a/x") == url("http://s.test/b")
+
+
+def test_urls_that_differ_only_in_case_are_different_pages() -> None:
+    index = ContentIndex()
+    upper, lower = url("https://s.test/Docs"), url("https://s.test/docs")
+    assert index.observe(upper, A) is True
+    assert index.observe(lower, A) is False  # same content, so one group
+    assert index.group(upper) == index.group(lower) == (upper, lower)  # "D" before "d"
+    other = ContentIndex()
+    assert other.observe(upper, A) is True
+    assert other.observe(lower, B) is True  # different content: each its own group
+    assert other.group(upper) == (upper,)
+    assert other.group(lower) == (lower,)
+    query_upper, query_lower = url("https://s.test/q?v=ABC"), url("https://s.test/q?v=abc")
+    third = ContentIndex()
+    assert third.observe(query_upper, A) is True
+    assert third.observe(query_lower, B) is True
+    assert third.group(query_upper) == (query_upper,)
+    assert third.group(query_lower) == (query_lower,)
+    with pytest.raises(connector_api.InvalidValue):
+        third.observe(query_lower, A)  # the lower-case URL is its own key, seen with digest B
 
 
 def test_distinct_digests_never_merge() -> None:

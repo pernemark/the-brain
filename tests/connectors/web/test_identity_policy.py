@@ -80,6 +80,24 @@ def test_external_id_is_injective() -> None:
     assert all((u == v) == (external_id(u) == external_id(v)) for u in urls for v in urls)
 
 
+def test_urls_that_differ_only_in_case_have_different_ids() -> None:
+    pairs = [
+        ("https://site.test/Docs", "https://site.test/docs"),
+        ("https://site.test/a?v=ABC", "https://site.test/a?v=abc"),
+        ("https://site.test/a?K=1", "https://site.test/a?k=1"),
+    ]
+    for left, right in pairs:
+        one, two = url(left), url(right)
+        assert external_id(one) == left
+        assert external_id(two) == right
+        assert canonical_link(one) == left
+        assert canonical_link(two) == right
+        assert external_id(one) != external_id(two)
+        assert canonical_link(one) != canonical_link(two)
+        assert item_path(one) != item_path(two)
+    assert external_id(url("https://SITE.test/Docs")) == "https://site.test/Docs"
+
+
 def test_changing_the_query_settings_changes_ids() -> None:
     raw = "https://site.test/a?utm_x=1&b=2&a=1"
     plain = external_id(url(raw))
@@ -234,6 +252,23 @@ def test_item_path_length_bound_is_exact() -> None:
     assert len(item_path(fits)) == limit - (limit - len("site.test/")) % 3
     assert item_path(fits).startswith("site.test/%2E")
     assert item_path(over).startswith("site.test/~")
+
+
+def test_item_path_bound_edges() -> None:
+    limit = identity_policy.MAX_ITEM_PATH_LENGTH
+    assert limit == 4096
+
+    def build(extra: int) -> WebUrl:
+        # 1361 dots are written as 4083 characters; "site.test/" and "/" add 11 more
+        return url("https://site.test/" + "." * 1361 + "/" + "a" * extra)
+
+    for extra, readable in ((1, True), (2, True), (3, False)):
+        path = item_path(build(extra))
+        assert len(path) == 4094 + extra or not readable
+        assert path.startswith("site.test/%2E") is readable
+        assert path.startswith("site.test/~") is not readable
+    assert len(item_path(build(1))) == limit - 1
+    assert len(item_path(build(2))) == limit
 
 
 def test_a_wrong_argument_is_a_programming_error() -> None:

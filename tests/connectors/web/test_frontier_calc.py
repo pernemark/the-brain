@@ -212,6 +212,63 @@ def test_bound_of_max_query_variants() -> None:
     assert frontier.offer(url(f"{HOST}:8443/c?m=9"), 0) == "out_of_scope"
 
 
+def test_query_variant_budget_is_per_scheme_host_port_and_path() -> None:
+    cfg = parse_config(
+        {
+            "seeds": [{"url": f"{HOST}/"}],
+            "include": [{"host": "site.test"}, {"host": "site.test", "port": 8443}],
+            "max_query_variants": 1,
+        }
+    )
+    frontier = Frontier(cfg)
+    assert frontier.offer(url("https://site.test/c?m=1"), 0) is None
+    assert frontier.offer(url("https://site.test/c?m=2"), 0) == "query_variants"
+    assert frontier.offer(url("http://site.test/c?m=1"), 0) is None  # another scheme
+    assert frontier.offer(url("http://site.test/c?m=2"), 0) == "query_variants"
+    assert frontier.offer(url("https://site.test:8443/c?m=1"), 0) is None  # another port
+    assert frontier.offer(url("https://site.test:8443/c?m=2"), 0) == "query_variants"
+    assert frontier.offer(url("http://site.test:8443/c?m=1"), 0) is None  # both
+    assert frontier.offer(url("https://site.test/C?m=1"), 0) is None  # another path (case)
+    assert frontier.refused == {"query_variants": 3}
+
+
+def test_urls_that_differ_only_in_case_are_different_pages() -> None:
+    frontier = Frontier(config())
+    assert frontier.offer(url(f"{HOST}/Docs"), 0) is None
+    assert frontier.offer(url(f"{HOST}/docs"), 0) is None
+    assert frontier.offer(url(f"{HOST}/q?v=ABC"), 0) is None
+    assert frontier.offer(url(f"{HOST}/q?v=abc"), 0) is None
+    assert frontier.offer(url(f"{HOST}/Docs"), 0) == "seen"
+    assert [u.text for u, _ in iter(frontier.pop, None)] == [
+        f"{HOST}/Docs",
+        f"{HOST}/docs",
+        f"{HOST}/q?v=ABC",
+        f"{HOST}/q?v=abc",
+    ]
+    aliased = Frontier(config())
+    aliased.offer(url(f"{HOST}/Old"), 0)
+    assert aliased.redirected(url(f"{HOST}/Old"), url(f"{HOST}/old")) is None
+    assert aliased.offer(url(f"{HOST}/Old"), 0) == "seen"
+    assert aliased.offer(url(f"{HOST}/OLD"), 0) is None
+
+
+def test_scope_is_checked_before_the_traps() -> None:
+    cfg = parse_config(
+        {
+            "seeds": [{"url": f"{HOST}/"}],
+            "include": [{"host": "site.test"}],
+            "exclude": [{"path_prefix": "/no/"}],
+        }
+    )
+    frontier = Frontier(cfg)
+    assert frontier.offer(url("https://other.test/a/a/a/a/a"), 0) == "out_of_scope"
+    assert frontier.offer(url(f"{HOST}/no" + "/s" * 70), 0) == "excluded"
+    assert frontier.offer(url(f"{HOST}/no/a/a/a/a/a"), 0) == "excluded"
+    assert frontier.offer(url("https://other.test" + "/s" * 70), 0) == "out_of_scope"
+    assert frontier.refused == {"out_of_scope": 2, "excluded": 2}
+    assert frontier.complete
+
+
 def test_the_bare_url_counts_as_one_variant() -> None:
     frontier = Frontier(config(max_query_variants=2))
     assert frontier.offer(url(f"{HOST}/c"), 0) is None

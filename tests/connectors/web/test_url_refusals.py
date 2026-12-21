@@ -99,6 +99,17 @@ def test_http_x_with_a_base_is_refused_host() -> None:
     assert normalise("http:x", base=BASE) == Refused("host")
 
 
+def test_only_the_five_ascii_blanks_are_trimmed() -> None:
+    assert normalise(" \t\n\x0c\rhttps://site.test/a \t\n\x0c\r") == normalise(
+        "https://site.test/a"
+    )
+    for blank in ("\u00a0", "\u2003", "\u3000", "\ufeff"):
+        assert normalise(blank + "https://site.test/a") == Refused("scheme"), repr(blank)
+        trailing = normalise("https://site.test/a" + blank)
+        assert isinstance(trailing, WebUrl), repr(blank)
+        assert trailing.path != "/a", repr(blank)  # kept inside the path, as an escape
+
+
 def test_empty_is_a_reference_only_with_a_base() -> None:
     assert normalise("", base=BASE) == BASE
     assert normalise("", base=None) == Refused("empty")
