@@ -77,6 +77,22 @@ Contract tests (`tests/core/test_content_store_contract.py`) run every criterion
 needs `BRAIN_TEST_S3_ENDPOINT`, `BRAIN_TEST_S3_ACCESS_KEY` and `BRAIN_TEST_S3_SECRET_KEY` (the identity needs the admin role: each test
 session creates and removes its own bucket) and the ledger needs `BRAIN_TEST_DATABASE_URL`.
 
+## Job queue
+
+Durable jobs live in PostgreSQL (`jobs`, migration `0005`, ADR 0001); there is no broker. `brain.core.jobs` is the queue
+(`enqueue`, `lease`, `heartbeat`, `complete`, `fail`), `brain.core.retry_policy` the pure retry timing and `brain.core.worker` the loop
+that leases jobs and dispatches them by kind to handlers (`async def handler(job)`).
+
+- `enqueue(conn, kind, payload, idempotency_key)` returns the existing job's id when the key exists. `lease` takes the oldest due job
+  with `FOR UPDATE SKIP LOCKED`; a lease that is not renewed expires and the job is leased again, so handlers must be idempotent (D8).
+  `heartbeat`, `complete` and `fail` work only for the current holder (same worker, same attempt, lease not expired), else `LeaseLost`.
+- A failed job runs again after an exponential backoff with deterministic jitter (30 s doubling to 1 h) until `max_attempts` (default 5),
+  then it is `dead`. `last_error` is the exception's class name (or `no handler`), never its text, payload or traceback.
+- Every time comes from an injected clock that returns exactly a `datetime` with `tzinfo` `timezone.utc`; tests never sleep.
+- `worker.run(connect, handlers, stop_event, concurrency=1, ...)`: `connect` gives a connection per call (for example
+  `Database.connection`); a handler holds none while it runs. Setting `stop_event` stops leasing and lets running jobs finish;
+  cancelling `run` cancels the handlers and re-raises `CancelledError`, and the job is leased again when its lease expires.
+
 ## Container image
 
 ```bash

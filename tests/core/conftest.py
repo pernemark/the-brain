@@ -1,9 +1,12 @@
 import contextlib
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import psycopg
 import pytest
+from psycopg_pool import AsyncConnectionPool
 
 from brain.config import Settings
 from brain.testing import services
@@ -42,3 +45,48 @@ def s3_env(tmp_path_factory: pytest.TempPathFactory) -> Iterator[S3Env]:
     yield S3Env(settings, secrets_dir, endpoint, backdoor)
     with contextlib.suppress(Exception):
         backdoor.drop_bucket()
+
+
+@pytest.fixture
+async def jobs_url(migrated_database_url: str) -> str:
+    """The migrated database with an empty ``jobs`` table (tests run one after another)."""
+    async with await psycopg.AsyncConnection.connect(
+        migrated_database_url, autocommit=True
+    ) as conn:
+        await conn.execute("TRUNCATE jobs")
+    return migrated_database_url
+
+
+@pytest.fixture
+async def jconn(jobs_url: str) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
+    """An autocommit connection: each queue call is its own transaction."""
+    async with await psycopg.AsyncConnection.connect(jobs_url, autocommit=True) as conn:
+        yield conn
+
+
+@pytest.fixture
+async def open_connection(
+    jobs_url: str,
+) -> AsyncIterator[Callable[[], Awaitable[psycopg.AsyncConnection[Any]]]]:
+    """Open more autocommit connections (for concurrency tests); all are closed afterwards."""
+    opened: list[psycopg.AsyncConnection[Any]] = []
+
+    async def open_one() -> psycopg.AsyncConnection[Any]:
+        conn = await psycopg.AsyncConnection.connect(jobs_url, autocommit=True)
+        opened.append(conn)
+        return conn
+
+    yield open_one
+    for conn in opened:
+        await conn.close()
+
+
+@pytest.fixture
+async def pool(jobs_url: str) -> AsyncIterator[AsyncConnectionPool[psycopg.AsyncConnection[Any]]]:
+    """A pool of autocommit connections; ``pool.connection`` is the worker's ``connect``."""
+    pool = AsyncConnectionPool(
+        jobs_url, kwargs={"autocommit": True}, min_size=1, max_size=24, open=False
+    )
+    await pool.open(wait=True)
+    yield pool
+    await pool.close()
