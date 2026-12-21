@@ -21,7 +21,19 @@ from brain.references.errors import InvalidReference
 MAX_REFERENCES = 10_000
 MAX_QUALIFIER_BYTES = 1024
 REFERENCE_KINDS: frozenset[str] = frozenset(
-    {"url", "relative_link", "wiki_link", "path", "issue_key", "github_issue"}
+    {
+        "url",
+        "relative_link",
+        "wiki_link",
+        "path",
+        "issue_key",
+        "github_issue",
+        "maven_artifact",
+        "maven_parent",
+        "maven_dependency",
+        "maven_managed",
+        "maven_module",
+    }
 )
 TARGET_PREFIXES = MappingProxyType(
     {
@@ -31,10 +43,26 @@ TARGET_PREFIXES = MappingProxyType(
         "path": "path:",
         "issue_key": "issue:",
         "github_issue": "github:",
+        "maven_artifact": "maven:",
+        "maven_parent": "maven:",
+        "maven_dependency": "maven:",
+        "maven_managed": "maven:",
+        "maven_module": "path:",
     }
 )
 DROP_REASONS: frozenset[str] = frozenset(
-    {"credentials", "scheme", "host", "too_long", "fragment_only", "invalid"}
+    {
+        "credentials",
+        "scheme",
+        "host",
+        "too_long",
+        "fragment_only",
+        "invalid",
+        "coordinates",
+        "unresolved",
+        "path",
+        "version",
+    }
 )
 _ANCHOR_CLASSES: tuple[type, ...] = get_args(Anchor)
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
