@@ -228,8 +228,12 @@ def check_private_access(root: Path) -> list[Violation]:
     of anything but ``self``; ``__dict__`` or ``__slots__`` of anything but ``self``. Dunder
     methods (``super().__init__()``) and a module's own private names called by name are allowed.
 
-    This guards against mistakes, not against hostile in-process code (a name computed at run
-    time is not caught); the scoped ``SecretReader`` is a safeguard of the same kind.
+    This guards against mistakes only, not against hostile in-process code; the scoped
+    ``SecretReader`` is a safeguard of the same kind. It does NOT catch: a name built at run time
+    (concatenation, an f-string, a module constant, an aliased ``getattr``, ``dir()`` followed by
+    ``getattr``); ``operator.attrgetter`` or ``methodcaller`` with a computed name,
+    ``inspect.getattr_static`` or ``inspect.getmembers``; ``x.__getstate__()``; a class pattern
+    such as ``case object(_read=r)``; or ``self`` rebound to another object.
     """
     found: list[Violation] = []
     for path, shown, tree in modules(root):
