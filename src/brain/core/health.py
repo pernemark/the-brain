@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping
 
 from brain.config import Settings
 from brain.core.db import database_check
+from brain.core.s3_content_store import content_store_check
 
 Check = Callable[[], Awaitable[bool]]
 
@@ -18,7 +19,10 @@ _log = logging.getLogger(__name__)
 
 def default_checks(settings: Settings) -> dict[str, Check]:
     """Checks for the configured dependencies. Adapters add theirs as they land."""
-    return {"database": database_check(settings)}
+    return {
+        "database": database_check(settings),
+        "content_store": content_store_check(settings),
+    }
 
 
 async def _run_one(name: str, check: Check) -> bool:

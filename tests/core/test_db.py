@@ -109,7 +109,7 @@ async def test_database_check_is_failed_when_postgresql_is_down(
 ) -> None:
     settings = _settings(secrets_dir, database_port=_free_loopback_port())
     caplog.set_level(logging.DEBUG)
-    results = await run_checks(default_checks(settings))
+    results = await run_checks({"database": default_checks(settings)["database"]})
     assert results == {"database": False}
     assert PASSWORD not in caplog.text
     assert "127.0.0.1" not in caplog.text
@@ -133,7 +133,9 @@ async def test_readyz_is_503_when_postgresql_is_down(secrets_dir: Path) -> None:
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.get("/readyz")
     assert response.status_code == 503
-    assert response.json() == {"status": "failed", "checks": {"database": "failed"}}
+    body = response.json()
+    assert body["status"] == "failed"
+    assert body["checks"]["database"] == "failed"
     assert PASSWORD not in response.text
     assert "127.0.0.1" not in response.text
 
@@ -148,7 +150,9 @@ async def test_readyz_is_503_without_the_secret_file(tmp_path: Path) -> None:
 
 async def test_ping_and_readyz_against_real_postgresql(real_settings: Settings) -> None:
     assert await ping(real_settings) is True
-    transport = httpx.ASGITransport(app=create_app(real_settings))
+    # The content store is covered by tests/core/test_s3_content_store.py; only the database here.
+    checks = {"database": default_checks(real_settings)["database"]}
+    transport = httpx.ASGITransport(app=create_app(real_settings, checks))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.get("/readyz")
     assert response.status_code == 200
@@ -157,7 +161,8 @@ async def test_ping_and_readyz_against_real_postgresql(real_settings: Settings) 
 
 async def test_wrong_password_fails_the_check(real_settings: Settings) -> None:
     (real_settings.secrets_dir / "database_password").write_text("not-the-password")
-    assert (await run_checks(default_checks(real_settings))) == {"database": False}
+    checks = {"database": default_checks(real_settings)["database"]}
+    assert (await run_checks(checks)) == {"database": False}
 
 
 async def test_pool_runs_queries_and_closes(real_settings: Settings) -> None:

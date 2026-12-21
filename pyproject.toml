@@ -5,6 +5,7 @@ description = "The Brain: a generic knowledge platform."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "boto3>=1.40",
     "fastapi>=0.168.3",
     "psycopg-pool>=3.2",
     "psycopg[binary]>=3.2",
@@ -43,6 +44,11 @@ strict = true
 python_version = "3.12"
 files = ["src", "tests", "scripts/dev"]
 mypy_path = "src"
+
+# The S3 client library ships no type information; only brain.core.s3_content_store imports it.
+[[tool.mypy.overrides]]
+module = ["boto3", "boto3.*", "botocore", "botocore.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

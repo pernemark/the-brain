@@ -55,6 +55,28 @@ first only if you want tables, `/readyz` needs none):
 BRAIN_UID=$(id -u) docker compose up -d --wait && curl -fsS localhost:8000/readyz   # {"status":"ok","checks":{"database":"ok"}}
 ```
 
+## Content store
+
+Blobs (the copies of what sources hold) are stored content-addressed in an S3-compatible bucket (`brain.core.content_store`,
+adapter `brain.core.s3_content_store`, in-memory `brain.testing.fake_content_store`). The object key is `sha256/<aa>/<hash>`
+(lower-case hex SHA-256 of the bytes), so a blob never changes, and `content_objects` (migration `0004`) has one row per blob.
+`ContentStore` has `put`, `get`, `exists` and `delete`; `get` checks the hash of what it read. Nothing calls `delete` yet:
+purging is an owner retention decision (spec D13).
+
+Settings: `BRAIN_CONTENT_STORE_ENDPOINT` (default `http://127.0.0.1:8333`; Compose sets `http://s3:8333`), `BRAIN_CONTENT_STORE_BUCKET`
+(default `brain-content`) and `BRAIN_CONTENT_STORE_REGION` (default `us-east-1`). The credentials are only the secret files
+`content_store_access_key` and `content_store_secret_key` in `BRAIN_SECRETS_DIR`; Compose mounts `s3_access_key` and `s3_secret_key`
+under those names. The client uses path-style addressing and request and response checksums only when required. `/readyz` has a
+`content_store` check (a fresh client and one `HeadBucket`, 3 s timeout).
+
+```bash
+python -m brain.core.s3_content_store ensure-bucket   # create the bucket if missing (Compose runs it once as the `s3-init` service)
+```
+
+Contract tests (`tests/core/test_content_store_contract.py`) run every criterion against the fake and the real store. The real store
+needs `BRAIN_TEST_S3_ENDPOINT`, `BRAIN_TEST_S3_ACCESS_KEY` and `BRAIN_TEST_S3_SECRET_KEY` (the identity needs the admin role: each test
+session creates and removes its own bucket) and the ledger needs `BRAIN_TEST_DATABASE_URL`.
+
 ## Container image
 
 ```bash
@@ -87,7 +109,8 @@ docker compose down -v                           # stop and delete the stack's d
 - `BRAIN_UID=0` (what `$(id -u)` gives when you are root, or in some CI containers) runs `brain` as root. That drops the non-root
   property the image is built for. It is acceptable only for this local dev stack. The recommended way is a non-root user who owns
   `secrets/`; only that user's ID needs to read the 0600 files.
-- Services (all pinned to a version tag; ports are published on `127.0.0.1` only):
+- Services (all pinned to a version tag; ports are published on `127.0.0.1` only): `s3-init` is a one-shot service that creates the
+  content store bucket and exits 0; `brain` starts after it.
   `brain` 8000; `postgres` 16 on 5432 (user `brain`, database `brain`); `opensearch` 3.x single node on 9200 with the
   security plugin off (acceptable only because it is loopback-only); `s3` (SeaweedFS) on 8333. Each has a
   healthcheck and `brain` starts only when the other three are healthy. The licence (Apache-2.0) and maintenance statements about

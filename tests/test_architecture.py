@@ -22,6 +22,9 @@ HIGHER_LAYERS = ("brain.connectors", "brain.search", "brain.extraction", "brain.
 EVIDENCE_TABLE = "permission_evidence"
 EVIDENCE_WRITE_PATH = ("core", "catalog", "evidence.py")
 PURE_SUFFIXES = ("_policy.py", "_calc.py")
+# The S3 client library is imported by the S3 content store adapter only (M02-3, ADR 0003 rule 5).
+S3_CLIENT_LIBRARIES = ("boto3", "botocore", "aiobotocore", "s3transfer")
+S3_ADAPTER_PATH = ("core", "s3_content_store.py")
 IO_MODULES = (
     "socket",
     "ssl",
@@ -230,6 +233,21 @@ def check_line_cap(root: Path) -> list[Violation]:
     return found
 
 
+def check_s3_client(root: Path) -> list[Violation]:
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if path.relative_to(root).parts == S3_ADAPTER_PATH:
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                found.append(
+                    Violation(shown, ref.line, "s3-client", "dynamic import without a literal name")
+                )
+            elif any(under(ref.name, library) for library in S3_CLIENT_LIBRARIES):
+                found.append(Violation(shown, ref.line, "s3-client", f"imports {ref.name}"))
+    return found
+
+
 RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "connectors": check_connectors,
     "core": check_core,
@@ -237,6 +255,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "evidence": check_evidence_table,
     "pure": check_pure_modules,
     "line-cap": check_line_cap,
+    "s3-client": check_s3_client,
 }
 
 
@@ -558,6 +577,36 @@ def test_line_cap_lists_every_offender_with_its_count(tmp_path: Path) -> None:
     ]
 
 
+# --- 6. the S3 client library is confined to the S3 content store ---------------------------
+
+S3_BAD = {
+    "import boto3": "import boto3\n",
+    "from boto3": "from boto3 import client\n",
+    "botocore": "from botocore.config import Config\n",
+    "aiobotocore": "import aiobotocore.session\n",
+    "inside a function": "def f() -> None:\n    import boto3\n",
+    "dynamic literal": 'import importlib\nimportlib.import_module("boto3")\n',
+    "dynamic non-literal": "import importlib\nimportlib.import_module(name)\n",
+}
+
+
+@pytest.mark.parametrize("source", S3_BAD.values(), ids=S3_BAD.keys())
+def test_s3_client_rule_fails_outside_the_adapter(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"core/other.py": source, "testing/fake.py": source})
+    assert len(check_s3_client(root)) == 2
+
+
+def test_s3_client_rule_allows_the_adapter_and_names_that_only_look_alike(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {
+            "core/s3_content_store.py": "import boto3\nfrom botocore.config import Config\n",
+            "core/other.py": "import boto3_extras\nimport botocorex\nfrom brain.core import s3\n",
+        },
+    )
+    assert check_s3_client(root) == []
+
+
 # --- scanner properties ----------------------------------------------------------------------
 
 
@@ -583,6 +632,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "search/s.py": "x = 'permission_evidence'\n",
             "core/z_policy.py": "import os\n",
             "core/long.py": "\n" * 400,
+            "testing/s3.py": "import boto3\n",
         },
     )
     assert {rule for rule, check in RULES.items() if check(root)} == set(RULES)
