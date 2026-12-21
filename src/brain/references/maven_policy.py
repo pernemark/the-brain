@@ -6,19 +6,17 @@ unresolved. Nothing here reads a file, an environment variable or a system prope
 
 from __future__ import annotations
 
-import posixpath
 import re
 from collections.abc import Callable
+
+from brain.references.repo_path_policy import MAX_PATH_CHARS, join_repo_path, valid_repo_path
 
 MAX_DEPTH = 8
 MAX_REPLACEMENTS = 64
 MAX_VALUE_CHARS = 1024
-MAX_PATH_CHARS = 1024
 COORDINATE = re.compile(r"[A-Za-z0-9_.-]{1,255}")
 PROPERTY_NAME = re.compile(r"[A-Za-z0-9_.-]{1,255}")
 VERSION = re.compile(r"[\x21-\x7e]{1,255}")
-_PATH_CHARS = re.compile(r"[\x20-\x7e]+")
-_DRIVE = re.compile(r"[A-Za-z]:")
 
 Lookup = Callable[[str], str | None]
 
@@ -89,38 +87,14 @@ def version_qualifier(value: str | None) -> str | None:
 
 
 def valid_pom_path(path: object) -> bool:
-    """A repository-relative path of a POM: ``/``-separated printable ASCII, no empty, ``.`` or
-    ``..`` segment, no backslash, drive letter or colon, no segment of spaces or dots only."""
-    if type(path) is not str or not 1 <= len(path) <= MAX_PATH_CHARS:
-        return False
-    return _segments_ok(path, allow_climb=False)
-
-
-def _segments_ok(path: str, *, allow_climb: bool) -> bool:
-    if _PATH_CHARS.fullmatch(path) is None or "\\" in path or ":" in path:
-        return False
-    if path.startswith("/") or _DRIVE.match(path):
-        return False
-    for segment in path.split("/"):
-        if segment == "" or (segment in (".", "..") and not allow_climb):
-            return False
-        if segment in (".", ".."):
-            continue
-        if segment.strip(" .") == "" or segment != segment.strip(" ") or segment.endswith("."):
-            return False
-    return True
+    """A repository-relative path of a POM (the rules of :func:`valid_repo_path`)."""
+    return valid_repo_path(path)
 
 
 def module_path(pom_path: str, module: str) -> str | None:
     """The repository path of the POM a ``<module>`` names, or ``None`` when it is absolute,
     climbs above the repository root, or holds a backslash, an empty segment or a character the
     path rules refuse. ``pom_path`` must satisfy :func:`valid_pom_path`."""
-    if not _segments_ok(module, allow_climb=True) or len(module) > MAX_PATH_CHARS:
+    if len(module) > MAX_PATH_CHARS:
         return None
-    joined = posixpath.join(posixpath.dirname(pom_path), module)
-    if not module.endswith(".xml"):
-        joined += "/pom.xml"
-    result = posixpath.normpath(joined)
-    if result == ".." or result.startswith("../") or len(result) > MAX_PATH_CHARS:
-        return None
-    return result if valid_pom_path(result) else None
+    return join_repo_path(pom_path, module if module.endswith(".xml") else module + "/pom.xml")
