@@ -72,11 +72,13 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # The security-critical items of M04 to M12 (M02-13): each makes or enforces an access decision or
 # supplies the permission evidence it is made from, handles credentials, is a trust boundary for
 # untrusted input, or is a leak suite (AGENTS.md). The set is pinned both ways: dropping a flag or
-# adding one is a deliberate change to this list.
+# adding one is a deliberate change to this list. M12-10 was added on 2026-12-21 by its prepare
+# (docs/work/M12-10.md): it changes the run identity at the API edge.
 SECURITY_CRITICAL_FROM_M04 = {
     "M04-1", "M04-6", "M04-7", "M04-8", "M04-10", "M05-1", "M05-2", "M05-3", "M05-5", "M05-7",
     "M05-8", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7", "M09-10",
     "M09-11", "M10-1", "M10-4", "M10-6", "M10-7", "M10-8", "M12-1", "M12-5", "M12-7", "M12-8",
+    "M12-10",
 }
 
 

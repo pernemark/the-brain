@@ -729,7 +729,7 @@ title = "feat(api): result envelope with citations, anchors and D4 warnings"
 key = "M10-3"
 issue = 105
 lane = "api"
-depends = ["M10-2", "M08-6"]
+depends = ["M10-2", "M08-6", "M12-10"]
 title = "feat(api): search operation with filters and limit over permission-filtered search"
 
 [[item]]
@@ -826,7 +826,7 @@ issue = 117
 lane = "operations"
 depends = ["M09-1"]
 security_critical = true
-shared = ["pyproject.toml", "uv.lock", "src/brain/config.py"]
+shared = ["src/brain/config.py"]
 title = "feat(operations): operator-only metrics for sync runs, jobs, extraction and index"
 
 [[item]]
@@ -900,6 +900,7 @@ key = "M12-10"
 issue = 126
 lane = "api"
 depends = ["M10-1"]
+security_critical = true
 shared = ["src/brain/config.py"]
 title = "feat(api): rate limit before authentication and request metrics"
 
