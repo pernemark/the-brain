@@ -8,11 +8,13 @@ Nothing else here decides who may see anything.
 
 Bounds. Every capped call is cut into pieces within its cap, in a fixed order (by asset id), so
 no refusal or error depends on how much of the graph is hidden: ``store_reads.edges`` gets at
-most ``MAX_EDGES`` frontier ids and the candidate budget left as its limit;
-``store_reads.current_revisions`` at most ``MAX_EDGES`` ids; ``verify_hits`` at most ``MAX_HITS``
-hits, and no asset twice in one call of ``related``. The budget of candidate edges is one fixed
-constant, cumulative over the hops. ``Edges.truncated`` is never read: ``more`` says only that a
-further shown edge exists.
+most ``PIECE`` frontier ids and the candidate budget left as its limit;
+``store_reads.current_revisions`` at most ``PIECE`` ids; ``verify_hits`` at most ``MAX_HITS``
+hits, and no asset twice in one call of ``related``. ``PIECE`` is ``vocab.MAX_EDGES`` and never
+above it; with the budget at most ``MAX_EDGES``, a hop's frontier and ids fit one piece, and a
+smaller ``PIECE`` (tests only, M09-11) only cuts the same reads finer. The budget of
+candidate edges is one fixed constant, cumulative over the hops. ``Edges.truncated`` is never
+read: ``more`` says only that a further shown edge exists.
 
 One snapshot. Reads go only through the connection given; nothing here commits, rolls back,
 opens a connection or logs. A failing store query propagates.
@@ -44,9 +46,12 @@ Clock = Callable[[], datetime]
 MAX_DEPTH: Final = 3
 MAX_LIMIT: Final = 1000
 CANDIDATE_BUDGET: Final = 10_000
+PIECE: Final = vocab.MAX_EDGES
 
 if not CANDIDATE_BUDGET <= vocab.MAX_EDGES:  # pragma: no cover - a constant, checked on import
     raise RuntimeError("the candidate budget exceeds MAX_EDGES")
+if not 1 <= PIECE <= vocab.MAX_EDGES:  # pragma: no cover - a constant, checked on import
+    raise RuntimeError("the piece size must be from 1 to MAX_EDGES")
 
 
 def _utc_now() -> datetime:
@@ -109,9 +114,9 @@ class _Walk:
                     self.until[kept.asset.id] = found.fresh_until
 
     async def _at_current(self, asset_ids: list[UUID]) -> list[Hit[None]]:
-        """Hits at each asset's current ``fetched`` revision, read in pieces of ``MAX_EDGES``."""
+        """Hits at each asset's current ``fetched`` revision, read in pieces of ``PIECE`` ids."""
         current: dict[UUID, UUID] = {}
-        for piece in _pieces(sorted(asset_ids), vocab.MAX_EDGES):
+        for piece in _pieces(sorted(asset_ids), PIECE):
             current.update(await store_reads.current_revisions(self.conn, list(piece)))
         self.checked.update(asset_ids)  # an id without a current revision is not visible
         return [
@@ -148,10 +153,10 @@ class _Walk:
 async def _candidates(
     conn: AConn, frontier: Sequence[UUID], predicates: frozenset[str] | None, budget: int
 ) -> tuple[list[Edge], int]:
-    """One hop's candidate edges and the budget left. Pieces of at most ``MAX_EDGES`` ids."""
+    """One hop's candidate edges and the budget left. Pieces of at most ``PIECE`` ids."""
     found: dict[UUID, Edge] = {}
     pieces = 0
-    for piece in _pieces(frontier, vocab.MAX_EDGES):
+    for piece in _pieces(frontier, PIECE):
         if budget <= 0:
             break
         read = await store_reads.edges(
@@ -208,6 +213,8 @@ async def related(
     budget = CANDIDATE_BUDGET
     if not 1 <= budget <= vocab.MAX_EDGES:
         raise RuntimeError("the candidate budget must be from 1 to MAX_EDGES")
+    if not 1 <= PIECE <= vocab.MAX_EDGES:
+        raise RuntimeError("the piece size must be from 1 to MAX_EDGES")
     walk = _Walk(conn, subject, scope, freshness, cache, clock)
     root = await walk.root(asset_id)
     if root is None:
