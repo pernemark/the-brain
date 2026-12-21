@@ -32,7 +32,7 @@ from brain.core.embeddings_errors import (
 )
 from brain.core.embeddings_space import EmbeddingSpace
 from brain.core.fetch_header_policy import value_ok
-from brain.core.secret_refs import file_secret_reader
+from brain.core.secret_refs import settings_secret
 
 _log = logging.getLogger(__name__)
 _QUIET_LOGGERS = ("httpx", "httpcore")
@@ -84,7 +84,7 @@ def _bearer(settings: Settings) -> str | None:
         return None
     value = ""
     with contextlib.suppress(SecretUnavailable):
-        value = file_secret_reader(settings).read(name).reveal()
+        value = settings_secret(settings, name).reveal()
     if not value or not value_ok(value):
         raise EmbeddingsConfigError("the embeddings credential is unavailable")
     return f"Bearer {value}"

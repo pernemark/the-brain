@@ -8,11 +8,14 @@ rule that cannot fail is caught. No service is needed.
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+
+from brain.core.secret_binding_policy import PLATFORM_SECRET_NAMES
 
 SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "brain"
 MAX_LINES = 300
@@ -788,6 +791,179 @@ def check_exact_type(root: Path) -> list[Violation]:
     return found
 
 
+# --- M12-7 criterion 8: only the operator writes secret bindings; one file reader -------------
+
+BINDINGS_MODULE = "brain.core.catalog.secret_bindings"
+BINDINGS_TABLE = "source_secret_bindings"
+BINDINGS_PATH = ("core", "catalog", "secret_bindings.py")
+BINDINGS_WRITERS = ("brain.operations", "brain.testing")  # M12-8's package, ahead of it
+BINDINGS_READER = "brain.core.engine_source"  # may import `get` only
+BINDINGS_BARRED = ("brain.api", "brain.permissions", "brain.extraction", "brain.connectors")
+BINDINGS_WRITES = ("bind", "unbind")
+BINDINGS_STRING = re.compile(r"[\w.]*secret_bindings[\w.]*")
+READER_FUNCTIONS = {
+    "file_secret_reader": ("brain.core.secret_refs", "brain.core.engine_source"),
+    "read_secret_file": ("brain.core.secret_refs", "brain.core.engine_source"),
+    "settings_secret": ("brain.core.secret_refs", "brain.core.http_embedder"),
+}
+READ_SECRET = "brain.config.read_secret"
+
+
+def binding_import_problem(module: str, ref: str) -> str | None:
+    """Why ``module`` may not import ``ref`` (a dotted name under the bindings module), or None."""
+    if any(under(module, barred) for barred in BINDINGS_BARRED):
+        return f"imports {ref}"
+    if module == BINDINGS_READER:
+        return None if ref == f"{BINDINGS_MODULE}.get" else f"imports {ref} (only get)"
+    if ref == BINDINGS_MODULE or ref.rpartition(".")[2] in (*BINDINGS_WRITES, "*"):
+        return f"imports {ref}"
+    return None
+
+
+def check_secret_bindings(root: Path) -> list[Violation]:
+    """``bind`` and ``unbind`` are reached only by the module itself, ``brain.operations`` and
+    ``brain.testing``; the engine imports ``get`` alone; ``api``, ``permissions``, ``extraction``
+    and the connectors import nothing of it; nobody reaches it through ``brain.core.catalog``
+    (a ``*`` import, the ``secret_bindings`` attribute or a string naming it) or by a dynamic
+    import without a literal name; only the module itself names its table."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        rel = path.relative_to(root).parts
+        if rel != BINDINGS_PATH:
+            for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if BINDINGS_TABLE in text:
+                    found.append(Violation(shown, number, "secret-bindings-write", BINDINGS_TABLE))
+        module = module_name(root, path)
+        if module == BINDINGS_MODULE or any(under(module, w) for w in BINDINGS_WRITERS):
+            continue
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "secret-bindings-write", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif ref.name == "brain.core.catalog.*":
+                add(ref.line, f"imports {ref.name}, which reaches {BINDINGS_MODULE}")
+            elif under(ref.name, BINDINGS_MODULE):
+                problem = binding_import_problem(module, ref.name)
+                if problem is not None:
+                    add(ref.line, problem)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "secret_bindings":
+                add(node.lineno, "attribute secret_bindings")
+            elif isinstance(node, ast.Name) and node.id == "secret_bindings":
+                add(node.lineno, "name secret_bindings")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and BINDINGS_STRING.fullmatch(node.value)
+            ):
+                add(node.lineno, "a string naming secret_bindings")
+    return found
+
+
+def check_file_secret_reader(root: Path) -> list[Violation]:
+    """The core's file readers are named (imported, called, passed or spelled in a string) only
+    in the modules allowed for each."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        barred = {name for name, allowed in READER_FUNCTIONS.items() if module not in allowed}
+        for node in ast.walk(tree):
+            names: list[str] = []
+            if isinstance(node, ast.Name):
+                names = [node.id]
+            elif isinstance(node, ast.Attribute):
+                names = [node.attr]
+            elif isinstance(node, ast.alias):
+                names = [node.name.rpartition(".")[2]]
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                names = [node.value]
+            for name in names:
+                if name in barred:
+                    line = getattr(node, "lineno", 0)
+                    found.append(Violation(shown, line, "file-secret-reader", f"uses {name}"))
+    return found
+
+
+def module_constants(tree: ast.Module) -> dict[str, object]:
+    """Module-level names bound exactly once in the whole module, by ``NAME = <constant>``."""
+    top: dict[int, ast.expr | None] = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign):
+            for target in statement.targets:
+                top[id(target)] = statement.value
+        elif isinstance(statement, ast.AnnAssign):
+            top[id(statement.target)] = statement.value
+    stores: dict[str, list[ast.Name]] = {}
+    for node in ast.walk(tree):  # every binding: top level, in a function, a loop, augmented
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            stores.setdefault(node.id, []).append(node)
+    constants: dict[str, object] = {}
+    for name, nodes in stores.items():
+        value = top.get(id(nodes[0])) if len(nodes) == 1 else None
+        if isinstance(value, ast.Constant):
+            constants[name] = value.value
+    return constants
+
+
+def name_bindings(tree: ast.AST, package: str) -> dict[str, str]:
+    """Each name an import binds (relative imports resolved), mapped to its dotted name."""
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".")[0]
+                bound[alias.asname or top] = alias.name if alias.asname else top
+        elif isinstance(node, ast.ImportFrom):
+            base = resolve_from(package, node.level, node.module)
+            for alias in node.names:
+                bound[alias.asname or alias.name] = f"{base}.{alias.name}"
+    return bound
+
+
+def check_platform_secrets(root: Path) -> list[Violation]:
+    """Every call of ``brain.config.read_secret`` passes a module-level constant whose value is a
+    name in ``PLATFORM_SECRET_NAMES``; the function is not passed around, imported with ``*`` or
+    named in a string."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "platform-secrets", detail))
+
+        bound = name_bindings(tree, package_of(root, path))
+        constants = module_constants(tree)
+        called: set[int] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                base = resolve_from(package_of(root, path), node.level, node.module)
+                if base == "brain.config" and any(a.name == "*" for a in node.names):
+                    add(node.lineno, "imports brain.config.*")
+            elif isinstance(node, ast.Constant) and node.value == "read_secret":
+                add(node.lineno, "a string naming read_secret")
+            elif isinstance(node, ast.Call) and dotted(node.func, bound) == READ_SECRET:
+                called.add(id(node.func))
+                argument = node.args[0] if node.args else None
+                argument = argument or next(
+                    (k.value for k in node.keywords if k.arg == "name"), None
+                )
+                value = constants.get(argument.id, None) if isinstance(argument, ast.Name) else None
+                if value not in PLATFORM_SECRET_NAMES:
+                    add(node.lineno, "read_secret without a platform secret name constant")
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Name | ast.Attribute)
+                and id(node) not in called
+                and module != "brain.config"
+                and dotted(node, bound) == READ_SECRET
+            ):
+                add(node.lineno, "read_secret used other than called")
+    return found
+
+
 RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "connectors": check_connectors,
     "private-access": check_private_access,
@@ -801,6 +977,9 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "coverage-counts": check_coverage_counts,
     "exact-type": check_exact_type,
     "embeddings-wire": check_embeddings_wire,
+    "secret-bindings-write": check_secret_bindings,
+    "file-secret-reader": check_file_secret_reader,
+    "platform-secrets": check_platform_secrets,
 }
 
 
@@ -1357,6 +1536,9 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "core/connector_x.py": "def f(x: object) -> bool:\n    return type(x) == str\n",
             "connectors/github/n.py": "import socket\n",
             "search/index.py": "from brain.core import http_embedder\n",
+            "core/ingest.py": "from brain.core.catalog.secret_bindings import bind\n",
+            "core/other.py": "from brain.core.secret_refs import file_secret_reader\n",
+            "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
             **{
                 f"connectors/github/net_{i}.py": source
                 for i, source in enumerate(ASYNC_NETWORK_FORMS.values())
@@ -1855,3 +2037,208 @@ def test_embeddings_rule_reports_file_and_line(tmp_path: Path) -> None:
     root = build_tree(tmp_path, {"core/other.py": "x = 1\nPATH = '/v1/embeddings'\n"})
     (violation,) = check_embeddings_wire(root)
     assert str(violation) == "brain/core/other.py:2: [embeddings-wire] the wire path literal"
+
+
+# --- M12-7 criterion 8: secret bindings, the file reader, platform secrets ---------------------
+
+BINDINGS_BAD = {
+    "import bind": "from brain.core.catalog.secret_bindings import bind\n",
+    "import unbind as": "from brain.core.catalog.secret_bindings import unbind as u\n",
+    "import the module": "from brain.core.catalog import secret_bindings\n",
+    "import the dotted module": "import brain.core.catalog.secret_bindings\n",
+    "import the module as": "import brain.core.catalog.secret_bindings as sb\n",
+    "star": "from brain.core.catalog.secret_bindings import *\n",
+    "package star": "from brain.core.catalog import *\n",
+    "through the package": "from brain.core import catalog\nx = catalog.secret_bindings.bind\n",
+    "through brain": "import brain\nx = brain.core.catalog.secret_bindings\n",
+    "getattr": 'from brain.core import catalog\nx = getattr(catalog, "secret_bindings")\n',
+    "dynamic literal": (
+        'import importlib\nimportlib.import_module("brain.core.catalog.secret_bindings")\n'
+    ),
+    "dynamic name": "import importlib\nm = importlib.import_module(name)\n",
+    "__import__ name": "m = __import__(name)\n",
+    "in a function": "def f():\n    from brain.core.catalog.secret_bindings import bind\n",
+    "TYPE_CHECKING": (
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+        "    from brain.core.catalog import secret_bindings\n"
+    ),
+    "relative": "from .catalog.secret_bindings import bind\n",
+    "the table": 'Q = "DELETE FROM source_secret_bindings"\n',
+    "the table in a comment": "# source_secret_bindings\n",
+}
+
+
+@pytest.mark.parametrize("source", BINDINGS_BAD.values(), ids=BINDINGS_BAD.keys())
+@pytest.mark.parametrize("module", ["core/reconcile.py", "core/engine_source.py", "config.py"])
+def test_secret_bindings_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
+    if module == "config.py" and source.startswith("from ."):
+        source = source.replace("from .catalog", "from .core.catalog")
+    root = build_tree(tmp_path, {module: source})
+    found = check_secret_bindings(root)
+    assert found
+    assert {v.rule for v in found} == {"secret-bindings-write"}
+
+
+@pytest.mark.parametrize("package", ["api", "permissions", "extraction", "connectors/github"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from brain.core.catalog.secret_bindings import get\n",
+        "from brain.core.catalog.secret_bindings import Binding\n",
+    ],
+)
+def test_secret_bindings_rule_bars_these_packages_from_the_module(
+    tmp_path: Path, package: str, source: str
+) -> None:
+    root = build_tree(tmp_path, {f"{package}/x.py": source})
+    assert [v.path for v in check_secret_bindings(root)] == [f"brain/{package}/x.py"]
+
+
+def test_secret_bindings_rule_lets_the_engine_import_get_only(tmp_path: Path) -> None:
+    good = "from brain.core.catalog.secret_bindings import get as get_binding\n"
+    (tmp_path / "a").mkdir()
+    assert check_secret_bindings(build_tree(tmp_path / "a", {"core/engine_source.py": good})) == []
+    for name in ("Binding", "bind"):
+        bad = f"from brain.core.catalog.secret_bindings import {name}\n"
+        (tmp_path / name).mkdir()
+        root = build_tree(tmp_path / name, {"core/engine_source.py": bad})
+        assert check_secret_bindings(root)
+
+
+def test_secret_bindings_rule_allows_the_module_the_operator_and_testing(tmp_path: Path) -> None:
+    writes = (
+        "from brain.core.catalog import secret_bindings\n"
+        "from brain.core.catalog.secret_bindings import bind, unbind\n"
+        "x = secret_bindings.bind\n"
+    )
+    files = {
+        "core/catalog/secret_bindings.py": 'T = "source_secret_bindings"\n',
+        "operations/onboard.py": writes,
+        "operations/sub/more.py": writes,
+        "testing/bindings.py": writes,
+        "core/other.py": "from brain.core.catalog.secret_bindings import Binding, get\n",
+        "core/note.py": '"""The operator binds secrets (catalog bindings)."""\n',
+    }
+    assert check_secret_bindings(build_tree(tmp_path, files)) == []
+
+
+def test_secret_bindings_rule_does_not_allow_lookalike_paths(tmp_path: Path) -> None:
+    files = {
+        "operations_x/a.py": "from brain.core.catalog.secret_bindings import bind\n",
+        "core/catalog/secret_bindings2.py": 'T = "source_secret_bindings"\n',
+        "testing/t.py": 'T = "source_secret_bindings"\n',  # the table: the module alone
+    }
+    shown = {v.path for v in check_secret_bindings(build_tree(tmp_path, files))}
+    assert shown == {
+        "brain/operations_x/a.py",
+        "brain/core/catalog/secret_bindings2.py",
+        "brain/testing/t.py",
+    }
+
+
+READER_BAD = {
+    "call": (
+        "from brain.core.secret_refs import file_secret_reader\nfile_secret_reader(s, bound=b)\n"
+    ),
+    "module attribute": "from brain.core import secret_refs\nsecret_refs.read_secret_file(d, n)\n",
+    "alias": "from brain.core.secret_refs import read_secret_file as r\n",
+    "passed": "from brain.core import secret_refs\nf = secret_refs.file_secret_reader\n",
+    "getattr": 'from brain.core import secret_refs\nf = getattr(secret_refs, "read_secret_file")\n',
+    "settings secret": "from brain.core.secret_refs import settings_secret\n",
+}
+
+
+@pytest.mark.parametrize("source", READER_BAD.values(), ids=READER_BAD.keys())
+def test_file_secret_reader_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"core/ingest.py": source, "testing/t.py": source})
+    shown = {v.path for v in check_file_secret_reader(root)}
+    assert shown == {"brain/core/ingest.py", "brain/testing/t.py"}
+
+
+def test_file_secret_reader_rule_allows_its_modules(tmp_path: Path) -> None:
+    files = {
+        "core/secret_refs.py": (
+            "def read_secret_file(d, n): ...\ndef file_secret_reader(s, *, bound): ...\n"
+            "def settings_secret(s, n): ...\n"
+        ),
+        "core/engine_source.py": (
+            "from brain.core.secret_refs import file_secret_reader\n"
+            "file_secret_reader(s, bound=b)\n"
+        ),
+        "core/http_embedder.py": (
+            "from brain.core.secret_refs import settings_secret\nsettings_secret(s, n)\n"
+        ),
+    }
+    assert check_file_secret_reader(build_tree(tmp_path, files)) == []
+    swapped = {
+        "core/engine_source.py": "from brain.core.secret_refs import settings_secret\n",
+        "core/http_embedder.py": "from brain.core.secret_refs import file_secret_reader\n",
+    }
+    (tmp_path / "b").mkdir()
+    shown = {v.path for v in check_file_secret_reader(build_tree(tmp_path / "b", swapped))}
+    assert shown == {"brain/core/engine_source.py", "brain/core/http_embedder.py"}
+
+
+PLATFORM_BAD = {
+    "a literal": "from brain.config import read_secret\nread_secret('database_password')\n",
+    "a built name": (
+        "from brain.config import read_secret\nP = 'database'\nread_secret(P + '_password')\n"
+    ),
+    "a constant not in the set": (
+        "from brain.config import read_secret\nNAME = 'source_token'\nread_secret(NAME)\n"
+    ),
+    "a rebound constant": (
+        "from brain.config import read_secret\nNAME = 'database_password'\n"
+        "def f():\n    global NAME\n    NAME = 'x'\n    return read_secret(NAME)\n"
+    ),
+    "a local name": (
+        "from brain.config import read_secret\ndef f(name):\n    return read_secret(name)\n"
+    ),
+    "a keyword": "from brain.config import read_secret\nread_secret(name=n)\n",
+    "an attribute": "import brain.config\nbrain.config.read_secret('database_password')\n",
+    "a module alias": "from brain import config\nconfig.read_secret(x)\n",
+    "an alias": "from brain.config import read_secret as r\nr(x)\n",
+    "relative": "from ..config import read_secret\nread_secret(x)\n",
+    "passed around": "from brain.config import read_secret\nf = read_secret\n",
+    "star": "from brain.config import *\n",
+    "getattr": 'from brain import config\nf = getattr(config, "read_secret")\n',
+}
+
+
+@pytest.mark.parametrize("source", PLATFORM_BAD.values(), ids=PLATFORM_BAD.keys())
+def test_platform_secrets_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"core/db.py": source})
+    found = check_platform_secrets(root)
+    assert found
+    assert {v.rule for v in found} == {"platform-secrets"}
+
+
+def test_platform_secrets_rule_allows_a_constant_of_the_set(tmp_path: Path) -> None:
+    files = {
+        "core/db.py": (
+            "from brain.config import Settings, read_secret\n"
+            "DATABASE_SECRET = 'database_password'\n"
+            "def f(s: Settings):\n    return read_secret(DATABASE_SECRET, s)\n"
+        ),
+        "core/s3.py": (
+            "from brain import config\nKEY: str = 'content_store_access_key'\n"
+            "x = config.read_secret(name=KEY)\n"
+        ),
+        "config.py": "def read_secret(name, settings=None): ...\n",
+    }
+    assert check_platform_secrets(build_tree(tmp_path, files)) == []
+
+
+def test_the_platform_names_are_the_constants_the_real_tree_reads() -> None:
+    """Every ``read_secret`` call in ``src/brain`` names a member of the set, and every member
+    is read somewhere: the set is neither short nor stale."""
+    read: set[object] = set()
+    for path, _, tree in modules(SRC_ROOT):
+        bound = name_bindings(tree, package_of(SRC_ROOT, path))
+        constants = module_constants(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and dotted(node.func, bound) == READ_SECRET:
+                argument = node.args[0]
+                assert isinstance(argument, ast.Name)
+                read.add(constants[argument.id])
+    assert read == PLATFORM_SECRET_NAMES

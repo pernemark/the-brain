@@ -58,8 +58,8 @@ def _slices[T](items: Sequence[T], size: int) -> list[Sequence[T]]:
 
 async def reconcile(env: Env, job: Job) -> None:
     source_id = job_source(job)
-    row = await engine_source.load_source(env, source_id)
-    if row is None:
+    loaded = await engine_source.load_source(env, source_id)
+    if loaded is None:
         return
     async with env.connect() as conn:
         run_id = await runs.start(
@@ -72,8 +72,8 @@ async def reconcile(env: Env, job: Job) -> None:
             env,
             writer,
             totals,
-            engine_source.connector_for(row),
-            engine_source.source_for(row, env.settings),
+            engine_source.connector_for(loaded.row),
+            engine_source.source_for(loaded, env.settings),
         )
     except Exception as error:
         if writer.identified is not None:
