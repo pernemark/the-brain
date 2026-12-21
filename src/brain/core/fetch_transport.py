@@ -68,6 +68,14 @@ def tls_context(ca_file: Path | None) -> ssl.SSLContext:
     return context
 
 
+def default_ca_file() -> Path | None:
+    """OpenSSL's compiled-in default CA file (not the environment's), when it is a file: the Git
+    mirror store builds its CA bundle from it and ``fetch_ca_file``, so Git trusts what the fetch
+    layer trusts (``docs/work/M05-7.md`` decision 5)."""
+    cafile = ssl.get_default_verify_paths().openssl_cafile
+    return Path(cafile) if cafile and os.path.isfile(cafile) else None
+
+
 def reason_of(error: Exception) -> str:
     """The fetch reason for a library error (by class; never its text)."""
     if isinstance(error, _TIMEOUTS):

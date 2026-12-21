@@ -4,8 +4,10 @@ Connectors import only ``brain.core.connector_api`` (ADR 0003 rule 1), never ``b
 the catalog, so everything a connector needs about its source travels here: the source id, the
 connector type, a read-only deep copy of ``config``, the platform limits, and a
 :class:`~brain.core.secret_refs.SecretReader` scoped to the names under this source's ``*_ref``
-keys, and the :class:`~brain.core.fetch_client.Fetcher` the core built for this source (the only
-way a connector reaches the network; by default ``no_network()``, which reaches nothing).
+keys, the :class:`~brain.core.fetch_client.Fetcher` the core built for this source (the only
+way a connector reaches the network; by default ``no_network()``, which reaches nothing), and the
+source's :class:`~brain.core.git_mirror.MirrorStore` (by default the unavailable store). Both must
+have been built for this source's id, and the store must pin through this source's fetcher.
 ``repr`` and ``str`` show the id and type only; no config value or secret appears in them.
 """
 
@@ -21,6 +23,7 @@ from brain.core.connector_errors import InvalidValue, SecretUnavailable
 from brain.core.connector_fields import text
 from brain.core.exact_types import is_exactly
 from brain.core.fetch_client import Fetcher, no_network
+from brain.core.git_mirror import MirrorStore, no_mirrors
 from brain.core.secret_names_policy import is_secret_name
 from brain.core.secret_refs import Secret, SecretReader
 
@@ -91,6 +94,7 @@ class Source:
     secrets: SecretReader = field(compare=False)
     limits: SourceLimits = field(default_factory=SourceLimits)
     fetcher: Fetcher = field(default_factory=no_network, compare=False)
+    mirrors: MirrorStore = field(default_factory=no_mirrors, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.id) is not UUID:
@@ -104,10 +108,26 @@ class Source:
             raise InvalidValue("limits must be SourceLimits")
         if type(self.fetcher) is not Fetcher:
             raise InvalidValue("fetcher must be the core's Fetcher")
+        if self.fetcher.source_id not in (None, self.id):
+            raise InvalidValue("the fetcher was built for another source")
+        self._check_mirrors()
         config = frozen_copy(self.config)
         object.__setattr__(self, "config", config)
         # The connector reaches only the secrets this source's own config names.
         object.__setattr__(self, "secrets", self.secrets.scoped(referenced_secrets(config)))
+
+    def _check_mirrors(self) -> None:
+        """``mirrors`` is exactly the core's store, for this source, pinning through this
+        source's own fetcher; the unconfigured default becomes this source's unavailable store."""
+        store = self.mirrors
+        if type(store) is not MirrorStore:
+            raise InvalidValue("mirrors must be the core's MirrorStore")
+        if store.source_id is None and not store.available:
+            object.__setattr__(self, "mirrors", no_mirrors(self.id))
+        elif store.source_id != self.id:
+            raise InvalidValue("the mirror store was built for another source")
+        elif not store.uses_fetcher(self.fetcher):
+            raise InvalidValue("the mirror store pins through another fetcher")
 
     def secret(self, key: str) -> Secret:
         """The secret named by the ``*_ref`` config key ``key`` (top level).

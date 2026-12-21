@@ -128,3 +128,26 @@ class ResponseTooLarge(FetchFailed):
 
     def __init__(self, reason: str = "too_large") -> None:
         super().__init__(reason)
+
+
+# The Git mirror store's reasons (``docs/work/M05-7.md`` decision 10). Read-only; the text never
+# carries a key, URL, host, path, ref, object id or a byte of Git's output.
+MIRROR_FAILED_REASONS: Mapping[str, str] = MappingProxyType(
+    {
+        "unavailable": "the Git mirror store is not available",
+        "git": "the Git operation failed",
+        "denied": "the Git remote refused access",
+        "not_found": "the Git repository or object was not found",
+        "integrity": "the received Git data failed an integrity check",
+        "busy": "the Git mirror is busy",
+        "storage": "the Git mirror storage is not usable",
+        "too_many": "the Git result has too many entries",
+        "bad_object": "the Git object is not of the expected type",
+    }
+)
+
+
+class MirrorFailed(_FetchError):
+    """A Git mirror operation failed; ``reason`` is a key of :data:`MIRROR_FAILED_REASONS`."""
+
+    table = MIRROR_FAILED_REASONS

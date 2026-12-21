@@ -567,31 +567,38 @@ def network_calls(tree: ast.AST) -> Iterator[tuple[int, str]]:
     never a use), as a name imported from any module (an alias included), or through
     ``getattr`` with a literal name; and each attribute chain that reaches a banned module
     (``urllib.request.urlopen`` after ``import urllib``)."""
+    return banned_uses(tree, NETWORK_CALLS, DOTTED_MODULES)
+
+
+def banned_uses(
+    tree: ast.AST, names: tuple[str, ...], dotted_modules: tuple[str, ...]
+) -> Iterator[tuple[int, str]]:
+    """:func:`network_calls` for any tuple of banned names and dotted banned modules."""
     called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             chain = attribute_chain(node)
-            if chain is not None and any(under(chain, m) for m in DOTTED_MODULES):
+            if chain is not None and any(under(chain, m) for m in dotted_modules):
                 yield node.lineno, chain
-            elif node.attr in NETWORK_CALLS:
+            elif node.attr in names:
                 yield node.lineno, node.attr
         elif (
             isinstance(node, ast.Name)
             and isinstance(node.ctx, ast.Load)
-            and node.id in NETWORK_CALLS
+            and node.id in names
             and (node.id not in WORD_NAMES or id(node) in called)
         ):
             yield node.lineno, node.id
         elif isinstance(node, ast.ImportFrom):
             for alias in node.names:
-                if alias.name in NETWORK_CALLS:
+                if alias.name in names:
                     yield node.lineno, alias.name
         elif (
             isinstance(node, ast.Call)
             and called_name(node) in NAMED_ATTRIBUTE_CALLS
             and len(node.args) >= 2
             and isinstance(node.args[1], ast.Constant)
-            and node.args[1].value in NETWORK_CALLS
+            and node.args[1].value in names
         ):
             yield node.lineno, str(node.args[1].value)
 
@@ -625,6 +632,105 @@ def check_network(root: Path) -> list[Violation]:
         if connector:
             for line, name in network_calls(tree):
                 found.append(Violation(shown, line, "network", f"uses {name}"))
+    return found
+
+
+# M05-7 decision 1: one core module starts processes (the `git` adapter).
+GIT_PROCESS_PATH = ("core", "git_process.py")
+PROCESS_MODULES = (
+    "subprocess",
+    "_posixsubprocess",
+    "asyncio.subprocess",
+    "multiprocessing",
+    "concurrent.futures.process",
+    "pty",
+)
+PROCESS_CALLS = tuple(
+    dict.fromkeys(
+        (
+            "create_subprocess_exec",
+            "create_subprocess_shell",
+            "subprocess_exec",
+            "subprocess_shell",
+            "run_process",
+            "open_process",
+            "system",
+            "popen",
+            "ProcessPoolExecutor",
+            *OS_PROCESS_CALLS,
+        )
+    )
+)
+DOTTED_PROCESS_MODULES = tuple(m for m in PROCESS_MODULES if "." in m)
+
+
+def check_git_process(root: Path) -> list[Violation]:
+    """Under ``src/brain`` only ``core/git_process.py`` imports a process module or uses a
+    process call (M05-7 decision 1): the ``git`` argument list, environment and process start
+    live there alone. The ``network`` rule for connectors is unchanged."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if path.relative_to(root).parts == GIT_PROCESS_PATH:
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is not None and any(under(ref.name, m) for m in PROCESS_MODULES):
+                found.append(Violation(shown, ref.line, "git", f"imports {ref.name}"))
+        for line, name in banned_uses(tree, PROCESS_CALLS, DOTTED_PROCESS_MODULES):
+            found.append(Violation(shown, line, "git", f"uses {name}"))
+    return found
+
+
+# M05-7 decision 11: a connector uses `source.mirrors` and never builds a store or a mirror.
+MIRROR_CLASSES = ("MirrorStore", "Mirror")
+
+
+def names_a_mirror_class(node: ast.expr, bound: dict[str, str]) -> bool:
+    name = dotted(node, bound)
+    return name is not None and name.rpartition(".")[2] in MIRROR_CLASSES
+
+
+def allowed_mirror_references(tree: ast.AST) -> set[int]:
+    """Ids of the nodes inside an annotation or an ``isinstance``/``issubclass`` class argument."""
+    roots: list[ast.AST] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg) and node.annotation is not None:
+            roots.append(node.annotation)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.returns:
+            roots.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            roots.append(node.annotation)
+        elif isinstance(node, ast.Call) and called_name(node) in TYPE_CHECK_CALLS:
+            roots.extend(node.args[1:2])
+    return {id(inner) for root in roots for inner in ast.walk(root)}
+
+
+def check_mirror_construct(root: Path) -> list[Violation]:
+    """A connector module names ``MirrorStore`` or ``Mirror`` (by name, alias or attribute) only
+    in an annotation or as an ``isinstance``/``issubclass`` class: never called, never reached
+    for a class method or another attribute, never re-bound, never through ``getattr``."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        if not (len(parts) >= 3 and parts[1] == "connectors"):
+            continue
+        bound = import_bindings(tree)
+        allowed = allowed_mirror_references(tree)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Name | ast.Attribute)
+                and isinstance(node.ctx, ast.Load)
+                and id(node) not in allowed
+                and names_a_mirror_class(node, bound)
+            ):
+                found.append(Violation(shown, node.lineno, "mirror-construct", "uses the class"))
+            elif (
+                isinstance(node, ast.Call)
+                and called_name(node) in NAMED_ATTRIBUTE_CALLS
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in MIRROR_CLASSES
+            ):
+                found.append(Violation(shown, node.lineno, "mirror-construct", "getattr"))
     return found
 
 
@@ -1502,6 +1608,8 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "line-cap": check_line_cap,
     "s3-client": check_s3_client,
     "network": check_network,
+    "git": check_git_process,
+    "mirror-construct": check_mirror_construct,
     "coverage-counts": check_coverage_counts,
     "exact-type": check_exact_type,
     "embeddings-wire": check_embeddings_wire,
@@ -2087,6 +2195,8 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "references/m.py": "import os\n",
             "core/x.py": "import xml.etree.ElementTree\n",
             "connectors/github/r.py": "from brain.core.connector_api import get\n",
+            "connectors/github/m.py": "from brain.core.connector_api import MirrorStore\n"
+            "store = MirrorStore(None, None)\n",
             **{
                 f"connectors/github/net_{i}.py": source
                 for i, source in enumerate(ASYNC_NETWORK_FORMS.values())
@@ -2650,6 +2760,153 @@ def test_transport_libraries_only_in_the_transport(tmp_path: Path, library: str)
         "brain/testing/fake_fetch.py",
         "brain/api/app.py",
     }
+
+
+# --- M05-7 decision 1: one core module starts processes ---------------------------------------
+
+GIT_BAD = {
+    "import subprocess": "import subprocess\n",
+    "from subprocess import run": "from subprocess import run\n",
+    "import subprocess as sp": "import subprocess as sp\n",
+    "inside a function": "def f() -> None:\n    import subprocess\n",
+    "dynamic literal": 'import importlib\nimportlib.import_module("subprocess")\n',
+    "import asyncio.subprocess": "import asyncio.subprocess\n",
+    "from asyncio import subprocess": "from asyncio import subprocess\n",
+    "asyncio.subprocess attribute": "import asyncio\n\nPIPE = asyncio.subprocess.PIPE\n",
+    "asyncio.create_subprocess_exec": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.create_subprocess_exec('git', 'fetch')\n",
+    "asyncio.create_subprocess_shell": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.create_subprocess_shell('git fetch')\n",
+    "from asyncio import create_subprocess_exec as run": "from asyncio import "
+    "create_subprocess_exec as run\n",
+    "loop.subprocess_exec": "async def f(loop, p):\n    await loop.subprocess_exec(p, 'git')\n",
+    "getattr create_subprocess_exec": "import asyncio\n\n"
+    "run = getattr(asyncio, 'create_subprocess_exec')\n",
+    "os.system": "import os\n\n\ndef f():\n    os.system('git')\n",
+    "os.popen": "import os\n\n\ndef f():\n    return os.popen('git')\n",
+    "os.execv": "import os\n\n\ndef f():\n    os.execv('/usr/bin/git', ['git'])\n",
+    "os.posix_spawn": "import os\n\n\ndef f():\n    os.posix_spawn('/usr/bin/git', [], {})\n",
+    "os.fork": "import os\n\npid = os.fork()\n",
+    "multiprocessing": "import multiprocessing\n",
+    "process pool": "from concurrent.futures import ProcessPoolExecutor\n",
+    "pty": "import pty\n",
+    "anyio.run_process": "import anyio\n\n\nasync def f():\n    await anyio.run_process(['git'])\n",
+}
+GIT_PLACES = ("core/git_mirror.py", "core/git_sync.py", "testing/fake_git.py", "api/app.py")
+
+
+@pytest.mark.parametrize("place", GIT_PLACES)
+@pytest.mark.parametrize("source", GIT_BAD.values(), ids=GIT_BAD.keys())
+def test_git_rule_fails_on(tmp_path: Path, source: str, place: str) -> None:
+    root = build_tree(tmp_path, {place: source})
+    assert [v.path for v in check_git_process(root)] != []
+    assert {v.rule for v in check_git_process(root)} == {"git"}
+
+
+@pytest.mark.parametrize("source", GIT_BAD.values(), ids=GIT_BAD.keys())
+def test_git_rule_allows_the_adapter(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"core/git_process.py": source})
+    assert check_git_process(root) == []
+
+
+GIT_GOOD = {
+    "the adapter's API": "from brain.core.git_process import ProcessRunner\n",
+    "asyncio without processes": "import asyncio\n\n\nasync def f():\n    await asyncio.sleep(0)\n",
+    "a word as a local name": "def f(systems):\n    for system in systems:\n"
+    "        return system\n",
+    "os without processes": "import os\n\nX = os.environ.get('X')\n",
+}
+
+
+@pytest.mark.parametrize("source", GIT_GOOD.values(), ids=GIT_GOOD.keys())
+def test_git_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"core/git_sync.py": source})
+    assert check_git_process(root) == []
+
+
+def test_git_rule_reports_file_and_line(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"core/git_reads.py": "import json\nimport subprocess\n"})
+    assert check_git_process(root) == [
+        Violation("brain/core/git_reads.py", 2, "git", "imports subprocess")
+    ]
+
+
+def test_git_rule_names_only_the_adapter() -> None:
+    assert GIT_PROCESS_PATH == ("core", "git_process.py")
+    assert (SRC_ROOT / "core" / "git_process.py").is_file()
+
+
+# --- M05-7 decision 11: connectors never build a mirror store or a mirror ----------------------
+
+MIRROR_BAD = {
+    "MirrorStore(...)": "from brain.core.connector_api import MirrorStore\n\n"
+    "store = MirrorStore(None, None)\n",
+    "connector_api.MirrorStore(...)": "from brain.core import connector_api\n\n"
+    "store = connector_api.MirrorStore(None, None)\n",
+    "module alias": "import brain.core.connector_api as api\n\nstore = api.MirrorStore(1, 2)\n",
+    "name alias": "from brain.core.connector_api import MirrorStore as Store\n\n"
+    "store = Store(None, None)\n",
+    "Mirror(...)": "from brain.core.connector_api import Mirror\n\nm = Mirror(None, None)\n",
+    "Mirror alias": "from brain.core.connector_api import Mirror as M\n\n\ndef f(c, p):\n"
+    "    return M(c, p)\n",
+    "re-bound then called": "from brain.core.connector_api import MirrorStore\n\n"
+    "make = MirrorStore\nstore = make(None, None)\n",
+    "class method": "from brain.core.connector_api import MirrorStore\n\n"
+    "store = MirrorStore.__new__(MirrorStore)\n",
+    "__init__": "from brain.core.connector_api import Mirror\n\n\ndef f(m, c, p):\n"
+    "    Mirror.__init__(m, c, p)\n",
+    "getattr": "from brain.core import connector_api\n\n"
+    "cls = getattr(connector_api, 'MirrorStore')\n",
+    "attribute of the store": "from brain.core.connector_api import MirrorStore\n\n"
+    "x = MirrorStore.sync\n",
+    "in a default value": "from brain.core.connector_api import Mirror\n\n\n"
+    "def f(cls=Mirror):\n    return cls\n",
+}
+
+
+@pytest.mark.parametrize("source", MIRROR_BAD.values(), ids=MIRROR_BAD.keys())
+def test_mirror_construct_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/github/sync.py": source})
+    found = check_mirror_construct(root)
+    assert found
+    assert {v.rule for v in found} == {"mirror-construct"}
+
+
+MIRROR_GOOD = {
+    "import": "from brain.core.connector_api import Mirror, MirrorStore\n",
+    "annotations": "from brain.core.connector_api import Mirror, MirrorStore, Source\n\n\n"
+    "async def f(source: Source, store: MirrorStore) -> Mirror | None:\n"
+    "    m: Mirror | None = await source.mirrors.open('k')\n    return m\n",
+    "isinstance": "from brain.core.connector_api import Mirror, MirrorStore\n\n\n"
+    "def f(x: object, y: object) -> bool:\n"
+    "    return isinstance(x, Mirror) and isinstance(y, (MirrorStore, int))\n",
+    "aliased isinstance": "from brain.core import connector_api as api\n\n\n"
+    "def f(x: object) -> bool:\n    return isinstance(x, api.MirrorStore)\n",
+    "the source's store": "async def f(source):\n"
+    "    await source.mirrors.sync('k', 'https://g.test/r.git', branches=('main',))\n"
+    "    return await source.mirrors.open('k')\n",
+    "a lower-case word": "def f(mirror, mirrors):\n    return mirror, mirrors\n",
+}
+
+
+@pytest.mark.parametrize("source", MIRROR_GOOD.values(), ids=MIRROR_GOOD.keys())
+def test_mirror_construct_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/github/sync.py": source})
+    assert check_mirror_construct(root) == []
+
+
+def test_mirror_construct_rule_is_for_connectors_only(tmp_path: Path) -> None:
+    source = "from brain.core.git_mirror import MirrorStore\n\nstore = MirrorStore(None, None)\n"
+    root = build_tree(tmp_path, {"core/git_mirror_x.py": source, "testing/fake_git.py": source})
+    assert check_mirror_construct(root) == []
+
+
+def test_mirror_construct_rule_reports_file_and_line(tmp_path: Path) -> None:
+    source = "from brain.core.connector_api import MirrorStore as S\n\n\nstore = S(1, 2)\n"
+    root = build_tree(tmp_path, {"connectors/web/m.py": source})
+    assert check_mirror_construct(root) == [
+        Violation("brain/connectors/web/m.py", 4, "mirror-construct", "uses the class")
+    ]
 
 
 # --- M08-1 criterion 14: one embeddings adapter, no wire format elsewhere ---------------------

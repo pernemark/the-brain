@@ -130,6 +130,17 @@ class Settings(BaseSettings, FetchFields):
     max_item_bytes: int = Field(default=DEFAULT_MAX_ITEM_BYTES, ge=1, le=MAX_MAX_ITEM_BYTES)
     worker_concurrency: int = Field(default=1, ge=1, le=50)
 
+    # The Git mirror store (M05-7, `brain.core.git_mirror`): the mirror root (unset: no store),
+    # the absolute path of the `git` binary (never looked up in PATH), the wall-clock bound of one
+    # Git process, the wait for a mirror's lock, the size bound of a mirror, and how many Git
+    # processes run at once in a worker process.
+    git_mirror_dir: Path | None = None
+    git_binary: Path = Path("/usr/bin/git")
+    git_timeout_seconds: Seconds = Field(default=900.0, gt=0, le=7200)
+    git_lock_timeout_seconds: Seconds = Field(default=60.0, gt=0, le=600)
+    git_max_mirror_bytes: Count = Field(default=4 * 1024**3, ge=1024**2, le=1024**4)
+    git_max_processes: Count = Field(default=2, ge=1, le=16)
+
     # Embeddings (M08-1, spec D7): one operator-configured HTTP service. No default names a model,
     # a vendor or a host. The credential is the secret file named by `embeddings_credential_ref`.
     # Fields that may hold text of the deployment are left out of `repr`.
@@ -185,6 +196,13 @@ class Settings(BaseSettings, FetchFields):
         except InvalidEmbeddingSpace:
             raise ValueError("the embeddings model settings are not valid") from None
         return self
+
+    @field_validator("git_mirror_dir", "git_binary")
+    @classmethod
+    def _absolute(cls, value: Path | None) -> Path | None:
+        if value is not None and not value.is_absolute():
+            raise ValueError("a Git path setting must be an absolute path")
+        return value
 
     @model_validator(mode="after")
     def _pool_bounds(self) -> Settings:
