@@ -6,7 +6,9 @@ settings first (no I/O), then works through one client built for that call only,
 read at most once per call and nothing (record, listing, ETag, evidence) is kept on the instance
 between calls. Building the connector does no I/O and reads no secret. No method sends a
 conditional request, and the new modules emit no log records (the client's one record per failed
-call stays as built).
+call stays as built). The one exception is a GitHub App installation token (M05-5): the default
+``client_factory`` (``client_factory.default_client_factory``) gives each instance its own
+``InstallationTokens`` cache, so a valid token is reused across calls instead of minted per call.
 
 - ``discover``: every repository of the inventory, ``available`` or ``skipped`` (``name_unusable``).
 - ``changes``: a present-state pass in id order. The checkpoint is ``v1:start`` or
@@ -29,10 +31,11 @@ from datetime import UTC, datetime
 
 from brain.connectors.github import repository_policy as repos
 from brain.connectors.github import unknown_policy as fail
+from brain.connectors.github.app_credentials import InstallationTokens
+from brain.connectors.github.client_factory import default_client_factory
 from brain.connectors.github.evidence_reads import repository_permissions
 from brain.connectors.github.inventory import Repository, RestApi, inventory
 from brain.connectors.github.principal_ids_policy import CONNECTOR_TYPE, NAMESPACE
-from brain.connectors.github.rest_client import GitHubClient
 from brain.connectors.github.rest_errors import ApiError
 from brain.connectors.github.rest_values import ApiObject
 from brain.connectors.github.sync_config_policy import SyncSettings, parse_settings
@@ -91,8 +94,11 @@ class GitHubConnector:
         self, *, now: Clock | None = None, client_factory: ClientFactory | None = None
     ) -> None:
         self._now: Clock = platform_clock if now is None else now
+        # Each instance has its own installation token cache (M05-5 decision 2).
         self._client_factory: ClientFactory = (
-            GitHubClient if client_factory is None else client_factory
+            default_client_factory(InstallationTokens())
+            if client_factory is None
+            else client_factory
         )
 
     def __repr__(self) -> str:
