@@ -4,8 +4,9 @@ and 14; ``docs/work/README.md`` "Connector items" rules 1, 11, 16 and 18).
 The reversible escape, per raw name (one path segment):
 
 1. every ``%`` becomes ``%25``;
-2. if the result, alone as a path, passes the contract (``ItemRef("x", segment)`` constructs), it
-   is the segment;
+2. if the result holds no ``/`` and, alone as a path, passes the contract (``ItemRef("x",
+   segment)`` constructs), it is the segment (a listed name never holds ``/``; one that does, only
+   ever a decoded one, stays one escaped segment so the path never gains a level);
 3. otherwise every code point of the raw name outside ``[A-Za-z0-9_-]`` is escaped: ``%HH`` for
    U+0000 to U+007F, ``%uHHHH`` for U+0080 to U+FFFF (lone surrogates included, so a byte that is
    not UTF-8, listed as U+DC80 to U+DCFF, survives), ``%UHHHHHH`` above; upper-case hex, the
@@ -59,7 +60,7 @@ def _escape_char(char: str) -> str:
 def encode(name: str) -> str:
     """The path segment of the raw name ``name`` (never empty for a non-empty name)."""
     kept = name.replace("%", "%25")
-    if _segment_ok(kept):
+    if "/" not in kept and _segment_ok(kept):
         return kept
     return "".join(_escape_char(char) for char in name)
 

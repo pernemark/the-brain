@@ -1,9 +1,13 @@
 """Contained directory access for the local backend (blocking; ``docs/work/M04-6.md`` criterion 4).
 
 Every access is relative to a directory file descriptor and names exactly one component, checked
-before any system call (:func:`component`). The root is opened by its absolute path with
-``O_NOFOLLOW``; each further directory with ``O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC``
-from its parent's descriptor and ``fstat``-checked to be a directory on the root's volume. No path
+before any system call (:func:`component`). The root is opened once per contract call, one
+component at a time from ``/`` (:func:`open_root`), so a symbolic link anywhere on its path, also
+one swapped in above the root while the call runs, is never followed; every step of the call then
+works on a duplicate of that descriptor whose ``(st_dev, st_ino)`` must be the root's
+(:func:`enter_root`). Each further directory is opened with ``O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+O_CLOEXEC`` from its parent's descriptor and ``fstat``-checked to be a directory on the root's
+volume. No path
 string is joined, normalised or resolved here. Every ``OSError`` becomes a backend error raised
 outside the ``except`` block (:func:`syscall`), and every descriptor a call opens is closed before
 it returns (:class:`Descriptors`, in ``finally``).
@@ -15,6 +19,7 @@ import errno
 import os
 import stat
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from brain.connectors.files import backend as seam
 from brain.connectors.files.backend import (
@@ -81,6 +86,10 @@ class Descriptors:
         self.fds.append(fd)
         return fd
 
+    def adopt(self, fd: int) -> int:
+        self.fds.append(fd)
+        return fd
+
     def close_all(self) -> None:
         while self.fds:
             fd = self.fds.pop()
@@ -113,17 +122,51 @@ def entry_of(status: os.stat_result, name: str, dev: int) -> Entry:
     )
 
 
-def open_root(scope: Descriptors, root: str) -> tuple[int, int]:
-    """The root's descriptor and volume; any failure is :class:`BackendFailure`."""
-    failed = False
+@dataclass(frozen=True)
+class Root:
+    """The root as one contract call opened it: a descriptor the call owns and its identity."""
+
+    fd: int
+    dev: int
+    ino: int
+
+
+def _chain(scope: Descriptors, path: str) -> int:
+    fd = scope.open("/", DIR_FLAGS)
+    for part in path.split("/")[1:]:
+        fd = scope.open(component(part), DIR_FLAGS, dir_fd=fd)
+    return fd
+
+
+def open_root(path: str) -> Root:
+    """The absolute ``path`` opened one component at a time from ``/``, each with
+    ``O_NOFOLLOW | O_DIRECTORY``; the caller closes ``Root.fd``. Any failure is
+    :class:`BackendFailure`."""
+    scope = Descriptors()
+    root: Root | None = None
     try:
-        fd = scope.open(root, DIR_FLAGS)
+        fd = _chain(scope, path)
         status = syscall(os.fstat, fd)
+        if stat.S_ISDIR(status.st_mode):
+            scope.fds.remove(fd)  # handed over to the caller
+            root = Root(fd, status.st_dev, status.st_ino)
     except BackendError:
-        failed = True
-    if failed or not stat.S_ISDIR(status.st_mode):
+        root = None
+    finally:
+        scope.close_all()
+    if root is None:
         raise BackendFailure
-    return fd, status.st_dev
+    return root
+
+
+def enter_root(scope: Descriptors, root: Root) -> tuple[int, int]:
+    """A duplicate of the root descriptor owned by ``scope``, and the root's volume. It must still
+    be the directory the call opened (a descriptor number reused after a cancelled call is not)."""
+    fd = scope.adopt(syscall(os.dup, root.fd))
+    status = syscall(os.fstat, fd)
+    if not stat.S_ISDIR(status.st_mode) or (status.st_dev, status.st_ino) != (root.dev, root.ino):
+        raise BackendFailure
+    return fd, root.dev
 
 
 def open_dir(scope: Descriptors, parent: int, name: str, dev: int) -> tuple[int, os.stat_result]:
@@ -167,10 +210,10 @@ def list_entries(fd: int, dev: int) -> tuple[Entry, ...]:
     return tuple(entries)
 
 
-def list_directory(root: str, names: tuple[str, ...]) -> tuple[Entry, ...]:
+def list_directory(root: Root, names: tuple[str, ...]) -> tuple[Entry, ...]:
     scope = Descriptors()
     try:
-        fd, dev = open_root(scope, root)
+        fd, dev = enter_root(scope, root)
         for name in names:
             fd, _ = open_dir(scope, fd, name, dev)
         return list_entries(fd, dev)

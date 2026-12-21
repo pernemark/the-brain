@@ -1,8 +1,8 @@
 """A recorder of the local backend's file system calls (``docs/work/M04-6.md`` criterion 4).
 
 It stands in for the ``os`` module of ``local_fs`` and ``local_read`` and checks every call as it
-is made. Allowed: ``open`` of the root's absolute path (``O_DIRECTORY | O_NOFOLLOW``); ``open`` of
-one raw component relative to a directory descriptor with ``O_NOFOLLOW`` and either
+is made. Allowed: ``open`` of ``/`` (``O_DIRECTORY | O_NOFOLLOW``), the first step of opening the
+root one component at a time; ``dup`` of a descriptor; ``open`` of one raw component relative to a directory descriptor with ``O_NOFOLLOW`` and either
 ``O_DIRECTORY`` or ``O_PATH``; ``open`` of ``/proc/self/fd/<n>`` for an ``O_PATH`` descriptor the
 backend opened and ``fstat``-checked; ``stat`` of one component relative to a descriptor without
 following links; ``scandir`` of a descriptor; ``read`` of a descriptor opened through
@@ -54,9 +54,9 @@ class OsRecorder:
         o_path = getattr(self._real, "O_PATH", 0)
         nofollow = bool(flags & os.O_NOFOLLOW)
         reading: bytes | None = None
-        if dir_fd is None and path == self.root:
+        if dir_fd is None and path == "/":
             if not (nofollow and flags & os.O_DIRECTORY):
-                self._bad("root opened without O_NOFOLLOW | O_DIRECTORY")
+                self._bad("/ opened without O_NOFOLLOW | O_DIRECTORY")
         elif type(dir_fd) is int and _one_component(path):
             if not nofollow or not (flags & os.O_DIRECTORY or flags & o_path):
                 self._bad("a component opened without O_NOFOLLOW and O_DIRECTORY or O_PATH")

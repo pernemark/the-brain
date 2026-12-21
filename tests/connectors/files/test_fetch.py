@@ -12,7 +12,7 @@ import pytest
 from tests.connectors.files import support
 from tests.connectors.files.support import file_id, write
 
-from brain.connectors.files import FileShareConnector, local_read
+from brain.connectors.files import FileShareConnector, local_read, walk
 from brain.connectors.files.backend import BackendFailure, Unreadable
 from brain.connectors.files.errors import ItemUnavailable, ReadFailed
 from brain.core.connector_api import ItemDenied, ItemGone, ItemRef, ItemTooLarge
@@ -129,3 +129,18 @@ async def test_without_proc_the_read_fails_closed(
     monkeypatch.setattr(local_read, "PROC_FD", "/nonexistent-proc/self/fd/")
     with pytest.raises(ReadFailed):
         await FileShareConnector().fetch(support.source(root), ItemRef(file_id(path), "a.txt"))
+
+
+async def test_a_path_deeper_than_any_listed_is_refused(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The walk lists files at most ``MAX_DEPTH + 1`` segments deep; fetch refuses a deeper path
+    before any read, though the backend itself would open it."""
+    monkeypatch.setattr(walk, "MAX_DEPTH", 3)
+    listed = write(root, "a/b/c/f", b"listed")
+    deeper = write(root, "a/b/c/d/f", b"never listed")
+    src = support.source(root)
+    item = await support.fetch(src, ItemRef(file_id(listed), "a/b/c/f"))
+    assert item.content == b"listed"
+    with pytest.raises(ItemUnavailable):
+        await support.fetch(src, ItemRef(file_id(deeper), "a/b/c/d/f"), guard=False)

@@ -118,3 +118,43 @@ async def test_a_file_rewritten_in_place_during_the_read(
         await support.fetch(src, ItemRef(file_id(path), "torn.bin"), guard=False)
     assert path.read_bytes() == b"b" * 512
     assert os.stat(path).st_size == 512
+
+
+async def test_a_file_whose_status_changes_during_the_read(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``chmod`` during the read changes the ``ctime`` alone: the content is discarded."""
+    path = write(root, "mode.bin", b"c" * 512)
+    _before_read(monkeypatch, lambda: os.chmod(path, 0o600))
+    with pytest.raises(ItemUnavailable):
+        await support.fetch(support.source(root), ItemRef(file_id(path), "mode.bin"), guard=False)
+
+
+class _Shifted:
+    def __init__(self, status: os.stat_result, field: str) -> None:
+        self._status = status
+        self._field = field
+
+    def __getattr__(self, name: str) -> Any:
+        value = getattr(self._status, name)
+        return value + 1 if name == self._field else value
+
+
+@pytest.mark.parametrize("field", ["st_size", "st_mtime_ns", "st_ctime_ns"])
+async def test_each_field_of_the_torn_read_check(
+    root: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    """The status after the read differs from the one before in ``field`` alone."""
+    path = write(root, "one.bin", b"d" * 64)
+    original = local_read.check_reading
+    calls: list[int] = []
+
+    def check(fd: int, opened: os.stat_result) -> Any:
+        status = original(fd, opened)
+        calls.append(fd)
+        return _Shifted(status, field) if len(calls) == 2 else status
+
+    monkeypatch.setattr(local_read, "check_reading", check)
+    with pytest.raises(ItemUnavailable):
+        await support.fetch(support.source(root), ItemRef(file_id(path), "one.bin"), guard=False)
+    assert len(calls) == 2

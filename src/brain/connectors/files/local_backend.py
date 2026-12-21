@@ -1,15 +1,16 @@
 """The local directory backend (Linux; ``docs/work/M04-6.md`` criteria 3 and 4).
 
 The stand-in for a file share in section 3 of the spec: a directory of the platform's own
-filesystem. It keeps no handle between calls: the root is opened again by every call, and every
-blocking step runs in a worker thread (``asyncio.to_thread``) that closes each descriptor it opened
-in ``finally``, also when the awaiting task is cancelled.
-
-Opening the share checks that the root's parent is canonical (``os.path.realpath`` of it is
-itself, so no symbolic link leads to the root; config error otherwise); the root's own last
-component is opened with ``O_NOFOLLOW``, so a root that is, or was replaced by, a symbolic link is
-"root unavailable". ``now_ns`` is the platform clock, which also sets ``ctime`` on a local
-filesystem; the clock margin covers the kernel's coarse timestamps.
+filesystem. Opening the share (once per contract call) checks that the root's parent is canonical
+(``os.path.realpath`` of it is itself; config error otherwise) and then opens the root one
+component at a time from ``/`` with ``O_NOFOLLOW`` (``local_fs.open_root``): a symbolic link on
+the root's path, also one swapped in above the root after the check, is never followed, and the
+root is "root unavailable". Every listing and read of the call works from that one descriptor,
+never from the path again, so a directory above the root exchanged during the call changes
+nothing it sees. The descriptor is closed when the call leaves the backend (also on error and
+cancellation). Every blocking step runs in a worker thread (``asyncio.to_thread``) that closes
+each descriptor it opened in ``finally``. ``now_ns`` is the platform clock, which also sets
+``ctime`` on a local filesystem; the clock margin covers the kernel's coarse timestamps.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from contextlib import asynccontextmanager
 
 from brain.connectors.files import local_fs, local_read
 from brain.connectors.files.backend import BackendFailure, Entry, FileRead
-from brain.connectors.files.errors import ConfigError
+from brain.connectors.files.errors import ConfigError, RootUnavailable
 
 CLOCK_MARGIN_NS = 2_000_000_000
 
@@ -38,8 +39,13 @@ async def _in_thread[R](call: Callable[..., R], *args: object) -> R:
 
 
 class LocalBackend:
-    def __init__(self, root: str) -> None:
-        self._root = root
+    def __init__(self, root: local_fs.Root | None) -> None:
+        self._root = root  # None: the root could not be opened, every step fails
+
+    def _opened(self) -> local_fs.Root:
+        if self._root is None:
+            raise BackendFailure
+        return self._root
 
     @property
     def clock_margin_ns(self) -> int:
@@ -49,10 +55,11 @@ class LocalBackend:
         return time.time_ns()
 
     async def list_directory(self, path: tuple[str, ...]) -> tuple[Entry, ...]:
-        return await _in_thread(local_fs.list_directory, self._root, tuple(path))
+        return await _in_thread(local_fs.list_directory, self._opened(), tuple(path))
 
     async def read_file(self, path: tuple[str, ...], file_id: int, max_bytes: int) -> FileRead:
-        return await _in_thread(local_read.read_file, self._root, tuple(path), file_id, max_bytes)
+        root = self._opened()
+        return await _in_thread(local_read.read_file, root, tuple(path), file_id, max_bytes)
 
 
 def parent_canonical(root: str) -> bool:
@@ -60,8 +67,39 @@ def parent_canonical(root: str) -> bool:
     return os.path.realpath(parent) == parent
 
 
+def _close_opened(opening: asyncio.Future[local_fs.Root]) -> None:
+    print("CB", opening.cancelled(), opening.cancelled() or opening.exception(), flush=True)
+    if not opening.cancelled() and opening.exception() is None:
+        os.close(opening.result().fd)
+
+
+async def _open_root(root: str) -> local_fs.Root | None:
+    """The root opened in a worker thread; if the caller is cancelled meanwhile, the descriptor
+    is closed when the thread finishes. None if it cannot be opened."""
+    opening = asyncio.ensure_future(asyncio.to_thread(local_fs.open_root, root))
+    try:
+        return await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        opening.add_done_callback(_close_opened)
+        raise
+    except BackendFailure:
+        return None
+
+
 @asynccontextmanager
 async def open_local(root: str) -> AsyncIterator[LocalBackend]:
-    if not await asyncio.to_thread(parent_canonical, root):
+    canonical: bool | None = None
+    try:
+        canonical = await _in_thread(parent_canonical, root)
+    except BackendFailure:
+        canonical = None  # realpath failed, e.g. while the path was changing
+    if canonical is None:
+        raise RootUnavailable
+    if not canonical:
         raise ConfigError
-    yield LocalBackend(root)
+    opened = await _open_root(root)
+    try:
+        yield LocalBackend(opened)
+    finally:
+        if opened is not None:
+            os.close(opened.fd)

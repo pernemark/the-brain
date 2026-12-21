@@ -49,6 +49,9 @@ class ShareUnderTest:
     outside_dir: str  # a symlink target outside the root
     outside_file: str  # a symlink target outside the root holding a canary
     canary: bytes
+    escape_dir: str  # ``../``-relative from the root to a directory outside it
+    escape_file: str  # ``../``-relative from the root to the canary file outside it
+    escape_file_id: int  # the canary file's id
     can_deny: bool  # whether ``chmod`` can make a file unreadable to the backend
 
 
@@ -99,6 +102,32 @@ class BackendConformance:
                 await backend.list_directory((name,))
             with pytest.raises(Vanished):
                 await backend.read_file((name, "secret"), 1, 100)
+
+    async def test_a_name_holding_a_slash_never_reaches_another_directory(
+        self, share: ShareUnderTest
+    ) -> None:
+        """Each name is exactly one component: the slash forms below would otherwise resolve
+        (``a/f`` and ``a/sub`` exist, ``../`` leads to the canary beside the root)."""
+        share.writer.directory("a")
+        share.writer.directory("a/sub")
+        share.writer.file("a/f", CONTENT)
+        inner = await _entries(share, ("a",))
+        file_id = inner["f"].file_id
+        async with share.open() as backend:
+            assert (await backend.read_file(("a", "f"), file_id, 1000)).content == CONTENT
+            assert await backend.list_directory(("a", "sub")) == ()
+            reads = (
+                (("a/f",), file_id),
+                ((share.escape_file,), share.escape_file_id),
+                (("a", "../f"), file_id),
+            )
+            for path, wanted in reads:
+                with pytest.raises(Vanished) as raised:
+                    await backend.read_file(path, wanted, 1000)
+                assert share.canary.decode() not in repr(raised.value.args)
+            for listed in (("a/sub",), (share.escape_dir,), ("a", "../a")):
+                with pytest.raises(Vanished):
+                    await backend.list_directory(listed)
 
     async def test_never_reads_a_symlink(self, share: ShareUnderTest) -> None:
         share.writer.file("target", CONTENT)

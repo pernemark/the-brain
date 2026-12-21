@@ -187,4 +187,6 @@ async def test_fetch_refuses_a_non_canonical_path_before_any_call(
 ) -> None:
     with pytest.raises(ItemUnavailable):
         await support.fetch(support.source(root), ItemRef("fid:1", path), guard=False)
-    assert recorder.calls == []
+    # nothing but opening the root, one component at a time: no name of the ref is looked up
+    opening_root = [("open", "/")] + [("open", os.fsencode(p)) for p in str(root).split("/")[1:]]
+    assert recorder.calls == opening_root

@@ -65,5 +65,8 @@ class TestLocalBackend(BackendConformance):
             outside_dir=str(outside),
             outside_file=str(outside / OUTSIDE_NAME),
             canary=OUTSIDE_CANARY,
+            escape_dir=f"../{outside.name}",
+            escape_file=f"../{outside.name}/{OUTSIDE_NAME}",
+            escape_file_id=os.lstat(outside / OUTSIDE_NAME).st_ino,
             can_deny=not is_root(),
         )

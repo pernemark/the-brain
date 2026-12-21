@@ -3,7 +3,7 @@
 
 The steps, each a module function so tests can drive a race between two of them:
 
-1. the root and every directory on the path (``local_fs``);
+1. a duplicate of the call's root descriptor and every directory on the path (``local_fs``);
 2. :func:`open_path`: the last name with ``O_PATH | O_NOFOLLOW | O_CLOEXEC``; ``fstat`` must show
    a regular file with the requested id, the root's volume and one link;
 3. :func:`reopen`: ``/proc/self/fd/<n>`` of that descriptor with ``O_RDONLY | O_NOCTTY |
@@ -36,10 +36,11 @@ from brain.connectors.files.backend import (
 )
 from brain.connectors.files.local_fs import (
     Descriptors,
+    Root,
     component,
+    enter_root,
     entry_of,
     open_dir,
-    open_root,
     syscall,
 )
 
@@ -128,12 +129,12 @@ def _unchanged(before: os.stat_result, after: os.stat_result) -> bool:
     )
 
 
-def read_file(root: str, names: tuple[str, ...], file_id: int, max_bytes: int) -> FileRead:
+def read_file(root: Root, names: tuple[str, ...], file_id: int, max_bytes: int) -> FileRead:
     if not names:
         raise Vanished
     scope = Descriptors()
     try:
-        root_fd, dev = open_root(scope, root)
+        root_fd, dev = enter_root(scope, root)
         path: list[tuple[str, int, os.stat_result]] = []
         parent = root_fd
         for name in names[:-1]:

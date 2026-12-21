@@ -67,7 +67,8 @@ async def test_every_access_is_one_contained_call(
     os.link(outside / OUTSIDE_NAME, root / "hard")
     found = await _everything(support.source(root))
     assert recorder.violations == []
-    assert ("open", str(root)) in recorder.calls
+    assert ("open", "/") in recorder.calls  # the root is opened one component at a time
+    assert ("open", str(root)) not in recorder.calls
     # discover, the changes pass and fetch each read the two regular files, nothing else
     assert sorted(recorder.reopened) == [b"c.txt"] * 3 + [b"top.md"] * 3
     _no_canary(found)
