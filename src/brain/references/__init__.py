@@ -27,6 +27,13 @@ from brain.references.reference import (
     Parsed,
     Reference,
 )
+from brain.references.scip_refs import (
+    MAX_SCIP_BYTES,
+    MAX_SCIP_DOCUMENTS,
+    MAX_SCIP_OCCURRENCES,
+    ScipIndex,
+    parse_scip,
+)
 from brain.references.sql_refs import (
     MAX_SQL_BYTES,
     MAX_SQL_STATEMENTS,
@@ -48,6 +55,9 @@ __all__ = [
     "MAX_QUALIFIER_BYTES",
     "MAX_REFERENCES",
     "MAX_SCALAR_CHARS",
+    "MAX_SCIP_BYTES",
+    "MAX_SCIP_DOCUMENTS",
+    "MAX_SCIP_OCCURRENCES",
     "MAX_SQL_BYTES",
     "MAX_SQL_STATEMENTS",
     "MAX_SQL_TOKENS",
@@ -59,8 +69,10 @@ __all__ = [
     "ParseRefused",
     "Parsed",
     "Reference",
+    "ScipIndex",
     "parse_document",
     "parse_openapi",
     "parse_pom",
+    "parse_scip",
     "parse_sql",
 ]
