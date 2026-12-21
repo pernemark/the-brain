@@ -1,0 +1,72 @@
+"""Change reading and the replay rules of the contract kit (``brain.testing.connector_contract``).
+
+Paging helpers that read ``changes`` on a fresh connector with the kit's type and text checks, and
+the rules that replay a step's starting checkpoint after all steps: ``replay-earlier`` for a
+history-keeping source, ``replay-present`` for a snapshot source (``Scenario.snapshot``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+from brain.core.connector_api import Change, Checkpoint, Connector, Source
+from brain.testing import connector_contract_values as values
+from brain.testing.connector_contract_failure import ContractFailure
+
+MAX_PAGES = 1000
+
+
+def signature(changes: Sequence[Change]) -> list[tuple[str, str, str | None, str | None]]:
+    return [(c.kind, c.external_id, c.path, c.source_revision) for c in changes]
+
+
+async def changes_page(
+    make_connector: Callable[[], Connector],
+    source: Source,
+    checkpoint: Checkpoint | None,
+    named: frozenset[str],
+) -> tuple[tuple[Change, ...], Checkpoint, bool]:
+    """One ``changes`` call on a fresh connector, its result checked for exact types and text
+    first."""
+    try:
+        batch = await make_connector().changes(source, checkpoint)
+    except Exception:
+        raise ContractFailure("changes", "changes raised an exception") from None
+    changes, next_checkpoint, complete = values.change_batch(batch)
+    values.batch_text(changes, next_checkpoint, named)
+    return changes, next_checkpoint, complete
+
+
+async def read_all(
+    make_connector: Callable[[], Connector],
+    source: Source,
+    checkpoint: Checkpoint | None,
+    named: frozenset[str],
+) -> list[Change]:
+    """Every change since ``checkpoint``, without the per-page replay."""
+    found: list[Change] = []
+    for _ in range(MAX_PAGES):
+        changes, next_checkpoint, complete = await changes_page(
+            make_connector, source, checkpoint, named
+        )
+        found.extend(changes)
+        if complete:
+            return found
+        checkpoint = next_checkpoint
+    raise ContractFailure("changes-progress", f"no complete batch in {MAX_PAGES} pages")
+
+
+async def check_replay_earlier(
+    make_connector: Callable[[], Connector],
+    source: Source,
+    history: Sequence[tuple[Checkpoint | None, list[Change]]],
+    named: frozenset[str],
+) -> None:
+    for start, changes in history:
+        replayed = (await read_all(make_connector, source, start, named))[: len(changes)]
+        if signature(replayed) != signature(changes) or [c.change_key for c in replayed] != [
+            c.change_key for c in changes
+        ]:
+            raise ContractFailure(
+                "replay-earlier", "an earlier checkpoint replayed after later events differs"
+            )

@@ -69,12 +69,15 @@ from dataclasses import dataclass, field
 
 from brain.core.connector_api import Change, Checkpoint, Connector, Source
 from brain.testing import connector_contract_discovery as discovery_rules
-from brain.testing import connector_contract_values as values
 from brain.testing.connector_contract_checks import Checks, ContractFailure, declared
+from brain.testing.connector_contract_replay import (
+    MAX_PAGES,
+    changes_page,
+    check_replay_earlier,
+    signature,
+)
 
 __all__ = ["ContractFailure", "ContractReport", "Scenario", "Step", "run_contract"]
-
-MAX_PAGES = 1000
 
 
 @dataclass(frozen=True)
@@ -124,62 +127,6 @@ class ContractReport:
     too_large: int  # ``ItemTooLarge`` answers seen where the step lists the id in ``too_large``
 
 
-def _signature(changes: Sequence[Change]) -> list[tuple[str, str, str | None, str | None]]:
-    return [(c.kind, c.external_id, c.path, c.source_revision) for c in changes]
-
-
-async def _changes(
-    make_connector: Callable[[], Connector],
-    source: Source,
-    checkpoint: Checkpoint | None,
-    named: frozenset[str],
-) -> tuple[tuple[Change, ...], Checkpoint, bool]:
-    """One ``changes`` call on a fresh connector, its result checked for exact types and text
-    first."""
-    try:
-        batch = await make_connector().changes(source, checkpoint)
-    except Exception:
-        raise ContractFailure("changes", "changes raised an exception") from None
-    changes, next_checkpoint, complete = values.change_batch(batch)
-    values.batch_text(changes, next_checkpoint, named)
-    return changes, next_checkpoint, complete
-
-
-async def _read_all(
-    make_connector: Callable[[], Connector],
-    source: Source,
-    checkpoint: Checkpoint | None,
-    named: frozenset[str],
-) -> list[Change]:
-    """Every change since ``checkpoint``, without the per-page replay."""
-    found: list[Change] = []
-    for _ in range(MAX_PAGES):
-        changes, next_checkpoint, complete = await _changes(
-            make_connector, source, checkpoint, named
-        )
-        found.extend(changes)
-        if complete:
-            return found
-        checkpoint = next_checkpoint
-    raise ContractFailure("changes-progress", f"no complete batch in {MAX_PAGES} pages")
-
-
-async def _check_replay_earlier(
-    make_connector: Callable[[], Connector],
-    source: Source,
-    history: Sequence[tuple[Checkpoint | None, list[Change]]],
-    named: frozenset[str],
-) -> None:
-    for start, changes in history:
-        replayed = (await _read_all(make_connector, source, start, named))[: len(changes)]
-        if _signature(replayed) != _signature(changes) or [c.change_key for c in replayed] != [
-            c.change_key for c in changes
-        ]:
-            raise ContractFailure(
-                "replay-earlier", "an earlier checkpoint replayed after later events differs"
-            )
-
-
 async def _drain(
     make_connector: Callable[[], Connector],
     source: Source,
@@ -189,11 +136,11 @@ async def _drain(
     """Every change since ``checkpoint``, each page replayed on a fresh connector."""
     found: list[Change] = []
     for _ in range(MAX_PAGES):
-        changes, next_checkpoint, complete = await _changes(
+        changes, next_checkpoint, complete = await changes_page(
             make_connector, source, checkpoint, named
         )
-        replay, _, _ = await _changes(make_connector, source, checkpoint, named)
-        if _signature(changes) != _signature(replay):
+        replay, _, _ = await changes_page(make_connector, source, checkpoint, named)
+        if signature(changes) != signature(replay):
             raise ContractFailure("replay-changes", "a replayed checkpoint gave other changes")
         if [c.change_key for c in changes] != [c.change_key for c in replay]:
             raise ContractFailure("replay-keys", "a replayed checkpoint gave other change keys")
@@ -261,7 +208,7 @@ async def run_contract(
             await checks.permissions(connector, step, external_id, deleted=False)
     final = scenario.steps[-1]
     discovered = await discovery_rules.discovery(checks, make_connector(), final)
-    await _check_replay_earlier(make_connector, scenario.source, history, checks.named)
+    await check_replay_earlier(make_connector, scenario.source, history, checks.named)
     if total and (checks.fetched == 0 or checks.evidence == 0):
         raise ContractFailure(
             "vacuous", "changes were reported but no item was fetched or no evidence checked"
