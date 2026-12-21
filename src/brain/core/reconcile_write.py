@@ -22,6 +22,11 @@ earlier write.
   (``Writer.identified``, M02-8 9).
 * A missing-item ``deleted`` replayed on an asset a sync restored in between leaves it live: it
   gets ``error`` evidence and is counted ``replayed_live``.
+* Coverage (M02-6): the events of a write go to ``brain.core.coverage`` in the item's savepoint,
+  under the lock this transaction already holds, and only when the catalog change was applied (a
+  replayed key causes none, so a sync's state is never overwritten by a retry). An item counted
+  ``skipped_concurrent`` gets no coverage write of any kind (as it gets no change, revision or
+  content reference); a deletion removes the row; a failure record gives ``failed``.
 """
 
 from __future__ import annotations
@@ -33,15 +38,22 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog import assets, evidence, snapshot
-from brain.core.catalog.errors import CatalogError, UnknownAsset
+from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_values import DiscoveredItem
+from brain.core.coverage_policy import reason_ok
 from brain.core.engine_counts import Counts
 from brain.core.engine_env import Env
 from brain.core.engine_reasons import reason_of
 from brain.core.item_reads import Fetch, Read
-from brain.core.item_writes import record_failure, record_read, revision_for
+from brain.core.item_writes import (
+    behind_source,
+    record_failure,
+    record_outcome,
+    record_read,
+    revision_for,
+)
 from brain.core.job_types import read_clock
 from brain.core.reconcile_calc import DELETED, FAILED, kind_for, run_key
 
@@ -108,7 +120,10 @@ async def _delete(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> 
             conn,
             assets.Change(w.source_id, unit.external_id, "deleted", run_key(w.run_id, DELETED)),
         )
-        if applied.applied:
+        if applied.applied and applied.asset_id is not None:
+            await record_outcome(
+                conn, applied.asset_id, "deleted", "gone", None, read_clock(w.env.clock)
+            )
             w.counts.add("deleted")
         else:
             after = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
@@ -146,6 +161,10 @@ async def _apply(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, coun
     kind = kind_for(unit.old)
     revision: RevisionInput | None
     if fetch is None:  # a skipped listing: the reason discover gave, under its revision
+        if item.source_revision is None and not reason_ok(item.reason):
+            # the same rule RevisionInput applies, so a listing without a revision fails as one
+            # with it does (per item) and never reaches the coverage rules as a whole-batch error
+            raise InvalidInput("a skipped listing needs a reason code")
         revision = (
             None
             if item.source_revision is None
@@ -153,6 +172,7 @@ async def _apply(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, coun
         )
     else:
         revision = revision_for(fetch, item.source_revision)
+    behind = await behind_source(conn, w.source_id, unit.external_id, item.source_revision, fetch)
     applied = await assets.apply_change(
         conn,
         assets.Change(
@@ -170,6 +190,18 @@ async def _apply(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, coun
     counts.add(applied.kind if applied.applied and applied.kind else "replayed")
     if fetch is not None:
         counts.add(fetch.status)
+    if applied.applied and applied.asset_id is not None and applied.kind is not None:
+        # a replayed key changed no catalog row, so it changes no coverage
+        status, reason = (fetch.status, fetch.reason) if fetch else ("skipped", item.reason)
+        await record_outcome(
+            conn,
+            applied.asset_id,
+            applied.kind,
+            status,
+            reason,
+            read_clock(w.env.clock),
+            behind=behind,
+        )
 
 
 async def _failed(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, reason: str) -> None:

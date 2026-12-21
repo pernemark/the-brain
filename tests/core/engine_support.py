@@ -72,6 +72,7 @@ class HookedConnector(FakeConnector):
         self.read_at: dict[str, datetime] = {}
         self.media_type: str | None = None
         self.without_revision: set[str] = set()  # discover lists these without a source revision
+        self.lagging: dict[str, bytes] = {}  # fetch returns this older content (a lagging source)
 
     async def _hook(self, name: str, *args: Any) -> None:
         hook = self.hooks.get(name)
@@ -108,7 +109,16 @@ class HookedConnector(FakeConnector):
         await self._hook("fetch", item_ref.external_id)
         if item_ref.external_id in self.fail_fetch:
             raise self.fail_fetch[item_ref.external_id]
-        item = await super().fetch(source, item_ref)
+        ext = item_ref.external_id
+        held = self.backend.items.get(ext)
+        if ext in self.lagging and held is not None:
+            current, held.content = held.content, self.lagging[ext]
+            try:
+                item = await super().fetch(source, item_ref)
+            finally:
+                held.content = current
+        else:
+            item = await super().fetch(source, item_ref)
         if self.media_type is not None:
             item = replace(item, media_type=self.media_type)
         return item
