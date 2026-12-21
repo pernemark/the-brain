@@ -35,7 +35,12 @@ from uuid import uuid4
 import pytest
 
 from brain.connectors.web import crawl as crawl_module
-from brain.connectors.web.budget_calc import BATCH_BYTES, MAX_LISTED_UNCRAWLED, charge
+from brain.connectors.web.budget_calc import (
+    BATCH_BYTES,
+    CRAWL_URL_BYTES,
+    MAX_LISTED_UNCRAWLED,
+    charge,
+)
 from brain.connectors.web.connector import WebConnector
 from brain.connectors.web.crawl import Pass
 from brain.connectors.web.html_policy import MAX_HTML_BYTES, MAX_LINKS_PER_PAGE
@@ -62,6 +67,8 @@ PEAK_BOUND = 128 * MIB
 SITE = "https://site.test"
 HTML = (("Content-Type", "text/html; charset=utf-8"),)
 TEXT = (("Content-Type", "text/plain"),)
+CHARGE_FACTOR = 6  # decision 9 as amended 2026-12-21: 6 x len(text) + 1792 bytes per URL
+CHARGE_OVERHEAD = 1792
 
 
 @dataclass
@@ -172,15 +179,17 @@ async def run_changes(
     source: connector_api.Source,
     meter: Meter,
     checkpoint: connector_api.Checkpoint | None = None,
+    check: Callable[[], None] = lambda: None,
 ) -> int:
     """Every batch of one pass, kept only long enough to count it; the most memory held after a
-    call (the bodies held for ``fetch`` included)."""
+    call (the bodies held for ``fetch`` included). ``check`` runs after every batch."""
     total = 0
     held = 0
     while True:
         batch = await connector.changes(source, checkpoint)
         total += len(batch.changes)
         held = max(held, meter.current())
+        check()
         checkpoint = batch.next_checkpoint
         if batch.complete:
             meter.peaks["held bodies (after a batch)"] = held
@@ -231,10 +240,23 @@ async def url_case(
     assert isinstance(sample, WebUrl)
     assert len(sample.text) == length
     allowed = charge(sample)
+    # the most URLs of this length the crawl budget holds at the charge of decision 9 (checked
+    # after every batch, so a pass that holds more fails early instead of growing for minutes)
+    most = CRAWL_URL_BYTES // (CHARGE_FACTOR * length + CHARGE_OVERHEAD)
+    read = [0]
 
-    changes_rig = rig(page, {})
+    def counted(url: str) -> Any:
+        read[0] += len(url) == length
+        return page(url)
+
+    def within_budget() -> None:
+        assert read[0] <= most, f"{read[0]} URLs of {length} characters held, at most {most}"
+
+    changes_rig = rig(counted, {})
     with traced(monkeypatch) as meter:
-        changed = await run_changes(changes_rig.connector(), changes_rig.source, meter)
+        changed = await run_changes(
+            changes_rig.connector(), changes_rig.source, meter, check=within_budget
+        )
         meter.phase("changes (pages)")
     discover_rig = rig(page, {})
     with traced(monkeypatch) as meter_d:
@@ -430,3 +452,13 @@ async def test_the_mixed_worst_case(monkeypatch: pytest.MonkeyPatch) -> None:
     reasons = {i.reason for i in discovery.items if i.status == "skipped"}
     assert reasons <= {"url_budget", "origin_limit"}
     assert "origin_limit" in reasons
+
+
+def test_web_url_text_is_one_string_per_instance() -> None:
+    """Criterion 13: every holder of a URL shares one text; the 2048-character case above also
+    turns red when the text is composed again on each access (15 709 bytes per URL measured
+    against the charge of 14 080)."""
+    url = normalise(SITE + "/a/" + "x" * (MAX_URL_LENGTH - len(SITE) - 3))
+    assert isinstance(url, WebUrl)
+    assert url.text is url.text
+    assert len(url.text) == MAX_URL_LENGTH
