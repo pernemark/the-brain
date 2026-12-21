@@ -57,14 +57,18 @@ NETWORK_MODULES = (
     "multiprocessing",
     "pty",
 )
-OS_PROCESS_CALLS = tuple(
-    f"{kind}{suffix}"
-    for kind, suffixes in (
-        ("exec", ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")),
-        ("spawn", ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")),
-    )
-    for suffix in suffixes
-) + ("posix_spawn", "posix_spawnp")
+OS_PROCESS_CALLS = (
+    *tuple(
+        f"{kind}{suffix}"
+        for kind, suffixes in (
+            ("exec", ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")),
+            ("spawn", ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")),
+        )
+        for suffix in suffixes
+    ),
+    "posix_spawn",
+    "posix_spawnp",
+)
 NETWORK_CALLS = (
     "open_connection",
     "open_unix_connection",
@@ -438,9 +442,9 @@ def check_network(root: Path) -> list[Violation]:
                     detail = "dynamic import without a literal name"
                     found.append(Violation(shown, ref.line, "network", detail))
                 continue
-            if connector and any(under(ref.name, banned) for banned in NETWORK_MODULES):
-                found.append(Violation(shown, ref.line, "network", f"imports {ref.name}"))
-            elif not transport and any(under(ref.name, lib) for lib in TRANSPORT_LIBRARIES):
+            if (connector and any(under(ref.name, banned) for banned in NETWORK_MODULES)) or (
+                not transport and any(under(ref.name, lib) for lib in TRANSPORT_LIBRARIES)
+            ):
                 found.append(Violation(shown, ref.line, "network", f"imports {ref.name}"))
         if connector:
             for line, name in network_calls(tree):

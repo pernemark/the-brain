@@ -77,7 +77,7 @@ def check_accept(accept: object) -> tuple[str, ...] | None:
     if not is_exactly(accept, tuple) or not isinstance(accept, tuple) or not accept:
         raise InvalidValue("accept must be a non-empty tuple of media ranges")
     for item in accept:
-        if type(item) is not str or _RANGE.fullmatch(item) is None:
+        if type(item) is not str or _RANGE.fullmatch(item) is None or item.startswith("*"):
             raise InvalidValue("accept must hold lower-case media ranges")
         if not item.endswith("/*") and not is_media_type(item):
             raise InvalidValue("accept must hold lower-case media ranges")

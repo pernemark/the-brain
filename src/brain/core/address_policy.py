@@ -81,6 +81,7 @@ EMBEDDED_V4: tuple[IPv6Network, ...] = (
     _V6("64:ff9b:1::/48"),  # IPv4-IPv6 Translation, local-use prefix (RFC 8215)
 )
 _NOT_COMPATIBLE = (IPv6Address("::"), IPv6Address("::1"))
+_LOOPBACK_V6 = _V6("::1/128")
 _LOW_32 = 0xFFFFFFFF
 
 
@@ -117,8 +118,8 @@ def network_has_forbidden(network: Network) -> bool:
     if any(network.overlaps(net) for net in FORBIDDEN_V6):
         return True
     for prefix in EMBEDDED_V4:
-        if not network.overlaps(prefix):
-            continue
+        if not network.overlaps(prefix) or network == _LOOPBACK_V6:
+            continue  # ::1 is the IPv6 loopback, never an IPv4-compatible address
         if network.prefixlen < 96:
             return True  # it holds every embedded IPv4 address of the prefix
         embedded = ip_network((int(network.network_address) & _LOW_32, network.prefixlen - 96))
