@@ -119,6 +119,24 @@ link-local IPv4 address. List exact, narrow networks only.
 The layer ignores every proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `.netrc`. Tests use
 `brain.testing.fake_fetch` (`replay_fetcher`, `ReplayTransport`, `FakeResolver`): recorded exchanges, synthetic names, no network.
 
+## Embeddings
+
+Vectors come from one operator-configured HTTP service (`brain.core.embeddings` is the port and its guard `embed`,
+`brain.core.http_embedder` the only adapter, `brain.testing.fake_embedder` the deterministic fake). Nothing is configured by
+default: without `BRAIN_EMBEDDINGS_ENDPOINT` there is no embeddings check and no adapter. The wire format is the common
+`POST <endpoint>/v1/embeddings` JSON shape (`brain.core.embeddings_wire`); the model is deployment configuration.
+
+Settings: `BRAIN_EMBEDDINGS_ENDPOINT` (an `http` or `https` base URL, optional path prefix, no credentials, query or fragment),
+`BRAIN_EMBEDDINGS_MODEL`, `BRAIN_EMBEDDINGS_MODEL_VERSION` and `BRAIN_EMBEDDINGS_DIMENSION` (all three required with an
+endpoint; with the optional `BRAIN_EMBEDDINGS_QUERY_PREFIX` and `BRAIN_EMBEDDINGS_DOCUMENT_PREFIX` they form the model space whose
+`key` is stored with every vector), `BRAIN_EMBEDDINGS_BATCH_SIZE` (32), `BRAIN_EMBEDDINGS_MAX_TEXT_CHARS` (8192),
+`BRAIN_EMBEDDINGS_TIMEOUT_SECONDS` (30, one attempt), `BRAIN_EMBEDDINGS_MAX_ATTEMPTS` (3) and `BRAIN_EMBEDDINGS_CREDENTIAL_REF`
+(the name of a secret file in `BRAIN_SECRETS_DIR`, sent as a bearer token; never the credential itself). `/readyz` has an
+`embeddings` check (one probe text, one attempt, 5 s) when an endpoint is set.
+
+Tests need no service: `brain.testing.embeddings_stand_in.EmbeddingsStandIn` serves the same interface on `127.0.0.1` with
+scripted faults, and `tests/core/test_embedder_contract.py` runs one contract against the fake and the adapter over it.
+
 ## Container image
 
 ```bash

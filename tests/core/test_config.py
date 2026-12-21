@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import SecretStr, ValidationError
@@ -129,3 +130,139 @@ def test_repr_and_logged_settings_never_contain_secret(
     assert SENTINEL not in str(secret)
     assert SENTINEL not in caplog.text
     assert SENTINEL not in repr(settings.model_dump())
+
+
+# --- embeddings (M08-1 criterion 4); every value here is synthetic --------------------------------
+
+EMBEDDINGS: dict[str, Any] = {
+    "embeddings_endpoint": "http://127.0.0.1:9",
+    "embeddings_model": "test-model",
+    "embeddings_model_version": "1",
+    "embeddings_dimension": 8,
+}
+
+
+def test_embeddings_defaults_name_no_model_vendor_or_host() -> None:
+    settings = Settings()
+    assert settings.embeddings_endpoint is None
+    assert settings.embeddings_model is None
+    assert settings.embeddings_model_version is None
+    assert settings.embeddings_dimension is None
+    assert settings.embeddings_query_prefix == ""
+    assert settings.embeddings_document_prefix == ""
+    assert settings.embeddings_batch_size == 32
+    assert settings.embeddings_max_text_chars == 8192
+    assert settings.embeddings_timeout_seconds == 30.0
+    assert settings.embeddings_max_attempts == 3
+    assert settings.embeddings_credential_ref is None
+
+
+@pytest.mark.parametrize(
+    "missing", ["embeddings_model", "embeddings_model_version", "embeddings_dimension"]
+)
+def test_an_endpoint_needs_the_whole_model_space(missing: str) -> None:
+    values = {**EMBEDDINGS}
+    del values[missing]
+    with pytest.raises(ValidationError):
+        Settings(**values)
+
+
+def test_a_model_space_without_an_endpoint_is_allowed_and_a_bad_one_is_not() -> None:
+    assert Settings(embeddings_model="m").embeddings_endpoint is None
+    with pytest.raises(ValidationError):
+        Settings(embeddings_model="m", embeddings_model_version="1", embeddings_dimension=0)
+
+
+@pytest.mark.parametrize(
+    ("name", "ok", "refused"),
+    [
+        ("embeddings_batch_size", [1, 256], [0, 257, True]),
+        ("embeddings_max_text_chars", [1, 100_000], [0, 100_001, True]),
+        ("embeddings_timeout_seconds", [0.001, 300.0], [0, -1.0, 300.5, True]),
+        ("embeddings_max_attempts", [1, 5], [0, 6, True]),
+        ("embeddings_dimension", [1, 4096], [0, 4097, True]),
+    ],
+)
+def test_embeddings_bounds(name: str, ok: list[object], refused: list[object]) -> None:
+    for value in ok:
+        assert getattr(Settings(**{**EMBEDDINGS, name: value}), name) == value
+    for value in refused:
+        with pytest.raises(ValidationError):
+            Settings(**{**EMBEDDINGS, name: value})
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://user:pass@127.0.0.1:9",
+        "http://127.0.0.1:9?x=1",
+        "http://127.0.0.1:9#frag",
+        "ftp://127.0.0.1:9",
+        "http:///x",
+        "127.0.0.1:9",
+        "http://127.0.0.1:9/emb/",
+        "http://127.0.0.1:9/a/../b",
+    ],
+)
+def test_a_bad_endpoint_is_refused_and_not_echoed(endpoint: str) -> None:
+    with pytest.raises(ValidationError) as info:
+        Settings(**{**EMBEDDINGS, "embeddings_endpoint": endpoint})
+    assert endpoint not in str(info.value)
+    assert "pass" not in str(info.value)
+
+
+@pytest.mark.parametrize(
+    "endpoint", ["https://emb.example.test", "http://127.0.0.1:9/emb", "http://[::1]:9/a/b"]
+)
+def test_a_good_endpoint_with_an_optional_path_prefix(endpoint: str) -> None:
+    assert (
+        Settings(**{**EMBEDDINGS, "embeddings_endpoint": endpoint}).embeddings_endpoint == endpoint
+    )
+
+
+def test_a_trailing_slash_on_a_bare_endpoint_is_dropped() -> None:
+    settings = Settings(**{**EMBEDDINGS, "embeddings_endpoint": "http://127.0.0.1:9/"})
+    assert settings.embeddings_endpoint == "http://127.0.0.1:9"
+
+
+@pytest.mark.parametrize("ref", ["../x", "a/b", "x" * 39 + "=", "", "a b"])
+def test_a_credential_ref_is_a_secret_name_only(ref: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(embeddings_credential_ref=ref)
+
+
+def test_a_credential_ref_that_is_a_name_is_kept() -> None:
+    assert Settings(embeddings_credential_ref="embeddings_token").embeddings_credential_ref == (
+        "embeddings_token"
+    )
+
+
+@pytest.mark.parametrize("prefix", ["a\nb", "x" * 65, "\x00"])
+def test_a_bad_prefix_is_refused(prefix: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(**{**EMBEDDINGS, "embeddings_query_prefix": prefix})
+
+
+def test_the_repr_holds_no_embeddings_text() -> None:
+    settings = Settings(
+        **{
+            **EMBEDDINGS,
+            "embeddings_endpoint": "http://127.0.0.1:9/PATHCANARY",
+            "embeddings_query_prefix": "QUERYCANARY",
+            "embeddings_document_prefix": "DOCCANARY",
+            "embeddings_credential_ref": "REFCANARY",
+        }
+    )
+    text = repr(settings) + str(settings)
+    for canary in ("PATHCANARY", "QUERYCANARY", "DOCCANARY", "REFCANARY"):
+        assert canary not in text
+
+
+def test_the_settings_are_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BRAIN_EMBEDDINGS_ENDPOINT", "http://127.0.0.1:9")
+    monkeypatch.setenv("BRAIN_EMBEDDINGS_MODEL", "test-model")
+    monkeypatch.setenv("BRAIN_EMBEDDINGS_MODEL_VERSION", "1")
+    monkeypatch.setenv("BRAIN_EMBEDDINGS_DIMENSION", "8")
+    monkeypatch.setenv("BRAIN_EMBEDDINGS_MAX_ATTEMPTS", "2")
+    settings = Settings()
+    assert (settings.embeddings_dimension, settings.embeddings_max_attempts) == (8, 2)
