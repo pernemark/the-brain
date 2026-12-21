@@ -71,6 +71,59 @@ def _checked_read_at(read_at: datetime) -> datetime:
     return normalised
 
 
+async def _write(
+    conn: psycopg.AsyncConnection[Any],
+    asset_id: UUID,
+    status: str,
+    stored: list[str],
+    read_at: datetime,
+    *,
+    not_before_current: bool,
+) -> RecordedEvidence:
+    """Insert the row and move the pointer, under the asset row lock (one transaction).
+
+    With ``not_before_current`` the stored ``read_at`` is the later of ``read_at`` and the current
+    evidence's, so the row is always the same-or-newer and always becomes current.
+    """
+    try:
+        async with conn.transaction():
+            # Lock the asset first, then read the current evidence in a second statement: a join
+            # under FOR UPDATE would keep the evidence row from before a concurrent writer's commit.
+            cursor = await conn.execute(
+                "SELECT current_evidence_id FROM assets WHERE id = %s FOR UPDATE", (asset_id,)
+            )
+            locked = await cursor.fetchone()
+            if locked is None:
+                raise UnknownAsset("unknown asset")
+            current_read_at = None
+            if locked[0] is not None:
+                cursor = await conn.execute(
+                    "SELECT read_at FROM permission_evidence WHERE id = %s", (locked[0],)
+                )
+                current = await cursor.fetchone()
+                current_read_at = None if current is None else current[0]
+            if not_before_current and current_read_at is not None:
+                read_at = max(read_at, current_read_at)
+            cursor = await conn.execute(
+                "INSERT INTO permission_evidence (asset_id, status, principals, read_at) "
+                "VALUES (%s, %s, %s, %s) RETURNING id",
+                (asset_id, status, stored, read_at),
+            )
+            row = await cursor.fetchone()
+            assert row is not None
+            evidence_id = UUID(str(row[0]))
+            is_current = current_read_at is None or read_at >= current_read_at
+            if is_current:
+                await conn.execute(
+                    "UPDATE assets SET current_evidence_id = %s WHERE id = %s",
+                    (evidence_id, asset_id),
+                )
+    except psycopg.errors.IntegrityError:
+        # The driver's text echoes the failing row, principals included: say nothing of it.
+        raise CatalogError("the database rejected the evidence") from None
+    return RecordedEvidence(evidence_id, is_current)
+
+
 async def record(
     conn: psycopg.AsyncConnection[Any],
     asset_id: UUID,
@@ -90,38 +143,23 @@ async def record(
     if status != "known" and stored:
         raise InvalidInput("principals are only stored with status known")
     read_at = _checked_read_at(read_at)
-    try:
-        async with conn.transaction():
-            # Lock the asset first, then read the current evidence in a second statement: a join
-            # under FOR UPDATE would keep the evidence row from before a concurrent writer's commit.
-            cursor = await conn.execute(
-                "SELECT current_evidence_id FROM assets WHERE id = %s FOR UPDATE", (asset_id,)
-            )
-            locked = await cursor.fetchone()
-            if locked is None:
-                raise UnknownAsset("unknown asset")
-            current_read_at = None
-            if locked[0] is not None:
-                cursor = await conn.execute(
-                    "SELECT read_at FROM permission_evidence WHERE id = %s", (locked[0],)
-                )
-                current = await cursor.fetchone()
-                current_read_at = None if current is None else current[0]
-            cursor = await conn.execute(
-                "INSERT INTO permission_evidence (asset_id, status, principals, read_at) "
-                "VALUES (%s, %s, %s, %s) RETURNING id",
-                (asset_id, status, stored, read_at),
-            )
-            row = await cursor.fetchone()
-            assert row is not None
-            evidence_id = UUID(str(row[0]))
-            is_current = current_read_at is None or read_at >= current_read_at
-            if is_current:
-                await conn.execute(
-                    "UPDATE assets SET current_evidence_id = %s WHERE id = %s",
-                    (evidence_id, asset_id),
-                )
-    except psycopg.errors.IntegrityError:
-        # The driver's text echoes the failing row, principals included: say nothing of it.
-        raise CatalogError("the database rejected the evidence") from None
-    return RecordedEvidence(evidence_id, is_current)
+    return await _write(conn, asset_id, status, stored, read_at, not_before_current=False)
+
+
+async def record_unreadable(
+    conn: psycopg.AsyncConnection[Any], asset_id: UUID, status: str, now: datetime
+) -> RecordedEvidence:
+    """Record that the permissions could not be read: ``unknown`` or ``error``, no principals.
+
+    The stored ``read_at`` is ``max(now, read_at of the current evidence)``, computed under the
+    asset row lock, so this evidence is the same-or-newer than whatever is current and becomes
+    current every time, whatever the clock skew between a connector and the platform and whatever
+    concurrent writers do. A failure after a grant therefore never leaves the old grant current.
+    This is liveness only, never exposure: unknown evidence reads as no access (D5). ``now`` is the
+    platform's clock; like ``record``, a ``now`` in the future of the real clock is refused.
+
+    It does not call :func:`record`: the two share only the private writer.
+    """
+    if type(status) is not str or status not in ("unknown", "error"):
+        raise InvalidInput("unreadable evidence is unknown or error")
+    return await _write(conn, asset_id, status, [], _checked_read_at(now), not_before_current=True)

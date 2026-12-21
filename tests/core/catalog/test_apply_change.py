@@ -13,7 +13,7 @@ import pytest
 
 from brain.core.catalog import assets, sources
 from brain.core.catalog.assets import Change
-from brain.core.catalog.errors import InvalidInput, RevisionConflict
+from brain.core.catalog.errors import CatalogError, InvalidInput, RevisionConflict
 from brain.core.catalog.revisions import RevisionInput
 from tests.core.catalog.conftest import AConn
 from tests.core.catalog.helpers import sha
@@ -593,8 +593,12 @@ async def test_a_deletion_can_name_the_source_revision_that_deleted_it(
 
 
 async def test_an_unknown_source_is_refused(aconn: AConn) -> None:
-    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+    with pytest.raises(CatalogError) as info:
         await assets.apply_change(aconn, added(uuid4()))
+    # The wrapper (M02-5 amendment M01-9 8) hides the driver's text, which echoes the row.
+    assert str(info.value) == "the database rejected the change"
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__
 
 
 async def test_a_collection_of_another_source_is_refused_and_nothing_is_written(
@@ -602,7 +606,7 @@ async def test_a_collection_of_another_source_is_refused_and_nothing_is_written(
 ) -> None:
     other = await sources.upsert(aconn, name=f"s-{uuid4()}", connector_type="fake")
     foreign = await sources.upsert_collection(aconn, other.id, "c", "C")
-    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+    with pytest.raises(CatalogError):
         await assets.apply_change(aconn, added(source_id, collection_id=foreign.id))
     assert await totals(aconn, source_id) == (0, 0, 0)
 
@@ -626,7 +630,7 @@ async def test_error_messages_carry_no_path_or_key(aconn: AConn, source_id: UUID
 async def test_a_failed_revision_has_no_hash_and_becomes_fetched_on_retry(
     aconn: AConn, source_id: UUID
 ) -> None:
-    failed = RevisionInput("rev-1", crawl_status="failed")
+    failed = RevisionInput("rev-1", crawl_status="failed", reason="ConnectorError")
     first = await assets.apply_change(aconn, added(source_id, key="c1", revision=failed))
     assert await rows(
         aconn,
@@ -648,7 +652,7 @@ async def test_every_crawl_status_is_recorded_and_is_the_current_revision(
     aconn: AConn, source_id: UUID, status: str
 ) -> None:
     result = await assets.apply_change(
-        aconn, added(source_id, revision=RevisionInput("rev-1", crawl_status=status))
+        aconn, added(source_id, revision=RevisionInput("rev-1", crawl_status=status, reason="code"))
     )
     asset = await assets.get(aconn, source_id, "doc-1")
     assert asset is not None
@@ -669,7 +673,10 @@ async def test_a_fetched_revision_is_not_downgraded_by_a_later_failure(
 ) -> None:
     first = await assets.apply_change(aconn, added(source_id))
     await assets.apply_change(
-        aconn, added(source_id, key="c2", revision=RevisionInput("rev-1", crawl_status="failed"))
+        aconn,
+        added(
+            source_id, key="c2", revision=RevisionInput("rev-1", crawl_status="failed", reason="x")
+        ),
     )
     assert await rows(
         aconn,

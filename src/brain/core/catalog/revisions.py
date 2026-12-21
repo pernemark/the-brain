@@ -20,11 +20,22 @@ from brain.core.utc_times import to_utc
 
 CRAWL_STATUSES = ("fetched", "failed", "denied", "skipped")
 _HASH = re.compile(r"[0-9a-f]{64}")
+MAX_REASON_CHARS = 200
+
+
+def _reason_ok(reason: str) -> bool:
+    return bool(reason.strip()) and len(reason) <= MAX_REASON_CHARS and "\x00" not in reason
 
 
 @dataclass(frozen=True)
 class RevisionInput:
-    """One observation. ``content_hash``: lower-case hex SHA-256, required exactly when fetched."""
+    """One observation. ``content_hash``: lower-case hex SHA-256, required exactly when fetched.
+
+    ``reason`` is required for a revision that is not fetched and refused for one that is: a fixed
+    code (``denied``, ``max_item_bytes``, an error class), never exception text, content, a path or
+    a principal. A later observation of the same non-fetched source revision updates status and
+    reason together; a fetched revision is never downgraded.
+    """
 
     source_revision: str
     crawl_status: str = "fetched"
@@ -33,6 +44,7 @@ class RevisionInput:
     owner: str | None = None
     canonical_url: str | None = None
     fetched_at: datetime | None = None
+    reason: str | None = None
 
     def __post_init__(self) -> None:
         # Exactly `str`, checked before any strip, comparison or hash: a subclass could answer
@@ -50,6 +62,11 @@ class RevisionInput:
                 raise InvalidInput("a fetched revision needs a lower-case hex SHA-256 hash")
         elif self.content_hash is not None:
             raise InvalidInput("only a fetched revision has a content hash")
+        if self.crawl_status == "fetched":
+            if self.reason is not None:
+                raise InvalidInput("a fetched revision has no reason")
+        elif self.reason is None or not is_exactly(self.reason, str) or not _reason_ok(self.reason):
+            raise InvalidInput("a revision that is not fetched needs a reason code")
         if self.fetched_at is not None:
             # Stored as a new stdlib UTC datetime (`to_utc`): the given tzinfo is never called
             # or kept, so its code cannot raise or shift the time once it is checked.
@@ -65,14 +82,16 @@ async def record(
     """Insert the revision, or return the existing row for the same ``source_revision``.
 
     A revision that was not fetched is updated by a later observation of the same source revision
-    (a retry that succeeds). A fetched revision is never changed: seeing it again with another
-    hash raises :class:`RevisionConflict`. ``evidence_id`` is the asset's current evidence at the
+    (a retry, which may succeed): status and reason change together, and a fetched observation sets
+    the reason to null. A fetched revision is never changed, never downgraded by a failed, denied
+    or skipped observation (it stays fetched, reason null); seeing it again with another hash
+    raises :class:`RevisionConflict`. ``evidence_id`` is the asset's current evidence at the
     moment the revision is first recorded.
     """
     cursor = await conn.execute(
         "INSERT INTO asset_revisions (asset_id, source_revision, content_hash, media_type, owner, "
-        "canonical_url, crawl_status, evidence_id, fetched_at) "
-        "SELECT a.id, %s, %s, %s, %s, %s, %s, a.current_evidence_id, coalesce(%s, now()) "
+        "canonical_url, crawl_status, evidence_id, fetched_at, reason) "
+        "SELECT a.id, %s, %s, %s, %s, %s, %s, a.current_evidence_id, coalesce(%s, now()), %s "
         "FROM assets a WHERE a.id = %s "
         "ON CONFLICT (asset_id, source_revision) DO NOTHING RETURNING id",
         (
@@ -83,6 +102,7 @@ async def record(
             revision.canonical_url,
             revision.crawl_status,
             revision.fetched_at,
+            revision.reason,
             asset_id,
         ),
     )
@@ -105,8 +125,8 @@ async def record(
     await conn.execute(
         "UPDATE asset_revisions SET crawl_status = %s, content_hash = %s, "
         "media_type = coalesce(%s, media_type), owner = coalesce(%s, owner), "
-        "canonical_url = coalesce(%s, canonical_url), fetched_at = coalesce(%s, now()) "
-        "WHERE id = %s",
+        "canonical_url = coalesce(%s, canonical_url), fetched_at = coalesce(%s, now()), "
+        "reason = %s WHERE id = %s",
         (
             revision.crawl_status,
             revision.content_hash,
@@ -114,6 +134,7 @@ async def record(
             revision.owner,
             revision.canonical_url,
             revision.fetched_at,
+            revision.reason,
             revision_id,
         ),
     )
