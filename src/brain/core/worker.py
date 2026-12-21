@@ -19,7 +19,24 @@ runs again.
 
 What is recorded and logged about a failure is the exception's class name, never its text, ``repr``,
 traceback, ``__cause__`` or ``__context__`` (a connector's ``ConnectorError`` text or an adapter
-error may carry a value). Log calls pass no ``exc_info``.
+error may carry a value), and only when it passes the rule the guards use
+(``engine_reasons.is_class_name``), else ``Exception``. Log calls pass no ``exc_info``.
+
+What a handler's ``BaseException`` does is decided by ``guard_exceptions.propagates`` in the runner
+task, with one worker rule: a bare ``CancelledError`` the handler task raised while the runner is
+not cancelling is the handler's own failure, recorded as ``CancelledError``. An ``Exception``, an
+``ExceptionGroup``, ``GeneratorExit`` and any other non-exit ``BaseException`` fail the job and the
+runner goes on. A ``BaseExceptionGroup`` holding a ``KeyboardInterrupt`` or ``SystemExit`` records
+nothing (the job stays ``running`` until its lease expires), the other runners are cancelled and
+awaited as on cancellation, and ``run`` raises that same object. A bare ``KeyboardInterrupt`` or
+``SystemExit`` leaves the event loop (asyncio re-raises it) and records nothing. Any
+``BaseException`` while the runner itself is being cancelled records nothing and the cancellation
+propagates.
+
+``on_complete(conn, job)``, if given, runs inside the transaction of ``jobs.complete`` (the pipeline
+followers are enqueued there, ``brain.core.engine_pipeline``): if ``complete`` raises ``LeaseLost``
+it is not called; if it raises, the transaction rolls back and the job is failed with the error's
+class name in a new transaction.
 
 Stopping: when ``stop_event`` is set no new job is leased; jobs already running finish and are
 completed or failed first, then ``run`` returns. Cancelling ``run`` is different: ``CancelledError``
@@ -41,12 +58,14 @@ from uuid import uuid4
 
 import psycopg
 
-from brain.core import jobs
+from brain.core import guard_exceptions, jobs
+from brain.core.engine_counts import class_name
 from brain.core.job_types import Clock, InvalidJob, Job, LeaseLost, check_lease_seconds, utc_now
 
 Handler = Callable[[Job], Awaitable[None]]
 Connect = Callable[[], AbstractAsyncContextManager[psycopg.AsyncConnection[Any]]]
 Sleep = Callable[[float], Awaitable[None]]
+OnComplete = Callable[[psycopg.AsyncConnection[Any], Job], Awaitable[None]]
 
 NO_HANDLER = "no handler"
 DEFAULT_LEASE_SECONDS = 60.0
@@ -65,12 +84,13 @@ class _Config:
     poll_seconds: float
     clock: Clock
     sleep: Sleep
+    on_complete: OnComplete | None
 
 
 def failure_text(exc: BaseException) -> str:
-    """What is recorded for a failed job: the exception's class name, nothing from its text."""
-    name = type(exc).__name__
-    return name if type(name) is str and name else "Exception"
+    """What is recorded for a failed job: the exception's class name if it passes the rule of the
+    guards (one implementation, ``engine_reasons.is_class_name``), else ``Exception``."""
+    return class_name(exc)
 
 
 def _log(level: int, message: str, job: Job, error: BaseException | None = None) -> None:
@@ -104,14 +124,39 @@ async def _heartbeats(cfg: _Config, job: Job) -> None:
             _log(logging.WARNING, "heartbeat failed", job, exc)
 
 
+async def _complete(cfg: _Config, job: Job) -> None:
+    """Complete the job and run the hook in one transaction. A hook that raised leaves the job
+    failed (new transaction) with the hook error's class name."""
+    hook_error: Exception | None = None
+    try:
+        async with cfg.connect() as conn, conn.transaction():
+            await jobs.complete(conn, job, clock=cfg.clock)
+            if cfg.on_complete is not None:
+                try:
+                    await cfg.on_complete(conn, job)
+                except Exception as exc:
+                    hook_error = exc
+                    raise
+    except Exception:
+        if hook_error is None:
+            raise
+    if hook_error is not None:
+        _log(logging.WARNING, "completion hook failed", job, hook_error)
+        await _fail(cfg, job, failure_text(hook_error))
+
+
+async def _fail(cfg: _Config, job: Job, error: str) -> None:
+    async with cfg.connect() as conn:
+        await jobs.fail(conn, job, error, clock=cfg.clock)
+
+
 async def _finish(cfg: _Config, job: Job, error: str | None) -> None:
     """Complete the job (``error`` None) or fail it; a lost lease or outage leaves it to expiry."""
     try:
-        async with cfg.connect() as conn:
-            if error is None:
-                await jobs.complete(conn, job, clock=cfg.clock)
-            else:
-                await jobs.fail(conn, job, error, clock=cfg.clock)
+        if error is None:
+            await _complete(cfg, job)
+        else:
+            await _fail(cfg, job, error)
     except LeaseLost:
         _log(logging.WARNING, "lease lost before the job was recorded", job)
     except Exception as exc:
@@ -135,10 +180,14 @@ async def _process(cfg: _Config, job: Job) -> None:
         await asyncio.gather(work, beat, return_exceptions=True)
     if not handler_ended:  # the heartbeat ended first: the lease is lost, the job is not ours
         return
+    if guard_exceptions.cancelling() > 0:  # this runner is being cancelled: record nothing
+        raise asyncio.CancelledError
     if work.cancelled():  # the handler raised CancelledError itself; this task was not cancelled
         error: BaseException | None = asyncio.CancelledError()
     else:
         error = work.exception()
+    if error is not None and guard_exceptions.propagates(error, 0) and not work.cancelled():
+        raise error  # a group holding KeyboardInterrupt or SystemExit: nothing is recorded
     if error is None:
         _log(logging.INFO, "job succeeded", job)
         await _finish(cfg, job, None)
@@ -179,6 +228,7 @@ async def run(
     poll_seconds: float = DEFAULT_POLL_SECONDS,
     clock: Clock = utc_now,
     sleep: Sleep = asyncio.sleep,
+    on_complete: OnComplete | None = None,
 ) -> None:
     """Work jobs until ``stop_event`` is set (see the module text).
 
@@ -203,8 +253,17 @@ async def run(
         poll_seconds=_positive("poll_seconds", poll_seconds),
         clock=clock,
         sleep=sleep,
+        on_complete=on_complete,
     )
     base = worker_id if worker_id is not None else f"worker-{uuid4()}"
-    async with asyncio.TaskGroup() as group:
-        for index in range(concurrency):
-            group.create_task(_serve(cfg, f"{base}-{index}", stop_event))
+    try:
+        async with asyncio.TaskGroup() as group:
+            for index in range(concurrency):
+                group.create_task(_serve(cfg, f"{base}-{index}", stop_event))
+    except BaseExceptionGroup as caught:
+        for member in caught.exceptions:  # the TaskGroup wraps what a runner raised
+            if not isinstance(member, asyncio.CancelledError) and guard_exceptions.propagates(
+                member, 0
+            ):
+                raise member from None
+        raise

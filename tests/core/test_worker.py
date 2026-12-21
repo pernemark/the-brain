@@ -335,7 +335,9 @@ async def test_a_failed_job_records_the_class_name_and_no_exception_text(
     assert_nothing_leaked(caplog, LEAK, "fixed text", "db.internal")
 
 
-async def test_a_very_long_class_name_is_cut_to_the_column_limit(h: Harness, jconn: AConn) -> None:
+async def test_a_class_name_over_the_guards_limit_is_recorded_as_exception(
+    h: Harness, jconn: AConn
+) -> None:
     async def boom(job: Job) -> None:
         h.stop.set()
         raise _long_name()
@@ -343,7 +345,7 @@ async def test_a_very_long_class_name_is_cut_to_the_column_limit(h: Harness, jco
     bad = await add(jconn, h.clock, "boom")
     await h.finish(h.start({"boom": boom}))
     failed = await row(jconn, bad)
-    assert (failed.state, failed.last_error) == ("failed", "E" * 2000)
+    assert (failed.state, failed.last_error) == ("failed", "Exception")  # M04-11 criterion 9
 
 
 async def test_the_failure_is_logged_with_ids_and_the_class_name_only(

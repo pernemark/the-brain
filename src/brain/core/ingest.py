@@ -20,7 +20,9 @@ released: started before the first batch, its counts after each commit, finished
 batch that rolls back still leaves a finished run with status ``failed`` and the error class.
 After the rollback of a failing deletion or failure record for an identified item, ``error``
 evidence is written for that item (every attempt), then the original exception is raised again for
-the worker to retry (M02-4). Cancellation is never caught.
+the worker to retry (M02-4). Cancellation is never caught. A run that ends ``succeeded`` enqueues
+its pipeline triggers in the same transaction (``brain.core.engine_finish``); one that ends
+``failed`` enqueues none.
 
 Heartbeat rule (M02-11 1): this handler never reads, locks or updates its own ``jobs`` row (no
 ``heartbeat``, ``complete``, ``fail`` or ``SELECT ... FOR UPDATE`` on ``jobs``), on its batch
@@ -33,11 +35,11 @@ from __future__ import annotations
 import logging
 from uuid import UUID
 
-from brain.core import engine_source
+from brain.core import engine_finish, engine_source
 from brain.core.catalog import checkpoints, runs
 from brain.core.connector_api import Change, Checkpoint
 from brain.core.connector_refusals import RefusedChange
-from brain.core.engine_counts import Counts, class_name, log_refused
+from brain.core.engine_counts import Counts, log_refused
 from brain.core.engine_env import Env, job_source
 from brain.core.engine_errors import BatchTooLarge, NoProgress
 from brain.core.ingest_item import Context, handle, handle_refused
@@ -47,7 +49,7 @@ from brain.core.job_types import Job, read_clock
 logger = logging.getLogger(__name__)
 
 
-async def sync(env: Env, job: Job) -> None:
+async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
     source_id = job_source(job)
     loaded = await engine_source.load_source(env, source_id)
     if loaded is None:
@@ -75,9 +77,9 @@ async def sync(env: Env, job: Job) -> None:
     except Exception as error:
         if ctx.identified is not None:
             await hide_item(env.connect, env.clock, source_id, ctx.identified)
-        await _finish(env, run_id, "failed", totals.with_error(error))
+        await engine_finish.fail(env, run_id, totals.with_error(error))
         raise
-    await _finish(env, run_id, "succeeded", totals.as_dict())
+    await engine_finish.succeed(env, source_id, run_id, totals.as_dict(), after_run)
 
 
 async def _batch(env: Env, ctx: Context) -> bool:
@@ -107,13 +109,3 @@ async def _batch(env: Env, ctx: Context) -> bool:
 async def _record(env: Env, run_id: UUID, counts: Counts) -> None:
     async with env.connect() as conn:
         await runs.set_counts(conn, run_id, counts.as_dict())
-
-
-async def _finish(env: Env, run_id: UUID, status: str, counts: dict[str, int | str]) -> None:
-    try:
-        async with env.connect() as conn:
-            await runs.finish(conn, run_id, status, counts, read_clock(env.clock))
-    except Exception as error:  # the run row is a record, not the job: keep the original failure
-        if status == "succeeded":
-            raise
-        logger.warning("run not finished", extra={"fields": {"error_class": class_name(error)}})

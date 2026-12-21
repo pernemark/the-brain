@@ -33,15 +33,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from uuid import UUID
 
-from brain.core import engine_source
+from brain.core import engine_finish, engine_source
 from brain.core.catalog import checkpoints, runs, snapshot, sources
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_api import CheckedConnector, Discovery, Source
 from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
-from brain.core.engine_counts import Counts, class_name, log_refused
+from brain.core.engine_counts import Counts, log_refused
 from brain.core.engine_env import Env, job_source
 from brain.core.item_reads import ERROR, GONE, Read, fetch_item, read_permissions
 from brain.core.item_writes import hide_item
@@ -56,7 +55,7 @@ def _slices[T](items: Sequence[T], size: int) -> list[Sequence[T]]:
     return [items[start : start + size] for start in range(0, len(items), size)]
 
 
-async def reconcile(env: Env, job: Job) -> None:
+async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
     source_id = job_source(job)
     loaded = await engine_source.load_source(env, source_id)
     if loaded is None:
@@ -78,7 +77,7 @@ async def reconcile(env: Env, job: Job) -> None:
     except Exception as error:
         if writer.identified is not None:
             await hide_item(env.connect, env.clock, source_id, writer.identified)
-        await _finish(env, run_id, "failed", totals.with_error(error))
+        await engine_finish.fail(env, run_id, totals.with_error(error))
         raise
     if totals.get("skipped_concurrent"):
         logger.warning(
@@ -90,7 +89,7 @@ async def reconcile(env: Env, job: Job) -> None:
                 }
             },
         )
-    await _finish(env, run_id, "succeeded", totals.as_dict())
+    await engine_finish.succeed(env, source_id, run_id, totals.as_dict(), after_run)
 
 
 async def _run(
@@ -173,13 +172,3 @@ async def _write(env: Env, w: Writer, totals: Counts, units: Sequence[Unit]) -> 
     totals.merge(w.counts)  # after the commit
     async with env.connect() as conn:
         await runs.set_counts(conn, w.run_id, totals.as_dict())
-
-
-async def _finish(env: Env, run_id: UUID, status: str, counts: dict[str, int | str]) -> None:
-    try:
-        async with env.connect() as conn:
-            await runs.finish(conn, run_id, status, counts, read_clock(env.clock))
-    except Exception as error:  # the run row is a record: keep the original failure
-        if status == "succeeded":
-            raise
-        logger.warning("run not finished", extra={"fields": {"error_class": class_name(error)}})
