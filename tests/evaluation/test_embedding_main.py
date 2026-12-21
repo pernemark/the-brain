@@ -84,6 +84,7 @@ def test_an_invalid_endpoint_is_never_printed(
     seen = capsys.readouterr()
     for text in (seen.out, seen.err, *(r.getMessage() for r in caplog.records)):
         assert "canary-host-7" not in text
+    assert seen.err.strip() == "the embeddings settings are not valid"  # fixed text, no pydantic
     assert not list(out_dir(tmp_path).iterdir())
 
 
