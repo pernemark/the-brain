@@ -47,7 +47,7 @@ def test_constants() -> None:
         "not_a_pom",
         "too_deep",
         "too_many_elements",
-    } == REFUSAL_REASONS
+    } <= REFUSAL_REASONS  # M09-5 adds the YAML and OpenAPI reasons
 
 
 def test_valid_reference_is_hashable_and_equal_by_value() -> None:
@@ -163,3 +163,25 @@ def test_new_reasons() -> None:
     assert {"coordinates", "unresolved", "path", "version"} <= DROP_REASONS
     for reason in REFUSAL_REASONS:
         assert ParseRefused(reason).reason == reason
+
+
+@pytest.mark.parametrize(
+    ("kind", "prefix"),
+    [
+        ("openapi_operation", "api:"),
+        ("openapi_component", "openapi:"),
+        ("openapi_ref", "openapi:"),
+    ],
+)
+def test_openapi_kind_prefixes(kind: str, prefix: str) -> None:
+    assert kind in REFERENCE_KINDS
+    assert TARGET_PREFIXES[kind] == prefix
+    assert Reference(kind, prefix + "x", A).target == prefix + "x"
+    other = "path:" if prefix == "api:" else "api:"
+    with pytest.raises(InvalidReference):
+        Reference(kind, other + "x", A)
+
+
+def test_openapi_reasons() -> None:
+    assert {"not_yaml", "alias", "not_openapi", "duplicate_key"} <= REFUSAL_REASONS
+    assert {"remote", "template", "operation_id"} <= DROP_REASONS

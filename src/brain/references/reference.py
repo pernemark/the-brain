@@ -33,6 +33,9 @@ REFERENCE_KINDS: frozenset[str] = frozenset(
         "maven_dependency",
         "maven_managed",
         "maven_module",
+        "openapi_operation",
+        "openapi_component",
+        "openapi_ref",
     }
 )
 TARGET_PREFIXES = MappingProxyType(
@@ -48,6 +51,9 @@ TARGET_PREFIXES = MappingProxyType(
         "maven_dependency": "maven:",
         "maven_managed": "maven:",
         "maven_module": "path:",
+        "openapi_operation": "api:",
+        "openapi_component": "openapi:",
+        "openapi_ref": "openapi:",
     }
 )
 DROP_REASONS: frozenset[str] = frozenset(
@@ -62,6 +68,9 @@ DROP_REASONS: frozenset[str] = frozenset(
         "unresolved",
         "path",
         "version",
+        "remote",
+        "template",
+        "operation_id",
     }
 )
 _ANCHOR_CLASSES: tuple[type, ...] = get_args(Anchor)
