@@ -8,6 +8,10 @@
   failed read never leaves an older grant current (D5, M01-9 4).
 * ``record_failure`` is the failure record of M01-9 8a followed by ``error`` evidence, in its own
   savepoint. On a deleted asset only the log row is written.
+* ``record_outcome`` and ``behind_source`` are the coverage side (M02-6): the events of what the
+  engine saw of one item go to ``brain.core.coverage`` in the same savepoint as the catalog change
+  that causes them, only when that change was applied (a replayed key or an ignored change causes
+  no transition).
 * ``hide_item`` is the evidence write of M01-9 8e / M02-8 9: after a whole-batch rollback, in its
   own short transaction, ``error`` evidence for the item's asset if it exists. It locks one asset
   row and no ``sync_checkpoints`` row, and never raises (a failure of its own is logged by class).
@@ -22,7 +26,9 @@ from uuid import UUID
 
 import psycopg
 
-from brain.core.catalog import evidence, failures, snapshot, sources
+from brain.core import coverage
+from brain.core import coverage_policy as policy
+from brain.core.catalog import evidence, failures, revisions, snapshot, sources
 from brain.core.catalog.revisions import RevisionInput
 from brain.core.content_ledger import ConnectionProvider
 from brain.core.engine_counts import Counts, class_name
@@ -47,6 +53,39 @@ def revision_for(fetch: Fetch, source_revision: str | None) -> RevisionInput | N
     if source_revision is None:
         return None
     return RevisionInput(source_revision, fetch.status, reason=fetch.reason)
+
+
+async def behind_source(
+    conn: psycopg.AsyncConnection[Any],
+    source_id: UUID,
+    external_id: str,
+    reported: str | None,
+    fetch: Fetch | None,
+) -> bool:
+    """Whether the fetch returned a revision the asset already held while the source reported
+    another one (a source that lags its own change feed): the item stays ``stale``, not
+    ``indexed``. Read before the change is applied, which records the fetched revision."""
+    content = None if fetch is None else fetch.content
+    if content is None or not policy.may_lag(reported, content.source_revision):
+        return False
+    return await revisions.is_fetched(conn, source_id, external_id, content.source_revision)
+
+
+async def record_outcome(
+    conn: psycopg.AsyncConnection[Any],
+    asset_id: UUID,
+    kind: str,
+    status: str,
+    reason: str | None,
+    now: datetime,
+    *,
+    behind: bool = False,
+) -> None:
+    """The coverage events of one applied change: ``kind`` is the kind the catalog logged and
+    ``status`` what the fetch gave (``fetched``, ``denied``, ``skipped`` or ``failed``, with its
+    ``reason`` code)."""
+    steps = policy.observation_steps(kind, status, reason, behind=behind)
+    await coverage.record(conn, asset_id, steps, now)
 
 
 async def collection_of(
@@ -87,7 +126,9 @@ async def record_failure(
     """In a new savepoint: the failure record, then ``error`` evidence (not on a deleted asset).
 
     The evidence is written on every call, also when the key was already logged (a replay in a
-    reconcile retry): a read that could not be stored never leaves an older grant current.
+    reconcile retry): a read that could not be stored never leaves an older grant current. The
+    coverage state ``failed`` (with the reason code) is written only when the key was logged now:
+    it follows the catalog change, in the same savepoint, and not on a deleted asset.
     """
     async with conn.transaction():
         collection_id = await collection_of(conn, source_id, collection_external_id)
@@ -104,6 +145,10 @@ async def record_failure(
         )
         if not record.asset_deleted:
             await evidence.record_unreadable(conn, record.asset_id, "error", now)
+            if record.logged:  # a replayed key changed no catalog row, so it changes no coverage
+                await coverage.record(
+                    conn, record.asset_id, [policy.Step(policy.FAILED, reason)], now
+                )
 
 
 async def hide_item(
