@@ -891,7 +891,7 @@ issue = 126
 lane = "api"
 depends = ["M10-1"]
 shared = ["src/brain/config.py"]
-title = "feat(api): rate limit before authentication and request metrics"
+title = "feat(api): rate limit before authentication, request metrics and run hold bound"
 
 [[item]]
 key = "M12-11"

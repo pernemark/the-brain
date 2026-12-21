@@ -110,7 +110,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-7 | #123 | `core` | M02-12 | yes | per-source secret allow-list bound by the operator |
 | M12-8 | #124 | `operations` | M09-1, M12-7 | yes | source onboarding with validation, secret binding and dry run |
 | M12-9 | #125 | `core` | M02-6, M04-11 | - | stale sync-run sweep and retention of finished jobs |
-| M12-10 | #126 | `api` | M10-1 | - | rate limit before authentication and request metrics |
+| M12-10 | #126 | `api` | M10-1 | - | rate limit before authentication, request metrics and run hold bound |
 | M12-11 | #127 | `operations` | M09-1, M04-12, M10-7 | - | Kubernetes and OpenShift manifests with a separate migration job |
 
 
@@ -431,7 +431,7 @@ Findings with no work item yet. The Architect turns each into an item, or folds 
 - ADRs (non-blocking): `docs/adr/README.md` says an accepted ADR is immutable and is superseded by a new one, but M02-13 chose an in-place dated amendment for ADR 0003 (frozen text untouched), which M09-1 adds. Either the README says "or amended by a dated section at its end", or ADR 0003 is superseded by a new ADR; a docs item holding `docs/adr/README.md` (shared) decides. From the M09-1 prepare (`docs/work/M09-1.md`, "Out of scope / follow-ups").
 - Connectors and the secrets directory: a connector that opens files under the secrets directory with `open` bypasses every secret reader, and M12-7's binding with it. No architecture rule forbids filesystem access in `brain.connectors` (M04-1's `network` rule covers network and process calls only); a core item adds one, with a named exemption for the file-share connectors' contained reads. From the M12-7 prepare (`docs/work/M12-7.md`, "Out of scope / follow-ups").
 - M10, revision facts for citations (before M10-3, M10-4 or M10-5 is prepared): the read operations need, for an item the caller may see, the cited revision's `source_revision`, `fetched_at` and captured `canonical_url`, and whether the source reported a newer revision not yet fetched (coverage `stale`); `read` also needs a pinned older revision (a per-revision rule in `views`). One permissions-lane read serves both, as a contract change in its own pull request, security-critical; the Architect adds the item (issue, `agents/work-items.toml`, the pinned set in `scripts/agents/tests/test_config.py`) and makes M10-3, M10-4 and M10-5 depend on it. From the M10-2 prepare (`docs/work/M10-2.md`, "Out of scope / follow-ups"; PR #151 Architect carry-over for M10-4; PR #152 Architect note 3).
-- M12, how long a run may hold its snapshot and pool connection: a bound with a setting (`SET LOCAL statement_timeout` inside the snapshot, or `asyncio.timeout` around `read`), so a slow read cannot keep old rows from vacuum or exhaust the pool; search queries the engine while holding the snapshot, so M10-3 depends on it. From the M10-1 reviews (PR #151, Architect note 1, Security note 4). Item: M12-10.
+- M12, how long a run may hold its snapshot and pool connection: a bound with a setting (`SET LOCAL statement_timeout` inside the snapshot, or `asyncio.timeout` around `read`), so a slow read cannot keep old rows from vacuum or exhaust the pool; search queries the engine while holding the snapshot, so M10-3 depends on it. This is the third part of M12-10, beside the rate limit before authentication and the authenticator-failure metric (the two "Item: M12-10" entries above); its title names all three. From the M10-1 reviews (PR #151, Architect note 1, Security note 4). Item: M12-10.
 
 ## Waiting for the owner
 
