@@ -210,6 +210,28 @@ depends = ["M02-7"]
 security_critical = true
 title = "feat(core): close the remaining contract-kit and guard gaps"
 
+[[item]]
+key = "M02-14"
+issue = 137
+lane = "cross"
+depends = []
+title = "docs(work): split M02-12 into three core items"
+
+[[item]]
+key = "M02-15"
+issue = 138
+lane = "core"
+depends = ["M02-12", "M02-5", "M02-6"]
+security_critical = true
+title = "feat(core): one text predicate for every connector-supplied string"
+
+[[item]]
+key = "M02-16"
+issue = 139
+lane = "core"
+depends = ["M02-12"]
+title = "test(core): BRAIN_TEST_* constants and a password-file reader for the new stand-ins"
+
 
 [[item]]
 key = "M02-13"
@@ -270,21 +292,21 @@ title = "feat(core): Git mirror store in connector_api with guarded clone and fe
 key = "M04-2"
 issue = 53
 lane = "connector/web"
-depends = ["M02-7", "M02-12"]
+depends = ["M02-7", "M02-12", "M02-15"]
 title = "feat(connector/web): crawl scope rules, URL normalisation and de-duplication"
 
 [[item]]
 key = "M04-3"
 issue = 54
 lane = "connector/web"
-depends = ["M04-1", "M04-2", "M02-7", "M02-12"]
+depends = ["M04-1", "M04-2", "M02-7", "M02-12", "M02-15"]
 title = "feat(connector/web): robots.txt, sitemaps and per-host politeness"
 
 [[item]]
 key = "M04-4"
 issue = 55
 lane = "connector/web"
-depends = ["M04-3", "M02-7", "M02-12"]
+depends = ["M04-3", "M02-7", "M02-12", "M02-15"]
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(connector/web): web connector with link following and change detection"
 
@@ -292,7 +314,7 @@ title = "feat(connector/web): web connector with link following and change detec
 key = "M04-5"
 issue = 56
 lane = "connector/web"
-depends = ["M04-4", "M02-7", "M02-12", "M04-12"]
+depends = ["M04-4", "M02-7", "M02-12", "M02-15", "M04-12"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/web): contract kit and scheduled sync against a local static server"
 
@@ -300,7 +322,7 @@ title = "test(connector/web): contract kit and scheduled sync against a local st
 key = "M04-6"
 issue = 57
 lane = "connector/files"
-depends = ["M02-7", "M02-12"]
+depends = ["M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/files): local file share with contained paths and change detection"
 
@@ -308,7 +330,7 @@ title = "feat(connector/files): local file share with contained paths and change
 key = "M04-7"
 issue = 58
 lane = "connector/files"
-depends = ["M04-6", "M02-7", "M02-12"]
+depends = ["M04-6", "M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/files): POSIX ACL and owner mapping to fs: principals"
 
@@ -316,7 +338,7 @@ title = "feat(connector/files): POSIX ACL and owner mapping to fs: principals"
 key = "M04-8"
 issue = 59
 lane = "connector/files"
-depends = ["M04-7", "M02-7", "M02-12", "M04-12"]
+depends = ["M04-7", "M02-7", "M02-12", "M02-15", "M04-12"]
 security_critical = true
 shared = ["src/brain/worker/connectors.py"]
 title = "feat(connector/files): renames, deletes and permission changes on scheduled sync"
@@ -333,9 +355,9 @@ title = "build: Samba stand-in and the Tika and Zoekt services in Compose and CI
 key = "M04-10"
 issue = 61
 lane = "connector/files"
-depends = ["M04-8", "M04-9", "M02-7", "M02-12", "M04-1"]
+depends = ["M04-8", "M04-9", "M02-7", "M02-12", "M02-15", "M04-1", "M02-16"]
 security_critical = true
-shared = ["pyproject.toml", "uv.lock"]
+shared = ["pyproject.toml", "uv.lock", "compose.yaml"]
 title = "feat(connector/files): SMB backend with SMB-style ACL mapping against Samba"
 
 # ---- M05 -------------------------------------------------------------------------------
@@ -344,7 +366,7 @@ title = "feat(connector/files): SMB backend with SMB-style ACL mapping against S
 key = "M05-1"
 issue = 62
 lane = "connector/github"
-depends = ["M02-7", "M02-12"]
+depends = ["M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/github): repository and team permission mapping to github: principals"
 
@@ -352,7 +374,7 @@ title = "feat(connector/github): repository and team permission mapping to githu
 key = "M05-2"
 issue = 63
 lane = "connector/github"
-depends = ["M04-1", "M02-7", "M02-12"]
+depends = ["M04-1", "M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/github): REST client over the guarded fetch layer with token auth"
 
@@ -360,7 +382,7 @@ title = "feat(connector/github): REST client over the guarded fetch layer with t
 key = "M05-3"
 issue = 64
 lane = "connector/github"
-depends = ["M05-1", "M05-2", "M02-7", "M02-12"]
+depends = ["M05-1", "M05-2", "M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/github): discover and changes for repositories and their renames"
 
@@ -368,14 +390,14 @@ title = "feat(connector/github): discover and changes for repositories and their
 key = "M05-4"
 issue = 65
 lane = "connector/github"
-depends = ["M05-3", "M02-7", "M02-12", "M05-7"]
+depends = ["M05-3", "M02-7", "M02-12", "M02-15", "M05-7"]
 title = "feat(connector/github): default-branch commits and files with SHA-pinned reads"
 
 [[item]]
 key = "M05-5"
 issue = 66
 lane = "connector/github"
-depends = ["M05-2", "M02-7", "M02-12"]
+depends = ["M05-2", "M02-7", "M02-12", "M02-15"]
 security_critical = true
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(connector/github): GitHub App authentication with installation tokens"
@@ -384,7 +406,7 @@ title = "feat(connector/github): GitHub App authentication with installation tok
 key = "M05-6"
 issue = 67
 lane = "connector/github"
-depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M05-8", "M04-12"]
+depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/github): synthetic organisation fixtures and the contract kit"
 
@@ -392,7 +414,7 @@ title = "test(connector/github): synthetic organisation fixtures and the contrac
 key = "M05-8"
 issue = 132
 lane = "connector/github"
-depends = ["M05-3", "M02-7", "M02-12"]
+depends = ["M05-3", "M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/github): pull request and issue text with their permissions"
 
@@ -402,7 +424,7 @@ title = "feat(connector/github): pull request and issue text with their permissi
 key = "M06-1"
 issue = 68
 lane = "connector/confluence"
-depends = ["M02-7", "M02-12"]
+depends = ["M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/confluence): space permissions and page restrictions to principals"
 
@@ -410,7 +432,7 @@ title = "feat(connector/confluence): space permissions and page restrictions to 
 key = "M06-2"
 issue = 69
 lane = "connector/confluence"
-depends = ["M04-1", "M06-1", "M02-7", "M02-12"]
+depends = ["M04-1", "M06-1", "M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/confluence): Data Center REST client and space, page, attachment sync"
 
@@ -418,7 +440,7 @@ title = "feat(connector/confluence): Data Center REST client and space, page, at
 key = "M06-3"
 issue = 70
 lane = "connector/confluence"
-depends = ["M06-2", "M02-7", "M02-12", "M04-12"]
+depends = ["M06-2", "M02-7", "M02-12", "M02-15", "M04-12"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/confluence): synthetic fixtures, contract kit and restriction changes"
 
@@ -426,7 +448,7 @@ title = "test(connector/confluence): synthetic fixtures, contract kit and restri
 key = "M06-4"
 issue = 71
 lane = "connector/confluence"
-depends = ["M06-3", "M02-7", "M02-12"]
+depends = ["M06-3", "M02-7", "M02-12", "M02-15"]
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 owner_gate = "a Confluence Data Center developer licence for the container stand-in (an Atlassian account action agents may not take)"
 title = "test(connector/confluence): contract kit against a Confluence Data Center container"
@@ -435,7 +457,7 @@ title = "test(connector/confluence): contract kit against a Confluence Data Cent
 key = "M06-5"
 issue = 72
 lane = "connector/jira"
-depends = ["M02-7", "M02-12"]
+depends = ["M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/jira): project roles and issue security to principals"
 
@@ -443,7 +465,7 @@ title = "feat(connector/jira): project roles and issue security to principals"
 key = "M06-6"
 issue = 73
 lane = "connector/jira"
-depends = ["M04-1", "M06-5", "M02-7", "M02-12"]
+depends = ["M04-1", "M06-5", "M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/jira): Data Center REST client and project, issue, comment, link sync"
 
@@ -451,7 +473,7 @@ title = "feat(connector/jira): Data Center REST client and project, issue, comme
 key = "M06-7"
 issue = 74
 lane = "connector/jira"
-depends = ["M06-6", "M02-7", "M02-12", "M04-12"]
+depends = ["M06-6", "M02-7", "M02-12", "M02-15", "M04-12"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/jira): synthetic fixtures, contract kit, moves and security changes"
 
@@ -459,7 +481,7 @@ title = "test(connector/jira): synthetic fixtures, contract kit, moves and secur
 key = "M06-8"
 issue = 75
 lane = "connector/jira"
-depends = ["M06-7", "M02-7", "M02-12"]
+depends = ["M06-7", "M02-7", "M02-12", "M02-15"]
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 owner_gate = "a Jira Data Center developer licence for the container stand-in (an Atlassian account action agents may not take)"
 title = "test(connector/jira): contract kit against a Jira Data Center container"
@@ -492,8 +514,8 @@ title = "feat(extraction): text, Markdown, HTML and source-code extraction with 
 key = "M07-4"
 issue = 79
 lane = "extraction"
-depends = ["M07-2", "M04-9"]
-shared = ["src/brain/config.py"]
+depends = ["M07-2", "M04-9", "M02-16"]
+shared = ["src/brain/config.py", "compose.yaml"]
 title = "feat(extraction): Tika fallback extractor against the Tika service"
 
 [[item]]
@@ -557,9 +579,9 @@ title = "feat(search): hybrid keyword and vector query with permission filtering
 key = "M08-5"
 issue = 87
 lane = "search"
-depends = ["M08-2", "M04-9", "M04-12", "M05-7"]
+depends = ["M08-2", "M04-9", "M04-12", "M05-7", "M02-16"]
 security_critical = true
-shared = ["src/brain/config.py", "src/brain/worker/registry.py"]
+shared = ["src/brain/config.py", "src/brain/worker/registry.py", "compose.yaml"]
 title = "feat(search): Zoekt code search over Git mirrors at pinned SHAs, permission-filtered"
 
 [[item]]
