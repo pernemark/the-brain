@@ -77,11 +77,14 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # 2026-12-21 by its prepare (docs/work/M04-4.md): its permissions() supplies `public` evidence.
 # M12-5 moved its flag to M12-12 on 2026-12-21 by its prepare (docs/work/M12-5.md): M12-12 holds
 # the retired state the evaluator reads; M12-5 is the operator's command over it.
+# M05-4 was added on 2026-12-21 by its prepare (docs/work/M05-4.md): its permissions() picks the
+# repository whose evidence each file and commit gets, and it turns the token into the Git
+# credential.
 SECURITY_CRITICAL_FROM_M04 = {
-    "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M05-1", "M05-2", "M05-3", "M05-5",
-    "M05-7", "M05-8", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7",
-    "M09-10", "M09-11", "M10-1", "M10-4", "M10-6", "M10-7", "M10-8", "M12-1", "M12-7", "M12-8",
-    "M12-10", "M12-12",
+    "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M05-1", "M05-2", "M05-3", "M05-4",
+    "M05-5", "M05-7", "M05-8", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5",
+    "M08-7", "M09-10", "M09-11", "M10-1", "M10-4", "M10-6", "M10-7", "M10-8", "M12-1", "M12-7",
+    "M12-8", "M12-10", "M12-12",
 }
 
 
