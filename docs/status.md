@@ -110,7 +110,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-5 | #121 | `operations` | M09-1, M02-6, M08-2, M09-10 | yes | retire a collection, invisible at once with coverage kept |
 | M12-6 | #122 | `operations` | M12-5, M08-3, M05-7, M08-5 | - | purge of deleted and retired content under a retention policy |
 | M12-7 | #123 | `core` | M02-12 | yes | per-source secret allow-list bound by the operator |
-| M12-8 | #124 | `operations` | M09-1, M12-7 | yes | source onboarding with validation, secret binding and dry run |
+| M12-8 | #124 | `operations` | M09-1, M12-7, M04-12 | yes | source onboarding with validation, secret binding and dry run |
 | M12-9 | #125 | `core` | M02-6, M04-11 | - | stale sync-run sweep and retention of finished jobs |
 | M12-10 | #126 | `api` | M10-1 | yes | rate limit before authentication, request metrics and run hold bound |
 | M12-11 | #127 | `operations` | M09-1, M04-12, M10-7 | - | Kubernetes and OpenShift manifests with a separate migration job |
