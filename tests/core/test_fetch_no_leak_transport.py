@@ -18,17 +18,19 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import anyio
 import httpcore
 import pytest
 import trustme
 
+from brain.config import Settings
 from brain.core import fetch_transport
 from brain.core.connector_errors import FetchFailed, FetchRefused
 from brain.core.fetch_client import Fetcher
 from brain.core.fetch_settings import for_source
 from brain.core.fetch_transport import QUIET_LOGGERS, HttpTransport
 from brain.core.fetch_values import Credential
-from brain.core.log import JsonFormatter
+from brain.core.log import JsonFormatter, configure
 from brain.core.secret_refs import Secret
 from brain.testing.fake_fetch import FakeResolver
 from tests.core.fetch_servers import serve
@@ -211,3 +213,48 @@ async def test_a_cancelled_tls_handshake_closes_its_socket() -> None:
         for writer in writers:
             writer.close()
         await server.wait_closed()
+
+
+def test_every_anyio_logger_is_silenced() -> None:
+    """``anyio`` logs through ``getLogger(__name__)`` only, in ``anyio.streams.tls``."""
+    package = Path(anyio.__file__).parent
+    modules = set()
+    for path in package.rglob("*.py"):
+        text = path.read_text("utf-8")
+        assert not re.search(r"getLogger\(\s*[\"']", text), path
+        if "getLogger(__name__)" in text:
+            relative = path.relative_to(package.parent).with_suffix("")
+            modules.add(".".join(relative.parts))
+    assert modules == {"anyio.streams.tls"}
+    assert modules <= set(QUIET_LOGGERS)
+
+
+def test_logging_configuration_silences_the_libraries() -> None:
+    """``brain.core.log.configure`` silences them too, before any transport exists."""
+    saved = {}
+    for name in QUIET_LOGGERS:
+        logger = logging.getLogger(name)
+        saved[name] = (logger.level, list(logger.filters))
+        logger.setLevel(logging.NOTSET)
+        for f in list(logger.filters):
+            logger.removeFilter(f)
+    root = logging.getLogger()
+    level, handlers = root.level, list(root.handlers)
+    try:
+        configure(Settings.model_validate({"log_level": "DEBUG"}))
+        for name in QUIET_LOGGERS:
+            logger = logging.getLogger(name)
+            assert logger.level > logging.CRITICAL
+            assert not logger.filter(logging.makeLogRecord({"name": name, "msg": "x"}))
+    finally:
+        root.setLevel(level)
+        for h in list(root.handlers):
+            if h not in handlers:
+                root.removeHandler(h)
+        for name, (old, filters) in saved.items():
+            logger = logging.getLogger(name)
+            logger.setLevel(old)
+            for f in list(logger.filters):
+                logger.removeFilter(f)
+            for f in filters:
+                logger.addFilter(f)

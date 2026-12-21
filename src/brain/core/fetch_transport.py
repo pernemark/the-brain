@@ -11,15 +11,15 @@ a client, and the TLS context loads OpenSSL's compiled-in default paths, never `
 or ``SSL_CERT_DIR``, plus ``fetch_ca_file``.
 
 Every library error is mapped to a reason; nothing of its text leaves this module. ``httpcore``
-traces every request and response header to its loggers at ``DEBUG``; :func:`quiet_library_logs`
-drops those records at their source (criterion 13).
+traces every request and response header to its loggers at ``DEBUG``;
+``brain.core.library_logs.quiet_library_logs`` drops those records at their source (criterion 13)
+and runs again when a transport is built.
 """
 
 from __future__ import annotations
 
 import contextlib
 import functools
-import logging
 import os
 import ssl
 from collections.abc import AsyncGenerator, AsyncIterable
@@ -32,19 +32,10 @@ from brain.core.connector_errors import FetchFailed, FetchRefused
 from brain.core.fetch_adapters import Headers, Hop, check_hop
 from brain.core.fetch_header_policy import MAX_RESPONSE_HEADER_BYTES
 from brain.core.fetch_values import authorization
+from brain.core.library_logs import QUIET_LOGGERS as QUIET_LOGGERS
+from brain.core.library_logs import quiet_library_logs as quiet_library_logs
 
 HEADERS_TOO_LARGE_HINT = 431
-# Every logger the transport's libraries write to (``tests/core/test_fetch_no_leak.py`` checks
-# that the installed ``httpcore`` names no other).
-QUIET_LOGGERS = (
-    "httpcore",
-    "httpcore.connection",
-    "httpcore.http11",
-    "httpcore.http2",
-    "httpcore.proxy",
-    "httpcore.socks",
-    "h11",
-)
 _TIMEOUTS = (
     httpcore.ConnectTimeout,
     httpcore.ReadTimeout,
@@ -58,29 +49,6 @@ class _Connection(httpcore.AsyncHTTP11Connection):
     # A second line behind the layer's own header limits: h11 stops buffering an incomplete
     # status line and header block here (its error carries the 431 hint).
     MAX_INCOMPLETE_EVENT_SIZE = MAX_RESPONSE_HEADER_BYTES + 16 * 1024
-
-
-class _DropAll(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        return False
-
-
-_DROP_ALL = _DropAll()
-
-
-def quiet_library_logs() -> None:
-    """Drop every record of :data:`QUIET_LOGGERS` (idempotent).
-
-    A filter on the logger that creates a record runs before any handler, propagation or
-    level of an ancestor, and later logging configuration does not remove it
-    (``dictConfig`` resets levels, handlers, propagation and ``disabled``, never the filters of
-    a logger it is not told to configure, and only adds filters to one it is). The level above
-    ``CRITICAL`` also stops ``httpcore`` from formatting its trace at all.
-    """
-    for name in QUIET_LOGGERS:
-        logger = logging.getLogger(name)
-        logger.addFilter(_DROP_ALL)  # ``addFilter`` adds a filter once
-        logger.setLevel(logging.CRITICAL + 1)
 
 
 @functools.cache

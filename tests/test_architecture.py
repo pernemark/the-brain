@@ -103,6 +103,21 @@ NETWORK_MODULES = (
     "ldap3",
     "smbclient",
     "smbprotocol",
+    # Standard modules that open a URL or a socket themselves when given one: robots.txt, SAX
+    # and pulldom parsing of a URL (``defusedxml`` passes it on to ``urllib.request``), DOM
+    # entity resolution, lxml's URL loading, and logging's network handlers and listener.
+    "urllib.robotparser",
+    "xml.sax",
+    "xml.dom.pulldom",
+    "xml.dom.xmlbuilder",
+    "defusedxml.sax",
+    "defusedxml.pulldom",
+    "defusedxml.expatreader",
+    "defusedxml.xmlrpc",
+    "defusedxml.lxml",
+    "lxml",
+    "logging.handlers",
+    "logging.config",
 )
 OS_PROCESS_CALLS = (
     *tuple(
@@ -161,6 +176,25 @@ ANYIO_CALLS = (
     "run_process",
     "open_process",
 )
+# Names that open a URL or a network log destination (urllib, robots.txt, logging handlers).
+URL_OPENING_CALLS = (
+    "urlopen",
+    "urlretrieve",
+    "build_opener",
+    "install_opener",
+    "OpenerDirector",
+    "RobotFileParser",
+    "HTTPHandler",
+    "SocketHandler",
+    "DatagramHandler",
+    "SysLogHandler",
+    "SMTPHandler",
+)
+# Banned names that are also ordinary words for a local variable (``for system in systems``):
+# as a bare name they are reported only when called. As an attribute (``os.system``), an
+# imported name (``from os import system as run``) or through ``getattr`` they are always
+# reported, and a bare reference needs one of those imports first.
+WORD_NAMES = ("system", "fork")
 NETWORK_CALLS = tuple(
     dict.fromkeys(
         (
@@ -169,6 +203,7 @@ NETWORK_CALLS = tuple(
             "system",
             "popen",
             "ProcessPoolExecutor",
+            *URL_OPENING_CALLS,
             *OS_PROCESS_CALLS,
         )
     )
@@ -488,14 +523,43 @@ def check_s3_client(root: Path) -> list[Violation]:
     return found
 
 
+# A dotted banned module can be reached by attribute after importing its parent alone (``import
+# urllib`` then ``urllib.request``); a one-word module needs its own import, which is reported.
+DOTTED_MODULES = tuple(m for m in NETWORK_MODULES if "." in m)
+
+
+def attribute_chain(node: ast.expr) -> str | None:
+    """``a.b.c`` for an attribute chain on a bare name, else None."""
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
 def network_calls(tree: ast.AST) -> Iterator[tuple[int, str]]:
     """(line, name) of each use of a banned name, called or not: as an attribute of anything, as
-    a bare name, as a name imported from any module (an alias included), or through ``getattr``
-    with a literal name."""
+    a bare name read (a name in :data:`WORD_NAMES` only when called; a name being assigned is
+    never a use), as a name imported from any module (an alias included), or through
+    ``getattr`` with a literal name; and each attribute chain that reaches a banned module
+    (``urllib.request.urlopen`` after ``import urllib``)."""
+    called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr in NETWORK_CALLS:
-            yield node.lineno, node.attr
-        elif isinstance(node, ast.Name) and node.id in NETWORK_CALLS:
+        if isinstance(node, ast.Attribute):
+            chain = attribute_chain(node)
+            if chain is not None and any(under(chain, m) for m in DOTTED_MODULES):
+                yield node.lineno, chain
+            elif node.attr in NETWORK_CALLS:
+                yield node.lineno, node.attr
+        elif (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+            and node.id in NETWORK_CALLS
+            and (node.id not in WORD_NAMES or id(node) in called)
+        ):
             yield node.lineno, node.id
         elif isinstance(node, ast.ImportFrom):
             for alias in node.names:
@@ -539,7 +603,7 @@ def check_network(root: Path) -> list[Violation]:
                 found.append(Violation(shown, ref.line, "network", f"imports {ref.name}"))
         if connector:
             for line, name in network_calls(tree):
-                found.append(Violation(shown, line, "network", f"calls {name}"))
+                found.append(Violation(shown, line, "network", f"uses {name}"))
     return found
 
 
@@ -1423,7 +1487,9 @@ NETWORK_BAD |= {
     f"from-import alias {name}": f"from x import {name} as harmless\n" for name in NETWORK_CALLS
 }
 NETWORK_BAD |= {f"reference .{name}": f"handle = x.{name}\n" for name in NETWORK_CALLS}
-NETWORK_BAD |= {f"reference {name}": f"handles = [{name}]\n" for name in NETWORK_CALLS}
+NETWORK_BAD |= {
+    f"reference {name}": f"handles = [{name}]\n" for name in NETWORK_CALLS if name not in WORD_NAMES
+}
 NETWORK_BAD |= {f"getattr {name}": f"g = getattr(x, '{name}')\n" for name in NETWORK_CALLS}
 NETWORK_BAD |= ASYNC_NETWORK_FORMS
 NETWORK_BAD |= {
@@ -1462,6 +1528,16 @@ WRITTEN_OUT_MODULES = (
     "dns",
     "boto3",
     "psycopg",
+    "urllib.robotparser",
+    "xml.sax",
+    "xml.dom.pulldom",
+    "xml.dom.xmlbuilder",
+    "defusedxml.sax",
+    "defusedxml.pulldom",
+    "defusedxml.expatreader",
+    "lxml",
+    "logging.handlers",
+    "logging.config",
 )
 WRITTEN_OUT_CALLS = (
     # asyncio, module functions and loop methods
@@ -1498,6 +1574,17 @@ WRITTEN_OUT_CALLS = (
     "spawnlp",
     "posix_spawn",
     "ProcessPoolExecutor",
+    # URL opening and network log handlers
+    "urlopen",
+    "urlretrieve",
+    "build_opener",
+    "install_opener",
+    "RobotFileParser",
+    "HTTPHandler",
+    "SocketHandler",
+    "DatagramHandler",
+    "SysLogHandler",
+    "SMTPHandler",
 )
 
 
@@ -1527,6 +1614,76 @@ def test_each_written_out_network_call_is_banned(tmp_path: Path, name: str) -> N
         assert check_network(root), source
 
 
+# The forms of security review B1 at 47272fb: modules that open a URL they are given.
+URL_OPENING_FORMS = {
+    "RobotFileParser.read": "from urllib.robotparser import RobotFileParser\n\n\n"
+    "def f(url):\n    RobotFileParser(url).read()\n",
+    "import urllib.robotparser": "import urllib.robotparser\n",
+    "defusedxml.sax.parse": "import defusedxml.sax\n\n\ndef f(url, h):\n"
+    "    defusedxml.sax.parse(url, h)\n",
+    "from defusedxml import sax": "from defusedxml import sax\n",
+    "xml.sax.parse": "import xml.sax\n\n\ndef f(url, h):\n    xml.sax.parse(url, h)\n",
+    "xml.sax through import xml": "import xml\n\n\ndef f(url, h):\n    xml.sax.parse(url, h)\n",
+    "xml.dom.pulldom.parse": "from xml.dom import pulldom\n\n\ndef f(url):\n"
+    "    return pulldom.parse(url)\n",
+    "defusedxml.pulldom": "import defusedxml.pulldom\n",
+    "urlopen through import urllib": "import urllib\n\n\ndef f(url):\n"
+    "    return urllib.request.urlopen(url)\n",
+    "urllib.request through import urllib": "import urllib\n\nopener = urllib.request\n",
+    "robotparser through import urllib": "import urllib\n\nparser = urllib.robotparser\n",
+    "urlretrieve alias": "from somewhere import urlretrieve as get\n",
+    "getattr build_opener": "def f(lib):\n    return getattr(lib, 'build_opener')()\n",
+    "logging.handlers.HTTPHandler": "import logging\n\n\ndef f():\n"
+    "    return logging.handlers.HTTPHandler('h.test', '/')\n",
+    "from logging.handlers import SysLogHandler": "from logging.handlers import SysLogHandler\n",
+    "logging.config.listen": "import logging.config\n\nt = logging.config.listen(9030)\n",
+    "lxml": "from lxml import etree\n",
+}
+
+
+@pytest.mark.parametrize("source", URL_OPENING_FORMS.values(), ids=URL_OPENING_FORMS.keys())
+def test_network_rule_fails_on_url_opening_modules(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/web/robots.py": source})
+    assert check_network(root)
+
+
+# A banned word used as a local name is not a use (open PR #149 loops over ``system``); the
+# function itself is still caught in every form.
+WORD_NAME_GOOD = {
+    "loop variable": "def f(systems):\n    for system in systems:\n"
+    "        if system.lower() == 'x':\n            return system\n",
+    "assigned and read": "def f(config):\n    system = config['system']\n    return [system]\n",
+    "parameter": "def f(system, fork):\n    return (system, fork)\n",
+    "comprehension": "def f(rows):\n    return {system: 1 for system in rows}\n",
+}
+WORD_NAME_BAD = {
+    "os.system": "import os\n\n\ndef f():\n    os.system('x')\n",
+    "os.system reference": "import os\n\nrun = os.system\n",
+    "from os import system": "from os import system\n",
+    "from os import system as run": "from os import system as run\n\nrun('x')\n",
+    "getattr system": "import os\n\nrun = getattr(os, 'system')\n",
+    "bare call system": "def f():\n    system('x')\n",
+    "os.fork": "import os\n\npid = os.fork()\n",
+    "bare call fork": "def f():\n    return fork()\n",
+}
+
+
+@pytest.mark.parametrize("source", WORD_NAME_GOOD.values(), ids=WORD_NAME_GOOD.keys())
+def test_a_banned_word_as_a_local_name_is_allowed(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/config.py": source})
+    assert check_network(root) == []
+
+
+@pytest.mark.parametrize("source", WORD_NAME_BAD.values(), ids=WORD_NAME_BAD.keys())
+def test_the_word_functions_are_still_banned(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/config.py": source})
+    assert check_network(root)
+
+
+def test_word_names_are_the_two_words() -> None:
+    assert WORD_NAMES == ("system", "fork")
+
+
 @pytest.mark.parametrize("source", NETWORK_BAD.values(), ids=NETWORK_BAD.keys())
 def test_network_rule_fails_on(tmp_path: Path, source: str) -> None:
     root = build_tree(tmp_path, {"connectors/web/client.py": source})
@@ -1540,6 +1697,11 @@ NETWORK_GOOD = {
     "stdlib without network": "import json\nimport zlib\nimport urllib.parse\nimport http\n",
     "names that only look alike": "import sockets_extra\nimport requests_toolbelt_x\n",
     "a method named like no banned call": "def f(cursor):\n    return cursor.execute('x')\n",
+    "a parameter named like a module": "def f(requests, dns):\n"
+    "    return requests.append(dns.name)\n",
+    "XML parsing from bytes": "import defusedxml.ElementTree\nimport xml.etree.ElementTree\n\n\n"
+    "def f(data):\n    return defusedxml.ElementTree.fromstring(data)\n",
+    "a logger": "import logging\n\nlog = logging.getLogger(__name__)\n",
 }
 
 
@@ -1553,7 +1715,7 @@ def test_network_rule_reports_file_and_line(tmp_path: Path) -> None:
     source = "import json\n\n\ndef f(x):\n    return x.create_connection(1)\n"
     root = build_tree(tmp_path, {"connectors/web/client.py": source})
     assert check_network(root) == [
-        Violation("brain/connectors/web/client.py", 5, "network", "calls create_connection")
+        Violation("brain/connectors/web/client.py", 5, "network", "uses create_connection")
     ]
 
 

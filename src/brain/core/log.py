@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import TextIO
 
 from brain.config import Settings
+from brain.core.library_logs import quiet_library_logs
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 
@@ -51,7 +52,11 @@ class _StdoutHandler(logging.StreamHandler):  # type: ignore[type-arg]
 
 
 def configure(settings: Settings) -> None:
-    """Route all logging to stdout as JSON at ``settings.log_level``. Safe to call repeatedly."""
+    """Route all logging to stdout as JSON at ``settings.log_level``. Safe to call repeatedly.
+
+    The fetch transport's libraries are silenced first: at ``DEBUG`` they would log every HTTP
+    header (``brain.core.library_logs``)."""
+    quiet_library_logs()
     root = logging.getLogger()
     for existing in [h for h in root.handlers if getattr(h, _HANDLER_MARK, False)]:
         root.removeHandler(existing)
