@@ -48,14 +48,20 @@ def frozen_copy(value: object) -> object:
 
 
 def referenced_secrets(value: object) -> frozenset[str]:
-    """The secret names under ``*_ref`` keys (lower-case suffix), at any depth of ``value``."""
+    """The secret names under ``*_ref`` keys (lower-case suffix), at any depth of ``value``.
+
+    Types are checked by identity (``is_exactly``), as in :func:`frozen_copy`, never with an ABC
+    ``isinstance``: only a plain ``dict`` or ``MappingProxyType``, ``list`` or ``tuple`` is walked.
+    """
     found: set[str] = set()
-    if isinstance(value, Mapping):
+    if is_exactly(value, dict, MappingProxyType):
+        assert isinstance(value, dict | MappingProxyType)  # for the type checker: exact already
         for key, inner in value.items():
             if type(key) is str and key.endswith(REF_SUFFIX) and is_secret_name(inner):
                 found.add(inner)
             found |= referenced_secrets(inner)
-    elif isinstance(value, tuple | list):
+    elif is_exactly(value, tuple, list):
+        assert isinstance(value, tuple | list)  # for the type checker: exact already
         for inner in value:
             found |= referenced_secrets(inner)
     return frozenset(found)
