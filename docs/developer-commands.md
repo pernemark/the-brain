@@ -94,6 +94,29 @@ that leases jobs and dispatches them by kind to handlers (`async def handler(job
   `heartbeat_seconds`, so concurrency is bounded by the pool (M02-5: `BRAIN_DATABASE_POOL_MAX // 2`). Setting `stop_event` stops leasing and lets running jobs finish;
   cancelling `run` cancels the handlers and re-raises `CancelledError`, and the job is leased again when its lease expires.
 
+### Registering a job handler (M04-11)
+
+A pipeline package (extraction, indexing, relationships, reindex) adds one `brain.core.job_registry.JobHandler(kind, handler, after)` to
+the registrations the composition root (M04-12, `src/brain/worker/registry.py`) passes to `engine.serve(env, stop_event, extra=...)` or
+`engine.run_worker(...)`; the core never imports a pipeline package. `kind` matches `[a-z][a-z0-9_]{0,62}` and is not `sync`,
+`reconcile` or `run`. `after` is `"run"` (enqueued when a sync or reconcile run succeeds, in the transaction that marks it
+`succeeded`), the kind of another registered handler (enqueued in the transaction that completes that kind's job, for the same run), or
+`None` (enqueued by its owner). `job_registry.build` refuses a duplicate kind, a core kind, an unknown `after` and a cycle with
+`InvalidRegistration`, before anything is leased. The worker leases exactly the registered kinds.
+
+Every pipeline job carries `{"source_id", "run_id"}` (two canonical UUIDs) under the key `pipeline:<kind>:<run id>`; the handler parses
+it with `pipeline_trigger.trigger_payload(job)`. Rules every registered handler follows (stated in full in `brain.core.job_registry`):
+
+- idempotent and level-triggered: it derives its work for the source from the catalog and content store, never from the run's change
+  list; a handler whose output depends on permission evidence (the index terms) also derives work from `assets.current_evidence_id`, so
+  a new evidence row with unchanged principals is still taken up (M08-2 rule 6);
+- at most two pool connections at once; it never reads, locks or updates its own `jobs` row;
+- failures recorded by class name only, its own errors with fixed text; a source that is gone or disabled is nothing to do;
+- it does not enqueue its own followers: the worker does, in the transaction of `jobs.complete`.
+
+The worker records a failure by class name only if it is an ASCII identifier of at most 100 characters (the rule of the guards), else
+`Exception`. A `BaseExceptionGroup` holding `KeyboardInterrupt` or `SystemExit` records nothing and leaves `worker.run` as the same object.
+
 ## Fetch layer (outbound HTTP)
 
 Connectors reach the network only through `Source.fetcher` (M04-1, `brain.core.connector_api.Fetcher`): every hop's URL, port and
