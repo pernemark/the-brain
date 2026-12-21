@@ -9,7 +9,7 @@ Agents update this file with every merge.
 | Milestone | State | Evidence |
 |---|---|---|
 | M01 Foundations | **Implemented** | Verifier run on main 42702b4: `Verification: PASS`, see "M01 Implemented" below; M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 (architecture tests) **Implemented**, see below; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) **Implemented**, see below, M01-8 (work-file amendments, issue #24) **Implemented**, see below; M01-9 (work-file amendments after M01 verification and the M02-1 reviews, issue #31) **Implemented**, see below |
-| M02 Catalog and ingestion engine | In progress | M02-1 (catalog schema, issue #10) **Implemented**, see below; M02-2 (connector API and contract test kit, issue #11) **Implemented**, see below |
+| M02 Catalog and ingestion engine | In progress | M02-1 (catalog schema, issue #10) **Implemented**, see below; M02-2 (connector API and contract test kit, issue #11, PR #33, a7e821f) **Implemented**, see below; M02-7 (contract-kit gaps from the M02-2 reviews, issue #34) Not started; M02-8 (work-file amendments after the M02-2 reviews, issue #35) **Implemented**, see below |
 | M03 Permissions | Not started | |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
 
@@ -107,7 +107,7 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   plugs in `brain.core.principals`; until then it accepts only strings with no surrounding whitespace or control characters. The existing tests that expected exactly one applied migration now accept the shipped list.
   Not verified here: the `ci` job (recorded on the PR); the OpenSearch and object-store services (not used by this item).
 
-- **M02-2 Implemented** (security-critical; `brain.core.connector_api` and its parts `connector_values`, `connector_evidence`, `connector_errors`, `connector_protocol`, `connector_registry`, `connector_source`, `secret_refs`,
+- **M02-2 Implemented** (PR #33, squash-merged to main as a7e821f after Agent, Security and Architect reviews PASS at fbfc1f4; security-critical; `brain.core.connector_api` and its parts `connector_values`, `connector_evidence`, `connector_errors`, `connector_protocol`, `connector_registry`, `connector_source`, `secret_refs`,
   `brain.core.principals`, the kit `brain.testing.connector_contract` (+ `connector_contract_checks`), `brain.testing.fake_connector` and `fake_scenario`; `catalog.evidence.validated_principals` now calls `parse_principal`;
   `catalog.sources` widened secret-key refusal). Local, with PostgreSQL 16.16 in a container: `uv run ruff check .`, `uv run ruff format --check .` and `uv run mypy` (strict) pass; `uv run pytest` 843 passed, 4 skipped
   (no IPv6 sockets in this sandbox; OpenSearch and the object store not started, unused here); `tests/test_architecture.py` passes unchanged (every file under 300 lines, the evidence table named only where allowed, no
@@ -135,6 +135,16 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   Hangul fillers, braille blank) and an id that starts with a combining mark. Local: `ruff`, format check and `mypy --strict` pass; `uv run pytest` 934 passed, 4 skipped (701 passed, 237 skipped without
   the database); `tests/test_architecture.py` unchanged and green. Mutation check repeated with 110 mutations (the first 61 plus every new rule and every kit branch the security review listed), each red, restored.
   Follow-up: compatibility forms in principal ids (fullwidth letters, ligatures) are accepted; they never equal another principal, so they only mislead displays (M03 mapping and display).
+  The reviews' non-blocking findings are carried by M02-7 (contract and kit gaps: `collection-agree`, `discover-live`, `evidence-current` under `PermissionUnknown`, rebuilt `changes` and `discover` results,
+  `ItemTooLarge`, URL ports, backslash, look-alike slash and drive-letter paths, no private attribute access from connectors) and by the M02-8 amendments below.
+
+- **M02-8 Implemented** (work-file amendments, no product code): M02-7 added to `agents/work-items.toml` (issue #34, lane `core`, security-critical) with `docs/work/M02-7.md`; M02-5 now depends on M02-7;
+  `### Amendments (M02-8)` in `docs/work/M02-5.md` (connectors only through `connector_api.get`; `ContractViolation` per item from `fetch`/`permissions`, per run from `changes`/`discover`; collections through
+  `upsert_collection`; null canonical URL in a failure record for an item never fetched; `permissions()` called after every per-item fetch failure; per-object store errors only if M02-3 defines one; the 8e evidence
+  write on every attempt; `sync_runs` rows in their own transactions; reconcile within the D5 window for silent permission changes; skipped discovered items without a revision; `Source` built with
+  `file_secret_reader()` and `BRAIN_MAX_ITEM_BYTES`), `M02-6.md` (null collection counted, failed cases in their collection, a fetched asset whose change conflicts), `M03-1.md` (one connector type per
+  namespace, principal ids unique across instances, no normalising), `M03-2.md` (criterion 8 restated with a connector namespace); "Connector items" rules for M04 to M06 in `docs/work/README.md`; the follow-ups
+  below. Local: `python3 -m pytest scripts/agents/tests -q` passes (every work file keeps the five standard headings); `scripts/agents/schedule.py` runs.
 
 - **M01 Implemented** (milestone; the M01 "done when" of the spec, run by the Verifier on main 42702b4, Docker 29.9.3, Compose 5.7.1): `Verification: PASS`. The real Compose stack came up healthy with `docker compose up -d --wait`;
   `/healthz` and `/readyz` answered 200; `/readyz` answered 503 with PostgreSQL stopped and 200 again after it was restarted; `python -m brain.core.migrate upgrade` ran twice from the image (applied, then up to date);
@@ -157,6 +167,9 @@ Findings with no work item yet. The Architect turns each into an item, or folds 
 - Tests: an architecture rule that `tests/` and `brain.testing` build PostgreSQL connections only from the fixtures or `services.database_url()` (standing rule 1 in `docs/work/README.md` until then). From the M01-3 and M01-5 reviews.
 - M12: the role that runs migrations (a one-shot job or init container running `python -m brain.core.migrate upgrade` from the image) gets its own database credentials, separate from the serving process's, which need no DDL rights. From the M01-7 review.
 - M12: `.dockerignore` re-denies `**/secrets`, `**/.env*` and `**/*.pem` silently; an item that adds such a path under `src/` or `migrations/` (for example a CA bundle) must add an explicit allow line and a test. From the M01-7 review.
+- M07: streaming of large content (today a connector returns a `FetchedItem` with all its bytes, bounded by `max_item_bytes`); a follow-up when extraction needs items larger than the limit. From the M02-2 Architect review (PR #33).
+- M12: record the secret-reader symlink decision in the deployment docs: `read_secret_file` follows a symlink that stays inside the secrets directory (Kubernetes mounts secrets through `..data` symlinks) and refuses one that leaves it; the containment check resolves the whole path, but the open after it refuses a symlink only at the last path step (`O_NOFOLLOW`), which is low risk because secret names hold no `/`. Test it against the real secret volume layout of a Kubernetes or OpenShift pod. From the M02-2 reviews (PR #33).
+- Admin or configuration API (the item that adds it), else M12: today the author of a source's configuration chooses which secrets it may read (the `Source` reader is scoped to the names under its `*_ref` keys). Before configuration can come from a less-trusted party than the operator, bind the readable secrets per source (an allow-list the operator sets, outside the configuration). From the M02-2 Security review (PR #33).
 
 ## Waiting for the owner
 
