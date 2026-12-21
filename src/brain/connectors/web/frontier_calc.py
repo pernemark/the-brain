@@ -6,6 +6,8 @@ redirect. ``offer`` admits a URL (returns ``None``) or returns the first failing
 list, and admits nothing then:
 
 1. ``out_of_scope`` or ``excluded`` (``scope_policy``);
+1a. the admission callback ``admit``, when the frontier has one (robots.txt and the origin
+   budget, M04-3): it returns ``None`` or one of ``ADMIT_REASONS``, else it is a programming error;
 2. ``trap_segments``: the path has more than ``MAX_PATH_SEGMENTS`` segments (a trailing ``/`` adds
    none);
 3. ``trap_repeat``: one non-empty path segment occurs more than ``MAX_SEGMENT_REPEATS`` times;
@@ -20,14 +22,15 @@ turns an admitted URL into an alias (not an item) and offers the final URL at th
 memory is bounded by ``max_pages`` whatever a page links to: admitted URLs and aliases together are
 at most ``max_pages``, plus one counter per distinct (scheme, host, port, path) admitted. A crawl
 cut short by a trap rule or a budget is visible: ``complete`` is false once an offer was refused for
-``trap_segments``, ``trap_repeat``, ``too_deep``, ``query_variants`` or ``page_limit``, and
+``trap_segments``, ``trap_repeat``, ``too_deep``, ``query_variants``, ``page_limit``,
+``robots_unreachable`` or ``origin_limit`` (not ``robots_disallowed``: the site asked for it), and
 ``refused`` counts every refusal by reason.
 """
 
 from __future__ import annotations
 
 from collections import Counter, deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
 from brain.connectors.web.config_policy import CrawlConfig
@@ -47,9 +50,21 @@ FRONTIER_REASONS = (
     "page_limit",
     "redirect_out_of_scope",
     "duplicate_content",
+    "robots_disallowed",
+    "robots_unreachable",
+    "origin_limit",
 )
+ADMIT_REASONS = ("robots_disallowed", "robots_unreachable", "origin_limit")
 _INCOMPLETE = frozenset(
-    {"trap_segments", "trap_repeat", "too_deep", "query_variants", "page_limit"}
+    {
+        "trap_segments",
+        "trap_repeat",
+        "too_deep",
+        "query_variants",
+        "page_limit",
+        "robots_unreachable",
+        "origin_limit",
+    }
 )
 
 
@@ -63,10 +78,13 @@ def _segments(path: str) -> list[str]:
 class Frontier:
     """Admission, order and bookkeeping of one crawl pass."""
 
-    def __init__(self, config: CrawlConfig) -> None:
+    def __init__(
+        self, config: CrawlConfig, *, admit: Callable[[WebUrl], str | None] | None = None
+    ) -> None:
         if type(config) is not CrawlConfig:
             raise connector_api.InvalidValue("config must be a CrawlConfig")
         self._config = config
+        self._admit = admit
         self._queue: deque[tuple[WebUrl, int]] = deque()
         self._admitted: dict[str, int] = {}
         self._aliases: dict[str, int] = {}
@@ -86,6 +104,12 @@ class Frontier:
         reason = self._config.scope.check(url)
         if reason is not None:
             return reason
+        if self._admit is not None:
+            reason = self._admit(url)
+            if reason is not None and reason not in ADMIT_REASONS:
+                raise connector_api.InvalidValue("admit returned an unknown reason")
+            if reason is not None:
+                return reason
         segments = _segments(url.path)
         if len(segments) > MAX_PATH_SEGMENTS:
             return "trap_segments"

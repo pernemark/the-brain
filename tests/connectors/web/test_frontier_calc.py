@@ -410,6 +410,9 @@ def test_frontier_reasons() -> None:
         "page_limit",
         "redirect_out_of_scope",
         "duplicate_content",
+        "robots_disallowed",
+        "robots_unreachable",
+        "origin_limit",
     )
     for code in FRONTIER_REASONS:
         assert code.isascii()
