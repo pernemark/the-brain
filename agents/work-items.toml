@@ -300,6 +300,7 @@ key = "M04-3"
 issue = 54
 lane = "connector/web"
 depends = ["M04-1", "M04-2", "M02-7", "M02-12", "M02-15"]
+shared = ["pyproject.toml", "uv.lock"]
 title = "feat(connector/web): robots.txt, sitemaps and per-host politeness"
 
 [[item]]
@@ -634,7 +635,7 @@ title = "feat(references): explicit and document references parsed from text"
 key = "M09-4"
 issue = 94
 lane = "references"
-depends = ["M09-1"]
+depends = ["M09-1", "M09-3"]
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(references): Maven module and dependency references from POM files"
 
@@ -816,7 +817,7 @@ issue = 117
 lane = "operations"
 depends = ["M09-1"]
 security_critical = true
-shared = ["pyproject.toml", "uv.lock", "src/brain/config.py"]
+shared = ["src/brain/config.py"]
 title = "feat(operations): operator-only metrics for sync runs, jobs, extraction and index"
 
 [[item]]
@@ -890,6 +891,7 @@ key = "M12-10"
 issue = 126
 lane = "api"
 depends = ["M10-1"]
+security_critical = true
 shared = ["src/brain/config.py"]
 title = "feat(api): rate limit before authentication, request metrics and run hold bound"
 
