@@ -59,6 +59,8 @@ def test_full_sets_are_pinned() -> None:
         "openapi_component",
         "openapi_ref",
         *SQL_KINDS,
+        "scip_definition",
+        "scip_reference",
     } == REFERENCE_KINDS
     assert {
         "too_large",
@@ -75,6 +77,7 @@ def test_full_sets_are_pinned() -> None:
         "not_sql",
         "too_many_tokens",
         "too_many_statements",
+        "not_protobuf",
     } == REFUSAL_REASONS
     assert {
         "credentials",
@@ -93,4 +96,7 @@ def test_full_sets_are_pinned() -> None:
         "statement",
         "unsupported",
         "type",
+        "local",
+        "symbol",
+        "range",
     } == DROP_REASONS
