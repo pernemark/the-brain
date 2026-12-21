@@ -1,5 +1,5 @@
-"""M05-1 criterion 1, M05-2 criterion 11 and M05-3 criterion 11: package, purity and interface of
-``brain.connectors.github``."""
+"""M05-1 criterion 1, M05-2 criterion 11, M05-3 criterion 11 and M05-5 criterion 9: package,
+purity and interface of ``brain.connectors.github``."""
 
 from __future__ import annotations
 
@@ -16,10 +16,12 @@ OWN = "brain.connectors.github"
 CONNECTOR_API = "brain.core.connector_api"
 # Standard library modules the pure rule modules may use: none does I/O (``json`` decodes bytes
 # already read, M05-2 decision 7; ``hashlib`` digests the revision fields and ``types`` gives
-# ``MappingProxyType`` for the exact settings check, M05-3 decisions 2 and 5).
+# ``MappingProxyType`` for the exact settings check, M05-3 decisions 2 and 5; ``base64`` encodes
+# the App JWT's segments, M05-5 decision 4).
 PURE_STDLIB = frozenset(
     {
         "__future__",
+        "base64",
         "collections.abc",
         "dataclasses",
         "datetime",
@@ -30,9 +32,33 @@ PURE_STDLIB = frozenset(
         "typing",
     }
 )
-# The REST client's modules (M05-2): the only ones that are not pure rule modules.
-CLIENT_MODULES = frozenset({"rest_auth.py", "rest_client.py", "rest_errors.py", "rest_values.py"})
-CLIENT_STDLIB = PURE_STDLIB | {"asyncio", "logging", "time", "types"}
+# The REST client's modules (M05-2) and the GitHub App credential's (M05-5): with the connector's,
+# the only ones that are not pure rule modules.
+CLIENT_MODULES = frozenset(
+    {
+        "rest_auth.py",
+        "rest_client.py",
+        "rest_errors.py",
+        "rest_values.py",
+        "app_jwt.py",
+        "app_tokens.py",
+        "app_credentials.py",
+        "client_factory.py",
+    }
+)
+CLIENT_STDLIB = PURE_STDLIB | {"asyncio", "logging", "time", "types", "threading"}
+# The only third-party imports (M05-5 decision 10): ``cryptography`` in ``app_jwt.py``, only from
+# these two modules.
+THIRD_PARTY_IMPORTS = {
+    "app_jwt.py": frozenset(
+        {"cryptography.hazmat.primitives", "cryptography.hazmat.primitives.asymmetric"}
+    )
+}
+# The modules that may call ``source.fetcher`` (M05-2 and M05-5 decision 5), and the one that may
+# reveal a secret (M05-5 decision 3).
+FETCHER_MODULES = frozenset({"rest_client.py", "app_tokens.py"})
+REVEAL_MODULE = "app_jwt.py"
+REVEAL_FUNCTION = "load_key"
 # The connector's modules (M05-3): I/O through the client only, and no log records of their own.
 SYNC_MODULES = frozenset({"connector.py", "evidence_reads.py", "inventory.py", "sync_errors.py"})
 SYNC_STDLIB = PURE_STDLIB
@@ -148,6 +174,7 @@ def test_client_modules_import_only_connector_api_and_stdlib() -> None:
                 module in CLIENT_STDLIB
                 or module in (CONNECTOR_API, OWN)
                 or module.startswith(OWN + ".")
+                or module in THIRD_PARTY_IMPORTS.get(name, frozenset())
             )
             assert allowed, f"{name} imports {module}"
         for node in ast.walk(tree):
@@ -157,16 +184,107 @@ def test_client_modules_import_only_connector_api_and_stdlib() -> None:
                 assert node.attr not in FOLDING_CALLS, f"{name} folds or normalises a value"
 
 
-def test_only_the_client_calls_the_fetcher() -> None:
+def test_fetcher_and_reveal_only_where_allowed() -> None:
+    assert (PACKAGE / REVEAL_MODULE).is_file()
     for name, tree in modules():
         uses = [
             node
             for node in ast.walk(tree)
             if isinstance(node, ast.Attribute) and node.attr == "fetcher"
         ]
-        assert bool(uses) == (name == "rest_client.py"), name
+        assert bool(uses) == (name in FETCHER_MODULES), name
         source = (PACKAGE / name).read_text(encoding="utf-8")
-        assert ".reveal(" not in source, name
+        expected = 1 if name == REVEAL_MODULE else 0
+        assert source.count(".reveal(") == expected, name
+
+
+def _reveal_calls(tree: ast.Module) -> list[ast.Call]:
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "reveal"
+    ]
+
+
+def test_reveal_only_for_the_app_key() -> None:
+    found: list[tuple[str, str]] = []
+    for name, tree in modules():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id == "getattr":
+                    literal = [
+                        arg.value for arg in node.args if isinstance(arg, ast.Constant)
+                    ]
+                    assert "reveal" not in literal, f"{name} reaches reveal by getattr"
+            if isinstance(node, ast.Constant):
+                assert node.value != "reveal", f"{name} names reveal as a string"
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                found.extend((name, node.name) for _ in _reveal_calls_directly_in(node))
+    assert found == [(REVEAL_MODULE, REVEAL_FUNCTION)]
+    total = sum(len(_reveal_calls(tree)) for _, tree in modules())
+    assert total == 1
+
+
+def _reveal_calls_directly_in(function: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.Call]:
+    """The ``.reveal()`` calls in ``function``'s own body, not in a nested function."""
+    calls: list[ast.Call] = []
+    pending: list[ast.AST] = list(function.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            continue
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "reveal"
+        ):
+            calls.append(node)
+        pending.extend(ast.iter_child_nodes(node))
+    return calls
+
+
+def test_cryptography_only_in_app_jwt() -> None:
+    for name, tree in modules():
+        for module in imported(tree):
+            if module == "cryptography" or module.startswith("cryptography."):
+                assert name == REVEAL_MODULE, f"{name} imports {module}"
+                assert module in THIRD_PARTY_IMPORTS[REVEAL_MODULE], f"{name} imports {module}"
+
+
+def test_no_module_level_token_cache() -> None:
+    """M05-5 criterion 1: no ``InstallationTokens(...)`` outside a function (no shared cache)."""
+    for name, tree in modules():
+        nested: set[int] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+                nested.update(id(inner) for inner in ast.walk(node))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name | ast.Attribute)
+                and (node.func.id if isinstance(node.func, ast.Name) else node.func.attr)
+                == "InstallationTokens"
+            ):
+                assert id(node) in nested, f"{name} builds InstallationTokens at module level"
+
+
+def test_app_exports() -> None:
+    for exported in (
+        "AppCredentials",
+        "InstallationTokens",
+        "AppAuthFailed",
+        "credentials_for",
+        "default_client_factory",
+        "MAX_TOKEN_LIFETIME",
+        "REFRESH_MARGIN",
+        "MAX_CACHED_TOKENS",
+    ):
+        assert exported in github.__all__
+    assert github.MAX_TOKEN_LIFETIME == 3600
+    assert github.REFRESH_MARGIN == 300
+    assert github.MAX_CACHED_TOKENS == 1024
 
 
 def test_client_exports() -> None:

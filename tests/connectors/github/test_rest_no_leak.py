@@ -228,10 +228,13 @@ async def test_repr_of_values_and_doubles(captured: io.StringIO) -> None:
 
 
 def test_no_module_reveals_a_secret() -> None:
+    """No module reveals a secret but ``app_jwt.py``, which reads the App key once (M05-5)."""
     package = Path(github.__file__).resolve().parent
     assert (package / "rest_client.py").is_file()
+    assert (package / "app_jwt.py").is_file()
     for path in package.glob("*.py"):
-        assert ".reveal(" not in path.read_text(encoding="utf-8"), path.name
+        expected = 1 if path.name == "app_jwt.py" else 0
+        assert path.read_text(encoding="utf-8").count(".reveal(") == expected, path.name
 
 
 async def test_final_url_on_a_look_alike_host_is_refused(captured: io.StringIO) -> None:
