@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agentlib import ROOT, key_for_pull, key_from_branch
+from agentlib import ROOT, is_work_files_branch, key_for_pull, key_from_branch
 from reviews import PR
 from verdicts import Comment
 
@@ -119,9 +119,12 @@ def prepared_keys() -> set[str]:
 
 def merged_keys(closed_pulls: list[dict]) -> set[str]:
     """Item keys of closed pull requests that were merged (`merged_at` set); a closed, unmerged
-    pull request does not count. The key comes from the branch, or the body for a keyless branch."""
+    pull request does not count. The key comes from the branch, or the body for a keyless branch.
+    A work-file pull request (`m04-11-work-files`) merges acceptance criteria, not the item: skipped."""
     found: set[str] = set()
     for pull in closed_pulls:
+        if is_work_files_branch(pull["head"]["ref"]):
+            continue
         key = key_for_pull(pull["head"]["ref"], pull.get("body"))
         if key and pull.get("merged_at"):
             found.add(key)
@@ -139,6 +142,6 @@ def load_state(repo: str) -> State:
     state.merged = load_merged(repo)
     for branch in pages(f"repos/{repo}/branches"):
         key = key_from_branch(branch["name"])
-        if key:
+        if key and not is_work_files_branch(branch["name"]):  # a work-file branch is no item work
             state.branches.add(key)
     return state
