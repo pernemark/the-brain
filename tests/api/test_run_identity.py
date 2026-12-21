@@ -6,6 +6,7 @@ Synthetic data only.
 
 from __future__ import annotations
 
+import inspect
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
@@ -14,6 +15,7 @@ import httpx
 import psycopg
 import pytest
 
+from brain.api import app as app_module
 from brain.api.app import create_app
 from brain.api.run_identity import run_context
 from brain.config import Settings
@@ -48,7 +50,8 @@ ALICE = sorted([TEAM_A, "user:id/alice"])
 def assert_refused(response: httpx.Response, status: int, body: bytes) -> None:
     assert response.status_code == status
     assert response.content == body
-    expected = {"content-length", "content-type", "x-request-id"}
+    expected = {"cache-control", "content-length", "content-type", "x-request-id"}
+    assert response.headers["cache-control"] == "no-store"
     if status == 401:
         expected.add("www-authenticate")
         assert response.headers["www-authenticate"] == "Bearer"
@@ -413,6 +416,11 @@ def test_create_app_has_no_route_that_runs_as_a_caller() -> None:
         dependant = getattr(route, "dependant", None)
         calls = [] if dependant is None else [dep.call for dep in dependant.dependencies]
         assert run_context not in calls
+        # Nor does any route of create_app read as a caller through read_in_run (M10-1 14).
+        endpoint = getattr(route, "endpoint", None)
+        names = getattr(getattr(endpoint, "__code__", None), "co_names", ())
+        assert "read_in_run" not in names
+    assert "read_in_run" not in inspect.getsource(app_module)
 
 
 # --- criterion 8: attack cases ------------------------------------------------------------------
