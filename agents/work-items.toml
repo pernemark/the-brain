@@ -277,6 +277,15 @@ depends = ["M04-11", "M09-1"]
 shared = ["src/brain/worker/registry.py", "src/brain/worker/connectors.py"]
 title = "feat(worker): composition root and worker command registering every job handler"
 
+# From the M04-1 Architect review (PR #154): test packages under tests/connectors/ load under one
+# name. Before the first HTTP connector items M05-2 and M06-2 (M04-3 does not wait: its decision 10).
+[[item]]
+key = "M04-13"
+issue = 160
+lane = "core"
+depends = []
+title = "chore(tests): make tests/connectors a package and guard test package parents"
+
 [[item]]
 key = "M05-7"
 issue = 131
@@ -375,7 +384,7 @@ title = "feat(connector/github): repository and team permission mapping to githu
 key = "M05-2"
 issue = 63
 lane = "connector/github"
-depends = ["M04-1", "M02-7", "M02-12", "M02-15"]
+depends = ["M04-1", "M02-7", "M02-12", "M02-15", "M04-13"]
 security_critical = true
 title = "feat(connector/github): REST client over the guarded fetch layer with token auth"
 
@@ -433,7 +442,7 @@ title = "feat(connector/confluence): space permissions and page restrictions to 
 key = "M06-2"
 issue = 69
 lane = "connector/confluence"
-depends = ["M04-1", "M06-1", "M02-7", "M02-12", "M02-15"]
+depends = ["M04-1", "M06-1", "M02-7", "M02-12", "M02-15", "M04-13"]
 security_critical = true
 title = "feat(connector/confluence): Data Center REST client and space, page, attachment sync"
 
