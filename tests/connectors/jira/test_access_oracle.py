@@ -53,6 +53,9 @@ from brain.core.connector_api import PUBLIC, PermissionUnknown, Principal, check
 ANON = -1
 APP = "app-k"
 WORDS = ("sd.customer.portal.only", "reporterWithCreatePermission", "synthetic-word")
+# Holders of a known type without the parameter they need: unrecognised as well.
+BARE = (("group", None), ("group", ""), ("applicationRole", ""), ("projectRole", None))
+FOREIGN = "99999"  # another project's id
 TYPES = (
     "anyone",
     "authenticated",
@@ -94,6 +97,7 @@ class Universe:
     known_states: set[int] = field(default_factory=set)
     listed_groups: dict[str, bool] = field(default_factory=dict)  # group -> listing complete
     listed_roles: set[str] = field(default_factory=set)
+    foreign: str | None = None  # a role whose actor listing is given for another project
     context_given: bool = True
     browse_complete: bool = True
     level_complete: bool = True
@@ -138,6 +142,9 @@ def build(seed: int, full: bool) -> Universe:
     u.known_states = {i for i in people if every()}
     u.listed_groups = {g: (True if full else rng.random() < 0.8) for g in u.members if every()}
     u.listed_roles = {r for r in u.roles if every()}
+    if not full and rng.random() < 0.05:
+        u.foreign = rng.choice(sorted(u.roles))
+        u.listed_roles.discard(u.foreign)
     u.context_given = every()
     u.browse_complete = True if full else rng.random() < 0.9
     u.level_complete = True if full else rng.random() < 0.9
@@ -162,7 +169,7 @@ def holder(u: Universe) -> tuple[str, str | None]:
     if kind == "projectRole":
         return kind, rng.choice(sorted(u.roles))
     if kind == "unrecognised":
-        return rng.choice(WORDS), None
+        return rng.choice([*((word, None) for word in WORDS), *BARE])
     if kind == "userCustomField":
         return kind, "customfield_1"
     if kind == "groupCustomField":
@@ -182,11 +189,13 @@ def truth(u: Universe, kind: str, parameter: str | None) -> set[int]:
         return everyone
     if kind == "app":
         return {i for i in everyone if u.has_app[i]}
-    if kind == "group":
-        return set(u.members[str(parameter)])
+    if kind == "applicationRole":  # with an empty parameter: unrecognised
+        return set()
+    if kind == "group" and parameter:
+        return set(u.members[parameter])
     if kind == "user":
         return {int(str(parameter))}
-    if kind == "projectRole":
+    if kind == "projectRole" and parameter:
         users, groups = u.roles[str(parameter)]
         return users.union(*(u.members[g] for g in groups))
     if kind == "projectLead":
@@ -293,6 +302,9 @@ def to_request(u: Universe) -> AccessRequest:
         parsed = tuple(user_ref(u, i) for i in sorted(users))
         listing = actors(r, parsed, sorted(groups))
         roles.append(replace(listing, actors=with_users(listing.actors, lookups(u))))
+    if u.foreign is not None:  # another project's actors for this role: everyone, every group
+        everyone = tuple(user_ref(u, i) for i in range(u.users))
+        roles.append(actors(u.foreign, everyone, sorted(u.members), project_id=FOREIGN))
     listings = []
     for g, complete in sorted(u.listed_groups.items()):
         keys = sorted(f"k{i}" for i in u.members[g])
@@ -350,7 +362,7 @@ def outcome(u: Universe) -> AccessResult | None:
     try:
         return map_access(to_request(u))
     except PermissionUnknown:
-        assert not (u.browse_complete and u.level_complete)
+        assert u.foreign is not None or not (u.browse_complete and u.level_complete)
         return None
 
 
@@ -364,7 +376,26 @@ def test_sound() -> None:
         assert holders_of(u, result) <= readers(u), u.rng
         if result.exact:  # an exact result is never narrower than the truth
             assert readers(u) <= holders_of(u, result)
-    assert raised < 100
+        assert_shape(u, result)
+    assert raised < 200
+
+
+def assert_shape(u: Universe, result: AccessResult) -> None:
+    """Decisions 4, 3 and 8 on one result: minimised, only active users, issue context absent."""
+    values = {p.value for p in result.evidence.principals}
+    if PUBLIC in values or f"jira:authenticated/{INSTANCE}" in values:
+        assert len(values) == 1
+    groups = {p.value.rsplit("/", 1)[1] for p in result.evidence.principals if p.kind == "group"}
+    listed = set().union(*(u.members[g] for g in groups if u.listed_groups.get(g) is True))
+    for principal in result.evidence.principals:
+        if principal.kind == "user":
+            index = int(principal.value.rsplit("/", 1)[1][1:])
+            assert u.active[index]  # never a deactivated user
+            assert index not in listed  # never a listed member of an emitted group
+    context = ("reporter", "assignee", "userCustomField", "groupCustomField")
+    shown = [pair for pair in u.browse if u.browse_complete or pair not in u.hidden]
+    if u.kind == "project" and any(kind in context for kind, _ in shown):
+        assert "issue_context_absent" in dict(result.reasons)
 
 
 def test_exact_when_fully_known() -> None:

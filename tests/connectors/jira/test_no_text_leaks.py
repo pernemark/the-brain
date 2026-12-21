@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+import re
 from collections.abc import Iterator
 
 import pytest
@@ -66,6 +67,16 @@ def assert_repr_clean(value: object, tag: str) -> None:
         assert tag.lower() not in text.lower(), text
 
 
+# A model's repr names its class and at most counts: "<Grants 3 holders>", never a field's text.
+COUNTS_ONLY = re.compile(r"<[A-Z][A-Za-z]+(?: [0-9?]+ [a-z]+)*>")
+
+
+def assert_counts_only(value: object, tag: str) -> None:
+    assert_repr_clean(value, tag)
+    assert COUNTS_ONLY.fullmatch(repr(value)), repr(value)
+    assert COUNTS_ONLY.fullmatch(str(value)), str(value)
+
+
 def _models(value: object) -> Iterator[object]:
     """Every model value of the package reachable from ``value``."""
     if type(value) is tuple or type(value) is list:
@@ -86,7 +97,7 @@ def test_canaries_never_appear() -> None:
             map_access(value)  # type: ignore[arg-type]
         assert_clean(caught.value, tag)
         for model in _models(value):
-            assert_repr_clean(model, tag)
+            assert_counts_only(model, tag)
             seen += 1
         del label
     # Inputs that return (criteria 4 to 7, 11 to 13, 15).
@@ -100,7 +111,7 @@ def test_canaries_never_appear() -> None:
             assert reason in REASONS
             assert type(count) is int
         for model in _models(value):
-            assert_repr_clean(model, tag)
+            assert_counts_only(model, tag)
             seen += 1
     assert seen > 200
     # The parsers, the username helper and the instance key.
@@ -123,7 +134,7 @@ def test_canaries_never_appear() -> None:
     resolved = with_users(parsed, [lookup(tag, f"k{tag}")])
     assert_repr_clean(resolved, tag)
     for model in _models(resolved):
-        assert_repr_clean(model, tag)
+        assert_counts_only(model, tag)
     wrong_key: object = 5
     for bad in ([lookup(tag, f"k{tag}")] * 2, [lookup(tag, wrong_key)], [tag]):  # type: ignore[arg-type]
         with pytest.raises(ConnectorError) as raised:

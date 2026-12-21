@@ -12,6 +12,12 @@ from brain.connectors.jira import map_access
 from brain.core.connector_api import PermissionUnknown
 
 CASES = malformed()
+# The parts of an item are checked first, before anything else could raise for them.
+PARTS = {
+    "comment without its issue",
+    "comment kind without comment",
+    "project kind with an issue",
+}
 
 
 def test_case_list_covers_criterion_two() -> None:
@@ -46,3 +52,5 @@ def test_malformed_input_is_unknown(label: str, value: object) -> None:
     assert type(caught.value) is PermissionUnknown, label
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
+    if label in PARTS:
+        assert str(caught.value) == "the item kind does not match the parts given"
