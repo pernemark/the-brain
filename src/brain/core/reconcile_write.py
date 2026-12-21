@@ -81,6 +81,7 @@ class Writer:
     env: Env
     source_id: UUID
     run_id: UUID
+    job_attempt: int
     collections: dict[str, UUID] = field(default_factory=dict)
     counts: Counts = field(default_factory=Counts)
     identified: str | None = None

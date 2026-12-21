@@ -130,6 +130,14 @@ class Settings(BaseSettings, FetchFields):
     max_item_bytes: int = Field(default=DEFAULT_MAX_ITEM_BYTES, ge=1, le=MAX_MAX_ITEM_BYTES)
     worker_concurrency: int = Field(default=1, ge=1, le=50)
 
+    # Queue maintenance (M12-9, `brain.core.maintenance`): whole seconds, no bool. Finished jobs
+    # are deleted after their retention window (one day to 3650); a running run whose job lost its
+    # lease is swept after the grace; the loop ticks every `maintenance_interval_seconds`.
+    job_retention_succeeded_seconds: Count = Field(default=604_800, ge=86_400, le=315_360_000)
+    job_retention_dead_seconds: Count = Field(default=2_592_000, ge=86_400, le=315_360_000)
+    sync_run_stale_grace_seconds: Count = Field(default=300, ge=0, le=86_400)
+    maintenance_interval_seconds: Seconds = Field(default=300.0, ge=10, le=86_400)
+
     # The Git mirror store (M05-7, `brain.core.git_mirror`): the mirror root (unset: no store),
     # the absolute path of the `git` binary (never looked up in PATH), the wall-clock bound of one
     # Git process, the wait for a mirror's lock, the size bound of a mirror, and how many Git

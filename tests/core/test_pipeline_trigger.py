@@ -310,10 +310,10 @@ async def test_a_fault_while_enqueueing_leaves_a_run_that_is_never_succeeded_wit
             raise Injected
         return await real_enqueue(*args, **kwargs)
 
-    async def finish(conn: Any, run_id: UUID, status: str, *args: Any) -> None:
+    async def finish(conn: Any, run_id: UUID, status: str, *args: Any, **kw: Any) -> bool:
         if status == "failed":
             raise SourceFault
-        await real_finish(conn, run_id, status, *args)
+        return await real_finish(conn, run_id, status, *args, **kw)
 
     monkeypatch.setattr(jobs, "enqueue", second_fails)
     monkeypatch.setattr(runs, "finish", finish)
@@ -330,7 +330,7 @@ async def test_a_failure_to_record_the_failed_run_keeps_the_original_error(
 
     rig.add("a")
 
-    async def always(*_: Any, **__: Any) -> None:
+    async def always(*_: Any, **__: Any) -> bool:
         raise Injected
 
     monkeypatch.setattr(runs, "finish", always)
