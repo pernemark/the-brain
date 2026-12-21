@@ -103,6 +103,10 @@ def test_missing_read_is_unknown() -> None:
         {"size": None},
         {"limit": "100"},
         {"size": True},
+        {"start": "0"},
+        {"start": 25},
+        {"start": True},
+        {"start": None},
     ],
     ids=[
         "next link",
@@ -112,6 +116,10 @@ def test_missing_read_is_unknown() -> None:
         "no size",
         "limit text",
         "size bool",
+        "start text",
+        "start 25",
+        "start bool",
+        "start null",
     ],
 )
 @pytest.mark.parametrize("which", ["user", "group"])
@@ -122,6 +130,15 @@ def test_paged_listing_is_incomplete(change: dict[str, Any], which: str) -> None
     assert type(parsed) is Grants
     assert parsed.complete is False
     assert parsed.groups == ("dev",)
+
+
+@pytest.mark.parametrize("which", ["user", "group"])
+def test_listing_without_start_is_incomplete(which: str) -> None:
+    value = payload([ALICE], [{"type": "group", "name": "dev"}])
+    del value["read"]["restrictions"][which]["start"]
+    parsed = parse_restrictions(value)
+    assert type(parsed) is Grants
+    assert parsed.complete is False
 
 
 def test_paged_empty_listing_is_not_no_restriction() -> None:
@@ -185,3 +202,12 @@ def test_with_user_states() -> None:
     assert with_user_states(NO_RESTRICTION, []) is NO_RESTRICTION
     with pytest.raises(PermissionUnknown):
         with_user_states(parsed, {state("8a7f-0001", True)})  # type: ignore[arg-type]
+
+
+def test_duplicate_state_raises() -> None:
+    parsed = parse_restrictions(payload([ALICE], []))
+    assert type(parsed) is Grants
+    with pytest.raises(PermissionUnknown):
+        with_user_states(parsed, [state("8a7f-0001", True), state("8a7f-0001", False)])
+    with pytest.raises(PermissionUnknown):
+        with_user_states(parsed, [state("8a7f-0009", True), state("8a7f-0009", True)])
