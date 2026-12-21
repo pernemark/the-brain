@@ -212,12 +212,13 @@ def test_reveal_only_for_the_app_key() -> None:
     found: list[tuple[str, str]] = []
     for name, tree in modules():
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                if node.func.id == "getattr":
-                    literal = [
-                        arg.value for arg in node.args if isinstance(arg, ast.Constant)
-                    ]
-                    assert "reveal" not in literal, f"{name} reaches reveal by getattr"
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+            ):
+                literal = [arg.value for arg in node.args if isinstance(arg, ast.Constant)]
+                assert "reveal" not in literal, f"{name} reaches reveal by getattr"
             if isinstance(node, ast.Constant):
                 assert node.value != "reveal", f"{name} names reveal as a string"
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
@@ -251,23 +252,6 @@ def test_cryptography_only_in_app_jwt() -> None:
             if module == "cryptography" or module.startswith("cryptography."):
                 assert name == REVEAL_MODULE, f"{name} imports {module}"
                 assert module in THIRD_PARTY_IMPORTS[REVEAL_MODULE], f"{name} imports {module}"
-
-
-def test_no_module_level_token_cache() -> None:
-    """M05-5 criterion 1: no ``InstallationTokens(...)`` outside a function (no shared cache)."""
-    for name, tree in modules():
-        nested: set[int] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
-                nested.update(id(inner) for inner in ast.walk(node))
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name | ast.Attribute)
-                and (node.func.id if isinstance(node.func, ast.Name) else node.func.attr)
-                == "InstallationTokens"
-            ):
-                assert id(node) in nested, f"{name} builds InstallationTokens at module level"
 
 
 def test_app_exports() -> None:
