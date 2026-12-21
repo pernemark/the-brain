@@ -17,6 +17,10 @@ REFUSAL_REASONS: frozenset[str] = frozenset(
         "alias",
         "not_openapi",
         "duplicate_key",
+        "not_text",
+        "not_sql",
+        "too_many_tokens",
+        "too_many_statements",
     }
 )
 
