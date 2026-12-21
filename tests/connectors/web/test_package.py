@@ -11,12 +11,15 @@ import brain.connectors.web as web_package
 
 PACKAGE_DIR = Path(web_package.__file__ or "").parent
 MODULES = sorted(p for p in PACKAGE_DIR.glob("*.py") if p.name != "__init__.py")
+ASYNC_MODULES = ("polite_fetch.py", "site_rules.py", "sitemaps.py")
 
 
 def test_modules_are_pure() -> None:
     assert MODULES, "the package holds modules"
     for path in MODULES:
-        assert path.name.endswith(("_policy.py", "_calc.py")), path.name
+        assert path.name.endswith(("_policy.py", "_calc.py")) or path.name in ASYNC_MODULES, (
+            path.name
+        )
     init = ast.parse((PACKAGE_DIR / "__init__.py").read_text(encoding="utf-8"))
     assert len(init.body) == 1
     node = init.body[0]
@@ -52,6 +55,9 @@ def test_imports_are_stdlib_connector_api_or_own_package(path: Path) -> None:
     for name in _imported(path):
         top = name.split(".")[0]
         assert top != "urllib", f"{path.name} imports urllib"
+        if top == "defusedxml":
+            assert name.startswith("defusedxml.ElementTree") or name == "defusedxml", name
+            continue
         if top == "brain":
             assert name in {"brain.core", "brain.core.connector_api"} or name.startswith(
                 "brain.connectors.web"
@@ -68,6 +74,46 @@ def test_text_ok_is_called_through_the_module(path: Path) -> None:
             assert "text_ok" not in [alias.name for alias in node.names]
         if isinstance(node, ast.FunctionDef):
             assert node.name != "text_ok"
+
+
+def _fetcher_attributes(path: Path) -> list[ast.Attribute]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == "fetcher"]
+
+
+def test_async_modules_reach_the_network_only_through_the_fetcher() -> None:
+    """Only ``PoliteFetcher`` touches ``<source>.fetcher``, and only to call ``get``."""
+    for name in ASYNC_MODULES:
+        path = PACKAGE_DIR / name
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        found = _fetcher_attributes(path)
+        if name != "polite_fetch.py":
+            assert not found, name
+            continue
+        fetcher_calls = [
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and isinstance(n.func.value, ast.Attribute)
+            and n.func.value.attr == "fetcher"
+        ]
+        assert [c.func.attr for c in fetcher_calls if isinstance(c.func, ast.Attribute)] == ["get"]
+        owners = [
+            c.name
+            for c in ast.walk(tree)
+            if isinstance(c, ast.ClassDef) and fetcher_calls[0] in ast.walk(c)
+        ]
+        assert owners == ["PoliteFetcher"]
+
+
+def test_xml_and_gzip_come_only_from_the_safe_modules() -> None:
+    for path in MODULES:
+        for name in _imported(path):
+            assert not name.startswith(("xml", "gzip", "urllib")), (path.name, name)
+            if name.startswith("defusedxml"):
+                assert path.name == "sitemap_policy.py"
+                assert name in {"defusedxml", "defusedxml.ElementTree"}, name
 
 
 def test_no_factory() -> None:

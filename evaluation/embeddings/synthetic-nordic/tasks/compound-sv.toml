@@ -1,0 +1,17 @@
+# SYNTHETIC: original text written for this repository about an invented town. Not a quality benchmark; the language may contain mistakes.
+format = 1
+id = "compound-sv"
+title = "Compound split in a Swedish query"
+origin = "synthetic"
+corpus = "synthetic-nordic"
+caller = "planner"
+work_item = "Find the page that answers a question about the invented town of Ormvik."
+
+[[queries]]
+text = "cykel verkstad"
+
+[[essential]]
+link = "https://bikes.example.org/sv"
+source_type = "web"
+marked_by = "reviewer-a"
+note = "Compound. The page holds cykelverkstad as one word; the query gives the two parts."

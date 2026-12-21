@@ -17,6 +17,8 @@ IDENTITY = "brain.core.identity"
 GUARD = "authenticate"
 ADAPTER_METHODS = frozenset({"principals_for", GUARD})
 # Building scopes or deciding visibility belongs to brain.permissions (ADR 0003 rule 2).
+# The one wrapper that stands in for an adapter (``brain.api.auth_outcome``).
+OBSERVER = ("auth_outcome.py", "Observer")
 DECIDERS = frozenset({"decide", "visible", "Entitlement", "EffectiveScope", "permission_policy"})
 
 
@@ -47,9 +49,33 @@ def _docstrings(tree: ast.Module) -> set[int]:
     return found
 
 
-def violations(source: str, package: str = "brain.api") -> list[str]:
-    """Each forbidden use in ``source``, as ``<line>: <what>``."""
+def _observer_nodes(name: str, tree: ast.Module) -> set[int]:
+    """The two nodes the outcome observer may hold (M12-10 decision 5): its own ``authenticate``
+    method, handed to the guard in place of the adapter, and the one ``self._adapter.authenticate``
+    in it. Only in :data:`OBSERVER`'s module and class."""
+    allowed: set[int] = set()
+    if name != OBSERVER[0]:
+        return allowed
+    for cls in tree.body:
+        if not isinstance(cls, ast.ClassDef) or cls.name != OBSERVER[1]:
+            continue
+        for method in cls.body:
+            if isinstance(method, ast.AsyncFunctionDef) and method.name == GUARD:
+                allowed.add(id(method))
+                allowed |= {
+                    id(node)
+                    for node in ast.walk(method)
+                    if isinstance(node, ast.Attribute)
+                    and node.attr == GUARD
+                    and _dotted(node.value) == "self._adapter"
+                }
+    return allowed
+
+
+def violations(source: str, package: str = "brain.api", name: str = "") -> list[str]:
+    """Each forbidden use in ``source`` (the module ``name``), as ``<line>: <what>``."""
     tree = ast.parse(source)
+    observer = _observer_nodes(name, tree)
     guards: set[str] = set()  # local names bound to brain.core.identity.authenticate
     modules: set[str] = {IDENTITY}  # dotted names that refer to the module brain.core.identity
     found: list[str] = []
@@ -74,6 +100,8 @@ def violations(source: str, package: str = "brain.api") -> list[str]:
     docstrings = _docstrings(tree)
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 0)
+        if id(node) in observer:
+            continue
         if isinstance(node, ast.Attribute) and node.attr in ADAPTER_METHODS:
             if not (node.attr == GUARD and _dotted(node.value) in modules):
                 found.append(f"{line}: attribute .{node.attr} on an adapter")
@@ -115,13 +143,50 @@ def test_the_api_package_is_scanned() -> None:
 
 @pytest.mark.parametrize("path", api_modules(), ids=lambda path: path.name)
 def test_api_modules_use_only_the_guards(path: Path) -> None:
-    assert violations(path.read_text(encoding="utf-8")) == []
+    assert violations(path.read_text(encoding="utf-8"), name=path.name) == []
+
+
+_OBSERVER = (
+    "class Observer:\n"
+    "    async def authenticate(self, credentials):\n"
+    "        return await self._adapter.authenticate(credentials)\n"
+)
+OBSERVER_BAD = {
+    "observer in another module": ("run_identity.py", _OBSERVER),
+    "another class": ("auth_outcome.py", _OBSERVER.replace("Observer", "Spy")),
+    "another adapter": ("auth_outcome.py", _OBSERVER.replace("self._adapter", "self._other")),
+    "principals_for": (
+        "auth_outcome.py",
+        _OBSERVER
+        + "    async def m(self, i):\n        return await self._adapter.principals_for(i)\n",
+    ),
+    "a second call elsewhere": (
+        "auth_outcome.py",
+        _OBSERVER
+        + "    async def again(self, c):\n        return await self._adapter.authenticate(c)\n",
+    ),
+    "a module-level call": (
+        "auth_outcome.py",
+        _OBSERVER + "async def f(a, c):\n    return await a.authenticate(c)\n",
+    ),
+}
+
+
+def test_the_observer_is_allowed_in_its_module_only() -> None:
+    assert violations(_OBSERVER, name="auth_outcome.py") == []
+
+
+@pytest.mark.parametrize(("name", "source"), OBSERVER_BAD.values(), ids=list(OBSERVER_BAD))
+def test_the_observer_exemption_is_narrow(name: str, source: str) -> None:
+    assert violations(source, name=name)
 
 
 def test_run_identity_calls_the_guards() -> None:
-    source = (API_ROOT / "run_identity.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    called = {_dotted(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    # Phase two (the entitlements and the scope) moved to run_scope_in.py (M12-10 decision 9).
+    called: set[str | None] = set()
+    for name in ("run_identity.py", "run_scope_in.py"):
+        tree = ast.parse((API_ROOT / name).read_text(encoding="utf-8"))
+        called |= {_dotted(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
     assert {"authenticate", "map_principals", "intersect"} <= called
     assert {"evaluator.user_entitlement", "evaluator.service_entitlement"} <= called
 

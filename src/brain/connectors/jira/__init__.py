@@ -1,10 +1,11 @@
-"""Jira Data Center connector: permission mapping (M06-5).
+"""Jira Data Center connector: permission mapping (M06-5), client and sync (M06-6).
 
-This package maps what the Data Center REST API reports for a project, an issue or a comment
+The mapping maps what the Data Center REST API reports for a project, an issue or a comment
 (``BROWSE_PROJECTS`` grants, project role actors, the issue security level, comment visibility,
 group memberships, user states, the site anonymous setting) to ``PermissionEvidence`` with
-``jira:`` principals and ``public``. The client, the connector class and its registration are
-later items (M06-6, M06-7); nothing here does I/O, defines a factory or registers.
+``jira:`` principals and ``public``. The connector class and its factory ``create`` are in
+:mod:`brain.connectors.jira.connector`; registration is a later item (M06-7), and nothing here
+registers.
 """
 
 from __future__ import annotations

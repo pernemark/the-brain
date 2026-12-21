@@ -139,3 +139,58 @@ def test_system_directories(root_value: str) -> None:
 @pytest.mark.parametrize("root_value", ["/srv/share", "/variable", "/etcetera/x", "/home/u/s"])
 def test_ordinary_directories(root_value: str) -> None:
     assert config_policy.root_ok(root_value)
+
+
+# --- ``principal_host`` (``docs/work/M04-7.md`` criterion 1, decision 2) -------------------
+
+HOSTS_REFUSED: dict[str, object] = {
+    "empty": "",
+    "upper case": "Share.test",
+    "trailing dot": "share.test.",
+    "leading hyphen": "-a.test",
+    "trailing hyphen": "a-.test",
+    "64-character label": "a" * 64 + ".test",
+    "201 characters": ("a" * 49 + ".") * 3 + "a" * 51,
+    "empty label": "a..test",
+    "slash": "a/b.test",
+    "comma": "a,b.test",
+    "space": "a b.test",
+    "non-ASCII letter": "\u00e4.test",
+    "bool": True,
+    "int": 1,
+    "None": None,
+    "newline": "share.test\n",
+}
+
+
+@pytest.mark.parametrize("host", HOSTS_REFUSED.values(), ids=HOSTS_REFUSED.keys())
+async def test_refused_principal_hosts(root: Path, host: object) -> None:
+    await _all_refused(support.source(root, principal_host=host))
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "share.test",
+        "a",
+        "x-1.share.example",
+        "0.test",
+        "a" * 63 + ".test",
+        ("a" * 49 + ".") * 3 + "a" * 50,
+    ],
+)
+async def test_accepted_principal_hosts(root: Path, host: str) -> None:
+    write(root, "a.txt")
+    src = support.source(root, principal_host=host)
+    assert config_policy.parse(src.config).principal_host == host
+    assert len((await support.discover(src)).items) == 1
+
+
+def test_host_lengths() -> None:
+    assert len(HOSTS_REFUSED["201 characters"]) == 201  # type: ignore[arg-type]
+    assert config_policy.host_ok(("a" * 49 + ".") * 3 + "a" * 50)
+    assert not config_policy.host_ok(("a" * 49 + ".") * 3 + "a" * 51)
+
+
+def test_without_principal_host_the_host_is_none(root: Path) -> None:
+    assert config_policy.parse(support.source(root).config).principal_host is None

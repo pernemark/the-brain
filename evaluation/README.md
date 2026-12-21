@@ -40,3 +40,6 @@ One TOML file `<id>.toml` per task, all keys required unless marked optional, no
 The 20 benchmark tasks go under `evaluation/tasks/` with `origin = "public-corpus"` and the corpus
 label of the public benchmark corpus (an owner-gated item). `load_tasks(Path("evaluation/tasks"))`
 must load them.
+
+Embedding models are evaluated on English and Nordic text with the same task files plus a set
+file that gives each document and query a language: see `evaluation/embeddings/README.md`.

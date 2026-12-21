@@ -20,7 +20,9 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from brain.api.rate_limiter import RateLimiter
 from brain.api.refusals import invalid_request
+from brain.api.request_metrics import UNMATCHED, RequestMetrics
 from brain.api.run_identity import ConnectionFactory, RunIdentityConfig, install
 from brain.api.run_reads import ReadSettings
 from brain.api.snapshot import Connection
@@ -42,6 +44,13 @@ def _request_id_from(header_value: str | None) -> str:
     if header_value is not None and _REQUEST_ID_RE.fullmatch(header_value):
         return header_value
     return str(uuid.uuid4())
+
+
+def _route(request: Request) -> str:
+    """The matched route's path template (set by the router), never the raw path."""
+    route = request.scope.get("route")
+    path = getattr(route, "path", None)
+    return path if type(path) is str else UNMATCHED
 
 
 class PoolClosed(Exception):
@@ -94,6 +103,7 @@ def create_app(
     authenticator: CallerAuthenticator | None = None,
     mapping_provider: MappingProvider | None = None,
     connections: ConnectionFactory | None = None,
+    metrics: RequestMetrics | None = None,
 ) -> FastAPI:
     """Build the app. ``checks`` default to ``default_checks(settings)``.
 
@@ -101,6 +111,10 @@ def create_app(
     (``brain.api.run_identity``); the mechanism is a deployment decision, and without an
     authenticator every run is refused (401). ``connections`` defaults to the service's pool,
     opened in the lifespan. No route here returns content (M10).
+
+    Every run is rate limited before authentication by a limiter built from ``settings``; there is
+    no switch that turns it off. ``metrics`` is the request recorder (a new one by default): a
+    composition root passes its own to read ``samples()``. No route here serves them.
     """
     readiness: Mapping[str, Check] = default_checks(settings) if checks is None else checks
     pool: _Pool | None = None
@@ -117,7 +131,16 @@ def create_app(
         openapi_url=None,
         lifespan=None if pool is None else pool.lifespan,
     )
-    install(app, RunIdentityConfig(authenticator, mapping_provider, factory))
+    recorder = RequestMetrics() if metrics is None else metrics
+    config = RunIdentityConfig(
+        authenticator,
+        mapping_provider,
+        factory,
+        limiter=RateLimiter.from_settings(settings),
+        metrics=recorder,
+        run_timeout=settings.api_run_timeout_seconds,
+    )
+    install(app, config)
     app.state.run_reads = ReadSettings(
         evaluator.freshness_from_settings(settings), evaluator.cache_from_settings(settings)
     )
@@ -146,14 +169,18 @@ def create_app(
                 )
                 response = JSONResponse({"status": "error"}, status_code=500)
             response.headers[REQUEST_ID_HEADER] = request_id
+            seconds = time.perf_counter() - started
+            route = _route(request)
+            recorder.request(route, request.method, response.status_code, seconds)
             _log.info(
                 "request",
                 extra={
                     "fields": {
                         "method": request.method,
                         "path": request.url.path,
+                        "route": route,
                         "status": response.status_code,
-                        "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                        "duration_ms": round(seconds * 1000, 2),
                     }
                 },
             )

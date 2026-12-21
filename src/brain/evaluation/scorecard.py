@@ -10,7 +10,8 @@ from typing import Final
 
 from brain.core.exact_types import is_exactly
 from brain.evaluation import scorecard_calc as calc
-from brain.evaluation.run_record import RUN_FORMAT, InvalidRun, RecordedRun
+from brain.evaluation.run_check import check_run_belongs
+from brain.evaluation.run_record import InvalidRun, RecordedRun
 from brain.evaluation.scorecard_markdown import render_markdown
 from brain.evaluation.tasks import TaskSet
 
@@ -57,14 +58,7 @@ def score(
     suite_disclosures: int | None = None,
     lag: Sequence[Lag] = (),
 ) -> Scorecard:
-    expected = [(t.id, i) for t in tasks.tasks for i in range(len(t.queries))]
-    if (
-        run.format != RUN_FORMAT
-        or run.task_set_digest != tasks.digest
-        or run.corpus != tasks.corpus
-        or [(q.task, q.index) for q in run.queries] != expected
-    ):
-        raise InvalidRun("the recorded run does not belong to this task set")
+    check_run_belongs(tasks, run)
     if suite_disclosures is not None and (
         not is_exactly(suite_disclosures, int) or suite_disclosures < 0
     ):

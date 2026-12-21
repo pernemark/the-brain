@@ -9,7 +9,12 @@ Read from ``source.config`` on every call, never cached. Keys (ASCII):
   checked by the local backend when it opens the share (``os.path.realpath`` is I/O);
 - ``base_url``: required, :func:`brain.connectors.files.links_policy.base_url_ok`;
 - ``name``: optional collection name, non-blank, passing ``text_ok`` at ``MAX_TITLE_BYTES``;
-- ``page_size``: optional, exactly ``int`` from 1 to 1000 (default 100).
+- ``page_size``: optional, exactly ``int`` from 1 to 1000 (default 100);
+- ``principal_host``: optional (``docs/work/M04-7.md`` decision 2), the host or identity domain
+  whose numeric user and group ids the share's owners and ACLs use, declared by the operator and
+  never derived: exactly ``str``, a lower-case ASCII DNS name of 1 to 200 characters, labels of
+  ``[a-z0-9-]`` of 1 to 63 characters not starting or ending with ``-``, joined by single ``.``.
+  Without it ``permissions`` reports no evidence.
 
 Anything else (an unknown key, a missing required key, a value of the wrong exact type or one that
 fails its rule) raises :class:`~brain.connectors.files.errors.ConfigError`, whose fixed text names
@@ -19,6 +24,7 @@ roots is a follow-up (M12).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -27,13 +33,16 @@ from brain.connectors.files.errors import ConfigError
 from brain.core import connector_api
 
 BACKENDS = ("local",)
-KEYS = frozenset({"backend", "root", "base_url", "name", "page_size"})
+KEYS = frozenset({"backend", "root", "base_url", "name", "page_size", "principal_host"})
 REQUIRED = {"local": frozenset({"backend", "root", "base_url"})}
 FORBIDDEN = ("/proc", "/sys", "/dev", "/run", "/var/run", "/etc", "/boot")
 DEFAULT_NAME = "share"
 DEFAULT_PAGE_SIZE = 100
 MAX_PAGE_SIZE = 1000
 MAX_ROOT_BYTES = 4096
+MAX_HOST_CHARS = 200
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -43,6 +52,16 @@ class ShareConfig:
     base_url: str
     name: str
     page_size: int
+    principal_host: str | None = None
+
+
+def host_ok(value: object) -> bool:
+    """True for a lower-case ASCII DNS name of 1 to 200 characters (decision 2)."""
+    return (
+        type(value) is str
+        and 1 <= len(value) <= MAX_HOST_CHARS
+        and _HOST.fullmatch(value) is not None
+    )
 
 
 def root_ok(root: object) -> bool:
@@ -88,11 +107,13 @@ def _parse(config: Mapping[str, object]) -> ShareConfig | None:
     page_size = _page_size(config["page_size"]) if "page_size" in keys else DEFAULT_PAGE_SIZE
     if not root_ok(root) or not links_policy.base_url_ok(base_url):
         return None
-    if name is None or page_size is None:
+    host = config["principal_host"] if "principal_host" in keys else None
+    if name is None or page_size is None or ("principal_host" in keys and not host_ok(host)):
         return None
     assert type(root) is str  # checked above
     assert type(base_url) is str
-    return ShareConfig(backend, root, base_url, name, page_size)
+    assert host is None or type(host) is str
+    return ShareConfig(backend, root, base_url, name, page_size, host)
 
 
 def parse(config: Mapping[str, object]) -> ShareConfig:

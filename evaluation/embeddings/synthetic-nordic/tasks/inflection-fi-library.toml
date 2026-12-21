@@ -1,0 +1,17 @@
+# SYNTHETIC: original text written for this repository about an invented town. Not a quality benchmark; the language may contain mistakes.
+format = 1
+id = "inflection-fi-library"
+title = "Inflected Finnish query"
+origin = "synthetic"
+corpus = "synthetic-nordic"
+caller = "planner"
+work_item = "Find the page that answers a question about the invented town of Ormvik."
+
+[[queries]]
+text = "kirjastossa lainaaminen"
+
+[[essential]]
+link = "https://library.example.org/fi"
+source_type = "web"
+marked_by = "reviewer-a"
+note = "Finnish inflection. The query holds kirjastossa (in the library); the page holds the base form kirjasto in other cases."

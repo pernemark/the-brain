@@ -137,6 +137,46 @@ endpoint; with the optional `BRAIN_EMBEDDINGS_QUERY_PREFIX` and `BRAIN_EMBEDDING
 Tests need no service: `brain.testing.embeddings_stand_in.EmbeddingsStandIn` serves the same interface on `127.0.0.1` with
 scripted faults, and `tests/core/test_embedder_contract.py` runs one contract against the fake and the adapter over it.
 
+## API limits and the run hold bound
+
+The caller-facing API (`brain.api`) limits each client before the authenticator is called, and bounds how long a run may hold
+its pooled connection (M12-10). Settings:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `BRAIN_API_RATE_LIMIT_PER_SECOND` | 20 | Requests a second per client key (refill of the request bucket) |
+| `BRAIN_API_RATE_LIMIT_BURST` | 40 | Size of the request bucket |
+| `BRAIN_API_AUTH_FAILURE_PER_SECOND` | 0.2 | Failed authentications a second per client key (12 a minute) |
+| `BRAIN_API_AUTH_FAILURE_BURST` | 10 | Size of the failure bucket |
+| `BRAIN_API_RATE_LIMIT_CLIENTS` | 10000 | Client keys kept in memory (least recently used, only idle keys are evicted) |
+| `BRAIN_API_TRUSTED_PROXIES` | empty | Networks (JSON list, at most 64) whose `X-Forwarded-For` is read |
+| `BRAIN_API_RUN_TIMEOUT_SECONDS` | 10 | Hold bound of one run: borrow, snapshot, scope and read (503 past it) |
+
+- **Per process.** Limits are kept in each process, so N replicas allow N times the rate. An ingress may add its own limit, and
+  an attack spread over many IPv6 /64 prefixes is the ingress's job.
+- **Client key.** The peer address, an IPv6 address cut to its /64. Set `BRAIN_API_TRUSTED_PROXIES` only to the ingress's own
+  addresses: then the rightmost `X-Forwarded-For` entry that is not a trusted proxy is the client. A joined header longer than
+  2048 characters or with more than 32 entries, or with any entry that is not an address, falls back to the peer.
+- **Full table.** When the table is full of busy keys (an attacker holding many /64 prefixes can do this), new clients share one
+  overflow pair of buckets, and a few failed authentications there give a 429 to valid credentials too.
+- **One trusted-proxy setting.** `BRAIN_API_TRUSTED_PROXIES` is the only one. `python -m brain.api` turns uvicorn's own
+  proxy-header handling off (`proxy_headers=False`, no `forwarded_allow_ips`), so `FORWARDED_ALLOW_IPS` and uvicorn's
+  `--proxy-headers` have no effect; a server started another way must do the same, or a header picks the rate-limit key.
+- **Transition addresses.** IPv6 transition addresses (NAT64 `64:ff9b::/96`, 6to4 `2002::/16`, Teredo `2001::/32`) are cut
+  to their /64 like any IPv6 address: all clients behind one NAT64 gateway or one Teredo server share a key, and a 6to4
+  key is the /64 under the embedded IPv4 address, not that address.
+- **`unknown` entries.** A proxy that writes `unknown` into `X-Forwarded-For` makes the header unparsable, so its clients
+  share the proxy's own key (fails closed: they are limited together, never by a header).
+- **No peer.** Clients on a Unix socket, or with no peer address, all share the `unknown` key, so one of them can exhaust it
+  for all: serve over TCP behind a trusted proxy instead.
+- **In flight.** A failure token is taken before the authenticator is called and given back once the outcome is `ok`, `error`,
+  `timeout` or `unconfigured`, so a client has at most the failure burst of authentications in flight at once.
+- **Answers.** An empty bucket is a fixed `429` with `Retry-After` (whole seconds, at most a day), before any connection is
+  borrowed. The `authentication` log record (outcome and `client_bucket`) and the per-process `RequestMetrics`
+  (`brain.api.request_metrics`) are for operators; no route of the caller-facing app serves the metrics.
+- **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
+  the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
+
 ## Container image
 
 ```bash

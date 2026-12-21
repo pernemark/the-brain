@@ -12,13 +12,16 @@ The caller raises it outside any ``except`` block with ``from None``, so it carr
   echoes the input).
 - 403 ``forbidden``: an unknown or disabled service identity.
 - 404 ``not_found``: every invisible or missing item, and a path id that does not parse.
-- 503 ``unavailable``: anything that failed during the run.
+- 503 ``unavailable``: anything that failed during the run, a run over its hold bound included.
+- 429 ``rate_limited`` (also ``Retry-After``, whole seconds, at least 1): the client's rate limit,
+  checked before anything else of the request is read (``brain.api.rate_limiter``).
 
 Every refusal carries ``Cache-Control: no-store``.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Final
 
 from fastapi import HTTPException
@@ -29,6 +32,9 @@ UNAVAILABLE: Final = "unavailable"
 INVALID_SOURCES: Final = "invalid_sources"
 NOT_FOUND: Final = "not_found"
 INVALID_REQUEST: Final = "invalid_request"
+RATE_LIMITED: Final = "rate_limited"
+# Retry-After is capped, so a bucket that will never refill still gives a finite whole number.
+MAX_RETRY_AFTER: Final = 86_400
 
 NO_STORE: Final = "no-store"
 _COMMON: Final = {"Cache-Control": NO_STORE}
@@ -61,3 +67,14 @@ def not_found() -> HTTPException:
 def invalid_request() -> HTTPException:
     """The one answer for request parameters that do not validate. Echoes nothing."""
     return _fixed(400, INVALID_REQUEST)
+
+
+def rate_limited(retry_after: float) -> HTTPException:
+    """The one answer for a client over its rate limit: 429 with ``Retry-After`` in whole seconds
+    (rounded up, at least 1, at most :data:`MAX_RETRY_AFTER`). The value depends only on the
+    bucket's state."""
+    if math.isfinite(retry_after):
+        seconds = min(MAX_RETRY_AFTER, max(1, math.ceil(retry_after)))
+    else:
+        seconds = MAX_RETRY_AFTER
+    return HTTPException(429, detail=RATE_LIMITED, headers={**_COMMON, "Retry-After": str(seconds)})
