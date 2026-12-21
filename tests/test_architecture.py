@@ -340,15 +340,22 @@ def check_s3_client(root: Path) -> list[Violation]:
     return found
 
 
+def mentions_coverage(name: str) -> bool:
+    """A name that can stand for the raw counts (the pure ``coverage_policy`` is allowed)."""
+    lowered = name.lower()
+    return "coverage" in lowered and lowered != "coverage_policy"
+
+
 def check_coverage_counts(root: Path) -> list[Violation]:
     """Only ``brain.core``, ``brain.permissions`` and ``brain.testing`` may reach the raw counts.
 
     Every other module (``api``, ``config``, any package added later) may not import
     ``brain.core.coverage``, import ``brain`` or ``brain.core`` as a package (which would let
-    ``core.coverage`` be reached by attribute), use a dynamic import without a literal name, name
-    the attribute ``coverage``, or hold a string that mentions coverage (a query, a name given to
-    ``getattr``). A name built from pieces that each avoid the word is not caught here; review
-    reads the diff of any caller-facing module for it.
+    ``core.coverage`` be reached by attribute), use a dynamic import without a literal name, use
+    a name, attribute or import alias that mentions coverage (``from brain.core.item_writes import
+    coverage as c`` included: a module may re-export it), or hold a string that mentions coverage
+    (a query, a name given to ``getattr``). A name built from pieces that each avoid the word is
+    not caught here; review reads the diff of any caller-facing module for it.
     """
     found: list[Violation] = []
     for path, shown, tree in modules(root):
@@ -366,8 +373,19 @@ def check_coverage_counts(root: Path) -> list[Violation]:
             elif ref.name in PACKAGE_IMPORTS or ref.name == "brain.core.*":
                 add(ref.line, f"imports {ref.name}, which reaches {RAW_COVERAGE_MODULE}")
         for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and node.attr == "coverage":
-                add(node.lineno, "attribute coverage")
+            if isinstance(node, ast.Attribute) and mentions_coverage(node.attr):
+                add(node.lineno, f"attribute {node.attr}")
+            elif isinstance(node, ast.Name) and mentions_coverage(node.id):
+                add(node.lineno, f"name {node.id}")
+            elif isinstance(node, ast.ImportFrom) and any(
+                mentions_coverage(part) for part in (node.module or "").split(".")
+            ):
+                add(node.lineno, f"imports from {node.module}")
+            elif isinstance(node, ast.alias) and any(
+                mentions_coverage(part)
+                for part in [*node.name.split("."), *(node.asname or "").split(".")]
+            ):
+                add(getattr(node, "lineno", 0), f"imports {node.name} as {node.asname}")
             elif (
                 isinstance(node, ast.Constant)
                 and isinstance(node.value, str)
@@ -722,7 +740,9 @@ def test_coverage_counts_rule_fails_on_an_import_of_the_recorder(
     tmp_path: Path, package: str, source: str
 ) -> None:
     root = build_tree(tmp_path, {f"{package}/x.py": source})
-    assert [v.rule for v in check_coverage_counts(root)] == ["coverage-counts"]
+    found = check_coverage_counts(root)
+    assert found
+    assert {v.rule for v in found} == {"coverage-counts"}
 
 
 @pytest.mark.parametrize("name", RAW_COVERAGE_NAMES)
@@ -744,6 +764,14 @@ def test_coverage_counts_rule_fails_on_a_query_of_the_raw_view_or_table(
         "import brain.core\nx = brain.core.coverage\n",
         "from brain.core import *\n",
         "x = core.coverage\n",
+        "from brain.core.item_writes import coverage\n",
+        "from brain.core.item_writes import coverage as c\nx = c.counts\n",
+        "from brain.core import item_writes as coverage\n",
+        "import brain.core.item_writes as coverage_module\n",
+        "x = coverage_counts_for(1)\n",
+        "x = coverage_summary(1)\n",
+        "from brain.core.coverage_view import x\n",
+        "x = something.coverage_items\n",
         'x = getattr(core, "coverage")\n',
         'q = "SELECT * FROM " + "coverage_" + "counts"\n',
         'q = f"SELECT * FROM coverage_{x}"\n',
