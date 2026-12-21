@@ -109,7 +109,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-6 | #122 | `operations` | M12-5, M08-3, M05-7, M08-5 | - | purge of deleted and retired content under a retention policy |
 | M12-7 | #123 | `core` | M02-12 | yes | per-source secret allow-list bound by the operator |
 | M12-8 | #124 | `operations` | M09-1, M12-7 | yes | source onboarding with validation, secret binding and dry run |
-| M12-9 | #125 | `core` | M02-6 | - | stale sync-run sweep and retention of finished jobs |
+| M12-9 | #125 | `core` | M02-6, M04-11 | - | stale sync-run sweep and retention of finished jobs |
 | M12-10 | #126 | `api` | M10-1 | - | rate limit before authentication and request metrics |
 | M12-11 | #127 | `operations` | M09-1, M04-12, M10-7 | - | Kubernetes and OpenShift manifests with a separate migration job |
 
@@ -417,6 +417,8 @@ Findings with no work item yet. The Architect turns each into an item, or folds 
 - M12: a rate limit before authentication (per client, before the authenticator is called), so the authenticator cannot be used to probe credentials at speed. From the M03-3 Security review (PR #45, note S5). Item: M12-10.
 - M12: the identity guard turns every authenticator error into one 401 (fail closed, correct for the caller); operators need a metric or log field that tells an authenticator infrastructure failure from an authentication failure, never visible to the caller and never holding the adapter's text. From the M03-3 Architect review (PR #45, note N3). Item: M12-10.
 - M12, job queue: `succeeded` and `dead` rows are never removed, and their idempotency keys must outlive the due time they deduplicate (`sync:<source_id>:<due time>`); a retention rule for finished jobs that keeps each key at least until its due time can no longer be enqueued again, and a rework of the lease query (`_LEASE` and `_BURY`) if the expired-lease scan still does not use `jobs_expired_lease_idx` (added by M02-5, `docs/work/M02-5.md`, amendment M02-11 3) at production queue sizes. Lease and retry times come from each process's clock: a deployment on several hosts needs synchronised clocks. From the M02-4 reviews (PR #46). Item: M12-9.
+- ADRs (non-blocking): `docs/adr/README.md` says an accepted ADR is immutable and is superseded by a new one, but M02-13 chose an in-place dated amendment for ADR 0003 (frozen text untouched), which M09-1 adds. Either the README says "or amended by a dated section at its end", or ADR 0003 is superseded by a new ADR; a docs item holding `docs/adr/README.md` (shared) decides. From the M09-1 prepare (`docs/work/M09-1.md`, "Out of scope / follow-ups").
+- Connectors and the secrets directory: a connector that opens files under the secrets directory with `open` bypasses every secret reader, and M12-7's binding with it. No architecture rule forbids filesystem access in `brain.connectors` (M04-1's `network` rule covers network and process calls only); a core item adds one, with a named exemption for the file-share connectors' contained reads. From the M12-7 prepare (`docs/work/M12-7.md`, "Out of scope / follow-ups").
 
 ## Waiting for the owner
 
