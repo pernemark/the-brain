@@ -170,6 +170,25 @@ BAD_PATHS = [
     "a\u00a0b",
     "docs/e\u0301.md",
     "\u3164",
+    # round 3: the structural rules also hold on the NFKC-folded form
+    "C\uff1a/x",  # fullwidth colon
+    "\uff23:/x",  # fullwidth letter
+    "\uff43\uff1ax.md",
+    "a\u2100b",  # account of: folds to a/c
+    "\u2101",
+    "docs/\u2105",  # care of
+    "\u2106/x",
+    "docs/. /x",
+    "docs/.. /x",
+    "docs/ ../x",
+    ". ",
+    "docs/.\u0301/x",
+    "docs/..\u0307/x",
+    "docs/.\u0307",
+    "docs/\u3002\u3002/x",
+    "\u3002/a",
+    "docs/\uff61/x",
+    "docs/\uff0e\u3002/x",
 ]
 
 
@@ -225,6 +244,12 @@ def test_a_first_segment_with_a_drive_letter_is_refused(drive: str) -> None:
         "docs/a..b",
         "docs/\u00e9.md",  # NFC
         "docs/a  b.md",
+        "docs/\ufb01le.md",  # a ligature folds to "file.md": checked, not required
+        "docs/x\u00b2.md",  # a superscript
+        "docs/\uff21.md",  # a fullwidth letter in a name
+        "docs/a. b.md",
+        "docs/.\u00e9",  # a dot then a letter with an accent (NFC)
+        "1\uff1ax",  # folds to "1:x", which is no drive letter
     ],
 )
 def test_ordinary_paths_pass(good: str) -> None:
