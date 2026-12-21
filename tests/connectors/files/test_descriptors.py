@@ -7,6 +7,7 @@ on each error path, and after a cancelled ``fetch`` once its worker thread has f
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import threading
 from pathlib import Path
@@ -15,10 +16,12 @@ from typing import Any
 import anyio
 import pytest
 from tests.connectors.files import support
+from tests.connectors.files.recorder import OsRecorder
 from tests.connectors.files.support import file_id, open_fds, write
 
 from brain.connectors.files import FileShareConnector, local_read
 from brain.connectors.files.backend import BackendFailure
+from brain.connectors.files.errors import ListingFailed
 from brain.core.connector_api import ConnectorError, ItemRef
 
 pytestmark = pytest.mark.anyio
@@ -79,6 +82,34 @@ async def test_error_paths_close_everything(
     await _same_count(lambda: connector.discover(missing))
     await _same_count(lambda: connector.changes(missing, None))
     await _same_count(lambda: connector.fetch(missing, refs[0]))
+
+
+async def test_listing_errors_close_everything(
+    root: Path, recorder: OsRecorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory that cannot be opened, and a lookup that fails inside an opened directory."""
+    write(root, "a/b/locked/c.txt", b"content")
+    write(root, "a/b/broken/d.txt", b"content")
+    real_open, real_stat = recorder.open, recorder.stat
+
+    def opener(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if path == b"locked":
+            raise PermissionError(errno.EACCES, "denied")
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    def stat(path: Any, **kwargs: Any) -> Any:
+        if path == b"d.txt":
+            raise OSError(errno.EIO, "input/output error")
+        return real_stat(path, **kwargs)
+
+    monkeypatch.setattr(recorder, "open", opener)
+    monkeypatch.setattr(recorder, "stat", stat)
+    connector = FileShareConnector()
+    src = support.source(root)
+    await _same_count(lambda: connector.discover(src))
+    await _same_count(lambda: connector.changes(src, None))
+    with pytest.raises(ListingFailed):
+        await connector.discover(src)
 
 
 async def test_a_cancelled_fetch_closes_everything(

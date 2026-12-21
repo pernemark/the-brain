@@ -10,6 +10,7 @@ through a test-local ``Registry``/``CheckedConnector``, has no refused entry
 from __future__ import annotations
 
 import os
+import tempfile
 import time
 import uuid
 from collections.abc import Iterator
@@ -172,4 +173,13 @@ def umask_zero() -> Iterator[None]:
 
 
 def is_root() -> bool:
-    return os.geteuid() == 0
+    """True when this process reads a file whatever its mode (root, or ``CAP_DAC_OVERRIDE``)."""
+    with tempfile.TemporaryDirectory() as directory:
+        probe = Path(directory) / "probe"
+        probe.write_bytes(b"")
+        probe.chmod(0)
+        try:
+            os.close(os.open(probe, os.O_RDONLY))
+        except PermissionError:
+            return False
+        return True

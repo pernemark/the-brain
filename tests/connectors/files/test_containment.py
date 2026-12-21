@@ -249,13 +249,15 @@ async def test_two_files_swapped_between_changes_and_fetch(
     assert recorder.violations == []
 
 
-async def test_a_different_volume_on_the_opened_file_is_refused(
+async def test_a_file_on_another_volume_is_refused(
     root: Path, recorder: OsRecorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """``f`` shows another ``st_dev`` everywhere (listing, both descriptors, the re-check), as a
+    file mounted over a name inside the root would: only the root-volume check refuses it."""
     write(root, "f", b"content")
     src = support.source(root)
     ref = ItemRef(file_id(root / "f"), "f")
-    real_fstat = recorder.fstat
+    real_fstat, real_stat = recorder.fstat, recorder.stat
 
     class Moved:
         def __init__(self, status: os.stat_result) -> None:
@@ -267,9 +269,37 @@ async def test_a_different_volume_on_the_opened_file_is_refused(
 
     def fstat(fd: int) -> Any:
         status = real_fstat(fd)
-        return Moved(status) if fd in recorder.path_fds else status
+        return Moved(status) if fd in recorder.path_fds or fd in recorder.read_fds else status
+
+    def stat(path: Any, **kwargs: Any) -> Any:
+        status = real_stat(path, **kwargs)
+        return Moved(status) if path == b"f" else status
 
     monkeypatch.setattr(recorder, "fstat", fstat)
+    monkeypatch.setattr(recorder, "stat", stat)
     with pytest.raises(ItemUnavailable):
         await support.fetch(src, ref, guard=False)
+    assert recorder.reads == []
+    listed = support.ids(await support.discover(src, guard=False))
+    assert listed["f"][1:] == ("skipped", "other_filesystem")
+
+
+async def test_a_hard_link_made_between_open_and_reopen(
+    root: Path, outside: Path, recorder: OsRecorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(root, "f", b"content")
+    _wrap(monkeypatch, "reopen", lambda: os.link(root / "f", outside / "second"))
+    with pytest.raises(ItemUnavailable):
+        await support.fetch(support.source(root), ItemRef(file_id(root / "f"), "f"), guard=False)
+    assert recorder.reads == []
+
+
+async def test_a_hard_link_removed_between_open_and_reopen(
+    root: Path, outside: Path, recorder: OsRecorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(root, "f", b"content")
+    os.link(root / "f", outside / "second")
+    _wrap(monkeypatch, "reopen", lambda: (outside / "second").unlink())
+    with pytest.raises(ItemUnavailable):
+        await support.fetch(support.source(root), ItemRef(file_id(root / "f"), "f"), guard=False)
     assert recorder.reads == []

@@ -175,8 +175,12 @@ class BackendConformance:
                 await backend.read_file(("missing",), 1, 1000)
             with pytest.raises(Vanished):
                 await backend.read_file(("d", "missing"), 1, 1000)
-            with pytest.raises(Vanished):
+            with pytest.raises(Vanished) as raised:
                 await backend.list_directory(("missing",))
+        # Backend errors carry no text, no arguments and no chain (an OSError holds a name).
+        assert raised.value.args == ()
+        assert raised.value.__cause__ is None
+        assert raised.value.__context__ is None
 
     async def test_a_rename_keeps_the_id(self, share: ShareUnderTest) -> None:
         share.writer.file("old", CONTENT)

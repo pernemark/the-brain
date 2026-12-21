@@ -56,7 +56,10 @@ OTHERS: dict[str, dict[str, object]] = {
 }
 
 
-async def _all_refused(src: Source) -> None:
+async def _all_refused(src: Source, pure: bool = True) -> None:
+    if pure:  # the pure rule first: a mutant accepting a system directory fails before any I/O
+        with pytest.raises(ConfigError):
+            config_policy.parse(src.config)
     connector = FileShareConnector()
     for call in (
         lambda: connector.discover(src),
@@ -90,7 +93,7 @@ async def test_a_root_through_a_symbolic_link(tmp_path: Path) -> None:
     real = tmp_path.resolve() / "real"
     write(real / "share", "a.txt")
     (tmp_path.resolve() / "link").symlink_to(real)
-    await _all_refused(support.source(tmp_path.resolve() / "link" / "share"))
+    await _all_refused(support.source(tmp_path.resolve() / "link" / "share"), pure=False)
     # The same tree through its canonical path is accepted.
     assert len((await support.discover(support.source(real / "share"))).items) == 1
 
