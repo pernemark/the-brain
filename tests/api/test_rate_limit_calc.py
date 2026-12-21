@@ -104,3 +104,12 @@ def test_peek_changes_nothing_and_refund_is_capped() -> None:
     assert bucket == Bucket(1.0, 0.0)
     assert refund(Bucket(3.5, 0.0), 0.0, RATE, BURST, 1).tokens == BURST
     assert refund(Bucket(1.0, 0.0), 0.0, RATE, BURST, 1).tokens == 2.0
+
+
+@pytest.mark.parametrize("cost", [1, 2, BURST])
+def test_a_bucket_a_hair_short_is_refused(cost: int) -> None:
+    # No tolerance: the largest float below ``cost`` is not enough.
+    short = Bucket(math.nextafter(float(cost), 0.0), 5.0)
+    assert peek(short, 5.0, RATE, BURST, cost)[0] is False
+    assert take(short, 5.0, RATE, BURST, cost)[1] is False
+    assert peek(Bucket(float(cost), 5.0), 5.0, RATE, BURST, cost) == (True, 0.0)

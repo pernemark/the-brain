@@ -7,6 +7,7 @@ Unit cases drive ``RateLimiter`` directly with an injected clock; the cases thro
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from typing import Any
 
 import pytest
@@ -73,14 +74,22 @@ def test_the_token_is_kept_for_the_clients_own_failures_and_unknown_outcomes(
 
 
 def test_a_second_settle_does_nothing() -> None:
-    limiter, clock = make()
+    limiter, clock = make(dataclasses.replace(LIMITS, burst=100))
     first = admitted(limiter.admit(KEY, clock()))
     for _ in range(LIMITS.failure_burst - 1):
         limiter.settle(admitted(limiter.admit(KEY, clock())), "rejected", clock())
     limiter.settle(first, "ok", clock())
     limiter.settle(first, "ok", clock())  # would give a second token back
-    admitted(limiter.admit(KEY, clock()))
-    assert isinstance(limiter.admit(KEY, clock()), Throttled)
+    last = admitted(limiter.admit(KEY, clock()))
+    refused = limiter.admit(KEY, clock())
+    assert isinstance(refused, Throttled)
+    assert refused.bucket == "failures"
+    limiter.settle(last, "rejected", clock())
+    limiter.settle(last, "rejected", clock())
+    # Nothing is in flight: the entry is idle again once its buckets refill.
+    clock.advance(60)
+    assert limiter._idle(limiter._entry(KEY, clock()), clock())
+    assert limiter._entry(KEY, clock()).pending == 0
 
 
 def test_admissions_in_flight_hold_their_tokens() -> None:

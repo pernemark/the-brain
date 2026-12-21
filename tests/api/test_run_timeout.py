@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -24,6 +24,7 @@ from brain.api.snapshot import (
     snapshot,
     timeout_ms,
 )
+from brain.config import Settings
 from tests.api.limit_support import READ, RUN, Limited, fields, limited
 from tests.api.read_support import pool_settings, query_text
 from tests.api.run_support import UNAVAILABLE_BODY, AConn, new_source
@@ -33,6 +34,13 @@ pytestmark = pytest.mark.anyio
 RUN_TIMEOUTS = "brain_api_run_timeouts_total"
 TIMED_OUT = {"TimeoutError", "QueryCanceled"}
 MARGIN = 1.5  # seconds of scheduling slack on top of a bound
+# The setting's lower bound, set directly; no test lowers the hold bound below it.
+BOUND = Settings(api_run_timeout_seconds=1)
+
+
+async def bounded[T](answer: Awaitable[T]) -> T:
+    """``answer``, failing the test (not hanging it) if the hold bound did not end the run."""
+    return await asyncio.wait_for(answer, 1 + 2 * MARGIN)
 
 
 @pytest.fixture(autouse=True)
@@ -90,7 +98,7 @@ async def test_a_run_over_the_bound_is_503_counted_and_hands_back_a_clean_connec
             before = await settings_of(conn)
         harness.read = sleeping
         started = time.monotonic()
-        response = await harness.get(READ, token)
+        response = await bounded(harness.get(READ, token))
         elapsed = time.monotonic() - started
         assert response.status_code == 503
         assert response.content == UNAVAILABLE_BODY
@@ -112,12 +120,11 @@ async def test_a_run_over_the_bound_is_503_counted_and_hands_back_a_clean_connec
 async def test_a_read_that_never_answers_is_503_within_the_bound(
     db_url: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    harness = limited(db_url)
-    harness.configure(run_timeout=0.3)
+    harness = limited(db_url, BOUND)
     harness.read = hanging
     started = time.monotonic()
-    response = await harness.get(READ, harness.user_token())
-    assert time.monotonic() - started < 0.3 + MARGIN
+    response = await bounded(harness.get(READ, harness.user_token()))
+    assert time.monotonic() - started < 1 + MARGIN
     assert response.status_code == 503
     assert response.content == UNAVAILABLE_BODY
     assert unavailable(caplog, "run read unavailable") == ["TimeoutError"]
@@ -126,8 +133,7 @@ async def test_a_read_that_never_answers_is_503_within_the_bound(
 
 
 async def test_a_read_inside_the_bound_is_unaffected(db_url: str) -> None:
-    harness = limited(db_url)
-    harness.configure(run_timeout=2.0)
+    harness = limited(db_url, Settings(api_run_timeout_seconds=2))
 
     async def short(run: RunSnapshot) -> dict[str, str]:
         await run.conn.execute("SELECT pg_sleep(0.1)")
@@ -173,12 +179,11 @@ def stalling(harness: Limited) -> None:
 async def test_a_scope_that_never_answers_is_503_within_the_bound(
     db_url: str, path: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    harness = limited(db_url)
-    harness.configure(run_timeout=0.3)
+    harness = limited(db_url, BOUND)
     stalling(harness)
     started = time.monotonic()
-    response = await harness.get(path, harness.user_token())
-    assert time.monotonic() - started < 0.3 + MARGIN
+    response = await bounded(harness.get(path, harness.user_token()))
+    assert time.monotonic() - started < 1 + MARGIN
     assert response.status_code == 503
     assert response.content == UNAVAILABLE_BODY
     message = "run identity unavailable" if path == RUN else "run read unavailable"
@@ -189,8 +194,7 @@ async def test_a_scope_that_never_answers_is_503_within_the_bound(
 
 @pytest.mark.parametrize("path", [RUN, READ])
 async def test_a_borrow_that_never_answers_is_503_within_the_bound(db_url: str, path: str) -> None:
-    harness = limited(db_url)
-    harness.configure(run_timeout=0.3)
+    harness = limited(db_url, BOUND)
 
     @asynccontextmanager
     async def never() -> AsyncIterator[Connection]:
@@ -200,8 +204,8 @@ async def test_a_borrow_that_never_answers_is_503_within_the_bound(db_url: str, 
 
     harness.configure(connections=never)
     started = time.monotonic()
-    response = await harness.get(path, harness.user_token())
-    assert time.monotonic() - started < 0.3 + MARGIN
+    response = await bounded(harness.get(path, harness.user_token()))
+    assert time.monotonic() - started < 1 + MARGIN
     assert response.status_code == 503
     assert timeouts(harness) == 1
 
@@ -212,9 +216,9 @@ async def test_the_server_bounds_every_statement_of_the_snapshot(db_url: str) ->
         await conn.rollback()
         started = time.monotonic()
         with pytest.raises(psycopg.errors.QueryCanceled):
-            async with snapshot(conn, statement_timeout_ms=200):
+            async with snapshot(conn, statement_timeout_ms=1000):
                 await conn.execute("SELECT pg_sleep(5)")
-        assert time.monotonic() - started < 0.2 + MARGIN
+        assert time.monotonic() - started < 1 + MARGIN
         assert conn.info.transaction_status == TransactionStatus.IDLE
         assert await settings_of(conn) == before  # SET LOCAL ended with the transaction
 
