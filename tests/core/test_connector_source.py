@@ -26,10 +26,10 @@ from brain.core.connector_api import (
     Source,
     SourceLimits,
 )
+from brain.core.secret_names_policy import is_secret_name
 from brain.core.secret_refs import (
     MAX_SECRET_BYTES,
     file_secret_reader,
-    is_secret_name,
     no_secrets,
     read_secret_file,
 )

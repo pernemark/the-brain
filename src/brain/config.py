@@ -21,6 +21,7 @@ from brain.core import embeddings_endpoint, fetch_header_policy
 from brain.core.embeddings_errors import InvalidEmbeddingSpace
 from brain.core.embeddings_space import EmbeddingSpace
 from brain.core.fetch_config import FetchAllow, Port, Seconds, no_bool_items, no_bool_number
+from brain.core.secret_names_policy import is_secret_name
 from brain.core.trusted_proxy_policy import Network, trusted_network
 
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
@@ -176,8 +177,6 @@ class Settings(BaseSettings):
     @field_validator("embeddings_credential_ref")
     @classmethod
     def _embeddings_credential_ref(cls, value: str | None) -> str | None:
-        from brain.core.secret_refs import is_secret_name  # it imports this module
-
         if value is not None and not is_secret_name(value):
             raise ValueError("embeddings_credential_ref is not a valid secret name")
         return value

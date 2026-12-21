@@ -629,7 +629,9 @@ def check_network(root: Path) -> list[Violation]:
 
 
 # M08-1 criterion 14: the embeddings wire format lives in one module and the HTTP adapter is built
-# only by the composition root (`worker/`), the readiness registration and the local stand-in.
+# only by the composition root (`worker/`), the readiness registration, the local stand-in and
+# `evaluation/embedding_main.py` (M11-5). The `evaluation` row of the package table does not lift
+# this rule: `evaluation` may import `core`, but the adapter is named only in these paths.
 WIRE_LITERAL = "v1/embeddings"
 WIRE_MODULES = ("brain.core.http_embedder", "brain.core.embeddings_wire")
 WIRE_LITERAL_PATHS = (("core", "embeddings_wire.py"), ("testing", "embeddings_stand_in.py"))
@@ -1168,7 +1170,8 @@ CONFIG_CORE_MODULES = frozenset(
         "brain.core.embeddings_space",
         "brain.core.fetch_config",
         "brain.core.fetch_header_policy",
-        "brain.core.secret_refs",
+        "brain.core.secret_names_policy",
+        "brain.core.trusted_proxy_policy",
     }
 )
 REGISTRY_NAMES = ("get", "Registry", "CheckedConnector", "register", "registered_types")
