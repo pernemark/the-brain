@@ -620,6 +620,7 @@ WIRE_IMPORT_PATHS = (
     ("core", "embeddings_wire.py"),
     ("core", "health.py"),
     ("testing", "embeddings_stand_in.py"),
+    ("evaluation", "embedding_main.py"),  # M11-5: the one entry point that builds the adapter
 )
 
 
@@ -2031,6 +2032,26 @@ def test_embeddings_rule_fails_on_the_path_literal_anywhere_else(
         "brain/core/other.py",
         "brain/search/s.py",
     }
+
+
+def test_embeddings_rule_allows_the_evaluation_entry_point_and_no_other_module(
+    tmp_path: Path,
+) -> None:
+    source = "from brain.core.http_embedder import HttpEmbedder\n"
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    allowed = build_tree(tmp_path / "a", {"evaluation/embedding_main.py": source})
+    assert check_embeddings_wire(allowed) == []
+    others = ("embedding_run.py", "embedding_retriever.py", "harness.py")
+    files = {f"evaluation/{name}": source for name in others}
+    shown = {v.path for v in check_embeddings_wire(build_tree(tmp_path / "b", files))}
+    assert shown == {f"brain/evaluation/{name}" for name in others}
+
+
+def test_the_evaluation_entry_point_may_not_hold_the_wire_literal(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"evaluation/embedding_main.py": 'PATH = "/v1/embeddings"\n'})
+    (violation,) = check_embeddings_wire(root)
+    assert violation.path == "brain/evaluation/embedding_main.py"
 
 
 def test_embeddings_rule_reports_file_and_line(tmp_path: Path) -> None:
