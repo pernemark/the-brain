@@ -1,0 +1,47 @@
+"""The scanner takes linear time on adversarial text (M09-3 criterion 9)."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from tests.references.support import parse_text
+
+KEYS = frozenset({"AA"})
+SHAPES = {
+    "open-bracket": lambda n: "[" * n,
+    "open-paren": lambda n: "(" * n,
+    "double-bracket": lambda n: "[[" * (n // 2),
+    "scheme-repeated": lambda n: "https://" * (n // 8),
+    "url-then-parens": lambda n: "https://a" + "(" * (n - 9),
+    "key-like": lambda n: "a-" * (n // 2),
+    "backticks": lambda n: "`" * n,
+    "path-in-span": lambda n: "`" + "a/" * (n // 2 - 1) + "`",
+    "href-repeated": lambda n: 'href="' * (n // 6),
+    "link-openers": lambda n: "](" * (n // 2),
+    "url-closers": lambda n: "https://a)" * (n // 10),
+    "url-balanced": lambda n: "https://a/(x)" * (n // 13),
+    "ref-defs": lambda n: "[a]: x\n" * (n // 7),
+    "github-like": lambda n: "a/a" * (n // 3),
+    "wiki-open-close": lambda n: "[[" * (n // 4) + "]]" * (n // 4),
+}
+MAX_RATIO = 25.0
+
+
+def _best(text: str) -> float:
+    best = float("inf")
+    for _ in range(3):
+        start = time.perf_counter()
+        parse_text(text, KEYS)
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+def test_parse_time_grows_linearly(shape: str) -> None:
+    short = _best(SHAPES[shape](100_000))
+    long = _best(SHAPES[shape](1_000_000))
+    assert long <= 20.0
+    # Floor the short run so that timer noise on a very fast parse cannot fail the ratio.
+    assert long <= MAX_RATIO * max(short, 0.005), (shape, long / max(short, 1e-9))
