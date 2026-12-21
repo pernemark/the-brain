@@ -22,6 +22,7 @@ from brain.core.connector_api import (
     ItemRef,
     PermissionEvidence,
     PermissionUnknown,
+    Principal,
     Registry,
     Source,
 )
@@ -461,3 +462,21 @@ class ChangesRaise(FakeConnector):
 
 async def test_changes_raising_fails_with_a_named_rule() -> None:
     await fails("changes", ChangesRaise)
+
+
+class SubPrincipal(Principal):
+    """A ``Principal`` subclass: its own methods could answer for any principal."""
+
+
+class SubclassedMember(FakeConnector):
+    async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+        evidence = await super().permissions(source, item_ref)
+        members = frozenset(SubPrincipal(p.value) for p in evidence.principals)
+        object.__setattr__(evidence, "principals", members)
+        return evidence
+
+
+async def test_a_principal_subclass_as_an_evidence_member_fails_the_kit() -> None:
+    """M02-12 Agent review, surviving mutation: ``isinstance(member, Principal)`` in the kit."""
+    failure = await fails("value-type", SubclassedMember)
+    assert "is not exactly a Principal" in str(failure)
