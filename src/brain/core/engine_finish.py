@@ -1,0 +1,50 @@
+"""How a sync or reconcile run ends: ``succeeded`` with its pipeline triggers, or ``failed``.
+
+``succeed`` marks the run ``succeeded`` and enqueues one job per ``after_run`` kind in one
+transaction (``brain.core.pipeline_trigger``): both commit or neither does, so a trigger never
+exists without its succeeded run, and a succeeded run never lacks its triggers. If that transaction
+raises, nothing of it is kept, the run is recorded ``failed`` with the error's class name (best
+effort, as for every failure) and the error is raised again, so the job fails and is retried.
+``fail`` is that best-effort write for a run that failed in its own work: a failure of the write is
+logged by class name and swallowed, so the original error is the one raised.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from uuid import UUID
+
+from brain.core import pipeline_trigger
+from brain.core.catalog import runs
+from brain.core.engine_counts import ERROR_CLASS, class_name
+from brain.core.engine_env import Env
+from brain.core.job_types import read_clock
+
+logger = logging.getLogger(__name__)
+
+
+async def fail(env: Env, run_id: UUID, counts: Mapping[str, int | str]) -> None:
+    try:
+        async with env.connect() as conn:
+            await runs.finish(conn, run_id, "failed", counts, read_clock(env.clock))
+    except Exception as error:  # the run row is a record: keep the original failure
+        logger.warning("run not finished", extra={"fields": {"error_class": class_name(error)}})
+
+
+async def succeed(
+    env: Env,
+    source_id: UUID,
+    run_id: UUID,
+    counts: Mapping[str, int | str],
+    after_run: tuple[str, ...],
+) -> None:
+    try:
+        async with env.connect() as conn, conn.transaction():
+            await runs.finish(conn, run_id, "succeeded", counts, read_clock(env.clock))
+            await pipeline_trigger.enqueue_after_run(
+                conn, after_run, source_id, run_id, clock=env.clock
+            )
+    except Exception as error:
+        await fail(env, run_id, {**counts, ERROR_CLASS: class_name(error)})
+        raise
