@@ -1,0 +1,113 @@
+"""The one way a read operation reads as its caller (spec 5 "Read API", D4, D5, D13).
+
+:func:`read_in_run` authenticates the request (``run_identity.authenticate_run``, no connection
+borrowed), then borrows one connection, opens one snapshot (``brain.api.snapshot``), builds the
+:class:`RunContext` in it (``run_identity.scope_in``) and calls the operation's ``read`` with a
+:class:`RunSnapshot` on that same connection. Identity, entitlement, scope and every read of the
+operation come from one ``REPEATABLE READ READ ONLY`` snapshot; the snapshot ends and the connection
+goes back to the pool before :func:`read_in_run` returns, so a route builds its whole answer from
+what ``read`` returned.
+
+Answers. The refusals of ``authenticate_run`` (401, 400, 503) come first; then 403 for an unknown or
+disabled service identity; any other failure in the run (borrowing the connection, the snapshot,
+the scope, ``read`` itself, an ``HTTPException`` raised by ``read`` included) is 503 with fixed
+text and no context, and is logged by class name only. A run never answers with a partial result.
+Nothing of the run (caller, subject, scope, connection) is kept once it returns.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Final
+
+from fastapi import HTTPException, Request, Response
+
+from brain.api.refusals import NO_STORE, refusal
+from brain.api.run_identity import (
+    SCOPE_REFUSALS,
+    RunContext,
+    RunIdentityConfig,
+    authenticate_run,
+    scope_in,
+)
+from brain.api.snapshot import Connection, snapshot
+from brain.permissions.decision_cache import DecisionCache
+from brain.permissions.permission_policy import Freshness
+
+_log = logging.getLogger("brain.api.run_reads")
+_NO_CONFIG: Final = "NoRunConfiguration"
+
+
+@dataclass(frozen=True)
+class ReadSettings:
+    """What every decision of a read needs besides the run: one of each per app.
+
+    The decision cache is keyed on the principals, the scope, the evidence and the freshness
+    window, so requests may share it."""
+
+    freshness: Freshness
+    cache: DecisionCache
+
+    def __repr__(self) -> str:
+        return "<ReadSettings>"
+
+
+@dataclass(frozen=True)
+class RunSnapshot:
+    """One run's connection, inside its snapshot, with its context and read settings."""
+
+    conn: Connection
+    context: RunContext
+    freshness: Freshness
+    cache: DecisionCache
+
+    def __repr__(self) -> str:
+        return "<RunSnapshot>"
+
+
+def _unavailable(error: str) -> HTTPException:
+    # The class name only: an exception's text can carry an identity, a principal or a row.
+    _log.warning("run read unavailable", extra={"fields": {"error": error}})
+    return refusal(503)
+
+
+def _configured(request: Request) -> tuple[RunIdentityConfig, ReadSettings] | None:
+    state = request.app.state
+    config = getattr(state, "run_identity", None)
+    settings = getattr(state, "run_reads", None)
+    if type(config) is not RunIdentityConfig or type(settings) is not ReadSettings:
+        return None
+    return config, settings
+
+
+async def read_in_run[T](
+    request: Request, response: Response, read: Callable[[RunSnapshot], Awaitable[T]]
+) -> T:
+    """``read`` on one connection in one snapshot as the request's caller, or a fixed refusal."""
+    configured = _configured(request)
+    if configured is None:
+        raise _unavailable(_NO_CONFIG) from None
+    config, settings = configured
+    response.headers["Cache-Control"] = NO_STORE
+    headers = request.headers
+    run = await authenticate_run(
+        config, headers.getlist("authorization"), headers.getlist("x-brain-sources")
+    )
+    refused: int | None = None
+    error = ""
+    try:
+        async with config.connections() as conn, snapshot(conn):
+            try:
+                context = await scope_in(conn, run)
+            except HTTPException as exc:
+                refused = exc.status_code  # 403 or 503, already logged by scope_in
+                raise
+            result = await read(RunSnapshot(conn, context, settings.freshness, settings.cache))
+        return result
+    except Exception as exc:
+        error = type(exc).__name__
+    if refused is not None and refused in SCOPE_REFUSALS:
+        raise refusal(refused) from None
+    raise _unavailable(error) from None

@@ -1,11 +1,13 @@
-"""The two request headers a run identity reads, parsed strictly. Pure: no I/O.
+"""The request values a run reads, parsed strictly. Pure: no I/O.
 
 - ``Authorization``: exactly one header, ``Bearer <token>`` (the scheme in any case, one space,
   an RFC 6750 ``b64token``). The token's length is bounded by ``brain.core.identity.authenticate``.
 - ``X-Brain-Sources``: the requested run scope. Absent means no run scope (the entitlement's own
-  sources); present at most once, as comma-separated canonical UUIDs (``8-4-4-4-12`` hex, optional
-  spaces or tabs around each), at most :data:`MAX_RUN_SOURCES` entries. A value that is empty or
-  only blank is the empty scope, never the whole entitlement.
+  sources); present at most once, as comma-separated UUIDs in ``8-4-4-4-12`` hex form, in either
+  case and normalised (optional spaces or tabs around each), at most :data:`MAX_RUN_SOURCES`
+  entries. A value that is empty or only blank is the empty scope, never the whole entitlement.
+- A path id (:func:`path_id`): one UUID in the same form, or ``None``; a route answers ``None``
+  exactly as it answers an item that is invisible or missing.
 
 Anything else raises :class:`InvalidRunHeader`, whose message never carries the header's value.
 """
@@ -57,3 +59,10 @@ def run_scope(values: list[str]) -> frozenset[UUID] | None:
             raise InvalidRunHeader("X-Brain-Sources holds an entry that is not a UUID")
         sources.add(UUID(candidate))
     return frozenset(sources)
+
+
+def path_id(text: str) -> UUID | None:
+    """The UUID named by a path segment (``8-4-4-4-12`` hex, either case, normalised), or None."""
+    if type(text) is not str or _UUID.fullmatch(text) is None:
+        return None
+    return UUID(text)
