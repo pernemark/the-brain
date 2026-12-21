@@ -38,10 +38,11 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog import assets, evidence, snapshot
-from brain.core.catalog.errors import CatalogError, UnknownAsset
+from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_values import DiscoveredItem
+from brain.core.coverage_policy import reason_ok
 from brain.core.engine_counts import Counts
 from brain.core.engine_env import Env
 from brain.core.engine_reasons import reason_of
@@ -160,6 +161,10 @@ async def _apply(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, coun
     kind = kind_for(unit.old)
     revision: RevisionInput | None
     if fetch is None:  # a skipped listing: the reason discover gave, under its revision
+        if item.source_revision is None and not reason_ok(item.reason):
+            # the same rule RevisionInput applies, so a listing without a revision fails as one
+            # with it does (per item) and never reaches the coverage rules as a whole-batch error
+            raise InvalidInput("a skipped listing needs a reason code")
         revision = (
             None
             if item.source_revision is None
