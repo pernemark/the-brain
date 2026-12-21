@@ -181,18 +181,32 @@ async def get_by_name(conn: psycopg.AsyncConnection[Any], name: str) -> Source |
     return None if row is None else _source(row)
 
 
+async def list_enabled(conn: psycopg.AsyncConnection[Any]) -> list[Source]:
+    """Every enabled source, by name."""
+    cursor = await conn.execute(f"SELECT {_COLUMNS} FROM sources WHERE enabled ORDER BY name")
+    return [_source(row) for row in await cursor.fetchall()]
+
+
 async def upsert_collection(
-    conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str, name: str
+    conn: psycopg.AsyncConnection[Any],
+    source_id: UUID,
+    external_id: str,
+    name: str | None = None,
 ) -> Collection:
-    """Create the collection ``(source_id, external_id)`` or update its name; idempotent."""
+    """Create the collection ``(source_id, external_id)`` or update its name; idempotent.
+
+    ``name=None`` keeps a stored name and names a new collection by its external id (a sync's
+    change carries the collection's id but not its name; ``discover`` reports the name).
+    """
     if not external_id.strip():
         raise InvalidInput("collection external id must not be blank")
     async with conn.transaction():
         cursor = await conn.execute(
             "INSERT INTO collections (source_id, external_id, name) VALUES (%s, %s, %s) "
-            "ON CONFLICT (source_id, external_id) DO UPDATE SET name = EXCLUDED.name "
+            "ON CONFLICT (source_id, external_id) DO UPDATE SET "
+            "name = coalesce(%s, collections.name) "
             "RETURNING id, source_id, external_id, name",
-            (source_id, external_id, name),
+            (source_id, external_id, external_id if name is None else name, name),
         )
         row = await cursor.fetchone()
     assert row is not None  # an upsert always returns its row

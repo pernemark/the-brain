@@ -1,0 +1,223 @@
+"""``catalog.snapshot`` (M02-5 amendment M02-11 10 a to c): the one-statement snapshot of a
+source, the by-external-id lock and the comparison that decides what reconcile may write."""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+import psycopg
+import pytest
+
+from brain.core.catalog import assets, failures, snapshot, sources
+from brain.core.catalog.assets import Change
+from brain.core.catalog.revisions import RevisionInput
+from brain.core.catalog.snapshot import AssetState, changed, lock_asset, source_state
+from tests.core.catalog.conftest import AConn
+from tests.core.catalog.helpers import sha
+
+pytestmark = pytest.mark.anyio
+
+
+def fetched(revision: str) -> RevisionInput:
+    return RevisionInput(revision, content_hash=sha(revision))
+
+
+async def add(aconn: AConn, source_id: UUID, ext: str, key: str = "k1", *, rev: str = "r1") -> UUID:
+    applied = await assets.apply_change(
+        aconn,
+        Change(source_id, ext, "added", key, path=f"docs/{ext}.md", revision=fetched(rev)),
+    )
+    assert applied.asset_id is not None
+    return applied.asset_id
+
+
+class CountingConnection:
+    def __init__(self, conn: AConn) -> None:
+        self._conn = conn
+        self.statements = 0
+
+    async def execute(self, query: Any, params: Any = None) -> Any:
+        self.statements += 1
+        return await self._conn.execute(query, params)
+
+
+async def test_the_snapshot_is_one_statement_and_holds_every_asset_of_the_source(
+    aconn: AConn, source_id: UUID
+) -> None:
+    live = await add(aconn, source_id, "live")
+    gone = await add(aconn, source_id, "gone")
+    await assets.apply_change(aconn, Change(source_id, "gone", "deleted", "k2"))
+    await assets.apply_change(aconn, Change(source_id, "tomb", "deleted", "k1"))  # a tombstone
+    failed = await failures.record_failed(
+        aconn, source_id, "bad", "k1", path="docs/bad.md", reason="X", source_revision="rb"
+    )
+    spy = CountingConnection(aconn)
+    state = await source_state(spy, source_id)  # type: ignore[arg-type]
+    assert spy.statements == 1  # one statement: one snapshot
+    assert set(state) == {"live", "gone", "tomb", "bad"}
+    assert state["live"].id == live
+    assert state["live"].live
+    assert state["live"].changes == 1
+    assert (state["live"].revision_status, state["live"].revision_source) == ("fetched", "r1")
+    assert state["live"].last_change == "added"
+    assert state["gone"].id == gone
+    assert state["gone"].deleted_at is not None
+    assert state["gone"].changes == 2
+    assert state["gone"].last_change == "deleted"
+    assert state["tomb"].deleted_at is not None
+    assert state["tomb"].current_revision_id is None
+    assert state["tomb"].revision_status is None
+    assert state["bad"].id == failed.asset_id
+    assert (state["bad"].revision_status, state["bad"].last_change) == ("failed", "failed")
+
+
+async def test_the_snapshot_holds_only_the_sources_own_assets(
+    aconn: AConn, source_id: UUID
+) -> None:
+    other = (await assets_source(aconn)).id
+    await add(aconn, other, "theirs")
+    await add(aconn, source_id, "mine")
+    assert set(await source_state(aconn, source_id)) == {"mine"}
+
+
+async def assets_source(aconn: AConn) -> Any:
+    return await sources.upsert(aconn, name=f"s-{uuid4()}", connector_type="fake")
+
+
+async def test_lock_asset_reads_by_external_id_and_none_when_absent(
+    aconn: AConn, source_id: UUID
+) -> None:
+    asset_id = await add(aconn, source_id, "doc")
+    found = await lock_asset(aconn, source_id, "doc")
+    assert found is not None
+    assert found.id == asset_id
+    assert found.changes == 1
+    assert await lock_asset(aconn, source_id, "nothing") is None
+
+
+async def test_lock_asset_holds_the_row_lock_and_a_purge_and_recreate_gives_another_id(
+    aconn: AConn, source_id: UUID, connect: Callable[[], Awaitable[AConn]]
+) -> None:
+    asset_id = await add(aconn, source_id, "doc")
+    other = await connect()
+    async with aconn.transaction():
+        await aconn.execute("SET LOCAL lock_timeout = '2s'")
+        assert await lock_asset(aconn, source_id, "doc") is not None
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            await other.execute(
+                "SELECT id FROM assets WHERE source_id = %s AND external_id = 'doc' "
+                "FOR UPDATE NOWAIT",
+                (source_id,),
+            )
+    # A purge (the row and its cascade) and a re-creation: the same external id, another id.
+    await aconn.execute("UPDATE assets SET current_revision_id = NULL WHERE id = %s", (asset_id,))
+    await aconn.execute("DELETE FROM assets WHERE id = %s", (asset_id,))
+    assert await lock_asset(aconn, source_id, "doc") is None
+    again = await add(aconn, source_id, "doc")
+    found = await lock_asset(aconn, source_id, "doc")
+    assert found is not None
+    assert found.id == again
+    assert again != asset_id
+
+
+def state(**changes: Any) -> AssetState:
+    base: dict[str, Any] = {
+        "id": uuid4(),
+        "external_id": "doc",
+        "deleted_at": None,
+        "current_revision_id": uuid4(),
+        "changes": 3,
+        "revision_status": "fetched",
+        "revision_source": "r1",
+        "last_change": "changed",
+    }
+    return AssetState(**(base | changes))
+
+
+def test_changed_compares_id_deletion_revision_and_change_count() -> None:
+    base = state()
+    assert not changed(base, base)
+    assert not changed(None, None)  # absent at the snapshot and still absent
+    assert changed(None, base)  # created in between
+    assert changed(base, None)  # purged in between
+    assert changed(base, state(id=uuid4(), current_revision_id=base.current_revision_id, changes=3))
+    assert changed(base, state(id=base.id, current_revision_id=base.current_revision_id, changes=3,
+                               deleted_at=datetime.now(UTC)))  # fmt: skip
+    assert changed(base, state(id=base.id, current_revision_id=uuid4(), changes=3))
+    assert changed(base, state(id=base.id, current_revision_id=base.current_revision_id, changes=4))
+    assert changed(base, state(id=base.id, current_revision_id=None, changes=3))
+    # Evidence and the display fields are not part of it.
+    assert not changed(
+        base,
+        state(
+            id=base.id,
+            current_revision_id=base.current_revision_id,
+            changes=3,
+            revision_status="failed",
+            last_change="failed",
+        ),
+    )
+
+
+async def test_a_rename_changes_only_the_change_count(aconn: AConn, source_id: UUID) -> None:
+    """A sync that writes a row without moving ``deleted_at`` or the current revision (a rename,
+    or a delete then a restore with no revision) is seen by the count alone."""
+    await assets.apply_change(aconn, Change(source_id, "doc", "added", "k1", path="docs/a.md"))
+    before = await lock_asset(aconn, source_id, "doc")
+    await assets.apply_change(aconn, Change(source_id, "doc", "renamed", "k2", path="docs/b.md"))
+    after = await lock_asset(aconn, source_id, "doc")
+    assert before is not None
+    assert after is not None
+    assert (before.deleted_at, before.current_revision_id) == (
+        after.deleted_at,
+        after.current_revision_id,
+    )
+    assert changed(before, after)
+
+
+async def test_a_delete_then_a_restore_changes_only_the_change_count(
+    aconn: AConn, source_id: UUID
+) -> None:
+    await assets.apply_change(aconn, Change(source_id, "doc", "added", "k1", path="docs/a.md"))
+    before = await lock_asset(aconn, source_id, "doc")
+    await assets.apply_change(aconn, Change(source_id, "doc", "deleted", "k2"))
+    await assets.apply_change(aconn, Change(source_id, "doc", "added", "k3", path="docs/a.md"))
+    after = await lock_asset(aconn, source_id, "doc")
+    assert before is not None
+    assert after is not None
+    assert (before.id, before.deleted_at, before.current_revision_id) == (
+        after.id,
+        after.deleted_at,
+        after.current_revision_id,
+    )
+    assert changed(before, after)
+
+
+@pytest.mark.parametrize(
+    ("status", "last", "deleted", "expected"),
+    [
+        ("fetched", "changed", False, False),
+        (None, "added", False, True),  # no current revision
+        ("failed", "failed", False, True),
+        ("denied", "added", False, True),
+        ("skipped", "added", False, True),
+        ("fetched", "failed", False, True),  # the latest logged change failed
+        ("failed", "failed", True, False),  # deleted assets are not re-fetched
+    ],
+)
+def test_needs_content(status: str | None, last: str, deleted: bool, expected: bool) -> None:
+    found = state(
+        revision_status=status,
+        last_change=last,
+        deleted_at=datetime.now(UTC) if deleted else None,
+        current_revision_id=None if status is None else uuid4(),
+    )
+    assert found.needs_content() is expected
+
+
+def test_the_module_names_no_evidence_table() -> None:
+    assert "permission_evidence" not in inspect.getsource(snapshot)
