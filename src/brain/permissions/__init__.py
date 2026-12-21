@@ -6,4 +6,7 @@
 - ``evaluator``: decisions over the catalog (``decide``, ``visible``) and the entitlement builders
   (``enabled_source_ids``, ``user_entitlement``, ``service_entitlement``).
 - ``decision_cache``: short-lived decisions keyed on everything they depend on.
+- ``views``: catalog reads and counts for callers, filtered per asset through the evaluator
+  (``get_asset``, ``visible_assets``, ``visible_counts``); the only way code that answers callers
+  reads the catalog or its counts.
 """

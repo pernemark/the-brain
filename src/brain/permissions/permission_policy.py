@@ -51,6 +51,9 @@ Reason = Literal[
     "facts_unavailable",
 ]
 KNOWN = "known"
+# The widest freshness window, the bound ``brain.config`` enforces on the settings (366 days), so
+# the rule can never be built with a window that overflows a ``datetime``.
+MAX_WINDOW_SECONDS = 366 * 86_400
 
 
 @dataclass(frozen=True)
@@ -77,8 +80,8 @@ class Freshness:
 
     def __post_init__(self) -> None:
         values = [self.default_seconds, *self.overrides.values()]
-        if any(type(value) is not int or value < 0 for value in values):
-            raise ValueError("freshness windows are whole, non-negative seconds")
+        if any(type(value) is not int or not 0 <= value <= MAX_WINDOW_SECONDS for value in values):
+            raise ValueError("freshness windows are whole seconds from 0 to 366 days")
         if any(type(key) is not str for key in self.overrides):
             raise ValueError("freshness overrides are keyed by connector type")
         object.__setattr__(self, "overrides", MappingProxyType(dict(self.overrides)))
@@ -130,10 +133,19 @@ def _held(subject: Subject) -> frozenset[str] | None:
 
 
 def remaining(facts: AssetFacts, now: datetime, freshness: Freshness) -> timedelta:
-    """How long the evidence stays fresh after ``now`` (zero or less when it is not fresh)."""
+    """How long the evidence stays fresh after ``now`` (zero or less when it is not fresh).
+
+    A ``read_at`` after ``now``, or a time that cannot be computed (near the end of the
+    ``datetime`` range), is no remaining freshness. Never raises.
+    """
     if not _aware(now) or not _aware(facts.read_at) or facts.read_at is None:
         return timedelta(0)
-    return facts.read_at + freshness.window(facts.connector_type) - now
+    if facts.read_at > now:
+        return timedelta(0)
+    try:
+        return facts.read_at + freshness.window(facts.connector_type) - now
+    except OverflowError:
+        return timedelta(0)
 
 
 def decide(
