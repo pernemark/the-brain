@@ -1169,7 +1169,6 @@ CONFIG_CORE_MODULES = frozenset(
         "brain.core.embeddings_errors",
         "brain.core.embeddings_space",
         "brain.core.fetch_config",
-        "brain.core.fetch_header_policy",
         "brain.core.secret_names_policy",
         "brain.core.trusted_proxy_policy",
     }
@@ -3512,7 +3511,7 @@ def test_config_rule_fails_on(tmp_path: Path, source: str) -> None:
 
 CONFIG_GOOD = (
     "from brain import __version__\n"
-    "from brain.core import fetch_header_policy\n"
+    "from brain.core import secret_names_policy\n"
     "from brain.core.fetch_config import FetchAllow\n"
     "import brain.core.embeddings_space\n"
     "from . import __version__ as v\n"
