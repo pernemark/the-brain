@@ -11,7 +11,14 @@ import brain.connectors.web as web_package
 
 PACKAGE_DIR = Path(web_package.__file__ or "").parent
 MODULES = sorted(p for p in PACKAGE_DIR.glob("*.py") if p.name != "__init__.py")
-ASYNC_MODULES = ("polite_fetch.py", "site_rules.py", "sitemaps.py")
+ASYNC_MODULES = (
+    "connector.py",
+    "crawl.py",
+    "page_read.py",
+    "polite_fetch.py",
+    "site_rules.py",
+    "sitemaps.py",
+)
 
 
 def test_modules_are_pure() -> None:

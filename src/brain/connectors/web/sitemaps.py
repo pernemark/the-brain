@@ -26,7 +26,7 @@ from brain.connectors.web.url_policy import WebUrl
 from brain.core import connector_api
 
 SITEMAP_DEPTH = 1
-MAX_SITEMAP_BYTES = 50 * 1024 * 1024
+MAX_SITEMAP_BYTES = 16 * 1024 * 1024  # M04-4 decision 9 (was 50 MiB in M04-3)
 SITEMAP_REASONS = (
     "sitemap_location_refused",
     "sitemap_limit",

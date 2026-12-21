@@ -1,0 +1,103 @@
+"""One page request and what it means (criterion 6 of M04-4); the site a pass or a call reads.
+
+``open_site`` wires, in this order, the ``PoliteFetcher`` (whose crawl delay asks the ``SiteRules``
+built next, bound late) and the ``SiteRules`` of one pass or one ``fetch``/``permissions`` call.
+``read_page`` makes one request through ``PoliteFetcher.get`` (the only way to the network here)
+and classifies the answer by ``page_policy``: a too large, refused or failed request, a host
+given up, a redirect, a gone or denied page, a ``noindex`` page, or a readable item with the facts
+of its HTML. ``ResponseTooLarge`` is caught before ``FetchFailed`` (it is a subclass); every other
+exception, ``CancelledError`` included, propagates unchanged. ``observed_at`` is the injected wall
+clock when the response or the error arrived.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from brain.connectors.web import html_policy, page_policy, robots_policy, url_policy
+from brain.connectors.web.connector_config_policy import WebSettings
+from brain.connectors.web.html_policy import PageFacts
+from brain.connectors.web.polite_fetch import HostUnavailable, PoliteFetcher
+from brain.connectors.web.site_rules import SiteRules
+from brain.connectors.web.url_policy import WebUrl
+from brain.core import connector_api
+
+
+@dataclass(frozen=True)
+class Clocks:
+    """The injected monotonic clock, sleep and wall clock of a pass."""
+
+    clock: Callable[[], float]
+    sleep: Callable[[float], Awaitable[None]]
+    wall_clock: Callable[[], datetime]
+
+
+@dataclass(frozen=True)
+class Site:
+    """The polite fetcher and the robots rules of one pass or call, and the crawler's token."""
+
+    polite: PoliteFetcher
+    rules: SiteRules
+    token: str
+
+
+def open_site(source: connector_api.Source, settings: WebSettings, clocks: Clocks) -> Site:
+    """A new ``PoliteFetcher`` and ``SiteRules`` for ``source``, the fetcher's crawl delay bound
+    late to the rules (``SiteRules`` takes the fetcher)."""
+    polite = PoliteFetcher(
+        source,
+        settings.site,
+        crawl_delay=lambda host: rules.crawl_delay(host),
+        clock=clocks.clock,
+        sleep=clocks.sleep,
+        wall_clock=clocks.wall_clock,
+    )
+    rules = SiteRules(source, settings.crawl, settings.site, polite, wall_clock=clocks.wall_clock)
+    return Site(polite, rules, robots_policy.product_token(polite.user_agent))
+
+
+@dataclass(frozen=True)
+class PageRead:
+    """The outcome of one request. ``final`` is the normalised final URL of a redirect (``None``
+    when it is not a web URL); ``response`` and ``facts`` are set for ``item`` only."""
+
+    kind: str
+    observed_at: datetime
+    final: WebUrl | None = None
+    response: connector_api.HttpResponse | None = field(default=None, repr=False)
+    facts: PageFacts | None = field(default=None, repr=False)
+    nofollow: bool = False
+
+
+async def read_page(
+    site: Site, settings: WebSettings, url: WebUrl, max_bytes: int, clocks: Clocks
+) -> PageRead:
+    """One GET of ``url`` and its outcome (see the module docstring)."""
+    try:
+        response = await site.polite.get(url, max_bytes=max_bytes)
+    except connector_api.ResponseTooLarge:
+        return PageRead("too_large", clocks.wall_clock())
+    except connector_api.FetchRefused:
+        return PageRead("refused", clocks.wall_clock())
+    except connector_api.FetchFailed:
+        return PageRead("failed", clocks.wall_clock())
+    except HostUnavailable:
+        return PageRead("unavailable", clocks.wall_clock())
+    observed_at = clocks.wall_clock()
+    final = url_policy.normalise(response.url, query=settings.crawl.query)
+    if type(final) is not WebUrl or final.text != url.text:
+        return PageRead("redirected", observed_at, final if type(final) is WebUrl else None)
+    kind = page_policy.status_outcome(response.status)
+    if kind is not None:
+        return PageRead(kind, observed_at)
+    noindex, nofollow = page_policy.header_flags(response.header_values("x-robots-tag"), site.token)
+    facts = None
+    if response.media_type in page_policy.HTML_TYPES:
+        facts = html_policy.parse_page(response.content, response.charset, site.token)
+        noindex = noindex or facts.noindex
+        nofollow = nofollow or facts.nofollow
+    if noindex:
+        return PageRead("noindex", observed_at)
+    return PageRead("item", observed_at, None, response, facts, nofollow)
