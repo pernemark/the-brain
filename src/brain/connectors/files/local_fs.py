@@ -124,32 +124,37 @@ def entry_of(status: os.stat_result, name: str, dev: int) -> Entry:
 
 @dataclass(frozen=True)
 class Root:
-    """The root as one contract call opened it: a descriptor the call owns and its identity."""
+    """The root as one contract call opened it: a descriptor the call owns and its identity, and
+    the descriptors of ``/`` and every directory above the root, held open for the call
+    (``ancestors``, ``/`` first; ``docs/work/M04-7.md`` criterion 4) with the root's ``path``."""
 
     fd: int
     dev: int
     ino: int
+    ancestors: tuple[int, ...] = ()
+    path: str = ""
 
 
-def _chain(scope: Descriptors, path: str) -> int:
-    fd = scope.open("/", DIR_FLAGS)
+def chain(scope: Descriptors, path: str) -> list[int]:
+    """The descriptors of ``/`` and of each component of the absolute ``path``, in order."""
+    fds = [scope.open("/", DIR_FLAGS)]
     for part in path.split("/")[1:]:
-        fd = scope.open(component(part), DIR_FLAGS, dir_fd=fd)
-    return fd
+        fds.append(scope.open(component(part), DIR_FLAGS, dir_fd=fds[-1]))
+    return fds
 
 
 def open_root(path: str) -> Root:
     """The absolute ``path`` opened one component at a time from ``/``, each with
-    ``O_NOFOLLOW | O_DIRECTORY``; the caller closes ``Root.fd``. Any failure is
+    ``O_NOFOLLOW | O_DIRECTORY``; the caller releases it with :func:`close_root`. Any failure is
     :class:`BackendFailure`."""
     scope = Descriptors()
     root: Root | None = None
     try:
-        fd = _chain(scope, path)
-        status = syscall(os.fstat, fd)
+        fds = chain(scope, path)
+        status = syscall(os.fstat, fds[-1])
         if stat.S_ISDIR(status.st_mode):
-            scope.fds.remove(fd)  # handed over to the caller
-            root = Root(fd, status.st_dev, status.st_ino)
+            scope.fds.clear()  # every descriptor of the chain is handed over to the caller
+            root = Root(fds[-1], status.st_dev, status.st_ino, tuple(fds[:-1]), path)
     except BackendError:
         root = None
     finally:
@@ -157,6 +162,15 @@ def open_root(path: str) -> Root:
     if root is None:
         raise BackendFailure
     return root
+
+
+def close_root(root: Root) -> None:
+    """Close the root's descriptor and its ancestors' (each once, errors ignored)."""
+    for fd in (root.fd, *reversed(root.ancestors)):
+        try:
+            os.close(fd)
+        except OSError:
+            continue
 
 
 def enter_root(scope: Descriptors, root: Root) -> tuple[int, int]:

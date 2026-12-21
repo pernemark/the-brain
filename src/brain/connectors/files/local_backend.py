@@ -7,10 +7,12 @@ component at a time from ``/`` with ``O_NOFOLLOW`` (``local_fs.open_root``): a s
 the root's path, also one swapped in above the root after the check, is never followed, and the
 root is "root unavailable". Every listing and read of the call works from that one descriptor,
 never from the path again, so a directory above the root exchanged during the call changes
-nothing it sees. The descriptor is closed when the call leaves the backend (also on error and
-cancellation). Every blocking step runs in a worker thread (``asyncio.to_thread``) that closes
-each descriptor it opened in ``finally``. ``now_ns`` is the platform clock, which also sets
-``ctime`` on a local filesystem; the clock margin covers the kernel's coarse timestamps.
+nothing it sees. The descriptors of ``/`` and every directory above the root stay open with it,
+so ``access`` reads those nodes from the very chain the call opened. They are closed when the
+call leaves the backend (also on error and cancellation). Every blocking step runs in a worker
+thread (``asyncio.to_thread``) that closes each descriptor it opened in ``finally``. ``now_ns``
+is the platform clock, which also sets ``ctime`` on a local filesystem; the clock margin covers
+the kernel's coarse timestamps.
 """
 
 from __future__ import annotations
@@ -21,8 +23,8 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
-from brain.connectors.files import local_fs, local_read
-from brain.connectors.files.backend import BackendFailure, Entry, FileRead
+from brain.connectors.files import local_access, local_fs, local_read
+from brain.connectors.files.backend import BackendFailure, Entry, FileRead, ItemAccess
 from brain.connectors.files.errors import ConfigError, RootUnavailable
 
 CLOCK_MARGIN_NS = 2_000_000_000
@@ -61,6 +63,10 @@ class LocalBackend:
         root = self._opened()
         return await _in_thread(local_read.read_file, root, tuple(path), file_id, max_bytes)
 
+    async def access(self, path: tuple[str, ...], file_id: int) -> ItemAccess:
+        root = self._opened()
+        return await _in_thread(local_access.access, root, tuple(path), file_id)
+
 
 def parent_canonical(root: str) -> bool:
     parent = os.path.dirname(root)
@@ -69,7 +75,7 @@ def parent_canonical(root: str) -> bool:
 
 def _close_opened(opening: asyncio.Future[local_fs.Root]) -> None:
     if not opening.cancelled() and opening.exception() is None:
-        os.close(opening.result().fd)
+        local_fs.close_root(opening.result())
 
 
 async def _open_root(root: str) -> local_fs.Root | None:
@@ -101,4 +107,4 @@ async def open_local(root: str) -> AsyncIterator[LocalBackend]:
         yield LocalBackend(opened)
     finally:
         if opened is not None:
-            os.close(opened.fd)
+            local_fs.close_root(opened)

@@ -1,4 +1,5 @@
-"""``changes``: passes, cursor and pages (``docs/work/M04-6.md`` criterion 9, decisions 6, 7, 11).
+"""``changes``: passes, cursor and pages (``docs/work/M04-6.md`` criterion 9, decisions 6, 7, 11;
+``docs/work/M04-7.md`` criterion 8: a change of a file's own permissions gives a new change key).
 
 The backend clock is the ``clock`` fixture: a pass's ``since`` is set past every ``ctime`` the
 setup made, and later changes are made after :func:`support.settle`, so the kernel's coarse
@@ -13,7 +14,8 @@ from pathlib import Path
 
 import pytest
 from tests.connectors.files import support
-from tests.connectors.files.support import MARGIN, Clock, file_id, settle, write
+from tests.connectors.files.acl_support import acl, acl_supported, set_acl
+from tests.connectors.files.support import MARGIN, Clock, file_id, is_root, settle, write
 
 from brain.connectors.files import local_backend, passes
 from brain.core.connector_api import Change, Checkpoint
@@ -143,6 +145,37 @@ async def test_second_passes(root: Path, outside: Path, clock: Clock) -> None:
     (linked,) = await _pass_after(src, clock, done)
     assert linked.path == "a.txt"
     assert str(linked.source_revision).startswith("meta:")
+
+
+def _acl(path: Path) -> None:
+    set_acl(path, acl(6, 4, 0, mask=4, groups=[(5001, 4)]))  # a synthetic group id
+
+
+def _chown(path: Path) -> None:
+    os.chown(path, 5002, 5003)  # synthetic ids
+
+
+async def test_a_permission_change_gives_a_new_key(root: Path, clock: Clock) -> None:
+    """Criterion 8 (M04-7): ``chmod``, ``chown`` (as root) and an ACL change on a file are each
+    reported in the next pass with the same revision and a new change key."""
+    write(root, "f.txt", b"synthetic")
+    src = support.source(root)
+    clock.value = settle() + MARGIN
+    first, _, done = await support.full_pass(src)
+    (previous,) = first
+    actions = [_chmod]
+    if acl_supported(root):
+        actions.append(_acl)
+    if is_root():
+        actions.append(_chown)
+    for action in actions:
+        action(root / "f.txt")
+        (again,) = await _pass_after(src, clock, done)
+        assert again.path == "f.txt"
+        assert again.source_revision == previous.source_revision
+        assert again.change_key != previous.change_key
+        previous = again
+        done = Checkpoint(f"fs1;{clock.value - MARGIN};-;")
 
 
 async def test_a_change_after_its_visit_is_in_the_next_pass(
