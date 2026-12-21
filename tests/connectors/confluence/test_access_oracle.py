@@ -13,17 +13,6 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field, replace
 
-from tests.connectors.confluence.builders import (
-    access,
-    group_id,
-    membership,
-    node,
-    site,
-    space,
-    state,
-    user_id,
-)
-
 from brain.connectors.confluence import (
     NAMESPACE,
     NO_RESTRICTION,
@@ -34,6 +23,16 @@ from brain.connectors.confluence import (
     map_access,
 )
 from brain.core.connector_api import PermissionUnknown, check_namespaces
+from tests.connectors.confluence.builders import (
+    access,
+    group_id,
+    membership,
+    node,
+    site,
+    space,
+    state,
+    user_id,
+)
 
 CASES = 2000
 EVERYONE = -1  # the holder that stands for any visitor, anonymous included

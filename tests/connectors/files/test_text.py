@@ -7,11 +7,11 @@ import os
 from pathlib import Path
 
 import pytest
-from tests.connectors.files import support
 
 from brain.connectors.files import names_policy
 from brain.core import connector_api
 from brain.core.connector_api import MAX_TITLE_BYTES
+from tests.connectors.files import support
 
 pytestmark = pytest.mark.anyio
 FFFD = "\ufffd"

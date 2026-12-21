@@ -10,6 +10,31 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
+from brain.connectors.jira import (
+    MAX_LISTING,
+    MAX_PRINCIPALS,
+    NO_SECURITY,
+    NO_VISIBILITY,
+    NOBODY,
+    REASONS,
+    AccessRequest,
+    AccessResult,
+    FieldValue,
+    Holder,
+    RoleRef,
+    map_access,
+    parse_browse_grants,
+    with_users,
+)
+from brain.core.connector_api import (
+    PUBLIC,
+    PermissionEvidence,
+    PermissionUnknown,
+    Principal,
+    check_namespaces,
+)
+from brain.testing.connector_contract_evidence import check_evidence
 from tests.connectors.jira.builders import (
     AUTH,
     INSTANCE,
@@ -47,31 +72,6 @@ from tests.connectors.jira.builders import (
     user_field,
 )
 from tests.connectors.jira.cases import raising, too_many, unknown_states, unmapped
-
-from brain.connectors.jira import (
-    MAX_LISTING,
-    MAX_PRINCIPALS,
-    NO_SECURITY,
-    NO_VISIBILITY,
-    NOBODY,
-    REASONS,
-    AccessRequest,
-    AccessResult,
-    FieldValue,
-    Holder,
-    RoleRef,
-    map_access,
-    parse_browse_grants,
-    with_users,
-)
-from brain.core.connector_api import (
-    PUBLIC,
-    PermissionEvidence,
-    PermissionUnknown,
-    Principal,
-    check_namespaces,
-)
-from brain.testing.connector_contract_evidence import check_evidence
 
 U1, U2, U3 = "synthetic-user-1", "synthetic-user-2", "synthetic-user-3"
 

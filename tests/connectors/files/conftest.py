@@ -6,11 +6,11 @@ import os
 from pathlib import Path
 
 import pytest
-from tests.connectors.files.recorder import OsRecorder
-from tests.connectors.files.support import OUTSIDE_CANARY, OUTSIDE_NAME, Clock
 
 from brain.connectors.files import local_access, local_backend, local_fs, local_proc, local_read
 from brain.connectors.files.backend import ItemAccess
+from tests.connectors.files.recorder import OsRecorder
+from tests.connectors.files.support import OUTSIDE_CANARY, OUTSIDE_NAME, Clock
 
 
 @pytest.fixture

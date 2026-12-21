@@ -7,13 +7,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.recorder import OsRecorder
-from tests.connectors.files.support import file_id, write
 
 from brain.connectors.files import local_read
 from brain.connectors.files.errors import ItemUnavailable
 from brain.core.connector_api import ItemRef, ItemTooLarge
+from tests.connectors.files import support
+from tests.connectors.files.recorder import OsRecorder
+from tests.connectors.files.support import file_id, write
 
 pytestmark = pytest.mark.anyio
 LEVELS = 19  # 19 segments of 200 characters: a directory path of 3818 characters

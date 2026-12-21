@@ -6,10 +6,10 @@ Synthetic: invented names, hosts under ``example.test``; see ``cases.py``.
 from __future__ import annotations
 
 import pytest
-from tests.connectors.jira.cases import Ids, malformed
 
 from brain.connectors.jira import map_access
 from brain.core.connector_api import PermissionUnknown
+from tests.connectors.jira.cases import Ids, malformed
 
 CASES = malformed()
 # The parts of an item are checked first, before anything else could raise for them.

@@ -21,13 +21,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.support import open_fds, write
 
 from brain.connectors.files import local_backend, local_fs, scan_calc
 from brain.connectors.files.backend import BackendFailure
 from brain.connectors.files.errors import ItemUnavailable, RootUnavailable
 from brain.core.connector_api import ConnectorError, ItemRef
+from tests.connectors.files import support
+from tests.connectors.files.support import open_fds, write
 
 pytestmark = pytest.mark.anyio
 

@@ -6,12 +6,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.support import write
 
 from brain.connectors.files import FileShareConnector, config_policy
 from brain.connectors.files.errors import ConfigError
 from brain.core.connector_api import ItemRef, Source
+from tests.connectors.files import support
+from tests.connectors.files.support import write
 
 pytestmark = pytest.mark.anyio
 

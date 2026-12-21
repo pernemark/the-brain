@@ -3707,3 +3707,101 @@ def test_connector_registry_rule_reports_file_and_line(tmp_path: Path) -> None:
             "imports brain.core.connector_api.get",
         )
     ]
+
+
+# M04-13: one import name per test module. A test directory without `__init__.py` makes pytest
+# (prepend import mode) import its modules as a top-level package named after the directory.
+TESTS_ROOT = Path(__file__).resolve().parent
+TEST_MODULE_GLOBS = ("test_*.py", "*_test.py")
+
+
+def _holds_test_module(directory: Path) -> bool:
+    return any(path.is_file() for glob in TEST_MODULE_GLOBS for path in directory.glob(glob))
+
+
+def check_test_package_parents(
+    root: Path, *, leaves: bool = True, parents: bool = True
+) -> list[str]:
+    """Paths of the missing `__init__.py` files of a test tree, sorted.
+
+    Every directory with a test module (a leaf), and every directory between it and `root`
+    (inclusive), needs one. A `__pycache__` or `fixtures` directory with no test module needs
+    none. `leaves` and `parents` switch each half off, for the mutation checks.
+    """
+    needed: set[Path] = set()
+    for directory in [root, *(p for p in root.rglob("*") if p.is_dir())]:
+        if "__pycache__" in directory.relative_to(root).parts or not _holds_test_module(directory):
+            continue
+        if leaves:
+            needed.add(directory)
+        if parents:
+            needed.update(p for p in directory.parents if p == root or root in p.parents)
+            needed.add(root)
+    return sorted(
+        str((d / "__init__.py").relative_to(root.parent))
+        for d in needed
+        if not (d / "__init__.py").is_file()
+    )
+
+
+def test_test_packages_have_parents() -> None:
+    assert check_test_package_parents(TESTS_ROOT) == []
+
+
+def _make_tests_tree(base: Path, files: tuple[str, ...]) -> Path:
+    root = base / "tests"
+    for rel in files:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    return root
+
+
+def test_test_package_check_accepts_a_complete_tree(tmp_path: Path) -> None:
+    root = _make_tests_tree(
+        tmp_path,
+        (
+            "__init__.py",
+            "connectors/__init__.py",
+            "connectors/web/__init__.py",
+            "connectors/web/test_a.py",
+            "connectors/web/fixtures/data.json",
+            "connectors/web/__pycache__/x.pyc",
+        ),
+    )
+    assert check_test_package_parents(root) == []
+
+
+def test_test_package_check_flags_a_missing_parent_two_levels_up(tmp_path: Path) -> None:
+    root = _make_tests_tree(
+        tmp_path,
+        ("__init__.py", "connectors/web/__init__.py", "connectors/web/test_a.py"),
+    )
+    assert check_test_package_parents(root) == ["tests/connectors/__init__.py"]
+    assert check_test_package_parents(root, parents=False) == []
+
+
+def test_test_package_check_flags_a_missing_leaf_init(tmp_path: Path) -> None:
+    root = _make_tests_tree(
+        tmp_path,
+        ("__init__.py", "connectors/__init__.py", "connectors/web/test_a.py"),
+    )
+    assert check_test_package_parents(root) == ["tests/connectors/web/__init__.py"]
+    assert check_test_package_parents(root, leaves=False) == []
+
+
+def test_test_package_check_flags_the_root_and_every_missing_file(tmp_path: Path) -> None:
+    root = _make_tests_tree(tmp_path, ("a/b/c_test.py", "x/test_y.py"))
+    assert check_test_package_parents(root) == [
+        "tests/__init__.py",
+        "tests/a/__init__.py",
+        "tests/a/b/__init__.py",
+        "tests/x/__init__.py",
+    ]
+
+
+def test_test_package_check_skips_directories_without_test_modules(tmp_path: Path) -> None:
+    root = _make_tests_tree(
+        tmp_path, ("__init__.py", "data/sample.txt", "fixtures/case.json", "helpers/h.py")
+    )
+    assert check_test_package_parents(root) == []

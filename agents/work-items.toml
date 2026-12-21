@@ -898,9 +898,9 @@ title = "feat(core): per-source secret allow-list bound by the operator"
 key = "M12-8"
 issue = 124
 lane = "operations"
-depends = ["M09-1", "M12-7"]
+# M04-12: the dry run's entry point is in the composition root (docs/work/M12-8.md, decision 1).
+depends = ["M09-1", "M12-7", "M04-12"]
 security_critical = true
-shared = ["migrations/"]
 title = "feat(operations): source onboarding with validation, secret binding and dry run"
 
 [[item]]

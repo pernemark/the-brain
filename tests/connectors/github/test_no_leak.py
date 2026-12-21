@@ -6,6 +6,10 @@ import logging
 from typing import Any
 
 import pytest
+
+from brain.connectors.github import MESSAGES, Listing, TeamTree
+from brain.connectors.github.records_policy import read_repository
+from brain.core.connector_api import PermissionUnknown
 from tests.connectors.github.hostile import HOSTILE, Case
 from tests.connectors.github.support import (
     CANARY,
@@ -19,10 +23,6 @@ from tests.connectors.github.support import (
     principals,
     raw_org,
 )
-
-from brain.connectors.github import MESSAGES, Listing, TeamTree
-from brain.connectors.github.records_policy import read_repository
-from brain.core.connector_api import PermissionUnknown
 
 PACKAGE_LOGGER = "brain.connectors.github"
 # Values of the fixtures that must not appear in any message or repr.
