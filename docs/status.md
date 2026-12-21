@@ -19,7 +19,7 @@ Agents update this file with every merge.
 | M09 Relationships | In progress | 12 work items (M09-1, M09-2, M09-3, M09-4, M09-5, M09-6, M09-7, M09-8, M09-9, M09-10, M09-11, M09-12; issues #91, #92, #93, #94, #95, #96, #97, #98, #99, #100, #101, #102), see "Plan for M04 to M12"; M09-10 (related traversal with permission-filtered edges and endpoints, issue #100, PR #200) **Implemented**, see below; M09-2 (relationship store with evidence, review status and conflicts, issue #92, PR #187) **Implemented**, see below; M09-5 (OpenAPI operation and schema references, issue #95, PR #199) **Implemented**, see below; M09-4 (Maven module and dependency references from POM files, issue #94, PR #186) **Implemented**, see below; M09-3 (explicit and document references parsed from text, issue #93, PR #171) **Implemented**, see below; M09-1 (ADR 0003 rules for the M04 to M12 packages, issue #91) **Implemented**, see below |
 | M10 Knowledge API and MCP | In progress | 9 work items (M10-1, M10-2, M10-3, M10-4, M10-5, M10-6, M10-7, M10-8, M10-9; issues #103, #104, #105, #106, #107, #108, #109, #110, #111), see "Plan for M04 to M12"; M10-1 (pooled run identity and one-snapshot reads, issue #103, PR #151, security-critical) **Implemented**, see below; M10-2 (result envelope with citations, anchors and D4 warnings, issue #104, PR #184) **Implemented**, see below |
 | M11 Evaluation | In progress | 5 work items (M11-1, M11-2, M11-3, M11-4, M11-5; issues #112, #113, #114, #115, #116), see "Plan for M04 to M12"; M11-1 (replayable task format and scorecard harness, issue #112) **Implemented**, M11-5 (embedding evaluation on English and Nordic text, issue #116) **Implemented**, see below |
-| M12 Operations | In progress | 11 work items (M12-1, M12-2, M12-3, M12-4, M12-5, M12-6, M12-7, M12-8, M12-9, M12-10, M12-11; issues #117, #118, #119, #120, #121, #122, #123, #124, #125, #126, #127), see "Plan for M04 to M12"; M12-7 (per-source secret allow-list bound by the operator, issue #123, security-critical) **Implemented**, see below; M12-10 (rate limit before authentication, request metrics and run hold bound, issue #126, security-critical) **Implemented**, see below |
+| M12 Operations | In progress | 13 work items (M12-1, M12-2, M12-3, M12-4, M12-5, M12-6, M12-7, M12-8, M12-9, M12-10, M12-11, M12-12, M12-13; issues #117, #118, #119, #120, #121, #122, #123, #124, #125, #126, #127, #206, #207; M12-12 and M12-13 split out of M12-5 by its prepare, `docs/work/M12-5.md`), see "Plan for M04 to M12"; M12-7 (per-source secret allow-list bound by the operator, issue #123, security-critical) **Implemented**, see below; M12-10 (rate limit before authentication, request metrics and run hold bound, issue #126, security-critical) **Implemented**, see below |
 
 ## Tracking
 
@@ -107,13 +107,15 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-2 | #118 | `operations` | M12-1 | - | ingestion lag per connector, revocations included, and cost |
 | M12-3 | #119 | `operations` | M12-1, M02-6, M03-4 | - | coverage-gap report per source and collection |
 | M12-4 | #120 | `operations` | M09-1, M08-3, M08-5, M04-11, M04-12, M08-9 | - | reindex a source from the catalog and content store |
-| M12-5 | #121 | `operations` | M09-1, M02-6, M08-2, M09-10 | yes | retire a collection, invisible at once with coverage kept |
-| M12-6 | #122 | `operations` | M12-5, M08-3, M05-7, M08-5 | - | purge of deleted and retired content under a retention policy |
+| M12-5 | #121 | `operations` | M09-1, M12-12 | - | retire a collection, invisible at once with coverage kept (the operator's command; the state and the decision are M12-12's) |
+| M12-6 | #122 | `operations` | M12-5, M12-13, M08-3, M05-7, M08-5 | - | purge of deleted and retired content under a retention policy |
 | M12-7 | #123 | `core` | M02-12 | yes | per-source secret allow-list bound by the operator |
 | M12-8 | #124 | `operations` | M09-1, M12-7, M04-12 | yes | source onboarding with validation, secret binding and dry run |
 | M12-9 | #125 | `core` | M02-6, M04-11 | - | stale sync-run sweep and retention of finished jobs |
 | M12-10 | #126 | `api` | M10-1 | yes | rate limit before authentication, request metrics and run hold bound |
 | M12-11 | #127 | `operations` | M09-1, M04-12, M10-7 | - | Kubernetes and OpenShift manifests with a separate migration job |
+| M12-12 | #206 | `permissions` | M09-1, M02-6, M08-2, M09-10 | yes | retired collections invisible in every decision, coverage kept (split out of M12-5) |
+| M12-13 | #207 | `core` | M12-12, M02-6 | - | sync skips a retired collection, and raw counts show it retired (split out of M12-5) |
 
 
 ## Evidence
