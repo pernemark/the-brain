@@ -9,7 +9,8 @@ import pytest
 from tests.connectors.files.recorder import OsRecorder
 from tests.connectors.files.support import OUTSIDE_CANARY, OUTSIDE_NAME, Clock
 
-from brain.connectors.files import local_backend, local_fs, local_read
+from brain.connectors.files import local_access, local_backend, local_fs, local_proc, local_read
+from brain.connectors.files.backend import ItemAccess
 
 
 @pytest.fixture
@@ -42,8 +43,19 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
 
 @pytest.fixture
 def recorder(monkeypatch: pytest.MonkeyPatch, root: Path) -> OsRecorder:
-    """Every ``os`` call of the local backend, checked as it is made (criterion 4)."""
+    """Every ``os`` call of the local backend, checked as it is made (M04-6 and M04-7 criterion
+    4); the ``/proc`` allow-list is open only inside ``local_access.access``."""
     recording = OsRecorder(os, str(root))
-    monkeypatch.setattr(local_fs, "os", recording)
-    monkeypatch.setattr(local_read, "os", recording)
+    for module in (local_fs, local_read, local_access, local_proc):
+        monkeypatch.setattr(module, "os", recording)
+    original = local_access.access
+
+    def access(root: local_fs.Root, names: tuple[str, ...], file_id: int) -> ItemAccess:
+        recording.begin_access()
+        try:
+            return original(root, names, file_id)
+        finally:
+            recording.end_access()
+
+    monkeypatch.setattr(local_access, "access", access)
     return recording

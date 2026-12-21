@@ -1,7 +1,9 @@
-"""Every descriptor is closed before a method returns (``docs/work/M04-6.md`` criterion 4).
+"""Every descriptor is closed before a method returns (``docs/work/M04-6.md`` criterion 4, and
+``docs/work/M04-7.md`` criterion 4 for ``permissions``).
 
 The count of entries in ``/proc/self/fd`` is the same before and after each method, on success,
-on each error path, and after a cancelled ``fetch`` once its worker thread has finished.
+on each error path, and after a cancelled ``fetch`` or ``permissions`` once its worker thread has
+finished.
 """
 
 from __future__ import annotations
@@ -19,10 +21,10 @@ from tests.connectors.files import support
 from tests.connectors.files.recorder import OsRecorder
 from tests.connectors.files.support import file_id, open_fds, write
 
-from brain.connectors.files import FileShareConnector, local_read
-from brain.connectors.files.backend import BackendFailure
+from brain.connectors.files import FileShareConnector, local_access, local_proc, local_read
+from brain.connectors.files.backend import BackendFailure, Unreadable
 from brain.connectors.files.errors import ListingFailed
-from brain.core.connector_api import ConnectorError, ItemRef
+from brain.core.connector_api import ConnectorError, ItemRef, PermissionUnknown
 
 pytestmark = pytest.mark.anyio
 
@@ -134,6 +136,100 @@ async def test_a_cancelled_fetch_closes_everything(
         while not entered.is_set():
             await anyio.sleep(0.01)
         assert open_fds() > before  # the worker holds the root, the directory and the file
+        group.cancel_scope.cancel()
+    release.set()
+    with anyio.fail_after(5):
+        while open_fds() != before:
+            await anyio.sleep(0.01)
+    assert open_fds() == before
+
+
+# --- permissions (M04-7) -----------------------------------------------------------------
+
+HOST = "share.test"
+
+
+async def test_permissions_success_closes_everything(root: Path) -> None:
+    write(root, "a/b/c.txt", b"content")
+    src = support.source(root, principal_host=HOST)
+    ref = ItemRef(file_id(root / "a" / "b" / "c.txt"), "a/b/c.txt")
+    before = open_fds()
+    evidence = await FileShareConnector().permissions(src, ref)
+    assert evidence.principals
+    assert open_fds() == before
+
+
+async def test_permissions_error_paths_close_everything(
+    root: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(root, "a/b/c.txt", b"content")
+    os.symlink(outside, root / "link")
+    os.mkfifo(root / "pipe")
+    os.link(root / "a" / "b" / "c.txt", root / "hard")
+    src = support.source(root, principal_host=HOST)
+    connector = FileShareConnector()
+    deep = file_id(root / "a" / "b" / "c.txt")
+    refs = [
+        ItemRef(deep, "a/b/c.txt"),  # a hard link now
+        ItemRef(deep, "link/c.txt"),  # through a symlink
+        ItemRef(file_id(root / "pipe"), "pipe"),  # a FIFO
+        ItemRef(deep, "a/missing"),  # vanished
+        ItemRef(deep, "a/b"),  # a directory
+        ItemRef(file_id(root / "a"), "a/b/c.txt/x"),  # below a file
+    ]
+
+    async def unknown(ref: ItemRef, source: Any = src) -> None:
+        before = open_fds()
+        with pytest.raises(PermissionUnknown):
+            await connector.permissions(source, ref)
+        assert open_fds() == before
+
+    for ref in refs:
+        await unknown(ref)
+    os.unlink(root / "hard")
+    good = ItemRef(deep, "a/b/c.txt")
+    await unknown(good, support.source(root / "missing", principal_host=HOST))
+    # Failures after the nodes were opened: an attribute read, a /proc read, the re-lookups.
+    failures: list[tuple[Any, str, Any]] = [
+        (local_access, "get_attribute", Unreadable),
+        (local_access, "list_attributes", BackendFailure),
+        (local_proc, "mount_id", BackendFailure),
+        (local_proc, "mountinfo", BackendFailure),
+        (local_access, "recheck", BackendFailure),
+        (local_access, "recheck_chain", BackendFailure),
+    ]
+    for module, name, error in failures:
+        with monkeypatch.context() as patch:
+
+            def fail(*_: object, error: Any = error) -> Any:
+                raise error
+
+            patch.setattr(module, name, fail)
+            await unknown(good)
+
+
+async def test_a_cancelled_permissions_closes_everything(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(root, "d/f.txt", b"content")
+    src = support.source(root, principal_host=HOST)
+    ref = ItemRef(file_id(root / "d" / "f.txt"), "d/f.txt")
+    entered = threading.Event()
+    release = threading.Event()
+    original = local_proc.mountinfo
+
+    def blocking() -> str | None:
+        entered.set()
+        release.wait(5)
+        return original()
+
+    monkeypatch.setattr(local_proc, "mountinfo", blocking)
+    before = open_fds()
+    async with anyio.create_task_group() as group:
+        group.start_soon(FileShareConnector().permissions, src, ref)
+        while not entered.is_set():
+            await anyio.sleep(0.01)
+        assert open_fds() > before  # the worker holds the chain, the directory and the file
         group.cancel_scope.cancel()
     release.set()
     with anyio.fail_after(5):
