@@ -317,6 +317,7 @@ key = "M04-8"
 issue = 59
 lane = "connector/files"
 depends = ["M04-7", "M02-7", "M02-12", "M04-12"]
+security_critical = true
 shared = ["src/brain/worker/connectors.py"]
 title = "feat(connector/files): renames, deletes and permission changes on scheduled sync"
 
@@ -360,6 +361,7 @@ key = "M05-3"
 issue = 64
 lane = "connector/github"
 depends = ["M05-1", "M05-2", "M02-7", "M02-12"]
+security_critical = true
 title = "feat(connector/github): discover and changes for repositories and their renames"
 
 [[item]]
@@ -391,6 +393,7 @@ key = "M05-8"
 issue = 132
 lane = "connector/github"
 depends = ["M05-3", "M02-7", "M02-12"]
+security_critical = true
 title = "feat(connector/github): pull request and issue text with their permissions"
 
 # ---- M06 -------------------------------------------------------------------------------
@@ -408,6 +411,7 @@ key = "M06-2"
 issue = 69
 lane = "connector/confluence"
 depends = ["M04-1", "M06-1", "M02-7", "M02-12"]
+security_critical = true
 title = "feat(connector/confluence): Data Center REST client and space, page, attachment sync"
 
 [[item]]
@@ -440,6 +444,7 @@ key = "M06-6"
 issue = 73
 lane = "connector/jira"
 depends = ["M04-1", "M06-5", "M02-7", "M02-12"]
+security_critical = true
 title = "feat(connector/jira): Data Center REST client and project, issue, comment, link sync"
 
 [[item]]
@@ -788,6 +793,7 @@ key = "M12-1"
 issue = 117
 lane = "operations"
 depends = ["M09-1"]
+security_critical = true
 shared = ["pyproject.toml", "uv.lock", "src/brain/config.py"]
 title = "feat(operations): operator-only metrics for sync runs, jobs, extraction and index"
 

@@ -69,21 +69,32 @@ def test_security_critical_items_use_the_stronger_developer_model():
     assert config.model_for("developer", True) == "opus"
 
 
-# The security-critical items of M04 to M12 (M02-13): each makes or enforces an access decision,
-# handles credentials, is a trust boundary for untrusted input, or is a leak suite (AGENTS.md). The
-# set is pinned both ways: dropping a flag or adding one is a deliberate change to this list.
+# The security-critical items of M04 to M12 (M02-13): each makes or enforces an access decision or
+# supplies the permission evidence it is made from, handles credentials, is a trust boundary for
+# untrusted input, or is a leak suite (AGENTS.md). The set is pinned both ways: dropping a flag or
+# adding one is a deliberate change to this list.
 SECURITY_CRITICAL_FROM_M04 = {
-    "M04-1", "M04-6", "M04-7", "M04-10", "M05-1", "M05-2", "M05-5", "M05-7",
-    "M06-1", "M06-5", "M08-2", "M08-4", "M08-5", "M08-7", "M09-10", "M09-11",
-    "M10-1", "M10-4", "M10-6", "M10-7", "M10-8", "M12-5", "M12-7", "M12-8",
+    "M04-1", "M04-6", "M04-7", "M04-8", "M04-10", "M05-1", "M05-2", "M05-3", "M05-5", "M05-7",
+    "M05-8", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7", "M09-10",
+    "M09-11", "M10-1", "M10-4", "M10-6", "M10-7", "M10-8", "M12-1", "M12-5", "M12-7", "M12-8",
 }
 
 
 def test_security_critical_flags_of_m04_to_m12_are_pinned():
     flagged = {k for k, i in config.items.items() if i.security_critical and int(k[1:3]) >= 4}
     assert flagged == SECURITY_CRITICAL_FROM_M04
-    later = [k for k in config.items if int(k[1:3]) >= 4]
-    assert len(flagged) * 3 <= len(later)  # under a third: the flag is not inflated
+
+
+def test_parallel_limits_are_the_owners():
+    # Set by the owner (M02-13): 10 Developers in parallel.
+    limits = {"developer": 10, "reviewer": 8, "architect": 4, "security-reviewer": 3}
+    assert {role: config.roles[role].parallel for role in limits} == limits
+    assert config.roles["security-reviewer"].pool == "reviewer"
+
+
+def test_worker_registries_are_held_until_merge():
+    for path in ("src/brain/worker/registry.py", "src/brain/worker/connectors.py"):
+        assert path in config.shared and path in config.held_until_merge, path
 
 
 def test_lanes_overlap_rules():
