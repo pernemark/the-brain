@@ -8,20 +8,26 @@ already claims (each namespace has one owning type, so no type can speak for ano
 principals). ``get(connector_type)`` returns a
 factory whose connectors are wrapped in :class:`CheckedConnector`, so the core never trusts a
 connector's output on its word: evidence outside the registered namespaces, a fetch that returns
-another item, a forged content hash or more than ``max_item_bytes``, or a result of the wrong type
-is a :class:`ContractViolation`, and any other
-exception becomes a :class:`ConnectorError` with fixed text. Nothing here turns a failure into
-evidence: every error path raises.
+another item or a forged content hash, a result of the wrong type, or a result that does not
+survive being built again from its fields (``brain.core.connector_rebuild``) is a
+:class:`ContractViolation`; content over ``max_item_bytes`` is :class:`ItemTooLarge`; and any other
+exception becomes a :class:`ConnectorError` with fixed text. Every result handed on is a new
+instance, never the connector's own. Nothing here turns a failure into evidence: every error path
+raises.
 """
 
 from __future__ import annotations
 
-import dataclasses
-import hashlib
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
-from brain.core.connector_errors import ConnectorError, ContractViolation, RegistryError
+from brain.core import connector_rebuild
+from brain.core.connector_errors import (
+    ConnectorError,
+    ContractViolation,
+    ItemTooLarge,
+    RegistryError,
+)
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
 from brain.core.connector_protocol import Connector, ConnectorFactory
 from brain.core.connector_source import Source
@@ -29,6 +35,7 @@ from brain.core.connector_values import ChangeBatch, Checkpoint, Discovery, Fetc
 from brain.core.principals import RESERVED_NAMESPACES, is_name
 
 T = TypeVar("T")
+TOO_LARGE = "the item is larger than the source's item size limit"
 
 
 def declared_namespaces(connector: object) -> frozenset[str]:
@@ -82,33 +89,33 @@ class CheckedConnector:
         result = await self._guard(lambda: self._inner.discover(source))
         if type(result) is not Discovery:
             raise ContractViolation("discover returned something other than a Discovery")
-        return result
+        return connector_rebuild.discovery(result)
 
     async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
         self._check_source(source)
         result = await self._guard(lambda: self._inner.changes(source, checkpoint))
         if type(result) is not ChangeBatch:
             raise ContractViolation("changes returned something other than a ChangeBatch")
-        return result
+        return connector_rebuild.change_batch(result)
 
     async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
         self._check_source(source)
-        result = await self._guard(lambda: self._inner.fetch(source, item_ref))
+        try:
+            result = await self._guard(lambda: self._inner.fetch(source, item_ref))
+        except ItemTooLarge:
+            # Raised by the connector before reading it all; its message may carry a value.
+            raise ItemTooLarge(TOO_LARGE) from None
         if type(result) is not FetchedItem:
             raise ContractViolation("fetch returned something other than a FetchedItem")
-        if result.ref.external_id != item_ref.external_id:
+        # Built again from its fields: every construction rule runs, the hash is recomputed.
+        item = connector_rebuild.fetched(result)
+        if item.ref.external_id != item_ref.external_id:
             raise ContractViolation("fetch returned another item")
-        if type(result.content) is not bytes or (
-            result.content_hash != hashlib.sha256(result.content).hexdigest()
-        ):
+        if result.content_hash != item.content_hash:
             raise ContractViolation("fetch returned a content hash that is not the content's")
-        if len(result.content) > source.limits.max_item_bytes:
-            raise ContractViolation("fetch returned more than the source's item size limit")
-        try:
-            # Built again from its fields: every construction rule runs, the hash is recomputed.
-            return dataclasses.replace(result)
-        except ValueError:
-            raise ContractViolation("fetch returned an invalid item") from None
+        if len(item.content) > source.limits.max_item_bytes:
+            raise ItemTooLarge(TOO_LARGE)
+        return item
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         self._check_source(source)

@@ -1,0 +1,346 @@
+"""``CheckedConnector`` rebuilds every result (M02-7 criterion 4) and reports oversized content as
+``ItemTooLarge`` (criterion 8, amendment M02-9 4).
+
+A connector holds the instances it returns and can alter them after construction
+(``object.__setattr__``); the checked connector constructs every result again, so every rule of
+``connector_values`` runs on what the core uses, and never hands on the connector's own instance.
+Synthetic values only.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any, ClassVar
+from uuid import uuid4
+
+import pytest
+
+from brain.core import connector_api
+from brain.core.connector_api import (
+    Change,
+    ChangeBatch,
+    Checkpoint,
+    ConnectorError,
+    ContractViolation,
+    DiscoveredCollection,
+    DiscoveredItem,
+    Discovery,
+    FetchedItem,
+    ItemRef,
+    ItemTooLarge,
+    Registry,
+    Source,
+    SourceLimits,
+)
+from brain.core.secret_refs import no_secrets
+from brain.testing.fake_connector import FakeBackend, FakeConnector, make_source
+
+pytestmark = pytest.mark.anyio
+CANARY = "LEAK-CANARY-5e1f"
+
+
+def backend() -> FakeBackend:
+    fake = FakeBackend()
+    fake.collection("c1", "Docs")
+    fake.add("a", "docs/a.md", b"alpha", principals=["public"], collection="c1")
+    fake.add("b", "docs/b.md", b"bravo", principals=["public"], collection="c1")
+    return fake
+
+
+def checked(cls: type[FakeConnector], fake: FakeBackend | None = None) -> Any:
+    registry = Registry()
+    shared = fake or backend()
+    registry.register("fake", lambda: cls(shared))
+    return registry.get("fake")()
+
+
+def limited(max_item_bytes: int) -> Source:
+    return Source(uuid4(), "fake", {}, no_secrets(), SourceLimits(max_item_bytes=max_item_bytes))
+
+
+# --- criterion 4: changes ------------------------------------------------------------------------
+
+
+def mutating_changes(mutate: Callable[[ChangeBatch], None]) -> type[FakeConnector]:
+    class Mutating(FakeConnector):
+        async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
+            batch = await super().changes(source, checkpoint)
+            mutate(batch)
+            return batch
+
+    return Mutating
+
+
+def set_change(field: str, value: object) -> Callable[[ChangeBatch], None]:
+    return lambda batch: object.__setattr__(batch.changes[0], field, value)
+
+
+CHANGE_MUTATIONS: dict[str, Callable[[ChangeBatch], None]] = {
+    "blank change key": set_change("change_key", " "),
+    "path with ..": set_change("path", f"docs/../{CANARY}"),
+    "backslash path": set_change("path", f"docs\\{CANARY}"),
+    "blank collection": set_change("collection_id", ""),
+    "collection of the wrong type": set_change("collection_id", 7),
+    "unknown kind": set_change("kind", CANARY),
+    "missing revision": set_change("source_revision", None),
+    "removed field": lambda batch: object.__delattr__(batch.changes[0], "external_id"),
+    "a change that is no Change": lambda batch: object.__setattr__(
+        batch, "changes", (*batch.changes, CANARY)
+    ),
+    "changes not a sequence": lambda batch: object.__setattr__(batch, "changes", 5),
+    "blank checkpoint": lambda batch: object.__setattr__(batch.next_checkpoint, "value", ""),
+    "checkpoint of the wrong type": lambda batch: object.__setattr__(
+        batch, "next_checkpoint", CANARY
+    ),
+    "complete not a bool": lambda batch: object.__setattr__(batch, "complete", CANARY),
+}
+
+
+@pytest.mark.parametrize("mutate", CHANGE_MUTATIONS.values(), ids=CHANGE_MUTATIONS.keys())
+async def test_a_batch_altered_after_construction_is_a_contract_violation(
+    mutate: Callable[[ChangeBatch], None],
+) -> None:
+    connector = checked(mutating_changes(mutate))
+    with pytest.raises(ContractViolation) as info:
+        await connector.changes(make_source(), None)
+    assert str(info.value) == "changes returned an invalid batch"
+    assert info.value.__suppress_context__
+    assert not isinstance(info.value, ItemTooLarge)
+
+
+class KeepsChanges(FakeConnector):
+    returned: ClassVar[list[ChangeBatch]] = []
+
+    async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
+        batch = await super().changes(source, checkpoint)
+        KeepsChanges.returned.append(batch)
+        return batch
+
+
+async def test_the_checked_batch_is_built_again() -> None:
+    batch = await checked(KeepsChanges).changes(make_source(), None)
+    own = KeepsChanges.returned[-1]
+    assert batch == own
+    assert batch is not own
+    assert batch.next_checkpoint is not own.next_checkpoint
+    assert type(batch.changes) is tuple
+    for mine, theirs in zip(batch.changes, own.changes, strict=True):
+        assert mine == theirs
+        assert mine is not theirs
+
+
+# --- criterion 4: discover -----------------------------------------------------------------------
+
+
+def mutating_discovery(mutate: Callable[[Discovery], None]) -> type[FakeConnector]:
+    class Mutating(FakeConnector):
+        async def discover(self, source: Source) -> Discovery:
+            discovery = await super().discover(source)
+            mutate(discovery)
+            return discovery
+
+    return Mutating
+
+
+DISCOVERY_MUTATIONS: dict[str, Callable[[Discovery], None]] = {
+    "unknown collection": lambda d: object.__setattr__(d.items[0], "collection_id", CANARY),
+    "duplicate item": lambda d: object.__setattr__(d, "items", (*d.items, d.items[0])),
+    "nested ref path with ..": lambda d: object.__setattr__(d.items[0].ref, "path", "../x"),
+    "nested ref path removed": lambda d: object.__setattr__(d.items[0].ref, "path", None),
+    "nested ref blank id": lambda d: object.__setattr__(d.items[0].ref, "external_id", ""),
+    "ref that is no ItemRef": lambda d: object.__setattr__(d.items[0], "ref", CANARY),
+    "skipped without reason": lambda d: object.__setattr__(d.items[0], "status", "skipped"),
+    "unknown status": lambda d: object.__setattr__(d.items[0], "status", CANARY),
+    "blank collection id": lambda d: object.__setattr__(d.collections[0], "external_id", " "),
+    "collection name not a string": lambda d: object.__setattr__(d.collections[0], "name", 1),
+    "an item that is no DiscoveredItem": lambda d: object.__setattr__(
+        d, "items", (*d.items, CANARY)
+    ),
+    "a collection that is no DiscoveredCollection": lambda d: object.__setattr__(
+        d, "collections", [CANARY]
+    ),
+}
+
+
+@pytest.mark.parametrize("mutate", DISCOVERY_MUTATIONS.values(), ids=DISCOVERY_MUTATIONS.keys())
+async def test_a_discovery_altered_after_construction_is_a_contract_violation(
+    mutate: Callable[[Discovery], None],
+) -> None:
+    connector = checked(mutating_discovery(mutate))
+    with pytest.raises(ContractViolation) as info:
+        await connector.discover(make_source())
+    assert str(info.value) == "discover returned an invalid discovery"
+    assert info.value.__suppress_context__
+
+
+def test_a_discovery_with_a_duplicate_item_is_refused_on_construction() -> None:
+    item = DiscoveredItem(ItemRef("a", "a.md"), None, "available")
+    with pytest.raises(connector_api.InvalidValue, match="discovered twice"):
+        Discovery([], [item, item])
+
+
+class KeepsDiscovery(FakeConnector):
+    returned: ClassVar[list[Discovery]] = []
+
+    async def discover(self, source: Source) -> Discovery:
+        discovery = await super().discover(source)
+        KeepsDiscovery.returned.append(discovery)
+        return discovery
+
+
+async def test_the_checked_discovery_is_built_again() -> None:
+    discovery = await checked(KeepsDiscovery).discover(make_source())
+    own = KeepsDiscovery.returned[-1]
+    assert discovery == own
+    assert discovery is not own
+    assert len(discovery.items) == 2
+    for mine, theirs in zip(discovery.items, own.items, strict=True):
+        assert mine == theirs
+        assert mine is not theirs
+        assert mine.ref is not theirs.ref
+    for collection, their_collection in zip(discovery.collections, own.collections, strict=True):
+        assert collection == their_collection
+        assert collection is not their_collection
+        assert type(collection) is DiscoveredCollection
+
+
+# --- criterion 4 for fetch: the nested ref and the media type are rebuilt too ---------------------
+
+
+def mutating_fetch(mutate: Callable[[FetchedItem], None]) -> type[FakeConnector]:
+    class Mutating(FakeConnector):
+        async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+            item = await super().fetch(source, item_ref)
+            mutate(item)
+            return item
+
+    return Mutating
+
+
+FETCH_MUTATIONS: dict[str, Callable[[FetchedItem], None]] = {
+    "nested ref path with ..": lambda i: object.__setattr__(i.ref, "path", f"../{CANARY}"),
+    "nested ref blank revision": lambda i: object.__setattr__(i.ref, "source_revision", " "),
+    "ref that is no ItemRef": lambda i: object.__setattr__(i, "ref", CANARY),
+    "media type without a slash": lambda i: object.__setattr__(i, "media_type", "text"),
+    "media type with a fullwidth solidus": lambda i: object.__setattr__(
+        i, "media_type", "text\uff0fplain"
+    ),
+    "path with a drive letter": lambda i: object.__setattr__(i, "path", "C:/x"),
+    "canonical url with port 0": lambda i: object.__setattr__(
+        i, "canonical_url", "https://example.invalid:0/a"
+    ),
+    "removed field": lambda i: object.__delattr__(i, "title"),
+}
+
+
+@pytest.mark.parametrize("mutate", FETCH_MUTATIONS.values(), ids=FETCH_MUTATIONS.keys())
+async def test_a_fetched_item_altered_after_construction_is_a_contract_violation(
+    mutate: Callable[[FetchedItem], None],
+) -> None:
+    with pytest.raises(ContractViolation) as info:
+        await checked(mutating_fetch(mutate)).fetch(make_source(), ItemRef("a"))
+    assert str(info.value) == "fetch returned an invalid item"
+    assert CANARY not in str(info.value)
+
+
+async def test_the_checked_fetch_returns_new_instances() -> None:
+    kept: list[FetchedItem] = []
+
+    class Keeps(FakeConnector):
+        async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+            kept.append(await super().fetch(source, item_ref))
+            return kept[-1]
+
+    item = await checked(Keeps).fetch(make_source(), ItemRef("a"))
+    assert item == kept[-1]
+    assert item is not kept[-1]
+    assert item.ref is not kept[-1].ref
+
+
+# --- criterion 8 and amendment M02-9 4: ItemTooLarge ---------------------------------------------
+
+
+def test_item_too_large_is_an_exported_contract_violation() -> None:
+    assert issubclass(ItemTooLarge, ContractViolation)
+    assert "ItemTooLarge" in connector_api.__all__
+
+
+class IgnoresLimit(FakeConnector):
+    """Returns the content whatever the source's limit (the fake itself refuses it)."""
+
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        return await super().fetch(make_source(), item_ref)
+
+
+async def test_content_one_byte_over_the_limit_is_item_too_large() -> None:
+    connector = checked(IgnoresLimit)
+    with pytest.raises(ItemTooLarge) as info:
+        await connector.fetch(limited(4), ItemRef("a"))  # b"alpha" is 5 bytes
+    assert str(info.value) == "the item is larger than the source's item size limit"
+    assert "4" not in str(info.value)
+    assert "5" not in str(info.value)
+
+
+async def test_content_at_the_limit_is_returned() -> None:
+    item = await checked(IgnoresLimit).fetch(limited(5), ItemRef("a"))
+    assert item.content == b"alpha"
+
+
+class TooLargeEarly(FakeConnector):
+    """Knows the size from the source and raises before reading the content."""
+
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        raise ItemTooLarge(f"{CANARY}: 999999 bytes")
+
+
+@pytest.mark.parametrize("max_item_bytes", [1, 10_000])
+async def test_a_connector_may_raise_item_too_large_itself(max_item_bytes: int) -> None:
+    """Under the limit too: the connector is trusted to report its own source's size."""
+    with pytest.raises(ItemTooLarge) as info:
+        await checked(TooLargeEarly).fetch(limited(max_item_bytes), ItemRef("a"))
+    assert type(info.value) is ItemTooLarge
+    assert CANARY not in str(info.value)
+    assert "999999" not in str(info.value)
+    assert str(info.value) == "the item is larger than the source's item size limit"
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__
+
+
+class ForgedHash(FakeConnector):
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        item = await super().fetch(make_source(), item_ref)
+        object.__setattr__(item, "content_hash", "0" * 64)
+        return item
+
+
+class OtherViolation(FakeConnector):
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        raise ContractViolation("own violation")
+
+
+async def test_every_other_contract_violation_stays_as_it_is() -> None:
+    with pytest.raises(ContractViolation) as forged:
+        await checked(ForgedHash).fetch(limited(1), ItemRef("a"))
+    assert type(forged.value) is ContractViolation
+    with pytest.raises(ContractViolation) as own:
+        await checked(OtherViolation).fetch(limited(1), ItemRef("a"))
+    assert type(own.value) is ContractViolation
+    assert str(own.value) == "own violation"
+
+
+async def test_the_fakes_own_size_refusal_is_unchanged() -> None:
+    """The M02-2 fake raises ``ConnectorError`` over the limit; its behaviour is kept."""
+    with pytest.raises(ConnectorError) as info:
+        await checked(FakeConnector).fetch(limited(4), ItemRef("a"))
+    assert not isinstance(info.value, ContractViolation)
+
+
+async def test_valid_results_pass_through() -> None:
+    connector = checked(FakeConnector)
+    assert [c.external_id for c in (await connector.changes(make_source(), None)).changes] == [
+        "a",
+        "b",
+    ]
+    assert len((await connector.discover(make_source())).items) == 2
+    assert (await connector.fetch(make_source(), ItemRef("b"))).content == b"bravo"
+    assert isinstance(Change("deleted", "a", "k"), Change)

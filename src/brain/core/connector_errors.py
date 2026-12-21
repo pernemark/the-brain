@@ -38,5 +38,14 @@ class ContractViolation(ConnectorError):
     another item's ref). The result is discarded; nothing from it is used."""
 
 
+class ItemTooLarge(ContractViolation):
+    """The item's content is larger than the source's ``max_item_bytes``. The engine records the
+    item ``skipped`` (reason ``max_item_bytes``) by its type, never by reading the message.
+
+    A connector may raise it from ``fetch`` before reading the whole content (from a size the
+    source reports); the core raises its own, with fixed text, in either case.
+    """
+
+
 class RegistryError(Exception):
     """A connector type could not be registered or looked up."""
