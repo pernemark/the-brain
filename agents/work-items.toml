@@ -187,3 +187,10 @@ issue = 39
 lane = "cross"
 depends = ["M02-2"]
 title = "docs(work): amend work files after the M03-1 and M02-3 reviews"
+
+[[item]]
+key = "M02-10"
+issue = 43
+lane = "cross"
+depends = ["M02-7"]
+title = "docs(work): amend work files after the M02-7 and M03-2 reviews"
