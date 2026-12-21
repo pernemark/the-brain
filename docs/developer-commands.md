@@ -159,6 +159,14 @@ its pooled connection (M12-10). Settings:
   2048 characters or with more than 32 entries, or with any entry that is not an address, falls back to the peer.
 - **Full table.** When the table is full of busy keys (an attacker holding many /64 prefixes can do this), new clients share one
   overflow pair of buckets, and a few failed authentications there give a 429 to valid credentials too.
+- **One trusted-proxy setting.** `BRAIN_API_TRUSTED_PROXIES` is the only one. `python -m brain.api` turns uvicorn's own
+  proxy-header handling off (`proxy_headers=False`, no `forwarded_allow_ips`), so `FORWARDED_ALLOW_IPS` and uvicorn's
+  `--proxy-headers` have no effect; a server started another way must do the same, or a header picks the rate-limit key.
+- **Transition addresses.** IPv6 transition addresses (NAT64 `64:ff9b::/96`, 6to4 `2002::/16`, Teredo `2001::/32`) are cut
+  to their /64 like any IPv6 address: all clients behind one NAT64 gateway or one Teredo server share a key, and a 6to4
+  key is the /64 under the embedded IPv4 address, not that address.
+- **`unknown` entries.** A proxy that writes `unknown` into `X-Forwarded-For` makes the header unparsable, so its clients
+  share the proxy's own key (fails closed: they are limited together, never by a header).
 - **No peer.** Clients on a Unix socket, or with no peer address, all share the `unknown` key, so one of them can exhaust it
   for all: serve over TCP behind a trusted proxy instead.
 - **In flight.** A failure token is taken before the authenticator is called and given back once the outcome is `ok`, `error`,
