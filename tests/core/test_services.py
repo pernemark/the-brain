@@ -146,9 +146,14 @@ def _failure(call: Callable[[], object]) -> BaseException:
     raise AssertionError("the call returned where it must fail")
 
 
-def _write(tmp_path: Path, content: bytes) -> dict[str, str]:
-    path = tmp_path / "smb_password"
+def _write(tmp_path: Path, content: bytes, name: str = "smb_password") -> dict[str, str]:
+    """Write ``content`` to ``tmp_path/name`` and return the env naming exactly that file.
+
+    Every call that must be told apart from another uses its own ``name``.
+    """
+    path = tmp_path / name
     path.write_bytes(content)
+    assert path.read_bytes() == content
     return {services.SMB_PASSWORD_FILE: str(path)}
 
 
@@ -172,19 +177,29 @@ def test_smb_password_without_the_variable_skips_or_fails_like_require(ci: bool)
     assert services.SMB_PASSWORD_FILE in str(info.value)
 
 
-def _problem_files(tmp_path: Path) -> dict[str, dict[str, str]]:
+def _problem_files(tmp_path: Path) -> dict[str, tuple[dict[str, str], str]]:
+    """Each bad file case: its env (its own file, written now) and the problem it must report."""
     (tmp_path / "a_directory").mkdir()
     (tmp_path / "loop").symlink_to(tmp_path / "loop")
-    cases = {
-        "missing": {services.SMB_PASSWORD_FILE: str(tmp_path / "absent")},
-        "directory": {services.SMB_PASSWORD_FILE: str(tmp_path / "a_directory")},
-        "unreadable": {services.SMB_PASSWORD_FILE: str(tmp_path / "loop")},
-        "nul in the path": {services.SMB_PASSWORD_FILE: str(tmp_path / "x\0y")},
-        "empty": _write(tmp_path, b""),
-        "only a newline": _write(tmp_path, b"\n"),
-        "not UTF-8": _write(tmp_path, CANARY.encode() + b"\xff\xfe"),
+    unreadable = "cannot be read"
+    empty = _write(tmp_path, b"", "empty")
+    newline = _write(tmp_path, b"\n", "only_a_newline")
+    binary = _write(tmp_path, CANARY.encode() + b"\xff\xfe", "not_utf8")
+    # Each case reads its own file, with the content its label names.
+    assert Path(empty[services.SMB_PASSWORD_FILE]).stat().st_size == 0
+    assert Path(newline[services.SMB_PASSWORD_FILE]).read_bytes() == b"\n"
+    assert Path(binary[services.SMB_PASSWORD_FILE]).read_bytes().endswith(b"\xff\xfe")
+    paths = [env[services.SMB_PASSWORD_FILE] for env in (empty, newline, binary)]
+    assert len(set(paths)) == 3
+    return {
+        "missing": ({services.SMB_PASSWORD_FILE: str(tmp_path / "absent")}, unreadable),
+        "directory": ({services.SMB_PASSWORD_FILE: str(tmp_path / "a_directory")}, unreadable),
+        "unreadable": ({services.SMB_PASSWORD_FILE: str(tmp_path / "loop")}, unreadable),
+        "nul in the path": ({services.SMB_PASSWORD_FILE: str(tmp_path / "x\0y")}, unreadable),
+        "empty": (empty, "is empty"),
+        "only a newline": (newline, "is empty"),
+        "not UTF-8": (binary, "is not UTF-8"),
     }
-    return cases
 
 
 @pytest.mark.parametrize("ci", [False, True])
@@ -195,10 +210,11 @@ def test_a_bad_password_file_always_fails_and_leaks_nothing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    for label, env in _problem_files(tmp_path).items():
+    for label, (env, problem) in _problem_files(tmp_path).items():
         full = {**env, **({"CI": "true"} if ci else {})}
         error = _failure(partial(services.smb_password, full))
         assert services.SMB_PASSWORD_FILE in str(error), label
+        assert problem in str(error), label
         text = " ".join([str(error), repr(error), repr(error.args)])
         assert error.__cause__ is None, label
         assert error.__context__ is None, label
