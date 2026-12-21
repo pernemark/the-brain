@@ -15,6 +15,12 @@ checkpoint row is locked. What happens to a change:
   of M01-9 8a runs in a new savepoint: a ``failed`` log row, a ``failed`` revision when the change
   carries a source revision, and ``error`` evidence (none on a deleted asset).
 
+Coverage (M02-6): the item's coverage events are written in the same savepoint as the catalog
+change that causes them, only when the change was applied: a replayed key (also a replayed
+``gone:<key>``, which finds its key logged and applies nothing) and an ``ignored`` change cause no
+transition; a deletion removes the row; the failure record gives ``failed`` with its reason code.
+The batch transaction, which holds the source's checkpoint lock, commits them with the checkpoint.
+
 ``ctx.identified`` names the item whose deletion or failure record is running: if either raises, the
 batch rolls back with its checkpoint and the engine writes ``error`` evidence for that item after
 the
@@ -40,8 +46,10 @@ from brain.core.engine_counts import Counts
 from brain.core.engine_reasons import reason_of
 from brain.core.item_reads import GONE, Fetch, Read, fetch_item, read_permissions
 from brain.core.item_writes import (
+    behind_source,
     collection_of,
     record_failure,
+    record_outcome,
     record_read,
     revision_for,
 )
@@ -91,6 +99,10 @@ async def _delete(
             conn,
             assets.Change(ctx.source_id, change.external_id, "deleted", key, path=change.path),
         )
+        if applied.applied and applied.asset_id is not None:  # not a replayed key (D8)
+            await record_outcome(
+                conn, applied.asset_id, "deleted", "gone", None, read_clock(ctx.clock)
+            )
     ctx.identified = None
     ctx.counts.add(applied.kind if applied.kind is not None else "replayed")
 
@@ -104,6 +116,9 @@ async def _apply(
     counts: Counts,
 ) -> None:
     content = fetch.content
+    behind = await behind_source(
+        conn, ctx.source_id, change.external_id, change.source_revision, fetch
+    )
     applied = await assets.apply_change(
         conn,
         assets.Change(
@@ -126,6 +141,15 @@ async def _apply(
     counts.add(fetch.status)
     counts.add(applied.kind)
     await record_read(conn, applied.asset_id, read, counts)
+    await record_outcome(
+        conn,
+        applied.asset_id,
+        applied.kind,
+        fetch.status,
+        fetch.reason,
+        read_clock(ctx.clock),
+        behind=behind,
+    )
 
 
 async def _fail(
