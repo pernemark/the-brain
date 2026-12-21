@@ -144,3 +144,7 @@ async def test_client_returns_exact_types() -> None:
     assert isinstance(found, ApiObject)
     assert exact_types(found.data)
     assert found.data == {"id": 1001, "o": {"l": [1.5, None, "\ud800"]}}
+
+
+def test_depth_bound_is_64() -> None:
+    assert MAX_DEPTH == 64

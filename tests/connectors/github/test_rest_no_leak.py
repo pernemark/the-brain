@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import brain.connectors.github as github
-from brain.connectors.github import NotModified, TokenCredentials
+from brain.connectors.github import ApiError, NotModified, TokenCredentials
 from brain.core.log import JsonFormatter
 from brain.testing.fake_fetch import Exchange
 
@@ -232,3 +232,20 @@ def test_no_module_reveals_a_secret() -> None:
     assert (package / "rest_client.py").is_file()
     for path in package.glob("*.py"):
         assert ".reveal(" not in path.read_text(encoding="utf-8"), path.name
+
+
+async def test_final_url_on_a_look_alike_host_is_refused(captured: io.StringIO) -> None:
+    look_alike = "https://api.github.com.attacker.test/repositories/1001"
+    moved = answer(REPO, 307, (("Location", look_alike),))
+    built = canary_token_rig([moved, ok(look_alike, {"login": CANARY})])
+    with pytest.raises(ApiError) as raised:
+        await built.client.get_object(("repositories", 1001))
+    assert raised.value.reason == "redirect"
+    first, second = built.transport.sent
+    assert first.header("Authorization") is not None
+    assert second.url == look_alike
+    assert second.header("Authorization") is None
+    texts = [*chain_texts(raised.value), repr(built.client), captured.getvalue()]
+    for text in texts:
+        assert CANARY not in text
+        assert CANARY.lower() not in text

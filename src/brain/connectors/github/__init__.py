@@ -1,8 +1,9 @@
 """GitHub permission mapping: repository and team access to ``github:`` principals (M05-1).
 
-Pure rule modules only (no I/O, no network, no logging, no state, no connector class and no
-registration). :func:`repository_evidence` turns the decoded bodies of these REST resources, all
-fetched by numeric id, into the ``PermissionEvidence`` of one repository:
+The permission mapping is pure rule modules (no I/O, no network, no logging, no state); the
+package has no connector class and no registration. :func:`repository_evidence` turns the
+decoded bodies of these REST resources, all fetched by numeric id, into the
+``PermissionEvidence`` of one repository:
 
 - ``repository``: ``GET /repositories/{repository_id}``;
 - ``collaborators``: ``GET /repositories/{repository_id}/collaborators?affiliation=all``, every
@@ -20,7 +21,8 @@ module that calls ``source.fetcher``) over the checked ``api_url`` (``api_config
 the token as a ``Credential`` bound to the API origin (:class:`TokenCredentials`, ``rest_auth``),
 strict bounded JSON (``json_policy``), status and rate-limit rules (``status_policy``,
 ``rate_policy``), all-or-nothing pagination (``paging_policy``) and fixed-text errors
-(``rest_errors``).
+(``rest_errors``). The ``*_policy`` modules stay pure; ``rest_client`` does the I/O through the
+source's fetcher and logs one fixed record per failed call (no URL, body or secret).
 """
 
 from __future__ import annotations

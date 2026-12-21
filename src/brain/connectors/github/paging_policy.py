@@ -5,6 +5,8 @@ whose relation is ``next``. :func:`next_link` reads every ``Link`` header value 
 
 - each value is a comma-separated list of ``<target>; param; ...`` entries;
 - an entry or parameter that does not parse makes the page's links unreadable;
+- so does an entry with more than one ``rel`` parameter (in any letter case): which one counts
+  is not settled, and a later ``rel="prev"`` must not hide an earlier ``rel="next"``;
 - so do two different ``next`` targets.
 
 A page whose links are unreadable, or that has no ``next`` while the layer dropped a response
@@ -51,10 +53,11 @@ def _entries(value: str) -> list[tuple[str, str]] | None:
         entry = _ENTRY.match(text, position)
         if entry is None:
             return None
-        relations = ""
-        for name, raw in _PARAM.findall(entry.group(2)):
-            if _REL.fullmatch(name) is not None:
-                relations = raw[1:-1] if raw.startswith('"') else raw
+        rels = [raw for name, raw in _PARAM.findall(entry.group(2)) if _REL.fullmatch(name)]
+        if len(rels) > 1:
+            return None
+        relations = "".join(rels)
+        relations = relations[1:-1] if relations.startswith('"') else relations
         found.append((entry.group(1), relations))
         position = entry.end()
         if position == len(text):

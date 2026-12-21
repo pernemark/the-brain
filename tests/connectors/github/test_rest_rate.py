@@ -119,3 +119,8 @@ async def test_retry_after_is_capped_at_a_day() -> None:
     with pytest.raises(RateLimited) as raised:
         await built.client.get_object(("repositories", 1001))
     assert raised.value.retry_after == 86_400
+
+
+def test_wait_bounds_are_pinned() -> None:
+    assert MAX_WAIT_SECONDS == 60
+    assert MAX_WAITS == 3

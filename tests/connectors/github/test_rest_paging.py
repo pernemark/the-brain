@@ -165,6 +165,24 @@ async def test_unreadable_link_is_incomplete() -> None:
         assert listing.complete is False, value
 
 
+@pytest.mark.parametrize(
+    "params",
+    [
+        'rel="next"; rel="prev"',
+        'rel="prev"; rel="next"',
+        "rel=next; REL=prev",
+        'Rel="prev"; rel="next"',
+        'rel="next"; rel="next"',
+    ],
+)
+async def test_entry_with_two_rel_parameters_is_incomplete(params: str) -> None:
+    # Whichever ``rel`` would win, a ``prev`` must never hide a ``next``: the links are unreadable.
+    headers = (("Link", f"<{page_url(2)}>; {params}"),)
+    listing = await teams([ok(TEAMS, [{"id": 1}], headers), ok(page_url(2), [{"id": 2}])])
+    assert listing.complete is False
+    assert ids(listing) == [1]
+
+
 async def test_two_next_targets_are_incomplete() -> None:
     headers = (link(page_url(2)), link(page_url(3)))
     assert (await teams([ok(TEAMS, [{"id": 1}], headers)])).complete is False

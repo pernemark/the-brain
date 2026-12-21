@@ -230,6 +230,9 @@ class GitHubClient:
             call.status = response.status
             if not under_base(self._api, response.url):
                 raise ApiError("redirect") from None
+            # A 403 whose rate-limit header the layer dropped reads as ``denied`` (ItemDenied): that
+            # fails closed (no access is granted, and nothing is reported absent), and the next run
+            # reads the resource again.
             kind = outcome(
                 response.status,
                 etag_sent=etag is not None,

@@ -5,7 +5,13 @@ from __future__ import annotations
 import pytest
 
 from brain.connectors.github import ConfigInvalid, GitHubClient
-from brain.connectors.github.api_config_policy import ApiBase, api_base, next_url_ok, url
+from brain.connectors.github.api_config_policy import (
+    ApiBase,
+    api_base,
+    next_url_ok,
+    under_base,
+    url,
+)
 from brain.testing.fake_connector import make_source
 
 from .rest_support import API, GHES, SECRET_NAME, Reads, rig
@@ -250,3 +256,27 @@ def test_next_url_check() -> None:
     assert next_url_ok(BASE, longest)
     assert not next_url_ok(GITHUB, "https://api.github.com.other.test/x")
     assert not next_url_ok(GITHUB, "https://api.github.com:443/x")
+
+
+@pytest.mark.parametrize(
+    ("api_url", "final_url", "accepted"),
+    [
+        (API, f"{API}/repositories/1", True),
+        (API, "https://api.github.com.attacker.test/repositories/1", False),
+        (API, "https://api.github.com:8443/repositories/1", False),
+        (API, "http://api.github.com/repositories/1", False),
+        (API, API, False),
+        (API, f"{API}?page=2", False),
+        (GHES, f"{GHES}/x", True),
+        (GHES, "https://ghes.example.test.attacker.test/api/v3/x", False),
+        (GHES, "https://ghes.example.test:8443/api/v3/x", False),
+        (GHES, "http://ghes.example.test/api/v3/x", False),
+        (GHES, GHES, False),
+        (GHES, f"{GHES}evil/x", False),
+        (GHES, "https://ghes.example.test/x", False),
+        (GHES, "https://ghes.example.test/api/v3", False),
+        (GHES, None, False),
+    ],
+)
+def test_under_base(api_url: str, final_url: object, accepted: bool) -> None:
+    assert under_base(api_base(api_url), final_url) is accepted
