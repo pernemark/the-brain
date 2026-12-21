@@ -49,7 +49,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M05-2 | #63 | `connector/github` | M04-1, M02-7, M02-12, M02-15, M04-13 | yes | REST client over the guarded fetch layer with token auth |
 | M05-3 | #64 | `connector/github` | M05-1, M05-2, M02-7, M02-12, M02-15 | yes | discover and changes for repositories and their renames |
 | M05-4 | #65 | `connector/github` | M05-3, M02-7, M02-12, M02-15, M05-7 | - | default-branch commits and files with SHA-pinned reads |
-| M05-5 | #66 | `connector/github` | M05-2, M02-7, M02-12, M02-15 | yes | GitHub App authentication with installation tokens |
+| M05-5 | #66 | `connector/github` | M05-3, M05-2, M02-7, M02-12, M02-15 | yes | GitHub App authentication with installation tokens |
 | M05-6 | #67 | `connector/github` | M05-4, M05-5, M02-7, M02-12, M02-15, M05-8, M04-12 | - | synthetic organisation fixtures and the contract kit |
 | M05-7 | #131 | `core` | M04-1 | yes | Git mirror store in connector_api with guarded clone and fetch |
 | M05-8 | #132 | `connector/github` | M05-3, M02-7, M02-12, M02-15 | yes | pull request and issue text with their permissions |
