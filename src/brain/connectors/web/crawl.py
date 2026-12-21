@@ -36,7 +36,8 @@ from brain.connectors.web.sitemaps import SITEMAP_DEPTH, SitemapReader, SitemapR
 from brain.connectors.web.url_policy import WebUrl
 from brain.core import connector_api
 
-LISTED_REASONS = frozenset({"page_limit", "too_deep", "url_budget", "origin_limit"})
+# frontier reasons retained for discover; a ``url_budget`` cut is retained where it is made
+LISTED_REASONS = frozenset({"page_limit", "too_deep", "origin_limit"})
 _SCOPE_REASONS = frozenset({"out_of_scope", "excluded"})
 
 
