@@ -183,3 +183,11 @@ def test_bad_inputs_refused(tmp_path: Path, extra: dict[str, object]) -> None:
     tasks, run = fixture(tmp_path)
     with pytest.raises(InvalidRun):
         score(tasks, run, **extra)  # type: ignore[arg-type]
+
+
+def test_forbidden_hit_without_suite_figure_is_a_failure_in_both_outputs(tmp_path: Path) -> None:
+    tasks, run = fixture(tmp_path)
+    card = score(tasks, run)
+    assert card.verdict == "fail"
+    assert json.loads(render_json(card))["verdict"] == "fail"
+    assert "| 1 | not measured | fail |" in render_markdown(card)

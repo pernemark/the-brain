@@ -119,11 +119,14 @@ def parts(
     millis: int = 5,
     suite: int | None = 0,
     fail: bool = False,
+    leak: bool = False,
 ) -> str:
     tasks = one_task(tmp_path, 1, forbidden=("f0",), queries=20)
     queries = [hits("e0" if found else "x", index=i, millis=millis) for i in range(20)]
     if fail:
         queries[3] = hits(index=3, failed=True)
+    if leak:
+        queries[5] = hits("e0", "f0", index=5)
     run = run_of(tasks, *queries)
     return calc.verdict(
         calc.retrieval(tasks, run),
@@ -146,3 +149,4 @@ def test_verdicts(tmp_path: Path) -> None:
     assert parts(fresh("e"), suite=1) == "fail"
     assert parts(fresh("f"), fail=True) == "fail"
     assert parts(fresh("g"), found=False, suite=None) == "fail"
+    assert parts(fresh("h"), suite=None, leak=True) == "fail"

@@ -37,9 +37,9 @@ ORIGINS: Final = frozenset({"synthetic", "public-corpus"})
 @dataclass(frozen=True)
 class Query:
     text: str
-    filters: tuple[tuple[str, str | tuple[str, ...]], ...] = ()
-    task: str = ""  # the task id and the query's position: how a replay finds its record
-    index: int = 0
+    filters: tuple[tuple[str, str | tuple[str, ...]], ...]
+    task: str  # the task id and the query's position: how a replay finds its record
+    index: int
 
     def filter_map(self) -> dict[str, str | list[str]]:
         """The filters as given, for the retriever."""
