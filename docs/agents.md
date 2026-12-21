@@ -37,7 +37,7 @@ A FAIL goes straight back to a Developer; nobody waits for the owner. A blocked 
 
 ## Models
 
-`agents/models.toml` sets each role's model. Security-critical items use `security_critical_model` for the Developer and Reviewer. Pass the models you can actually spawn:
+`agents/models.toml` sets each role's model. Security-critical items use `security_critical_model` for the Developer and Reviewer. The flag marks the item that makes or enforces an access, credential or trust-boundary decision, or supplies the permission evidence that decision is made from, or a leak suite, not every item near one (the rule is in `AGENTS.md`, "Security-critical"); it buys stronger models and an extra review, so it is used strictly. Pass the models you can actually spawn:
 
 ```bash
 python3 scripts/agents/schedule.py --available opus,sonnet,haiku
