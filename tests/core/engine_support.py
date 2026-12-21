@@ -26,6 +26,8 @@ from brain.core.catalog import sources
 from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
+    DiscoveredItem,
+    Discovery,
     FetchedItem,
     ItemRef,
     PermissionEvidence,
@@ -69,6 +71,7 @@ class HookedConnector(FakeConnector):
         self.fail_permissions: dict[str, Exception] = {}
         self.read_at: dict[str, datetime] = {}
         self.media_type: str | None = None
+        self.without_revision: set[str] = set()  # discover lists these without a source revision
 
     async def _hook(self, name: str, *args: Any) -> None:
         hook = self.hooks.get(name)
@@ -77,6 +80,19 @@ class HookedConnector(FakeConnector):
 
     async def discover(self, source: Source) -> Any:
         result = await super().discover(source)
+        if self.without_revision:
+            items = [
+                DiscoveredItem(
+                    ItemRef(item.ref.external_id, item.ref.path, None),
+                    item.collection_id,
+                    item.status,
+                    item.reason,
+                )
+                if item.ref.external_id in self.without_revision
+                else item
+                for item in result.items
+            ]
+            result = Discovery(result.collections, items)
         await self._hook("discovered")
         return result
 
@@ -105,8 +121,28 @@ class HookedConnector(FakeConnector):
             raise self.fail_permissions[ext]
         found = await super().permissions(source, item_ref)
         if ext in self.read_at:
-            return PermissionEvidence(found.principal_strings(), self.read_at[ext])
+            found = PermissionEvidence(found.principal_strings(), self.read_at[ext])
+        await self._hook("permissions_read", ext)
         return found
+
+
+class Pause:
+    """A one-shot gate: the first call stops until ``release``; later calls pass."""
+
+    def __init__(self) -> None:
+        self.reached = asyncio.Event()
+        self._go = asyncio.Event()
+        self._used = False
+
+    async def __call__(self, *args: Any) -> None:
+        if self._used:
+            return
+        self._used = True
+        self.reached.set()
+        await self._go.wait()
+
+    def release(self) -> None:
+        self._go.set()
 
 
 def make_job(kind: str, source_id: UUID, key: str | None = None) -> Job:
@@ -157,7 +193,7 @@ class Rig:
         await ingest.sync(self.env, make_job("sync", self.source_id, key))
 
     async def reconcile(self, key: str | None = None) -> None:
-        from brain.core import reconcile  # type: ignore[attr-defined]
+        from brain.core import reconcile
 
         await reconcile.reconcile(self.env, make_job("reconcile", self.source_id, key))
 
@@ -335,3 +371,23 @@ async def make_rig(
 
 async def never() -> None:
     await asyncio.Event().wait()
+
+
+async def reconcile_between(
+    rig: Rig, hook: str, between: Callable[[], Awaitable[None]], key: str | None = None
+) -> None:
+    """Run a reconcile, stop it at the connector's ``hook`` (the first call), run ``between``
+    while it waits, then let it finish. The hook is removed before ``between`` runs, so syncs
+    started there do not stop."""
+    pause = Pause()
+    rig.connector.hooks[hook] = pause
+    task = asyncio.create_task(rig.reconcile(key))
+    reached = asyncio.create_task(pause.reached.wait())
+    done, _ = await asyncio.wait({task, reached}, timeout=20, return_when=asyncio.FIRST_COMPLETED)
+    assert reached in done, "the reconcile ended before it reached the hook"
+    del rig.connector.hooks[hook]
+    try:
+        await between()
+    finally:
+        pause.release()
+    await asyncio.wait_for(task, 20)
