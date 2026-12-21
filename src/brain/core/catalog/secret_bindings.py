@@ -1,0 +1,120 @@
+"""The operator's per-source secret allow-list (``docs/work/M12-7.md``).
+
+One row per source: the secret *names* the operator bound to it and the SHA-256 of the source's
+configuration they were bound for (``secret_binding_policy.config_digest``). Never a value. The
+row is keyed by the source id and goes with its source, so a source recreated under the same name
+starts unbound.
+
+Threat model: the author of a source's configuration may be less trusted than the operator, so the
+configuration alone never decides which secret files its connector may read. Only the operator's
+path writes here (:func:`bind`, :func:`unbind`: ``brain.operations``, and ``brain.testing``; an
+architecture rule enforces it); the engine only reads (:func:`get`). A binding pins the
+configuration: any change of it voids the binding until the operator binds again. What a connector
+may read is referenced & bound - platform names (``secret_binding_policy.effective_names``). The
+engine reads the binding at the start of each job, so an unbind or a configuration change takes
+effect at the next job; a value already read stays read, and rotating the credential at its source
+is the real revocation. This is no defence against hostile code in the worker process.
+
+Errors are :class:`~brain.core.catalog.errors.InvalidInput` with fixed text: no secret name, no
+digest.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from brain.core.catalog.errors import InvalidInput
+from brain.core.connector_source import referenced_secrets
+from brain.core.secret_binding_policy import (
+    MAX_BOUND_NAMES,
+    Binding,
+    config_digest,
+    platform_secret_names,
+)
+from brain.core.secret_refs import is_secret_name
+
+__all__ = ["Binding", "bind", "get", "unbind"]
+
+_SELECT = "SELECT config_digest, secret_names FROM source_secret_bindings WHERE source_id = %s"
+_LOCK_SOURCE = "SELECT connector_type, config FROM sources WHERE id = %s FOR UPDATE"
+_UPSERT = (
+    "INSERT INTO source_secret_bindings (source_id, config_digest, secret_names) "
+    "VALUES (%s, %s, %s) ON CONFLICT (source_id) DO UPDATE SET "
+    "config_digest = EXCLUDED.config_digest, secret_names = EXCLUDED.secret_names, "
+    "bound_at = now()"
+)
+_DELETE = "DELETE FROM source_secret_bindings WHERE source_id = %s"
+_NAME_KINDS = (list, tuple, set, frozenset)
+
+
+async def get(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> Binding | None:
+    """The source's binding as stored (current or not), or None."""
+    cursor = await conn.execute(_SELECT, (source_id,))
+    row = await cursor.fetchone()
+    if row is None:
+        return None
+    return Binding(source_id, frozenset(str(name) for name in row[1]), str(row[0]))
+
+
+def _checked_names(names: object, settings_named: str | None) -> list[str]:
+    if type(names) not in _NAME_KINDS:
+        raise InvalidInput("secret names must be a list of names")
+    assert isinstance(names, Collection)  # for the type checker: exact already
+    listed: list[object] = list(names)
+    if not 1 <= len(listed) <= MAX_BOUND_NAMES:
+        raise InvalidInput("a binding holds 1 to 64 secret names")
+    if not all(is_secret_name(name) for name in listed):
+        raise InvalidInput("a binding holds secret names only")
+    checked = [str(name) for name in listed]
+    if len(set(checked)) != len(checked):
+        raise InvalidInput("a binding holds each secret name once")
+    refused = platform_secret_names(settings_named)
+    if any(name in refused for name in checked):
+        raise InvalidInput("a platform secret cannot be bound to a source")
+    return checked
+
+
+async def bind(
+    conn: psycopg.AsyncConnection[Any],
+    source_id: UUID,
+    names: Collection[str],
+    *,
+    expected_config_digest: str,
+    settings_named: str | None,
+) -> Binding:
+    """Bind exactly ``names`` to the source's current configuration, replacing any binding.
+
+    The source row is locked (``FOR UPDATE``) for the check and the write, so a concurrent change
+    of the configuration either waits (and then voids this binding) or comes first (and this call
+    is refused). Refused with :class:`InvalidInput`, writing nothing, when the source does not
+    exist, ``expected_config_digest`` is not the current configuration's digest, ``names`` is empty,
+    over 64, holds a duplicate, a non-name or a platform secret name (``settings_named``, the
+    setting ``BRAIN_EMBEDDINGS_CREDENTIAL_REF``, is one too; it has no default, so a caller
+    states it), or a name the current configuration does not reference under a ``*_ref`` key.
+    """
+    checked = _checked_names(names, settings_named)
+    if type(expected_config_digest) is not str:
+        raise InvalidInput("the expected configuration digest must be text")
+    async with conn.transaction():
+        cursor = await conn.execute(_LOCK_SOURCE, (source_id,))
+        row = await cursor.fetchone()
+        if row is None:
+            raise InvalidInput("the source does not exist")
+        digest = config_digest(row[0], row[1])
+        if expected_config_digest != digest:
+            raise InvalidInput("the source's configuration is not the one stated")
+        if not set(checked) <= referenced_secrets(row[1]):
+            raise InvalidInput("a name is not referenced by the source's configuration")
+        await conn.execute(_UPSERT, (source_id, digest, checked))
+    return Binding(source_id, frozenset(checked), digest)
+
+
+async def unbind(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> bool:
+    """Remove the source's binding; True when there was one."""
+    async with conn.transaction():
+        cursor = await conn.execute(_DELETE, (source_id,))
+    return cursor.rowcount == 1
