@@ -4,14 +4,19 @@ backend.
 ``await run_contract(make_connector, scenario)`` applies each :class:`Step` of the scenario to the
 backend, then reads ``changes`` from the last checkpoint (every page, each replayed on a fresh
 connector) and checks the rules below. Any broken rule raises :class:`ContractFailure`, whose
-message starts with the rule name in brackets. Messages name external ids and kinds, never
-principals or content.
+message starts with the rule name in brackets. Messages name the rule, the scenario's own
+external ids and kinds and the class the kit expected: never principals, content, an exception's
+class name or text, or any other text a connector chooses.
 
 Rules:
 
 - ``value-type``: before anything is compared, every value a connector returns is exactly its
   contract type (``str``, not a subclass that could override ``==``; ``bool``; ``tuple``), even
-  if it was altered after construction (``brain.testing.connector_contract_values``).
+  if it was altered after construction (``brain.testing.connector_contract_values``): a fetched
+  item's ``title`` and ``canonical_url`` exactly ``str``, ``owner`` exactly ``str`` or ``None``,
+  ``fetched_at`` exactly a ``datetime`` with a stdlib ``tzinfo``, the evidence's principals
+  exactly a ``frozenset`` of exactly ``Principal``. A field deleted from the object or a read or
+  iteration that raises is this rule too, never a bare error.
 - ``changes``: ``changes`` raises nothing.
 - ``namespaces-declared``: ``principal_namespaces`` is a frozenset of valid names, none reserved.
 - ``replay-changes`` / ``replay-keys``: a checkpoint replayed gives the same changes, with the
@@ -22,8 +27,13 @@ Rules:
 - ``recreate-added``: an item seen again after its deletion is reported as ``added``.
 - ``replay-earlier``: after all steps, replaying each step's starting checkpoint gives that step's
   changes again, with the same keys, before any later ones.
+- ``deleted-expected``: an item a step's changes last report ``deleted`` is one the step expects
+  ``deleted``, so a bogus deletion cannot skip the comparison of the item's evidence.
 - ``fetch``: each changed item can be fetched (``ItemDenied`` and ``ConnectorError`` only where the
-  step scripts them).
+  step scripts them; ``ItemTooLarge`` only where the step lists the id in ``too_large`` or
+  ``failing``).
+- ``too-large``: for an id the step lists in ``too_large``, ``fetch`` raises ``ItemTooLarge``; a
+  returned item or any other exception fails.
 - ``live-not-gone``: ``ItemGone`` only for an item last reported deleted, never for a live one.
 - ``fetch-ref`` / ``fetch-revision`` / ``content-hash`` / ``untrusted`` / ``revision-immutable``:
   a fetched item has the ref it was asked for, a non-empty revision, the hash of its content, is
@@ -54,6 +64,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from brain.core.connector_api import Change, Checkpoint, Connector, Source
+from brain.testing import connector_contract_discovery as discovery_rules
 from brain.testing import connector_contract_values as values
 from brain.testing.connector_contract_checks import Checks, ContractFailure, declared
 
@@ -69,7 +80,9 @@ class Step:
     ``expect`` maps an external id to the kind ``changes`` must report for it. ``principals`` maps
     an external id to the exact principals its evidence must hold afterwards; ``unknown`` lists ids
     whose evidence the backend cannot establish; ``denied`` and ``failing`` list ids whose fetch
-    may raise ``ItemDenied`` or ``ConnectorError``.
+    may raise ``ItemDenied`` or ``ConnectorError``; ``too_large`` lists ids whose ``fetch`` must
+    raise ``ItemTooLarge`` (a connector that knows the size from metadata raises it before reading
+    the content).
 
     For an id that is a key of ``principals`` and not in ``unknown``, ``permissions`` must return
     exactly those principals: ``PermissionUnknown`` fails (``evidence-current``). For an id in
@@ -83,6 +96,7 @@ class Step:
     unknown: frozenset[str] = frozenset()
     denied: frozenset[str] = frozenset()
     failing: frozenset[str] = frozenset()
+    too_large: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -102,6 +116,8 @@ class ContractReport:
     evidence: int
     permission_unknown: int
     discovered: int
+    left_deleted: int  # items whose last reported change is ``deleted`` at the end of the run
+    too_large: int  # ``ItemTooLarge`` answers seen where the step lists the id in ``too_large``
 
 
 def _signature(changes: Sequence[Change]) -> list[tuple[str, str, str | None, str | None]]:
@@ -114,8 +130,8 @@ async def _changes(
     """One ``changes`` call on a fresh connector, its result checked for exact types first."""
     try:
         batch = await make_connector().changes(source, checkpoint)
-    except Exception as error:
-        raise ContractFailure("changes", f"changes raised {type(error).__name__}") from None
+    except Exception:
+        raise ContractFailure("changes", "changes raised an exception") from None
     return values.change_batch(batch)
 
 
@@ -178,6 +194,15 @@ def _check_expected(step: Step, changes: Sequence[Change]) -> None:
             )
 
 
+def _named(scenario: Scenario) -> frozenset[str]:
+    """Every external id the scenario itself names: only these appear in a message."""
+    named: set[str] = set()
+    for step in scenario.steps:
+        named.update(step.expect, step.principals, step.unknown, step.denied)
+        named.update(step.failing, step.too_large)
+    return frozenset(named)
+
+
 async def _maybe_await(value: object) -> None:
     if isinstance(value, Awaitable):
         await value
@@ -190,7 +215,7 @@ async def run_contract(
     if not scenario.steps:
         raise ContractFailure("scenario", "a scenario needs at least one step")
     namespaces = declared(make_connector())
-    checks = Checks(scenario.source, namespaces)
+    checks = Checks(scenario.source, namespaces, _named(scenario))
     checkpoint: Checkpoint | None = None
     total = 0
     kinds: set[str] = set()
@@ -204,14 +229,15 @@ async def run_contract(
         kinds.update(c.kind for c in changes)
         checks.keys(changes)  # the structural rules first: they name the precise fault
         _check_expected(step, changes)
-        connector = make_connector()
         last = {c.external_id: c for c in changes}
+        checks.deleted_expected(step, last)
+        connector = make_connector()
         for change in last.values():
             await checks.item(connector, step, change)
         for external_id in sorted((set(step.principals) | step.unknown) - set(last)):
             await checks.permissions(connector, step, external_id, deleted=False)
     final = scenario.steps[-1]
-    discovered = await checks.discovery(make_connector(), final)
+    discovered = await discovery_rules.discovery(checks, make_connector(), final)
     await _check_replay_earlier(make_connector, scenario.source, history)
     if total and (checks.fetched == 0 or checks.evidence == 0):
         raise ContractFailure(
@@ -225,4 +251,6 @@ async def run_contract(
         evidence=checks.evidence,
         permission_unknown=checks.permission_unknown,
         discovered=discovered,
+        left_deleted=checks.left_deleted(),
+        too_large=checks.too_large,
     )

@@ -14,6 +14,7 @@ import pytest
 
 from brain.core.connector_api import (
     Change,
+    ContractViolation,
     DiscoveredItem,
     Discovery,
     ItemGone,
@@ -51,7 +52,7 @@ async def test_the_m02_2_fake_still_passes(page_size: int) -> None:
     report = await run_contract(
         lambda: FakeConnector(backend, page_size=page_size), standard_scenario(backend)
     )
-    assert (report.changes, report.discovered) == (18, 12)
+    assert (report.changes, report.discovered) == (20, 12)  # M02-12 added two steps
     assert report.permission_unknown >= 3
 
 
@@ -369,7 +370,18 @@ async def test_the_same_fake_through_the_registry_fails_the_kit(kind: type[str])
     with pytest.raises(ContractFailure) as info:
         await run_contract(registry.get("fake"), standard_scenario(backend))
     assert info.value.rule == "changes"
-    assert str(info.value).startswith("[changes] changes raised ContractViolation")
+    # M02-12 criterion 6: the kit names no class the connector raised; the registry's own
+    # answer is a ContractViolation.
+    assert str(info.value) == "[changes] changes raised an exception"
+    checked = registry.get("fake")()
+
+    async def read_every_page() -> None:
+        checkpoint = None
+        for _ in range(len(backend.events)):  # the page holding the forged kind raises
+            checkpoint = (await checked.changes(make_source(), checkpoint)).next_checkpoint
+
+    with pytest.raises(ContractViolation):
+        await read_every_page()
 
 
 def setting_change(field: str, value: object) -> type[FakeConnector]:

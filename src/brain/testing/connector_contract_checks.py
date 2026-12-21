@@ -11,6 +11,10 @@ states. Separately, ``discover`` may not list (as ``available`` or ``skipped``) 
 reported change is ``deleted`` (``discover-live``); an item re-created afterwards (``added`` after
 ``deleted``) is live again. For an item both report, ``discover`` and the item's last
 non-``deleted`` change name the same collection (``collection-agree``).
+
+A message holds no text a connector chooses: never an exception's class name, text or ``repr``,
+and an external id only if the scenario itself names it (:meth:`Checks.label`). It names the
+rule, the scenario's id and the class the kit expected.
 """
 
 from __future__ import annotations
@@ -23,11 +27,11 @@ from brain.core.connector_api import (
     Change,
     Connector,
     ConnectorError,
-    Discovery,
     FetchedItem,
     ItemDenied,
     ItemGone,
     ItemRef,
+    ItemTooLarge,
     PermissionUnknown,
     Source,
 )
@@ -53,9 +57,12 @@ def declared(connector: Connector) -> frozenset[str]:
 class Checks:
     """State carried across steps: keys seen, last kind per item, revisions, collections named."""
 
-    def __init__(self, source: Source, namespaces: frozenset[str]) -> None:
+    def __init__(
+        self, source: Source, namespaces: frozenset[str], named: frozenset[str] = frozenset()
+    ) -> None:
         self.source = source
         self.namespaces = namespaces
+        self.named = named  # the external ids the scenario itself names
         self.keys_seen: dict[str, set[str]] = {}
         self.last_kind: dict[str, str] = {}
         self.revisions: dict[tuple[str, str], str] = {}
@@ -64,20 +71,44 @@ class Checks:
         self.fetched = 0
         self.evidence = 0
         self.permission_unknown = 0
+        self.too_large = 0
+
+    def label(self, external_id: str) -> str:
+        """``external_id`` quoted if the scenario names it; else fixed text (connector-chosen)."""
+        if external_id in self.named:  # exactly a str (rule value-type): no connector code runs
+            return repr(external_id)
+        return "an item the scenario does not name"
+
+    def left_deleted(self) -> int:
+        """Items whose last reported change is ``deleted``."""
+        return sum(1 for kind in self.last_kind.values() if kind == "deleted")
+
+    def deleted_expected(self, step: Step, last: dict[str, Change]) -> None:
+        """Rule ``deleted-expected``: a step's last change ``deleted`` is one the step expects."""
+        for external_id, change in sorted(last.items()):
+            if change.kind == "deleted" and step.expect.get(external_id) != "deleted":
+                raise ContractFailure(
+                    "deleted-expected",
+                    f"step {step.name!r}: {self.label(external_id)} was reported deleted, "
+                    "which the step does not expect",
+                )
 
     def keys(self, changes: Sequence[Change]) -> None:
         for change in changes:
             external_id = change.external_id
             seen = self.keys_seen.setdefault(external_id, set())
             if change.change_key in seen:
-                raise ContractFailure("key-unique", f"two events on {external_id!r} share a key")
+                raise ContractFailure(
+                    "key-unique", f"two events on {self.label(external_id)} share a key"
+                )
             seen.add(change.change_key)
             if self.last_kind.get(external_id) == "deleted" and change.kind in (
                 "changed",
                 "renamed",
             ):
                 raise ContractFailure(
-                    "recreate-added", f"{external_id!r} came back after deletion as {change.kind}"
+                    "recreate-added",
+                    f"{self.label(external_id)} came back after deletion as {change.kind}",
                 )
             self.last_kind[external_id] = change.kind
             if change.kind != "deleted":
@@ -89,7 +120,7 @@ class Checks:
         """``ItemGone`` was raised: acceptable only for an item last reported deleted."""
         if self.last_kind.get(external_id) != "deleted":
             raise ContractFailure(
-                "live-not-gone", f"{call} of live {external_id!r} raised ItemGone"
+                "live-not-gone", f"{call} of live {self.label(external_id)} raised ItemGone"
             )
 
     async def item(self, connector: Connector, step: Step, change: Change) -> None:
@@ -101,67 +132,98 @@ class Checks:
         await self.permissions(connector, step, change.external_id, deleted=False)
 
     async def _deleted(self, connector: Connector, ref: ItemRef) -> None:
+        label = self.label(ref.external_id)
         try:
             await connector.fetch(self.source, ref)
         except ItemGone:
             return
-        except Exception as error:
+        except Exception:
             raise ContractFailure(
                 "deleted-not-present",
-                f"fetch of deleted {ref.external_id!r} raised {type(error).__name__}, not ItemGone",
+                f"fetch of deleted {label} raised an exception other than ItemGone",
             ) from None
+        raise ContractFailure("deleted-not-present", f"deleted {label} was fetched as present")
+
+    async def _too_large(self, connector: Connector, ref: ItemRef) -> None:
+        """Rule ``too-large``: for an id the step lists in ``too_large``, ``fetch`` raises
+        ``ItemTooLarge``; a returned item or any other exception fails."""
+        try:
+            await connector.fetch(self.source, ref)
+        except ItemTooLarge:
+            self.too_large += 1
+            return
+        except Exception:
+            pass  # raised below, outside this block
         raise ContractFailure(
-            "deleted-not-present", f"deleted {ref.external_id!r} was fetched as present"
+            "too-large", f"fetch of {self.label(ref.external_id)} did not raise ItemTooLarge"
         )
 
     async def fetch(self, connector: Connector, step: Step, ref: ItemRef) -> None:
         external_id = ref.external_id
+        if external_id in step.too_large:
+            await self._too_large(connector, ref)
+            return
+        label = self.label(external_id)
         try:
             item = await connector.fetch(self.source, ref)
+        except ItemTooLarge:
+            if external_id in step.failing:
+                return
+            raise ContractFailure(
+                "fetch", f"{label} raised ItemTooLarge, which the step does not script"
+            ) from None
         except ItemGone:
             self._gone("fetch", external_id)
             return
         except ItemDenied:
             if external_id in step.denied:
                 return
-            raise ContractFailure("fetch", f"{external_id!r} raised ItemDenied") from None
-        except ConnectorError as error:
+            raise ContractFailure("fetch", f"{label} raised ItemDenied") from None
+        except ConnectorError:
             if external_id in step.failing:
                 return
             raise ContractFailure(
-                "fetch", f"{external_id!r} raised {type(error).__name__}"
+                "fetch", f"{label} raised a ConnectorError the step does not script"
             ) from None
-        except Exception as error:
+        except Exception:
             raise ContractFailure(
-                "fetch", f"{external_id!r} raised {type(error).__name__}"
+                "fetch", f"{label} raised an exception that is not a ConnectorError"
             ) from None
         self._fetched(item, external_id)
 
     def _fetched(self, item: object, external_id: str) -> None:
         if type(item) is not FetchedItem:
-            raise ContractFailure("fetch", f"{external_id!r} gave no FetchedItem")
+            raise ContractFailure("fetch", f"{self.label(external_id)} gave no FetchedItem")
         values.fetched(item)
         if type(item.ref) is not ItemRef or item.ref.external_id != external_id:
-            raise ContractFailure("fetch-ref", f"fetch of {external_id!r} returned another ref")
+            raise ContractFailure(
+                "fetch-ref", f"fetch of {self.label(external_id)} returned another ref"
+            )
         revision = item.source_revision
         if type(revision) is not str or not revision.strip():
-            raise ContractFailure("fetch-revision", f"{external_id!r} has no source revision")
+            raise ContractFailure(
+                "fetch-revision", f"{self.label(external_id)} has no source revision"
+            )
         if type(item.content) is not bytes or (
             item.content_hash != hashlib.sha256(item.content).hexdigest()
         ):
-            raise ContractFailure("content-hash", f"{external_id!r} has a wrong content hash")
+            raise ContractFailure(
+                "content-hash", f"{self.label(external_id)} has a wrong content hash"
+            )
         if item.untrusted is not True:
-            raise ContractFailure("untrusted", f"{external_id!r} is not marked untrusted")
+            raise ContractFailure("untrusted", f"{self.label(external_id)} is not marked untrusted")
         known = self.revisions.setdefault((external_id, revision), item.content_hash)
         if known != item.content_hash:
             raise ContractFailure(
-                "revision-immutable", f"one revision of {external_id!r} names two contents"
+                "revision-immutable",
+                f"one revision of {self.label(external_id)} names two contents",
             )
         self.fetched += 1
 
     async def permissions(
         self, connector: Connector, step: Step, external_id: str, *, deleted: bool
     ) -> None:
+        label = self.label(external_id)
         try:
             evidence = await connector.permissions(self.source, ItemRef(external_id))
         except PermissionUnknown:
@@ -169,7 +231,7 @@ class Checks:
                 # The step states this item's principals: unknown is no way to skip them.
                 raise ContractFailure(
                     "evidence-current",
-                    f"{external_id!r} raised PermissionUnknown where the step states its evidence",
+                    f"{label} raised PermissionUnknown where the step states its evidence",
                 ) from None
             self.permission_unknown += 1
             return
@@ -179,67 +241,26 @@ class Checks:
         except ItemDenied:
             if external_id in step.denied:
                 return
-            raise ContractFailure("evidence-valid", f"{external_id!r} raised ItemDenied") from None
-        except Exception as error:
+            raise ContractFailure("evidence-valid", f"{label} raised ItemDenied") from None
+        except Exception:
             raise ContractFailure(
                 "evidence-valid",
-                f"permissions of {external_id!r} raised {type(error).__name__}: it must return "
-                "valid evidence or raise PermissionUnknown",
+                f"permissions of {label} raised an exception that is not "
+                "PermissionUnknown: it must return valid evidence or raise PermissionUnknown",
             ) from None
         if deleted:
-            raise ContractFailure(
-                "deleted-not-present", f"deleted {external_id!r} still has evidence"
-            )
+            raise ContractFailure("deleted-not-present", f"deleted {label} still has evidence")
         if external_id in step.unknown:
             raise ContractFailure(
                 "unknown-permission",
-                f"{external_id!r} has unknown evidence but permissions returned evidence: "
+                f"{label} has unknown evidence but permissions returned evidence: "
                 "it must raise PermissionUnknown (fail closed)",
             )
         check_evidence(
             evidence,
-            external_id,
+            label,
             self.namespaces,
             step.principals.get(external_id),
             denied=external_id in step.denied,
         )
         self.evidence += 1
-
-    def _listed(self, external_id: str, collection_id: str | None) -> None:
-        """``discover`` lists the item: it must be live, in the collection its changes name."""
-        if self.last_kind.get(external_id) == "deleted":
-            raise ContractFailure(
-                "discover-live", f"discover lists {external_id!r}, last reported deleted"
-            )
-        if external_id in self.collection_of and self.collection_of[external_id] != collection_id:
-            raise ContractFailure(
-                "collection-agree",
-                f"discover and changes name different collections for {external_id!r}",
-            )
-
-    async def discovery(self, connector: Connector, step: Step) -> int:
-        try:
-            discovery = await connector.discover(self.source)
-        except Exception as error:
-            raise ContractFailure("discover", f"discover raised {type(error).__name__}") from None
-        if type(discovery) is not Discovery:
-            raise ContractFailure("discover", "discover gave no Discovery")
-        values.discovery(discovery)
-        ids = [item.ref.external_id for item in discovery.items]
-        if len(ids) != len(set(ids)):
-            raise ContractFailure("discover", "an item is discovered twice")
-        collections = {collection.external_id for collection in discovery.collections}
-        for collection_id, external_id in sorted(self.collections_named.items()):
-            if collection_id not in collections:
-                raise ContractFailure(
-                    "change-collection",
-                    f"a change of {external_id!r} names a collection discover does not return",
-                )
-        for item in discovery.items:
-            path = item.ref.path
-            if type(path) is not str or not path.strip():
-                raise ContractFailure("discover", f"{item.ref.external_id!r} has no path")
-            self._listed(item.ref.external_id, item.collection_id)
-            if item.status == "available":
-                await self.fetch(connector, step, item.ref)
-        return len(ids)

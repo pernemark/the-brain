@@ -14,6 +14,12 @@ survive being built again from its fields (``brain.core.connector_rebuild``) is 
 exception becomes a :class:`ConnectorError` with fixed text. Every result handed on is a new
 instance, never the connector's own. Nothing here turns a failure into evidence: every error path
 raises.
+
+Every call into a connector's own code made here (the factory, and the reads of
+``connector_type`` and ``principal_namespaces``) runs inside a guard: any exception becomes a
+:class:`RegistryError` with fixed text, raised outside the ``except`` block, and a
+``BaseException`` that is not an ``Exception`` is decided by
+:func:`brain.core.guard_exceptions.propagates`.
 """
 
 from __future__ import annotations
@@ -21,7 +27,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
-from brain.core import connector_rebuild
+from brain.core import connector_rebuild, guard_exceptions
 from brain.core.connector_errors import (
     ConnectorError,
     ContractViolation,
@@ -36,6 +42,8 @@ from brain.core.principals import RESERVED_NAMESPACES, is_name
 
 T = TypeVar("T")
 TOO_LARGE = "the item is larger than the source's item size limit"
+FACTORY_FAILED = "the connector factory failed"
+UNREADABLE = "the connector's declared type or namespaces could not be read"
 
 
 def _too_large_outside() -> ConnectorError:
@@ -48,9 +56,41 @@ def _same_type(declared: object, connector_type: str) -> bool:
     return type(declared) is str and declared == connector_type
 
 
+def _guarded[R](call: Callable[[], R], message: str) -> R:
+    """``call()``, or :class:`RegistryError` with ``message`` for anything it raises.
+
+    The connector's text never reaches the error: it is raised outside the ``except`` block, so
+    the original is neither its cause nor its context. A ``BaseException`` that is not an
+    ``Exception`` is decided by :func:`brain.core.guard_exceptions.propagates` (cancellation and
+    interpreter exits propagate unchanged); this guard has no time-out of its own.
+    """
+    try:
+        return call()
+    except BaseException as error:
+        if guard_exceptions.propagates(error, guard_exceptions.cancelling()):
+            raise
+    raise RegistryError(message) from None
+
+
+def _declared(connector: object) -> tuple[object, object]:
+    """The connector's ``connector_type`` and ``principal_namespaces``, each read once, guarded."""
+    return _guarded(
+        lambda: (
+            getattr(connector, "connector_type", None),
+            getattr(connector, "principal_namespaces", None),
+        ),
+        UNREADABLE,
+    )
+
+
 def declared_namespaces(connector: object) -> frozenset[str]:
     """The connector's ``principal_namespaces``, checked; :class:`RegistryError` otherwise."""
-    namespaces = getattr(connector, "principal_namespaces", None)
+    return checked_namespaces(_declared(connector)[1])
+
+
+def checked_namespaces(namespaces: object) -> frozenset[str]:
+    """``namespaces`` if it is exactly a frozenset of valid, unreserved names; else
+    :class:`RegistryError`. Only stdlib code runs on it: its type is checked first."""
     if type(namespaces) is not frozenset:
         raise RegistryError("principal_namespaces must be a frozenset")
     for namespace in namespaces:
@@ -65,9 +105,10 @@ class CheckedConnector:
     """A registered connector, with every result checked against the contract."""
 
     def __init__(self, inner: Connector, connector_type: str, namespaces: frozenset[str]) -> None:
-        if not _same_type(getattr(inner, "connector_type", None), connector_type):
+        declared_type, declared = _declared(inner)
+        if not _same_type(declared_type, connector_type):
             raise RegistryError("the factory built a connector of another type")
-        if declared_namespaces(inner) != namespaces:
+        if checked_namespaces(declared) != namespaces:
             raise RegistryError("the factory built a connector with other namespaces")
         self._inner = inner
         self._type = connector_type
@@ -86,7 +127,13 @@ class CheckedConnector:
 
         Any other ``Exception`` becomes a fixed-text ``ConnectorError``: the original text may carry
         principals, paths or secrets, so it is raised outside the ``except`` block and is neither
-        the cause nor the context of what the core sees. ``BaseException`` passes through.
+        the cause nor the context of what the core sees. A ``BaseException`` that is not an
+        ``Exception`` is decided by :func:`brain.core.guard_exceptions.propagates`: cancellation
+        and interpreter exits propagate unchanged; anything else (a custom subclass,
+        ``GeneratorExit``, a group) becomes the same ``ConnectorError`` unless the surrounding task
+        is being cancelled. This guard has no time-out of its own. Because ``GeneratorExit`` is
+        converted, ``close()`` on a guard coroutine suspended in the connector raises that
+        ``ConnectorError`` instead of closing quietly; nothing in the core closes one that way.
         """
         replacement: ConnectorError
         try:
@@ -95,7 +142,9 @@ class CheckedConnector:
             replacement = too_large  # its message may carry a size or another value
         except ConnectorError:
             raise
-        except Exception:
+        except BaseException as error:
+            if guard_exceptions.propagates(error, guard_exceptions.cancelling()):
+                raise
             replacement = ConnectorError("the connector failed")
         raise replacement from None
 
@@ -160,10 +209,11 @@ class Registry:
             raise RegistryError("a connector type must match [a-z][a-z0-9-]{0,31}")
         if connector_type in self._entries:
             raise RegistryError("this connector type is already registered")
-        probe = factory()
-        if not _same_type(getattr(probe, "connector_type", None), connector_type):
+        probe = _guarded(factory, FACTORY_FAILED)
+        declared_type, declared = _declared(probe)
+        if not _same_type(declared_type, connector_type):
             raise RegistryError("the factory builds a connector of another type")
-        namespaces = declared_namespaces(probe)
+        namespaces = checked_namespaces(declared)
         if any(namespace in self._owners for namespace in namespaces):
             # Two types sharing a namespace could each speak for the other's principals.
             raise RegistryError("a principal namespace is already claimed by another type")
@@ -177,7 +227,7 @@ class Registry:
         factory, namespaces = entry
 
         def build() -> Connector:
-            return CheckedConnector(factory(), connector_type, namespaces)
+            return CheckedConnector(_guarded(factory, FACTORY_FAILED), connector_type, namespaces)
 
         return build
 

@@ -66,9 +66,11 @@ async def test_the_fake_connector_passes_the_kit(page_size: int) -> None:
     report = await run_contract(
         lambda: FakeConnector(backend, page_size=page_size), standard_scenario(backend)
     )
-    assert report.steps == 10
+    assert report.steps == 12  # M02-12: an item over the size limit, and one left deleted
     assert report.kinds == {"added", "changed", "renamed", "deleted"}
-    assert report.changes == 18
+    assert report.changes == 20
+    assert report.left_deleted >= 1
+    assert report.too_large >= 1
     assert report.fetched > 10
     assert report.evidence > 5
     assert report.permission_unknown >= 3
@@ -633,10 +635,10 @@ class DiscoveredNotFetchable(FakeConnector):
         ("fetch", FetchWrongType, "no FetchedItem"),
         ("fetch-revision", NoRevision, ""),
         ("evidence-valid", EvidenceWrongType, "no PermissionEvidence"),
-        ("evidence-valid", PlainStringPrincipal, "principal is invalid"),
+        ("value-type", PlainStringPrincipal, "not exactly a Principal"),  # M02-12 criterion 4
         ("namespaces", ForgedReservedPrincipal, "reserved"),
         ("evidence-valid", DeniesPermissionsUnscripted, "ItemDenied"),
-        ("deleted-not-present", DeletedButDenied, "not ItemGone"),
+        ("deleted-not-present", DeletedButDenied, "other than ItemGone"),
         ("evidence-read-at", SubclassReadAt, "naive"),
         ("discover", DiscoverRaises, "raised"),
         ("discover", DiscoverWrongType, "no Discovery"),
