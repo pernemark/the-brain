@@ -1,8 +1,9 @@
 """``fetch`` of one file (``docs/work/M04-6.md`` criteria 11 and 15).
 
 The ref needs a path and an ``external_id`` ``fid:<n>`` without leading zeros; the path is decoded
-segment by segment (one the encoder would not produce is refused before any system call) and the
-backend opens exactly the raw names that were listed. Backend errors map to ``ItemTooLarge``
+segment by segment (one the encoder would not produce, or one decoding to a name no listing holds:
+``.``, ``..``, or a name with ``/`` or NUL, is refused before any backend call) and the backend
+opens exactly the raw names that were listed. Backend errors map to ``ItemTooLarge``
 (too large), ``ItemDenied`` (unreadable), "item unavailable" (vanished, moved, swapped, a hard
 link, not a regular file) and "read failed" (anything else). ``ItemGone`` is never raised: a path
 that no longer resolves may be a rename the next pass reports. ``fetched_at`` is the platform's
@@ -37,9 +38,16 @@ def raw_names(item_ref: ItemRef) -> tuple[tuple[str, ...], tuple[str, ...], int]
     if len(segments) > walk.MAX_DEPTH + 1 or names_policy.join(segments) != path:
         return None
     names = tuple(names_policy.decode(segment) for segment in segments)
-    if any(name is None for name in names):
+    if any(name is None or not listable(name) for name in names):
         return None
     return segments, tuple(name for name in names if name is not None), file_id
+
+
+def listable(name: str) -> bool:
+    """Whether a decoded name could be one a directory listed: never ``.`` or ``..`` and never
+    holding ``/`` or NUL. The escape round-trips such names, so they are refused here, before any
+    backend call, as well as by the backend itself."""
+    return name not in (".", "..") and "/" not in name and "\x00" not in name
 
 
 async def _read(

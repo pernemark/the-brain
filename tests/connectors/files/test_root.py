@@ -87,12 +87,14 @@ def _no_canary(value: object) -> None:
 
 
 async def _outcome(call: Any) -> object:
+    failure: ConnectorError | None = None
     try:
         return await call
     except ConnectorError as error:
-        assert error.__cause__ is None
-        assert error.__context__ is None
-        return (type(error).__name__, error.args)
+        failure = error
+    assert failure.__cause__ is None
+    assert failure.__context__ is None
+    return (type(failure).__name__, failure.args)
 
 
 class Swap:
@@ -257,7 +259,10 @@ async def test_a_cancelled_call_releases_the_root(
         if open_fds() == before:
             break
         await asyncio.sleep(0.01)
-    assert open_fds() == before, (sorted(set(_targets()) - set(seen)), sorted(set(seen) - set(_targets())))
+    assert open_fds() == before, (
+        sorted(set(_targets()) - set(seen)),
+        sorted(set(seen) - set(_targets())),
+    )
 
 
 def _targets() -> list[str]:

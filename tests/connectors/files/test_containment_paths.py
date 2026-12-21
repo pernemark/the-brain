@@ -164,6 +164,7 @@ async def test_a_directory_on_another_volume_when_opened_is_refused(
         return _OtherVolume(status) if fd in mounted else status
 
     monkeypatch.setattr(recorder, "open", opening)
+
     def close(fd: int) -> None:
         mounted.discard(fd)  # a later descriptor with the same number is not ``d``
         real_close(fd)

@@ -68,7 +68,6 @@ def parent_canonical(root: str) -> bool:
 
 
 def _close_opened(opening: asyncio.Future[local_fs.Root]) -> None:
-    print("CB", opening.cancelled(), opening.cancelled() or opening.exception(), flush=True)
     if not opening.cancelled() and opening.exception() is None:
         os.close(opening.result().fd)
 

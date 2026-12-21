@@ -28,7 +28,7 @@ def test_the_constants() -> None:
         "fs1;1;-;a",
         "fs1;01;-;",
         "fs1;+1;-;",
-        "fs1;１;-;",  # a non-ASCII digit
+        "fs1;\uff11;-;",  # a non-ASCII digit (FULLWIDTH DIGIT ONE)
         "fs1;1;2;a//b",
         "fs1;1;2;%u0041",
     ],

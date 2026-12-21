@@ -12,7 +12,8 @@ from tests.connectors.files import support
 from tests.connectors.files.recorder import OsRecorder
 from tests.connectors.files.support import file_id, write
 
-from brain.connectors.files import names_policy
+from brain.connectors.files import fetching, local_backend, names_policy
+from brain.connectors.files.backend import FileRead
 from brain.connectors.files.errors import ItemUnavailable
 from brain.core.connector_api import ItemRef
 
@@ -190,3 +191,35 @@ async def test_fetch_refuses_a_non_canonical_path_before_any_call(
     # nothing but opening the root, one component at a time: no name of the ref is looked up
     opening_root = [("open", "/")] + [("open", os.fsencode(p)) for p in str(root).split("/")[1:]]
     assert recorder.calls == opening_root
+
+
+# Canonical escapes (they round-trip) of names no directory listing ever holds.
+UNLISTABLE = ["%2E", "%2E%2E", "%2E%2E%2Fx", "x%2Fy", "a/%2E%2E%2Fa", "a%00b", "a/%2E%2E"]
+
+
+@pytest.mark.parametrize("path", UNLISTABLE)
+async def test_fetch_refuses_an_unlistable_name_before_the_backend(
+    root: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """The escape decodes these back to ``.``, ``..`` or a name with ``/`` or NUL; ``raw_names``
+    refuses them, so the backend's own one-component rule is never the only guard."""
+    for segment in path.split("/"):
+        assert names_policy.decode(segment) is not None
+    assert fetching.raw_names(ItemRef("fid:1", path)) is None
+    reads: list[tuple[str, ...]] = []
+
+    async def spy(self: object, names: tuple[str, ...], file_id: int, limit: int) -> FileRead:
+        reads.append(names)
+        raise AssertionError("read_file reached")
+
+    monkeypatch.setattr(local_backend.LocalBackend, "read_file", spy)
+    with pytest.raises(ItemUnavailable):
+        await support.fetch(support.source(root), ItemRef("fid:1", path), guard=False)
+    assert reads == []
+
+
+def test_raw_names_keeps_a_listable_name() -> None:
+    names = ("a", "..x", "%", "a\\b")
+    segments = tuple(names_policy.encode(name) for name in names)
+    parsed = fetching.raw_names(ItemRef("fid:7", "/".join(segments)))
+    assert parsed == (segments, names, 7)
