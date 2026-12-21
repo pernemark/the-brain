@@ -204,3 +204,23 @@ async def test_run_worker_alone_runs_no_maintenance(rig: Rig) -> None:
     await asyncio.wait_for(task, WAIT)
     assert await rig.rows("SELECT status FROM sync_runs") == [("running",)]
     assert await rig.rows("SELECT idempotency_key FROM jobs") == [("old",)]
+
+
+async def test_cancelling_during_a_tick_is_never_swallowed(mdb: Db) -> None:
+    """Mutation: swallow ``CancelledError`` in the loop (``except BaseException``)."""
+    entered = asyncio.Event()
+
+    @asynccontextmanager
+    async def connect() -> AsyncIterator[psycopg.AsyncConnection[Any]]:
+        entered.set()
+        await asyncio.sleep(3600)
+        yield None  # type: ignore[misc]
+
+    task = asyncio.create_task(
+        maintenance.run(connect, Settings(), asyncio.Event(), clock=lambda: NOW)
+    )
+    await asyncio.wait_for(entered.wait(), WAIT)
+    task.cancel()
+    done, _ = await asyncio.wait({task}, timeout=5)
+    assert done
+    assert task.cancelled()
