@@ -67,7 +67,8 @@ COMMENT ON VIEW coverage_counts IS
 
 -- Existing live assets: the state their current revision says. An asset with no current revision
 -- is failed when its latest change is a failure record (reason 'unrecorded': the code was not
--- kept), otherwise discovered (known, nothing fetched; the next reconcile ingests it).
+-- kept), otherwise discovered (known, nothing fetched; a reconcile ingests it, except an asset
+-- that only a skipped listing without a revision created, which stays discovered).
 INSERT INTO coverage_items (asset_id, source_id, collection_id, state, reason, updated_at)
 SELECT
     a.id,
