@@ -9,6 +9,7 @@ dependencies = [
     "boto3>=1.40",
     "fastapi>=0.168.3",
     "httpcore>=1.0.9",
+    "httpx>=0.29.0",
     "psycopg-pool>=3.2",
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.16.4",
@@ -17,7 +18,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-  "httpx>=0.29.0",
   "mypy>=1.13",
   "pip-audit>=2.7",
   "pytest>=8.3",

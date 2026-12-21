@@ -607,6 +607,41 @@ def check_network(root: Path) -> list[Violation]:
     return found
 
 
+# M08-1 criterion 14: the embeddings wire format lives in one module and the HTTP adapter is built
+# only by the composition root (`worker/`), the readiness registration and the local stand-in.
+WIRE_LITERAL = "v1/embeddings"
+WIRE_MODULES = ("brain.core.http_embedder", "brain.core.embeddings_wire")
+WIRE_LITERAL_PATHS = (("core", "embeddings_wire.py"), ("testing", "embeddings_stand_in.py"))
+WIRE_IMPORT_PATHS = (
+    ("core", "http_embedder.py"),
+    ("core", "embeddings_wire.py"),
+    ("core", "health.py"),
+    ("testing", "embeddings_stand_in.py"),
+)
+
+
+def check_embeddings_wire(root: Path) -> list[Violation]:
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = path.relative_to(root).parts
+        if parts not in WIRE_LITERAL_PATHS:
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and WIRE_LITERAL in node.value
+                ):
+                    found.append(
+                        Violation(shown, node.lineno, "embeddings-wire", "the wire path literal")
+                    )
+        if parts in WIRE_IMPORT_PATHS or parts[0] == "worker":
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name and any(under(ref.name, module) for module in WIRE_MODULES):
+                found.append(Violation(shown, ref.line, "embeddings-wire", f"imports {ref.name}"))
+    return found
+
+
 def mentions_coverage(name: str) -> bool:
     """A name that can stand for the raw counts (the pure ``coverage_policy`` is allowed)."""
     lowered = name.lower()
@@ -765,6 +800,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "network": check_network,
     "coverage-counts": check_coverage_counts,
     "exact-type": check_exact_type,
+    "embeddings-wire": check_embeddings_wire,
 }
 
 
@@ -1320,6 +1356,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "api/counts.py": "from brain.core import coverage\n",
             "core/connector_x.py": "def f(x: object) -> bool:\n    return type(x) == str\n",
             "connectors/github/n.py": "import socket\n",
+            "search/index.py": "from brain.core import http_embedder\n",
             **{
                 f"connectors/github/net_{i}.py": source
                 for i, source in enumerate(ASYNC_NETWORK_FORMS.values())
@@ -1745,3 +1782,76 @@ def test_transport_libraries_only_in_the_transport(tmp_path: Path, library: str)
         "brain/testing/fake_fetch.py",
         "brain/api/app.py",
     }
+
+
+# --- M08-1 criterion 14: one embeddings adapter, no wire format elsewhere ---------------------
+
+WIRE_IMPORT_BAD = {
+    "from brain.core import": "from brain.core import http_embedder\n",
+    "import": "import brain.core.http_embedder\n",
+    "from module import": "from brain.core.http_embedder import HttpEmbedder\n",
+    "the wire module": "from brain.core import embeddings_wire\n",
+    "relative": "from ..core import http_embedder\n",
+    "TYPE_CHECKING": (
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+        "    from brain.core.http_embedder import HttpEmbedder\n"
+    ),
+    "dynamic": 'import importlib\nimportlib.import_module("brain.core.http_embedder")\n',
+    "inside a function": "def f() -> None:\n    import brain.core.embeddings_wire\n",
+}
+
+
+@pytest.mark.parametrize("source", WIRE_IMPORT_BAD.values(), ids=WIRE_IMPORT_BAD.keys())
+def test_embeddings_rule_fails_on_an_import_outside_its_modules(
+    tmp_path: Path, source: str
+) -> None:
+    root = build_tree(tmp_path, {"search/index.py": source, "core/other.py": source})
+    shown = {v.path for v in check_embeddings_wire(root)}
+    assert shown == {"brain/search/index.py", "brain/core/other.py"}
+
+
+def test_embeddings_rule_fails_on_a_relative_import_inside_core(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"core/other.py": "from . import http_embedder\n"})
+    assert [v.path for v in check_embeddings_wire(root)] == ["brain/core/other.py"]
+
+
+def test_embeddings_rule_allows_the_adapter_its_users_and_the_port(tmp_path: Path) -> None:
+    files = {
+        "core/http_embedder.py": "from brain.core import embeddings_wire\n",
+        "core/health.py": "from brain.core.http_embedder import embeddings_check\n",
+        "core/embeddings_wire.py": 'PATH = "/v1/embeddings"\n',
+        "testing/embeddings_stand_in.py": (
+            'from brain.core import embeddings_wire\nPATH = "/v1/embeddings"\n'
+        ),
+        "worker/registry.py": "from brain.core.http_embedder import HttpEmbedder\n",
+        "worker/sub/more.py": "from brain.core import http_embedder\n",
+        "search/index.py": (
+            "from brain.core.embeddings import embed\nfrom brain.core import embeddings\n"
+        ),
+        "core/embeddings_policy.py": "x = 1\n",
+    }
+    assert check_embeddings_wire(build_tree(tmp_path, files)) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'PATH = "/v1/embeddings"\n',
+        'URL = "http://h/v1/embeddings?x"\n',
+        'P = f"{base}/v1/embeddings"\n',
+    ],
+)
+def test_embeddings_rule_fails_on_the_path_literal_anywhere_else(
+    tmp_path: Path, source: str
+) -> None:
+    root = build_tree(tmp_path, {"core/other.py": source, "search/s.py": source})
+    assert {v.path for v in check_embeddings_wire(root)} == {
+        "brain/core/other.py",
+        "brain/search/s.py",
+    }
+
+
+def test_embeddings_rule_reports_file_and_line(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"core/other.py": "x = 1\nPATH = '/v1/embeddings'\n"})
+    (violation,) = check_embeddings_wire(root)
+    assert str(violation) == "brain/core/other.py:2: [embeddings-wire] the wire path literal"
