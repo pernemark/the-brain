@@ -26,6 +26,7 @@ from brain.core.connector_fields import (
     as_tuple,
     aware,
     canonical_url,
+    media_type,
     optional_path,
     optional_text,
     text,
@@ -99,7 +100,8 @@ class DiscoveredItem:
 
 @dataclass(frozen=True)
 class Discovery:
-    """Collections and items; each item's ``collection_id`` names one of ``collections``."""
+    """Collections and items; each item's ``collection_id`` names one of ``collections``, and no
+    two items share an external id."""
 
     collections: Sequence[DiscoveredCollection]
     items: Sequence[DiscoveredItem]
@@ -108,10 +110,14 @@ class Discovery:
         collections = as_tuple(self.collections, DiscoveredCollection, "collections")
         items = as_tuple(self.items, DiscoveredItem, "items")
         known = {c.external_id for c in collections if isinstance(c, DiscoveredCollection)}
+        seen: set[str] = set()
         for item in items:
             assert isinstance(item, DiscoveredItem)
             if item.collection_id is not None and item.collection_id not in known:
                 raise InvalidValue("an item names a collection that was not discovered")
+            if item.ref.external_id in seen:
+                raise InvalidValue("an item is discovered twice")
+            seen.add(item.ref.external_id)
         object.__setattr__(self, "collections", collections)
         object.__setattr__(self, "items", items)
 
@@ -210,7 +216,7 @@ class FetchedItem:
         text(self.source_revision, "source_revision")
         if type(self.content) is not bytes:
             raise InvalidValue("content must be bytes")
-        text(self.media_type, "media_type")
+        media_type(self.media_type)
         if type(self.title) is not str:
             raise InvalidValue("title must be a string")
         relative_path(self.path)
