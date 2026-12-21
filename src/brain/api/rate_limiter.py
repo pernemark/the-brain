@@ -37,8 +37,8 @@ from dataclasses import dataclass
 from typing import Final, NamedTuple
 
 from brain.api import rate_limit_calc as calc
-from brain.api.client_key_calc import Network
 from brain.config import Settings
+from brain.core.trusted_proxy_policy import Network
 
 # The outcomes whose reserved failure token is given back: the client did not cause them.
 REFUNDED: Final = frozenset({"ok", "error", "timeout", "unconfigured"})

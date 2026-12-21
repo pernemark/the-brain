@@ -17,11 +17,11 @@ from pydantic.functional_validators import PlainValidator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from brain import __version__
-from brain.api.client_key_calc import Network, trusted_network
 from brain.core import embeddings_endpoint, fetch_header_policy
 from brain.core.embeddings_errors import InvalidEmbeddingSpace
 from brain.core.embeddings_space import EmbeddingSpace
 from brain.core.fetch_config import FetchAllow, Port, Seconds, no_bool_items, no_bool_number
+from brain.core.trusted_proxy_policy import Network, trusted_network
 
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _IPV4 = re.compile(r"[0-9]+(\.[0-9]+){3}")

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import ast
 from ipaddress import ip_network
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
+import brain
 from brain.config import Settings
 
 # name, default, (just inside, just outside) at each bound
@@ -83,3 +86,31 @@ def test_trusted_proxies_hold_at_most_64() -> None:
         Settings.model_validate({"api_trusted_proxies": [*nets, "10.64.0.0/16"]})
     with pytest.raises(ValidationError):
         Settings.model_validate({"api_trusted_proxies": "10.0.0.0/8"})
+
+
+def _brain_imports(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            found.add(node.module)
+    return {name for name in found if name == "brain" or name.startswith("brain.")}
+
+
+def test_the_settings_import_nothing_from_the_api() -> None:
+    """ADR 0003: ``brain.core`` imports ``brain.config``, so the config may not load ``brain.api``.
+    The trusted-proxy check lives in the pure ``brain.core.trusted_proxy_policy``."""
+    src = Path(brain.__file__).parent
+    assert "brain.core.trusted_proxy_policy" in _brain_imports(src / "config.py")
+    assert not {n for n in _brain_imports(src / "config.py") if n.startswith("brain.api")}
+    assert _brain_imports(src / "core" / "trusted_proxy_policy.py") == set()
+
+
+def test_the_import_check_catches_an_api_import(tmp_path: Path) -> None:
+    config = (Path(brain.__file__).parent / "config.py").read_text(encoding="utf-8")
+    for line in ("from brain.api.client_key_calc import Network", "import brain.api.rate_limiter"):
+        bad = tmp_path / "config.py"
+        bad.write_text(f"{config}\n{line}\n", encoding="utf-8")
+        assert {n for n in _brain_imports(bad) if n.startswith("brain.api")}

@@ -12,9 +12,9 @@ from brain.api.client_key_calc import (
     MAX_FORWARDED_CHARS,
     MAX_FORWARDED_ENTRIES,
     UNKNOWN,
-    Network,
     client_key,
 )
+from brain.core.trusted_proxy_policy import Network
 
 PROXY = "192.0.2.10"
 TRUSTED: tuple[Network, ...] = (ip_network("192.0.2.0/24"), ip_network("2001:db8:ff::/48"))

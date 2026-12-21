@@ -4,7 +4,8 @@
   IPv6 address is cut to its /64 prefix, because one host can choose any address in its /64. An
   IPv4-mapped IPv6 address counts as its IPv4 address.
 - **Trusted proxies.** Only when the peer is in one of the operator's trusted networks
-  (``BRAIN_API_TRUSTED_PROXIES``, empty by default) is ``X-Forwarded-For`` read: the key is then
+  (``BRAIN_API_TRUSTED_PROXIES``, empty by default, each checked by
+  ``brain.core.trusted_proxy_policy.trusted_network``) is ``X-Forwarded-For`` read: the key is then
   the rightmost address in it that is not trusted. If the header is missing, holds anything that
   does not parse as a plain IP address (a name, an empty entry, a port, a zone id), or holds only
   trusted addresses, the key is the peer. The key never comes from a header when the peer is not
@@ -24,21 +25,17 @@ clients (``brain.api.rate_limiter``); that is the ingress's job.
 
 from __future__ import annotations
 
-from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address, ip_network
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from typing import Final, NamedTuple
+
+from brain.core.trusted_proxy_policy import MAPPED, Network
 
 MAX_FORWARDED_CHARS: Final = 2048
 MAX_FORWARDED_ENTRIES: Final = 32
 UNKNOWN: Final = "unknown"
-# The widest network an operator may trust: anything wider trusts nearly every peer.
-MIN_IPV4_PREFIX: Final = 8
-MIN_IPV6_PREFIX: Final = 32
-MIN_MAPPED_PREFIX: Final = 104
-_MAPPED: Final = IPv6Network("::ffff:0:0/96")
 _BLANK: Final = " \t"
 
 Address = IPv4Address | IPv6Address
-Network = IPv4Network | IPv6Network
 
 
 class ClientKey(NamedTuple):
@@ -49,28 +46,6 @@ class ClientKey(NamedTuple):
 
 
 UNKNOWN_CLIENT: Final = ClientKey(UNKNOWN, UNKNOWN)
-
-
-def trusted_network(value: object) -> Network:
-    """One ``BRAIN_API_TRUSTED_PROXIES`` entry: a strict CIDR network that is not too wide.
-
-    Refuses a non-string, a name, a zone id, host bits set, an IPv4 network wider than /8, an IPv6
-    network wider than /32 and an IPv4-mapped IPv6 network wider than /104. Fixed text."""
-    if type(value) is not str or not value.isascii() or "%" in value:
-        raise ValueError("a trusted proxy is not a CIDR network")
-    try:
-        network = ip_network(value, strict=True)
-    except ValueError:
-        raise ValueError("a trusted proxy is not a CIDR network") from None
-    if isinstance(network, IPv4Network):
-        wide = network.prefixlen < MIN_IPV4_PREFIX
-    elif network.subnet_of(_MAPPED):
-        wide = network.prefixlen < MIN_MAPPED_PREFIX
-    else:
-        wide = network.prefixlen < MIN_IPV6_PREFIX
-    if wide:
-        raise ValueError("a trusted proxy network is too wide")
-    return network
 
 
 def _parse(text: str) -> Address | None:
@@ -91,7 +66,7 @@ def _entry_address(entry: str) -> Address | None:
 
 
 def _as_ipv4(network: Network) -> Network:
-    if isinstance(network, IPv6Network) and network.subnet_of(_MAPPED):
+    if isinstance(network, IPv6Network) and network.subnet_of(MAPPED):
         base = int(network.network_address) & 0xFFFFFFFF
         return IPv4Network((base, network.prefixlen - 96))
     return network
