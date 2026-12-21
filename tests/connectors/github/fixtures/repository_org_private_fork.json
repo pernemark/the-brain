@@ -1,0 +1,102 @@
+{
+  "id": 1003,
+  "node_id": "SYNTHETIC-NODE-R1003",
+  "name": "synthetic-fork",
+  "full_name": "synthetic-org/synthetic-fork",
+  "private": true,
+  "owner": {
+    "login": "synthetic-org",
+    "id": 500,
+    "node_id": "SYNTHETIC-NODE-O500",
+    "url": "https://api.code.example.test/orgs/synthetic-org",
+    "html_url": "https://code.example.test/synthetic-org",
+    "type": "Organization",
+    "site_admin": false
+  },
+  "html_url": "https://code.example.test/synthetic-org/synthetic-fork",
+  "description": "Synthetic repository for tests.",
+  "fork": true,
+  "url": "https://api.code.example.test/repos/synthetic-org/synthetic-fork",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2026-05-01T00:00:00Z",
+  "pushed_at": "2026-05-01T00:00:00Z",
+  "default_branch": "main",
+  "archived": false,
+  "disabled": false,
+  "visibility": "private",
+  "permissions": {
+    "admin": false,
+    "maintain": false,
+    "push": false,
+    "triage": false,
+    "pull": true
+  },
+  "parent": {
+    "id": 2001,
+    "node_id": "SYNTHETIC-NODE-R2001",
+    "name": "synthetic-upstream",
+    "full_name": "synthetic-upstream-org/synthetic-upstream",
+    "private": false,
+    "owner": {
+      "login": "synthetic-upstream-org",
+      "id": 600,
+      "node_id": "SYNTHETIC-NODE-O500",
+      "url": "https://api.code.example.test/orgs/synthetic-org",
+      "html_url": "https://code.example.test/synthetic-org",
+      "type": "Organization",
+      "site_admin": false
+    },
+    "html_url": "https://code.example.test/synthetic-upstream-org/synthetic-upstream",
+    "description": "Synthetic repository for tests.",
+    "fork": false,
+    "url": "https://api.code.example.test/repos/synthetic-upstream-org/synthetic-upstream",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2026-05-01T00:00:00Z",
+    "pushed_at": "2026-05-01T00:00:00Z",
+    "default_branch": "main",
+    "archived": false,
+    "disabled": false,
+    "visibility": "public",
+    "permissions": {
+      "admin": false,
+      "maintain": false,
+      "push": false,
+      "triage": false,
+      "pull": true
+    }
+  },
+  "source": {
+    "id": 2001,
+    "node_id": "SYNTHETIC-NODE-R2001",
+    "name": "synthetic-upstream",
+    "full_name": "synthetic-upstream-org/synthetic-upstream",
+    "private": false,
+    "owner": {
+      "login": "synthetic-upstream-org",
+      "id": 600,
+      "node_id": "SYNTHETIC-NODE-O500",
+      "url": "https://api.code.example.test/orgs/synthetic-org",
+      "html_url": "https://code.example.test/synthetic-org",
+      "type": "Organization",
+      "site_admin": false
+    },
+    "html_url": "https://code.example.test/synthetic-upstream-org/synthetic-upstream",
+    "description": "Synthetic repository for tests.",
+    "fork": false,
+    "url": "https://api.code.example.test/repos/synthetic-upstream-org/synthetic-upstream",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2026-05-01T00:00:00Z",
+    "pushed_at": "2026-05-01T00:00:00Z",
+    "default_branch": "main",
+    "archived": false,
+    "disabled": false,
+    "visibility": "public",
+    "permissions": {
+      "admin": false,
+      "maintain": false,
+      "push": false,
+      "triage": false,
+      "pull": true
+    }
+  }
+}
