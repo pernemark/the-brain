@@ -11,6 +11,8 @@ the default one (``docs/work/M02-5.md``, amendments M02-8 2 and 13), and the sou
 :data:`fetcher_factory`, with the real resolver and transport. The real fetcher holds no pooled
 connection (one connection per hop), so nothing of it outlives the job. Tests replace
 :data:`fetcher_factory` (one injection point) with ``brain.testing.fake_fetch.replay_fetcher``.
+The source's Git mirror store comes from :data:`mirrors_factory`, built with that same fetcher
+(``docs/work/M05-7.md``; the unavailable store when ``git_mirror_dir`` is unset).
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from brain.core.fetch_client import Fetcher
 from brain.core.fetch_resolver import SystemResolver
 from brain.core.fetch_settings import for_source
 from brain.core.fetch_transport import HttpTransport
+from brain.core.git_mirror import MirrorStore, real_mirrors
 from brain.core.secret_binding_policy import (
     Binding,
     binding_state,
@@ -83,6 +86,8 @@ def real_fetcher(settings: config.Settings, source_id: UUID) -> Fetcher:
 
 
 fetcher_factory: Callable[[config.Settings, UUID], Fetcher] = real_fetcher
+# The source's Git mirror store (``docs/work/M05-7.md``), built with the source's own fetcher.
+mirrors_factory: Callable[[config.Settings, UUID, Fetcher], MirrorStore] = real_mirrors
 
 
 def bound_names(loaded: Loaded, settings: config.Settings) -> frozenset[str]:
@@ -109,13 +114,15 @@ def bound_names(loaded: Loaded, settings: config.Settings) -> frozenset[str]:
 
 def source_for(loaded: Loaded, settings: config.Settings) -> connector_api.Source:
     row = loaded.row
+    fetcher = fetcher_factory(settings, row.id)
     return connector_api.Source(
         row.id,
         row.connector_type,
         row.config,
         file_secret_reader(settings, bound=bound_names(loaded, settings)),
         connector_api.SourceLimits(max_item_bytes=settings.max_item_bytes),
-        fetcher_factory(settings, row.id),
+        fetcher,
+        mirrors_factory(settings, row.id, fetcher),
     )
 
 
