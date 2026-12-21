@@ -104,7 +104,30 @@ async def test_a_connector_header_with_bad_text_is_refused(header: tuple[str, st
     assert r.transport.asked == []
 
 
-FORBIDDEN_NAMES = [*sorted(LAYER_HEADERS), "Proxy-Authorization", "proxy-connection", "PROXY-X"]
+# Criterion 9's list, written out here (not read from the module) so that dropping a name from
+# ``LAYER_HEADERS`` turns a test red.
+CRITERION_9_NAMES = (
+    "Host",
+    "Content-Length",
+    "Transfer-Encoding",
+    "Connection",
+    "Keep-Alive",
+    "Upgrade",
+    "TE",
+    "Trailer",
+    "Expect",
+    "Accept-Encoding",
+    "User-Agent",
+    "Cookie",
+    "Authorization",
+    "Forwarded",
+)
+FORBIDDEN_NAMES = [*CRITERION_9_NAMES, "Proxy-Authorization", "proxy-connection", "PROXY-X"]
+
+
+def test_layer_headers_are_the_criterion_list() -> None:
+    assert len(CRITERION_9_NAMES) == 14
+    assert {name.lower() for name in CRITERION_9_NAMES} == LAYER_HEADERS
 
 
 @pytest.mark.parametrize("name", FORBIDDEN_NAMES)

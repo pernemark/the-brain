@@ -166,6 +166,24 @@ async def test_unsupported_or_stacked_codings_are_encoding(coding: str) -> None:
     assert not stream.started
 
 
+async def test_two_content_encoding_lines_are_encoding() -> None:
+    """Two header lines are two codings, as the comma form is (RFC 9110 section 5.3)."""
+    stream = Counted(iter([gzip.compress(gzip.compress(b"data"))]))
+    coded = (("Content-Encoding", "gzip"), ("Content-Encoding", "gzip"))
+    r = rig([_get(stream, coded)])
+    with pytest.raises(FetchFailed) as info:
+        await r.fetcher.get(SITE)
+    assert info.value.reason == "encoding"
+    assert not stream.started
+
+
+async def test_a_304_returns_no_body() -> None:
+    r = rig([Exchange("GET", f"{SITE}/", 304, (), b"stale body")])
+    response = await r.fetcher.get(SITE)
+    assert response.status == 304
+    assert response.content == b""
+
+
 @pytest.mark.parametrize(
     ("coding", "body"),
     [

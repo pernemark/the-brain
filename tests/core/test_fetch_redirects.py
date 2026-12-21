@@ -89,6 +89,35 @@ async def test_a_two_url_loop_is_refused() -> None:
     assert info.value.reason == "redirect_loop"
 
 
+async def test_a_loop_that_does_not_return_to_the_first_url_is_refused() -> None:
+    """Any URL visited before in the request, not only the first (a, then b and c in turn)."""
+    r = rig(
+        [
+            redirect(f"{SITE}/a", "/b"),
+            redirect(f"{SITE}/b", "/c"),
+            redirect(f"{SITE}/c", "/b"),
+        ]
+    )
+    with pytest.raises(FetchRefused) as info:
+        await r.fetcher.get(f"{SITE}/a")
+    assert info.value.reason == "redirect_loop"
+    assert r.transport.urls_asked() == [f"{SITE}/a", f"{SITE}/b", f"{SITE}/c"]
+
+
+async def test_each_hop_sends_the_host_of_its_own_url() -> None:
+    r = rig(
+        [
+            redirect(f"{SITE}/a", "https://cdn.test/b"),
+            redirect("https://cdn.test/b", "https://other.test:8443/c"),
+            ok("https://other.test:8443/c"),
+        ],
+        fetch_ports=[443, 8443],
+    )
+    await r.fetcher.get(f"{SITE}/a")
+    hosts = [[v for k, v in hop.headers if k.lower() == "host"] for hop in r.transport.sent]
+    assert hosts == [["site.test"], ["cdn.test"], ["other.test:8443"]]
+
+
 async def test_a_relative_location_resolves_against_the_current_url() -> None:
     r = rig(
         [

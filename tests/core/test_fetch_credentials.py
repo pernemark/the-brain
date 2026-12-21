@@ -108,6 +108,23 @@ async def test_a_plain_http_credential_needs_the_allow_list_flag() -> None:
     assert _auth_headers(allowed.transport) == [f"Bearer {TOKEN}"]
 
 
+async def test_the_plain_http_flag_holds_for_the_entry_port_only() -> None:
+    """An entry flagged for port 8090 does not let a credential over plain ``http`` reach the
+    same host on 8091, though another entry allows that port without the flag."""
+    plain = Credential.bearer("http://stand-in.test:8091", Secret(TOKEN))
+    url = "http://stand-in.test:8091/api"
+    allow = [
+        entry("stand-in.test", [8090], ["127.0.0.0/8"], plain_http_credentials=True),
+        entry("stand-in.test", [8091], ["127.0.0.0/8"]),
+    ]
+    r = rig([ok(url)], answers={"stand-in.test": ("127.0.0.1",)}, allow=allow)
+    with pytest.raises(FetchRefused) as info:
+        await r.fetcher.get(url, credential=plain)
+    assert info.value.reason == "credential"
+    assert r.transport.asked == []
+    await r.fetcher.get(url)  # the port itself is allowed
+
+
 async def test_basic_credential() -> None:
     r = rig([ok(f"{SITE}/")])
     await r.fetcher.get(SITE, credential=Credential.basic(SITE, NAME, Secret(TOKEN)))

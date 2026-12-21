@@ -87,6 +87,22 @@ NETWORK_MODULES = (
     "s3transfer",
     "psycopg",
     "psycopg_pool",
+    # Async and event-driven I/O libraries (anyio is installed with httpcore) and other resolvers
+    # and protocol clients.
+    "anyio",
+    "gevent",
+    "eventlet",
+    "twisted",
+    "tornado",
+    "zmq",
+    "dns",
+    "aiodns",
+    "pycares",
+    "pexpect",
+    "asyncssh",
+    "ldap3",
+    "smbclient",
+    "smbprotocol",
 )
 OS_PROCESS_CALLS = (
     *tuple(
@@ -146,7 +162,16 @@ ANYIO_CALLS = (
     "open_process",
 )
 NETWORK_CALLS = tuple(
-    dict.fromkeys((*ASYNCIO_CALLS, *ANYIO_CALLS, "system", "popen", *OS_PROCESS_CALLS))
+    dict.fromkeys(
+        (
+            *ASYNCIO_CALLS,
+            *ANYIO_CALLS,
+            "system",
+            "popen",
+            "ProcessPoolExecutor",
+            *OS_PROCESS_CALLS,
+        )
+    )
 )
 TRANSPORT_LIBRARIES = ("httpcore", "h11", "ssl")
 TRANSPORT_PATH = ("core", "fetch_transport.py")
@@ -1370,6 +1395,17 @@ ASYNC_NETWORK_FORMS = {
     "boto3": "import boto3\n",
     "os.fork": "import os\n\n\ndef f():\n    return os.fork()\n",
     "assigned then called": "import asyncio\n\nconnect = asyncio.open_connection\n",
+    "import anyio": "import anyio\n",
+    "from anyio import to_process": "from anyio import to_process\n",
+    "anyio.connect_unix": "async def f(lib):\n    await lib.connect_unix('/run/x')\n",
+    "loop.subprocess_shell": "async def f(loop, p):\n    await loop.subprocess_shell(p, 'x')\n",
+    "loop.sock_sendall": "async def f(loop, s):\n    await loop.sock_sendall(s, b'x')\n",
+    "concurrent.futures.ProcessPoolExecutor": (
+        "from concurrent.futures import ProcessPoolExecutor\n"
+    ),
+    "concurrent.futures attribute": (
+        "import concurrent.futures\n\npool = concurrent.futures.ProcessPoolExecutor()\n"
+    ),
 }
 NETWORK_BAD = {f"import {name}": f"import {name}\n" for name in NETWORK_MODULES} | {
     f"from {name}": f"from {name} import x\n" for name in NETWORK_MODULES
@@ -1398,6 +1434,97 @@ NETWORK_BAD |= {
     "    await asyncio.get_running_loop().getaddrinfo('h', 1)\n",
     "getattr literal": "import os\n\n\ndef f():\n    getattr(os, 'popen')('x')\n",
 }
+
+
+# Written out here, not read from the rule's tuples, so that dropping a name from
+# ``NETWORK_MODULES`` or ``NETWORK_CALLS`` turns a test red (security review B2 of PR #154).
+WRITTEN_OUT_MODULES = (
+    "socket",
+    "_socket",
+    "ssl",
+    "http.client",
+    "urllib.request",
+    "urllib3",
+    "httpx",
+    "httpcore",
+    "h11",
+    "aiohttp",
+    "requests",
+    "subprocess",
+    "asyncio.subprocess",
+    "multiprocessing",
+    "concurrent.futures.process",
+    "socketserver",
+    "ctypes",
+    "pty",
+    "anyio",
+    "trio",
+    "dns",
+    "boto3",
+    "psycopg",
+)
+WRITTEN_OUT_CALLS = (
+    # asyncio, module functions and loop methods
+    "open_connection",
+    "open_unix_connection",
+    "start_server",
+    "start_unix_server",
+    "create_connection",
+    "create_unix_connection",
+    "create_datagram_endpoint",
+    "create_server",
+    "create_unix_server",
+    "create_subprocess_exec",
+    "create_subprocess_shell",
+    "subprocess_exec",
+    "subprocess_shell",
+    "sock_connect",
+    "sock_sendall",
+    "sock_sendto",
+    "sock_sendfile",
+    "getaddrinfo",
+    # anyio
+    "connect_tcp",
+    "connect_unix",
+    "create_tcp_listener",
+    "create_udp_socket",
+    "run_process",
+    "open_process",
+    # os and processes
+    "system",
+    "popen",
+    "fork",
+    "execv",
+    "spawnlp",
+    "posix_spawn",
+    "ProcessPoolExecutor",
+)
+
+
+@pytest.mark.parametrize("name", WRITTEN_OUT_MODULES)
+def test_each_written_out_network_module_is_banned(tmp_path: Path, name: str) -> None:
+    assert name in NETWORK_MODULES
+    sources = (f"import {name}\n", f"from {name} import x\n", f"import {name}.sub as s\n")
+    for i, source in enumerate(sources):
+        (tmp_path / str(i)).mkdir()
+        root = build_tree(tmp_path / str(i), {"connectors/web/client.py": source})
+        assert check_network(root), source
+
+
+@pytest.mark.parametrize("name", WRITTEN_OUT_CALLS)
+def test_each_written_out_network_call_is_banned(tmp_path: Path, name: str) -> None:
+    assert name in NETWORK_CALLS
+    sources = (
+        f"async def f(lib):\n    await lib.{name}('h', 1)\n",
+        f"def f(loop):\n    return loop.{name}\n",
+        f"from lib import {name} as harmless\n",
+        f"def f():\n    return {name}(1)\n",
+        f"def f(lib):\n    return getattr(lib, '{name}')\n",
+    )
+    for i, source in enumerate(sources):
+        (tmp_path / str(i)).mkdir()
+        root = build_tree(tmp_path / str(i), {"connectors/web/client.py": source})
+        assert check_network(root), source
 
 
 @pytest.mark.parametrize("source", NETWORK_BAD.values(), ids=NETWORK_BAD.keys())
