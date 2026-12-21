@@ -166,19 +166,17 @@ def web(
     return Web(transport, clock, source)
 
 
-def spacing_ok(w: Web, seconds: float, *, after_robots: bool = True) -> bool:
+def spacing_ok(w: Web, seconds: float) -> bool:
     """Whether every request to a host, other than a redirect hop of the same fetch, came at
-    least ``seconds`` after the previous one on the fake clock. With ``after_robots=False`` the
-    request right after a host's robots.txt is not judged: ``PoliteFetcher`` (M04-3) sets the
-    host's interval when the robots.txt response arrives, before its ``Crawl-delay`` is parsed."""
+    least ``seconds`` after the previous one on the fake clock (the request right after a host's
+    robots.txt included)."""
     last: dict[str, tuple[str, float, int]] = {}
     for url, at, code in w.transport.timeline:
         host = url.split("/", 3)[2]
         if host in last:
-            previous_url, previous, previous_code = last[host]
-            judged = after_robots or not previous_url.endswith("/robots.txt")
+            _, previous, previous_code = last[host]
             redirect_hop = 300 <= previous_code < 400
-            if judged and not redirect_hop and at - previous < seconds - 1e-9:
+            if not redirect_hop and at - previous < seconds - 1e-9:
                 return False
         last[host] = (url, at, code)
     return True

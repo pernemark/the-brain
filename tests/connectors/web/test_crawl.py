@@ -269,8 +269,8 @@ async def test_a_robots_crawl_delay_is_honoured() -> None:
     on_site = [url for url in w.asked() if url.startswith(SITE)]
     assert len(on_site) > 3
     assert 7.0 in w.clock.slept
-    assert spacing_ok(w, 7.0, after_robots=False)
-    assert not spacing_ok(w, 7.5, after_robots=False)
+    assert spacing_ok(w, 7.0)
+    assert not spacing_ok(w, 7.5)
 
 
 async def test_the_pass_must_be_started_once() -> None:
