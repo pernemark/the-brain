@@ -194,3 +194,18 @@ issue = 43
 lane = "cross"
 depends = ["M02-7"]
 title = "docs(work): amend work files after the M02-7 and M03-2 reviews"
+
+[[item]]
+key = "M02-11"
+issue = 47
+lane = "cross"
+depends = ["M02-10"]
+title = "docs(work): amend work files after the M03-3 and M02-4 reviews"
+
+[[item]]
+key = "M02-12"
+issue = 48
+lane = "core"
+depends = ["M02-7"]
+security_critical = true
+title = "feat(core): close the remaining contract-kit and guard gaps"
