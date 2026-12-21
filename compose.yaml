@@ -37,13 +37,17 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       BRAIN_DATABASE_HOST: postgres
-    # Long form: the container sees /run/secrets/database_password (the name the service reads),
-    # while the generated file under secrets/ stays postgres_password, one file per secret.
+      BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
+    # Long form: the container sees /run/secrets/database_password and the two content_store_*
+    # files (the names the service reads), while the generated files under secrets/ keep their
+    # names, one file per secret.
     secrets:
       - source: postgres_password
         target: database_password
-      - s3_access_key
-      - s3_secret_key
+      - source: s3_access_key
+        target: content_store_access_key
+      - source: s3_secret_key
+        target: content_store_secret_key
     healthcheck:
       test:
         - CMD
@@ -59,6 +63,34 @@ services:
         condition: service_healthy
       opensearch:
         condition: service_healthy
+      s3:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+
+  # One-shot: creates the content store bucket (BRAIN_CONTENT_STORE_BUCKET) if it does not exist,
+  # then exits 0. Same image, user and secrets as `brain`; safe to run again.
+  s3-init:
+    build:
+      context: .
+    image: brain:dev
+    user: "${BRAIN_UID:-10001}:0"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["python", "-m", "brain.core.s3_content_store", "ensure-bucket"]
+    restart: "no"
+    environment:
+      BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
+    secrets:
+      - source: s3_access_key
+        target: content_store_access_key
+      - source: s3_secret_key
+        target: content_store_secret_key
+    depends_on:
       s3:
         condition: service_healthy
 
