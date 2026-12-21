@@ -10,11 +10,6 @@ import pytest
 
 from brain.core import address_policy
 from brain.core.address_policy import (
-    EMBEDDED_V4,
-    FORBIDDEN_V4,
-    FORBIDDEN_V6,
-    INTERNAL_V4,
-    INTERNAL_V6,
     AllowEntry,
     addresses_allowed,
     classify,
@@ -23,8 +18,50 @@ from brain.core.address_policy import (
 )
 
 SOURCE = UUID("00000000-0000-4000-8000-00000000000a")
-TABLE = [(net, "forbidden") for net in FORBIDDEN_V4 + FORBIDDEN_V6] + [
-    (net, "internal") for net in INTERNAL_V4 + INTERNAL_V6
+
+# The table of ``docs/work/M04-1.md`` criterion 4, written out here independently of the module,
+# so dropping an entry from the module turns the test red.
+SPEC_FORBIDDEN = (
+    "0.0.0.0/8",
+    "169.254.0.0/16",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+    "100.100.100.200/32",
+    "192.0.0.192/32",
+    "168.63.129.16/32",
+    "::/128",
+    "fe80::/10",
+    "ff00::/8",
+    "fd00:ec2::254/128",
+)
+SPEC_INTERNAL = (
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.88.99.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "::1/128",
+    "100::/64",
+    "2001::/23",
+    "2001:db8::/32",
+    "2002::/16",
+    "3fff::/20",
+    "5f00::/16",
+    "fc00::/7",
+    "fec0::/10",
+)
+SPEC_EMBEDDED = ("::ffff:0:0/96", "::ffff:0:0:0/96", "::/96", "64:ff9b::/96", "64:ff9b:1::/48")
+FORBIDDEN_NETS = [ip_network(n) for n in SPEC_FORBIDDEN]
+INTERNAL_NETS = [ip_network(n) for n in SPEC_INTERNAL]
+EMBEDDING = [IPv6Network(n) for n in SPEC_EMBEDDED]
+TABLE = [(net, "forbidden") for net in FORBIDDEN_NETS] + [
+    (net, "internal") for net in INTERNAL_NETS
 ]
 
 
@@ -35,16 +72,17 @@ def _within(net: IPv4Network | IPv6Network) -> list[IPv4Address | IPv6Address]:
 
 
 def _expected(address: IPv4Address | IPv6Address) -> str:
-    """The class by the table, written independently of the module's lookup order."""
-    checked = address
+    """The class by the spec's table above, written independently of the module."""
+    checked: IPv4Address | IPv6Address = address
     if isinstance(address, IPv6Address) and address not in (IPv6Address("::"), IPv6Address("::1")):
-        for prefix in EMBEDDED_V4:
+        for prefix in EMBEDDING:
             if address in prefix:
                 checked = IPv4Address(int(address) & 0xFFFFFFFF)
-    nets = (FORBIDDEN_V4, INTERNAL_V4) if checked.version == 4 else (FORBIDDEN_V6, INTERNAL_V6)
-    if any(checked in net for net in nets[0]):
+    same = [net for net in FORBIDDEN_NETS if net.version == checked.version]
+    if any(checked in net for net in same):
         return "forbidden"
-    if any(checked in net for net in nets[1]):
+    same = [net for net in INTERNAL_NETS if net.version == checked.version]
+    if any(checked in net for net in same):
         return "internal"
     if checked.version == 6 and checked not in IPv6Network("2000::/3"):
         return "internal"
@@ -72,7 +110,7 @@ def _cases() -> list[tuple[str, str]]:
     for v4, kind in embedded.items():
         low = int(IPv4Address(v4))
         cases.append((v4, kind))
-        for prefix in EMBEDDED_V4:
+        for prefix in EMBEDDING:
             cases.append((str(IPv6Address(int(prefix.network_address) | low)), kind))
     return cases
 
@@ -117,7 +155,7 @@ def test_classify_named_addresses(address: str, kind: str) -> None:
 
 def test_unwrap_every_embedded_form() -> None:
     target = IPv4Address("10.1.2.3")
-    for prefix in EMBEDDED_V4:
+    for prefix in EMBEDDING:
         assert unwrap(IPv6Address(int(prefix.network_address) | int(target))) == target
     assert unwrap(IPv6Address("::")) == IPv6Address("::")
     assert unwrap(IPv6Address("::1")) == IPv6Address("::1")
@@ -214,7 +252,7 @@ def _sample(rng: random.Random) -> IPv4Address | IPv6Address:
         span = int(net.broadcast_address) - int(net.network_address)
         return ip_address(int(net.network_address) + rng.randint(0, span))
     if pick < 0.75:
-        prefix = rng.choice(EMBEDDED_V4)
+        prefix = rng.choice(EMBEDDING)
         return IPv6Address(int(prefix.network_address) | rng.getrandbits(32))
     if pick < 0.85:
         return IPv6Address((0x2000 + rng.getrandbits(13)) << 112 | rng.getrandbits(112))

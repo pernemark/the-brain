@@ -44,14 +44,17 @@ class Counted:
 
 
 def gzip_bomb() -> Iterator[bytes]:
-    """10 GiB of zeros, gzip-compressed, generated as a stream (never stored)."""
+    """10 GiB of zeros, gzip-compressed, generated as a stream (never stored), in chunks of
+    :data:`CHUNK` coded bytes (each about 64 MiB decoded)."""
     block = bytes(1024 * 1024)
     compressor = zlib.compressobj(9, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+    pending = b""
     for _ in range(TEN_GIB // len(block)):
-        out = compressor.compress(block)
-        if out:
-            yield out
-    yield compressor.flush()
+        pending += compressor.compress(block)
+        while len(pending) >= CHUNK:
+            yield pending[:CHUNK]
+            pending = pending[CHUNK:]
+    yield pending + compressor.flush()
 
 
 def _get(body: object, headers: tuple[tuple[str, str], ...]) -> Exchange:
