@@ -1,0 +1,122 @@
+"""``fetch`` for Jira (M06-6 decisions 9 and 10): one project, issue or comment as an item.
+
+The item is read with the clock taken before the read (``fetched_at``). Its content is built by
+:mod:`content_policy` from its own allow-listed fields; the canonical link is built from
+``base_url`` only, never from a response's ``self``.
+
+Gone: a 404 or 410 on the item's own read, a project that is no longer configured, archived or of
+another type, an archived issue, and an issue moved to a project that is not configured. A
+comment is read through its issue's own comment resource, the issue named by the key in the
+item's path (``<project key>/<issue key>/comment-<id>``): a comment of another issue answers 404
+there and is gone. Content above ``max_item_bytes`` is ``ItemTooLarge``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+
+from brain.connectors.jira.client import Client
+from brain.connectors.jira.config import JiraConfig
+from brain.connectors.jira.content_policy import MEDIA_TYPE
+from brain.connectors.jira.errors import JiraError
+from brain.connectors.jira.items import Built, comment_item, issue_item, project_item
+from brain.connectors.jira.items_policy import (
+    comment_url,
+    issue_url,
+    numeric_id,
+    parse_ref,
+    project_url,
+)
+from brain.connectors.jira.listing import ISSUE_FIELDS, ProjectInfo, checked_project
+from brain.core.connector_api import FetchedItem, ItemGone, ItemRef, ItemTooLarge
+
+Clock = Callable[[], datetime]
+
+
+def _gone() -> ItemGone:
+    return ItemGone("the Jira item is gone or no longer synced")
+
+
+def _dict(value: object) -> dict[str, object]:
+    return value if type(value) is dict else {}
+
+
+async def _project(client: Client, config: JiraConfig, project_id: str) -> ProjectInfo:
+    body = await client.get(("project", project_id), item=True)
+    project = checked_project(body, None)
+    if project is None or project.id != project_id or project.key not in config.projects:
+        raise _gone()
+    return project
+
+
+async def _project_of_issue(
+    client: Client, config: JiraConfig, body: dict[str, object]
+) -> ProjectInfo:
+    """The configured project the issue ``body`` is in now; an issue moved out is gone."""
+    key = _dict(_dict(body.get("fields")).get("project")).get("key")
+    if type(key) is not str or key not in config.projects:
+        raise _gone()
+    body_project = await client.get(("project", key), item=True)
+    project = checked_project(body_project, key)
+    if project is None:
+        raise _gone()
+    return project
+
+
+async def _issue(
+    client: Client, config: JiraConfig, issue: str
+) -> tuple[ProjectInfo, dict[str, object], Built]:
+    body = _dict(await client.get(("issue", issue), (("fields", ISSUE_FIELDS),), item=True))
+    project = await _project_of_issue(client, config, body)
+    built = issue_item(project, body)
+    if built is None:
+        raise _gone()  # archived, or its project id is not the configured project's
+    if type(built) is not Built:
+        raise JiraError("malformed")
+    return project, body, built
+
+
+def _item(built: Built, ref: ItemRef, url: str, at: datetime, limit: int) -> FetchedItem:
+    if len(built.content) > limit:
+        raise ItemTooLarge("the Jira item is larger than the limit")
+    return FetchedItem(
+        ref=ItemRef(ref.external_id, built.path, built.revision),
+        source_revision=built.revision,
+        content=built.content,
+        media_type=MEDIA_TYPE,
+        title=built.title,
+        path=built.path,
+        canonical_url=url,
+        owner=None,
+        fetched_at=at,
+    )
+
+
+async def fetch(
+    client: Client, config: JiraConfig, ref: ItemRef, clock: Clock, limit: int
+) -> FetchedItem:
+    parsed = parse_ref(ref.external_id, ref.path)
+    if parsed is None:
+        raise JiraError("ref")
+    kind, ident, issue_key = parsed
+    at = clock()
+    if kind == "project":
+        project = await _project(client, config, ident)
+        url = project_url(config.base_url, project.key)
+        return _item(project_item(project), ref, url, at, limit)
+    if kind == "issue":
+        _, _, built = await _issue(client, config, ident)
+        if built.ident != ident:
+            raise _gone()
+        return _item(built, ref, issue_url(config.base_url, built.issue_key), at, limit)
+    assert issue_key is not None
+    project, _, issue = await _issue(client, config, issue_key)
+    comment = await client.get(("issue", issue.ident, "comment", ident), item=True)
+    if numeric_id(_dict(comment).get("id")) != ident:
+        raise _gone()
+    made = comment_item(project, issue, comment)
+    if type(made) is not Built:
+        raise JiraError("malformed")
+    url = comment_url(config.base_url, made.issue_key, ident)
+    return _item(made, ref, url, at, limit)
