@@ -31,6 +31,14 @@ Rules:
 - ``recreate-added``: an item seen again after its deletion is reported as ``added``.
 - ``replay-earlier``: after all steps, replaying each step's starting checkpoint gives that step's
   changes again, with the same keys, before any later ones.
+- ``replay-present``: only for a scenario with ``snapshot = True`` (a source that observes only its
+  present state, such as a web crawl or a file share's pass walk), where it takes the place of
+  ``replay-earlier``. After all steps, each step's starting checkpoint is read twice on fresh
+  connectors. A replayed change that is not ``deleted`` must not name an id whose final kind is
+  ``deleted`` and must name the id's final revision; every replayed id must be one a step
+  reported (a replayed ``deleted`` is allowed for any such id); the two reads must give the same
+  changes and change keys. The final state comes from the steps' reported changes: the last kind
+  of each id and, unless ``deleted``, its last revision.
 - ``deleted-expected``: an item a step's changes last report ``deleted`` is one the step expects
   ``deleted``, so a bogus deletion cannot skip the comparison of the item's evidence.
 - ``fetch``: each changed item can be fetched (``ItemDenied`` and ``ConnectorError`` only where the
@@ -74,6 +82,7 @@ from brain.testing.connector_contract_replay import (
     MAX_PAGES,
     changes_page,
     check_replay_earlier,
+    check_replay_present,
     signature,
 )
 
@@ -110,6 +119,7 @@ class Step:
 class Scenario:
     source: Source
     steps: Sequence[Step]
+    snapshot: bool = False  # a source that sees only its present state: ``replay-present``
 
 
 @dataclass(frozen=True)
@@ -182,6 +192,8 @@ async def run_contract(
     """Run every rule against connectors from ``make_connector``; raise on the first broken one."""
     if not scenario.steps:
         raise ContractFailure("scenario", "a scenario needs at least one step")
+    if type(scenario.snapshot) is not bool:
+        raise ContractFailure("scenario", "a scenario's snapshot flag must be a bool")
     namespaces = declared(make_connector())
     checks = Checks(scenario.source, namespaces, _named(scenario))
     checkpoint: Checkpoint | None = None
@@ -208,7 +220,8 @@ async def run_contract(
             await checks.permissions(connector, step, external_id, deleted=False)
     final = scenario.steps[-1]
     discovered = await discovery_rules.discovery(checks, make_connector(), final)
-    await check_replay_earlier(make_connector, scenario.source, history, checks.named)
+    replay = check_replay_present if scenario.snapshot else check_replay_earlier
+    await replay(make_connector, scenario.source, history, checks.named)
     if total and (checks.fetched == 0 or checks.evidence == 0):
         raise ContractFailure(
             "vacuous", "changes were reported but no item was fetched or no evidence checked"
