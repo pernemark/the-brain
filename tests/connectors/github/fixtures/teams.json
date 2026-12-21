@@ -1,0 +1,48 @@
+[
+  {
+    "id": 10,
+    "node_id": "SYNTHETIC-NODE-T10",
+    "url": "https://api.code.example.test/teams/10",
+    "html_url": "https://code.example.test/orgs/synthetic-org/teams/synthetic-team-a",
+    "name": "synthetic-team-a",
+    "slug": "synthetic-team-a",
+    "description": "Synthetic team.",
+    "privacy": "closed",
+    "notification_setting": "notifications_enabled",
+    "permission": "push",
+    "permissions": {
+      "admin": false,
+      "maintain": false,
+      "push": true,
+      "triage": true,
+      "pull": true
+    },
+    "parent": {
+      "id": 1,
+      "node_id": "SYNTHETIC-NODE-T1",
+      "name": "synthetic-root",
+      "slug": "synthetic-root",
+      "url": "https://api.code.example.test/teams/1"
+    }
+  },
+  {
+    "id": 20,
+    "node_id": "SYNTHETIC-NODE-T20",
+    "url": "https://api.code.example.test/teams/20",
+    "html_url": "https://code.example.test/orgs/synthetic-org/teams/synthetic-team-b",
+    "name": "synthetic-team-b",
+    "slug": "synthetic-team-b",
+    "description": "Synthetic team.",
+    "privacy": "closed",
+    "notification_setting": "notifications_enabled",
+    "permission": "synthetic-custom-role",
+    "permissions": {
+      "admin": false,
+      "maintain": false,
+      "push": false,
+      "triage": false,
+      "pull": false
+    },
+    "parent": null
+  }
+]
