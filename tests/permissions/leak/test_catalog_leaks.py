@@ -372,7 +372,8 @@ async def test_a_pair_views_does_not_answer_for_reads_nothing(
     counts = await views.visible_counts(
         counting, subject, scope, corpus.source, freshness=FRESHNESS
     )
-    assert listed_out == counts == []
+    assert listed_out == []
+    assert counts == []
     assert counting.statements == 0
     # Control: the pair resolve builds does read.
     own: Any = CountingConnection(conn)
