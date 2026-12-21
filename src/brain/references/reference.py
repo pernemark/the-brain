@@ -36,6 +36,11 @@ REFERENCE_KINDS: frozenset[str] = frozenset(
         "openapi_operation",
         "openapi_component",
         "openapi_ref",
+        "sql_table",
+        "sql_column",
+        "sql_foreign_key",
+        "sql_table_use",
+        "sql_column_use",
     }
 )
 TARGET_PREFIXES = MappingProxyType(
@@ -54,6 +59,11 @@ TARGET_PREFIXES = MappingProxyType(
         "openapi_operation": "api:",
         "openapi_component": "openapi:",
         "openapi_ref": "openapi:",
+        "sql_table": "sql:",
+        "sql_column": "sql:",
+        "sql_foreign_key": "sql:",
+        "sql_table_use": "sql:",
+        "sql_column_use": "sql:",
     }
 )
 DROP_REASONS: frozenset[str] = frozenset(
@@ -71,6 +81,9 @@ DROP_REASONS: frozenset[str] = frozenset(
         "remote",
         "template",
         "operation_id",
+        "statement",
+        "unsupported",
+        "type",
     }
 )
 _ANCHOR_CLASSES: tuple[type, ...] = get_args(Anchor)
