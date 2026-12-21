@@ -6,8 +6,9 @@ rule, ``permission_policy.decide``; it never decides anything itself. Only
 ``asset_revisions.evidence_id`` are never consulted.
 
 Fail closed: any exception while reading facts (a lost connection, a malformed row) gives
-``facts_unavailable`` for :func:`decide` and the empty set for :func:`visible`, never an error a
-caller could mistake for an allow. Only the error class is logged.
+``facts_unavailable`` for :func:`decide` and the empty answer for :func:`visible` and
+:func:`visible_until`, never an error a caller could mistake for an allow. Only the error class
+is logged.
 
 Entitlements are built here, one function per caller kind, from the sources enabled at the time
 of the call (:func:`enabled_source_ids`), so a disabled or deleted source drops out at once:
@@ -134,6 +135,39 @@ async def decide(
         return invisible("facts_unavailable")
 
 
+async def visible_until(
+    conn: Conn,
+    subject: Subject,
+    scope: EffectiveScope,
+    asset_ids: Iterable[UUID],
+    *,
+    freshness: Freshness,
+    cache: DecisionCache | None = None,
+    clock: Clock = _utc_now,
+) -> dict[UUID, datetime]:
+    """For each id in ``asset_ids`` that ``subject`` may see within ``scope`` now, the end of its
+    evidence's freshness (``read_at`` plus the window of its connector type). Unknown ids are left
+    out; any failure gives the empty dict. Never raises."""
+    try:
+        wanted = {value for value in asset_ids if type(value) is UUID}
+        sources = list(scope.sources) if type(scope) is EffectiveScope else []
+        if not wanted or not sources:
+            return {}
+        found = await _read(conn, _VISIBLE_FACTS, (list(wanted), sources))
+        now = clock()
+        # ``now + remaining`` is exactly ``read_at + window``; a visible decision implies it is
+        # computable (the rule found the remaining freshness positive).
+        return {
+            facts.asset_id: now + permission_policy.remaining(facts, now, freshness)
+            for facts in found
+            if facts.asset_id in wanted
+            and _apply(subject, scope, facts, now, freshness, cache).visible
+        }
+    except Exception as exc:
+        _unavailable(exc)
+        return {}
+
+
 async def visible(
     conn: Conn,
     subject: Subject,
@@ -144,24 +178,13 @@ async def visible(
     cache: DecisionCache | None = None,
     clock: Clock = _utc_now,
 ) -> set[UUID]:
-    """The ids in ``asset_ids`` that ``subject`` may see within ``scope`` now. Unknown ids are
-    left out; any failure gives the empty set. Never raises."""
-    try:
-        wanted = {value for value in asset_ids if type(value) is UUID}
-        sources = list(scope.sources) if type(scope) is EffectiveScope else []
-        if not wanted or not sources:
-            return set()
-        found = await _read(conn, _VISIBLE_FACTS, (list(wanted), sources))
-        now = clock()
-        return {
-            facts.asset_id
-            for facts in found
-            if facts.asset_id in wanted
-            and _apply(subject, scope, facts, now, freshness, cache).visible
-        }
-    except Exception as exc:
-        _unavailable(exc)
-        return set()
+    """The ids in ``asset_ids`` that ``subject`` may see within ``scope`` now: the keys of
+    :func:`visible_until`. Unknown ids are left out; any failure gives the empty set. Never
+    raises."""
+    until = await visible_until(
+        conn, subject, scope, asset_ids, freshness=freshness, cache=cache, clock=clock
+    )
+    return set(until)
 
 
 async def enabled_source_ids(conn: Conn) -> frozenset[UUID]:
