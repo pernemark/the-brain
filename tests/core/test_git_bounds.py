@@ -307,6 +307,9 @@ def _forge_index(index: Path, first: str, second: str) -> None:
         b = data[base + j * 4 : base + j * 4 + 4]
         data[base + i * 4 : base + i * 4 + 4] = b
         data[base + j * 4 : base + j * 4 + 4] = a
+    # Git writes the index read-only; replace it (the directory is writable) rather than open it,
+    # so the forgery also works when the tests do not run as root.
+    index.unlink()
     index.write_bytes(bytes(data))
 
 
