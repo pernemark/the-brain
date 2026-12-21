@@ -81,6 +81,18 @@ async def test_redirect_is_not_followed() -> None:
     assert all(not url.startswith("https://elsewhere") for url in transport.urls_asked())
 
 
+async def test_same_origin_redirect_is_not_followed() -> None:
+    """Even a redirect to the base origin, which the fetch layer would allow, is not followed."""
+    site = _site()
+    moved = Exchange(
+        "GET", api("project", "ALPHA"), 302, (("Location", api("project", "BETA")),), b""
+    )
+    transport = serve(site, moved, Exchange("GET", api("project", "BETA"), 200, (), b"{}"))
+    with pytest.raises(JiraError):
+        await connector().discover(source(transport, "ALPHA"))
+    assert [hop.url for hop in transport.sent] == [api("project", "ALPHA")]
+
+
 async def test_response_links_are_ignored() -> None:
     """``self`` links and a ``nextPage`` link pointing elsewhere are never requested."""
     site = _site()
