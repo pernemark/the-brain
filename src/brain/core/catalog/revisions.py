@@ -139,3 +139,17 @@ async def record(
         ),
     )
     return revision_id
+
+
+async def is_fetched(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str, source_revision: str
+) -> bool:
+    """Whether the asset ``(source_id, external_id)`` already holds ``source_revision`` as a
+    fetched revision. A read, with no lock: the caller holds the source's checkpoint lock."""
+    cursor = await conn.execute(
+        "SELECT 1 FROM asset_revisions r JOIN assets a ON a.id = r.asset_id "
+        "WHERE a.source_id = %s AND a.external_id = %s AND r.source_revision = %s "
+        "AND r.crawl_status = 'fetched'",
+        (source_id, external_id, source_revision),
+    )
+    return await cursor.fetchone() is not None
