@@ -40,7 +40,14 @@ def test_constants() -> None:
     assert TARGET_PREFIXES["url"] == "url:"
     with pytest.raises(TypeError):
         TARGET_PREFIXES["url"] = "x"  # type: ignore[index]
-    assert not REFUSAL_REASONS
+    assert {
+        "too_large",
+        "not_xml",
+        "dtd",
+        "not_a_pom",
+        "too_deep",
+        "too_many_elements",
+    } == REFUSAL_REASONS
 
 
 def test_valid_reference_is_hashable_and_equal_by_value() -> None:
@@ -131,3 +138,28 @@ def test_parse_refused_has_no_valid_reason_yet() -> None:
     with pytest.raises(InvalidReference):
         ParseRefused("anything")
     assert issubclass(ParseRefused, Exception)
+
+
+@pytest.mark.parametrize(
+    ("kind", "prefix"),
+    [
+        ("maven_artifact", "maven:"),
+        ("maven_parent", "maven:"),
+        ("maven_dependency", "maven:"),
+        ("maven_managed", "maven:"),
+        ("maven_module", "path:"),
+    ],
+)
+def test_maven_kind_prefixes(kind: str, prefix: str) -> None:
+    assert kind in REFERENCE_KINDS
+    assert TARGET_PREFIXES[kind] == prefix
+    assert Reference(kind, prefix + "x", A, "1").target == prefix + "x"
+    other = "path:" if prefix == "maven:" else "maven:"
+    with pytest.raises(InvalidReference):
+        Reference(kind, other + "x", A)
+
+
+def test_new_reasons() -> None:
+    assert {"coordinates", "unresolved", "path", "version"} <= DROP_REASONS
+    for reason in REFUSAL_REASONS:
+        assert ParseRefused(reason).reason == reason
