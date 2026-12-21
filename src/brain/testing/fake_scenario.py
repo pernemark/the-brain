@@ -4,6 +4,9 @@ It scripts everything criterion 8 of M02-2 names: adds in two collections, a cha
 permission change and a revocation of ``public``, a deletion and the re-creation of the deleted
 item, denied, failing and unknown-permission items, a skipped item, evidence that turns unknown
 after being known, a burst of changes across pages, and a delete and re-add within one step.
+M02-12 adds an item over the source's ``max_item_bytes``, whose ``fetch`` must raise
+``ItemTooLarge`` (``too_large``), and a final step that leaves an item deleted, so the last
+``discover`` pass checks ``discover-live`` and the item's ``deleted-not-present``.
 Synthetic data only.
 """
 
@@ -20,6 +23,9 @@ USER = "fake:user/u-1"
 
 
 def standard_scenario(backend: FakeBackend, source: Source | None = None) -> Scenario:
+    source = source or make_source()
+    oversized = bytes(source.limits.max_item_bytes + 1)  # one byte over the source's limit
+
     def initial() -> None:
         backend.collection("c1", "Docs")
         backend.collection("c2", "Wiki")
@@ -51,6 +57,7 @@ def standard_scenario(backend: FakeBackend, source: Source | None = None) -> Sce
 
     denied = frozenset({"e"})
     failing = frozenset({"f"})
+    too_large = frozenset({"z"})
     steps = [
         Step(
             "initial adds",
@@ -102,5 +109,21 @@ def standard_scenario(backend: FakeBackend, source: Source | None = None) -> Sce
             denied=denied,
             failing=failing,
         ),
+        Step(
+            "an item over the size limit",
+            lambda: backend.add("z", "big/z.bin", oversized, principals=[READERS]),
+            expect={"z": "added"},
+            denied=denied,
+            failing=failing,
+            too_large=too_large,
+        ),
+        Step(
+            "left deleted",
+            lambda: backend.delete("h1"),
+            expect={"h1": "deleted"},
+            denied=denied,
+            failing=failing,
+            too_large=too_large,
+        ),
     ]
-    return Scenario(source or make_source(), steps)
+    return Scenario(source, steps)

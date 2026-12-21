@@ -66,6 +66,11 @@ NAMED_ATTRIBUTE_CALLS = (
     "__delattr__",
 )
 OWN_RECEIVERS = ("self", "cls")
+# M02-12 criterion 10: modules that check connector- or adapter-supplied values by exact type.
+EXACT_TYPE_MODULES = ("utc_times.py", "identity.py", "guard_exceptions.py", "exact_types.py")
+ABC_ORIGINS = ("collections.abc", "typing", "numbers", "abc")
+TYPE_COMPARISONS = (ast.Eq, ast.NotEq, ast.In, ast.NotIn)
+TYPE_CHECK_CALLS = ("isinstance", "issubclass")
 NAMESPACE_DUNDERS = ("__dict__", "__slots__")
 
 
@@ -399,6 +404,93 @@ def check_coverage_counts(root: Path) -> list[Violation]:
     return found
 
 
+def in_exact_type_scope(root: Path, path: Path) -> bool:
+    parts = path.relative_to(root).parts
+    return (
+        len(parts) == 2
+        and parts[0] == "core"
+        and (parts[1].startswith("connector_") or parts[1] in EXACT_TYPE_MODULES)
+    )
+
+
+def is_type_call(node: ast.expr) -> bool:
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "type"
+
+
+def import_bindings(tree: ast.AST) -> dict[str, str]:
+    """Each name an absolute import binds, mapped to the dotted name it stands for."""
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".")[0]
+                bound[alias.asname or top] = alias.name if alias.asname else top
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            for alias in node.names:
+                bound[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return bound
+
+
+def dotted(node: ast.expr, bound: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Name):
+        return bound.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        base = dotted(node.value, bound)
+        return None if base is None else f"{base}.{node.attr}"
+    return None
+
+
+def class_arguments(node: ast.expr) -> Iterator[ast.expr]:
+    """The classes an ``isinstance`` argument names: a bare class, tuple members, ``|`` members."""
+    if isinstance(node, ast.Tuple):
+        for element in node.elts:
+            yield from class_arguments(element)
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        yield from class_arguments(node.left)
+        yield from class_arguments(node.right)
+    else:
+        yield node
+
+
+def from_abc_origin(name: str | None) -> bool:
+    return name is not None and any(name.startswith(origin + ".") for origin in ABC_ORIGINS)
+
+
+def check_exact_type(root: Path) -> list[Violation]:
+    """No ``type(...)`` compared with ``==``/``!=``/``in``/``not in``, and no ``isinstance`` or
+    ``issubclass`` against a class from ``collections.abc``, ``typing``, ``numbers`` or ``abc``,
+    in the modules that check connector- or adapter-supplied values (a metaclass can answer
+    both). ``type(x) is C``, ``is_exactly`` and ``isinstance`` with concrete classes are allowed.
+    """
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if not in_exact_type_scope(root, path):
+            continue
+        bound = import_bindings(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Compare):
+                operands = [node.left, *node.comparators]
+                for index, op in enumerate(node.ops):
+                    pair = (operands[index], operands[index + 1])
+                    if isinstance(op, TYPE_COMPARISONS) and any(is_type_call(o) for o in pair):
+                        found.append(
+                            Violation(shown, node.lineno, "exact-type", "type(...) compared")
+                        )
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id in TYPE_CHECK_CALLS
+                and len(node.args) >= 2
+            ):
+                for argument in class_arguments(node.args[1]):
+                    name = dotted(argument, bound)
+                    if from_abc_origin(name):
+                        found.append(
+                            Violation(shown, node.lineno, "exact-type", f"{node.func.id} {name}")
+                        )
+    return found
+
+
 RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "connectors": check_connectors,
     "private-access": check_private_access,
@@ -409,6 +501,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "line-cap": check_line_cap,
     "s3-client": check_s3_client,
     "coverage-counts": check_coverage_counts,
+    "exact-type": check_exact_type,
 }
 
 
@@ -962,6 +1055,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "testing/s3.py": "import boto3\n",
             "connectors/github/p.py": "def f(source):\n    return source.secrets._read\n",
             "api/counts.py": "from brain.core import coverage\n",
+            "core/connector_x.py": "def f(x: object) -> bool:\n    return type(x) == str\n",
         },
     )
     assert {rule for rule, check in RULES.items() if check(root)} == set(RULES)
@@ -982,3 +1076,83 @@ def test_a_clean_synthetic_tree_passes_every_rule(tmp_path: Path) -> None:
         },
     )
     assert {rule: check(root) for rule, check in RULES.items()} == {rule: [] for rule in RULES}
+
+
+# --- M02-12 criterion 10: exact types in the modules that check connector values ----------------
+
+EXACT_BAD = {
+    "type ==": "def f(x):\n    return type(x) == str\n",
+    "type !=": "def f(x):\n    return str != type(x)\n",
+    "type in": "def f(x):\n    return type(x) in (str, int)\n",
+    "type not in": "S = {str}\n\n\ndef f(x):\n    return type(x) not in S\n",
+    "isinstance Mapping": (
+        "from collections.abc import Mapping\n\n\ndef f(x):\n    return isinstance(x, Mapping)\n"
+    ),
+    "isinstance tuple member": (
+        "from collections.abc import Sequence\n\n\n"
+        "def f(x):\n    return isinstance(x, (str, Sequence))\n"
+    ),
+    "isinstance union member": (
+        "from typing import Hashable\n\n\ndef f(x):\n    return isinstance(x, int | Hashable)\n"
+    ),
+    "isinstance abc.Iterable": (
+        "import abc\n\n\ndef f(x):\n    return isinstance(x, abc.Iterable)\n"
+    ),
+    "isinstance collections abc": (
+        "from collections import abc\n\n\ndef f(x):\n    return isinstance(x, abc.Iterable)\n"
+    ),
+    "isinstance collections.abc dotted": (
+        "import collections.abc\n\n\ndef f(x):\n    return isinstance(x, collections.abc.Sized)\n"
+    ),
+    "issubclass numbers": (
+        "import numbers as n\n\n\ndef f(t):\n    return issubclass(t, n.Number)\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("source", EXACT_BAD.values(), ids=EXACT_BAD.keys())
+@pytest.mark.parametrize(
+    "module", ["connector_values.py", "connector_new.py", "utc_times.py", "identity.py"]
+)
+def test_exact_type_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
+    root = build_tree(tmp_path, {f"core/{module}": source})
+    violations = check_exact_type(root)
+    assert [(v.path, v.line, v.rule) for v in violations] == [
+        (f"brain/core/{module}", source.count("\n"), "exact-type")
+    ]
+
+
+EXACT_GOOD = {
+    "type is": "def f(x):\n    return type(x) is str\n",
+    "type is not": "def f(x):\n    return type(x) is not str\n",
+    "is_exactly": (
+        "from brain.core.exact_types import is_exactly\n\n\n"
+        "def f(x):\n    return is_exactly(x, str, int)\n"
+    ),
+    "isinstance concrete": (
+        "def f(x):\n    return isinstance(x, (dict, list)) or isinstance(x, str | int)\n"
+    ),
+    "isinstance own class": "class A: ...\n\n\ndef f(x):\n    return isinstance(x, A)\n",
+    "typing in annotations": (
+        "from collections.abc import Mapping\n\n\ndef f(x: Mapping[str, int]) -> bool:\n"
+        "    return x == {}\n"
+    ),
+    "comparison without type()": "def f(x):\n    return x in (1, 2) and x == 3\n",
+}
+
+
+@pytest.mark.parametrize("source", EXACT_GOOD.values(), ids=EXACT_GOOD.keys())
+def test_exact_type_rule_allows(tmp_path: Path, source: str) -> None:
+    assert check_exact_type(build_tree(tmp_path, {"core/connector_values.py": source})) == []
+
+
+def test_exact_type_rule_covers_only_the_value_checking_modules(tmp_path: Path) -> None:
+    bad = "def f(x):\n    return type(x) == str\n"
+    files = {
+        "core/catalog.py": bad,
+        "core/sub/connector_x.py": bad,
+        "api/connector_x.py": bad,
+        "core/guard_exceptions.py": bad,
+    }
+    violations = check_exact_type(build_tree(tmp_path, files))
+    assert [v.path for v in violations] == ["brain/core/guard_exceptions.py"]
