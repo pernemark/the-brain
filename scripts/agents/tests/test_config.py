@@ -32,6 +32,13 @@ def test_item_keys_are_wellformed_and_in_known_milestones():
         assert item.lane in config.lanes, key
 
 
+def test_every_item_milestone_is_in_scope():
+    # The owner widened [scope] to M01-M12 (M02-13); narrowing it while items exist must fail here.
+    assert config.milestones == tuple(f"M{n:02d}" for n in range(1, 13))
+    for key, item in config.items.items():
+        assert item.milestone in config.milestones, key
+
+
 def test_dependencies_exist_and_have_no_cycles():
     for item in config.items.values():
         for dep in item.depends:
@@ -62,11 +69,51 @@ def test_security_critical_items_use_the_stronger_developer_model():
     assert config.model_for("developer", True) == "opus"
 
 
+# The security-critical items of M04 to M12 (M02-13): each makes or enforces an access decision or
+# supplies the permission evidence it is made from, handles credentials, is a trust boundary for
+# untrusted input, or is a leak suite (AGENTS.md). The set is pinned both ways: dropping a flag or
+# adding one is a deliberate change to this list.
+SECURITY_CRITICAL_FROM_M04 = {
+    "M04-1", "M04-6", "M04-7", "M04-8", "M04-10", "M05-1", "M05-2", "M05-3", "M05-5", "M05-7",
+    "M05-8", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7", "M09-10",
+    "M09-11", "M10-1", "M10-4", "M10-6", "M10-7", "M10-8", "M12-1", "M12-5", "M12-7", "M12-8",
+}
+
+
+def test_security_critical_flags_of_m04_to_m12_are_pinned():
+    flagged = {k for k, i in config.items.items() if i.security_critical and int(k[1:3]) >= 4}
+    assert flagged == SECURITY_CRITICAL_FROM_M04
+
+
+def test_parallel_limits_are_the_owners():
+    # Set by the owner (M02-13): 10 Developers in parallel.
+    limits = {"developer": 10, "reviewer": 8, "architect": 4, "security-reviewer": 3}
+    assert {role: config.roles[role].parallel for role in limits} == limits
+    assert config.roles["security-reviewer"].pool == "reviewer"
+
+
+def test_worker_registries_are_held_until_merge():
+    for path in ("src/brain/worker/registry.py", "src/brain/worker/connectors.py"):
+        assert path in config.shared and path in config.held_until_merge, path
+
+
 def test_lanes_overlap_rules():
     assert lanes_overlap(config, "core", "core")
     assert lanes_overlap(config, "cross", "docs")
     assert not lanes_overlap(config, "connector/web", "connector/github")
     assert not lanes_overlap(config, "core", "permissions")
+
+
+def test_only_intended_lane_pairs_overlap():
+    # `cross` overlaps everything; `docs` holds docs/agents.md (agents) and ADR 0003 (core, with
+    # tests/test_architecture.py). Every other pair runs in parallel.
+    intended = {frozenset({"docs", "agents"}), frozenset({"docs", "core"})}
+    lanes = sorted(config.lanes)
+    for i, first in enumerate(lanes):
+        for second in lanes[i + 1 :]:
+            if "cross" in (first, second) or frozenset({first, second}) in intended:
+                continue
+            assert not lanes_overlap(config, first, second), (first, second)
 
 
 def test_branch_names_map_to_keys():
@@ -170,12 +217,25 @@ def test_load_rejects_a_missing_duplicate_or_invalid_issue(tmp_path):
     assert load(tmp_path).items["M01-1"].issue == 5
 
 
-def test_every_item_has_a_work_file_with_the_standard_headings():
-    headings = ["Scope", "Decisions implemented", "Lane and shared files", "Acceptance criteria", "Out of scope / follow-ups"]
-    for key in config.items:
-        text = (ROOT / "docs" / "work" / f"{key}.md").read_text()
-        found = re.findall(r"^## (.+)$", text, re.M)
-        assert found == headings, key
+# Items of these milestones were all prepared before the scheduler's `prepare` step wrote work files
+# just before an item starts (M02-13); later items get theirs from `prepare`.
+PREPARED_UP_FRONT = ("M01", "M02", "M03")
+HEADINGS = ["Scope", "Decisions implemented", "Lane and shared files", "Acceptance criteria", "Out of scope / follow-ups"]
+
+
+def test_every_work_file_names_an_item_and_has_the_standard_headings():
+    files = [p for p in (ROOT / "docs" / "work").glob("*.md") if p.name != "README.md"]
+    assert files
+    for path in files:
+        assert path.stem in config.items, path.name
+        found = re.findall(r"^## (.+)$", path.read_text(), re.M)
+        assert found == HEADINGS, path.name
+
+
+def test_every_item_prepared_up_front_has_a_work_file():
+    for key, item in config.items.items():
+        if item.milestone in PREPARED_UP_FRONT:
+            assert (ROOT / "docs" / "work" / f"{key}.md").is_file(), key
 
 
 def test_pr_body_is_populated_from_the_rest_payload():

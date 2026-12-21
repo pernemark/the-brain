@@ -22,6 +22,8 @@ shared = [
   "migrations/",
   "AGENTS.md",
   "docs/adr/README.md",
+  "src/brain/worker/registry.py",  # the composition root's job-handler registrations (M04-12)
+  "src/brain/worker/connectors.py",  # the composition root's connector registrations (M04-12)
 ]
 
 held_until_merge = [
@@ -29,6 +31,8 @@ held_until_merge = [
   "uv.lock",
   "migrations/",
   "AGENTS.md",
+  "src/brain/worker/registry.py",  # every pipeline item appends a job-handler registration
+  "src/brain/worker/connectors.py",  # every connector-completing item appends a registration
 ]
 
 concurrent = [
@@ -51,6 +55,7 @@ paths = [
   "tests/conftest.py",
   "tests/core/",
   "tests/test_architecture.py",
+  "docs/adr/0003-package-boundaries.md",  # kept in step with tests/test_architecture.py (M09-1)
 ]
 
 [lanes.permissions]
@@ -64,6 +69,25 @@ paths = ["src/brain/extraction/", "tests/extraction/"]
 
 [lanes.search]
 paths = ["src/brain/search/", "tests/search/"]
+
+# Packages added for M04 to M12 (M02-13). Their import rules are ADR 0003 as amended by M09-1.
+[lanes.relationships]
+paths = ["src/brain/relationships/", "tests/relationships/"]
+
+[lanes.references]
+paths = ["src/brain/references/", "tests/references/"]
+
+[lanes.mcp]
+paths = ["src/brain/mcp/", "tests/mcp/"]
+
+[lanes.evaluation]
+paths = ["src/brain/evaluation/", "tests/evaluation/", "evaluation/"]
+
+[lanes.operations]
+paths = ["src/brain/operations/", "tests/operations/", "deploy/"]
+
+[lanes.worker]
+paths = ["src/brain/worker/", "tests/worker/"]
 
 [lanes.agents]
 paths = ["agents/", ".claude/", "scripts/agents/", "docs/agents.md"]
