@@ -232,6 +232,13 @@ lane = "core"
 depends = ["M02-12"]
 title = "test(core): BRAIN_TEST_* constants and a password-file reader for the new stand-ins"
 
+[[item]]
+key = "M02-17"
+issue = 168
+lane = "agents"
+depends = []
+title = "fix(agents): merged work-file pull requests no longer mark their items merged"
+
 
 [[item]]
 key = "M02-13"
