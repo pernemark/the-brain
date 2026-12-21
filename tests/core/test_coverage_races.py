@@ -14,9 +14,11 @@ from typing import Any
 
 import pytest
 
+from brain.core import item_writes, reconcile_write
 from brain.core.catalog import assets, evidence, runs
 from brain.core.catalog.errors import InvalidInput
 from brain.core.connector_api import ConnectorError, ItemGone
+from brain.testing.fake_connector import revision_of
 from tests.core.coverage_support import check, state_of, states
 from tests.core.engine_support import Rig, reconcile_between
 
@@ -163,6 +165,43 @@ async def test_a_retried_refresh_does_not_overwrite_the_state_a_sync_gave_the_as
     rig.backend.change("x", b"four")
     rig.backend.denied.add("x")  # the retry re-ingests X under the same key, and is denied
     await rig.reconcile("reconcile:job")
+    assert await state_of(rig, "x") == INDEXED
+    await check(rig)
+
+
+async def test_reconcile_coverage_is_written_inside_the_savepoint_of_its_item(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write that fails after the catalog change and its coverage rolls both back, and the
+    failure record that follows (replayed on a retry) writes nothing: the state a sync gave the
+    asset in between stays. The retried attempt is denied, so a coverage write that left the
+    savepoint would make X ``denied``.
+    Mutation: write the outcome after the savepoint block, whatever happened inside it."""
+    real = item_writes.record_read
+
+    async def failing_read(conn: Any, asset_id: Any, read: Any, counts: Any) -> None:
+        raise InvalidInput("injected in the evidence write")
+
+    rig.add("x", b"one", "g")
+    await rig.sync()
+    rig.backend.change("x", b"two")  # no sync: only the reconcile sees r2
+    monkeypatch.setattr(reconcile_write, "record_read", failing_read)
+    inject_after_write(monkeypatch)
+    with pytest.raises(RuntimeError, match="after the write"):
+        await rig.reconcile("reconcile:job")  # the item is recorded failed, then the run stops
+    assert await state_of(rig, "x") == ("failed", "InvalidInput")
+    assert await rig.current_revision("x") == (revision_of(b"two"), "failed")  # the record only
+    assert [r for r in await rig.revisions("x") if r[1] == "fetched"] == [
+        (revision_of(b"one"), "fetched", None)
+    ]  # the savepoint's own fetched r2 was rolled back
+    monkeypatch.setattr(reconcile_write, "record_read", real)
+    rig.backend.change("x", b"three")
+    await rig.sync()  # r3 fetched
+    assert await state_of(rig, "x") == INDEXED
+    monkeypatch.setattr(reconcile_write, "record_read", failing_read)
+    rig.backend.change("x", b"four")  # not synced: the retry sees r4, and X denied
+    rig.backend.denied.add("x")
+    await rig.reconcile("reconcile:job")  # fails in the same place; its failure record replays
     assert await state_of(rig, "x") == INDEXED
     await check(rig)
 
