@@ -15,3 +15,45 @@ Status: accepted.
 ## Reasons
 
 A new source type must add a package without touching the core. A single place for access decisions makes the permission suite meaningful: if any other module decides access, the suite proves nothing.
+
+## Amendments
+
+The text above is frozen. This section amends it in place (decision of `docs/work/M02-13.md`, "New packages"); it is kept in step with `tests/test_architecture.py`, which enforces rules 1 to 3 of the decision and everything below.
+
+### 2026-12-21 (M09-1)
+
+Rule 3 now also covers the packages added for M04 to M12: `brain.core` and `brain.permissions` import nothing from `brain.connectors`, `brain.search`, `brain.extraction`, `brain.api`, `brain.relationships`, `brain.references`, `brain.mcp`, `brain.evaluation`, `brain.operations`, `brain.worker` or `brain.testing` (rules `core` and `permissions`). Rule 5 has the exception of paragraph 5 below.
+
+**Package table.** Every package lists the packages it may import besides itself. A package missing from the table fails the rule, so a new package starts with a row here and a core-lane change to `ALLOWED_PACKAGES`. `brain` is `brain/__init__.py` and `config` is `brain/config.py`. `brain.__version__` may be imported by every package but `connectors`.
+
+| Package | May import |
+|---|---|
+| `brain` | (nothing) |
+| `config` | `core`, only the modules of paragraph 8 |
+| `core` | `config`, `permissions` |
+| `permissions` | `config`, `core` |
+| `testing` | `config`, `core`, `permissions` |
+| `connectors` | `core`, only `brain.core.connector_api`, and never another connector |
+| `extraction` | `config`, `core` |
+| `references` | `core`, `extraction`, narrowed by paragraph 4 |
+| `search` | `config`, `core`, `permissions`, `extraction` |
+| `relationships` | `config`, `core`, `permissions`, `extraction`, `references` |
+| `api` | `config`, `core`, `permissions`, `extraction`, `search`, `relationships` |
+| `mcp` | `config`, `core`, `api` |
+| `operations` | `config`, `core`, `permissions`, `extraction`, `search`, `relationships` |
+| `worker` | `config`, `connectors`, `core`, `permissions`, `extraction`, `references`, `search`, `relationships`, `api`, `mcp`, `operations` |
+| `evaluation` | every package: `config`, `connectors`, `core`, `permissions`, `testing`, `extraction`, `references`, `search`, `relationships`, `api`, `mcp`, `operations`, `worker` |
+
+The rule `packages` refuses an import of a package outside the row, `import brain` and `from brain import *` unless the row is every package, a relative import above `brain`, a name under `brain` that is no package of the table, a dynamic import without a literal name, and a module in a package without a row. The table keeps these decisions: `brain.worker` is the composition root and holds the entry points that need registered connectors or job handlers; only `worker` and `evaluation` import `connectors`, and only `evaluation` imports `worker`; `brain.mcp` is a facade over `brain.api` and never imports `permissions`, `search` or `relationships` itself, so the read API's leak suite covers every path MCP takes; `operations` and `api` import each other never, so operator data (raw counts, lag, source names) stays off the caller-facing app by construction; `brain.evaluation` is the top and nothing imports it; `brain.core` may keep importing `brain.permissions` (rule 2: core asks permissions).
+
+1. **Fakes** (rule `fakes`). No production package imports a fake: `brain.testing` and `brain.extraction.fake_extractor` are imported only by `brain.testing` and `brain.evaluation`.
+2. **Higher layers** (rules `core` and `permissions`). The list of rule 3 grows as above; `brain.testing` is on it too.
+3. **Exact types** (rule `exact-type`). The modules that check values by exact type (`core/connector_*.py`, `utc_times.py`, `identity.py`, `guard_exceptions.py`, `exact_types.py`, and every module of `brain.extraction`) use `type(x) is C` or `is_exactly`. The rule refuses `type(...)` compared or read through `__name__`; `isinstance` and `issubclass` (also through `builtins` or a name assigned to them) against an abstract base class of `collections.abc`, `typing`, `numbers` or `abc`, also through an alias; a `match` class pattern against one; any read of `__class__`; `getattr` or a dynamic import of those modules; an `operator` comparison of `type(...)`; and `runtime_checkable`.
+4. **References are pure** (rule `references`). Every module of `brain.references` imports no I/O module and calls none of `open`, `print`, `input`, `eval`, `exec` or `compile`; from `brain` it imports only `brain.references`, `brain.core.exact_types`, `brain.core.media_types`, `brain.core.text_policy`, and `brain.extraction` (the package root, or a model module of paragraph 5 other than `extractor_guard` and `fake_extractor`). `brain.references` is not in the scope of paragraph 3.
+5. **Extraction exception to rule 5** (rule `extraction-model`). The extractor adapter and its fake live in `brain.extraction`, not in `brain.core` and `brain.testing`: rule 3 keeps `brain.core` from importing `brain.extraction`, and the model the adapter returns belongs to the package. The model modules `__init__.py`, `anchor_calc.py`, `anchors.py`, `document.py`, `document_codec.py`, `document_policy.py`, `errors.py`, `extractor.py`, `extractor_guard.py`, `fake_extractor.py` and `result.py` import from `brain` only `brain.extraction`, `brain.core.exact_types`, `brain.core.media_types` and `hash_bytes` and `validate_hash` of `brain.core.content_store`; do no I/O (`asyncio` only in `extractor_guard.py` and `fake_extractor.py`); and call none of `open`, `print`, `input`, `eval`, `exec` or `compile`. Modules the extraction lane adds later are bound by the package table only.
+6. **XML only through `defusedxml`** (rule `xml`). No module under `src/brain` imports `xml`, `lxml`, `pyexpat`, `_elementtree`, `xmltodict`, `xmlrpc`, `plistlib`, `defusedxml.lxml` or `defusedxml.cElementTree`, turns off `forbid_dtd`, `forbid_entities` or `forbid_external`, or gives `BeautifulSoup` an XML parser. Parsed text is untrusted input (spec D11). A library that parses XML inside itself is outside this rule; the item that adds it says how its input is parsed, and the Security review checks it.
+7. **Connectors never reach the registry** (rule `connector-registry`). A connector module uses none of `get`, `Registry`, `CheckedConnector`, `register` or `registered_types` of `brain.core.connector_api`: registration belongs to the composition root, and a connector that could look up another type's guarded connector could act as that type. `brain.core.connector_api` never imports `brain.core.connector_refusals`.
+8. **What `brain.config` imports** (rule `config`). `brain.config` imports from `brain` only `brain.__version__` and the modules `brain.core.embeddings_endpoint`, `brain.core.embeddings_errors`, `brain.core.embeddings_space`, `brain.core.fetch_config`, `brain.core.fetch_header_policy` and `brain.core.secret_refs`. No module those reach through `brain` imports, transitively, may import `brain.config`, so there is no import cycle and no setting is read at import time. A new entry needs a further amendment. The entries are `CONFIG_CORE_MODULES` in `tests/test_architecture.py`.
+9. **Where the rules are tested.** `tests/test_architecture.py` runs every rule on the real tree and on synthetic trees; a rule that cannot fail is caught by `test_every_rule_can_fail`.
+
+**Rules already enforced that the decision text does not state.** `private-access`: connector code reaches no private attribute of another object. `evidence`: only `brain.permissions` and the evidence write path name the evidence table. `pure`: `*_policy.py` and `*_calc.py` import no I/O module and call no `open` (rule 4). `line-cap`: a source file under `src/brain` stays within 300 lines. `s3-client`: the S3 client library is imported by the S3 content store adapter only. `network`: connectors open no connection or process of their own, and the HTTP and TLS libraries are imported by the fetch transport only. `coverage-counts`: raw coverage counts are reached by `core`, `permissions` and `testing` only. `embeddings-wire`: the embeddings wire format is in one module, and the HTTP adapter is built by the composition root only. `secret-bindings-write`: only `brain.operations` and `brain.testing` write secret bindings. `file-secret-reader`: the core's file secret readers are named only in the modules allowed for each. `platform-secrets`: every `read_secret` call names a platform secret constant.
