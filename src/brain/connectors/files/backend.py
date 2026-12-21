@@ -10,7 +10,9 @@ keeps:
 - it never opens anything but a regular file for reading;
 - it verifies ``file_id`` and volume on the opened handle, and refuses a link count other than 1;
 - it reads at most ``max_bytes + 1`` bytes and reports a file changed or moved during the read;
-- it releases every handle before a call returns, also on error and cancellation.
+- it releases every handle before a call returns, also on error and cancellation;
+- ``access`` reports the owner, group, mode, ACL and mount of every node from ``/`` to the file
+  as observed on that node's own handle, under the same containment (``docs/work/M04-7.md``).
 
 Errors are the classes below. They carry no text and no arguments; the connector maps them.
 """
@@ -81,6 +83,37 @@ class FileRead:
     entry: Entry
 
 
+@dataclass(frozen=True)
+class NodeAccess:
+    """The access facts of one node (``docs/work/M04-7.md`` decision 6), as observed on its own
+    descriptor: owner and group ids, the permission bits (``st_mode & 0o777``), ``ctime_ns``, the
+    raw ``system.posix_acl_access`` value (``None`` when there is none or the filesystem has no
+    ACLs), whether another access-control mechanism is present on it, and its mount id."""
+
+    kind: Literal["directory", "file"]
+    uid: int
+    gid: int
+    mode: int
+    ctime_ns: int
+    acl: bytes | None
+    other_mechanism: bool
+    mount_id: int | None
+
+
+@dataclass(frozen=True)
+class ItemAccess:
+    """Everything the connector computes a file's evidence from (decision 6). ``nodes`` holds
+    ``/`` first, every directory down to the share root, every directory of the path, and the
+    file last. Facts only: parsing and the principal calculation are the connector's."""
+
+    uid_map: str | None
+    gid_map: str | None
+    mountinfo: str | None
+    overflow_uid: int | None
+    overflow_gid: int | None
+    nodes: tuple[NodeAccess, ...]
+
+
 class ShareBackend(Protocol):
     @property
     def clock_margin_ns(self) -> int:
@@ -97,6 +130,12 @@ class ShareBackend(Protocol):
 
     async def read_file(self, path: tuple[str, ...], file_id: int, max_bytes: int) -> FileRead:
         """The content of the regular file at ``path`` whose id is ``file_id``."""
+        ...
+
+    async def access(self, path: tuple[str, ...], file_id: int) -> ItemAccess:
+        """The access facts of the regular file at ``path`` whose id is ``file_id`` and of every
+        directory from ``/`` to its parent, under the same containment as ``read_file``; the
+        file is never opened for reading."""
         ...
 
 

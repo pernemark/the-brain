@@ -5,6 +5,10 @@ backend's own test module supplies as the ``share`` fixture of a subclass of
 :class:`BackendConformance` (``test_local_backend.py`` for the local directory; M04-10 adds its
 SMB fixture and runs this module unchanged). A fixture tree is built through :class:`ShareWriter`;
 everything is synthetic.
+
+``access`` (``docs/work/M04-7.md`` criterion 3): the nodes from ``/`` to the file in order with
+the facts observed, the ACL bytes as set, no symbolic link followed at any segment, ``file_id``,
+hard link and kind refused, a missing segment, an oversized attribute and released handles.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import pytest
 from brain.connectors.files import backend as seam
 from brain.connectors.files.backend import (
     Entry,
+    NodeAccess,
     ShareBackend,
     TooLarge,
     Unreadable,
@@ -39,6 +44,12 @@ class ShareWriter(Protocol):
     def hard_link(self, path: str, existing: str) -> None: ...
     def rename(self, old: str, new: str) -> None: ...
     def chmod(self, path: str, mode: int) -> None: ...
+    def set_acl(self, path: str, value: bytes) -> None: ...
+    def chown(self, path: str, uid: int, gid: int) -> None: ...
+
+
+# The facts ``access`` reports for a node: (kind, uid, gid, mode, ctime_ns).
+Facts = tuple[str, int, int, int, int]
 
 
 @dataclass(frozen=True)
@@ -53,6 +64,11 @@ class ShareUnderTest:
     escape_file: str  # ``../``-relative from the root to the canary file outside it
     escape_file_id: int  # the canary file's id
     can_deny: bool  # whether ``chmod`` can make a file unreadable to the backend
+    can_chown: bool  # whether the writer can give a file another owner
+    facts: Callable[[str], Facts]  # a node's facts by its path from the root ("" for the root)
+    above: Callable[[], tuple[Facts, ...]]  # the facts of ``/`` and every directory above the root
+    oversize: Callable[[pytest.MonkeyPatch], None]  # makes the next attribute read 65537 bytes
+    acl: Callable[[int], bytes]  # a valid access ACL value granting a named group ``r``
 
 
 async def _entries(share: ShareUnderTest, path: tuple[str, ...] = ()) -> dict[str, Entry]:
@@ -265,3 +281,142 @@ class BackendConformance:
             assert type(await backend.now_ns()) is int
             assert type(backend.clock_margin_ns) is int
             assert backend.clock_margin_ns >= 0
+
+
+def _facts(node: NodeAccess) -> Facts:
+    return (node.kind, node.uid, node.gid, node.mode, node.ctime_ns)
+
+
+class AccessConformance(BackendConformance):
+    """The properties of ``ShareBackend.access`` (``docs/work/M04-7.md`` criterion 3)."""
+
+    async def test_access_reports_every_node_in_order(self, share: ShareUnderTest) -> None:
+        share.writer.directory("a")
+        share.writer.directory("a/b")
+        share.writer.file("a/b/f", CONTENT)
+        share.writer.chmod("a", 0o751)
+        share.writer.chmod("a/b/f", 0o640)
+        file_id = (await _entries(share, ("a", "b")))["f"].file_id
+        async with share.open() as backend:
+            access = await backend.access(("a", "b", "f"), file_id)
+        expected = (
+            *share.above(),
+            share.facts(""),
+            share.facts("a"),
+            share.facts("a/b"),
+            share.facts("a/b/f"),
+        )
+        assert tuple(_facts(n) for n in access.nodes) == expected
+        assert access.nodes[0].kind == "directory"
+        assert access.nodes[-1].kind == "file"
+        assert access.nodes[-1].mode == 0o640
+        assert access.nodes[-3].mode == 0o751
+        assert all(type(n.mount_id) is int for n in access.nodes)
+        assert all(not n.other_mechanism for n in access.nodes)
+
+    async def test_access_reports_a_new_owner(self, share: ShareUnderTest) -> None:
+        if not share.can_chown:
+            pytest.skip("the writer cannot give a file another owner (needs root)")
+        share.writer.file("f", CONTENT)
+        share.writer.chown("f", 4242, 4243)
+        file_id = (await _entries(share))["f"].file_id
+        async with share.open() as backend:
+            access = await backend.access(("f",), file_id)
+        assert (access.nodes[-1].uid, access.nodes[-1].gid) == (4242, 4243)
+
+    async def test_access_returns_the_acl_bytes(self, share: ShareUnderTest) -> None:
+        share.writer.directory("d")
+        share.writer.file("d/f", CONTENT)
+        value = share.acl(5001)
+        share.writer.set_acl("d/f", value)
+        file_id = (await _entries(share, ("d",)))["f"].file_id
+        async with share.open() as backend:
+            access = await backend.access(("d", "f"), file_id)
+        assert access.nodes[-1].acl == value
+        assert access.nodes[-2].acl is None
+
+    async def test_access_never_follows_a_symlink(self, share: ShareUnderTest) -> None:
+        share.writer.directory("real")
+        share.writer.file("real/f", CONTENT)
+        share.writer.file("target", CONTENT)
+        share.writer.symlink("alias", "real")
+        share.writer.symlink("away", share.outside_dir)
+        share.writer.symlink("inner", "target")
+        share.writer.symlink("outer", share.outside_file)
+        inner_id = (await _entries(share, ("real",)))["f"].file_id
+        target_id = (await _entries(share))["target"].file_id
+        async with share.open() as backend:
+            for path, wanted in (
+                (("alias", "f"), inner_id),
+                (("away", "secret"), inner_id),
+                (("inner",), target_id),
+                (("outer",), share.escape_file_id),
+                ((share.escape_file,), share.escape_file_id),
+                (("real", "..", "target"), target_id),
+            ):
+                with pytest.raises(Vanished) as raised:
+                    await backend.access(path, wanted)
+                assert raised.value.args == ()
+
+    async def test_access_checks_id_links_and_kind(self, share: ShareUnderTest) -> None:
+        share.writer.file("f", CONTENT)
+        share.writer.file("g", CONTENT)
+        share.writer.hard_link("h", "g")
+        share.writer.fifo("p")
+        share.writer.directory("d")
+        entries = await _entries(share)
+        async with share.open() as backend:
+            with pytest.raises(Vanished):
+                await backend.access(("f",), entries["f"].file_id + 1)
+            for name in ("g", "h", "p", "d"):
+                with pytest.raises(Vanished):
+                    await backend.access((name,), entries[name].file_id)
+            with pytest.raises(Vanished):
+                await backend.access((), entries["f"].file_id)
+            assert (await backend.access(("f",), entries["f"].file_id)).nodes[-1].kind == "file"
+
+    async def test_access_of_a_missing_segment_is_vanished(self, share: ShareUnderTest) -> None:
+        share.writer.directory("d")
+        async with share.open() as backend:
+            for path in (("missing",), ("d", "missing"), ("missing", "f")):
+                with pytest.raises(Vanished):
+                    await backend.access(path, 1)
+
+    async def test_access_refuses_an_oversized_attribute(
+        self, share: ShareUnderTest, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        share.writer.file("f", CONTENT)
+        file_id = (await _entries(share))["f"].file_id
+        share.oversize(monkeypatch)
+        async with share.open() as backend:
+            with pytest.raises(TooLarge):
+                await backend.access(("f",), file_id)
+
+    async def test_access_releases_every_handle(self, share: ShareUnderTest) -> None:
+        share.writer.directory("d")
+        share.writer.file("d/f", CONTENT)
+        share.writer.symlink("l", "d")
+        file_id = (await _entries(share, ("d",)))["f"].file_id
+        before = share.handles()
+        async with share.open() as backend:
+            await backend.access(("d", "f"), file_id)
+            for path, wanted in ((("l", "f"), file_id), (("d", "f"), file_id + 1), (("x",), 1)):
+                with pytest.raises(Vanished):
+                    await backend.access(path, wanted)
+        assert share.handles() == before
+
+    async def test_access_releases_every_handle_on_cancellation(
+        self, share: ShareUnderTest
+    ) -> None:
+        share.writer.directory("d")
+        share.writer.file("d/f", CONTENT)
+        file_id = (await _entries(share, ("d",)))["f"].file_id
+        before = share.handles()
+        for delay in (0, 0.0005, 0.001, 0.005):
+            with anyio.move_on_after(delay):
+                async with share.open() as backend:
+                    await backend.access(("d", "f"), file_id)
+        with anyio.fail_after(5):
+            while share.handles() != before:  # a worker thread may still be finishing
+                await anyio.sleep(0.01)
+        assert share.handles() == before
