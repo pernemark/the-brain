@@ -44,6 +44,7 @@ async def discovery(checks: Checks, connector: Connector, step: Step) -> int:
     if type(discovery) is not Discovery:
         raise ContractFailure("discover", "discover gave no Discovery")
     values.discovery(discovery)
+    values.discovery_text(discovery, checks.named)
     ids = [item.ref.external_id for item in discovery.items]
     if len(ids) != len(set(ids)):
         raise ContractFailure("discover", "an item is discovered twice")

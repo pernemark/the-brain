@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import cast
 from urllib.parse import urlsplit
 
+from brain.core import text_policy
 from brain.core.connector_errors import InvalidValue
 from brain.core.exact_types import is_exactly
 from brain.core.media_types import is_media_type
@@ -131,6 +132,8 @@ def path(value: object, what: str = "path") -> str:
     This is a value contract, not a traversal guard: no connector or store builds a filesystem
     path from a source path.
     """
+    if not text_policy.text_ok(value, text_policy.MAX_PATH_BYTES):
+        raise InvalidValue(f"{what} is not text the core accepts")
     checked = text(value, what)
     if len(checked) > MAX_PATH_LENGTH or not unicodedata.is_normalized("NFC", checked):
         raise InvalidValue(f"{what} is too long or is not NFC")
@@ -187,6 +190,8 @@ def canonical_url(value: object) -> str:
     character, at most 2048 characters, and either no port or a port in normal form: ASCII digits
     from 1 to 65535 without a leading zero (an empty port, ``:0``, ``:0443`` and ``:65536`` are
     refused)."""
+    if not text_policy.text_ok(value, text_policy.MAX_URL_BYTES):
+        raise InvalidValue("canonical_url is not text the core accepts")
     checked = text(value, "canonical_url")
     if (
         len(checked) > MAX_URL_LENGTH

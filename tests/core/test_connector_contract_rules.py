@@ -8,6 +8,7 @@ Synthetic data only.
 from __future__ import annotations
 
 import dataclasses
+import inspect
 from typing import Any
 
 import pytest
@@ -367,12 +368,13 @@ async def test_the_same_fake_through_the_registry_fails_the_kit(kind: type[str])
     registry = Registry()
     cls = hides_revocation(kind)
     registry.register("fake", lambda: cls(backend, page_size=2))
-    with pytest.raises(ContractFailure) as info:
-        await run_contract(registry.get("fake"), standard_scenario(backend))
-    assert info.value.rule == "changes"
-    # M02-12 criterion 6: the kit names no class the connector raised; the registry's own
-    # answer is a ContractViolation.
-    assert str(info.value) == "[changes] changes raised an exception"
+    # M02-15: a CheckedConnector returns the core's CheckedBatch, not a Connector's ChangeBatch,
+    # so the kit is no longer run through the registry; the registry's own answer to the forged
+    # kind is still a ContractViolation (below), and the kit's is rule value-type (above).
+    for step in standard_scenario(backend).steps:
+        applied = step.apply()
+        if inspect.isawaitable(applied):
+            await applied
     checked = registry.get("fake")()
 
     async def read_every_page() -> None:

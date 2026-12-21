@@ -32,6 +32,8 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+from brain.core import text_policy
+
 DISCOVERED = "discovered"
 INDEXED = "indexed"
 STALE = "stale"
@@ -105,23 +107,15 @@ def next_state(current: str | None, event: str) -> str | None:
 
 
 def reason_ok(reason: object) -> bool:
-    """A reason is exactly ``str``, not blank, within the length of ``asset_revisions.reason``,
-    without NUL, and text the database can store (it encodes to UTF-8: no lone surrogate)."""
+    """A reason passes the one predicate (``brain.core.text_policy``: exactly ``str``, no NUL,
+    encodes to UTF-8, at most four bytes a character), is not blank, and is within the length of
+    ``asset_revisions.reason``."""
     return (
-        type(reason) is str
+        text_policy.text_ok(reason, text_policy.MAX_REASON_BYTES)
+        and type(reason) is str
         and bool(reason.strip())
         and len(reason) <= MAX_REASON_CHARS
-        and "\x00" not in reason
-        and _encodes(reason)
     )
-
-
-def _encodes(text: str) -> bool:
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
 
 
 def transition(current: Coverage | None, step: Step) -> Coverage | None:

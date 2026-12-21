@@ -11,7 +11,12 @@ so the per-run change keys ``reconcile:<run>:<kind>`` replay as no-ops):
    (``fetch`` with ``put`` for the items that need content, ``permissions()`` for every item),
    with no database connection held, then one write transaction that takes the source's
    ``sync_checkpoints`` lock first and writes each item (``brain.core.reconcile_write``);
-4. the items the source no longer lists (live in the snapshot), in write transactions of the same
+4. the listed items the guard refused for their text (``docs/work/M02-15.md`` criterion 4 c), in
+   write transactions of the same size: each counts as listed, is neither fetched nor read, and
+   goes to the failure record with ``contract_violation`` and ``error`` evidence; one whose
+   ``external_id`` was refused writes nothing and is counted ``refused``; a refused collection is
+   not written, and the guard refuses every item that names it;
+5. the items the source no longer lists (live in the snapshot), in write transactions of the same
    size. ``ItemGone`` from reconcile's own fetch is treated like a missing item.
 
 Everything reconcile writes comes from the snapshot's comparison under the lock: an item a sync
@@ -34,10 +39,11 @@ from brain.core import engine_source
 from brain.core.catalog import checkpoints, runs, snapshot, sources
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_api import CheckedConnector, Discovery, Source
+from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
-from brain.core.engine_counts import Counts, class_name
+from brain.core.engine_counts import Counts, class_name, log_refused
 from brain.core.engine_env import Env, job_source
-from brain.core.item_reads import GONE, fetch_item, read_permissions
+from brain.core.item_reads import ERROR, GONE, Read, fetch_item, read_permissions
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 from brain.core.reconcile_calc import needs_ingest
@@ -92,14 +98,27 @@ async def _run(
 ) -> None:
     async with env.connect() as conn, conn.transaction():
         before = await snapshot.source_state(conn, w.source_id)
-    discovery = await connector.discover(source)
+    checked = await connector.discover(source)
+    discovery = checked.discovery
     await _collections(env, w, discovery)
     size = env.settings.sync_batch_size
     listed = list(discovery.items)
     for found in _slices(listed, size):
         units = [await _unit(env, w, connector, source, before, item) for item in found]
         await _write(env, w, totals, units)
+    refused = [entry for entry in checked.refused_items if entry.external_id is not None]
+    if len(checked.refused_items) > len(refused):  # no id: nothing written, counted refused
+        totals.add("refused", len(checked.refused_items) - len(refused))
+    for found_refused in _slices(refused, size):
+        await _write(env, w, totals, [_refused_unit(env, before, entry) for entry in found_refused])
+    if checked.refused_items or checked.refused_collections:
+        log_refused(
+            w.source_id,
+            len(checked.refused_items) + len(checked.refused_collections),
+            checked.refused_fields(),
+        )
     names = {item.ref.external_id for item in listed}
+    names.update(entry.external_id for entry in refused if entry.external_id is not None)
     missing = sorted(ext for ext, state in before.items() if state.live and ext not in names)
     for gone in _slices(missing, size):
         await _write(env, w, totals, [Unit(ext, before[ext], delete=True) for ext in gone])
@@ -135,6 +154,14 @@ async def _unit(
             return Unit(ext, old, item, fetch, delete=True)
     read = await read_permissions(connector, source, item.ref, env.clock)
     return Unit(ext, old, item, fetch, read, ingest)
+
+
+def _refused_unit(env: Env, before: dict[str, AssetState], entry: RefusedItem) -> Unit:
+    """A listed item the guard refused: listed (never a missing-item deletion), neither fetched nor
+    read; its read is ``error``, so an older grant never stays current."""
+    assert entry.external_id is not None
+    ext = entry.external_id
+    return Unit(ext, before.get(ext), read=Read(ERROR, read_clock(env.clock)), refused=entry)
 
 
 async def _write(env: Env, w: Writer, totals: Counts, units: Sequence[Unit]) -> None:

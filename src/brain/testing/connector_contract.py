@@ -17,6 +17,10 @@ Rules:
   ``fetched_at`` exactly a ``datetime`` with a stdlib ``tzinfo``, the evidence's principals
   exactly a ``frozenset`` of exactly ``Principal``. A field deleted from the object or a read or
   iteration that raises is this rule too, never a bare error.
+- ``text-value``: right after ``value-type`` and before any comparison, every text field of every
+  value a connector returns passes the core's one predicate with the core's bounds
+  (``brain.core.text_policy``), and no ``change_key`` starts with ``refused:``; the message names
+  the field and the scenario's id, never the text.
 - ``changes``: ``changes`` raises nothing.
 - ``namespaces-declared``: ``principal_namespaces`` is a frozenset of valid names, none reserved.
 - ``replay-changes`` / ``replay-keys``: a checkpoint replayed gives the same changes, with the
@@ -125,23 +129,34 @@ def _signature(changes: Sequence[Change]) -> list[tuple[str, str, str | None, st
 
 
 async def _changes(
-    make_connector: Callable[[], Connector], source: Source, checkpoint: Checkpoint | None
+    make_connector: Callable[[], Connector],
+    source: Source,
+    checkpoint: Checkpoint | None,
+    named: frozenset[str],
 ) -> tuple[tuple[Change, ...], Checkpoint, bool]:
-    """One ``changes`` call on a fresh connector, its result checked for exact types first."""
+    """One ``changes`` call on a fresh connector, its result checked for exact types and text
+    first."""
     try:
         batch = await make_connector().changes(source, checkpoint)
     except Exception:
         raise ContractFailure("changes", "changes raised an exception") from None
-    return values.change_batch(batch)
+    changes, next_checkpoint, complete = values.change_batch(batch)
+    values.batch_text(changes, next_checkpoint, named)
+    return changes, next_checkpoint, complete
 
 
 async def _read_all(
-    make_connector: Callable[[], Connector], source: Source, checkpoint: Checkpoint | None
+    make_connector: Callable[[], Connector],
+    source: Source,
+    checkpoint: Checkpoint | None,
+    named: frozenset[str],
 ) -> list[Change]:
     """Every change since ``checkpoint``, without the per-page replay."""
     found: list[Change] = []
     for _ in range(MAX_PAGES):
-        changes, next_checkpoint, complete = await _changes(make_connector, source, checkpoint)
+        changes, next_checkpoint, complete = await _changes(
+            make_connector, source, checkpoint, named
+        )
         found.extend(changes)
         if complete:
             return found
@@ -153,9 +168,10 @@ async def _check_replay_earlier(
     make_connector: Callable[[], Connector],
     source: Source,
     history: Sequence[tuple[Checkpoint | None, list[Change]]],
+    named: frozenset[str],
 ) -> None:
     for start, changes in history:
-        replayed = (await _read_all(make_connector, source, start))[: len(changes)]
+        replayed = (await _read_all(make_connector, source, start, named))[: len(changes)]
         if _signature(replayed) != _signature(changes) or [c.change_key for c in replayed] != [
             c.change_key for c in changes
         ]:
@@ -165,13 +181,18 @@ async def _check_replay_earlier(
 
 
 async def _drain(
-    make_connector: Callable[[], Connector], source: Source, checkpoint: Checkpoint | None
+    make_connector: Callable[[], Connector],
+    source: Source,
+    checkpoint: Checkpoint | None,
+    named: frozenset[str],
 ) -> tuple[list[Change], Checkpoint | None]:
     """Every change since ``checkpoint``, each page replayed on a fresh connector."""
     found: list[Change] = []
     for _ in range(MAX_PAGES):
-        changes, next_checkpoint, complete = await _changes(make_connector, source, checkpoint)
-        replay, _, _ = await _changes(make_connector, source, checkpoint)
+        changes, next_checkpoint, complete = await _changes(
+            make_connector, source, checkpoint, named
+        )
+        replay, _, _ = await _changes(make_connector, source, checkpoint, named)
         if _signature(changes) != _signature(replay):
             raise ContractFailure("replay-changes", "a replayed checkpoint gave other changes")
         if [c.change_key for c in changes] != [c.change_key for c in replay]:
@@ -223,7 +244,9 @@ async def run_contract(
     for step in scenario.steps:
         await _maybe_await(step.apply())
         start = checkpoint
-        changes, checkpoint = await _drain(make_connector, scenario.source, checkpoint)
+        changes, checkpoint = await _drain(
+            make_connector, scenario.source, checkpoint, checks.named
+        )
         history.append((start, changes))
         total += len(changes)
         kinds.update(c.kind for c in changes)
@@ -238,7 +261,7 @@ async def run_contract(
             await checks.permissions(connector, step, external_id, deleted=False)
     final = scenario.steps[-1]
     discovered = await discovery_rules.discovery(checks, make_connector(), final)
-    await _check_replay_earlier(make_connector, scenario.source, history)
+    await _check_replay_earlier(make_connector, scenario.source, history, checks.named)
     if total and (checks.fetched == 0 or checks.evidence == 0):
         raise ContractFailure(
             "vacuous", "changes were reported but no item was fetched or no evidence checked"
