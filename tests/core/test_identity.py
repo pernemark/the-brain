@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from brain.core.identity import (
+    MAX_CREDENTIAL_LENGTH,
     AuthenticationFailed,
     Caller,
     DirectoryIdentity,
@@ -385,3 +386,99 @@ def test_a_caller_needs_an_aware_expiry(expires_at: Any) -> None:
 def test_reprs_hide_identities() -> None:
     assert "sentinel" not in repr(DirectoryIdentity("sentinel-9"))
     assert "sentinel" not in repr(Caller("user", "sentinel-9", NOW))
+
+
+# --- amendment M02-9 5: late answers and oversized credentials are refused -----------------------
+
+VALID_CALLER = Caller("user", "alice", datetime(2999, 1, 1, tzinfo=UTC))
+VALID_PRINCIPALS = frozenset({P("fake:group/a")})
+
+
+class SwallowsCancellation:
+    """Catches the guard's cancellation and answers anyway, after the deadline."""
+
+    def __init__(self) -> None:
+        self.swallowed = False
+
+    async def _late(self, answer: Any) -> Any:
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            self.swallowed = True
+        return answer
+
+    async def principals_for(self, identity: DirectoryIdentity) -> frozenset[Principal]:
+        return await self._late(VALID_PRINCIPALS)  # type: ignore[no-any-return]
+
+    async def authenticate(self, credentials: str) -> Caller:
+        return await self._late(VALID_CALLER)  # type: ignore[no-any-return]
+
+
+async def test_a_late_mapping_is_refused_even_if_the_cancellation_is_swallowed() -> None:
+    adapter = SwallowsCancellation()
+    with pytest.raises(MappingUnavailable) as info:
+        await map_principals(adapter, ALICE, timeout_seconds=0.01)
+    assert adapter.swallowed
+    assert str(info.value) == "the mapping provider is unavailable"
+    assert info.value.__suppress_context__
+
+
+async def test_a_late_caller_is_refused_even_if_the_cancellation_is_swallowed() -> None:
+    adapter = SwallowsCancellation()
+    with pytest.raises(AuthenticationFailed) as info:
+        await authenticate(adapter, "token", timeout_seconds=0.01)
+    assert adapter.swallowed
+    assert str(info.value) == "authentication failed"
+    assert info.value.__suppress_context__
+
+
+class Prompt:
+    """Answers after a short wait, well inside the deadline."""
+
+    def __init__(self) -> None:
+        self.calls: list[object] = []
+
+    async def principals_for(self, identity: DirectoryIdentity) -> frozenset[Principal]:
+        await asyncio.sleep(0.01)
+        return VALID_PRINCIPALS
+
+    async def authenticate(self, credentials: str) -> Caller:
+        self.calls.append(credentials)
+        await asyncio.sleep(0.01)
+        return VALID_CALLER
+
+
+async def test_an_answer_inside_the_deadline_is_accepted() -> None:
+    assert await map_principals(Prompt(), ALICE, timeout_seconds=1.0) == VALID_PRINCIPALS
+    assert await authenticate(Prompt(), "token", timeout_seconds=1.0) == VALID_CALLER
+
+
+class StrSubclass(str):
+    pass
+
+
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        "x" * (MAX_CREDENTIAL_LENGTH + 1),
+        "x" * (MAX_CREDENTIAL_LENGTH * 4),
+        b"token",
+        bytearray(b"token"),
+        StrSubclass("token"),
+        None,
+        1234,
+    ],
+)
+async def test_bad_credentials_are_refused_before_the_adapter_is_called(credentials: Any) -> None:
+    adapter = Prompt()
+    with pytest.raises(AuthenticationFailed) as info:
+        await authenticate(adapter, credentials)
+    assert adapter.calls == []
+    assert str(info.value) == "authentication failed"
+
+
+async def test_credentials_of_exactly_the_maximum_length_reach_the_adapter() -> None:
+    adapter = Prompt()
+    credentials = "x" * MAX_CREDENTIAL_LENGTH
+    assert await authenticate(adapter, credentials) == VALID_CALLER
+    assert adapter.calls == [credentials]

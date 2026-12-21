@@ -18,6 +18,10 @@ Two external services sit behind adapters defined here, with in-memory fakes in
 The core uses adapters only through :func:`map_principals` and :func:`authenticate`, which fail
 closed whatever the adapter does: any exception, a time-out or a malformed result becomes
 :class:`MappingUnavailable` or :class:`AuthenticationFailed`, and an expired caller is refused.
+An answer that arrives after the deadline is refused even when the adapter swallows the
+cancellation and returns a value: the guard asks the timeout itself (``expired()``), not only
+whether ``TimeoutError`` was raised. The guard cannot bound the wait of an adapter that swallows
+the cancellation and never returns; no answer is used then either.
 Nothing here decides what a subject may see. Error messages are fixed text: they never carry an
 identity, a principal or a credential.
 """
@@ -123,11 +127,15 @@ async def map_principals(
     """The principals ``provider`` maps ``identity`` to, checked; :class:`MappingUnavailable` else.
 
     Any exception, a time-out, a result that is not a ``frozenset`` of :class:`Principal`, or one
-    holding ``public`` or a ``service:``/``user:`` principal discards the whole answer.
+    holding ``public`` or a ``service:``/``user:`` principal discards the whole answer. A late
+    answer is refused even when the provider swallows the cancellation and returns it; a provider
+    that swallows it and never returns is not bounded here, and no answer is used.
     """
     try:
-        async with asyncio.timeout(timeout_seconds):
+        async with asyncio.timeout(timeout_seconds) as cm:
             answer: object = await provider.principals_for(identity)
+        if cm.expired():
+            raise TimeoutError  # the provider swallowed the cancellation and answered late
     except Exception:
         raise MappingUnavailable("the mapping provider is unavailable") from None
     if type(answer) is not frozenset:
@@ -143,12 +151,20 @@ async def authenticate(
 ) -> Caller:
     """The :class:`Caller` for ``credentials``, checked; :class:`AuthenticationFailed` otherwise.
 
-    Any exception, a time-out, a result that is not exactly a :class:`Caller`, or a caller whose
-    ``expires_at`` is not after ``now()`` is a failure, with one fixed message.
+    Credentials that are not exactly a ``str`` or are longer than ``MAX_CREDENTIAL_LENGTH`` are
+    refused before the authenticator is called. Any exception, a time-out, a result that is not
+    exactly a :class:`Caller`, or a caller whose ``expires_at`` is not after ``now()`` is a failure,
+    with one fixed message. A late answer is refused even when the authenticator swallows the
+    cancellation and returns it; one that swallows it and never returns is not bounded here, and
+    no answer is used.
     """
+    if type(credentials) is not str or len(credentials) > MAX_CREDENTIAL_LENGTH:
+        raise AuthenticationFailed("authentication failed")
     try:
-        async with asyncio.timeout(timeout_seconds):
+        async with asyncio.timeout(timeout_seconds) as cm:
             caller: object = await authenticator.authenticate(credentials)
+        if cm.expired():
+            raise AuthenticationFailed("authentication failed")  # answered after the deadline
         if type(caller) is not Caller or not now() < caller.expires_at:
             raise AuthenticationFailed("authentication failed")
         # Validated again: the fields of a given Caller could have been altered.
