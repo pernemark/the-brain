@@ -168,6 +168,15 @@ def test_a_body_over_4_mib_is_cut() -> None:
     assert over.links_truncated is True
 
 
+@pytest.mark.parametrize("extra", [0, 1])
+def test_the_last_byte_read_is_byte_max_html_bytes(extra: int) -> None:
+    tail = b'<a href="/last">'
+    body = b"x" * (MAX_HTML_BYTES - len(tail) + extra) + tail
+    page = parse_page(body, "utf-8", TOKEN)
+    assert page.links == (("/last",) if extra == 0 else ())
+    assert page.links_truncated is (extra == 1)
+
+
 def test_a_tag_within_the_window_is_read() -> None:
     long_href = "/" + "p" * (MAX_TAG_CHARS - 40)
     page = facts(f'<a href="{long_href}">x</a>' + "y" * (2 * MAX_TAG_CHARS) + '<a href="/b">b</a>')
@@ -180,6 +189,54 @@ def test_a_tag_longer_than_the_window_is_skipped() -> None:
     page = facts(f'<a href="/a" data-x="{long_value}">x</a><a href="/b">b</a>' + "y" * 100)
     assert page.links == ("/b",)
     assert page.links_truncated is True
+
+
+def tag_of(length: int, end: bool = False) -> str:
+    """A start (or end) tag of exactly ``length`` characters, ``<`` to ``>`` included."""
+    if end:
+        tag = "</a" + " " * (length - 4) + ">"
+    else:
+        head = '<a href="/'
+        tag = head + "p" * (length - len(head) - 2) + '">'
+    assert len(tag) == length
+    return tag
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_a_start_tag_at_the_window_and_one_character_longer(extra: int) -> None:
+    """Amended criterion 7: a tag of exactly ``MAX_TAG_CHARS`` characters is parsed; one
+    character longer is skipped up to its ``>`` and sets ``links_truncated``."""
+    tag = tag_of(MAX_TAG_CHARS + extra)
+    page = facts(tag + "x</a>" + "y" * (2 * MAX_TAG_CHARS) + '<a href="/b">b</a>')
+    href = tag[len('<a href="') : -2]
+    assert page.links == ((href, "/b") if extra == 0 else ("/b",))
+    assert page.links_truncated is (extra == 1)
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_an_end_tag_at_the_window_and_one_character_longer(extra: int) -> None:
+    tag = tag_of(MAX_TAG_CHARS + extra, end=True)
+    page = facts('<a href="/a">a' + tag + "y" * (2 * MAX_TAG_CHARS) + '<a href="/b">b</a>')
+    assert page.links == ("/a", "/b")
+    assert page.links_truncated is (extra == 1)
+
+
+def test_a_quoted_gt_past_the_window_ends_the_skip_and_what_follows_is_best_effort() -> None:
+    """Security review of M04-4: a ``>`` inside a quoted attribute past the window ends the skip,
+    so markup in the rest of that attribute is read as tags. The facts after a skipped tag are
+    best-effort: a smuggled link is only a candidate (the crawl still applies scope, robots and
+    the guarded fetch to it) and a forged ``noindex`` can only keep a page out, never let one in."""
+    smuggled = '> <a href="https://far.test/smuggled">s</a><meta name="robots" content="noindex">'
+    tag = "<a title='" + "p" * MAX_TAG_CHARS + smuggled + "'>x</a>"
+    page = facts(tag + '<a href="/after">a</a>')
+    assert page.links_truncated is True
+    assert page.links == ("https://far.test/smuggled", "/after")
+    assert page.noindex is True
+    # the same attribute within the window is one tag: nothing is smuggled
+    short = facts("<a title='" + smuggled + '\'>x</a><a href="/after">a</a>')
+    assert short.links == ("/after",)
+    assert short.noindex is False
+    assert short.links_truncated is False
 
 
 def test_facts_are_exact_and_frozen() -> None:

@@ -14,6 +14,7 @@ import pytest
 from brain.connectors.web import crawl as crawl_module
 from brain.connectors.web import page_read as page_read_module
 from brain.connectors.web.crawl import Pass
+from brain.connectors.web.html_policy import MAX_TAG_CHARS
 from brain.connectors.web.page_policy import PageOutcome
 from brain.core import connector_api
 
@@ -239,6 +240,46 @@ async def test_a_duplicate_page_has_its_links_ignored() -> None:
     first = next(o for o in outcomes if o.url.text == f"{SITE}/d1/")
     second = next(o for o in outcomes if o.url.text == f"{SITE}/d2/")
     assert first.revision == second.revision
+
+
+async def test_the_first_copy_crawled_is_the_item_even_when_a_later_one_ranks_first() -> None:
+    # "/a-much-longer-path" is crawled first; "/b" has the same body and the shorter text, so it
+    # is the group's representative, but a duplicate is decided by crawl order (decision 8)
+    body = html(title="Same")
+    w = web(
+        {
+            f"{SITE}/": html("/a-much-longer-path", "/b", title="Home"),
+            f"{SITE}/a-much-longer-path": body,
+            f"{SITE}/b": body,
+        }
+    )
+    kinds = {o.url.text: o.kind for o in await run(w.crawl())}
+    assert kinds[f"{SITE}/a-much-longer-path"] == "item"
+    assert kinds[f"{SITE}/b"] == "duplicate"
+
+
+async def test_a_link_smuggled_past_a_skipped_tag_still_meets_scope_and_robots() -> None:
+    # security review: markup after a tag longer than MAX_TAG_CHARS is read best-effort; the links
+    # it yields are candidates like any other, so an out-of-scope or disallowed one is not asked
+    smuggled = '> <a href="https://far.test/x">x</a><a href="/private/y">y</a><a href="/ok">o</a>'
+    long_tag = "<a title='" + "p" * MAX_TAG_CHARS + smuggled + "'>t</a>"
+    w = web(
+        {
+            f"{SITE}/robots.txt": text("User-agent: *\nDisallow: /private/\n"),
+            f"{SITE}/": html(title="Home", body=long_tag),
+            f"{SITE}/ok": html(title="Ok"),
+            f"{SITE}/private/y": html(title="Private"),
+            f"{FAR}/x": html(title="Far"),
+        }
+    )
+    crawl = w.crawl()
+    kinds = {o.url.text: o.kind for o in await run(crawl)}
+    assert kinds == {f"{SITE}/": "item", f"{SITE}/ok": "item"}
+    assert f"{FAR}/x" not in w.asked()
+    assert f"{SITE}/private/y" not in w.asked()
+    counts = crawl.report().counts
+    assert counts["out_of_scope"] == 1
+    assert counts["robots_disallowed"] == 1
 
 
 async def test_a_second_pass_gives_the_same_outcomes_in_the_same_order() -> None:

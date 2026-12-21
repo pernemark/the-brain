@@ -12,12 +12,12 @@ import brain.connectors.web as web_package
 PACKAGE_DIR = Path(web_package.__file__ or "").parent
 MODULES = sorted(p for p in PACKAGE_DIR.glob("*.py") if p.name != "__init__.py")
 ASYNC_MODULES = (
-    "connector.py",
-    "crawl.py",
-    "page_read.py",
     "polite_fetch.py",
     "site_rules.py",
     "sitemaps.py",
+    "crawl.py",
+    "connector.py",
+    "page_read.py",
 )
 
 
@@ -112,6 +112,49 @@ def test_async_modules_reach_the_network_only_through_the_fetcher() -> None:
             if isinstance(c, ast.ClassDef) and fetcher_calls[0] in ast.walk(c)
         ]
         assert owners == ["PoliteFetcher"]
+
+
+def test_the_crawl_reaches_the_network_only_through_polite_fetcher_get() -> None:
+    """M04-4 criterion 1: ``crawl.py``, ``connector.py`` and ``page_read.py`` make no ``fetcher``
+    call; the only network call among them is ``<site>.polite.get`` in ``page_read.py``."""
+    calls: dict[str, list[str]] = {}
+    for name in ("crawl.py", "connector.py", "page_read.py"):
+        path = PACKAGE_DIR / name
+        assert not _fetcher_attributes(path), name
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        calls[name] = [
+            n.func.attr
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and isinstance(n.func.value, ast.Attribute)
+            and n.func.value.attr == "polite"
+        ]
+    assert calls == {"crawl.py": [], "connector.py": [], "page_read.py": ["get"]}
+
+
+def test_no_credentials() -> None:
+    """M04-4 criterion 1: no module names ``Credential``, ``secret`` or ``secrets``."""
+    banned = {"Credential", "secret", "secrets"}
+    for path in MODULES:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                assert node.attr not in banned, (path.name, node.attr)
+            if isinstance(node, ast.Name):
+                assert node.id not in banned, (path.name, node.id)
+            if isinstance(node, ast.alias):
+                assert node.name.split(".")[-1] not in banned, (path.name, node.name)
+            if isinstance(node, ast.keyword):
+                assert node.arg not in {"credential", "secret"}, (path.name, node.arg)
+
+
+def test_html_parser_logging_and_lxml() -> None:
+    for path in MODULES:
+        for name in _imported(path):
+            if name.startswith("html.parser") or name == "html.HTMLParser":
+                assert path.name == "html_policy.py", path.name
+            assert not name.startswith(("logging", "lxml")), (path.name, name)
 
 
 def test_xml_and_gzip_come_only_from_the_safe_modules() -> None:

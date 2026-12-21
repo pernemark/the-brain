@@ -148,6 +148,17 @@ async def test_splits_give_the_same_changes(batch_pages: int) -> None:
     assert len(batches) == expected_batches
 
 
+async def test_a_batch_is_cut_by_pages_not_by_time() -> None:
+    # ten seconds between requests on the fake clock: a batch still holds batch_pages pages
+    w = site(batch_pages=4, min_delay_seconds=10)
+    connector = w.connector()
+    started = w.clock.clock()
+    batch = await connector.changes(w.source, None)
+    assert len(batch.changes) == 4
+    assert batch.complete is False
+    assert w.clock.clock() - started >= 30
+
+
 async def test_each_mid_pass_checkpoint_replays_on_a_fresh_instance() -> None:
     w = site(batch_pages=2)
     batches, _ = await drain(w.connector(), w.source)
@@ -259,6 +270,23 @@ async def test_held_bodies_within_batch_bytes() -> None:
         ref = connector_api.ItemRef(change.external_id, change.path, change.source_revision)
         await connector.fetch(w.source, ref)
     assert w.asked() == [f"{SITE}/b3"]  # the third big body did not fit; nothing else is asked
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+async def test_held_bodies_at_batch_bytes_and_one_byte_past(extra: int) -> None:
+    home = html("/b1", "/b2")
+    first = BATCH_BYTES // 2
+    second = BATCH_BYTES - len(home.body) - first + extra
+    pages = {f"{SITE}/": home, f"{SITE}/b1": text(b"1" * first), f"{SITE}/b2": text(b"2" * second)}
+    w = web(pages, {"batch_pages": 10})
+    connector = w.connector()
+    batch = await connector.changes(w.source, None)
+    assert len(batch.changes) == 3
+    w.reset_requests()
+    for change in batch.changes:
+        ref = connector_api.ItemRef(change.external_id, change.path, change.source_revision)
+        await connector.fetch(w.source, ref)
+    assert w.asked() == ([] if extra == 0 else [f"{SITE}/b2"])
 
 
 async def test_held_bodies_are_dropped_by_the_next_call() -> None:
