@@ -55,12 +55,12 @@ from brain.connectors.jira.principal_policy import (
     user_principal,
 )
 from brain.connectors.jira.value_check import unknown
-from brain.core.connector_api import PUBLIC, PermissionEvidence, Principal
+from brain.core.connector_api import PUBLIC, PermissionEvidence, PermissionUnknown, Principal
 
 MAX_PRINCIPALS = 10_000
 MAPPED_PROJECT_TYPES = ("software", "business")
 
-__all__ = ["MAX_PRINCIPALS", "REASONS", "AccessResult", "map_access"]
+__all__ = ["MAX_PRINCIPALS", "REASONS", "AccessResult", "Needed", "map_access", "needed"]
 
 
 @dataclass(frozen=True, repr=False)
@@ -236,8 +236,7 @@ def _evidence_principals(
     return _principals(given, levels, reasons)
 
 
-def map_access(request: AccessRequest) -> AccessResult:
-    """The permission evidence of one Jira project, issue or comment (see the module docstring)."""
+def _map(request: AccessRequest) -> AccessResult:
     given = checked(request)
     _mapped(given)
     reasons: Counter[str] = Counter()
@@ -248,3 +247,52 @@ def map_access(request: AccessRequest) -> AccessResult:
     counts = tuple(sorted((reason, count) for reason, count in reasons.items() if count))
     evidence = PermissionEvidence(frozenset(principals), given.read_at)
     return AccessResult(evidence=evidence, exact=not counts, reasons=counts)
+
+
+def _needed(request: AccessRequest) -> Needed:
+    given = checked(request)
+    _mapped(given)
+    levels = _levels(given, Counter())
+    if _sound(levels, lambda m: m.anyone or m.authenticated):
+        return Needed((), ())
+    groups = set().union(*(level.groups for level in levels))
+    unsound = sorted(group for group in groups if not _sound(levels, _group_ok(group)))
+    users = sorted(set().union(*(level.users for level in levels)))
+    return Needed(tuple(unsound), tuple(users))
+
+
+@dataclass(frozen=True, repr=False)
+class Needed:
+    """What the mapping of a request would read next: the groups listed at some level but not
+    sound (their memberships, M06-5 decision 9) and the user keys named at some level."""
+
+    groups: tuple[str, ...]
+    users: tuple[str, ...]
+
+    def __repr__(self) -> str:
+        return f"<Needed {len(self.groups)} groups {len(self.users)} users>"
+
+
+def _guarded[T](run: Callable[[AccessRequest], T], request: AccessRequest) -> T:
+    """``run(request)``; any failure is :class:`PermissionUnknown` with fixed text, unchained.
+
+    The replacement is raised outside the ``except`` block, so no exception carrying input text
+    is chained to it (M06-6 criterion 14(d)).
+    """
+    try:
+        return run(request)
+    except PermissionUnknown as error:
+        failure = PermissionUnknown(*error.args)
+    except Exception:
+        failure = unknown("the Jira permission mapping failed")
+    raise failure
+
+
+def needed(request: AccessRequest) -> Needed:
+    """The memberships and user states the mapping of ``request`` can use (M06-6 decision 11)."""
+    return _guarded(_needed, request)
+
+
+def map_access(request: AccessRequest) -> AccessResult:
+    """The permission evidence of one Jira project, issue or comment (see the module docstring)."""
+    return _guarded(_map, request)

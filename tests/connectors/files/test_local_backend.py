@@ -1,4 +1,5 @@
-"""The backend conformance suite run against the local directory backend (criterion 3)."""
+"""The backend conformance suite run against the local directory backend (``docs/work/M04-6.md``
+and ``docs/work/M04-7.md`` criterion 3)."""
 
 from __future__ import annotations
 
@@ -7,7 +8,8 @@ from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 
 import pytest
-from tests.connectors.files.backend_conformance import BackendConformance, ShareUnderTest
+from tests.connectors.files.acl_support import acl, set_acl
+from tests.connectors.files.backend_conformance import AccessConformance, Facts, ShareUnderTest
 from tests.connectors.files.support import (
     OUTSIDE_CANARY,
     OUTSIDE_NAME,
@@ -16,6 +18,7 @@ from tests.connectors.files.support import (
     source,
 )
 
+from brain.connectors.files import local_access
 from brain.connectors.files.backend import ShareBackend, open_backend
 
 pytestmark = pytest.mark.anyio
@@ -49,8 +52,24 @@ class LocalWriter:
     def chmod(self, path: str, mode: int) -> None:
         os.chmod(self._at(path), mode)
 
+    def set_acl(self, path: str, value: bytes) -> None:
+        set_acl(self._at(path), value)
 
-class TestLocalBackend(BackendConformance):
+    def chown(self, path: str, uid: int, gid: int) -> None:
+        os.chown(self._at(path), uid, gid)
+
+
+def _facts(path: Path, kind: str = "directory") -> Facts:
+    status = os.stat(path, follow_symlinks=False)
+    return (kind, status.st_uid, status.st_gid, status.st_mode & 0o777, status.st_ctime_ns)
+
+
+def _oversize(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ext4 caps an attribute value below 65537 bytes: the read step is made to return more."""
+    monkeypatch.setattr(local_access, "get_attribute", lambda link: b"\x02" + b"\x00" * 65536)
+
+
+class TestLocalBackend(AccessConformance):
     @pytest.fixture
     def share(self, root: Path, outside: Path) -> ShareUnderTest:
         src = source(root)
@@ -69,4 +88,9 @@ class TestLocalBackend(BackendConformance):
             escape_file=f"../{outside.name}/{OUTSIDE_NAME}",
             escape_file_id=os.lstat(outside / OUTSIDE_NAME).st_ino,
             can_deny=not is_root(),
+            can_chown=is_root(),
+            facts=lambda rel: _facts(root / rel, "file" if (root / rel).is_file() else "directory"),
+            above=lambda: tuple(_facts(p) for p in reversed(root.parents)),
+            oversize=_oversize,
+            acl=lambda group: acl(6, 4, 0, mask=4, groups=[(group, 4)]),
         )

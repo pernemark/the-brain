@@ -1,4 +1,5 @@
-"""The connector depends on the backend seam only (``docs/work/M04-6.md`` criterion 3)."""
+"""The connector depends on the backend seam only (``docs/work/M04-6.md`` criterion 3,
+``docs/work/M04-7.md`` criterion 3)."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ from pathlib import Path
 import brain.connectors.files as package
 
 PACKAGE = Path(package.__file__).parent
-LOCAL = {"local_backend", "local_fs", "local_read"}
+LOCAL = {"local_backend", "local_fs", "local_read", "local_access", "local_proc"}
 PREFIX = "brain.connectors.files."
 
 
@@ -61,6 +62,8 @@ def test_the_seam_names_its_parts() -> None:
         "Vanished",
         "TooLarge",
         "BackendFailure",
+        "ItemAccess",
+        "NodeAccess",
     ):
         assert hasattr(backend, name)
     for error in (backend.Unreadable, backend.Vanished, backend.TooLarge, backend.BackendFailure):
