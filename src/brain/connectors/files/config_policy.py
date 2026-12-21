@@ -1,0 +1,103 @@
+"""The file-share source configuration (pure; ``docs/work/M04-6.md`` criterion 2, decision 12).
+
+Read from ``source.config`` on every call, never cached. Keys (ASCII):
+
+- ``backend``: required, exactly ``"local"`` (M04-10 adds ``"smb"``);
+- ``root``: required for the local backend: an absolute path in canonical form, not ``/``, without
+  a trailing ``/``, an empty, ``.`` or ``..`` segment or a NUL, and neither equal to, inside nor
+  containing a system directory (:data:`FORBIDDEN`). That no symbolic link lies on the way to it is
+  checked by the local backend when it opens the share (``os.path.realpath`` is I/O);
+- ``base_url``: required, :func:`brain.connectors.files.links_policy.base_url_ok`;
+- ``name``: optional collection name, non-blank, passing ``text_ok`` at ``MAX_TITLE_BYTES``;
+- ``page_size``: optional, exactly ``int`` from 1 to 1000 (default 100).
+
+Anything else (an unknown key, a missing required key, a value of the wrong exact type or one that
+fails its rule) raises :class:`~brain.connectors.files.errors.ConfigError`, whose fixed text names
+no value. The source configuration's author is trusted to choose a root; an operator allow-list of
+roots is a follow-up (M12).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from brain.connectors.files import links_policy
+from brain.connectors.files.errors import ConfigError
+from brain.core import connector_api
+
+BACKENDS = ("local",)
+KEYS = frozenset({"backend", "root", "base_url", "name", "page_size"})
+REQUIRED = {"local": frozenset({"backend", "root", "base_url"})}
+FORBIDDEN = ("/proc", "/sys", "/dev", "/run", "/var/run", "/etc", "/boot")
+DEFAULT_NAME = "share"
+DEFAULT_PAGE_SIZE = 100
+MAX_PAGE_SIZE = 1000
+MAX_ROOT_BYTES = 4096
+
+
+@dataclass(frozen=True)
+class ShareConfig:
+    backend: str
+    root: str
+    base_url: str
+    name: str
+    page_size: int
+
+
+def root_ok(root: object) -> bool:
+    """True for an absolute path in canonical form outside every system directory."""
+    if not connector_api.text_ok(root, MAX_ROOT_BYTES) or type(root) is not str:
+        return False
+    if not root.startswith("/") or root == "/" or root.endswith("/"):
+        return False
+    if any(segment in ("", ".", "..") for segment in root[1:].split("/")):
+        return False
+    return not any(
+        root == system or root.startswith(system + "/") or system.startswith(root + "/")
+        for system in FORBIDDEN
+    )
+
+
+def _name(value: object) -> str | None:
+    if (
+        type(value) is not str
+        or not value.strip()
+        or not connector_api.text_ok(value, connector_api.MAX_TITLE_BYTES)
+    ):
+        return None
+    return value
+
+
+def _page_size(value: object) -> int | None:
+    if type(value) is not int or not 1 <= value <= MAX_PAGE_SIZE:  # exactly int: never a bool
+        return None
+    return value
+
+
+def _parse(config: Mapping[str, object]) -> ShareConfig | None:
+    keys = set(config)
+    if not all(type(key) is str and key.isascii() for key in keys) or not keys <= KEYS:
+        return None
+    backend = config.get("backend")
+    if type(backend) is not str or backend not in BACKENDS or not REQUIRED[backend] <= keys:
+        return None
+    root = config["root"]
+    base_url = config["base_url"]
+    name = _name(config["name"]) if "name" in keys else DEFAULT_NAME
+    page_size = _page_size(config["page_size"]) if "page_size" in keys else DEFAULT_PAGE_SIZE
+    if not root_ok(root) or not links_policy.base_url_ok(base_url):
+        return None
+    if name is None or page_size is None:
+        return None
+    assert type(root) is str  # checked above
+    assert type(base_url) is str
+    return ShareConfig(backend, root, base_url, name, page_size)
+
+
+def parse(config: Mapping[str, object]) -> ShareConfig:
+    """The validated configuration, or :class:`ConfigError` (fixed text)."""
+    parsed = _parse(config)
+    if parsed is None:
+        raise ConfigError
+    return parsed

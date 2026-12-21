@@ -1,0 +1,48 @@
+"""The file-share connector's own errors: fixed text only (``docs/work/M04-6.md`` criterion 13).
+
+No message names a path, a file name, an id, a number or content, because ``CheckedConnector``
+passes a ``ConnectorError`` message through unchanged. Every error is raised outside the ``except``
+block that caught its trigger, so it carries no ``__cause__`` or ``__context__`` (an ``OSError``
+holds the file name).
+"""
+
+from __future__ import annotations
+
+from brain.core.connector_api import ConnectorError, ItemDenied, ItemTooLarge, PermissionUnknown
+
+
+class ConfigError(ConnectorError):
+    def __init__(self) -> None:
+        super().__init__("the file share configuration is not valid")
+
+
+class RootUnavailable(ConnectorError):
+    def __init__(self) -> None:
+        super().__init__("the file share root is unavailable")
+
+
+class ListingFailed(ConnectorError):
+    def __init__(self) -> None:
+        super().__init__("the file share could not be listed")
+
+
+class ItemUnavailable(ConnectorError):
+    def __init__(self) -> None:
+        super().__init__("the file is unavailable")
+
+
+class ReadFailed(ConnectorError):
+    def __init__(self) -> None:
+        super().__init__("the file could not be read")
+
+
+def too_large() -> ItemTooLarge:
+    return ItemTooLarge("the file is larger than the item size limit")
+
+
+def denied() -> ItemDenied:
+    return ItemDenied("the platform may not read the file")
+
+
+def no_evidence() -> PermissionUnknown:
+    return PermissionUnknown("the file share connector reports no permission evidence")
