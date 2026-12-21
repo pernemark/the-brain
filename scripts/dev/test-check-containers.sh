@@ -50,6 +50,20 @@ expect pass "_FILE variable under /run/secrets" "[$(container app "$loop" '["DB_
 expect fail "writable root with --read-only" "[$(container app "$loop" '[]' false)]" --read-only
 expect fail "ReadonlyRootfs missing with --read-only" '[{"Name":"/x","Config":{"Env":[]},"HostConfig":{},"NetworkSettings":{"Ports":{}}}]' --read-only
 
+# d. memory and CPU limits (HostConfig.Memory in bytes, HostConfig.NanoCpus)
+limited() { # limited <memory> <nanocpus>
+  jq -n --argjson m "$1" --argjson c "$2" '{Name: "/lim", Config: {Env: []},
+    HostConfig: {ReadonlyRootfs: true, Memory: $m, NanoCpus: $c}, NetworkSettings: {Ports: {}}}'
+}
+expect pass "memory and CPU limits set" "[$(limited 536870912 1000000000)]" --limits
+expect fail "no memory limit (0)" "[$(limited 0 1000000000)]" --limits
+expect fail "no CPU limit (0)" "[$(limited 536870912 0)]" --limits
+expect fail "limits fields missing" "[$(container app "$loop" '[]' true)]" --limits
+expect pass "no --limits flag ignores missing limits" "[$(limited 0 0)]"
+expect pass "--limits and --read-only together" "[$(limited 536870912 1000000000)]" --limits --read-only
+expect fail "--limits with --read-only on a writable root" \
+  "[$(limited 536870912 1000000000 | jq '.HostConfig.ReadonlyRootfs = false')]" --limits --read-only
+
 # Fail closed on empty or invalid input and on a bad argument.
 expect fail "no containers" "[]"
 expect fail "not JSON" "not json"
