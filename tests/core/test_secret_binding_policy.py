@@ -128,9 +128,7 @@ def test_a_platform_name_bound_and_referenced_is_never_effective() -> None:
     """Mutation 3: without the platform subtraction ``database_password`` is effective."""
     bound = binding("a_token", "database_password")
     assert effective_names(REFERENCED, bound, CURRENT) == {"a_token"}
-    assert effective_names(REFERENCED, bound, CURRENT, platform_secret_names("a_token")) == (
-        frozenset()
-    )
+    assert effective_names(REFERENCED, bound, CURRENT, settings_named="a_token") == (frozenset())
 
 
 def test_the_binding_state_names_the_reason_and_nothing_else() -> None:

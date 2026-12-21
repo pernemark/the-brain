@@ -36,7 +36,6 @@ from brain.core.secret_binding_policy import (
     binding_state,
     config_digest,
     effective_names,
-    platform_secret_names,
 )
 from brain.core.secret_refs import file_secret_reader
 
@@ -95,7 +94,7 @@ def bound_names(loaded: Loaded, settings: config.Settings) -> frozenset[str]:
         referenced,
         loaded.binding,
         digest,
-        platform_secret_names(settings.embeddings_credential_ref),
+        settings.embeddings_credential_ref,
     )
     state = binding_state(referenced, loaded.binding, digest, effective)
     if state is not None:

@@ -88,6 +88,7 @@ async def bind_names(rig: Rig, *names: str, source_id: UUID | None = None) -> No
             row.id,
             list(names),
             expected_config_digest=config_digest(row.connector_type, row.config),
+            settings_named=None,
         )
 
 

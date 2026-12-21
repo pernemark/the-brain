@@ -92,12 +92,13 @@ def effective_names(
     referenced: frozenset[str],
     binding: Binding | None,
     current_digest: str,
-    platform: frozenset[str] = PLATFORM_SECRET_NAMES,
+    settings_named: str | None = None,
 ) -> frozenset[str]:
-    """Referenced & bound - platform; empty when there is no binding or it is outdated."""
+    """Referenced & bound - platform names (:func:`platform_secret_names`, the settings-named
+    credential included); empty when there is no binding or it is outdated."""
     if binding is None or not is_current(binding, current_digest):
         return frozenset()
-    return (referenced & binding.names) - PLATFORM_SECRET_NAMES - platform
+    return (referenced & binding.names) - platform_secret_names(settings_named)
 
 
 def binding_state(

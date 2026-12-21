@@ -31,9 +31,9 @@ from brain.core.catalog.errors import InvalidInput
 from brain.core.connector_source import referenced_secrets
 from brain.core.secret_binding_policy import (
     MAX_BOUND_NAMES,
-    PLATFORM_SECRET_NAMES,
     Binding,
     config_digest,
+    platform_secret_names,
 )
 from brain.core.secret_refs import is_secret_name
 
@@ -60,7 +60,7 @@ async def get(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> Binding | 
     return Binding(source_id, frozenset(str(name) for name in row[1]), str(row[0]))
 
 
-def _checked_names(names: object) -> list[str]:
+def _checked_names(names: object, settings_named: str | None) -> list[str]:
     if type(names) not in _NAME_KINDS:
         raise InvalidInput("secret names must be a list of names")
     assert isinstance(names, Collection)  # for the type checker: exact already
@@ -72,7 +72,8 @@ def _checked_names(names: object) -> list[str]:
     checked = [str(name) for name in listed]
     if len(set(checked)) != len(checked):
         raise InvalidInput("a binding holds each secret name once")
-    if any(name in PLATFORM_SECRET_NAMES for name in checked):
+    refused = platform_secret_names(settings_named)
+    if any(name in refused for name in checked):
         raise InvalidInput("a platform secret cannot be bound to a source")
     return checked
 
@@ -83,6 +84,7 @@ async def bind(
     names: Collection[str],
     *,
     expected_config_digest: str,
+    settings_named: str | None,
 ) -> Binding:
     """Bind exactly ``names`` to the source's current configuration, replacing any binding.
 
@@ -90,10 +92,11 @@ async def bind(
     of the configuration either waits (and then voids this binding) or comes first (and this call
     is refused). Refused with :class:`InvalidInput`, writing nothing, when the source does not
     exist, ``expected_config_digest`` is not the current configuration's digest, ``names`` is empty,
-    over 64, holds a duplicate, a non-name or a platform secret name, or a name the current
-    configuration does not reference under a ``*_ref`` key.
+    over 64, holds a duplicate, a non-name or a platform secret name (``settings_named``, the
+    setting ``BRAIN_EMBEDDINGS_CREDENTIAL_REF``, is one too; it has no default, so a caller
+    states it), or a name the current configuration does not reference under a ``*_ref`` key.
     """
-    checked = _checked_names(names)
+    checked = _checked_names(names, settings_named)
     if type(expected_config_digest) is not str:
         raise InvalidInput("the expected configuration digest must be text")
     async with conn.transaction():

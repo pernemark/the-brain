@@ -50,7 +50,13 @@ async def stored(conn: AConn, source_id: UUID) -> tuple[Any, ...] | None:
 async def test_bind_stores_exactly_the_names_and_the_current_digest(aconn: AConn) -> None:
     row = await new_source(aconn)
     assert await get(aconn, row.id) is None
-    made = await bind(aconn, row.id, ["a_token", "b_token"], expected_config_digest=digest_of(row))
+    made = await bind(
+        aconn,
+        row.id,
+        ["a_token", "b_token"],
+        expected_config_digest=digest_of(row),
+        settings_named=None,
+    )
     assert made == Binding(row.id, frozenset({"a_token", "b_token"}), digest_of(row))
     assert await get(aconn, row.id) == made
     found = await stored(aconn, row.id)
@@ -61,8 +67,16 @@ async def test_bind_stores_exactly_the_names_and_the_current_digest(aconn: AConn
 
 async def test_a_rebind_replaces_the_list(aconn: AConn) -> None:
     row = await new_source(aconn)
-    await bind(aconn, row.id, ["a_token", "b_token"], expected_config_digest=digest_of(row))
-    await bind(aconn, row.id, ("b_token",), expected_config_digest=digest_of(row))
+    await bind(
+        aconn,
+        row.id,
+        ["a_token", "b_token"],
+        expected_config_digest=digest_of(row),
+        settings_named=None,
+    )
+    await bind(
+        aconn, row.id, ("b_token",), expected_config_digest=digest_of(row), settings_named=None
+    )
     found = await get(aconn, row.id)
     assert found is not None
     assert found.names == {"b_token"}  # the dropped name is gone
@@ -70,7 +84,9 @@ async def test_a_rebind_replaces_the_list(aconn: AConn) -> None:
 
 async def test_unbind_removes_the_row(aconn: AConn) -> None:
     row = await new_source(aconn)
-    await bind(aconn, row.id, {"a_token"}, expected_config_digest=digest_of(row))
+    await bind(
+        aconn, row.id, {"a_token"}, expected_config_digest=digest_of(row), settings_named=None
+    )
     assert await unbind(aconn, row.id) is True
     assert await get(aconn, row.id) is None
     assert await unbind(aconn, row.id) is False
@@ -103,13 +119,13 @@ async def test_each_refusal_writes_nothing_and_names_nothing(
     """Mutations 6, 8, 9: without the digest, reference or platform check the bind is written."""
     row = await new_source(aconn)
     current = digest_of(row)
-    await bind(aconn, row.id, ["b_token"], expected_config_digest=current)
+    await bind(aconn, row.id, ["b_token"], expected_config_digest=current, settings_named=None)
     before = await stored(aconn, row.id)
     expected: Any = current if digest is None else digest
     if digest == "bytes":
         expected = current.encode()
     with pytest.raises(InvalidInput) as info:
-        await bind(aconn, row.id, names, expected_config_digest=expected)
+        await bind(aconn, row.id, names, expected_config_digest=expected, settings_named=None)
     assert await stored(aconn, row.id) == before
     said = f"{info.value} {info.value!r}"
     for text in ("a_token", "b_token", "c_token", "database_password", "..data", current):
@@ -120,7 +136,9 @@ async def test_each_refusal_writes_nothing_and_names_nothing(
 async def test_binding_an_unknown_source_is_refused(aconn: AConn) -> None:
     missing = uuid4()
     with pytest.raises(InvalidInput, match="does not exist"):
-        await bind(aconn, missing, ["a_token"], expected_config_digest="0" * 64)
+        await bind(
+            aconn, missing, ["a_token"], expected_config_digest="0" * 64, settings_named=None
+        )
     assert await get(aconn, missing) is None
 
 
@@ -129,7 +147,9 @@ async def test_an_upsert_of_a_new_configuration_keeps_the_row_and_makes_it_outda
 ) -> None:
     """Criterion 8: writers of ``sources`` leave ``source_secret_bindings`` untouched."""
     row = await new_source(aconn)
-    await bind(aconn, row.id, ["a_token"], expected_config_digest=digest_of(row))
+    await bind(
+        aconn, row.id, ["a_token"], expected_config_digest=digest_of(row), settings_named=None
+    )
     before = await stored(aconn, row.id)
     changed = await sources.upsert(
         aconn,
@@ -157,7 +177,9 @@ async def test_bind_racing_an_upsert_never_binds_a_digest_the_operator_did_not_s
     binder = await connect()
     writer = await connect()
     async with binder.transaction():
-        made = await bind(binder, row.id, ["a_token"], expected_config_digest=old)
+        made = await bind(
+            binder, row.id, ["a_token"], expected_config_digest=old, settings_named=None
+        )
         upsert = asyncio.create_task(
             sources.upsert(
                 writer,
@@ -186,5 +208,24 @@ async def test_bind_after_a_committed_upsert_is_refused(
         writer, name=row.name, connector_type="fake", config={**CONFIG, "base_url": "x"}
     )
     with pytest.raises(InvalidInput):
-        await bind(aconn, row.id, ["a_token"], expected_config_digest=old)
+        await bind(aconn, row.id, ["a_token"], expected_config_digest=old, settings_named=None)
     assert await get(aconn, row.id) is None
+
+
+async def test_bind_refuses_the_settings_named_credential(aconn: AConn) -> None:
+    """The embeddings credential a setting names is a platform secret: never bound to a source."""
+    row = await new_source(aconn)
+    with pytest.raises(InvalidInput, match="platform secret") as info:
+        await bind(
+            aconn,
+            row.id,
+            ["a_token"],
+            expected_config_digest=digest_of(row),
+            settings_named="a_token",
+        )
+    assert "a_token" not in f"{info.value} {info.value!r}"
+    assert await stored(aconn, row.id) is None
+    made = await bind(
+        aconn, row.id, ["a_token"], expected_config_digest=digest_of(row), settings_named="b_token"
+    )
+    assert made.names == {"a_token"}
