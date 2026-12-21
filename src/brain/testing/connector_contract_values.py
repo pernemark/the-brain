@@ -6,8 +6,10 @@ value the kit compares is checked here to be exactly a ``str`` (or ``None`` wher
 optional), exactly a ``bool``, or exactly the contract's own type, every sequence exactly a
 ``tuple``, and every time exactly a ``datetime`` with a stdlib ``tzinfo``. Written independently
 of the value types' own validation, so a value altered after construction
-(``object.__setattr__``) is caught too. A failure is rule ``value-type``; its message
-names the field, never the value.
+(``object.__setattr__``) is caught too, and every field is read through
+:func:`~brain.testing.connector_contract_failure.read`, so a deleted field
+(``object.__delattr__``) or a read that raises is the named rule, never a bare error. A failure
+is rule ``value-type``; its message names the field, never the value.
 """
 
 from __future__ import annotations
@@ -23,9 +25,9 @@ from brain.core.connector_api import (
     ItemRef,
 )
 from brain.core.utc_times import to_utc
-from brain.testing.connector_contract_evidence import ContractFailure
+from brain.testing.connector_contract_failure import VALUE_TYPE, ContractFailure, read
 
-RULE = "value-type"
+RULE = VALUE_TYPE
 CHANGE_KINDS = ("added", "changed", "renamed", "deleted")
 DISCOVERY_STATUSES = ("available", "skipped")
 
@@ -59,12 +61,23 @@ def _tuple_of[T](values: object, item_type: type[T], what: str) -> tuple[T, ...]
     return values
 
 
+def _texts(value: object, names: tuple[str, ...], what: str) -> None:
+    """Each field in ``names`` is present and exactly a ``str``."""
+    for name in names:
+        _text(read(value, name, f"{what}.{name}"), f"{what}.{name}")
+
+
+def _optional_texts(value: object, names: tuple[str, ...], what: str) -> None:
+    """Each field in ``names`` is present and exactly a ``str`` or ``None``."""
+    for name in names:
+        _optional_text(read(value, name, f"{what}.{name}"), f"{what}.{name}")
+
+
 def ref(value: object, what: str = "ref") -> ItemRef:
     if type(value) is not ItemRef:
         raise _fail(what)
-    _text(value.external_id, f"{what}.external_id")
-    _optional_text(value.path, f"{what}.path")
-    _optional_text(value.source_revision, f"{what}.source_revision")
+    _texts(value, ("external_id",), what)
+    _optional_texts(value, ("path", "source_revision"), what)
     return value
 
 
@@ -72,45 +85,49 @@ def change_batch(batch: object) -> tuple[tuple[Change, ...], Checkpoint, bool]:
     """The batch's changes, checkpoint and flag, each of exactly its contract type."""
     if type(batch) is not ChangeBatch:
         raise _fail("the result of changes")
-    changes = _tuple_of(batch.changes, Change, "changes")
+    changes = _tuple_of(read(batch, "changes", "changes"), Change, "changes")
     for change in changes:
-        _one_of(change.kind, CHANGE_KINDS, "a change kind")
-        _text(change.external_id, "a change external_id")
-        _text(change.change_key, "a change key")
-        for value, what in (
-            (change.path, "a change path"),
-            (change.source_revision, "a change source_revision"),
-            (change.title, "a change title"),
-            (change.collection_id, "a change collection_id"),
-        ):
-            _optional_text(value, what)
-    checkpoint = batch.next_checkpoint
+        _one_of(read(change, "kind", "a change kind"), CHANGE_KINDS, "a change kind")
+        _texts(change, ("external_id", "change_key"), "a change")
+        _optional_texts(change, ("path", "source_revision", "title", "collection_id"), "a change")
+    checkpoint = read(batch, "next_checkpoint", "next_checkpoint")
     if type(checkpoint) is not Checkpoint:
         raise _fail("next_checkpoint")
-    _text(checkpoint.value, "next_checkpoint.value")
-    if type(batch.complete) is not bool:
+    _texts(checkpoint, ("value",), "next_checkpoint")
+    complete = read(batch, "complete", "complete")
+    if type(complete) is not bool:
         raise _fail("complete")
-    return changes, checkpoint, batch.complete
+    return changes, checkpoint, complete
 
 
 def discovery(result: Discovery) -> None:
     """Every collection and item of exactly its contract type, with exact text fields."""
-    for collection in _tuple_of(result.collections, DiscoveredCollection, "collections"):
-        _text(collection.external_id, "a collection external_id")
-        _text(collection.name, "a collection name")
-    for item in _tuple_of(result.items, DiscoveredItem, "items"):
-        ref(item.ref, "a discovered item ref")
-        _optional_text(item.collection_id, "a discovered item collection_id")
-        _one_of(item.status, DISCOVERY_STATUSES, "a discovery status")
-        _optional_text(item.reason, "a discovery reason")
+    collections = read(result, "collections", "collections")
+    for collection in _tuple_of(collections, DiscoveredCollection, "collections"):
+        _texts(collection, ("external_id", "name"), "a collection")
+    for item in _tuple_of(read(result, "items", "items"), DiscoveredItem, "items"):
+        ref(read(item, "ref", "a discovered item ref"), "a discovered item ref")
+        _optional_texts(item, ("collection_id", "reason"), "a discovered item")
+        status = read(item, "status", "a discovery status")
+        _one_of(status, DISCOVERY_STATUSES, "a discovery status")
 
 
 def fetched(item: FetchedItem) -> None:
-    """The ref, revision and content hash of a fetched item are exactly ``str``."""
-    ref(item.ref)
-    _text(item.source_revision, "source_revision")
-    _text(item.content_hash, "content_hash")
-    _text(item.media_type, "media_type")
-    _text(item.path, "path")
-    if to_utc(item.fetched_at) is None:
+    """Every field of a fetched item is present and of exactly its contract type.
+
+    ``ref`` an exact :class:`ItemRef`; ``source_revision``, ``content_hash``, ``media_type``,
+    ``path``, ``title`` and ``canonical_url`` exactly ``str``; ``owner`` exactly ``str`` or
+    ``None``; ``fetched_at`` exactly a ``datetime`` whose ``tzinfo``
+    :func:`brain.core.utc_times.to_utc` accepts. ``content`` must be present; its type is rule
+    ``content-hash``.
+    """
+    ref(read(item, "ref", "ref"))
+    _texts(
+        item,
+        ("source_revision", "content_hash", "media_type", "path", "title", "canonical_url"),
+        "the fetched item",
+    )
+    _optional_texts(item, ("owner",), "the fetched item")
+    read(item, "content", "the fetched item.content")
+    if to_utc(read(item, "fetched_at", "fetched_at")) is None:
         raise _fail("fetched_at")
