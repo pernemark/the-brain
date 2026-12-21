@@ -24,6 +24,10 @@ CONFIG_REASONS: Mapping[str, str] = MappingProxyType(
         "path": "a GitHub API path segment is not allowed",
         "query": "a GitHub API query parameter is not allowed",
         "credential": "the GitHub credential is not bound to the configured API origin",
+        "settings": "the GitHub source settings hold a key that is not allowed",
+        "anonymous_public": "the GitHub anonymous_public setting is not exactly true or false",
+        "organisations": "the GitHub organisations setting is not allowed",
+        "host": "the GitHub web host derived from api_url is not allowed",
     }
 )
 API_REASONS: Mapping[str, str] = MappingProxyType(

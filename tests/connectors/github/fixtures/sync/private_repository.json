@@ -1,0 +1,81 @@
+{
+  "synthetic": true,
+  "exchanges": [
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1001",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "{\"id\":1001,\"name\":\"synthetic-repo-1001\",\"owner\":{\"login\":\"synthetic-org\",\"id\":500,\"type\":\"Organization\"},\"private\":true,\"visibility\":\"private\",\"disabled\":false,\"archived\":false,\"description\":\"Synthetic repository 1001\",\"default_branch\":\"main\",\"updated_at\":\"2026-05-01T10:00:00Z\",\"pushed_at\":\"2026-05-01T10:00:00Z\",\"html_url\":\"https://example.test/synthetic-org/1001\"}"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1001/collaborators?affiliation=all&per_page=100",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ],
+        [
+          "Link",
+          "<https://api.github.com/repositories/1001/collaborators?affiliation=all&per_page=100&page=2>; rel=\"next\""
+        ]
+      ],
+      "body": "[{\"login\":\"synthetic-user-7\",\"id\":7,\"type\":\"User\",\"role_name\":\"read\",\"permissions\":{\"pull\":true,\"push\":false,\"admin\":false}},{\"login\":\"synthetic-user-8\",\"id\":8,\"type\":\"User\",\"role_name\":\"read\",\"permissions\":{\"pull\":true,\"push\":false,\"admin\":false}}]"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1001/collaborators?affiliation=all&per_page=100&page=2",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "[{\"login\":\"synthetic-user-9\",\"id\":9,\"type\":\"User\",\"role_name\":\"read\",\"permissions\":{\"pull\":true,\"push\":false,\"admin\":false}},{\"login\":\"synthetic-user-40\",\"id\":40,\"type\":\"User\",\"role_name\":\"custom-none\",\"permissions\":{\"pull\":false,\"push\":false,\"admin\":false}}]"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1001/teams?per_page=100",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "[{\"id\":10,\"slug\":\"synthetic-team-10\",\"permission\":\"pull\",\"permissions\":{\"pull\":true,\"push\":false,\"admin\":false}},{\"id\":20,\"slug\":\"synthetic-team-20\",\"permission\":\"custom-none\",\"permissions\":{\"pull\":false,\"push\":false,\"admin\":false}}]"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/orgs/synthetic-org",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "{\"login\":\"synthetic-org\",\"id\":500,\"type\":\"Organization\"}"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/orgs/synthetic-org/teams?per_page=100",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "[{\"id\":1,\"slug\":\"synthetic-team-1\",\"parent\":null},{\"id\":10,\"slug\":\"synthetic-team-10\",\"parent\":{\"id\":1}},{\"id\":11,\"slug\":\"synthetic-team-11\",\"parent\":{\"id\":10}},{\"id\":12,\"slug\":\"synthetic-team-12\",\"parent\":{\"id\":11}},{\"id\":15,\"slug\":\"synthetic-team-15\",\"parent\":{\"id\":1}},{\"id\":20,\"slug\":\"synthetic-team-20\",\"parent\":null},{\"id\":21,\"slug\":\"synthetic-team-21\",\"parent\":{\"id\":20}}]"
+    }
+  ]
+}
