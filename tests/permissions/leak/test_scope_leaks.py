@@ -22,11 +22,11 @@ from brain.testing.fake_identity import FakeAuthenticator, FakeMappingProvider
 from tests.api.run_support import build, connections_to
 from tests.permissions.leak.corpus import OTHER_SOURCE_CANARY, Corpus
 from tests.permissions.leak.harness import (
-    EMPTY_ASSET,
     EMPTY_LIST,
     NEVER,
     AConn,
     assert_no_canary,
+    empty_output,
     every_surface,
 )
 
@@ -72,10 +72,7 @@ async def surfaces(conn: AConn, corpus: Corpus, ctx: RunContext) -> dict[str, st
 
 
 def all_empty(outputs: dict[str, str]) -> bool:
-    return all(
-        text == (EMPTY_ASSET if key.startswith("get:") else EMPTY_LIST)
-        for key, text in outputs.items()
-    )
+    return all(text == empty_output(key) for key, text in outputs.items())
 
 
 def summary(ctx: RunContext) -> tuple[Any, ...]:

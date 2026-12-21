@@ -22,7 +22,7 @@ of the call (:func:`enabled_source_ids`), so a disabled or deleted source drops 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -86,6 +86,13 @@ def _facts(row: tuple[Any, ...]) -> AssetFacts:
 async def _read(conn: Conn, query: str, params: tuple[Any, ...]) -> list[AssetFacts]:
     cursor = await conn.execute(query.encode(), params)
     return [_facts(row) for row in await cursor.fetchall()]
+
+
+async def facts_for(conn: Conn, asset_ids: Collection[UUID]) -> list[AssetFacts]:
+    """The facts of ``asset_ids`` as the rule reads them, deleted assets included (one row per id
+    that exists). Unlike the decisions, a failure raises: this is for
+    ``brain.permissions.index_terms`` only, whose indexing job fails and is retried."""
+    return await _read(conn, _FACTS, (list(asset_ids),))
 
 
 def _apply(
