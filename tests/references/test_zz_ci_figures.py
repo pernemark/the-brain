@@ -1,4 +1,6 @@
-import time, tracemalloc
+import time
+import tracemalloc
+
 from tests.references.test_sql_cost import DOCUMENTS, _run
 
 
