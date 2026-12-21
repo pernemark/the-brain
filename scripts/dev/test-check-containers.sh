@@ -38,9 +38,10 @@ expect fail "port on a LAN address" "[$(container app '{"8000/tcp":[{"HostIp":"1
 expect fail "one bad port among good ones" "[$(container ok "$loop" '[]' true), $(container bad '{"1/tcp":[{"HostIp":"0.0.0.0","HostPort":"1"}]}' '[]' true)]"
 
 # b. password-like environment variables
-for name in DB_PASSWORD password MY_SECRET GITHUB_TOKEN S3_ACCESS_KEY Api_Key SSH_PRIVATE_KEY POSTGRES_PASSWORD; do
+for name in DB_PASSWORD password MY_SECRET GITHUB_TOKEN S3_ACCESS_KEY Api_Key SSH_PRIVATE_KEY POSTGRES_PASSWORD SMB_PASS DB_PASSWD DBPASS ADMIN_PASSPHRASE; do
   expect fail "env $name" "[$(container app "$loop" "[\"$name=x\"]" true)]"
 done
+expect pass "a name with PASS only inside a word" "[$(container app "$loop" '["PASSIVE_MODE=1","PASSENGER_COUNT=2"]' true)]"
 expect fail "_FILE variable outside /run/secrets" "[$(container app "$loop" '["DB_PASSWORD_FILE=/etc/passwd"]' true)]"
 expect fail "_FILE variable climbing out of /run/secrets" "[$(container app "$loop" '["DB_PASSWORD_FILE=/run/secrets/../../etc/shadow"]' true)]"
 expect fail "_FILE variable naming the directory" "[$(container app "$loop" '["DB_PASSWORD_FILE=/run/secrets/"]' true)]"

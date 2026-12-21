@@ -147,6 +147,7 @@ without Docker):
 ```bash
 scripts/dev/test-check-pinned-images.sh && scripts/dev/test-check-containers.sh && scripts/dev/test-make-dev-secrets.sh
 scripts/dev/test-check-compose-services.sh                                # the configuration check, on synthetic JSON
+scripts/dev/test-check-jvm-heaps.sh                                       # Tika's forked-JVM heap check, on a fake /proc tree
 docker compose --profile tools config --images | scripts/dev/check-pinned-images.sh   # every image has a tag other than latest, or a digest
 docker compose --profile tools config --format json | scripts/dev/check-compose-services.sh   # see below
 docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh  # the stack: ports on 127.0.0.1 only; no PASSWORD/SECRET/TOKEN/... variable
@@ -185,8 +186,10 @@ tags, this tag is one build's timestamp and commit and does not move). Docker Hu
 `s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB; the default stack adds up to 4992 MiB; no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
 `docker stats --no-stream` after a run shows the peak against each limit. `check-compose-services.sh` (needs `jq`; `test-check-compose-services.sh` runs it on synthetic JSON without Docker) fails, naming the service and the rule
 and never a value, when any service has an image without an exact version tag or digest (`latest`, `main`, `3` and `3.2` are floating; `postgres`, `chrislusf/seaweedfs` and `quay.io/samba.org/samba-server` are exact at two numbers,
-listed in the script), a published port not on `127.0.0.1`, `privileged`, `network_mode: host`, a `container_name` or a variable whose name looks like a secret (a `*_FILE` under `/run/secrets` is allowed), or when a
-long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit. No input fails.
+listed in the script), a published port not on `127.0.0.1`, `privileged`, `network_mode: host`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
+`/run/secrets` is allowed), a `-full` image tag (Tika's OCR and GIS extras), a capability added outside the list in the script (only `samba` adds any: `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`), or, for the
+hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, a writable root file system (the services that are read-only in `compose.yaml`) or a configuration directory or the Zoekt index of
+`zoekt` that is not mounted read-only; or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit. No input fails.
 
 **Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika` and `zoekt` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
 fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600) and the Zoekt index directory, and prints the `BRAIN_TEST_*` variables below. On a shared machine, agents use it
@@ -200,8 +203,8 @@ scripts/dev/test-services.sh down mytask           # removes the containers, vol
 ```
 
 `smoke-stand-ins.sh` (the behaviour of the three services on the running dev stack: login, write, wrong password, anonymous, guest and SMB1 refused, an NT ACL for a synthetic group set and read back;
-Tika's version and text extraction, no `/pipes`, no fetch header, the heap flags; a synthetic Git repository indexed with `zoekt-index` and found through the published port, and an absent identifier not found),
-`check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log; reports found or not found, never the value) and `smoke-test-services.sh` (two
+Tika's version and text extraction, no `/pipes`, no fetch header, the heap limits (`scripts/dev/tika/check-jvm-heaps.sh` in the container: every forked JVM, found by its first argument ending in `/java`, has exactly `-Xmx512m`, and at least one exists; the server has `-Xmx256m`); a synthetic Git repository indexed with `zoekt-index` and found through the published port, and an absent identifier not found),
+`check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, the `tools` profile included; reports found or not found, never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs) and `smoke-test-services.sh` (two
 `test-services.sh` runs at once: different ports and passwords, both answer, both leave nothing behind) are the `compose-smoke` steps for these services.
 
 ## Backend tests against real services

@@ -40,6 +40,35 @@ good='{
       "mem_limit": "536870912", "cpus": 1,
       "healthcheck": {"test": ["CMD", "true"]}
     },
+    "samba": {
+      "image": "quay.io/samba.org/samba-server:v0.10",
+      "ports": [{"mode": "ingress", "host_ip": "127.0.0.1", "target": 445, "published": "1445", "protocol": "tcp"}],
+      "cap_drop": ["ALL"], "cap_add": ["CHOWN", "FOWNER", "SETUID", "SETGID", "DAC_OVERRIDE"],
+      "security_opt": ["no-new-privileges:true"],
+      "volumes": [{"type": "bind", "source": "/x/samba", "target": "/etc/samba-dev", "read_only": true}, {"type": "volume", "source": "share", "target": "/share"}],
+      "mem_limit": "536870912", "cpus": 1,
+      "healthcheck": {"test": ["CMD-SHELL", "true"]}
+    },
+    "tika": {
+      "image": "apache/tika:4.3.0", "read_only": true,
+      "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+      "volumes": [{"type": "bind", "source": "/x/tika", "target": "/etc/tika", "read_only": true}],
+      "mem_limit": "1073741824", "cpus": 2,
+      "healthcheck": {"test": ["CMD", "true"]}
+    },
+    "zoekt": {
+      "image": "ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963", "read_only": true,
+      "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+      "volumes": [{"type": "volume", "source": "zoekt-index", "target": "/data/index", "read_only": true}],
+      "mem_limit": "536870912", "cpus": 1,
+      "healthcheck": {"test": ["CMD", "true"]}
+    },
+    "zoekt-index": {
+      "image": "ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963", "read_only": true,
+      "profiles": ["tools"], "restart": "no",
+      "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+      "volumes": [{"type": "volume", "source": "zoekt-index", "target": "/data/index"}]
+    },
     "pinned-by-digest": {
       "image": "example/img@sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "mem_limit": "536870912", "cpus": 1,
@@ -111,12 +140,36 @@ expect fail "container_name" "$(mutate '.services.share.container_name = "fixed-
 expect fail "privileged one-shot" "$(mutate '.services.init.privileged = true')" "init: privileged"
 
 # Environment variables that look like secrets.
-for name in SMB_PASSWORD DB_PASSWORD MY_SECRET GITHUB_TOKEN S3_ACCESS_KEY Api_Key SSH_PRIVATE_KEY; do
+for name in SMB_PASSWORD SMB_PASS DB_PASSWD DBPASS PASS_FILE ADMIN_PASSPHRASE DB_PASSWORD MY_SECRET GITHUB_TOKEN S3_ACCESS_KEY Api_Key SSH_PRIVATE_KEY; do
   expect fail "env $name" "$(printf '%s' "$good" | jq -c --arg n "$name" '.services.share.environment = {($n): "x"}')" "share: environment variable $name"
 done
+expect pass "a name that only contains the letters PASS inside a word" "$(printf '%s' "$good" | jq -c '.services.share.environment = {PASSIVE_MODE: "1", PASSENGER_COUNT: "1"}')"
 expect fail "_FILE variable outside /run/secrets" "$(mutate '.services.db.environment.POSTGRES_PASSWORD_FILE = "/etc/passwd"')" "db: environment variable POSTGRES_PASSWORD_FILE"
 expect fail "_FILE variable climbing out of /run/secrets" "$(mutate '.services.db.environment.POSTGRES_PASSWORD_FILE = "/run/secrets/../etc/shadow"')" "db: environment variable"
 expect pass "_FILE variable under /run/secrets" "$(mutate '.services.db.environment.POSTGRES_PASSWORD_FILE = "/run/secrets/pw"')"
+
+# Hardening of the stand-ins (the real names: samba, tika, zoekt, zoekt-index).
+expect fail "samba adds SYS_ADMIN" "$(mutate '.services.samba.cap_add += ["SYS_ADMIN"]')" "samba: adds capability SYS_ADMIN"
+expect fail "samba adds CAP_NET_ADMIN" "$(mutate '.services.samba.cap_add += ["CAP_NET_ADMIN"]')" "samba: adds capability NET_ADMIN"
+expect fail "tika adds any capability" "$(mutate '.services.tika.cap_add = ["CHOWN"]')" "tika: adds capability CHOWN"
+expect fail "an unlisted service adds a capability" "$(mutate '.services.share.cap_add = ["CHOWN"]')" "share: adds capability CHOWN"
+expect pass "samba without cap_add (a smaller set)" "$(mutate '.services.samba.cap_add = ["CHOWN"]')"
+expect fail "tika without cap_drop" "$(mutate 'del(.services.tika.cap_drop)')" "tika: cap_drop does not include ALL"
+expect fail "tika with cap_drop of one capability" "$(mutate '.services.tika.cap_drop = ["NET_RAW"]')" "tika: cap_drop does not include ALL"
+expect fail "samba without cap_drop" "$(mutate 'del(.services.samba.cap_drop)')" "samba: cap_drop does not include ALL"
+expect fail "zoekt-index without cap_drop" "$(mutate 'del(.services["zoekt-index"].cap_drop)')" "zoekt-index: cap_drop"
+expect fail "tika without no-new-privileges" "$(mutate 'del(.services.tika.security_opt)')" "tika: no-new-privileges is not set"
+expect fail "zoekt with another security option only" "$(mutate '.services.zoekt.security_opt = ["seccomp=unconfined"]')" "zoekt: no-new-privileges"
+expect fail "samba with no-new-privileges false" "$(mutate '.services.samba.security_opt = ["no-new-privileges:false"]')" "samba: no-new-privileges"
+expect pass "no-new-privileges with = and true" "$(mutate '.services.tika.security_opt = ["no-new-privileges=true"]')"
+expect fail "tika root file system writable" "$(mutate 'del(.services.tika.read_only)')" "tika: root file system is not read-only"
+expect fail "zoekt index mounted read-write" "$(mutate 'del(.services.zoekt.volumes[0].read_only)')" "zoekt: /data/index is not mounted read-only"
+expect fail "zoekt index not mounted at all" "$(mutate 'del(.services.zoekt.volumes)')" "zoekt: /data/index is not mounted read-only"
+expect fail "tika configuration directory writable" "$(mutate 'del(.services.tika.volumes[0].read_only)')" "tika: /etc/tika is not mounted read-only"
+expect fail "samba configuration directory writable" "$(mutate 'del(.services.samba.volumes[0].read_only)')" "samba: /etc/samba-dev is not mounted read-only"
+expect pass "the indexing tool writes the index volume" "$(mutate '.services["zoekt-index"].volumes[0].read_only = false')"
+expect fail "tika switched to the -full image" "$(mutate '.services.tika.image = "apache/tika:4.3.0-full"')" "tika: image is a -full variant"
+expect fail "a -full tag behind a registry port" "$(mutate '.services.tika.image = "registry.example.test:5000/apache/tika:4.3.0-full"')" "tika: image is a -full variant"
 
 # Fail closed.
 expect fail "no services" '{"services": {}}'

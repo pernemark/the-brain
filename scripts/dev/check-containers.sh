@@ -5,7 +5,7 @@
 #   docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh --limits
 # Fails (exit 1, one line per violation on stderr) when, for any container:
 #   a. a published port is bound to an address other than 127.0.0.1;
-#   b. an environment variable name matches PASSWORD|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY
+#   b. an environment variable name matches PASSWORD|PASSWD|PASSPHRASE|PASS($|_)|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY
 #      (case-insensitive), unless it is a *_FILE variable pointing under /run/secrets, or it is on
 #      the allow-list below;
 #   c. with --read-only, the root filesystem is not read-only (HostConfig.ReadonlyRootfs);
@@ -32,7 +32,7 @@ done
 allow_names='[]'
 
 violations="$(jq -r --argjson readonly "$require_read_only" --argjson limits "$require_limits" --argjson allow "$allow_names" '
-  def secretish: test("PASSWORD|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY"; "i");
+  def secretish: test("PASSWORD|PASSWD|PASSPHRASE|PASS($|_)|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY"; "i");
   def file_secret: (.name | test("_FILE$")) and (.value | test("^/run/secrets/[^/]")) and (.value | contains("..") | not);
   if length == 0 then "no containers to check"
   else

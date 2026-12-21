@@ -92,15 +92,13 @@ smoke_tika() {
     [ "$code" != 200 ] || die "Tika honoured the ${header%%:*} header"
   done
   pass "Tika has no /pipes and honours no fetch header"
-  # The parsing child JVM has the 512 MiB heap, the server process 256 MiB.
+  # The forked parsing JVM has exactly -Xmx512m (tika/check-jvm-heaps.sh looks only at processes whose
+  # first argument is a path to java, fails if there are none, and cannot match its own shell); the
+  # server process (PID 1) has the 256 MiB heap from JDK_JAVA_OPTIONS.
+  docker compose exec -T tika sh /etc/tika/check-jvm-heaps.sh || die "Tika's forked JVM does not have -Xmx512m"
   docker compose exec -T tika sh -c '
-    n=0
-    for p in /proc/[0-9]*; do
-      if tr "\0" " " <"$p/cmdline" | grep -q -e "-Xmx512m"; then n=$((n + 1)); fi
-    done
-    [ "$n" -ge 1 ] || { echo "no JVM runs with -Xmx512m" >&2; exit 1; }
     tr "\0" "\n" </proc/1/environ | grep -qx "JDK_JAVA_OPTIONS=-Xmx256m" || { echo "the server has no -Xmx256m" >&2; exit 1; }
-  ' || die "Tika heap limits are not in place"
+  ' || die "Tika's server heap is not 256 MiB"
   pass "Tika: child JVM -Xmx512m, server JDK_JAVA_OPTIONS -Xmx256m"
 }
 

@@ -25,6 +25,7 @@ jobs:
           scripts/dev/test-check-pinned-images.sh
           scripts/dev/test-check-containers.sh
           scripts/dev/test-check-compose-services.sh
+          scripts/dev/test-check-jvm-heaps.sh
           scripts/dev/test-make-dev-secrets.sh
       - name: Build the image
         run: docker build -t brain:dev .
