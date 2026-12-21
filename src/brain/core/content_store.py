@@ -18,10 +18,9 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
+from brain.core.media_types import is_media_type
+
 HASH_PATTERN = re.compile(r"[0-9a-f]{64}")
-# Printable ASCII, no leading or trailing space: `type/subtype` with optional parameters.
-_MEDIA_TYPE = re.compile(r"[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?")
-MAX_MEDIA_TYPE_LENGTH = 255
 
 
 class ContentStoreError(Exception):
@@ -61,13 +60,9 @@ def validate_hash(content_hash: object) -> str:
 
 
 def validate_media_type(media_type: object) -> str:
-    """Return ``media_type`` if it is a plausible media type, else raise ``ValueError``."""
-    if (
-        not isinstance(media_type, str)
-        or len(media_type) > MAX_MEDIA_TYPE_LENGTH
-        or _MEDIA_TYPE.fullmatch(media_type) is None
-        or "/" not in media_type
-    ):
+    """Return ``media_type`` if :func:`brain.core.media_types.is_media_type` accepts it, else raise
+    ``ValueError``. The same function checks ``FetchedItem.media_type``, so the two never drift."""
+    if not is_media_type(media_type):
         raise ValueError("media type must be printable ASCII of the form type/subtype")
     return media_type
 

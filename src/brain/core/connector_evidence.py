@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 
 from brain.core.connector_errors import ContractViolation, InvalidValue
 from brain.core.connector_fields import aware
+from brain.core.exact_types import is_exactly
 from brain.core.principals import PUBLIC, RESERVED_NAMESPACES, InvalidPrincipal, Principal
 
 # Namespaces a connector may never emit: the platform's own. `public` is the bare principal.
@@ -44,10 +45,10 @@ class PermissionEvidence:
     read_at: datetime
 
     def __init__(self, principals: Iterable[str | Principal], read_at: datetime) -> None:
-        if isinstance(principals, (str, bytes, bytearray)) or not isinstance(principals, Iterable):
+        if not is_exactly(principals, frozenset, set, tuple, list):  # never an ABC isinstance
             raise InvalidValue("principals must be a collection of principals, not a string")
         parsed = frozenset(_principal(value) for value in principals)
-        aware(read_at, "read_at")
+        read_at = aware(read_at, "read_at")  # a new stdlib UTC datetime, never the connector's
         if read_at > datetime.now(UTC):
             raise InvalidValue("read_at must not be in the future")
         object.__setattr__(self, "principals", parsed)

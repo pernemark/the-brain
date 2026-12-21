@@ -15,6 +15,7 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog.errors import InvalidInput, RevisionConflict
+from brain.core.utc_times import to_utc
 
 CRAWL_STATUSES = ("fetched", "failed", "denied", "skipped")
 _HASH = re.compile(r"[0-9a-f]{64}")
@@ -35,15 +36,20 @@ class RevisionInput:
     def __post_init__(self) -> None:
         if not self.source_revision.strip():
             raise InvalidInput("source revision must not be blank")
-        if self.crawl_status not in CRAWL_STATUSES:
+        if type(self.crawl_status) is not str or self.crawl_status not in CRAWL_STATUSES:
             raise InvalidInput("unknown crawl status")
         if self.crawl_status == "fetched":
             if self.content_hash is None or _HASH.fullmatch(self.content_hash) is None:
                 raise InvalidInput("a fetched revision needs a lower-case hex SHA-256 hash")
         elif self.content_hash is not None:
             raise InvalidInput("only a fetched revision has a content hash")
-        if self.fetched_at is not None and self.fetched_at.utcoffset() is None:
-            raise InvalidInput("fetched_at must be timezone-aware")
+        if self.fetched_at is not None:
+            # Stored as a new stdlib UTC datetime (`to_utc`): the given tzinfo is never called
+            # or kept, so its code cannot raise or shift the time once it is checked.
+            fetched_at = to_utc(self.fetched_at)
+            if fetched_at is None:
+                raise InvalidInput("fetched_at must be timezone-aware")
+            object.__setattr__(self, "fetched_at", fetched_at)
 
 
 async def record(

@@ -45,6 +45,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from brain.core.exact_types import is_exactly
+
 PUBLIC = "public"
 # `public` is the bare token; `service` and `user` belong to the platform (M03-1).
 RESERVED_NAMESPACES = frozenset({PUBLIC, "service", "user"})
@@ -59,7 +61,7 @@ _REFUSED_CATEGORY_CLASSES = ("C", "Z")
 # Invisible or blank-looking characters whose category is not C* or Z*: U+034F combining grapheme
 # joiner, Hangul fillers, Khmer inherent vowels, Mongolian variation selectors, the braille blank,
 # variation selectors (and their supplement).
-_INVISIBLE = frozenset(
+INVISIBLE_CODE_POINTS = frozenset(
     {
         0x034F,
         0x115F,
@@ -92,7 +94,7 @@ def _check_characters(value: str) -> None:
         if (
             unicodedata.category(char)[0] in _REFUSED_CATEGORY_CLASSES
             or char.isspace()
-            or ord(char) in _INVISIBLE
+            or ord(char) in INVISIBLE_CODE_POINTS
         ):
             raise InvalidPrincipal(
                 "a principal contains a control, format, unassigned, space or invisible character"
@@ -210,7 +212,7 @@ class Subject:
 
     def __init__(self, kind: SubjectKind, identity: str, principals: Iterable[Principal]) -> None:
         own = own_principal(kind, identity)
-        if isinstance(principals, (str, bytes, bytearray)) or not isinstance(principals, Iterable):
+        if not is_exactly(principals, frozenset, set, tuple, list):  # never an ABC isinstance
             raise InvalidPrincipal("a subject's principals must be a collection of principals")
         held = frozenset(_subject_principal(value, own) for value in principals) | {own}
         object.__setattr__(self, "kind", kind)

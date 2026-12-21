@@ -8,20 +8,26 @@ already claims (each namespace has one owning type, so no type can speak for ano
 principals). ``get(connector_type)`` returns a
 factory whose connectors are wrapped in :class:`CheckedConnector`, so the core never trusts a
 connector's output on its word: evidence outside the registered namespaces, a fetch that returns
-another item, a forged content hash or more than ``max_item_bytes``, or a result of the wrong type
-is a :class:`ContractViolation`, and any other
-exception becomes a :class:`ConnectorError` with fixed text. Nothing here turns a failure into
-evidence: every error path raises.
+another item or a forged content hash, a result of the wrong type, or a result that does not
+survive being built again from its fields (``brain.core.connector_rebuild``) is a
+:class:`ContractViolation`; content over ``max_item_bytes`` is :class:`ItemTooLarge`; and any other
+exception becomes a :class:`ConnectorError` with fixed text. Every result handed on is a new
+instance, never the connector's own. Nothing here turns a failure into evidence: every error path
+raises.
 """
 
 from __future__ import annotations
 
-import dataclasses
-import hashlib
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
-from brain.core.connector_errors import ConnectorError, ContractViolation, RegistryError
+from brain.core import connector_rebuild
+from brain.core.connector_errors import (
+    ConnectorError,
+    ContractViolation,
+    ItemTooLarge,
+    RegistryError,
+)
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
 from brain.core.connector_protocol import Connector, ConnectorFactory
 from brain.core.connector_source import Source
@@ -29,6 +35,17 @@ from brain.core.connector_values import ChangeBatch, Checkpoint, Discovery, Fetc
 from brain.core.principals import RESERVED_NAMESPACES, is_name
 
 T = TypeVar("T")
+TOO_LARGE = "the item is larger than the source's item size limit"
+
+
+def _too_large_outside() -> ConnectorError:
+    """``ItemTooLarge`` is the answer of ``fetch`` only; elsewhere it is a contract violation."""
+    return ContractViolation("the connector raised ItemTooLarge outside fetch")
+
+
+def _same_type(declared: object, connector_type: str) -> bool:
+    """Exactly a ``str`` equal to ``connector_type``: a subclass's ``__eq__`` is never asked."""
+    return type(declared) is str and declared == connector_type
 
 
 def declared_namespaces(connector: object) -> frozenset[str]:
@@ -48,7 +65,7 @@ class CheckedConnector:
     """A registered connector, with every result checked against the contract."""
 
     def __init__(self, inner: Connector, connector_type: str, namespaces: frozenset[str]) -> None:
-        if getattr(inner, "connector_type", None) != connector_type:
+        if not _same_type(getattr(inner, "connector_type", None), connector_type):
             raise RegistryError("the factory built a connector of another type")
         if declared_namespaces(inner) != namespaces:
             raise RegistryError("the factory built a connector with other namespaces")
@@ -64,14 +81,23 @@ class CheckedConnector:
     def principal_namespaces(self) -> frozenset[str]:
         return self._namespaces
 
-    async def _guard(self, call: Callable[[], Awaitable[T]]) -> T:
+    async def _guard(self, call: Callable[[], Awaitable[T]], too_large: ConnectorError) -> T:
+        """``await call()``; ``ConnectorError`` passes, ``ItemTooLarge`` becomes ``too_large``.
+
+        Any other ``Exception`` becomes a fixed-text ``ConnectorError``: the original text may carry
+        principals, paths or secrets, so it is raised outside the ``except`` block and is neither
+        the cause nor the context of what the core sees. ``BaseException`` passes through.
+        """
+        replacement: ConnectorError
         try:
             return await call()
+        except ItemTooLarge:
+            replacement = too_large  # its message may carry a size or another value
         except ConnectorError:
             raise
         except Exception:
-            # The original text may carry principals, paths or secrets: keep none of it.
-            raise ConnectorError("the connector failed") from None
+            replacement = ConnectorError("the connector failed")
+        raise replacement from None
 
     def _check_source(self, source: Source) -> None:
         if type(source) is not Source or source.connector_type != self._type:
@@ -79,47 +105,45 @@ class CheckedConnector:
 
     async def discover(self, source: Source) -> Discovery:
         self._check_source(source)
-        result = await self._guard(lambda: self._inner.discover(source))
+        result = await self._guard(lambda: self._inner.discover(source), _too_large_outside())
         if type(result) is not Discovery:
             raise ContractViolation("discover returned something other than a Discovery")
-        return result
+        return connector_rebuild.discovery(result)
 
     async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
         self._check_source(source)
-        result = await self._guard(lambda: self._inner.changes(source, checkpoint))
+        result = await self._guard(
+            lambda: self._inner.changes(source, checkpoint), _too_large_outside()
+        )
         if type(result) is not ChangeBatch:
             raise ContractViolation("changes returned something other than a ChangeBatch")
-        return result
+        return connector_rebuild.change_batch(result)
 
     async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
         self._check_source(source)
-        result = await self._guard(lambda: self._inner.fetch(source, item_ref))
+        # A connector may raise ItemTooLarge before reading it all; the core raises its own.
+        result = await self._guard(
+            lambda: self._inner.fetch(source, item_ref), ItemTooLarge(TOO_LARGE)
+        )
         if type(result) is not FetchedItem:
             raise ContractViolation("fetch returned something other than a FetchedItem")
-        if result.ref.external_id != item_ref.external_id:
+        # Built again from its fields: every construction rule runs, the hash is recomputed.
+        item = connector_rebuild.fetched(result)
+        if item.ref.external_id != item_ref.external_id:
             raise ContractViolation("fetch returned another item")
-        if type(result.content) is not bytes or (
-            result.content_hash != hashlib.sha256(result.content).hexdigest()
-        ):
-            raise ContractViolation("fetch returned a content hash that is not the content's")
-        if len(result.content) > source.limits.max_item_bytes:
-            raise ContractViolation("fetch returned more than the source's item size limit")
-        try:
-            # Built again from its fields: every construction rule runs, the hash is recomputed.
-            return dataclasses.replace(result)
-        except ValueError:
-            raise ContractViolation("fetch returned an invalid item") from None
+        if len(item.content) > source.limits.max_item_bytes:
+            raise ItemTooLarge(TOO_LARGE)
+        return item
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         self._check_source(source)
-        result = await self._guard(lambda: self._inner.permissions(source, item_ref))
+        result = await self._guard(
+            lambda: self._inner.permissions(source, item_ref), _too_large_outside()
+        )
         if type(result) is not PermissionEvidence:
             raise ContractViolation("permissions returned something other than evidence")
-        try:
-            # Built again from its fields, so every construction rule runs on what is returned.
-            evidence = PermissionEvidence(result.principals, result.read_at)
-        except ValueError:
-            raise ContractViolation("permissions returned invalid evidence") from None
+        # Built again from its fields, so every construction rule runs on what is returned.
+        evidence = connector_rebuild.evidence(result)
         check_namespaces(evidence, self._namespaces)
         return evidence
 
@@ -137,7 +161,7 @@ class Registry:
         if connector_type in self._entries:
             raise RegistryError("this connector type is already registered")
         probe = factory()
-        if getattr(probe, "connector_type", None) != connector_type:
+        if not _same_type(getattr(probe, "connector_type", None), connector_type):
             raise RegistryError("the factory builds a connector of another type")
         namespaces = declared_namespaces(probe)
         if any(namespace in self._owners for namespace in namespaces):

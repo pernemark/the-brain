@@ -1,9 +1,11 @@
 """Value types a connector returns (spec 5; re-exported by ``brain.core.connector_api``).
 
 All are frozen dataclasses and validate on construction, raising :class:`InvalidValue` with fixed
-text. Times are timezone-aware. Sequences are stored as tuples. A source revision is immutable:
-one value never names two contents; a source without native revision ids derives a deterministic
-one (a content digest, the source's own modification marker), never the time of the crawl.
+text. Every text field is exactly a ``str`` and every flag exactly a ``bool``: a subclass could
+override comparison and match any value. Times are timezone-aware. Sequences are stored as
+tuples. A source revision is immutable: one value never names two contents; a source without
+native revision ids derives a deterministic one (a content digest, the source's own modification
+marker), never the time of the crawl.
 
 Paths are relative and normalised, canonical links absolute ``http``/``https`` URLs
 (``brain.core.connector_fields``); nothing here fetches anything.
@@ -26,6 +28,8 @@ from brain.core.connector_fields import (
     as_tuple,
     aware,
     canonical_url,
+    media_type,
+    one_of,
     optional_path,
     optional_text,
     text,
@@ -81,8 +85,7 @@ class DiscoveredItem:
             raise InvalidValue("ref must be an ItemRef")
         relative_path(self.ref.path, "path of a discovered item")
         optional_text(self.collection_id, "collection_id")
-        if self.status not in DISCOVERY_STATUSES:
-            raise InvalidValue("unknown discovery status")
+        one_of(self.status, DISCOVERY_STATUSES, "discovery status")
         if self.status == "skipped":
             text(self.reason, "reason of a skipped item")
         else:
@@ -99,7 +102,8 @@ class DiscoveredItem:
 
 @dataclass(frozen=True)
 class Discovery:
-    """Collections and items; each item's ``collection_id`` names one of ``collections``."""
+    """Collections and items; each item's ``collection_id`` names one of ``collections``, and no
+    two items share an external id."""
 
     collections: Sequence[DiscoveredCollection]
     items: Sequence[DiscoveredItem]
@@ -108,10 +112,14 @@ class Discovery:
         collections = as_tuple(self.collections, DiscoveredCollection, "collections")
         items = as_tuple(self.items, DiscoveredItem, "items")
         known = {c.external_id for c in collections if isinstance(c, DiscoveredCollection)}
+        seen: set[str] = set()
         for item in items:
             assert isinstance(item, DiscoveredItem)
             if item.collection_id is not None and item.collection_id not in known:
                 raise InvalidValue("an item names a collection that was not discovered")
+            if item.ref.external_id in seen:
+                raise InvalidValue("an item is discovered twice")
+            seen.add(item.ref.external_id)
         object.__setattr__(self, "collections", collections)
         object.__setattr__(self, "items", items)
 
@@ -148,8 +156,7 @@ class Change:
     collection_id: str | None = None
 
     def __post_init__(self) -> None:
-        if self.kind not in CHANGE_KINDS:
-            raise InvalidValue("unknown change kind")
+        one_of(self.kind, CHANGE_KINDS, "change kind")
         text(self.external_id, "external_id")
         text(self.change_key, "change_key")
         if self.kind == "deleted":
@@ -210,13 +217,14 @@ class FetchedItem:
         text(self.source_revision, "source_revision")
         if type(self.content) is not bytes:
             raise InvalidValue("content must be bytes")
-        text(self.media_type, "media_type")
+        media_type(self.media_type)
         if type(self.title) is not str:
             raise InvalidValue("title must be a string")
         relative_path(self.path)
         canonical_url(self.canonical_url)
         optional_text(self.owner, "owner")
-        aware(self.fetched_at, "fetched_at")
+        # Stored as a new stdlib UTC datetime: the connector's tzinfo is never kept.
+        object.__setattr__(self, "fetched_at", aware(self.fetched_at, "fetched_at"))
         object.__setattr__(self, "content_hash", hashlib.sha256(self.content).hexdigest())
 
     @property

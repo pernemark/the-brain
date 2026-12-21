@@ -46,6 +46,20 @@ IO_MODULES = (
     "brain.core.db",
 )
 DYNAMIC_IMPORTERS = ("__import__", "import_module")
+# Calls that reach an attribute by a name given as an argument (M02-7 criterion 7).
+NAMED_ATTRIBUTE_CALLS = (
+    "getattr",
+    "setattr",
+    "delattr",
+    "hasattr",
+    "attrgetter",
+    "__getattribute__",
+    "__getattr__",
+    "__setattr__",
+    "__delattr__",
+)
+OWN_RECEIVERS = ("self", "cls")
+NAMESPACE_DUNDERS = ("__dict__", "__slots__")
 
 
 class Violation(NamedTuple):
@@ -160,6 +174,77 @@ def check_connectors(root: Path) -> list[Violation]:
     return found
 
 
+def is_dunder(name: str) -> bool:
+    return len(name) > 4 and name.startswith("__") and name.endswith("__")
+
+
+def is_private(name: str) -> bool:
+    """A name that starts with an underscore and is not a dunder (``_x`` and ``__x``)."""
+    return name.startswith("_") and not is_dunder(name)
+
+
+def receiver_is(node: ast.expr, names: tuple[str, ...]) -> bool:
+    return isinstance(node, ast.Name) and node.id in names
+
+
+def called_name(node: ast.Call) -> str:
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id
+    return func.attr if isinstance(func, ast.Attribute) else ""
+
+
+def private_access(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    """(line, detail) for each private attribute reached on an object that is not the module's own
+    ``self``/``cls``, by attribute syntax, by a name-taking call, ``vars`` or ``__dict__``."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            if is_private(node.attr) and not receiver_is(node.value, OWN_RECEIVERS):
+                yield node.lineno, f"reads private attribute {node.attr} of another object"
+            elif node.attr in NAMESPACE_DUNDERS and not receiver_is(node.value, ("self",)):
+                yield node.lineno, f"reads {node.attr} of another object"
+        elif isinstance(node, ast.Call):
+            name = called_name(node)
+            if name in NAMED_ATTRIBUTE_CALLS and any(
+                isinstance(arg, ast.Constant)
+                and isinstance(arg.value, str)
+                and arg.value[:1] == "_"
+                for arg in node.args
+            ):
+                yield node.lineno, f"{name} with a private attribute name"
+            elif name == "vars" and not (
+                len(node.args) == 1 and receiver_is(node.args[0], ("self",))
+            ):
+                yield node.lineno, "vars() of another object"
+
+
+def check_private_access(root: Path) -> list[Violation]:
+    """Connector code reaches no private attribute of another object (M02-7 criterion 7).
+
+    Refused under ``brain.connectors``: ``x._a`` (and ``x.__a``) on anything but the plain names
+    ``self`` and ``cls`` (``super()._a`` too: a connector reaches its own inherited helpers through
+    ``self._a``); ``getattr``, ``setattr``, ``delattr``, ``hasattr``, ``attrgetter`` and the
+    ``__getattribute__``/``__setattr__`` family with a string literal starting with ``_``; ``vars``
+    of anything but ``self``; ``__dict__`` or ``__slots__`` of anything but ``self``. Dunder
+    methods (``super().__init__()``) and a module's own private names called by name are allowed.
+
+    This guards against mistakes only, not against hostile in-process code; the scoped
+    ``SecretReader`` is a safeguard of the same kind. It does NOT catch: a name built at run time
+    (concatenation, an f-string, a module constant, an aliased ``getattr``, ``dir()`` followed by
+    ``getattr``); ``operator.attrgetter`` or ``methodcaller`` with a computed name,
+    ``inspect.getattr_static`` or ``inspect.getmembers``; ``x.__getstate__()``; a class pattern
+    such as ``case object(_read=r)``; or ``self`` rebound to another object.
+    """
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        if len(parts) < 3 or parts[1] != "connectors":
+            continue
+        for line, detail in private_access(tree):
+            found.append(Violation(shown, line, "private-access", detail))
+    return found
+
+
 def check_no_higher_layers(root: Path, package: str, rule: str) -> list[Violation]:
     found: list[Violation] = []
     for path, shown, tree in modules(root):
@@ -250,6 +335,7 @@ def check_s3_client(root: Path) -> list[Violation]:
 
 RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "connectors": check_connectors,
+    "private-access": check_private_access,
     "core": check_core,
     "permissions": check_permissions_imports,
     "evidence": check_evidence_table,
@@ -367,6 +453,93 @@ def test_connector_rule_ignores_other_packages(tmp_path: Path) -> None:
         tmp_path, {"search/x.py": "from brain.core import db\n", "connectors/__init__.py": ""}
     )
     assert check_connectors(root) == []
+
+
+# --- 1b. connectors reach no private attribute of another object (M02-7 criterion 7) ---------
+
+PRIVATE_BAD = {
+    "private attribute of a parameter": "def f(source):\n    return source.secrets._read\n",
+    "private attribute of a local": "def f(reader):\n    return reader._allowed\n",
+    "private attribute of a chain": "class C:\n    def f(self):\n        return self.x._inner\n",
+    "private of a private": "class C:\n    def f(self):\n        return self._a._b\n",
+    "name-mangled": "def f(x):\n    return x.__secret\n",
+    "super()._x": "class C(B):\n    def f(self):\n        return super()._helper()\n",
+    "assignment": "def f(x):\n    x._allowed = None\n",
+    "deletion": "def f(x):\n    del x._allowed\n",
+    "getattr literal": 'def f(x):\n    return getattr(x, "_read")\n',
+    "getattr default": 'def f(x):\n    return getattr(x, "_read", None)\n',
+    "setattr literal": 'def f(x):\n    setattr(x, "_allowed", 1)\n',
+    "delattr literal": 'def f(x):\n    delattr(x, "_allowed")\n',
+    "hasattr literal": 'def f(x):\n    return hasattr(x, "_read")\n',
+    "getattr dunder dict": 'def f(x):\n    return getattr(x, "__dict__")\n',
+    "object.__getattribute__": 'def f(x):\n    return object.__getattribute__(x, "_read")\n',
+    "object.__setattr__": 'def f(x):\n    object.__setattr__(x, "_allowed", 1)\n',
+    "bound __getattribute__": 'def f(x):\n    return x.__getattribute__("_read")\n',
+    "attrgetter": 'import operator\nget = operator.attrgetter("_read")\n',
+    "vars of another object": 'def f(x):\n    return vars(x)["_read"]\n',
+    "vars without argument": "def f():\n    return vars()\n",
+    "__dict__ of another object": 'def f(x):\n    return x.__dict__["_read"]\n',
+    "__dict__ of cls": "class C:\n    @classmethod\n    def f(cls):\n        return cls.__dict__\n",
+    "__dict__ of a type": "def f(x):\n    return type(x).__dict__\n",
+    "__slots__ of another object": "def f(x):\n    return x.__slots__\n",
+}
+
+
+@pytest.mark.parametrize("source", PRIVATE_BAD.values(), ids=PRIVATE_BAD.keys())
+def test_private_access_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/github/client.py": source})
+    assert check_private_access(root)
+
+
+PRIVATE_GOOD = {
+    "self": "class C:\n    def f(self):\n        return self._x\n",
+    "self assignment": "class C:\n    def __init__(self):\n        self._x = 1\n",
+    "cls": "class C:\n    @classmethod\n    def f(cls):\n        return cls._registry\n",
+    "public secret call": 'def f(source):\n    return source.secret("token_ref")\n',
+    "own private function": "def _helper():\n    return 1\n\ndef f():\n    return _helper()\n",
+    "dunder method defined and called": (
+        "class C(B):\n    def __init__(self):\n        super().__init__()\n"
+        "    def __repr__(self):\n        return 'C'\n"
+    ),
+    "public getattr": 'def f(x):\n    return getattr(x, "name", None)\n',
+    "self __dict__ and vars": (
+        "class C:\n    def f(self):\n        return self.__dict__, vars(self)\n"
+    ),
+    "private name of a module constant": "_LIMIT = 3\n\ndef f():\n    return _LIMIT\n",
+}
+
+
+@pytest.mark.parametrize("source", PRIVATE_GOOD.values(), ids=PRIVATE_GOOD.keys())
+def test_private_access_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/github/client.py": source})
+    assert check_private_access(root) == []
+
+
+def test_private_access_rule_reports_file_and_line(tmp_path: Path) -> None:
+    source = 'import json\n\n\ndef f(x):\n    return getattr(x, "_r")\n'
+    root = build_tree(tmp_path, {"connectors/github/client.py": source})
+    assert check_private_access(root) == [
+        Violation(
+            "brain/connectors/github/client.py",
+            5,
+            "private-access",
+            "getattr with a private attribute name",
+        )
+    ]
+
+
+def test_private_access_rule_covers_every_connector_module_and_only_those(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {
+            "connectors/github/deep/pkg/mod.py": "def f(x):\n    return x._a\n",
+            "connectors/single.py": "def f(x):\n    return x._a\n",
+            "core/registry.py": "def f(x):\n    return x._a\n",
+            "testing/fake.py": "def f(x):\n    return x._a\n",
+        },
+    )
+    shown = {v.path for v in check_private_access(root)}
+    assert shown == {"brain/connectors/github/deep/pkg/mod.py", "brain/connectors/single.py"}
 
 
 # --- 2. core imports nothing above it --------------------------------------------------------
@@ -633,6 +806,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "core/z_policy.py": "import os\n",
             "core/long.py": "\n" * 400,
             "testing/s3.py": "import boto3\n",
+            "connectors/github/p.py": "def f(source):\n    return source.secrets._read\n",
         },
     )
     assert {rule for rule, check in RULES.items() if check(root)} == set(RULES)

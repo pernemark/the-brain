@@ -18,6 +18,10 @@ Two external services sit behind adapters defined here, with in-memory fakes in
 The core uses adapters only through :func:`map_principals` and :func:`authenticate`, which fail
 closed whatever the adapter does: any exception, a time-out or a malformed result becomes
 :class:`MappingUnavailable` or :class:`AuthenticationFailed`, and an expired caller is refused.
+An answer that arrives after the deadline is refused even when the adapter swallows the
+cancellation and returns a value: the guard asks the timeout itself (``expired()``), not only
+whether ``TimeoutError`` was raised. The guard cannot bound the wait of an adapter that swallows
+the cancellation and never returns; no answer is used then either.
 Nothing here decides what a subject may see. Error messages are fixed text: they never carry an
 identity, a principal or a credential.
 """
@@ -37,6 +41,7 @@ from brain.core.principals import (
     SubjectKind,
     own_principal,
 )
+from brain.core.utc_times import to_utc
 
 MAPPING_TIMEOUT_SECONDS = 5.0
 AUTHENTICATION_TIMEOUT_SECONDS = 5.0
@@ -78,9 +83,11 @@ class Caller:
 
     def __post_init__(self) -> None:
         own_principal(self.kind, self.identity)  # raises InvalidPrincipal, fixed text
-        expires_at = self.expires_at
-        if type(expires_at) is not datetime or expires_at.utcoffset() is None:
+        # A new stdlib UTC datetime: an adapter's tzinfo could raise or shift the time later.
+        expires_at = to_utc(self.expires_at)
+        if expires_at is None:
             raise InvalidPrincipal("a caller's expires_at must be a timezone-aware datetime")
+        object.__setattr__(self, "expires_at", expires_at)
 
     def __repr__(self) -> str:
         return f"<Caller {self.kind}>"
@@ -123,12 +130,20 @@ async def map_principals(
     """The principals ``provider`` maps ``identity`` to, checked; :class:`MappingUnavailable` else.
 
     Any exception, a time-out, a result that is not a ``frozenset`` of :class:`Principal`, or one
-    holding ``public`` or a ``service:``/``user:`` principal discards the whole answer.
+    holding ``public`` or a ``service:``/``user:`` principal discards the whole answer. A late
+    answer is refused even when the provider swallows the cancellation and returns it; a provider
+    that swallows it and never returns is not bounded here, and no answer is used.
     """
+    answered = False
+    answer: object = None
     try:
-        async with asyncio.timeout(timeout_seconds):
-            answer: object = await provider.principals_for(identity)
+        async with asyncio.timeout(timeout_seconds) as cm:
+            answer = await provider.principals_for(identity)
+        # False if the provider swallowed the cancellation and answered after the deadline.
+        answered = not cm.expired()
     except Exception:
+        pass  # raised below, outside this block: the provider's error is not even the context
+    if not answered:
         raise MappingUnavailable("the mapping provider is unavailable") from None
     if type(answer) is not frozenset:
         raise MappingUnavailable("the mapping provider returned a malformed answer")
@@ -143,15 +158,25 @@ async def authenticate(
 ) -> Caller:
     """The :class:`Caller` for ``credentials``, checked; :class:`AuthenticationFailed` otherwise.
 
-    Any exception, a time-out, a result that is not exactly a :class:`Caller`, or a caller whose
-    ``expires_at`` is not after ``now()`` is a failure, with one fixed message.
+    Credentials that are not exactly a ``str`` or are longer than ``MAX_CREDENTIAL_LENGTH`` are
+    refused before the authenticator is called. Any exception, a time-out, a result that is not
+    exactly a :class:`Caller`, or a caller whose ``expires_at`` is not after ``now()`` is a failure,
+    with one fixed message. A late answer is refused even when the authenticator swallows the
+    cancellation and returns it; one that swallows it and never returns is not bounded here, and
+    no answer is used.
     """
+    if type(credentials) is not str or len(credentials) > MAX_CREDENTIAL_LENGTH:
+        raise AuthenticationFailed("authentication failed")
     try:
-        async with asyncio.timeout(timeout_seconds):
+        async with asyncio.timeout(timeout_seconds) as cm:
             caller: object = await authenticator.authenticate(credentials)
-        if type(caller) is not Caller or not now() < caller.expires_at:
-            raise AuthenticationFailed("authentication failed")
-        # Validated again: the fields of a given Caller could have been altered.
-        return Caller(caller.kind, caller.identity, caller.expires_at)
+        # Refused if the authenticator swallowed the cancellation and answered after the deadline.
+        if not cm.expired() and type(caller) is Caller:
+            # Validated again before any use: the fields of a given Caller could have been
+            # altered, and expires_at is compared only once it is a stdlib UTC datetime.
+            checked = Caller(caller.kind, caller.identity, caller.expires_at)
+            if now() < checked.expires_at:
+                return checked
     except Exception:
-        raise AuthenticationFailed("authentication failed") from None
+        pass  # raised below, outside this block: the adapter's error is not even the context
+    raise AuthenticationFailed("authentication failed") from None

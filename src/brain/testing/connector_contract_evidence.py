@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from brain.core.connector_api import PermissionEvidence, Principal, parse_principal
 from brain.core.principals import RESERVED_NAMESPACES
+from brain.core.utc_times import to_utc
 
 
 class ContractFailure(AssertionError):
@@ -37,9 +38,12 @@ def check_evidence(
     """
     if type(evidence) is not PermissionEvidence:
         raise ContractFailure("evidence-valid", f"{external_id!r} gave no PermissionEvidence")
-    read_at = evidence.read_at
-    if type(read_at) is not datetime or read_at.utcoffset() is None:
-        raise ContractFailure("evidence-read-at", f"{external_id!r}: read_at is naive")
+    # Normalised first: nothing is ever called on a tzinfo that is not the stdlib's own.
+    read_at = to_utc(evidence.read_at)
+    if read_at is None:
+        raise ContractFailure(
+            "evidence-read-at", f"{external_id!r}: read_at is naive or not a stdlib UTC datetime"
+        )
     if read_at > datetime.now(UTC):
         raise ContractFailure("evidence-read-at", f"{external_id!r}: read_at is in the future")
     values: set[str] = set()

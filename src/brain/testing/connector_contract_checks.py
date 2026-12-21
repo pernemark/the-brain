@@ -4,8 +4,13 @@ These checks are written independently of the core's own validation: a connector
 value type's constructor (``object.__setattr__``, ``object.__new__``) is still caught here.
 
 ``ItemGone`` is the answer for a gone item only: for an item whose last reported change is not
-``deleted`` (or that ``discover`` lists, or whose evidence the step states), it is a failure
-(``live-not-gone``), so a connector cannot pass by answering ``ItemGone`` for everything.
+``deleted`` (an item never reported counts as live), it is a failure (``live-not-gone``), so a
+connector cannot pass by answering ``ItemGone`` for everything. That holds for every fetch and
+permissions call, including those for items ``discover`` lists and items whose evidence a step
+states. Separately, ``discover`` may not list (as ``available`` or ``skipped``) an item whose last
+reported change is ``deleted`` (``discover-live``); an item re-created afterwards (``added`` after
+``deleted``) is live again. For an item both report, ``discover`` and the item's last
+non-``deleted`` change name the same collection (``collection-agree``).
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ from brain.core.connector_api import (
     Source,
 )
 from brain.core.principals import RESERVED_NAMESPACES, is_name
+from brain.testing import connector_contract_values as values
 from brain.testing.connector_contract_evidence import ContractFailure, check_evidence
 
 if TYPE_CHECKING:
@@ -54,6 +60,7 @@ class Checks:
         self.last_kind: dict[str, str] = {}
         self.revisions: dict[tuple[str, str], str] = {}
         self.collections_named: dict[str, str] = {}  # collection id -> an item that named it
+        self.collection_of: dict[str, str | None] = {}  # item -> its last non-deleted collection
         self.fetched = 0
         self.evidence = 0
         self.permission_unknown = 0
@@ -73,8 +80,10 @@ class Checks:
                     "recreate-added", f"{external_id!r} came back after deletion as {change.kind}"
                 )
             self.last_kind[external_id] = change.kind
-            if change.kind != "deleted" and change.collection_id is not None:
-                self.collections_named.setdefault(change.collection_id, external_id)
+            if change.kind != "deleted":
+                self.collection_of[external_id] = change.collection_id
+                if change.collection_id is not None:
+                    self.collections_named.setdefault(change.collection_id, external_id)
 
     def _gone(self, call: str, external_id: str) -> None:
         """``ItemGone`` was raised: acceptable only for an item last reported deleted."""
@@ -131,6 +140,7 @@ class Checks:
     def _fetched(self, item: object, external_id: str) -> None:
         if type(item) is not FetchedItem:
             raise ContractFailure("fetch", f"{external_id!r} gave no FetchedItem")
+        values.fetched(item)
         if type(item.ref) is not ItemRef or item.ref.external_id != external_id:
             raise ContractFailure("fetch-ref", f"fetch of {external_id!r} returned another ref")
         revision = item.source_revision
@@ -155,6 +165,12 @@ class Checks:
         try:
             evidence = await connector.permissions(self.source, ItemRef(external_id))
         except PermissionUnknown:
+            if external_id in step.principals and external_id not in step.unknown:
+                # The step states this item's principals: unknown is no way to skip them.
+                raise ContractFailure(
+                    "evidence-current",
+                    f"{external_id!r} raised PermissionUnknown where the step states its evidence",
+                ) from None
             self.permission_unknown += 1
             return
         except ItemGone:
@@ -189,6 +205,18 @@ class Checks:
         )
         self.evidence += 1
 
+    def _listed(self, external_id: str, collection_id: str | None) -> None:
+        """``discover`` lists the item: it must be live, in the collection its changes name."""
+        if self.last_kind.get(external_id) == "deleted":
+            raise ContractFailure(
+                "discover-live", f"discover lists {external_id!r}, last reported deleted"
+            )
+        if external_id in self.collection_of and self.collection_of[external_id] != collection_id:
+            raise ContractFailure(
+                "collection-agree",
+                f"discover and changes name different collections for {external_id!r}",
+            )
+
     async def discovery(self, connector: Connector, step: Step) -> int:
         try:
             discovery = await connector.discover(self.source)
@@ -196,15 +224,10 @@ class Checks:
             raise ContractFailure("discover", f"discover raised {type(error).__name__}") from None
         if type(discovery) is not Discovery:
             raise ContractFailure("discover", "discover gave no Discovery")
+        values.discovery(discovery)
         ids = [item.ref.external_id for item in discovery.items]
         if len(ids) != len(set(ids)):
             raise ContractFailure("discover", "an item is discovered twice")
-        for item in discovery.items:
-            path = item.ref.path
-            if type(path) is not str or not path.strip():
-                raise ContractFailure("discover", f"{item.ref.external_id!r} has no path")
-            if item.status == "available":
-                await self.fetch(connector, step, item.ref)
         collections = {collection.external_id for collection in discovery.collections}
         for collection_id, external_id in sorted(self.collections_named.items()):
             if collection_id not in collections:
@@ -212,4 +235,11 @@ class Checks:
                     "change-collection",
                     f"a change of {external_id!r} names a collection discover does not return",
                 )
+        for item in discovery.items:
+            path = item.ref.path
+            if type(path) is not str or not path.strip():
+                raise ContractFailure("discover", f"{item.ref.external_id!r} has no path")
+            self._listed(item.ref.external_id, item.collection_id)
+            if item.status == "available":
+                await self.fetch(connector, step, item.ref)
         return len(ids)

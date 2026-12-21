@@ -21,6 +21,7 @@ import psycopg
 
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.principals import RESERVED_NAMESPACES, InvalidPrincipal, parse_principal
+from brain.core.utc_times import to_utc
 
 STATUSES = ("known", "unknown", "error")
 
@@ -56,12 +57,15 @@ def validated_principals(principals: Sequence[str]) -> list[str]:
     return checked
 
 
-def _check_read_at(read_at: datetime) -> None:
-    # Exactly `datetime`: a subclass could override comparison and pass a future time as past.
-    if type(read_at) is not datetime or read_at.tzinfo is None or read_at.utcoffset() is None:
+def _checked_read_at(read_at: datetime) -> datetime:
+    # A new stdlib UTC datetime (`to_utc`): never the caller's tzinfo, whose code could raise or
+    # shift the time after this check, and a `datetime` subclass could fake the comparison.
+    normalised = to_utc(read_at)
+    if normalised is None:
         raise InvalidInput("read_at must be timezone-aware")
-    if read_at > datetime.now(UTC):
+    if normalised > datetime.now(UTC):
         raise InvalidInput("read_at must not be in the future")
+    return normalised
 
 
 async def record(
@@ -77,12 +81,12 @@ async def record(
     is stored but does not become current, so a late, stale report cannot undo a newer one
     (for example a revocation). Principals other than ``known`` evidence must be empty.
     """
-    if status not in STATUSES:
+    if type(status) is not str or status not in STATUSES:  # exact str: no foreign __eq__
         raise InvalidInput("unknown evidence status")
     stored = validated_principals(principals)
     if status != "known" and stored:
         raise InvalidInput("principals are only stored with status known")
-    _check_read_at(read_at)
+    read_at = _checked_read_at(read_at)
     try:
         async with conn.transaction():
             # Lock the asset first, then read the current evidence in a second statement: a join
