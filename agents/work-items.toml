@@ -124,9 +124,8 @@ title = "feat(permissions): effective-permission evaluation with freshness windo
 key = "M03-3"
 issue = 18
 lane = "api"
-depends = ["M03-2"]
+depends = ["M03-2", "M02-7"]
 security_critical = true
-shared = ["src/brain/core/identity.py", "tests/core/test_identity.py"]
 title = "feat(api): run identity and scope intersection for unattended and user-initiated lookups"
 
 [[item]]

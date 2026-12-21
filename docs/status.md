@@ -179,10 +179,9 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
 
 - **M02-9 Implemented** (work-file amendments, no product code; issue #39): `### Amendments (M02-9)` in `docs/work/M02-5.md` (the scheduler warns when a reconcile schedule cannot meet the freshness window, whose setting M03-2 owns, so M02-5 now depends on M03-2;
   every `put` error is whole-batch, no `store_error`; media types closed contract-first by M02-7; `put` takes a second pool connection, so at most `BRAIN_DATABASE_POOL_MAX // 2` handlers at once; no foreign key to `content_objects`), `M02-7.md` (title with a
-  Conventional Commits prefix; `FetchedItem.media_type` accepts exactly what `put` accepts, one shared rule; `Step.principals` and `Step.unknown` in criterion 3; `super()._x` refused; a connector may raise `ItemTooLarge` early), `M03-2.md`
+  Conventional Commits prefix; `FetchedItem.media_type` accepts exactly what `put` accepts, one shared rule; `Step.principals` and `Step.unknown` in criterion 3; `super()._x` refused; a connector may raise `ItemTooLarge` early; the identity-guard fix for late answers after the time-out and the credential bound, in lane `core`, so M03-3 now depends on M02-7), `M03-2.md`
   (a service's entitlement is its stored sources intersected with `enabled_source_ids()`, built by M03-2; principals from `Subject`; the non-NFC write-path test kept apart from `no_grant`), `M03-3.md` (adapters only through `authenticate` and
-  `map_principals`, with a check; `InvalidServiceIdentity` gives 503 with the fixed body; exact service names; `__suppress_context__` respected; the guard fix for late answers after the time-out and the credential bound, with
-  `src/brain/core/identity.py` and `tests/core/test_identity.py` declared shared), `M03-4.md` (fixtures as built; disabled and deleted sources in a service scope), `M03-1.md` (CHECK follow-up, GitHub hosts); standing rule 4
+  `map_principals`, with a check; `InvalidServiceIdentity` gives 503 with the fixed body; exact service names; `__suppress_context__` respected; API-level tests of the guard fix), `M03-4.md` (fixtures as built; disabled and deleted sources in a service scope), `M03-1.md` (CHECK follow-up, GitHub hosts); standing rule 4
   (content hashes, per-revision access, cache keys) and "Connector items" rule 10 (hosts in principal ids) in `docs/work/README.md`; the follow-ups below. Local: `python3 -m pytest scripts/agents/tests -q` passes (every work file keeps the
   five standard headings); `scripts/agents/schedule.py` runs.
 
