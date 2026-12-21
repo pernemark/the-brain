@@ -103,7 +103,14 @@ def api_modules() -> list[Path]:
 
 def test_the_api_package_is_scanned() -> None:
     names = {path.name for path in api_modules()}
-    assert {"app.py", "run_identity.py", "run_headers.py"} <= names
+    assert {
+        "app.py",
+        "refusals.py",
+        "run_headers.py",
+        "run_identity.py",
+        "run_reads.py",
+        "snapshot.py",
+    } <= names
 
 
 @pytest.mark.parametrize("path", api_modules(), ids=lambda path: path.name)

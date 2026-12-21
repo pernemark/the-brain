@@ -1,5 +1,6 @@
-"""The leak suite harness (M03-4 criterion 3): every surface of ``brain.permissions.views``,
-serialised, and the canary assertion. Synthetic data only.
+"""The leak suite harness (M03-4 criterion 3, M08-2 criterion 10): every surface of
+``brain.permissions.views`` and ``brain.permissions.hit_verification``, serialised, and the canary
+assertion. Synthetic data only.
 
 ``serialise`` renders a surface's output in every form a caller could get it: the JSON of its
 fields (``dataclasses.asdict``, values as text) and its ``repr``. ``assert_no_canary`` checks that
@@ -19,15 +20,23 @@ from uuid import UUID
 import psycopg
 
 from brain.core.principals import Subject
-from brain.permissions import views
+from brain.permissions import hit_verification, views
 from brain.permissions.decision_cache import DecisionCache
+from brain.permissions.hit_verification import Hit
 from brain.permissions.scope_policy import EffectiveScope
-from tests.permissions.leak.corpus import FRESHNESS, PLAN, Corpus
+from tests.permissions.leak.corpus import (
+    FRESHNESS,
+    NEVER_SNIPPET_N,
+    PLAN,
+    Corpus,
+    snippet_canary,
+)
 
 AConn = psycopg.AsyncConnection[Any]
 NEVER = UUID("00000000-0000-4000-8000-00000000dead")  # an id no asset or source ever has
 EMPTY_ASSET = "null|None"
 EMPTY_LIST = "[]|[]"
+EMPTY_VERIFIED = '{"fresh_until": null, "hits": []}|Verified(hits=(), fresh_until=None)'
 
 
 def _plain(value: Any) -> Any:
@@ -105,6 +114,45 @@ async def counted(
     return serialise(found)
 
 
+def snippet(n: int) -> str:
+    return f"snippet {snippet_canary(n)}"
+
+
+def corpus_hits(corpus: Corpus) -> list[Hit[str]]:
+    """One hit per corpus asset, the other source's asset and an id that never existed, each at
+    its current revision as built (a random id where there is none), with snippet canaries."""
+    numbers = {p.key: p.n for p in PLAN}
+    hits = [
+        Hit(asset_id, corpus.revisions.get(key) or uuid.uuid4(), snippet(numbers[key]))
+        for key, asset_id in corpus.ids.items()
+    ]
+    assert corpus.other_asset is not None
+    other_revision = corpus.revisions.get("other") or uuid.uuid4()
+    hits.append(Hit(corpus.other_asset, other_revision, snippet(21)))
+    hits.append(Hit(NEVER, uuid.uuid4(), snippet(NEVER_SNIPPET_N)))
+    return hits
+
+
+async def verified(
+    conn: AConn,
+    subject: Subject,
+    scope: EffectiveScope,
+    hits: list[Hit[str]],
+    cache: DecisionCache | None = None,
+) -> str:
+    found = await hit_verification.verify_hits(
+        conn, subject, scope, hits, freshness=FRESHNESS, cache=cache
+    )
+    return serialise(found)
+
+
+def empty_output(key: str) -> str:
+    """The output of a surface that shows nothing."""
+    if key.startswith("get:"):
+        return EMPTY_ASSET
+    return EMPTY_VERIFIED if key.startswith("verify:") else EMPTY_LIST
+
+
 async def every_surface(
     conn: AConn,
     corpus: Corpus,
@@ -114,7 +162,8 @@ async def every_surface(
 ) -> dict[str, str]:
     """The serialised output of every surface for this pair: ``get_asset`` for every asset of the
     corpus, the other source's asset and an id that never existed; ``visible_assets`` and
-    ``visible_counts`` for both sources and a source that never existed."""
+    ``visible_counts`` for both sources and a source that never existed; ``verify_hits`` over
+    :func:`corpus_hits`."""
     out: dict[str, str] = {}
     targets = {**corpus.ids, "other": corpus.other_asset, "never": NEVER, "random": uuid.uuid4()}
     for key, asset_id in targets.items():
@@ -124,6 +173,7 @@ async def every_surface(
     for key, source_id in sources.items():
         out[f"list:{key}"] = await listed(conn, subject, scope, source_id, cache=cache)
         out[f"counts:{key}"] = await counted(conn, subject, scope, source_id, cache)
+    out["verify:all"] = await verified(conn, subject, scope, corpus_hits(corpus), cache)
     return out
 
 
