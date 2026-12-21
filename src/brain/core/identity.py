@@ -131,12 +131,16 @@ async def map_principals(
     answer is refused even when the provider swallows the cancellation and returns it; a provider
     that swallows it and never returns is not bounded here, and no answer is used.
     """
+    answered = False
+    answer: object = None
     try:
         async with asyncio.timeout(timeout_seconds) as cm:
-            answer: object = await provider.principals_for(identity)
-        if cm.expired():
-            raise TimeoutError  # the provider swallowed the cancellation and answered late
+            answer = await provider.principals_for(identity)
+        # False if the provider swallowed the cancellation and answered after the deadline.
+        answered = not cm.expired()
     except Exception:
+        pass  # raised below, outside this block: the provider's error is not even the context
+    if not answered:
         raise MappingUnavailable("the mapping provider is unavailable") from None
     if type(answer) is not frozenset:
         raise MappingUnavailable("the mapping provider returned a malformed answer")
@@ -163,11 +167,10 @@ async def authenticate(
     try:
         async with asyncio.timeout(timeout_seconds) as cm:
             caller: object = await authenticator.authenticate(credentials)
-        if cm.expired():
-            raise AuthenticationFailed("authentication failed")  # answered after the deadline
-        if type(caller) is not Caller or not now() < caller.expires_at:
-            raise AuthenticationFailed("authentication failed")
-        # Validated again: the fields of a given Caller could have been altered.
-        return Caller(caller.kind, caller.identity, caller.expires_at)
+        # Refused if the authenticator swallowed the cancellation and answered after the deadline.
+        if not cm.expired() and type(caller) is Caller and now() < caller.expires_at:
+            # Validated again: the fields of a given Caller could have been altered.
+            return Caller(caller.kind, caller.identity, caller.expires_at)
     except Exception:
-        raise AuthenticationFailed("authentication failed") from None
+        pass  # raised below, outside this block: the adapter's error is not even the context
+    raise AuthenticationFailed("authentication failed") from None

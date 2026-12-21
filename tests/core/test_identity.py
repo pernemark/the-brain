@@ -482,3 +482,47 @@ async def test_credentials_of_exactly_the_maximum_length_reach_the_adapter() -> 
     credentials = "x" * MAX_CREDENTIAL_LENGTH
     assert await authenticate(adapter, credentials) == VALID_CALLER
     assert adapter.calls == [credentials]
+
+
+# --- security review N5: an adapter's error is neither the cause nor the context ---------------
+
+LEAK = "LEAK-CANARY-credential-7d"
+
+
+def chain(error: BaseException | None) -> list[BaseException]:
+    found: list[BaseException] = []
+    while error is not None and error not in found:
+        found.append(error)
+        error = error.__cause__ or error.__context__
+    return found
+
+
+class LeakingAdapter:
+    async def principals_for(self, identity: DirectoryIdentity) -> frozenset[Principal]:
+        raise RuntimeError(f"directory said no to {LEAK}")
+
+    async def authenticate(self, credentials: str) -> Caller:
+        raise ValueError(f"bad token {credentials}")
+
+
+async def test_a_mapping_error_is_not_reachable_from_the_guards_error() -> None:
+    with pytest.raises(MappingUnavailable) as info:
+        await map_principals(LeakingAdapter(), ALICE)
+    assert chain(info.value) == [info.value]
+    assert info.value.__context__ is None
+    assert all(LEAK not in str(e) and LEAK not in repr(e) for e in chain(info.value))
+
+
+async def test_an_authentication_error_is_not_reachable_from_the_guards_error() -> None:
+    with pytest.raises(AuthenticationFailed) as info:
+        await authenticate(LeakingAdapter(), LEAK)
+    assert chain(info.value) == [info.value]
+    assert info.value.__context__ is None
+    assert info.value.__suppress_context__
+    assert all(LEAK not in str(e) and LEAK not in repr(e) for e in chain(info.value))
+
+
+async def test_a_late_answer_leaves_no_context_either() -> None:
+    with pytest.raises(AuthenticationFailed) as info:
+        await authenticate(SwallowsCancellation(), "token", timeout_seconds=0.01)
+    assert info.value.__context__ is None
