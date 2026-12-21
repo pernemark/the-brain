@@ -20,8 +20,9 @@ released: started before the first batch, its counts after each commit, finished
 batch that rolls back still leaves a finished run with status ``failed`` and the error class.
 After the rollback of a failing deletion or failure record for an identified item, ``error``
 evidence is written for that item (every attempt), then the original exception is raised again for
-the worker to retry (M02-4). Cancellation is never caught. A run that ends ``succeeded`` enqueues its pipeline triggers in the
-same transaction (``brain.core.engine_finish``); one that ends ``failed`` enqueues none.
+the worker to retry (M02-4). Cancellation is never caught. A run that ends ``succeeded`` enqueues
+its pipeline triggers in the same transaction (``brain.core.engine_finish``); one that ends
+``failed`` enqueues none.
 
 Heartbeat rule (M02-11 1): this handler never reads, locks or updates its own ``jobs`` row (no
 ``heartbeat``, ``complete``, ``fail`` or ``SELECT ... FOR UPDATE`` on ``jobs``), on its batch

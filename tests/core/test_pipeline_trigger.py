@@ -291,6 +291,38 @@ async def test_a_fault_while_enqueueing_commits_nothing_and_fails_the_run(
     assert (status, counts["error_class"]) == ("failed", "Injected")
 
 
+async def test_a_fault_while_enqueueing_leaves_a_run_that_is_never_succeeded_without_triggers(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fault comes after the first kind and the write of the ``failed`` status fails too:
+    the run is then still ``running`` with no trigger, never ``succeeded`` without its triggers
+    (mutation: enqueue in a transaction of its own after ``runs.finish``)."""
+    from brain.core.catalog import runs
+
+    rig.add("a")
+    real_enqueue, real_finish = jobs.enqueue, runs.finish
+    calls = 0
+
+    async def second_fails(*args: Any, **kwargs: Any) -> UUID:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise Injected
+        return await real_enqueue(*args, **kwargs)
+
+    async def finish(conn: Any, run_id: UUID, status: str, *args: Any) -> None:
+        if status == "failed":
+            raise SourceFault
+        await real_finish(conn, run_id, status, *args)
+
+    monkeypatch.setattr(jobs, "enqueue", second_fails)
+    monkeypatch.setattr(runs, "finish", finish)
+    with pytest.raises(Injected):
+        await sync(rig)
+    assert await triggers(rig) == []
+    assert [r[1] for r in await rig.runs()] == ["running"]
+
+
 async def test_a_failure_to_record_the_failed_run_keeps_the_original_error(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
