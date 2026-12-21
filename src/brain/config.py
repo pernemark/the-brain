@@ -114,7 +114,7 @@ class Settings(BaseSettings):
     permission_freshness_seconds: FreshnessSeconds = DEFAULT_PERMISSION_FRESHNESS_SECONDS
     permission_freshness: dict[str, FreshnessSeconds] = Field(default_factory=dict)
     # How long `brain.permissions.decision_cache` keeps a decision, at most (0 disables it).
-    permission_cache_seconds: int = Field(
+    permission_cache_seconds: Annotated[int, BeforeValidator(_no_bool)] = Field(
         default=DEFAULT_PERMISSION_CACHE_SECONDS, ge=0, le=MAX_PERMISSION_CACHE_SECONDS
     )
 
@@ -133,7 +133,9 @@ class Settings(BaseSettings):
     # hosts, the ports reachable without it, time-outs, the redirect limit, extra trusted CA
     # certificates (PEM, never a secret) and the User-Agent.
     fetch_allow: list[FetchAllow] = Field(default_factory=list)
-    fetch_ports: list[Port] = Field(default_factory=lambda: [80, 443], min_length=1)
+    fetch_ports: Annotated[list[Port], BeforeValidator(no_bool_items)] = Field(
+        default_factory=lambda: [80, 443], min_length=1
+    )
     fetch_connect_timeout_seconds: Seconds = Field(default=10.0, gt=0, le=60)
     fetch_read_timeout_seconds: Seconds = Field(default=30.0, gt=0, le=300)
     fetch_total_timeout_seconds: Seconds = Field(default=120.0, gt=0, le=900)
@@ -207,11 +209,6 @@ class Settings(BaseSettings):
             raise ValueError("fetch_user_agent must be visible ASCII, spaces or tabs")
         return value
 
-    @field_validator("fetch_ports", mode="before")
-    @classmethod
-    def _ports_no_bool(cls, value: object) -> object:
-        return no_bool_items(value)
-
     @model_validator(mode="after")
     def _pool_bounds(self) -> Settings:
         if self.database_pool_min > self.database_pool_max:
@@ -256,11 +253,6 @@ class Settings(BaseSettings):
         if any(_CONNECTOR_TYPE.fullmatch(key) is None for key in value):
             raise ValueError("a permission freshness override names an invalid connector type")
         return value
-
-    @field_validator("permission_cache_seconds", mode="before")
-    @classmethod
-    def _cache_no_bool(cls, value: object) -> object:
-        return _no_bool(value)
 
     @field_validator("log_level", mode="before")
     @classmethod
