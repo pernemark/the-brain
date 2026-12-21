@@ -78,7 +78,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M09-1 | #91 | `core` | M01-5 | - | ADR 0003 rules for the M04 to M12 packages |
 | M09-2 | #92 | `relationships` | M09-1 | - | relationship store with evidence, review status and conflicts |
 | M09-3 | #93 | `references` | M09-1 | - | explicit and document references parsed from text |
-| M09-4 | #94 | `references` | M09-1 | - | Maven module and dependency references from POM files |
+| M09-4 | #94 | `references` | M09-1, M09-3 | - | Maven module and dependency references from POM files |
 | M09-5 | #95 | `references` | M09-4 | - | OpenAPI operation and schema references |
 | M09-6 | #96 | `references` | M09-4 | - | table and column references from SQL migrations |
 | M09-7 | #97 | `references` | M09-4 | - | SCIP definitions and references for Java/Maven repositories |
