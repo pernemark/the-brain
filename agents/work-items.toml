@@ -719,7 +719,7 @@ title = "feat(api): result envelope with citations, anchors and D4 warnings"
 key = "M10-3"
 issue = 105
 lane = "api"
-depends = ["M10-2", "M08-6"]
+depends = ["M10-2", "M08-6", "M12-10"]
 title = "feat(api): search operation with filters and limit over permission-filtered search"
 
 [[item]]
