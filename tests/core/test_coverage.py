@@ -213,6 +213,21 @@ async def test_a_fetch_of_a_revision_already_held_while_the_source_reports_a_new
     assert await rig.current_revision("a") == (revision_of(b"two"), "fetched")
 
 
+async def test_a_fetch_newer_than_the_reported_revision_and_not_held_before_is_indexed(
+    rig: Rig,
+) -> None:
+    """The source reports r2 but serves r3, which was never stored: ahead, not behind.
+    Mutation: drop the ``is_fetched`` condition of the lag rule (then it is stale)."""
+    rig.add("a", b"one", "g")
+    await rig.sync()
+    rig.backend.change("a", b"two")
+    rig.connector.lagging["a"] = b"three"  # served instead of r2: a revision never held
+    await rig.sync()
+    assert await states(rig) == {"a": INDEXED}
+    assert await rig.current_revision("a") == (revision_of(b"three"), "fetched")
+    await check(rig)
+
+
 async def test_a_new_version_whose_fetch_is_not_held_before_is_indexed_not_stale(rig: Rig) -> None:
     """An added event and a changed event in one batch: the first event's revision is older than
     what the fetch returns, and what the fetch returns was not held before: indexed."""

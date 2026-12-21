@@ -145,6 +145,28 @@ async def test_a_retried_reingest_does_not_overwrite_the_state_a_sync_gave_the_a
     await check(rig)
 
 
+async def test_a_retried_refresh_does_not_overwrite_the_state_a_sync_gave_the_asset(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retried job re-applies ``reconcile:<run>:changed`` (a replay: the catalog is untouched),
+    and its denied fetch must not make X ``denied`` over the ``indexed`` a sync gave it since.
+    Mutation: record the outcome of a replayed re-ingest in ``reconcile_write._apply``."""
+    rig.add("x", b"one", "g")
+    await rig.sync()
+    rig.backend.change("x", b"two")  # no sync: only the reconcile sees r2
+    inject_after_write(monkeypatch)
+    with pytest.raises(RuntimeError, match="after the write"):
+        await rig.reconcile("reconcile:job")  # applies ``changed`` r2, then fails
+    assert await state_of(rig, "x") == INDEXED
+    rig.backend.change("x", b"three")
+    await rig.sync()  # r3 fetched
+    rig.backend.change("x", b"four")
+    rig.backend.denied.add("x")  # the retry re-ingests X under the same key, and is denied
+    await rig.reconcile("reconcile:job")
+    assert await state_of(rig, "x") == INDEXED
+    await check(rig)
+
+
 async def test_a_retried_failure_record_does_not_overwrite_the_state_a_sync_gave_the_asset(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
