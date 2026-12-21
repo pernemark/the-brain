@@ -278,7 +278,7 @@ shared = ["src/brain/worker/registry.py", "src/brain/worker/connectors.py"]
 title = "feat(worker): composition root and worker command registering every job handler"
 
 # From the M04-1 Architect review (PR #154): test packages under tests/connectors/ load under one
-# name. Before the first HTTP connector items (M04-3, M05-2, M06-2).
+# name. Before the first HTTP connector items M05-2 and M06-2 (M04-3 does not wait: its decision 10).
 [[item]]
 key = "M04-13"
 issue = 160
@@ -308,7 +308,8 @@ title = "feat(connector/web): crawl scope rules, URL normalisation and de-duplic
 key = "M04-3"
 issue = 54
 lane = "connector/web"
-depends = ["M04-1", "M04-2", "M02-7", "M02-12", "M02-15", "M04-13"]
+depends = ["M04-1", "M04-2", "M02-7", "M02-12", "M02-15"]
+shared = ["pyproject.toml", "uv.lock"]
 title = "feat(connector/web): robots.txt, sitemaps and per-host politeness"
 
 [[item]]
@@ -643,7 +644,7 @@ title = "feat(references): explicit and document references parsed from text"
 key = "M09-4"
 issue = 94
 lane = "references"
-depends = ["M09-1"]
+depends = ["M09-1", "M09-3"]
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(references): Maven module and dependency references from POM files"
 
