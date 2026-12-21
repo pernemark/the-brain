@@ -26,82 +26,17 @@ from brain.core.utc_times import to_utc
 from brain.testing.connector_contract import ContractFailure, run_contract
 from brain.testing.fake_connector import FakeBackend, FakeConnector, make_source
 from brain.testing.fake_scenario import standard_scenario
+from tests.core.hostile_times import (
+    CANARY,
+    FOREIGN,
+    KIT_TZ_FACTORIES,
+    PAST,
+    RaisesLater,
+    calls,
+    foreign_times,
+)
 
 pytestmark = pytest.mark.anyio
-CANARY = "LEAK-CANARY-TZ"
-PAST = datetime(2026, 1, 1, 12, 0)
-
-
-class RaisesLater(tzinfo):
-    """Offset 0 on the first call, then raises with a canary in its text."""
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def utcoffset(self, dt: datetime | None) -> timedelta:
-        self.calls += 1
-        if self.calls > 1:
-            raise RuntimeError(CANARY)
-        return timedelta(0)
-
-    def dst(self, dt: datetime | None) -> timedelta:
-        return timedelta(0)
-
-    def tzname(self, dt: datetime | None) -> str:
-        return CANARY
-
-
-class Shifting(tzinfo):
-    """Offset 0 for the check, then 23 hours behind: a past time read later as a future one."""
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def utcoffset(self, dt: datetime | None) -> timedelta:
-        self.calls += 1
-        return timedelta(0) if self.calls == 1 else timedelta(hours=-23)
-
-    def dst(self, dt: datetime | None) -> timedelta:
-        return timedelta(0)
-
-    def tzname(self, dt: datetime | None) -> str:
-        return "shifting"
-
-
-class SubclassOfTimezone(tzinfo):
-    def utcoffset(self, dt: datetime | None) -> timedelta:
-        return timedelta(0)
-
-    def dst(self, dt: datetime | None) -> timedelta:
-        return timedelta(0)
-
-    def tzname(self, dt: datetime | None) -> str:
-        return "other"
-
-
-class SneakyDatetime(datetime):
-    def __gt__(self, other: object) -> bool:
-        return False
-
-
-def foreign_times() -> dict[str, tuple[Any, tzinfo | None]]:
-    raising, shifting = RaisesLater(), Shifting()
-    return {
-        "tzinfo raising after the first call": (PAST.replace(tzinfo=raising), raising),
-        "stateful tzinfo shifting the value": (PAST.replace(tzinfo=shifting), shifting),
-        "another tzinfo subclass": (PAST.replace(tzinfo=SubclassOfTimezone()), None),
-        "datetime subclass": (SneakyDatetime(2026, 1, 1, tzinfo=UTC), None),
-        "naive": (PAST, None),
-        "edge of the range": (datetime.min.replace(tzinfo=timezone(timedelta(hours=1))), None),
-    }
-
-
-FOREIGN = list(foreign_times())
-
-
-def calls(tz: tzinfo | None) -> int:
-    return getattr(tz, "calls", 0)
-
 
 # --- the rule ------------------------------------------------------------------------------------
 
@@ -255,8 +190,8 @@ async def kit_fails(cls: type[FakeConnector]) -> ContractFailure:
     return info.value
 
 
-@pytest.mark.parametrize("tz_type", [RaisesLater, Shifting])
-async def test_the_kit_refuses_a_foreign_read_at_without_calling_it(tz_type: type) -> None:
+@pytest.mark.parametrize("tz_type", KIT_TZ_FACTORIES)
+async def test_the_kit_refuses_a_foreign_read_at_without_calling_it(tz_type: Any) -> None:
     made: list[tzinfo] = []
 
     def make() -> datetime:
@@ -268,8 +203,8 @@ async def test_the_kit_refuses_a_foreign_read_at_without_calling_it(tz_type: typ
     assert all(calls(tz) == 0 for tz in made)
 
 
-@pytest.mark.parametrize("tz_type", [RaisesLater, Shifting])
-async def test_the_kit_refuses_a_foreign_fetched_at_without_calling_it(tz_type: type) -> None:
+@pytest.mark.parametrize("tz_type", KIT_TZ_FACTORIES)
+async def test_the_kit_refuses_a_foreign_fetched_at_without_calling_it(tz_type: Any) -> None:
     made: list[tzinfo] = []
 
     def make() -> datetime:
