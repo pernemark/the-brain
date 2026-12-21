@@ -22,9 +22,10 @@ Nothing here returns a reason, an evidence id, a principal or a deletion marker.
 
 Principals. The rule matches the subject's principals, so the functions answer only for the pair
 ``run_identity.resolve`` builds for a non-empty entitlement: an exact :class:`EffectiveScope`, an
-exact :class:`Subject` and ``scope.principals == subject.principals``. Any other pair (an empty
-scope from an empty mapping, a scope narrower than its subject) gets the empty answer and nothing
-is read, so the principals a decision matches are always exactly ``scope.principals``.
+exact :class:`Subject` and ``scope.principals == subject.principals``
+(``scope_policy.answers_for``). Any other pair (an empty scope from an empty mapping, a scope
+narrower than its subject) gets the empty answer and nothing is read, so the principals a
+decision matches are always exactly ``scope.principals``.
 
 Errors. A failure inside the evaluator is an invisible decision (the uniform answer). A failure of
 a query this module runs itself propagates; the caller turns it into a fixed refusal (M10).
@@ -47,7 +48,7 @@ from brain.core.principals import Subject
 from brain.permissions import evaluator
 from brain.permissions.decision_cache import DecisionCache
 from brain.permissions.permission_policy import Freshness
-from brain.permissions.scope_policy import EffectiveScope
+from brain.permissions.scope_policy import EffectiveScope, answers_for
 
 Conn = psycopg.AsyncConnection[Any]
 
@@ -111,17 +112,8 @@ class VisibleCounts:
     total: int
 
 
-def _answers(subject: Subject, scope: EffectiveScope) -> bool:
-    """Whether this pair is one the functions answer for (see the module text)."""
-    return (
-        type(scope) is EffectiveScope
-        and type(subject) is Subject
-        and scope.principals == subject.principals
-    )
-
-
 def _in_scope(subject: Subject, scope: EffectiveScope, source_id: UUID) -> bool:
-    return _answers(subject, scope) and type(source_id) is UUID and source_id in scope.sources
+    return answers_for(subject, scope) and type(source_id) is UUID and source_id in scope.sources
 
 
 def _uuid(value: object) -> UUID | None:
@@ -160,7 +152,7 @@ async def get_asset(
 
     The row is read first and the decision taken after it, so the decision is never older than
     what is returned."""
-    if not _answers(subject, scope) or type(asset_id) is not UUID:
+    if not answers_for(subject, scope) or type(asset_id) is not UUID:
         return None
     found = await _rows(conn, _ONE_ASSET, (asset_id,))
     if len(found) != 1:
