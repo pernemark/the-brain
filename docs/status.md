@@ -10,7 +10,7 @@ Agents update this file with every merge.
 |---|---|---|
 | M01 Foundations | **Implemented** | Verifier run on main 42702b4: `Verification: PASS`, see "M01 Implemented" below; M01-0 (bootstrap, PR #1) merged; M01-1 (Python tooling and CI) **Implemented**; M01-2 (FastAPI service skeleton) **Implemented**, see below; M01-4 (container image, dev Compose stack, CI service containers) **Implemented**, see below; M01-3 (database layer, migrations, real-PostgreSQL test harness, network guard) **Implemented**, see below; M01-5 (architecture tests) **Implemented**, see below; M01-6 (issue-linked work items) **Implemented**, see below; follow-up items from the M01-4 reviews: M01-7 (harden the M01-4 stack, issue #23) **Implemented**, see below, M01-8 (work-file amendments, issue #24) **Implemented**, see below; M01-9 (work-file amendments after M01 verification and the M02-1 reviews, issue #31) **Implemented**, see below |
 | M02 Catalog and ingestion engine | In progress | M02-1 (catalog schema, issue #10) **Implemented**, see below; M02-2 (connector API and contract test kit, issue #11, PR #33, a7e821f) **Implemented**, see below; M02-7 (contract-kit gaps from the M02-2 reviews, issue #34) Not started; M02-8 (work-file amendments after the M02-2 reviews, issue #35) **Implemented**, see below |
-| M03 Permissions | Not started | |
+| M03 Permissions | In progress | M03-1 (principal subjects, identity adapters and service identities, issue #12, PR #37) **Implemented**, see below |
 | M04 to M12 | Out of scope until the owner widens `agents/models.toml` | |
 
 ## Tracking
@@ -156,6 +156,16 @@ Work items live in `agents/work-items.toml`; each is mirrored by one GitHub issu
   `M02-2.md`, `M02-4.md`, `M02-5.md` (decisions: `asset_revisions.reason` added by the M02-5 migration; integrity errors from `apply_change` wrapped; a failing item is recorded `failed` (change kind and revision) with `error` evidence current before the checkpoint moves, its coverage `failed` added by M02-6, while a failing deletion, a failing failure record or an unavailable store rolls back the whole batch; `read_at` for `unknown` and `error`
   evidence is `max(now, current read_at)`, computed inside `evidence.py` under the row lock), `M02-6.md` (stale evidence that never becomes current is not a coverage state), `M03-2.md`, `M03-4.md`; standing rules in `docs/work/README.md`; the troubleshooting note for issue #30 in `docs/developer-commands.md`;
   the follow-ups below. Local: `python3 -m pytest scripts/agents/tests -q` passes (every work file keeps the five standard headings); `scripts/agents/schedule.py` runs.
+
+- **M03-1 Implemented** (issue #12, PR #37; security-critical; `brain.core.principals.Subject`, `brain.core.identity` (`MappingProvider`, `CallerAuthenticator`, the fail-closed guards `map_principals` and `authenticate`),
+  `brain.testing.fake_identity`, `brain.core.service_identities` and `migrations/0003_service_identities.sql`). Local, with PostgreSQL 16 in a container: `uv run ruff check .`, `uv run ruff format --check .` and `uv run mypy` (strict) pass;
+  `uv run pytest` 1134 passed, 4 skipped (no IPv6 sockets in this sandbox; OpenSearch and the object store unused here); `tests/test_architecture.py` passes unchanged. Covered: a subject always holds its own `service:name/<name>` or
+  `user:id/<id>` principal and never `public`, and refuses other platform principals; the M02-2 refusal of `service`/`user` in connectors still holds; any mapping failure, time-out or malformed answer raises `MappingUnavailable`
+  (never a partial or default set); the fake maps one directory group to principals in two namespaces and never normalises (case, fullwidth, Cyrillic, ligature variants do not match); the fake authenticator refuses expired,
+  unknown, empty, one-character-changed, claimed-identity and whitespace-altered tokens with one message and compares SHA-256 digests with `hmac.compare_digest` against every entry; on real PostgreSQL, unknown and disabled
+  service identities raise the same `UnknownServiceIdentity`, an empty source set loads as no sources, principals are validated before any write, and the column checks refuse whitespace, invisible characters, `public` and
+  platform principals. Mutation checks: 29 mutants of the security rules, 28 caught by a failing test, one equivalent (see the PR). Not verified here: the `ci` job (recorded on the PR); the end-to-end look-alike `no_grant`
+  decision (M03-2); real directory and token adapters (deployment, after the owner's caller-authentication decision).
 
 ## Follow-ups
 

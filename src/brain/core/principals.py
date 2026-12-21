@@ -20,6 +20,20 @@ own (``service`` for service identities, ``user`` for people); connectors may no
 (``brain.core.connector_api`` enforces that), but the grammar itself accepts ``service:`` and
 ``user:`` principals for the core.
 
+Principal ids are unique across all instances of one connector type: two sources of the same
+type never produce the same principal for different groups or users. An id carries the scope that
+makes it unique (an organisation prefix for a code-hosting team, ``github:team/<org>/<team>``, or
+a server-scoped group for a file share, ``fs:gid/<server>/<gid>``); each connector item defines
+its own id shapes. Each namespace belongs to one connector type (the M02-2 registry), so where one
+directory group grants access in two source systems, a mapping provider maps it to one principal
+in each namespace; no namespace is shared to save a mapping entry.
+
+A :class:`Subject` is who a caller is in principal terms: a service identity or a user, with its
+own platform principal (``service:name/<name>`` or ``user:id/<id>``) always among its principals
+and ``public`` never among them. A subject holding only its own principal is valid; it is
+entitled to nothing but what ``brain.permissions`` finds ``public``. Whether a subject may see an
+item is decided only in ``brain.permissions``.
+
 Error messages are fixed text: they never carry the rejected value.
 """
 
@@ -27,7 +41,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Literal
 
 PUBLIC = "public"
 # `public` is the bare token; `service` and `user` belong to the platform (M03-1).
@@ -141,3 +157,69 @@ class Principal:
 def parse_principal(value: str) -> Principal:
     """Return the :class:`Principal` for ``value``; raise :class:`InvalidPrincipal` otherwise."""
     return Principal(value)
+
+
+SERVICE_NAMESPACE = "service"
+USER_NAMESPACE = "user"
+SubjectKind = Literal["service", "user"]
+
+
+def own_principal(kind: str, identity: str) -> Principal:
+    """The platform principal of a subject: ``service:name/<identity>`` or ``user:id/<identity>``.
+
+    A service name is a name (``[a-z][a-z0-9-]{0,31}``, ASCII); a user identity is any valid
+    principal id. Nothing is normalised: an identity that does not fit is refused.
+    """
+    if type(identity) is not str or type(kind) is not str:
+        raise InvalidPrincipal("a subject kind and identity must be strings")
+    if kind == SERVICE_NAMESPACE:
+        if not is_name(identity):
+            raise InvalidPrincipal("a service identity name is not a valid name")
+        return Principal(f"{SERVICE_NAMESPACE}:name/{identity}")
+    if kind == USER_NAMESPACE:
+        return Principal(f"{USER_NAMESPACE}:id/{identity}")
+    raise InvalidPrincipal("a subject kind is service or user")
+
+
+def _subject_principal(value: object, own: Principal) -> Principal:
+    if type(value) is not Principal:
+        raise InvalidPrincipal("a subject's principals must be Principal values")
+    # Parsed again from its string: the fields of a given Principal could have been altered.
+    principal = Principal(value.value)
+    if principal.is_public:
+        raise InvalidPrincipal("a subject never holds public: public items need no principal")
+    if principal.namespace in RESERVED_NAMESPACES and principal != own:
+        raise InvalidPrincipal("a subject holds no platform principal but its own")
+    return principal
+
+
+@dataclass(frozen=True, init=False)
+class Subject:
+    """Who a caller is in principal terms. ``repr`` hides the identity and the principals.
+
+    The constructor adds the subject's own principal and never adds ``public``. Refused
+    (:class:`InvalidPrincipal`, fixed text): a kind other than ``service`` or ``user``, an identity
+    that does not form a valid own principal, a principal given as a string or other non-
+    ``Principal`` value, ``public``, and a ``service:`` or ``user:`` principal other than the
+    subject's own (a user can never hold a service identity's principal, nor the reverse).
+    """
+
+    kind: SubjectKind
+    identity: str
+    principals: frozenset[Principal]
+
+    def __init__(self, kind: SubjectKind, identity: str, principals: Iterable[Principal]) -> None:
+        own = own_principal(kind, identity)
+        if isinstance(principals, (str, bytes, bytearray)) or not isinstance(principals, Iterable):
+            raise InvalidPrincipal("a subject's principals must be a collection of principals")
+        held = frozenset(_subject_principal(value, own) for value in principals) | {own}
+        object.__setattr__(self, "kind", kind)
+        object.__setattr__(self, "identity", identity)
+        object.__setattr__(self, "principals", held)
+
+    @property
+    def own_principal(self) -> Principal:
+        return own_principal(self.kind, self.identity)
+
+    def __repr__(self) -> str:
+        return f"<Subject {self.kind} {len(self.principals)} principals>"
