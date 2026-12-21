@@ -54,8 +54,8 @@ def root_ok(root: object) -> bool:
     if any(segment in ("", ".", "..") for segment in root[1:].split("/")):
         return False
     return not any(
-        root == system or root.startswith(system + "/") or system.startswith(root + "/")
-        for system in FORBIDDEN
+        root == forbidden or root.startswith(forbidden + "/") or forbidden.startswith(root + "/")
+        for forbidden in FORBIDDEN
     )
 
 

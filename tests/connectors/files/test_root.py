@@ -237,42 +237,49 @@ async def test_realpath_failing_is_root_unavailable(
 async def test_a_cancelled_call_releases_the_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The call is cancelled while its worker thread is opening the root; the descriptor the
+    thread then opens is closed once it finishes. Deterministic: the test waits for a positive
+    "root opened" signal, then for that very descriptor to be released (bounded poll)."""
     layout = _layout(tmp_path)
-    started, gate = threading.Event(), threading.Event()
+    started, gate, opened = threading.Event(), threading.Event(), threading.Event()
+    roots: list[local_fs.Root] = []
     original = local_fs.open_root
 
     def slow(path: str) -> local_fs.Root:
         started.set()
-        gate.wait(5)
-        return original(path)
+        try:
+            gate.wait(5)
+            root = original(path)
+            roots.append(root)
+            return root
+        finally:
+            opened.set()
 
     monkeypatch.setattr(local_fs, "open_root", slow)
     before = open_fds()
-    seen = _targets()
     task = asyncio.ensure_future(support.discover(support.source(layout.root), guard=False))
     assert await asyncio.to_thread(started.wait, 5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     gate.set()
-    for _ in range(200):
-        if open_fds() == before:
+    assert await asyncio.to_thread(opened.wait, 5)
+    (root,) = roots
+    for _ in range(500):
+        if not _still_the_root(root):
             break
         await asyncio.sleep(0.01)
-    assert open_fds() == before, (
-        sorted(set(_targets()) - set(seen)),
-        sorted(set(seen) - set(_targets())),
-    )
+    assert not _still_the_root(root)
+    assert open_fds() == before
 
 
-def _targets() -> list[str]:
-    found = []
-    for name in os.listdir("/proc/self/fd"):
-        try:
-            found.append(os.readlink(f"/proc/self/fd/{name}"))
-        except OSError:
-            continue
-    return found
+def _still_the_root(root: local_fs.Root) -> bool:
+    """Whether ``root.fd`` is still open on the root directory (not closed, not reused)."""
+    try:
+        status = os.fstat(root.fd)
+    except OSError:
+        return False
+    return (status.st_dev, status.st_ino) == (root.dev, root.ino)
 
 
 def test_a_descriptor_that_is_not_the_root_is_refused(tmp_path: Path) -> None:
