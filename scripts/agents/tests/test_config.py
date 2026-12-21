@@ -69,6 +69,19 @@ def test_security_critical_items_use_the_stronger_developer_model():
     assert config.model_for("developer", True) == "opus"
 
 
+# Items that decide who may see content, handle credentials, fetch external URLs, or extend the leak
+# suite (M02-13). Dropping the flag from one of them must be a deliberate change to this list.
+MUST_BE_SECURITY_CRITICAL = (
+    "M04-1", "M04-3", "M04-7", "M04-10", "M05-1", "M05-2", "M05-5", "M05-7", "M06-1", "M06-5",
+    "M08-1", "M08-2", "M08-7", "M09-10", "M09-11", "M10-1", "M10-6", "M10-7", "M10-8", "M12-7",
+)
+
+
+def test_permission_credential_and_fetch_items_stay_security_critical():
+    for key in MUST_BE_SECURITY_CRITICAL:
+        assert config.items[key].security_critical, key
+
+
 def test_lanes_overlap_rules():
     assert lanes_overlap(config, "core", "core")
     assert lanes_overlap(config, "cross", "docs")

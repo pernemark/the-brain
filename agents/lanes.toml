@@ -30,6 +30,7 @@ held_until_merge = [
   "uv.lock",
   "migrations/",
   "AGENTS.md",
+  "src/brain/worker/registry.py",  # every connector and pipeline item appends a registration
 ]
 
 concurrent = [

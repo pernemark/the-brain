@@ -219,19 +219,10 @@ depends = []
 shared = ["AGENTS.md"]
 title = "feat(agents): widen scope to M01-M12 and split M04-M12 into work items"
 
-# ---- M04 -------------------------------------------------------------------------------
+# ---- M04 to M12 --------------------------------------------------------------------------
 
-[[item]]
-key = "M04-1"
-issue = 52
-lane = "core"
-depends = ["M02-7", "M02-12"]
-security_critical = true
-shared = ["pyproject.toml", "uv.lock", "src/brain/config.py"]
-title = "feat(core): SSRF-guarded HTTP fetch layer in connector_api with a replay fake"
-
-# Listed right after M04-1 so the scheduler, which starts ready items in file order, starts them
-# early: M09-1, M04-11, M04-12, M05-7 gate many lanes (pipeline, composition root, Git mirrors, new packages).
+# The scheduler starts ready items in file order. M09-1 and M04-11 come first (they open the new
+# packages and the pipeline); M04-1 next; then M04-12 and M05-7, which gate many lanes.
 
 [[item]]
 key = "M09-1"
@@ -250,6 +241,15 @@ security_critical = true
 title = "feat(core): pluggable job handlers and the pipeline trigger after a sync"
 
 [[item]]
+key = "M04-1"
+issue = 52
+lane = "core"
+depends = ["M02-7", "M02-12"]
+security_critical = true
+shared = ["pyproject.toml", "uv.lock", "src/brain/config.py"]
+title = "feat(core): SSRF-guarded HTTP fetch layer in connector_api with a replay fake"
+
+[[item]]
 key = "M04-12"
 issue = 130
 lane = "worker"
@@ -266,6 +266,8 @@ depends = ["M04-1"]
 security_critical = true
 shared = ["Dockerfile", "src/brain/config.py"]
 title = "feat(core): Git mirror store in connector_api with guarded clone and fetch"
+
+# ---- M04 -------------------------------------------------------------------------------
 
 [[item]]
 key = "M04-2"
@@ -296,8 +298,9 @@ title = "feat(connector/web): web connector with link following and change detec
 key = "M04-5"
 issue = 56
 lane = "connector/web"
-depends = ["M04-4", "M02-7", "M02-12"]
+depends = ["M04-4", "M02-7", "M02-12", "M04-12"]
 security_critical = true
+shared = ["src/brain/worker/registry.py"]
 title = "test(connector/web): contract kit and scheduled sync against a local static server"
 
 [[item]]
@@ -320,8 +323,9 @@ title = "feat(connector/files): POSIX ACL and owner mapping to fs: principals"
 key = "M04-8"
 issue = 59
 lane = "connector/files"
-depends = ["M04-7", "M02-7", "M02-12"]
+depends = ["M04-7", "M02-7", "M02-12", "M04-12"]
 security_critical = true
+shared = ["src/brain/worker/registry.py"]
 title = "feat(connector/files): renames, deletes and permission changes on scheduled sync"
 
 [[item]]
@@ -388,8 +392,9 @@ title = "feat(connector/github): GitHub App authentication with installation tok
 key = "M05-6"
 issue = 67
 lane = "connector/github"
-depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M05-8"]
+depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M05-8", "M04-12"]
 security_critical = true
+shared = ["src/brain/worker/registry.py"]
 title = "test(connector/github): synthetic organisation fixtures and the contract kit"
 
 [[item]]
@@ -422,8 +427,9 @@ title = "feat(connector/confluence): Data Center REST client and space, page, at
 key = "M06-3"
 issue = 70
 lane = "connector/confluence"
-depends = ["M06-2", "M02-7", "M02-12"]
+depends = ["M06-2", "M02-7", "M02-12", "M04-12"]
 security_critical = true
+shared = ["src/brain/worker/registry.py"]
 title = "test(connector/confluence): synthetic fixtures, contract kit and restriction changes"
 
 [[item]]
@@ -456,8 +462,9 @@ title = "feat(connector/jira): Data Center REST client and project, issue, comme
 key = "M06-7"
 issue = 74
 lane = "connector/jira"
-depends = ["M06-6", "M02-7", "M02-12"]
+depends = ["M06-6", "M02-7", "M02-12", "M04-12"]
 security_critical = true
+shared = ["src/brain/worker/registry.py"]
 title = "test(connector/jira): synthetic fixtures, contract kit, moves and security changes"
 
 [[item]]
@@ -532,6 +539,7 @@ key = "M08-1"
 issue = 83
 lane = "core"
 depends = []
+security_critical = true
 shared = ["src/brain/config.py", "pyproject.toml", "uv.lock"]
 title = "feat(core): embeddings adapter over one HTTP interface with a deterministic fake"
 
@@ -842,7 +850,7 @@ title = "feat(operations): reindex a source from the catalog and content store"
 key = "M12-5"
 issue = 121
 lane = "operations"
-depends = ["M09-1", "M02-6"]
+depends = ["M09-1", "M02-6", "M08-2", "M09-10"]
 security_critical = true
 shared = ["migrations/"]
 title = "feat(operations): retire a collection, invisible at once with coverage kept"
@@ -851,7 +859,7 @@ title = "feat(operations): retire a collection, invisible at once with coverage 
 key = "M12-6"
 issue = 122
 lane = "operations"
-depends = ["M12-5"]
+depends = ["M12-5", "M08-3", "M05-7", "M08-5"]
 security_critical = true
 shared = ["src/brain/config.py"]
 title = "feat(operations): purge of deleted and retired content under a retention policy"
@@ -895,7 +903,7 @@ title = "feat(api): rate limit before authentication and request metrics"
 key = "M12-11"
 issue = 127
 lane = "operations"
-depends = ["M09-1", "M04-12"]
+depends = ["M09-1", "M04-12", "M10-7"]
 security_critical = true
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(operations): Kubernetes and OpenShift manifests with a separate migration job"

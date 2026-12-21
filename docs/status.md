@@ -35,10 +35,10 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M04-2 | #53 | `connector/web` | M02-7, M02-12 | yes | crawl scope rules, URL normalisation and de-duplication |
 | M04-3 | #54 | `connector/web` | M04-1, M04-2, M02-7, M02-12 | yes | robots.txt, sitemaps and per-host politeness |
 | M04-4 | #55 | `connector/web` | M04-3, M02-7, M02-12 | yes | web connector with link following and change detection |
-| M04-5 | #56 | `connector/web` | M04-4, M02-7, M02-12 | yes | contract kit and scheduled sync against a local static server |
+| M04-5 | #56 | `connector/web` | M04-4, M02-7, M02-12, M04-12 | yes | contract kit and scheduled sync against a local static server |
 | M04-6 | #57 | `connector/files` | M02-7, M02-12 | yes | local file share with contained paths and change detection |
 | M04-7 | #58 | `connector/files` | M04-6, M02-7, M02-12 | yes | POSIX ACL and owner mapping to fs: principals |
-| M04-8 | #59 | `connector/files` | M04-7, M02-7, M02-12 | yes | renames, deletes and permission changes on scheduled sync |
+| M04-8 | #59 | `connector/files` | M04-7, M02-7, M02-12, M04-12 | yes | renames, deletes and permission changes on scheduled sync |
 | M04-9 | #60 | `infra` | - | - | Samba stand-in and the Tika and Zoekt services in Compose and CI |
 | M04-10 | #61 | `connector/files` | M04-8, M04-9, M02-7, M02-12, M04-1 | yes | SMB backend with SMB-style ACL mapping against Samba |
 | M04-11 | #129 | `core` | M02-6 | yes | pluggable job handlers and the pipeline trigger after a sync |
@@ -48,16 +48,16 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M05-3 | #64 | `connector/github` | M05-1, M05-2, M02-7, M02-12 | yes | discover and changes for repositories and their renames |
 | M05-4 | #65 | `connector/github` | M05-3, M02-7, M02-12, M05-7 | yes | default-branch commits and files with SHA-pinned reads |
 | M05-5 | #66 | `connector/github` | M05-2, M02-7, M02-12 | yes | GitHub App authentication with installation tokens |
-| M05-6 | #67 | `connector/github` | M05-4, M05-5, M02-7, M02-12, M05-8 | yes | synthetic organisation fixtures and the contract kit |
+| M05-6 | #67 | `connector/github` | M05-4, M05-5, M02-7, M02-12, M05-8, M04-12 | yes | synthetic organisation fixtures and the contract kit |
 | M05-7 | #131 | `core` | M04-1 | yes | Git mirror store in connector_api with guarded clone and fetch |
 | M05-8 | #132 | `connector/github` | M05-3, M02-7, M02-12 | yes | pull request and issue text with their permissions |
 | M06-1 | #68 | `connector/confluence` | M02-7, M02-12 | yes | space permissions and page restrictions to principals |
 | M06-2 | #69 | `connector/confluence` | M04-1, M06-1, M02-7, M02-12 | yes | Data Center REST client and space, page, attachment sync |
-| M06-3 | #70 | `connector/confluence` | M06-2, M02-7, M02-12 | yes | synthetic fixtures, contract kit and restriction changes |
+| M06-3 | #70 | `connector/confluence` | M06-2, M02-7, M02-12, M04-12 | yes | synthetic fixtures, contract kit and restriction changes |
 | M06-4 | #71 | `connector/confluence` | M06-3, M02-7, M02-12 | yes | contract kit against a Confluence Data Center container (owner gate) |
 | M06-5 | #72 | `connector/jira` | M02-7, M02-12 | yes | project roles and issue security to principals |
 | M06-6 | #73 | `connector/jira` | M04-1, M06-5, M02-7, M02-12 | yes | Data Center REST client and project, issue, comment, link sync |
-| M06-7 | #74 | `connector/jira` | M06-6, M02-7, M02-12 | yes | synthetic fixtures, contract kit, moves and security changes |
+| M06-7 | #74 | `connector/jira` | M06-6, M02-7, M02-12, M04-12 | yes | synthetic fixtures, contract kit, moves and security changes |
 | M06-8 | #75 | `connector/jira` | M06-7, M02-7, M02-12 | yes | contract kit against a Jira Data Center container (owner gate) |
 | M07-1 | #76 | `extraction` | M02-5 | - | document model with anchors and the extractor adapter with a fake |
 | M07-2 | #77 | `extraction` | M07-1, M04-11, M04-12 | - | extraction records, failure records and the extract job |
@@ -66,7 +66,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M07-5 | #80 | `extraction` | M07-2 | - | Docling extractor for PDF, Office and slides with anchors |
 | M07-6 | #81 | `extraction` | M07-5 | - | OCR for scanned PDFs and images with page anchors |
 | M07-7 | #82 | `extraction` | M07-4, M07-6 | - | verifiable excerpts at an anchor for scanned PDFs and slide decks |
-| M08-1 | #83 | `core` | - | - | embeddings adapter over one HTTP interface with a deterministic fake |
+| M08-1 | #83 | `core` | - | yes | embeddings adapter over one HTTP interface with a deterministic fake |
 | M08-2 | #84 | `permissions` | M03-4 | yes | index filter terms and per-hit verification for search paths |
 | M08-3 | #85 | `search` | M07-2, M08-1, M08-2, M04-11, M04-12 | yes | OpenSearch document index with keyword and vector fields, rebuildable |
 | M08-4 | #86 | `search` | M08-3 | yes | hybrid keyword and vector query with permission filtering on every hit |
@@ -105,13 +105,13 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-2 | #118 | `operations` | M12-1 | - | ingestion lag per connector, revocations included, and cost |
 | M12-3 | #119 | `operations` | M12-1, M02-6, M03-4 | yes | coverage-gap report per source and collection |
 | M12-4 | #120 | `operations` | M09-1, M08-3, M08-5, M04-11, M04-12, M08-9 | yes | reindex a source from the catalog and content store |
-| M12-5 | #121 | `operations` | M09-1, M02-6 | yes | retire a collection, invisible at once with coverage kept |
-| M12-6 | #122 | `operations` | M12-5 | yes | purge of deleted and retired content under a retention policy |
+| M12-5 | #121 | `operations` | M09-1, M02-6, M08-2, M09-10 | yes | retire a collection, invisible at once with coverage kept |
+| M12-6 | #122 | `operations` | M12-5, M08-3, M05-7, M08-5 | yes | purge of deleted and retired content under a retention policy |
 | M12-7 | #123 | `core` | M02-12 | yes | per-source secret allow-list bound by the operator |
 | M12-8 | #124 | `operations` | M09-1, M12-7 | yes | source onboarding with validation, secret binding and dry run |
 | M12-9 | #125 | `core` | M02-6 | - | stale sync-run sweep and retention of finished jobs |
 | M12-10 | #126 | `api` | M10-1 | yes | rate limit before authentication and request metrics |
-| M12-11 | #127 | `operations` | M09-1, M04-12 | yes | Kubernetes and OpenShift manifests with a separate migration job |
+| M12-11 | #127 | `operations` | M09-1, M04-12, M10-7 | yes | Kubernetes and OpenShift manifests with a separate migration job |
 
 
 ## Evidence
@@ -343,7 +343,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
   Mutation checks: 48 mutants of the engine (listed in the PR body), each applied alone against the tests of its module and restored; 8 first survived (the three redundant terms of the snapshot comparison, the unknown-asset branch of the evidence-only path, cancellation in reconcile, evidence on a deleted asset's failure record, a checkpoint saved after the commit, a no-progress loop that hung instead of failing); a test was added for each and all are now killed. Cron, scheduler and evidence-normalisation mutants were run in the commits that introduced them.
   Decisions not fixed by the work file, for the Architect: see the PR body, "Decisions (please check)". Not verified here: a real connector, a real object store, a real identity provider, load at the sizes of the spec, and the follow-ups below (purge, the sweep of a stale `running` run row, the lag metrics).
 
-- **M02-13 Implemented** (issue #51, PR #128, branch `m02-13-widen-scope`): `[scope] milestones` widened to M01 to M12 by the owner, parallel limits raised (Developer 6, Reviewer 5, Architect 3, Security Reviewer 2), 81 work items for M04 to M12 with issues #52 to #127 and #129 to #133, lanes `worker`, `relationships`, `references`, `mcp`, `evaluation` and `operations`, and `src/brain/worker/registry.py` a shared file. The second round (after the Architect review FAIL at 2e8d4d8) added M04-11 (pluggable job handlers and the pipeline trigger), M04-12 (the `brain.worker` composition root), M05-7 (the Git mirror store), M05-8 (pull request and issue text) and M08-9 (index rebuild). Evidence: `python3 -m pytest scripts/agents/tests -q` passes; a separate check found every dependency and lane known, every item with a unique issue and no cycle (longest chain from today's state: 11 items); `python3 -I scripts/agents/schedule.py --repo pernemark/the-brain --available opus,sonnet,haiku` from the head printed `prepare` lines for M09-1, M04-9, M07-1 and M08-1 only (the items whose dependencies have merged) besides the lines for open pull requests; each of the 81 issues was read back (title, labels, milestone, body). No product code changed.
+- **M02-13 Implemented** (issue #51, PR #128, branch `m02-13-widen-scope`): `[scope] milestones` widened to M01 to M12 by the owner, parallel limits raised (Developer 6, Reviewer 5, Architect 3, Security Reviewer 2), 81 work items for M04 to M12 with issues #52 to #127 and #129 to #133, lanes `worker`, `relationships`, `references`, `mcp`, `evaluation` and `operations`, and `src/brain/worker/registry.py` a shared file. The second round (after the Architect review FAIL at 2e8d4d8) added M04-11 (pluggable job handlers and the pipeline trigger), M04-12 (the `brain.worker` composition root), M05-7 (the Git mirror store), M05-8 (pull request and issue text) and M08-9 (index rebuild); the third round (after the reviews FAIL at ece75de) has the item that completes each connector type (M04-5, M04-8, M05-6, M06-3, M06-7) register it in `src/brain/worker/registry.py`, now held until merge. Evidence: `python3 -m pytest scripts/agents/tests -q` passes; a separate check found every dependency and lane known, every item with a unique issue and no cycle (longest chain from today's state: 11 items; M09-1 and M04-11 listed before M04-1); `python3 -I scripts/agents/schedule.py --repo pernemark/the-brain --available opus,sonnet,haiku` from the head printed `prepare` lines for M09-1, M04-9, M07-1 and M08-1 only (the items whose dependencies have merged) besides the lines for open pull requests; each of the 81 issues was read back (title, labels, milestone, body). No product code changed.
 
 ## Follow-ups
 
