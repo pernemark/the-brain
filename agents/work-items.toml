@@ -99,7 +99,7 @@ title = "feat(core): durable PostgreSQL job queue with leases, retries and resta
 key = "M02-5"
 issue = 15
 lane = "core"
-depends = ["M02-2", "M02-3", "M02-4", "M02-7"]
+depends = ["M02-2", "M02-3", "M02-4", "M02-7", "M03-2"]
 shared = ["src/brain/config.py", "migrations/"]
 title = "feat(core): scheduler with per-source cron, checkpoints, idempotent backfill and full reconciliation"
 
@@ -124,7 +124,7 @@ title = "feat(permissions): effective-permission evaluation with freshness windo
 key = "M03-3"
 issue = 18
 lane = "api"
-depends = ["M03-2"]
+depends = ["M03-2", "M02-7"]
 security_critical = true
 title = "feat(api): run identity and scope intersection for unattended and user-initiated lookups"
 
@@ -172,7 +172,7 @@ issue = 34
 lane = "core"
 depends = ["M02-2"]
 security_critical = true
-title = "Close contract-kit gaps from the M02-2 reviews"
+title = "feat(core): close contract-kit gaps from the M02-2 reviews"
 
 [[item]]
 key = "M02-8"
@@ -180,3 +180,10 @@ issue = 35
 lane = "cross"
 depends = ["M02-2"]
 title = "docs(work): amend work files after the M02-2 reviews"
+
+[[item]]
+key = "M02-9"
+issue = 39
+lane = "cross"
+depends = ["M02-2"]
+title = "docs(work): amend work files after the M03-1 and M02-3 reviews"
