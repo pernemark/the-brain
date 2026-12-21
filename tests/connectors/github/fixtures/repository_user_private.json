@@ -1,0 +1,33 @@
+{
+  "id": 1002,
+  "node_id": "SYNTHETIC-NODE-R1002",
+  "name": "synthetic-personal",
+  "full_name": "synthetic-user-9/synthetic-personal",
+  "private": true,
+  "owner": {
+    "login": "synthetic-user-9",
+    "id": 9,
+    "node_id": "SYNTHETIC-NODE-U9",
+    "html_url": "https://code.example.test/synthetic-user-9",
+    "type": "User",
+    "site_admin": false
+  },
+  "html_url": "https://code.example.test/synthetic-user-9/synthetic-personal",
+  "description": "Synthetic repository for tests.",
+  "fork": false,
+  "url": "https://api.code.example.test/repos/synthetic-user-9/synthetic-personal",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2026-05-01T00:00:00Z",
+  "pushed_at": "2026-05-01T00:00:00Z",
+  "default_branch": "main",
+  "archived": false,
+  "disabled": false,
+  "visibility": "private",
+  "permissions": {
+    "admin": false,
+    "maintain": false,
+    "push": false,
+    "triage": false,
+    "pull": true
+  }
+}

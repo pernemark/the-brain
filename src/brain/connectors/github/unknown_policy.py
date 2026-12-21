@@ -1,0 +1,57 @@
+"""The fixed messages of the GitHub permission mapping, and the one way it fails (spec D5).
+
+Every failure of the mapping is :class:`PermissionUnknown` with one of :data:`MESSAGES`. A message
+is fixed text: it never carries a host, an id, a login, a field value or any other payload text,
+because ``CheckedConnector`` passes a ``ConnectorError``'s message through unchanged ("Connector
+items" rule 7). The mapping raises outside any ``except`` block, so no exception is chained to
+one that could hold a payload value.
+"""
+
+from __future__ import annotations
+
+from brain.core.connector_api import PermissionUnknown
+
+HOST = "the configured GitHub host is not a canonical host name"
+ID = "a GitHub account, team, organisation or repository id is not valid"
+FLAG = "a GitHub mapping flag is not exactly a bool"
+REPOSITORY = "the GitHub repository record is not readable"
+OTHER_REPOSITORY = "the GitHub repository record belongs to another repository"
+VISIBILITY = "the GitHub repository visibility is unknown or inconsistent"
+OWNER = "the GitHub repository owner is of an unknown type"
+LISTING = "a GitHub listing the repository needs is missing, incomplete or not readable"
+LISTING_SIZE = "a GitHub listing holds too many entries"
+COLLABORATOR = "a GitHub collaborator entry is not readable or inconsistent"
+ACCOUNT_TYPE = "a GitHub collaborator is of an account type that grants unknown access"
+TEAM = "a GitHub repository team entry is not readable or inconsistent"
+ACCESS = "a GitHub read access answer is unknown or inconsistent"
+USER_TEAMS = "a GitHub repository owned by a user account lists teams"
+TREE = "the GitHub team tree is missing, not readable or inconsistent"
+OTHER_ORG = "the GitHub team tree belongs to another organisation"
+TOO_MANY = "the GitHub repository has too many readers"
+READ_AT = "the GitHub permission read time is not valid"
+
+MESSAGES: tuple[str, ...] = (
+    HOST,
+    ID,
+    FLAG,
+    REPOSITORY,
+    OTHER_REPOSITORY,
+    VISIBILITY,
+    OWNER,
+    LISTING,
+    LISTING_SIZE,
+    COLLABORATOR,
+    ACCOUNT_TYPE,
+    TEAM,
+    ACCESS,
+    USER_TEAMS,
+    TREE,
+    OTHER_ORG,
+    TOO_MANY,
+    READ_AT,
+)
+
+
+def unknown(message: str) -> PermissionUnknown:
+    """The error to raise for ``message``, one of :data:`MESSAGES`."""
+    return PermissionUnknown(message)
