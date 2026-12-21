@@ -5,14 +5,17 @@ time). Each runner loops: ``jobs.lease`` (any kind, or only ``kinds``), run the 
 ``complete`` it, or ``fail`` it with a safe error text. A job whose kind has no handler fails with
 ``no handler`` (it is retried like any other failure, so a worker that has the handler can still
 take it); the worker keeps running. The runners hold a database connection only for each queue call,
-never while a handler runs, so ``concurrency`` is not tied to the pool size: whoever sets it (M02-5)
-bounds it by the pool. It must be an ``int`` of at least 1, else ``ValueError``.
+never while a handler runs, except that the heartbeat takes one for a single statement every
+``heartbeat_seconds`` (it waits only for a connection, never for a lock, as long as the handler
+does not touch its own ``jobs`` row), so whoever sets ``concurrency`` (M02-5) bounds it by the pool.
+It must be an ``int`` of at least 1, else ``ValueError``.
 
 While a handler runs, a heartbeat task extends the lease every ``heartbeat_seconds`` (through the
 injected ``sleep``). If the heartbeat finds the lease lost (it expired or another worker took the
 job), the handler is cancelled and the job is neither completed nor failed: it is not this
 worker's any more. A handler must still be idempotent (D8): a job whose worker crashed, or whose
-lease expired while the database was unreachable, runs again.
+lease expired while the database was unreachable (two missed beats while a handler holds the pool),
+runs again.
 
 What is recorded and logged about a failure is the exception's class name, never its text, ``repr``,
 traceback, ``__cause__`` or ``__context__`` (a connector's ``ConnectorError`` text or an adapter

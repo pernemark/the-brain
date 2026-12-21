@@ -30,6 +30,7 @@ from brain.core.connector_api import (
     ItemDenied,
     ItemGone,
     ItemRef,
+    ItemTooLarge,
     PermissionEvidence,
     PermissionUnknown,
     SecretReader,
@@ -210,7 +211,9 @@ class FakeConnector:
         if external_id in self.backend.failing:
             raise ConnectorError("the item could not be fetched")
         if len(item.content) > source.limits.max_item_bytes:
-            raise ConnectorError("the item exceeds the size limit")
+            # What a real connector does when the source reports a size over the limit: raise
+            # early, before reading the content (the core raises its own with fixed text).
+            raise ItemTooLarge("the item exceeds the size limit")
         revision = revision_of(item.content)
         return FetchedItem(
             ref=ItemRef(external_id, item.path, revision),

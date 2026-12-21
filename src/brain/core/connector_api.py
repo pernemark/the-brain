@@ -30,6 +30,7 @@ from brain.core.connector_errors import (
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
 from brain.core.connector_protocol import Connector, ConnectorFactory
 from brain.core.connector_registry import CheckedConnector, Registry, get, register
+from brain.core.connector_registry import types as registered_types
 from brain.core.connector_source import Source, SourceLimits
 from brain.core.connector_values import (
     Change,
@@ -78,4 +79,5 @@ __all__ = [
     "get",
     "parse_principal",
     "register",
+    "registered_types",
 ]

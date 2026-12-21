@@ -64,6 +64,7 @@ TABLES = {
         "crawl_status",
         "evidence_id",
         "fetched_at",
+        "reason",
     ],
     "asset_changes": [
         "id",
@@ -74,6 +75,7 @@ TABLES = {
         "new_path",
         "change_key",
         "observed_at",
+        "seq",
     ],
     "permission_evidence": ["id", "asset_id", "status", "principals", "read_at", "recorded_at"],
 }
@@ -188,8 +190,8 @@ def test_source_revisions_are_unique_per_asset_only(pg_conn: Conn) -> None:
     violates(
         pg_conn,
         "asset_revisions_asset_revision_key",
-        "INSERT INTO asset_revisions (asset_id, source_revision, crawl_status) "
-        "VALUES (%s, 'r1', 'failed')",
+        "INSERT INTO asset_revisions (asset_id, source_revision, crawl_status, reason) "
+        "VALUES (%s, 'r1', 'failed', 'x')",
         (one,),
     )
 
@@ -296,8 +298,8 @@ def test_a_hash_longer_than_64_characters_is_rejected(pg_conn: Conn) -> None:
 def test_a_revision_that_was_not_fetched_has_no_hash(pg_conn: Conn, status: str) -> None:
     asset = new_asset(pg_conn, new_source(pg_conn))
     pg_conn.execute(
-        "INSERT INTO asset_revisions (asset_id, source_revision, crawl_status) "
-        "VALUES (%s, 'r', %s)",
+        "INSERT INTO asset_revisions (asset_id, source_revision, crawl_status, reason) "
+        "VALUES (%s, 'r', %s, 'x')",
         (asset, status),
     )
 
@@ -307,8 +309,8 @@ def test_a_blank_source_revision_is_rejected(pg_conn: Conn) -> None:
     violates(
         pg_conn,
         "asset_revisions_source_revision_not_blank",
-        "INSERT INTO asset_revisions (asset_id, source_revision, crawl_status) "
-        "VALUES (%s, ' ', 'failed')",
+        "INSERT INTO asset_revisions (asset_id, source_revision, crawl_status, reason) "
+        "VALUES (%s, ' ', 'failed', 'x')",
         (asset,),
     )
 
@@ -409,8 +411,8 @@ def test_no_orphan_rows(pg_conn: Conn) -> None:
     violates(
         pg_conn,
         "asset_revisions_asset_fk",
-        "INSERT INTO asset_revisions (asset_id, source_revision, crawl_status) "
-        "VALUES (%s, 'r', 'failed')",
+        "INSERT INTO asset_revisions (asset_id, source_revision, crawl_status, reason) "
+        "VALUES (%s, 'r', 'failed', 'x')",
         (ghost,),
     )
     violates(
@@ -466,8 +468,9 @@ def test_pointers_cannot_name_another_assets_rows(pg_conn: Conn) -> None:
     violates(
         pg_conn,
         "asset_revisions_evidence_fk",
-        "INSERT INTO asset_revisions (asset_id, source_revision, crawl_status, evidence_id) "
-        "VALUES (%s, 'r', 'failed', %s)",
+        "INSERT INTO asset_revisions "
+        "(asset_id, source_revision, crawl_status, evidence_id, reason) "
+        "VALUES (%s, 'r', 'failed', %s, 'x')",
         (mine, foreign_evidence),
     )
     violates(

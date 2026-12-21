@@ -10,12 +10,14 @@ from psycopg_pool import AsyncConnectionPool
 
 from brain.config import Settings
 from brain.testing import services
+from brain.testing.postgres import temporary_database
 from tests.core.content_store_support import (
     S3Backdoor,
     new_bucket_name,
     settings_for,
     write_secrets,
 )
+from tests.core.engine_support import Rig, make_rig
 
 
 @dataclass(frozen=True)
@@ -90,3 +92,17 @@ async def pool(jobs_url: str) -> AsyncIterator[AsyncConnectionPool[psycopg.Async
     await pool.open(wait=True)
     yield pool
     await pool.close()
+
+
+@pytest.fixture
+def engine_url() -> Iterator[str]:
+    """A migrated database of the test's own (the engine tests queue and run real jobs, so no
+    other test's sources, jobs or assets may be in it)."""
+    with temporary_database(services.database_url()) as url:
+        yield url
+
+
+@pytest.fixture
+async def rig(engine_url: str) -> AsyncIterator[Rig]:
+    async with make_rig(engine_url) as made:
+        yield made

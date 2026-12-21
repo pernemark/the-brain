@@ -11,7 +11,7 @@ Nothing in this module logs, and no error message carries a principal or a datab
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -20,6 +20,7 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
+from brain.core.exact_types import is_exactly
 from brain.core.principals import RESERVED_NAMESPACES, InvalidPrincipal, parse_principal
 from brain.core.utc_times import to_utc
 
@@ -34,7 +35,7 @@ class RecordedEvidence:
     is_current: bool
 
 
-def validated_principals(principals: Sequence[str]) -> list[str]:
+def validated_principals(principals: Collection[str]) -> list[str]:
     """The single hook for the principal rules (``brain.core.principals.parse_principal``).
 
     Every principal must parse; one that does not raises :class:`InvalidInput` (fixed text, the
@@ -43,8 +44,10 @@ def validated_principals(principals: Sequence[str]) -> list[str]:
     which may never report one. Nothing is rewritten or interpreted: the strings are stored as
     given, and a valid principal is already in its canonical form.
     """
-    if isinstance(principals, (str, bytes, bytearray)) or not isinstance(principals, Sequence):
-        raise InvalidInput("principals must be a sequence of strings")
+    # Exactly a frozenset, set, tuple or list, by identity (never an ABC `isinstance`, never a
+    # subclass): the object is iterated here, so its own `__iter__` must not be code of a caller.
+    if not is_exactly(principals, frozenset, set, tuple, list):
+        raise InvalidInput("principals must be a collection of strings")
     checked: list[str] = []
     for value in principals:
         try:
@@ -68,25 +71,20 @@ def _checked_read_at(read_at: datetime) -> datetime:
     return normalised
 
 
-async def record(
+async def _write(
     conn: psycopg.AsyncConnection[Any],
     asset_id: UUID,
     status: str,
-    principals: Sequence[str],
+    stored: list[str],
     read_at: datetime,
+    *,
+    not_before_current: bool,
 ) -> RecordedEvidence:
-    """Store one read of an asset's permissions and make it the asset's current evidence.
+    """Insert the row and move the pointer, under the asset row lock (one transaction).
 
-    The row and the pointer change in one transaction. A read older than the one already current
-    is stored but does not become current, so a late, stale report cannot undo a newer one
-    (for example a revocation). Principals other than ``known`` evidence must be empty.
+    With ``not_before_current`` the stored ``read_at`` is the later of ``read_at`` and the current
+    evidence's, so the row is always the same-or-newer and always becomes current.
     """
-    if type(status) is not str or status not in STATUSES:  # exact str: no foreign __eq__
-        raise InvalidInput("unknown evidence status")
-    stored = validated_principals(principals)
-    if status != "known" and stored:
-        raise InvalidInput("principals are only stored with status known")
-    read_at = _checked_read_at(read_at)
     try:
         async with conn.transaction():
             # Lock the asset first, then read the current evidence in a second statement: a join
@@ -104,6 +102,8 @@ async def record(
                 )
                 current = await cursor.fetchone()
                 current_read_at = None if current is None else current[0]
+            if not_before_current and current_read_at is not None:
+                read_at = max(read_at, current_read_at)
             cursor = await conn.execute(
                 "INSERT INTO permission_evidence (asset_id, status, principals, read_at) "
                 "VALUES (%s, %s, %s, %s) RETURNING id",
@@ -122,3 +122,44 @@ async def record(
         # The driver's text echoes the failing row, principals included: say nothing of it.
         raise CatalogError("the database rejected the evidence") from None
     return RecordedEvidence(evidence_id, is_current)
+
+
+async def record(
+    conn: psycopg.AsyncConnection[Any],
+    asset_id: UUID,
+    status: str,
+    principals: Collection[str],
+    read_at: datetime,
+) -> RecordedEvidence:
+    """Store one read of an asset's permissions and make it the asset's current evidence.
+
+    The row and the pointer change in one transaction. A read older than the one already current
+    is stored but does not become current, so a late, stale report cannot undo a newer one
+    (for example a revocation). Principals other than ``known`` evidence must be empty.
+    """
+    if type(status) is not str or status not in STATUSES:  # exact str: no foreign __eq__
+        raise InvalidInput("unknown evidence status")
+    stored = validated_principals(principals)
+    if status != "known" and stored:
+        raise InvalidInput("principals are only stored with status known")
+    read_at = _checked_read_at(read_at)
+    return await _write(conn, asset_id, status, stored, read_at, not_before_current=False)
+
+
+async def record_unreadable(
+    conn: psycopg.AsyncConnection[Any], asset_id: UUID, status: str, now: datetime
+) -> RecordedEvidence:
+    """Record that the permissions could not be read: ``unknown`` or ``error``, no principals.
+
+    The stored ``read_at`` is ``max(now, read_at of the current evidence)``, computed under the
+    asset row lock, so this evidence is the same-or-newer than whatever is current and becomes
+    current every time, whatever the clock skew between a connector and the platform and whatever
+    concurrent writers do. A failure after a grant therefore never leaves the old grant current.
+    This is liveness only, never exposure: unknown evidence reads as no access (D5). ``now`` is the
+    platform's clock; like ``record``, a ``now`` in the future of the real clock is refused.
+
+    It does not call :func:`record`: the two share only the private writer.
+    """
+    if type(status) is not str or status not in ("unknown", "error"):
+        raise InvalidInput("unreadable evidence is unknown or error")
+    return await _write(conn, asset_id, status, [], _checked_read_at(now), not_before_current=True)

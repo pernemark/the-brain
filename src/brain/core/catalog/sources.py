@@ -31,6 +31,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from brain.core.catalog.errors import InvalidInput, SourceConflict
+from brain.core.principals import is_name
 from brain.core.secret_refs import is_secret_name
 
 _SECRET_KEY = re.compile(r"password|passwd|secret|token|api[_-]?key|private[_-]?key|credential")
@@ -143,8 +144,13 @@ async def upsert(
     Applying the same call again changes nothing but ``updated_at``. A different connector type for
     an existing name raises :class:`SourceConflict`.
     """
-    if not name.strip() or not connector_type.strip():
-        raise InvalidInput("source name and connector type must not be blank")
+    if not name.strip():
+        raise InvalidInput("source name must not be blank")
+    # The grammar of the connector registry and of `BRAIN_PERMISSION_FRESHNESS__<type>`: a source
+    # stored as `Wiki` or ` wiki` could never match its type's freshness override and would
+    # silently get the default window (M03-2 Security note 5).
+    if not is_name(connector_type):
+        raise InvalidInput("connector type must match [a-z][a-z0-9-]{0,31}")
     stored = {} if config is None else config
     _check_config(stored)
     async with conn.transaction():
@@ -175,18 +181,32 @@ async def get_by_name(conn: psycopg.AsyncConnection[Any], name: str) -> Source |
     return None if row is None else _source(row)
 
 
+async def list_enabled(conn: psycopg.AsyncConnection[Any]) -> list[Source]:
+    """Every enabled source, by name."""
+    cursor = await conn.execute(f"SELECT {_COLUMNS} FROM sources WHERE enabled ORDER BY name")
+    return [_source(row) for row in await cursor.fetchall()]
+
+
 async def upsert_collection(
-    conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str, name: str
+    conn: psycopg.AsyncConnection[Any],
+    source_id: UUID,
+    external_id: str,
+    name: str | None = None,
 ) -> Collection:
-    """Create the collection ``(source_id, external_id)`` or update its name; idempotent."""
+    """Create the collection ``(source_id, external_id)`` or update its name; idempotent.
+
+    ``name=None`` keeps a stored name and names a new collection by its external id (a sync's
+    change carries the collection's id but not its name; ``discover`` reports the name).
+    """
     if not external_id.strip():
         raise InvalidInput("collection external id must not be blank")
     async with conn.transaction():
         cursor = await conn.execute(
             "INSERT INTO collections (source_id, external_id, name) VALUES (%s, %s, %s) "
-            "ON CONFLICT (source_id, external_id) DO UPDATE SET name = EXCLUDED.name "
+            "ON CONFLICT (source_id, external_id) DO UPDATE SET "
+            "name = coalesce(%s, collections.name) "
             "RETURNING id, source_id, external_id, name",
-            (source_id, external_id, name),
+            (source_id, external_id, external_id if name is None else name, name),
         )
         row = await cursor.fetchone()
     assert row is not None  # an upsert always returns its row

@@ -5,7 +5,28 @@ runs in its own transaction (a savepoint when the caller already has one). Nothi
 may see content: evidence is stored as reported and read only by ``brain.permissions`` (ADR 0003).
 """
 
-from brain.core.catalog import assets, errors, evidence, revisions, sources
+from brain.core.catalog import (
+    assets,
+    checkpoints,
+    errors,
+    evidence,
+    failures,
+    revisions,
+    runs,
+    snapshot,
+    sources,
+)
 from brain.core.catalog.errors import CatalogError
 
-__all__ = ["CatalogError", "assets", "errors", "evidence", "revisions", "sources"]
+__all__ = [
+    "CatalogError",
+    "assets",
+    "checkpoints",
+    "errors",
+    "evidence",
+    "failures",
+    "revisions",
+    "runs",
+    "snapshot",
+    "sources",
+]

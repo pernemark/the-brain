@@ -38,7 +38,7 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog import revisions
-from brain.core.catalog.errors import InvalidInput, UnknownAsset
+from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
 
 REPORTED_KINDS = ("added", "changed", "renamed", "deleted")
@@ -187,7 +187,18 @@ async def _log(
 
 
 async def apply_change(conn: psycopg.AsyncConnection[Any], change: Change) -> AppliedChange:
-    """Apply one reported change, once per ``(asset, change_key)``, in one transaction."""
+    """Apply one reported change, once per ``(asset, change_key)``, in one transaction.
+
+    A constraint violation of the database is a :class:`CatalogError` with fixed text, never the
+    driver's, which echoes the failing row.
+    """
+    try:
+        return await _apply(conn, change)
+    except psycopg.errors.IntegrityError:
+        raise CatalogError("the database rejected the change") from None
+
+
+async def _apply(conn: psycopg.AsyncConnection[Any], change: Change) -> AppliedChange:
     async with conn.transaction():
         asset = await _lock(conn, change)
         cursor = await conn.execute(

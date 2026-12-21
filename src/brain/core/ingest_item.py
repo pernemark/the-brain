@@ -1,0 +1,149 @@
+"""One change of a sync batch, in the batch transaction (criteria 4 to 6; M01-9 8; M02-8 7).
+
+``handle`` is called with the batch connection, inside the batch transaction, after the source's
+checkpoint row is locked. What happens to a change:
+
+* a key already logged on the asset is a replay: nothing is read or written (D8), counted
+  ``replayed``;
+* ``deleted`` is applied (an observed deletion is never skipped, D13); so is ``ItemGone`` from
+  ``fetch``, under the key ``gone:<change_key>``, derived from the event so a replay is a no-op;
+* any other kind: ``fetch`` (stored with ``put``), then ``permissions()`` whatever ``fetch`` did
+  (a revocation is never missed because the content could not be read), then in the item's savepoint
+  the collection, ``apply_change`` with the revision and the evidence of that read (also for an
+  ``ignored`` change and for a restore);
+* a ``CatalogError`` from that savepoint rolls it back (a restore with it) and the failure record
+  of M01-9 8a runs in a new savepoint: a ``failed`` log row, a ``failed`` revision when the change
+  carries a source revision, and ``error`` evidence (none on a deleted asset).
+
+``ctx.identified`` names the item whose deletion or failure record is running: if either raises, the
+batch rolls back with its checkpoint and the engine writes ``error`` evidence for that item after
+the
+rollback (M02-8 9). Nothing else is caught here: a store error, a database error and cancellation
+all roll the batch back.
+
+Reason codes are class names or fixed codes, never exception text.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from brain.core.catalog import assets, snapshot
+from brain.core.catalog.errors import CatalogError
+from brain.core.connector_api import Change, CheckedConnector, Source
+from brain.core.content_store import ContentStore
+from brain.core.engine_counts import Counts
+from brain.core.engine_reasons import reason_of
+from brain.core.item_reads import GONE, Fetch, Read, fetch_item, read_permissions
+from brain.core.item_writes import (
+    collection_of,
+    record_failure,
+    record_read,
+    revision_for,
+)
+from brain.core.job_types import Clock, read_clock
+
+
+@dataclass
+class Context:
+    source_id: UUID
+    connector: CheckedConnector
+    source: Source
+    store: ContentStore
+    clock: Clock
+    counts: Counts
+    identified: str | None = None
+
+
+async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> None:
+    if await snapshot.key_logged(conn, ctx.source_id, change.external_id, change.change_key):
+        ctx.counts.add("replayed")
+        return
+    if change.kind == "deleted":
+        await _delete(ctx, conn, change, change.change_key)
+        return
+    fetch = await fetch_item(ctx.connector, ctx.source, change.ref, ctx.store)
+    if fetch.status == GONE:
+        ctx.counts.add("gone")
+        await _delete(ctx, conn, change, f"gone:{change.change_key}")
+        return
+    read = await read_permissions(ctx.connector, ctx.source, change.ref, ctx.clock)
+    item = Counts()  # merged only when the item's savepoint committed
+    try:
+        async with conn.transaction():
+            await _apply(ctx, conn, change, fetch, read, item)
+    except CatalogError as error:
+        await _fail(ctx, conn, change, reason_of(error))
+    else:
+        ctx.counts.merge(item)
+
+
+async def _delete(
+    ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change, key: str
+) -> None:
+    ctx.identified = change.external_id
+    async with conn.transaction():
+        applied = await assets.apply_change(
+            conn,
+            assets.Change(ctx.source_id, change.external_id, "deleted", key, path=change.path),
+        )
+    ctx.identified = None
+    ctx.counts.add(applied.kind if applied.kind is not None else "replayed")
+
+
+async def _apply(
+    ctx: Context,
+    conn: psycopg.AsyncConnection[Any],
+    change: Change,
+    fetch: Fetch,
+    read: Read,
+    counts: Counts,
+) -> None:
+    content = fetch.content
+    applied = await assets.apply_change(
+        conn,
+        assets.Change(
+            ctx.source_id,
+            change.external_id,
+            change.kind,
+            change.change_key,
+            path=content.path if content else change.path,
+            title=(content.title if content else None) or change.title,
+            canonical_url=content.canonical_url if content else None,
+            collection_id=await collection_of(conn, ctx.source_id, change.collection_id),
+            revision=revision_for(fetch, change.source_revision),
+        ),
+    )
+    if applied.kind is None or applied.asset_id is None:
+        raise CatalogError("the change was not applied")
+    if not applied.applied and applied.kind != "ignored":
+        counts.add("replayed")  # another run logged this key since the check in handle
+        return
+    counts.add(fetch.status)
+    counts.add(applied.kind)
+    await record_read(conn, applied.asset_id, read, counts)
+
+
+async def _fail(
+    ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change, reason: str
+) -> None:
+    assert change.path is not None  # every change that is not a deletion has a path
+    ctx.identified = change.external_id
+    await record_failure(
+        conn,
+        ctx.source_id,
+        change.external_id,
+        change.change_key,
+        path=change.path,
+        reason=reason,
+        collection_external_id=change.collection_id,
+        title=change.title,
+        source_revision=change.source_revision,
+        now=read_clock(ctx.clock),
+    )
+    ctx.identified = None
+    ctx.counts.add("failed")
