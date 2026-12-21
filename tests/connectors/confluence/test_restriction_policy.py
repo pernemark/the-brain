@@ -15,7 +15,6 @@ import copy
 from typing import Any
 
 import pytest
-from tests.connectors.confluence.builders import state
 
 from brain.connectors.confluence import (
     NO_RESTRICTION,
@@ -25,6 +24,7 @@ from brain.connectors.confluence import (
     with_user_states,
 )
 from brain.core.connector_api import PermissionUnknown
+from tests.connectors.confluence.builders import state
 
 
 def listing(results: list[Any], **extra: Any) -> dict[str, Any]:

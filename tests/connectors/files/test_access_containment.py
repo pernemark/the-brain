@@ -17,10 +17,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.acl_support import acl, acl_supported, set_acl
-from tests.connectors.files.recorder import FDINFO, PROC_FILES, OsRecorder
-from tests.connectors.files.support import OUTSIDE_NAME, file_id, write
 
 from brain.connectors.files import FileShareConnector, local_access, local_proc
 from brain.connectors.files.backend import BackendError, ItemAccess, open_backend
@@ -31,6 +27,10 @@ from brain.core.connector_api import (
     PermissionUnknown,
     Source,
 )
+from tests.connectors.files import support
+from tests.connectors.files.acl_support import acl, acl_supported, set_acl
+from tests.connectors.files.recorder import FDINFO, PROC_FILES, OsRecorder
+from tests.connectors.files.support import OUTSIDE_NAME, file_id, write
 
 pytestmark = pytest.mark.anyio
 HOST = "share.test"

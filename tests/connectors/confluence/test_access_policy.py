@@ -11,20 +11,6 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
-from tests.connectors.confluence.builders import (
-    access,
-    at,
-    grants,
-    group_id,
-    membership,
-    node,
-    site,
-    space,
-    state,
-    user,
-    user_id,
-)
-from tests.connectors.confluence.cases import all_raising, failing
 
 from brain.connectors.confluence import (
     NAMESPACE,
@@ -43,6 +29,20 @@ from brain.core.connector_api import (
     check_namespaces,
 )
 from brain.testing.connector_contract_evidence import check_evidence
+from tests.connectors.confluence.builders import (
+    access,
+    at,
+    grants,
+    group_id,
+    membership,
+    node,
+    site,
+    space,
+    state,
+    user,
+    user_id,
+)
+from tests.connectors.confluence.cases import all_raising, failing
 
 PUBLIC = "public"
 

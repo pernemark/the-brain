@@ -16,23 +16,6 @@ import random
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from tests.connectors.jira.builders import (
-    INSTANCE,
-    actors,
-    comment,
-    grants,
-    group_vis,
-    issue,
-    level,
-    lookup,
-    membership,
-    project,
-    request,
-    role_vis,
-    site,
-    state,
-)
-
 from brain.connectors.jira import (
     NO_SECURITY,
     NO_VISIBILITY,
@@ -49,6 +32,22 @@ from brain.connectors.jira import (
     with_users,
 )
 from brain.core.connector_api import PUBLIC, PermissionUnknown, Principal, check_namespaces
+from tests.connectors.jira.builders import (
+    INSTANCE,
+    actors,
+    comment,
+    grants,
+    group_vis,
+    issue,
+    level,
+    lookup,
+    membership,
+    project,
+    request,
+    role_vis,
+    site,
+    state,
+)
 
 ANON = -1
 APP = "app-k"

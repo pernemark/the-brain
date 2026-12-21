@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, tzinfo
 
+from brain.connectors.confluence import AccessInput, instance_key
+from brain.core.connector_api import ItemGone, PermissionUnknown
 from tests.connectors.confluence.builders import (
     access,
     grants,
@@ -20,9 +22,6 @@ from tests.connectors.confluence.builders import (
     state,
     user,
 )
-
-from brain.connectors.confluence import AccessInput, instance_key
-from brain.core.connector_api import ItemGone, PermissionUnknown
 
 Case = tuple[str, object, type[Exception]]
 

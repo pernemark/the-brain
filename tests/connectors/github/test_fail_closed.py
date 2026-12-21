@@ -15,6 +15,10 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+
+from brain.connectors.github import MAX_PRINCIPALS, MESSAGES, NAMESPACE, TeamTree
+from brain.connectors.github.unknown_policy import READ_AT, TOO_MANY
+from brain.core.connector_api import PUBLIC, PermissionUnknown, check_namespaces
 from tests.connectors.github.hostile import HOSTILE, Case
 from tests.connectors.github.support import (
     ORG_ID,
@@ -32,10 +36,6 @@ from tests.connectors.github.support import (
     user_inputs,
 )
 from tests.connectors.github.support import READ_AT as GIVEN_READ_AT
-
-from brain.connectors.github import MAX_PRINCIPALS, MESSAGES, NAMESPACE, TeamTree
-from brain.connectors.github.unknown_policy import READ_AT, TOO_MANY
-from brain.core.connector_api import PUBLIC, PermissionUnknown, check_namespaces
 
 BUILTIN = frozenset({"read", "triage", "write", "maintain", "admin", "pull", "push"})
 MAX_ID = 2**63 - 1

@@ -14,13 +14,13 @@ import os
 from pathlib import Path
 
 import pytest
-from tests.connectors.files import posix_model as model
-from tests.connectors.files import support
-from tests.connectors.files.support import file_id, umask_zero, write
 
 from brain.connectors.files import FileShareConnector
 from brain.connectors.files.backend import NodeAccess
 from brain.core.connector_api import ItemRef
+from tests.connectors.files import posix_model as model
+from tests.connectors.files import support
+from tests.connectors.files.support import file_id, umask_zero, write
 
 pytestmark = pytest.mark.anyio
 HOST = "share.test"

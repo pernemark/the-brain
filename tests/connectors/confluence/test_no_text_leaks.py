@@ -10,6 +10,16 @@ import itertools
 from collections.abc import Iterator
 
 import pytest
+
+from brain.connectors.confluence import (
+    REASONS,
+    AccessInput,
+    instance_key,
+    map_access,
+    parse_restrictions,
+    with_user_states,
+)
+from brain.core.connector_api import ConnectorError, InvalidValue
 from tests.connectors.confluence.builders import (
     access,
     grants,
@@ -21,16 +31,6 @@ from tests.connectors.confluence.builders import (
     user,
 )
 from tests.connectors.confluence.cases import all_raising
-
-from brain.connectors.confluence import (
-    REASONS,
-    AccessInput,
-    instance_key,
-    map_access,
-    parse_restrictions,
-    with_user_states,
-)
-from brain.core.connector_api import ConnectorError, InvalidValue
 
 _counter = itertools.count()
 

@@ -14,10 +14,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.acl_support import acl, acl_supported, set_acl
-from tests.connectors.files.recorder import OsRecorder
-from tests.connectors.files.support import file_id, is_root, umask_zero, write
 
 from brain.connectors.files import (
     FileShareConnector,
@@ -28,6 +24,10 @@ from brain.connectors.files import (
 )
 from brain.connectors.files.backend import ItemAccess, open_backend
 from brain.core.connector_api import ItemRef, PermissionEvidence, PermissionUnknown, Source
+from tests.connectors.files import support
+from tests.connectors.files.acl_support import acl, acl_supported, set_acl
+from tests.connectors.files.recorder import OsRecorder
+from tests.connectors.files.support import file_id, is_root, umask_zero, write
 
 pytestmark = pytest.mark.anyio
 HOST = "share.test"

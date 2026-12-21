@@ -17,14 +17,14 @@ from typing import Any
 
 import anyio
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.recorder import OsRecorder
-from tests.connectors.files.support import file_id, open_fds, write
 
 from brain.connectors.files import FileShareConnector, local_access, local_proc, local_read
 from brain.connectors.files.backend import BackendFailure, Unreadable
 from brain.connectors.files.errors import ListingFailed
 from brain.core.connector_api import ConnectorError, ItemRef, PermissionUnknown
+from tests.connectors.files import support
+from tests.connectors.files.recorder import OsRecorder
+from tests.connectors.files.support import file_id, open_fds, write
 
 pytestmark = pytest.mark.anyio
 
