@@ -47,7 +47,7 @@ class PermissionEvidence:
         if isinstance(principals, (str, bytes, bytearray)) or not isinstance(principals, Iterable):
             raise InvalidValue("principals must be a collection of principals, not a string")
         parsed = frozenset(_principal(value) for value in principals)
-        aware(read_at, "read_at")
+        read_at = aware(read_at, "read_at")  # a new stdlib UTC datetime, never the connector's
         if read_at > datetime.now(UTC):
             raise InvalidValue("read_at must not be in the future")
         object.__setattr__(self, "principals", parsed)

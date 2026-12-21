@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from brain.core.connector_errors import InvalidValue
 from brain.core.media_types import is_media_type
 from brain.core.principals import INVISIBLE_CODE_POINTS
+from brain.core.utc_times import to_utc
 
 MAX_PATH_LENGTH = 4096
 MAX_URL_LENGTH = 2048
@@ -37,6 +38,8 @@ SLASH_LOOKALIKES = frozenset(
     "\u27cb"  # mathematical rising diagonal
     "\u2f03"  # Kangxi radical slash
 )
+# Characters that read as a full stop: ASCII, ideographic (U+3002) and halfwidth ideographic.
+DOT_LIKE = frozenset(".\u3002\uff61")
 _ASCII_LETTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
@@ -62,13 +65,17 @@ def optional_text(value: object, what: str) -> str | None:
 
 
 def aware(value: object, what: str) -> datetime:
-    """A timezone-aware ``datetime`` of exactly that type.
+    """``value`` as a new stdlib UTC ``datetime`` (:func:`brain.core.utc_times.to_utc`).
 
-    A subclass is refused: it could override comparison and pass a future time as a past one.
+    Refused: anything but exactly a ``datetime`` (a subclass could override comparison and pass a
+    future time as a past one), a naive one, and one whose ``tzinfo`` is not a stdlib
+    ``timezone`` or ``ZoneInfo`` (a ``tzinfo`` subclass could raise or shift the time later).
+    The connector's ``tzinfo`` is never kept: callers store the returned value.
     """
-    if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
-        raise InvalidValue(f"{what} must be a timezone-aware datetime")
-    return value
+    normalised = to_utc(value)
+    if normalised is None:
+        raise InvalidValue(f"{what} must be a timezone-aware datetime with a stdlib tzinfo")
+    return normalised
 
 
 def as_tuple(value: object, item_type: type, what: str) -> tuple[object, ...]:
@@ -95,9 +102,10 @@ def _has_blank_or_hidden(value: str) -> bool:
 
 
 def _bad_segment(segment: str) -> bool:
-    """Empty, only spaces, or only dots once compatibility forms are folded (``.``, ``..``,
-    two fullwidth full stops U+FF0E, one-dot leaders)."""
-    return not segment.strip(" ") or set(unicodedata.normalize("NFKC", segment)) <= {"."}
+    """Empty, or nothing but dots (``.``, U+3002, U+FF61) once spaces and combining marks are set
+    aside: ``.``, ``..``, ``. ``, `` ..``, ``.`` followed by U+0301."""
+    core = "".join(c for c in segment if c != " " and unicodedata.category(c)[0] != "M")
+    return set(core) <= DOT_LIKE
 
 
 def _drive_letter(segment: str) -> bool:
@@ -107,31 +115,46 @@ def _drive_letter(segment: str) -> bool:
 def path(value: object, what: str = "path") -> str:
     """A relative path at the source: ``/``-separated, at most 4096 characters.
 
-    Refused: a leading ``/`` (and ``//``), a trailing ``/``, an empty segment, one of spaces only,
-    or one of dots only after compatibility folding (``.``, ``..``, two U+FF0E); a control
-    character (NUL included), a separator other than the ASCII space (U+2028, U+3000), an
-    invisible character (U+3164); text that is not NFC; a backslash or a character that looks like
-    a slash (:data:`SLASH_LOOKALIKES`); and a first segment that starts with a drive letter (``C:``,
-    ``c:x``). A trailing ``/`` makes an empty last segment: a connector maps a directory-like or
-    root location to a stable name of its own (a web root or ``docs/`` to a fixed segment such as
-    ``index`` or ``docs``), never to an empty one.
+    Refused: text that is not NFC, and anything below in the path as given OR in its NFKC-folded
+    form (so a fullwidth colon, letter or full stop, or U+2100, which folds to ``a/c``, cannot
+    stand in; the folded form is only checked, never required): a leading ``/`` (and ``//``), a
+    trailing ``/``, an empty segment, a segment of nothing but dots once spaces and combining marks
+    are set aside (``.``, ``..``, ``. ``, U+3002); a control character (NUL included), a
+    separator other than the ASCII space (U+2028, U+3000), an invisible character (U+3164); a
+    backslash or a character that looks like a slash (:data:`SLASH_LOOKALIKES`); and a first
+    segment that starts with a drive letter (``C:``, ``c:x``). A trailing ``/`` makes an empty
+    last segment: a connector maps a directory-like or root location to a stable name of its own
+    (a web root or ``docs/`` to a fixed segment such as ``index`` or ``docs``), never to an empty
+    one.
 
     This is a value contract, not a traversal guard: no connector or store builds a filesystem
     path from a source path.
     """
     checked = text(value, what)
-    if len(checked) > MAX_PATH_LENGTH or _has_control(checked):
-        raise InvalidValue(f"{what} is too long or holds a control character")
-    if _has_blank_or_hidden(checked) or not unicodedata.is_normalized("NFC", checked):
-        raise InvalidValue(f"{what} holds a separator or invisible character, or is not NFC")
-    if not SLASH_LOOKALIKES.isdisjoint(checked):
+    if len(checked) > MAX_PATH_LENGTH or not unicodedata.is_normalized("NFC", checked):
+        raise InvalidValue(f"{what} is too long or is not NFC")
+    _check_structure(checked, what)
+    folded = unicodedata.normalize("NFKC", checked)
+    if folded != checked:
+        # The same rules on the compatibility-folded form: a fullwidth colon or letter, U+2100
+        # (folds to ``a/c``) or a fullwidth full stop must not stand in for what is refused.
+        if folded.count("/") != checked.count("/"):
+            raise InvalidValue(f"{what} holds a character that folds to a slash")
+        _check_structure(folded, what)
+    return checked
+
+
+def _check_structure(form: str, what: str) -> None:
+    """The structural rules, applied to the path as given and to its NFKC-folded form."""
+    if _has_control(form) or _has_blank_or_hidden(form):
+        raise InvalidValue(f"{what} holds a control, separator or invisible character")
+    if not SLASH_LOOKALIKES.isdisjoint(form):
         raise InvalidValue(f"{what} holds a backslash or a character that looks like a slash")
-    segments = checked.split("/")
+    segments = form.split("/")
     if any(_bad_segment(segment) for segment in segments):
         raise InvalidValue(f"{what} must be relative, without empty, '.' or '..' segments")
     if _drive_letter(segments[0]):
         raise InvalidValue(f"{what} must not start with a drive letter")
-    return checked
 
 
 def optional_path(value: object, what: str = "path") -> str | None:

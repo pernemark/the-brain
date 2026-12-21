@@ -41,6 +41,7 @@ from brain.core.principals import (
     SubjectKind,
     own_principal,
 )
+from brain.core.utc_times import to_utc
 
 MAPPING_TIMEOUT_SECONDS = 5.0
 AUTHENTICATION_TIMEOUT_SECONDS = 5.0
@@ -82,9 +83,11 @@ class Caller:
 
     def __post_init__(self) -> None:
         own_principal(self.kind, self.identity)  # raises InvalidPrincipal, fixed text
-        expires_at = self.expires_at
-        if type(expires_at) is not datetime or expires_at.utcoffset() is None:
+        # A new stdlib UTC datetime: an adapter's tzinfo could raise or shift the time later.
+        expires_at = to_utc(self.expires_at)
+        if expires_at is None:
             raise InvalidPrincipal("a caller's expires_at must be a timezone-aware datetime")
+        object.__setattr__(self, "expires_at", expires_at)
 
     def __repr__(self) -> str:
         return f"<Caller {self.kind}>"
@@ -168,9 +171,12 @@ async def authenticate(
         async with asyncio.timeout(timeout_seconds) as cm:
             caller: object = await authenticator.authenticate(credentials)
         # Refused if the authenticator swallowed the cancellation and answered after the deadline.
-        if not cm.expired() and type(caller) is Caller and now() < caller.expires_at:
-            # Validated again: the fields of a given Caller could have been altered.
-            return Caller(caller.kind, caller.identity, caller.expires_at)
+        if not cm.expired() and type(caller) is Caller:
+            # Validated again before any use: the fields of a given Caller could have been
+            # altered, and expires_at is compared only once it is a stdlib UTC datetime.
+            checked = Caller(caller.kind, caller.identity, caller.expires_at)
+            if now() < checked.expires_at:
+                return checked
     except Exception:
         pass  # raised below, outside this block: the adapter's error is not even the context
     raise AuthenticationFailed("authentication failed") from None

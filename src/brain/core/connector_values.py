@@ -223,7 +223,8 @@ class FetchedItem:
         relative_path(self.path)
         canonical_url(self.canonical_url)
         optional_text(self.owner, "owner")
-        aware(self.fetched_at, "fetched_at")
+        # Stored as a new stdlib UTC datetime: the connector's tzinfo is never kept.
+        object.__setattr__(self, "fetched_at", aware(self.fetched_at, "fetched_at"))
         object.__setattr__(self, "content_hash", hashlib.sha256(self.content).hexdigest())
 
     @property

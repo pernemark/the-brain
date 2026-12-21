@@ -3,9 +3,10 @@
 The kit never trusts ``==``, ``!=``, ``in`` or ``hash`` on an object a connector made: a ``str``
 subclass can override them and match every expected kind, status, id or collection. So every
 value the kit compares is checked here to be exactly a ``str`` (or ``None`` where the field is
-optional), exactly a ``bool``, or exactly the contract's own type, and every sequence exactly a
-``tuple``. Written independently of the value types' own validation, so a value altered after
-construction (``object.__setattr__``) is caught too. A failure is rule ``value-type``; its message
+optional), exactly a ``bool``, or exactly the contract's own type, every sequence exactly a
+``tuple``, and every time exactly a ``datetime`` with a stdlib ``tzinfo``. Written independently
+of the value types' own validation, so a value altered after construction
+(``object.__setattr__``) is caught too. A failure is rule ``value-type``; its message
 names the field, never the value.
 """
 
@@ -21,6 +22,7 @@ from brain.core.connector_api import (
     FetchedItem,
     ItemRef,
 )
+from brain.core.utc_times import to_utc
 from brain.testing.connector_contract_evidence import ContractFailure
 
 RULE = "value-type"
@@ -110,3 +112,5 @@ def fetched(item: FetchedItem) -> None:
     _text(item.content_hash, "content_hash")
     _text(item.media_type, "media_type")
     _text(item.path, "path")
+    if to_utc(item.fetched_at) is None:
+        raise _fail("fetched_at")
