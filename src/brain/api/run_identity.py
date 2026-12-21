@@ -34,6 +34,8 @@ from typing import Any, Final
 import psycopg
 from fastapi import FastAPI, HTTPException, Request
 
+from brain.api import refusals
+from brain.api.refusals import refusal as _refusal
 from brain.api.run_headers import InvalidRunHeader, bearer_token, run_scope
 from brain.config import Settings
 from brain.core import service_identities
@@ -53,10 +55,11 @@ from brain.permissions import evaluator
 from brain.permissions.scope_policy import EffectiveScope, Entitlement, intersect
 
 SCOPE_INCOMPLETE: Final = "scope_incomplete"
-INVALID_CREDENTIALS: Final = "invalid_credentials"
-FORBIDDEN: Final = "forbidden"
-UNAVAILABLE: Final = "unavailable"
-INVALID_SOURCES: Final = "invalid_sources"
+# The fixed details, under the names they had before ``brain.api.refusals`` held them.
+INVALID_CREDENTIALS: Final = refusals.INVALID_CREDENTIALS
+FORBIDDEN: Final = refusals.FORBIDDEN
+UNAVAILABLE: Final = refusals.UNAVAILABLE
+INVALID_SOURCES: Final = refusals.INVALID_SOURCES
 
 _log = logging.getLogger("brain.api.run_identity")
 
@@ -105,20 +108,6 @@ def database_connections(settings: Settings) -> ConnectionFactory:
 def install(app: FastAPI, config: RunIdentityConfig) -> None:
     """Make :func:`run_context` available to the routes of ``app``."""
     app.state.run_identity = config
-
-
-_HEADERS: Final = {
-    401: {"WWW-Authenticate": "Bearer"},
-}
-_DETAILS: Final = {401: INVALID_CREDENTIALS, 403: FORBIDDEN, 400: INVALID_SOURCES, 503: UNAVAILABLE}
-
-
-def _refusal(status: int) -> HTTPException:
-    """The one fixed answer for ``status``: same body and headers whatever the reason."""
-    headers = _HEADERS.get(status)
-    return HTTPException(
-        status, detail=_DETAILS[status], headers=None if headers is None else dict(headers)
-    )
 
 
 def _unavailable(error: str) -> HTTPException:
