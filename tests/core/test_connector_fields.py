@@ -79,6 +79,24 @@ def test_canonical_url_accepts_ports_from_1_to_65535(good: str) -> None:
     assert fetched(canonical_url=good).canonical_url == good
 
 
+@pytest.mark.parametrize(
+    "netloc",
+    [
+        *("h:0", "h:00", "h:65536", "h:99999", "h:", "h:abc", "h:-1"),
+        *("h:\uff18\uff10", "h:\u0668\u0660", "h:1:2"),
+        *("[::1]:0", "[::1]:65536", "[::1]x:443", "[::1]:"),
+    ],
+)
+def test_the_port_check_itself_refuses_what_the_url_parser_may_also_refuse(netloc: str) -> None:
+    """Our own check, not only ``urlsplit(...).port``: the two guard the same values."""
+    assert connector_fields._port_ok(netloc) is False
+
+
+@pytest.mark.parametrize("netloc", ["h", "h:1", "h:443", "h:65535", "[::1]", "[::1]:443"])
+def test_the_port_check_itself_accepts_ports_from_1_to_65535(netloc: str) -> None:
+    assert connector_fields._port_ok(netloc) is True
+
+
 def test_a_port_the_url_parser_cannot_read_never_leaks(monkeypatch: pytest.MonkeyPatch) -> None:
     """``urlsplit(...).port`` raising ``ValueError`` (with the value in it) is caught."""
     canary = "https://h:12345/LEAK-CANARY"
