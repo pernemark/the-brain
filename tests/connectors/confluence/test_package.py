@@ -1,6 +1,8 @@
-"""Package boundaries of ``brain.connectors.confluence`` (M06-1 criterion 1).
+"""Package boundaries of ``brain.connectors.confluence`` (M06-1 criterion 1, M06-2 criterion 1 and
+decision 12).
 
-Synthetic: no fixture data; the tests parse the package's own source.
+Synthetic: no fixture data; the tests parse the package's own source, independently of
+``tests/test_architecture.py`` (which also runs).
 """
 
 from __future__ import annotations
@@ -14,6 +16,49 @@ import brain.connectors.confluence as package
 ROOT = Path(package.__file__).parent
 OWN = "brain.connectors.confluence"
 CONTRACT = "brain.core.connector_api"
+IO_MODULES = {
+    "socket",
+    "ssl",
+    "os",
+    "io",
+    "pathlib",
+    "shutil",
+    "subprocess",
+    "asyncio",
+    "urllib",
+    "http",
+    "httpx",
+    "logging",
+}
+MODULES = {
+    "__init__.py",
+    "access_check.py",
+    "access_model.py",
+    "access_policy.py",
+    "access_reads.py",
+    "changes.py",
+    "checkpoint_policy.py",
+    "client.py",
+    "config.py",
+    "connector.py",
+    "content.py",
+    "errors.py",
+    "instance.py",
+    "items.py",
+    "items_policy.py",
+    "json_policy.py",
+    "listing.py",
+    "member_reads.py",
+    "paging_policy.py",
+    "principal_policy.py",
+    "restriction_policy.py",
+    "sync.py",
+}
+# Decision 12: only the connector class module and the client module may log.
+LOGGING = {"connector.py", "client.py"}
+# The platform clock is read in the connector class module; the model checks "not in the future".
+CLOCK = {"connector.py", "access_model.py"}
+MAX_LINES = 300
 
 
 def _trees() -> dict[str, ast.Module]:
@@ -31,9 +76,22 @@ def _imports(tree: ast.Module) -> set[str]:
     return found
 
 
+def _calls(tree: ast.Module) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name):
+                names.add(func.id)
+            elif isinstance(func, ast.Attribute):
+                names.add(func.attr)
+    return names
+
+
 def test_imports_only_the_contract() -> None:
-    assert len(_trees()) == 7
-    for name, tree in _trees().items():
+    trees = _trees()
+    assert set(trees) == MODULES
+    for name, tree in trees.items():
         for module in _imports(tree):
             top = module.split(".")[0]
             allowed = (
@@ -43,33 +101,68 @@ def test_imports_only_the_contract() -> None:
             )
             assert allowed, (name, module)
         if name.endswith("_policy.py"):
-            banned = {"urllib", "logging", "os", "io", "asyncio", "socket", "http", "pathlib"}
-            assert not {m.split(".")[0] for m in _imports(tree)} & banned, name
-            calls = {
-                node.func.id
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            }
-            assert "open" not in calls, name
+            assert not {m.split(".")[0] for m in _imports(tree)} & IO_MODULES, name
+            assert "open" not in _calls(tree), name
 
 
-def test_no_factory_no_registration() -> None:
-    assert package.CONNECTOR_TYPE == "confluence"
-    assert package.NAMESPACE == "confluence"
+def test_no_registration_factory_only_in_the_connector() -> None:
+    """Decision 13: the factory ``create`` is in ``connector.py``; nothing registers (M06-3)."""
+    banned = ("register", "registered_types", "Registry")
     for name, tree in _trees().items():
         for node in ast.walk(tree):
             if isinstance(node, ast.Name | ast.Attribute):
                 ident = node.id if isinstance(node, ast.Name) else node.attr
-                assert ident not in ("register", "ConnectorFactory", "Connector"), name
+                assert ident not in banned, name
+                if name != "connector.py":
+                    assert ident not in ("Connector", "ConnectorFactory", "create"), name
             if isinstance(node, ast.alias):
-                assert node.name not in ("register", "ConnectorFactory", "Connector"), name
+                assert node.name not in banned, name
             if isinstance(node, ast.FunctionDef | ast.ClassDef):
                 assert "factory" not in node.name.lower(), name
 
 
-def test_no_logging() -> None:
+def test_no_module_state() -> None:
+    """No module-level mutable value, no cache: nothing outlives a contract call."""
     for name, tree in _trees().items():
-        assert not any(m.split(".")[0] == "logging" for m in _imports(tree)), name
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                assert node.func.id != "print", name
+        for node in tree.body:
+            if isinstance(node, ast.Assign | ast.AnnAssign):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if [t.id for t in targets if isinstance(t, ast.Name)] == ["__all__"]:
+                    continue
+                value = node.value
+                assert not isinstance(
+                    value, ast.List | ast.Dict | ast.Set | ast.ListComp | ast.DictComp
+                ), name
+                if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
+                    assert value.func.id not in ("dict", "list", "set", "Counter"), name
+        for found in ast.walk(tree):
+            if isinstance(found, ast.Attribute | ast.Name):
+                ident = found.attr if isinstance(found, ast.Attribute) else found.id
+                assert ident not in ("cache", "lru_cache", "cached_property"), name
+            if isinstance(found, ast.Global | ast.Nonlocal):
+                raise AssertionError(name)
+
+
+def test_no_logging() -> None:
+    """Logging only in exactly the connector class and client modules (decision 12); every
+    ``*_policy.py`` and the model are free of it, and nothing prints."""
+    for name, tree in _trees().items():
+        logs = any(m.split(".")[0] == "logging" for m in _imports(tree))
+        assert logs == (name in LOGGING), name
+        calls = _calls(tree)
+        assert "print" not in calls, name
+        if name not in CLOCK:
+            assert not {"now", "utcnow", "today", "time", "monotonic"} & calls, name
+    for name in LOGGING:
+        assert not name.endswith("_policy.py")
+        assert name != "access_model.py"
+
+
+def test_modules_are_short() -> None:
+    for path in ROOT.glob("*.py"):
+        assert len(path.read_text("utf-8").splitlines()) < MAX_LINES, path.name
+
+
+def test_exports() -> None:
+    assert package.CONNECTOR_TYPE == "confluence"
+    assert package.NAMESPACE == "confluence"

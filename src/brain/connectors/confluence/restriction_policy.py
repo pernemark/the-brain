@@ -15,8 +15,9 @@ of the map itself (``_links``, ``_expandable``) are metadata, not operations.
   entry is ignored: an anonymous visitor never satisfies a restriction. Any other entry is counted
   as unknown and ignored, which only narrows.
 - ``read`` with empty user and group results, both listings complete, is "no restriction".
-- A listing is complete only when it reports no next link and ``size`` equals the number of its
-  results and is below ``limit``.
+- A listing is complete only when it is the first page (``start`` exactly the integer ``0``),
+  reports no next link, and ``size`` equals the number of its results and is below ``limit``. A
+  later page parsed alone would look unrestricted, so anything else is incomplete.
 """
 
 from __future__ import annotations
@@ -58,9 +59,11 @@ def _listing(
         raise unknown("a Confluence restriction object is not in the documented shape")
     results = [_dict(entry) for entry in listing["results"]]
     links = _dict(listing.get("_links", {}))
-    size, limit = listing.get("size"), listing.get("limit")
+    size, limit, start = listing.get("size"), listing.get("limit"), listing.get("start")
     complete = (
         "next" not in links
+        and type(start) is int
+        and start == 0
         and type(size) is int
         and type(limit) is int
         and size == len(results)
@@ -110,14 +113,19 @@ def parse_restrictions(payload: object) -> Grants | NoRestriction:
 def with_user_states(
     restriction: Grants | NoRestriction, states: Sequence[UserState]
 ) -> Grants | NoRestriction:
-    """``restriction`` with each listed user's ``active`` taken from ``states`` (by ``userKey``)."""
+    """``restriction`` with each listed user's ``active`` taken from ``states`` (by ``userKey``).
+
+    A key given twice raises :class:`PermissionUnknown`, as the mapping's own check does."""
     if type(restriction) is NoRestriction:
         return restriction
     grants = of_type(restriction, Grants)
-    by_key = {}
+    by_key: dict[str, bool] = {}
     for raw in items(states):
         state = of_type(raw, UserState)
-        by_key[text(state.key)] = flag(state.active)
+        key = text(state.key)
+        if key in by_key:
+            raise unknown("a user has two states")
+        by_key[key] = flag(state.active)
     users = tuple(
         UserGrant(user.key, by_key.get(user.key, user.active)) if user.key is not None else user
         for user in (of_type(raw, UserGrant) for raw in items(grants.users))

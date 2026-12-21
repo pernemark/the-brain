@@ -9,7 +9,8 @@ Evidence is a union of principals, so only **sound** principals are emitted, who
 passes every level:
 
 - a group, when its folded name is listed at every level;
-- a user, when it is known to be active, has a ``userKey``, is not a listed member of an emitted
+- a user, when it is known to be active, has a non-empty ``userKey`` (an empty one counts as
+  missing, ``user_key_missing``), is not a listed member of an emitted
   group, and at every level is listed directly or in the membership data of a group listed there.
 
 ``public`` alone is emitted when the site-wide anonymous setting is known to be on, the space
@@ -127,7 +128,7 @@ def _note_inexact(
     levels: list[Level], given: Checked, sound: set[str], reasons: Counter[str]
 ) -> None:
     for level in levels:
-        reasons[USER_KEY_MISSING] += sum(1 for key, _ in level.users if key is None)
+        reasons[USER_KEY_MISSING] += sum(1 for key, _ in level.users if not key)
         reasons[ENTRY_UNKNOWN] += level.unknown_entries
         reasons[LISTING_INCOMPLETE] += 0 if level.complete else 1
     listed = {group for level in levels for group in level.groups} - sound

@@ -16,7 +16,7 @@ unknown (the mapping raises). ``repr`` and ``str`` of every value show counts on
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -136,14 +136,17 @@ class UserState:
 @dataclass(frozen=True, repr=False)
 class AccessInput:
     """Everything the mapping needs for one item. ``ancestors`` are root first; ``container`` is
-    the page or blog post of an attachment or comment (whose ancestors are the container's)."""
+    the page or blog post of an attachment or comment (whose ancestors are the container's).
+
+    ``ancestors`` is keyword-only and has no default: an omitted chain would widen access, so
+    every caller states it, ``()`` for a root page or a blog post."""
 
     instance: str
     space: Space
     site: SiteAnonymous
     content: Node
     container: Node | None = None
-    ancestors: Sequence[Node] = ()
+    ancestors: Sequence[Node] = field(kw_only=True)
     memberships: Sequence[Membership] = ()
     user_states: Sequence[UserState] = ()
 
