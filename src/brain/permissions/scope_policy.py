@@ -12,6 +12,11 @@ the entitlement's own sources. A requested id that does not exist, names a disab
 outside the entitlement is dropped the same way, leaving no trace but ``narrowed``, so the answer
 never reveals whether a source exists. An empty request or an empty entitlement gives an empty
 scope, never everything.
+
+:func:`answers_for` is the one pair check of every read surface (``views``, the index query filter,
+search hit verification): they answer only for an exact :class:`EffectiveScope` and an exact
+``Subject`` whose principals are the scope's. Any other pair gets the empty answer before
+anything is read, so the principals a decision matches are always exactly ``scope.principals``.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ from collections.abc import Set
 from dataclasses import dataclass
 from uuid import UUID
 
-from brain.core.principals import Principal
+from brain.core.principals import Principal, Subject
 
 
 class InvalidScope(ValueError):
@@ -96,3 +101,13 @@ def intersect(run_scope: Set[UUID] | None, entitlement: Entitlement) -> Effectiv
     requested = _source_ids(run_scope)
     kept = requested & entitlement.sources
     return EffectiveScope(kept, entitlement.principals, narrowed=kept != requested)
+
+
+def answers_for(subject: object, scope: object) -> bool:
+    """Whether a read surface answers for this pair: an exact :class:`EffectiveScope` and an exact
+    ``Subject`` with ``scope.principals == subject.principals``. Never raises."""
+    return (
+        type(scope) is EffectiveScope
+        and type(subject) is Subject
+        and scope.principals == subject.principals
+    )

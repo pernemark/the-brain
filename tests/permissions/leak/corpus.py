@@ -6,6 +6,10 @@ written by the engine (M02-6), on real PostgreSQL. Each asset carries a unique c
 revision); a ``skipped`` asset also carries ``REASON-CANARY-<nnn>`` in the reason ``discover``
 gives. Synthetic data only: no real names, hosts or content.
 
+For search hits (M08-2), each asset's hit payload carries ``SNIPPET-CANARY-<nnn>``, and a hit on
+an older revision carries ``OLDREV-CANARY``; :data:`Corpus.revisions` holds each asset's current
+revision as built.
+
 Subjects hold principals in the rig's own connector namespace: ``alice`` holds ``readers``, ``bob``
 holds ``editors``, the service ``indexer`` holds ``admins``. Nobody else's principal is granted.
 """
@@ -43,6 +47,13 @@ def canary(n: int) -> str:
 
 def reason_canary(n: int) -> str:
     return f"REASON-CANARY-{n:03d}"
+
+
+def snippet_canary(n: int) -> str:
+    return f"SNIPPET-CANARY-{n:03d}"
+
+
+OLDREV_CANARY = "OLDREV-CANARY"
 
 
 @dataclass(frozen=True)
@@ -96,6 +107,8 @@ PLAN: tuple[Planned, ...] = (
 # the asset of another source, outside every scope.
 STALE_PATH_CANARY = canary(20)
 OTHER_SOURCE_CANARY = canary(21)
+# The snippet of a hit for an id that never existed.
+NEVER_SNIPPET_N = 22
 COLLECTIONS = ("c1", "c2", "c3", "c4")  # c4 is declared and stays empty
 
 
@@ -121,6 +134,7 @@ class Corpus:
     ids: dict[str, UUID] = field(default_factory=dict)
     collections: dict[str, UUID] = field(default_factory=dict)
     other_asset: UUID | None = None
+    revisions: dict[str, UUID | None] = field(default_factory=dict)  # key: current revision
 
     @property
     def source(self) -> UUID:
@@ -141,10 +155,18 @@ class Corpus:
     def visible(self, name: str) -> list[Planned]:
         return [p for p in PLAN if name in p.seen_by]
 
+    def verified(self, name: str) -> list[Planned]:
+        """The assets a search hit at its current revision shows ``name``: visible, and the
+        current revision ``fetched`` (coverage ``indexed``; not s1, s2, f1 or x1)."""
+        return [p for p in self.visible(name) if p.state == "indexed"]
+
     def invisible_canaries(self, name: str) -> list[str]:
         hidden = [p.canary for p in PLAN if name not in p.seen_by]
         hidden += [STALE_PATH_CANARY, OTHER_SOURCE_CANARY]
         hidden += [reason_canary(p.n) for p in PLAN if p.state == "skipped"]  # nobody sees reasons
+        shown = {p.n for p in self.verified(name)}
+        hidden += [snippet_canary(p.n) for p in PLAN if p.n not in shown]
+        hidden += [snippet_canary(21), snippet_canary(NEVER_SNIPPET_N), OLDREV_CANARY]
         return hidden
 
     def expected_counts(self, name: str) -> list[VisibleCounts]:
@@ -257,6 +279,10 @@ async def _populate(rig: Rig, other: Rig) -> Corpus:
     ):
         corpus.ids[row[0].split("-", 1)[0]] = row[1]
     for row in await rig.rows(
+        "SELECT external_id, current_revision_id FROM assets WHERE source_id = %s", rig.source_id
+    ):
+        corpus.revisions[row[0].split("-", 1)[0]] = row[1]
+    for row in await rig.rows(
         "SELECT external_id, id FROM collections WHERE source_id = %s", rig.source_id
     ):
         corpus.collections[row[0]] = row[1]
@@ -269,7 +295,8 @@ async def _populate(rig: Rig, other: Rig) -> Corpus:
         principals=["public"],
     )
     await other.sync()
-    corpus.other_asset = (await other.asset(f"o1-{OTHER_SOURCE_CANARY}"))[0]
+    found = await other.asset(f"o1-{OTHER_SOURCE_CANARY}")
+    corpus.other_asset, corpus.revisions["other"] = found[0], found[3]
     return corpus
 
 
