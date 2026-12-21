@@ -15,6 +15,10 @@ from urllib.parse import urlsplit
 from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from brain import __version__
+from brain.core import fetch_header_policy
+from brain.core.fetch_config import FetchAllow, Port, Seconds, no_bool_items, no_bool_number
+
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _IPV4 = re.compile(r"[0-9]+(\.[0-9]+){3}")
 _REGION = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
@@ -106,6 +110,33 @@ class Settings(BaseSettings):
     sync_batch_size: int = Field(default=1000, ge=1, le=100_000)
     max_item_bytes: int = Field(default=DEFAULT_MAX_ITEM_BYTES, ge=1, le=MAX_MAX_ITEM_BYTES)
     worker_concurrency: int = Field(default=1, ge=1, le=50)
+
+    # The fetch layer (M04-1, `brain.core.fetch_settings`): the operator allow-list for internal
+    # hosts, the ports reachable without it, time-outs, the redirect limit, extra trusted CA
+    # certificates (PEM, never a secret) and the User-Agent.
+    fetch_allow: list[FetchAllow] = Field(default_factory=list)
+    fetch_ports: list[Port] = Field(default_factory=lambda: [80, 443], min_length=1)
+    fetch_connect_timeout_seconds: Seconds = Field(default=10.0, gt=0, le=60)
+    fetch_read_timeout_seconds: Seconds = Field(default=30.0, gt=0, le=300)
+    fetch_total_timeout_seconds: Seconds = Field(default=120.0, gt=0, le=900)
+    fetch_dns_timeout_seconds: Seconds = Field(default=5.0, gt=0, le=30)
+    fetch_max_redirects: Annotated[int, BeforeValidator(no_bool_number)] = Field(
+        default=5, ge=0, le=10
+    )
+    fetch_ca_file: Path | None = None
+    fetch_user_agent: str = Field(default=f"brain/{__version__}", min_length=1, max_length=200)
+
+    @field_validator("fetch_user_agent")
+    @classmethod
+    def _user_agent(cls, value: str) -> str:
+        if not fetch_header_policy.value_ok(value):
+            raise ValueError("fetch_user_agent must be visible ASCII, spaces or tabs")
+        return value
+
+    @field_validator("fetch_ports", mode="before")
+    @classmethod
+    def _ports_no_bool(cls, value: object) -> object:
+        return no_bool_items(value)
 
     @model_validator(mode="after")
     def _pool_bounds(self) -> Settings:

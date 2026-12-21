@@ -19,20 +19,33 @@ character for checkpoints, paths, links and reasons), and a ``change_key`` never
 is still applied as a deletion or hidden, never left visible. A connector checks or cleans its text
 with this same function (``brain.testing.connector_contract`` rule ``text-value``).
 
+Network (``docs/work/M04-1.md``): a connector reaches HTTP(S) only through ``source.fetcher``
+(:class:`Fetcher`), which the core builds for the source from the operator's settings: every hop
+is checked (scheme, host, port, every resolved address, redirects), a :class:`Credential` goes
+only to its own origin, and responses are bounded. Other protocols connect only to the addresses
+of :meth:`Fetcher.pin`. A connector opens no connection of its own (architecture rule
+``network``) and maps :class:`ResponseTooLarge` to :class:`ItemTooLarge` in ``fetch`` only.
+
 A variable holding a :class:`PermissionEvidence` is named ``evidence``.
 """
 
 from __future__ import annotations
 
 from brain.core.connector_errors import (
+    FAILED_REASONS,
+    REFUSED_REASONS,
+    TOO_LARGE_REASONS,
     ConnectorError,
     ContractViolation,
+    FetchFailed,
+    FetchRefused,
     InvalidValue,
     ItemDenied,
     ItemGone,
     ItemTooLarge,
     PermissionUnknown,
     RegistryError,
+    ResponseTooLarge,
     SecretUnavailable,
 )
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
@@ -50,6 +63,20 @@ from brain.core.connector_values import (
     FetchedItem,
     ItemRef,
 )
+from brain.core.fetch_client import Fetcher
+from brain.core.fetch_header_policy import (
+    MAX_HEADER_VALUE_BYTES,
+    MAX_REQUEST_HEADERS,
+    MAX_RESPONSE_HEADER_BYTES,
+    MAX_RESPONSE_HEADERS,
+)
+from brain.core.fetch_values import (
+    MAX_DNS_ADDRESSES,
+    MAX_REQUEST_BODY,
+    Credential,
+    HttpResponse,
+    PinnedTarget,
+)
 from brain.core.principals import PUBLIC, InvalidPrincipal, Principal, parse_principal
 from brain.core.secret_refs import Secret, SecretReader
 from brain.core.text_policy import (
@@ -65,15 +92,24 @@ from brain.core.text_policy import (
 )
 
 __all__ = [
+    "FAILED_REASONS",
     "MAX_CHECKPOINT_BYTES",
+    "MAX_DNS_ADDRESSES",
+    "MAX_HEADER_VALUE_BYTES",
     "MAX_KEY_BYTES",
     "MAX_OWNER_BYTES",
     "MAX_PATH_BYTES",
     "MAX_REASON_BYTES",
+    "MAX_REQUEST_BODY",
+    "MAX_REQUEST_HEADERS",
+    "MAX_RESPONSE_HEADERS",
+    "MAX_RESPONSE_HEADER_BYTES",
     "MAX_TITLE_BYTES",
     "MAX_URL_BYTES",
     "PUBLIC",
     "REFUSED_PREFIX",
+    "REFUSED_REASONS",
+    "TOO_LARGE_REASONS",
     "Change",
     "ChangeBatch",
     "CheckedConnector",
@@ -82,10 +118,15 @@ __all__ = [
     "ConnectorError",
     "ConnectorFactory",
     "ContractViolation",
+    "Credential",
     "DiscoveredCollection",
     "DiscoveredItem",
     "Discovery",
+    "FetchFailed",
+    "FetchRefused",
     "FetchedItem",
+    "Fetcher",
+    "HttpResponse",
     "InvalidPrincipal",
     "InvalidValue",
     "ItemDenied",
@@ -94,9 +135,11 @@ __all__ = [
     "ItemTooLarge",
     "PermissionEvidence",
     "PermissionUnknown",
+    "PinnedTarget",
     "Principal",
     "Registry",
     "RegistryError",
+    "ResponseTooLarge",
     "Secret",
     "SecretReader",
     "SecretUnavailable",

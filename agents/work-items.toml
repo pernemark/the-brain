@@ -264,7 +264,7 @@ title = "feat(core): pluggable job handlers and the pipeline trigger after a syn
 key = "M04-1"
 issue = 52
 lane = "core"
-depends = ["M02-7", "M02-12"]
+depends = ["M02-7", "M02-12", "M02-15"]
 security_critical = true
 shared = ["pyproject.toml", "uv.lock", "src/brain/config.py"]
 title = "feat(core): SSRF-guarded HTTP fetch layer in connector_api with a replay fake"
@@ -881,8 +881,8 @@ title = "feat(operations): source onboarding with validation, secret binding and
 key = "M12-9"
 issue = 125
 lane = "core"
-depends = ["M02-6"]
-shared = ["migrations/"]
+depends = ["M02-6", "M04-11"]
+shared = ["src/brain/config.py", "migrations/"]
 title = "feat(core): stale sync-run sweep and retention of finished jobs"
 
 [[item]]

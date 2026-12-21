@@ -16,7 +16,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from brain.core.connector_api import (
     Change,
@@ -27,6 +27,7 @@ from brain.core.connector_api import (
     DiscoveredItem,
     Discovery,
     FetchedItem,
+    Fetcher,
     ItemDenied,
     ItemGone,
     ItemRef,
@@ -36,6 +37,7 @@ from brain.core.connector_api import (
     SecretReader,
     Source,
 )
+from brain.core.fetch_client import no_network
 from brain.core.secret_refs import no_secrets
 
 FAKE_TYPE = "fake"
@@ -239,6 +241,17 @@ def make_source(
     connector_type: str = FAKE_TYPE,
     config: dict[str, object] | None = None,
     secrets: SecretReader | None = None,
+    fetcher: Fetcher | None = None,
+    *,
+    source_id: UUID | None = None,
 ) -> Source:
-    """A synthetic source for tests; it holds no secret unless ``secrets`` is given."""
-    return Source(uuid4(), connector_type, config or {}, secrets or no_secrets())
+    """A synthetic source for tests; it holds no secret unless ``secrets`` is given and reaches
+    no network unless ``fetcher`` is given (for example ``brain.testing.fake_fetch.replay_fetcher``,
+    built for the same ``source_id``)."""
+    return Source(
+        source_id or uuid4(),
+        connector_type,
+        config or {},
+        secrets or no_secrets(),
+        fetcher=fetcher or no_network(),
+    )

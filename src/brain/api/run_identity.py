@@ -1,43 +1,51 @@
 """Run identity: who a request runs as and over which sources (spec 5 "Read API", D4, D5).
 
-:func:`run_context` is a FastAPI dependency. It authenticates the caller from
-``Authorization: Bearer <token>`` only, through ``brain.core.identity.authenticate``, and builds a
-:class:`RunContext`: the caller's :class:`Subject`, the :class:`EffectiveScope` the run covers and
-its warnings.
+A run identity is built in two phases.
 
-- Unattended run (a ``service`` caller): the service identity is loaded by its exact name
-  (``service_identities.load``); its entitlement is built by ``evaluator.service_entitlement``.
-- User-initiated run (a ``user`` caller): principals come from the mapping provider through
-  ``brain.core.identity.map_principals``; the entitlement is built by
-  ``evaluator.user_entitlement``.
+1. :func:`authenticate_run` borrows no database connection. It authenticates the caller from
+   ``Authorization: Bearer <token>`` only, through ``brain.core.identity.authenticate``, parses
+   ``X-Brain-Sources`` (``brain.api.run_headers``) and, for a user, maps principals through
+   ``brain.core.identity.map_principals``. Its :class:`CallerRun` holds no database state.
+2. :func:`scope_in` reads through the connection it is given, inside the caller's snapshot
+   (``brain.api.snapshot``), and never begins, commits or ends a transaction. For a ``service``
+   caller the identity is loaded by its exact name (``service_identities.load``) and its
+   entitlement built by ``evaluator.service_entitlement``; for a ``user`` the entitlement is built
+   by ``evaluator.user_entitlement``. So identity, entitlement and every read of the run share one
+   snapshot.
 
-The requested run scope (``X-Brain-Sources``, see ``brain.api.run_headers``) is narrowed to the
-entitlement by ``scope_policy.intersect`` alone; nothing here decides what anyone may see. A
-dropped source leaves only the ``scope_incomplete`` warning, whatever the reason it was dropped.
+The requested run scope is narrowed to the entitlement by ``scope_policy.intersect`` alone; nothing
+here decides what anyone may see. A dropped source leaves only the ``scope_incomplete`` warning,
+whatever the reason it was dropped.
 
-Fail closed (D5): every refusal is an ``HTTPException`` with fixed text, raised outside any
+:func:`resolve` (and the dependency :func:`run_context`) runs both phases on one connection from the
+configured factory, for uses that need the identity only. A route that reads the catalog uses
+``brain.api.run_reads.read_in_run`` instead.
+
+Fail closed (D5): every refusal is a fixed answer of ``brain.api.refusals``, raised outside any
 ``except`` block so it carries no ``__context__``, and nothing logs an exception's text. 401: no
-or malformed credentials, or authentication failed. 403: an unknown or disabled service identity.
-400: a malformed ``X-Brain-Sources``. 503: the mapping provider, the database, a stored service
-identity or anything else failed; the run never continues with fewer principals. No other request
-header (``X-Brain-Identity``, ``X-Brain-Service`` or any other) affects the run identity.
+or malformed credentials, or authentication failed. 400: a malformed ``X-Brain-Sources``. 403: an
+unknown or disabled service identity. 503: the mapping provider, the database, a stored service
+identity or anything else failed; the run never continues with fewer principals. The precedence is
+401, then 400, then 403 and 503. No other request header (``X-Brain-Identity``,
+``X-Brain-Service`` or any other) affects the run identity.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Final
+from uuid import UUID
 
-import psycopg
 from fastapi import FastAPI, HTTPException, Request
 
+from brain.api import refusals
+from brain.api.refusals import refusal as _refusal
 from brain.api.run_headers import InvalidRunHeader, bearer_token, run_scope
-from brain.config import Settings
+from brain.api.snapshot import Connection, snapshot
 from brain.core import service_identities
-from brain.core.db import connection_kwargs
 from brain.core.identity import (
     AUTHENTICATION_TIMEOUT_SECONDS,
     MAPPING_TIMEOUT_SECONDS,
@@ -53,14 +61,16 @@ from brain.permissions import evaluator
 from brain.permissions.scope_policy import EffectiveScope, Entitlement, intersect
 
 SCOPE_INCOMPLETE: Final = "scope_incomplete"
-INVALID_CREDENTIALS: Final = "invalid_credentials"
-FORBIDDEN: Final = "forbidden"
-UNAVAILABLE: Final = "unavailable"
-INVALID_SOURCES: Final = "invalid_sources"
+# The answers scope_in gives itself; any other failure in the snapshot is 503.
+SCOPE_REFUSALS: Final = frozenset({403, 503})
+# The fixed details, under the names they had before ``brain.api.refusals`` held them.
+INVALID_CREDENTIALS: Final = refusals.INVALID_CREDENTIALS
+FORBIDDEN: Final = refusals.FORBIDDEN
+UNAVAILABLE: Final = refusals.UNAVAILABLE
+INVALID_SOURCES: Final = refusals.INVALID_SOURCES
 
 _log = logging.getLogger("brain.api.run_identity")
 
-Connection = psycopg.AsyncConnection[Any]
 ConnectionFactory = Callable[[], AbstractAsyncContextManager[Connection]]
 
 
@@ -90,35 +100,9 @@ class RunIdentityConfig:
         return "<RunIdentityConfig>"
 
 
-def database_connections(settings: Settings) -> ConnectionFactory:
-    """A factory of short-lived connections from the service's database settings."""
-
-    @asynccontextmanager
-    async def connect() -> AsyncIterator[Connection]:
-        conn = await psycopg.AsyncConnection.connect(**connection_kwargs(settings))
-        async with conn:
-            yield conn
-
-    return connect
-
-
 def install(app: FastAPI, config: RunIdentityConfig) -> None:
     """Make :func:`run_context` available to the routes of ``app``."""
     app.state.run_identity = config
-
-
-_HEADERS: Final = {
-    401: {"WWW-Authenticate": "Bearer"},
-}
-_DETAILS: Final = {401: INVALID_CREDENTIALS, 403: FORBIDDEN, 400: INVALID_SOURCES, 503: UNAVAILABLE}
-
-
-def _refusal(status: int) -> HTTPException:
-    """The one fixed answer for ``status``: same body and headers whatever the reason."""
-    headers = _HEADERS.get(status)
-    return HTTPException(
-        status, detail=_DETAILS[status], headers=None if headers is None else dict(headers)
-    )
 
 
 def _unavailable(error: str) -> HTTPException:
@@ -127,14 +111,28 @@ def _unavailable(error: str) -> HTTPException:
     return _refusal(503)
 
 
-async def _service_run(config: RunIdentityConfig, caller: Caller) -> tuple[Subject, Entitlement]:
+@dataclass(frozen=True)
+class CallerRun:
+    """The first phase of a run: who the caller is and what it asked for. No database state.
+
+    ``subject`` is the mapped user subject, or ``None`` for a service (its subject comes from the
+    stored identity, read inside the snapshot)."""
+
+    caller: Caller
+    requested: frozenset[UUID] | None
+    subject: Subject | None
+
+    def __repr__(self) -> str:
+        return f"<CallerRun {self.caller.kind}>"
+
+
+async def _service_run(conn: Connection, caller: Caller) -> tuple[Subject, Entitlement]:
     unknown = False
     error = ""
     try:
-        async with config.connections() as conn:
-            # The name exactly as authenticated: no folding, trimming or normalising.
-            identity = await service_identities.load(conn, caller.identity)
-            entitlement = await evaluator.service_entitlement(conn, identity)
+        # The name exactly as authenticated: no folding, trimming or normalising.
+        identity = await service_identities.load(conn, caller.identity)
+        entitlement = await evaluator.service_entitlement(conn, identity)
         return identity.subject(), entitlement
     except service_identities.UnknownServiceIdentity:
         unknown = True
@@ -145,7 +143,7 @@ async def _service_run(config: RunIdentityConfig, caller: Caller) -> tuple[Subje
     raise _unavailable(error) from None
 
 
-async def _user_run(config: RunIdentityConfig, caller: Caller) -> tuple[Subject, Entitlement]:
+async def _user_subject(config: RunIdentityConfig, caller: Caller) -> Subject:
     try:
         directory = DirectoryIdentity(caller.identity)
     except Exception:
@@ -158,10 +156,16 @@ async def _user_run(config: RunIdentityConfig, caller: Caller) -> tuple[Subject,
     error = ""
     try:
         mapped = await map_principals(provider, directory, config.mapping_timeout)
-        subject = Subject("user", caller.identity, mapped)
-        async with config.connections() as conn:
-            entitlement = await evaluator.user_entitlement(conn, subject)
-        return subject, entitlement
+        return Subject("user", caller.identity, mapped)
+    except Exception as exc:
+        error = type(exc).__name__
+    raise _unavailable(error) from None
+
+
+async def _user_run(conn: Connection, subject: Subject) -> tuple[Subject, Entitlement]:
+    error = ""
+    try:
+        return subject, await evaluator.user_entitlement(conn, subject)
     except Exception as exc:
         error = type(exc).__name__
     raise _unavailable(error) from None
@@ -183,10 +187,10 @@ async def _caller(config: RunIdentityConfig, authorization: list[str]) -> Caller
     return caller
 
 
-async def resolve(
+async def authenticate_run(
     config: RunIdentityConfig, authorization: list[str], sources: list[str]
-) -> RunContext:
-    """The :class:`RunContext` for these header values, or an ``HTTPException`` (fixed text)."""
+) -> CallerRun:
+    """Phase one: the caller, the requested sources and a user's subject. Borrows no connection."""
     caller = await _caller(config, authorization)
     try:
         requested, valid = run_scope(sources), True
@@ -195,20 +199,55 @@ async def resolve(
     if not valid:
         raise _refusal(400) from None
     if caller.kind == "service":
-        subject, entitlement = await _service_run(config, caller)
-    elif caller.kind == "user":
-        subject, entitlement = await _user_run(config, caller)
+        return CallerRun(caller, requested, None)
+    if caller.kind == "user":
+        return CallerRun(caller, requested, await _user_subject(config, caller))
+    raise _refusal(401) from None
+
+
+async def scope_in(conn: Connection, run: CallerRun) -> RunContext:
+    """Phase two: the :class:`RunContext` of ``run``, read through ``conn`` in the caller's
+    snapshot. Begins, commits and ends no transaction."""
+    if run.caller.kind == "service":
+        subject, entitlement = await _service_run(conn, run.caller)
+    elif run.caller.kind == "user" and run.subject is not None:
+        subject, entitlement = await _user_run(conn, run.subject)
     else:
-        raise _refusal(401) from None
+        raise _unavailable("NoSubject") from None
     error = ""
     try:
         # A non-empty entitlement acts with exactly the subject's principals (M02-10 1).
         if entitlement.principals and entitlement.principals != subject.principals:
             raise ValueError("an entitlement holds other principals than its subject")
-        scope = intersect(requested, entitlement)
+        scope = intersect(run.requested, entitlement)
         return RunContext(subject, scope, (SCOPE_INCOMPLETE,) if scope.narrowed else ())
     except Exception as exc:
         error = type(exc).__name__
+    raise _unavailable(error) from None
+
+
+async def resolve(
+    config: RunIdentityConfig, authorization: list[str], sources: list[str]
+) -> RunContext:
+    """The :class:`RunContext` for these header values, or an ``HTTPException`` (fixed text).
+
+    Both phases: :func:`authenticate_run`, then one connection from ``config.connections``, one
+    snapshot and :func:`scope_in` on it."""
+    run = await authenticate_run(config, authorization, sources)
+    refused: int | None = None
+    error = ""
+    try:
+        async with config.connections() as conn, snapshot(conn):
+            try:
+                context = await scope_in(conn, run)
+            except HTTPException as exc:
+                refused = exc.status_code  # 403 or 503, already logged by scope_in
+                raise
+        return context
+    except Exception as exc:
+        error = type(exc).__name__
+    if refused is not None and refused in SCOPE_REFUSALS:
+        raise _refusal(refused) from None
     raise _unavailable(error) from None
 
 

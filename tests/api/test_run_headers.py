@@ -6,7 +6,13 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from brain.api.run_headers import MAX_RUN_SOURCES, InvalidRunHeader, bearer_token, run_scope
+from brain.api.run_headers import (
+    MAX_RUN_SOURCES,
+    InvalidRunHeader,
+    bearer_token,
+    path_id,
+    run_scope,
+)
 
 A = UUID("0b8f6a52-3d0e-4c39-9a51-6f1d2a3b4c5d")
 B = UUID("9e2c1d4f-7a6b-4e3d-8c2b-1a0f9e8d7c6b")
@@ -113,3 +119,38 @@ def test_sources_header_twice_is_refused() -> None:
         run_scope([str(A), str(B)])
     with pytest.raises(InvalidRunHeader):
         run_scope(["", ""])
+
+
+# --- M10-1 criterion 7: path ids ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", [str(A), str(A).upper(), str(A)[:9] + str(A)[9:].upper()])
+def test_path_id_parses_either_case_and_normalises(text: str) -> None:
+    parsed = path_id(text)
+    assert parsed == A
+    assert str(parsed) == str(A)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "not-a-uuid",
+        str(A).replace("-", ""),
+        "{" + str(A) + "}",
+        "urn:uuid:" + str(A),
+        " " + str(A),
+        str(A) + " ",
+        str(A) + "\n",
+        str(A)[:-1] + "g",
+        str(A)[:-1] + "\u0661",  # a non-ASCII digit
+        str(A) + "0",
+    ],
+)
+def test_path_id_refuses_anything_else(text: str) -> None:
+    assert path_id(text) is None
+
+
+def test_path_id_refuses_what_is_not_a_string() -> None:
+    assert path_id(A) is None  # type: ignore[arg-type]
+    assert path_id(b"0b8f6a52-3d0e-4c39-9a51-6f1d2a3b4c5d") is None  # type: ignore[arg-type]

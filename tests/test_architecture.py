@@ -32,6 +32,184 @@ CALLER_FACING = ("api", "search", "extraction", "connectors", "other")  # sample
 # The S3 client library is imported by the S3 content store adapter only (M02-3, ADR 0003 rule 5).
 S3_CLIENT_LIBRARIES = ("boto3", "botocore", "aiobotocore", "s3transfer")
 S3_ADAPTER_PATH = ("core", "s3_content_store.py")
+# M04-1 criterion 16: connectors open no connection of their own; the HTTP and TLS libraries are
+# imported by the fetch layer's transport only.
+NETWORK_MODULES = (
+    "socket",
+    "ssl",
+    "http.client",
+    "http.server",
+    "urllib.request",
+    "urllib3",
+    "httpx",
+    "httpcore",
+    "h11",
+    "h2",
+    "aiohttp",
+    "requests",
+    "websockets",
+    "ftplib",
+    "smtplib",
+    "telnetlib",
+    "xmlrpc",
+    "subprocess",
+    "ctypes",
+    "multiprocessing",
+    "pty",
+    # Raw and server-side sockets, other protocols, processes and clients of other services.
+    "_socket",
+    "_ssl",
+    "_posixsubprocess",
+    "_multiprocessing",
+    "_overlapped",
+    "_winapi",
+    "socketserver",
+    "asyncio.subprocess",
+    "concurrent.futures.process",
+    "imaplib",
+    "poplib",
+    "nntplib",
+    "smtpd",
+    "asyncore",
+    "asynchat",
+    "wsgiref",
+    "webbrowser",
+    "pycurl",
+    "trio",
+    "grpc",
+    "paramiko",
+    "uvicorn",
+    "pip",
+    "cachecontrol",
+    "boto3",
+    "botocore",
+    "aiobotocore",
+    "s3transfer",
+    "psycopg",
+    "psycopg_pool",
+    # Async and event-driven I/O libraries (anyio is installed with httpcore) and other resolvers
+    # and protocol clients.
+    "anyio",
+    "gevent",
+    "eventlet",
+    "twisted",
+    "tornado",
+    "zmq",
+    "dns",
+    "aiodns",
+    "pycares",
+    "pexpect",
+    "asyncssh",
+    "ldap3",
+    "smbclient",
+    "smbprotocol",
+    # Standard modules that open a URL or a socket themselves when given one: robots.txt, SAX
+    # and pulldom parsing of a URL (``defusedxml`` passes it on to ``urllib.request``), DOM
+    # entity resolution, lxml's URL loading, and logging's network handlers and listener.
+    "urllib.robotparser",
+    "xml.sax",
+    "xml.dom.pulldom",
+    "xml.dom.xmlbuilder",
+    "defusedxml.sax",
+    "defusedxml.pulldom",
+    "defusedxml.expatreader",
+    "defusedxml.xmlrpc",
+    "defusedxml.lxml",
+    "lxml",
+    "logging.handlers",
+    "logging.config",
+)
+OS_PROCESS_CALLS = (
+    *tuple(
+        f"{kind}{suffix}"
+        for kind, suffixes in (
+            ("exec", ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")),
+            ("spawn", ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")),
+        )
+        for suffix in suffixes
+    ),
+    "posix_spawn",
+    "posix_spawnp",
+    "fork",
+    "forkpty",
+)
+# asyncio's stream, server, socket and subprocess helpers (module functions and loop methods).
+ASYNCIO_CALLS = (
+    "open_connection",
+    "open_unix_connection",
+    "start_server",
+    "start_unix_server",
+    "create_connection",
+    "create_unix_connection",
+    "create_datagram_endpoint",
+    "create_server",
+    "create_unix_server",
+    "connect_accepted_socket",
+    "create_subprocess_exec",
+    "create_subprocess_shell",
+    "subprocess_exec",
+    "subprocess_shell",
+    "connect_read_pipe",
+    "connect_write_pipe",
+    "sock_connect",
+    "sock_accept",
+    "sock_sendall",
+    "sock_sendto",
+    "sock_sendfile",
+    "sock_recv",
+    "sock_recv_into",
+    "sock_recvfrom",
+    "sock_recvfrom_into",
+    "getaddrinfo",
+    "getnameinfo",
+)
+# anyio's network and process helpers (anyio is installed with httpcore).
+ANYIO_CALLS = (
+    "connect_tcp",
+    "connect_unix",
+    "create_tcp_listener",
+    "create_unix_listener",
+    "create_udp_socket",
+    "create_connected_udp_socket",
+    "create_unix_datagram_socket",
+    "create_connected_unix_datagram_socket",
+    "run_process",
+    "open_process",
+)
+# Names that open a URL or a network log destination (urllib, robots.txt, logging handlers).
+URL_OPENING_CALLS = (
+    "urlopen",
+    "urlretrieve",
+    "build_opener",
+    "install_opener",
+    "OpenerDirector",
+    "RobotFileParser",
+    "HTTPHandler",
+    "SocketHandler",
+    "DatagramHandler",
+    "SysLogHandler",
+    "SMTPHandler",
+)
+# Banned names that are also ordinary words for a local variable (``for system in systems``):
+# as a bare name they are reported only when called. As an attribute (``os.system``), an
+# imported name (``from os import system as run``) or through ``getattr`` they are always
+# reported, and a bare reference needs one of those imports first.
+WORD_NAMES = ("system", "fork")
+NETWORK_CALLS = tuple(
+    dict.fromkeys(
+        (
+            *ASYNCIO_CALLS,
+            *ANYIO_CALLS,
+            "system",
+            "popen",
+            "ProcessPoolExecutor",
+            *URL_OPENING_CALLS,
+            *OS_PROCESS_CALLS,
+        )
+    )
+)
+TRANSPORT_LIBRARIES = ("httpcore", "h11", "ssl")
+TRANSPORT_PATH = ("core", "fetch_transport.py")
 IO_MODULES = (
     "socket",
     "ssl",
@@ -345,6 +523,90 @@ def check_s3_client(root: Path) -> list[Violation]:
     return found
 
 
+# A dotted banned module can be reached by attribute after importing its parent alone (``import
+# urllib`` then ``urllib.request``); a one-word module needs its own import, which is reported.
+DOTTED_MODULES = tuple(m for m in NETWORK_MODULES if "." in m)
+
+
+def attribute_chain(node: ast.expr) -> str | None:
+    """``a.b.c`` for an attribute chain on a bare name, else None."""
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def network_calls(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    """(line, name) of each use of a banned name, called or not: as an attribute of anything, as
+    a bare name read (a name in :data:`WORD_NAMES` only when called; a name being assigned is
+    never a use), as a name imported from any module (an alias included), or through
+    ``getattr`` with a literal name; and each attribute chain that reaches a banned module
+    (``urllib.request.urlopen`` after ``import urllib``)."""
+    called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            chain = attribute_chain(node)
+            if chain is not None and any(under(chain, m) for m in DOTTED_MODULES):
+                yield node.lineno, chain
+            elif node.attr in NETWORK_CALLS:
+                yield node.lineno, node.attr
+        elif (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+            and node.id in NETWORK_CALLS
+            and (node.id not in WORD_NAMES or id(node) in called)
+        ):
+            yield node.lineno, node.id
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name in NETWORK_CALLS:
+                    yield node.lineno, alias.name
+        elif (
+            isinstance(node, ast.Call)
+            and called_name(node) in NAMED_ATTRIBUTE_CALLS
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value in NETWORK_CALLS
+        ):
+            yield node.lineno, str(node.args[1].value)
+
+
+def check_network(root: Path) -> list[Violation]:
+    """Connectors open no network connection or process of their own (M04-1 criterion 16).
+
+    A module under ``brain.connectors`` imports none of :data:`NETWORK_MODULES` and uses none of
+    :data:`NETWORK_CALLS` (on anything, by name, imported under any alias or through
+    ``getattr``, called or not); it reaches HTTP through
+    ``source.fetcher`` and other protocols through ``Fetcher.pin``'s addresses. Under
+    ``src/brain``, ``httpcore``, ``h11`` and ``ssl`` are imported only by the fetch transport.
+    The rule guards against mistakes, not against hostile in-process code (as the private-access
+    rule says): code that builds a name at run time is out of its reach.
+    """
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        connector = len(parts) >= 3 and parts[1] == "connectors"
+        transport = path.relative_to(root).parts == TRANSPORT_PATH
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                if connector:
+                    detail = "dynamic import without a literal name"
+                    found.append(Violation(shown, ref.line, "network", detail))
+                continue
+            if (connector and any(under(ref.name, banned) for banned in NETWORK_MODULES)) or (
+                not transport and any(under(ref.name, lib) for lib in TRANSPORT_LIBRARIES)
+            ):
+                found.append(Violation(shown, ref.line, "network", f"imports {ref.name}"))
+        if connector:
+            for line, name in network_calls(tree):
+                found.append(Violation(shown, line, "network", f"uses {name}"))
+    return found
+
+
 def mentions_coverage(name: str) -> bool:
     """A name that can stand for the raw counts (the pure ``coverage_policy`` is allowed)."""
     lowered = name.lower()
@@ -500,6 +762,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "pure": check_pure_modules,
     "line-cap": check_line_cap,
     "s3-client": check_s3_client,
+    "network": check_network,
     "coverage-counts": check_coverage_counts,
     "exact-type": check_exact_type,
 }
@@ -1056,9 +1319,17 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "connectors/github/p.py": "def f(source):\n    return source.secrets._read\n",
             "api/counts.py": "from brain.core import coverage\n",
             "core/connector_x.py": "def f(x: object) -> bool:\n    return type(x) == str\n",
+            "connectors/github/n.py": "import socket\n",
+            **{
+                f"connectors/github/net_{i}.py": source
+                for i, source in enumerate(ASYNC_NETWORK_FORMS.values())
+            },
         },
     )
     assert {rule for rule, check in RULES.items() if check(root)} == set(RULES)
+    flagged = {v.path for v in check_network(root)}
+    for i in range(len(ASYNC_NETWORK_FORMS)):
+        assert f"brain/connectors/github/net_{i}.py" in flagged
 
 
 def test_a_clean_synthetic_tree_passes_every_rule(tmp_path: Path) -> None:
@@ -1156,3 +1427,321 @@ def test_exact_type_rule_covers_only_the_value_checking_modules(tmp_path: Path) 
     }
     violations = check_exact_type(build_tree(tmp_path, files))
     assert [v.path for v in violations] == ["brain/core/guard_exceptions.py"]
+
+
+# --- M04-1 criterion 16: connectors open no connections of their own ------------------------
+
+# The ordinary async ways to open a socket or run a process (B2 of the M04-1 security review).
+ASYNC_NETWORK_FORMS = {
+    "anyio.connect_tcp": "import anyio\n\n\nasync def f():\n    await anyio.connect_tcp('h', 1)\n",
+    "anyio.run_process": "import anyio\n\n\nasync def f():\n    await anyio.run_process(['git'])\n",
+    "anyio.open_process": "import anyio\n\n\nasync def f():\n    await anyio.open_process('x')\n",
+    "from anyio import connect_tcp as c": "from anyio import connect_tcp as c\n",
+    "asyncio.create_subprocess_exec": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.create_subprocess_exec('git', 'fetch')\n",
+    "asyncio.create_subprocess_shell": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.create_subprocess_shell('git fetch')\n",
+    "from asyncio import create_subprocess_exec as run": "from asyncio import "
+    "create_subprocess_exec as run\n\n\nasync def f():\n    await run('git')\n",
+    "asyncio.start_server": "import asyncio\n\n\nasync def f(h):\n"
+    "    await asyncio.start_server(h, '0.0.0.0', 1)\n",
+    "loop.create_server": "async def f(loop, p):\n    await loop.create_server(p, port=1)\n",
+    "loop.sock_sendto": "async def f(loop, s):\n    await loop.sock_sendto(s, b'x', ('h', 1))\n",
+    "loop.subprocess_exec": "async def f(loop, p):\n    await loop.subprocess_exec(p, 'git')\n",
+    "import asyncio.subprocess": "import asyncio.subprocess\n",
+    "from asyncio import subprocess": "from asyncio import subprocess\n",
+    "socketserver": "import socketserver\n",
+    "_socket": "import _socket\n",
+    "multiprocessing.connection": "from multiprocessing.connection import Client\n",
+    "concurrent process pool": "from concurrent.futures.process import ProcessPoolExecutor\n",
+    "imaplib": "import imaplib\n",
+    "psycopg": "import psycopg\n",
+    "boto3": "import boto3\n",
+    "os.fork": "import os\n\n\ndef f():\n    return os.fork()\n",
+    "assigned then called": "import asyncio\n\nconnect = asyncio.open_connection\n",
+    "import anyio": "import anyio\n",
+    "from anyio import to_process": "from anyio import to_process\n",
+    "anyio.connect_unix": "async def f(lib):\n    await lib.connect_unix('/run/x')\n",
+    "loop.subprocess_shell": "async def f(loop, p):\n    await loop.subprocess_shell(p, 'x')\n",
+    "loop.sock_sendall": "async def f(loop, s):\n    await loop.sock_sendall(s, b'x')\n",
+    "concurrent.futures.ProcessPoolExecutor": (
+        "from concurrent.futures import ProcessPoolExecutor\n"
+    ),
+    "concurrent.futures attribute": (
+        "import concurrent.futures\n\npool = concurrent.futures.ProcessPoolExecutor()\n"
+    ),
+}
+NETWORK_BAD = {f"import {name}": f"import {name}\n" for name in NETWORK_MODULES} | {
+    f"from {name}": f"from {name} import x\n" for name in NETWORK_MODULES
+}
+NETWORK_BAD |= {
+    "submodule": "import urllib3.util\n",
+    "inside a function": "def f() -> None:\n    import socket\n",
+    "dynamic literal": 'import importlib\nimportlib.import_module("socket")\n',
+    "dynamic non-literal": "import importlib\nimportlib.import_module(name)\n",
+    "__import__": '__import__("httpx")\n',
+}
+NETWORK_BAD |= {f"call .{name}": f"def f(x):\n    return x.{name}(1)\n" for name in NETWORK_CALLS}
+NETWORK_BAD |= {f"call {name}": f"def f():\n    return {name}(1)\n" for name in NETWORK_CALLS}
+NETWORK_BAD |= {
+    f"from-import alias {name}": f"from x import {name} as harmless\n" for name in NETWORK_CALLS
+}
+NETWORK_BAD |= {f"reference .{name}": f"handle = x.{name}\n" for name in NETWORK_CALLS}
+NETWORK_BAD |= {
+    f"reference {name}": f"handles = [{name}]\n" for name in NETWORK_CALLS if name not in WORD_NAMES
+}
+NETWORK_BAD |= {f"getattr {name}": f"g = getattr(x, '{name}')\n" for name in NETWORK_CALLS}
+NETWORK_BAD |= ASYNC_NETWORK_FORMS
+NETWORK_BAD |= {
+    "os.system": "import os\n\n\ndef f():\n    os.system('x')\n",
+    "asyncio.open_connection": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.open_connection('h', 1)\n",
+    "loop.getaddrinfo": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.get_running_loop().getaddrinfo('h', 1)\n",
+    "getattr literal": "import os\n\n\ndef f():\n    getattr(os, 'popen')('x')\n",
+}
+
+
+# Written out here, not read from the rule's tuples, so that dropping a name from
+# ``NETWORK_MODULES`` or ``NETWORK_CALLS`` turns a test red (security review B2 of PR #154).
+WRITTEN_OUT_MODULES = (
+    "socket",
+    "_socket",
+    "ssl",
+    "http.client",
+    "urllib.request",
+    "urllib3",
+    "httpx",
+    "httpcore",
+    "h11",
+    "aiohttp",
+    "requests",
+    "subprocess",
+    "asyncio.subprocess",
+    "multiprocessing",
+    "concurrent.futures.process",
+    "socketserver",
+    "ctypes",
+    "pty",
+    "anyio",
+    "trio",
+    "dns",
+    "boto3",
+    "psycopg",
+    "urllib.robotparser",
+    "xml.sax",
+    "xml.dom.pulldom",
+    "xml.dom.xmlbuilder",
+    "defusedxml.sax",
+    "defusedxml.pulldom",
+    "defusedxml.expatreader",
+    "lxml",
+    "logging.handlers",
+    "logging.config",
+)
+WRITTEN_OUT_CALLS = (
+    # asyncio, module functions and loop methods
+    "open_connection",
+    "open_unix_connection",
+    "start_server",
+    "start_unix_server",
+    "create_connection",
+    "create_unix_connection",
+    "create_datagram_endpoint",
+    "create_server",
+    "create_unix_server",
+    "create_subprocess_exec",
+    "create_subprocess_shell",
+    "subprocess_exec",
+    "subprocess_shell",
+    "sock_connect",
+    "sock_sendall",
+    "sock_sendto",
+    "sock_sendfile",
+    "getaddrinfo",
+    # anyio
+    "connect_tcp",
+    "connect_unix",
+    "create_tcp_listener",
+    "create_udp_socket",
+    "run_process",
+    "open_process",
+    # os and processes
+    "system",
+    "popen",
+    "fork",
+    "execv",
+    "spawnlp",
+    "posix_spawn",
+    "ProcessPoolExecutor",
+    # URL opening and network log handlers
+    "urlopen",
+    "urlretrieve",
+    "build_opener",
+    "install_opener",
+    "RobotFileParser",
+    "HTTPHandler",
+    "SocketHandler",
+    "DatagramHandler",
+    "SysLogHandler",
+    "SMTPHandler",
+)
+
+
+@pytest.mark.parametrize("name", WRITTEN_OUT_MODULES)
+def test_each_written_out_network_module_is_banned(tmp_path: Path, name: str) -> None:
+    assert name in NETWORK_MODULES
+    sources = (f"import {name}\n", f"from {name} import x\n", f"import {name}.sub as s\n")
+    for i, source in enumerate(sources):
+        (tmp_path / str(i)).mkdir()
+        root = build_tree(tmp_path / str(i), {"connectors/web/client.py": source})
+        assert check_network(root), source
+
+
+@pytest.mark.parametrize("name", WRITTEN_OUT_CALLS)
+def test_each_written_out_network_call_is_banned(tmp_path: Path, name: str) -> None:
+    assert name in NETWORK_CALLS
+    sources = (
+        f"async def f(lib):\n    await lib.{name}('h', 1)\n",
+        f"def f(loop):\n    return loop.{name}\n",
+        f"from lib import {name} as harmless\n",
+        f"def f():\n    return {name}(1)\n",
+        f"def f(lib):\n    return getattr(lib, '{name}')\n",
+    )
+    for i, source in enumerate(sources):
+        (tmp_path / str(i)).mkdir()
+        root = build_tree(tmp_path / str(i), {"connectors/web/client.py": source})
+        assert check_network(root), source
+
+
+# The forms of security review B1 at 47272fb: modules that open a URL they are given.
+URL_OPENING_FORMS = {
+    "RobotFileParser.read": "from urllib.robotparser import RobotFileParser\n\n\n"
+    "def f(url):\n    RobotFileParser(url).read()\n",
+    "import urllib.robotparser": "import urllib.robotparser\n",
+    "defusedxml.sax.parse": "import defusedxml.sax\n\n\ndef f(url, h):\n"
+    "    defusedxml.sax.parse(url, h)\n",
+    "from defusedxml import sax": "from defusedxml import sax\n",
+    "xml.sax.parse": "import xml.sax\n\n\ndef f(url, h):\n    xml.sax.parse(url, h)\n",
+    "xml.sax through import xml": "import xml\n\n\ndef f(url, h):\n    xml.sax.parse(url, h)\n",
+    "xml.dom.pulldom.parse": "from xml.dom import pulldom\n\n\ndef f(url):\n"
+    "    return pulldom.parse(url)\n",
+    "defusedxml.pulldom": "import defusedxml.pulldom\n",
+    "urlopen through import urllib": "import urllib\n\n\ndef f(url):\n"
+    "    return urllib.request.urlopen(url)\n",
+    "urllib.request through import urllib": "import urllib\n\nopener = urllib.request\n",
+    "robotparser through import urllib": "import urllib\n\nparser = urllib.robotparser\n",
+    "urlretrieve alias": "from somewhere import urlretrieve as get\n",
+    "getattr build_opener": "def f(lib):\n    return getattr(lib, 'build_opener')()\n",
+    "logging.handlers.HTTPHandler": "import logging\n\n\ndef f():\n"
+    "    return logging.handlers.HTTPHandler('h.test', '/')\n",
+    "from logging.handlers import SysLogHandler": "from logging.handlers import SysLogHandler\n",
+    "logging.config.listen": "import logging.config\n\nt = logging.config.listen(9030)\n",
+    "lxml": "from lxml import etree\n",
+}
+
+
+@pytest.mark.parametrize("source", URL_OPENING_FORMS.values(), ids=URL_OPENING_FORMS.keys())
+def test_network_rule_fails_on_url_opening_modules(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/web/robots.py": source})
+    assert check_network(root)
+
+
+# A banned word used as a local name is not a use (open PR #149 loops over ``system``); the
+# function itself is still caught in every form.
+WORD_NAME_GOOD = {
+    "loop variable": "def f(systems):\n    for system in systems:\n"
+    "        if system.lower() == 'x':\n            return system\n",
+    "assigned and read": "def f(config):\n    system = config['system']\n    return [system]\n",
+    "parameter": "def f(system, fork):\n    return (system, fork)\n",
+    "comprehension": "def f(rows):\n    return {system: 1 for system in rows}\n",
+}
+WORD_NAME_BAD = {
+    "os.system": "import os\n\n\ndef f():\n    os.system('x')\n",
+    "os.system reference": "import os\n\nrun = os.system\n",
+    "from os import system": "from os import system\n",
+    "from os import system as run": "from os import system as run\n\nrun('x')\n",
+    "getattr system": "import os\n\nrun = getattr(os, 'system')\n",
+    "bare call system": "def f():\n    system('x')\n",
+    "os.fork": "import os\n\npid = os.fork()\n",
+    "bare call fork": "def f():\n    return fork()\n",
+}
+
+
+@pytest.mark.parametrize("source", WORD_NAME_GOOD.values(), ids=WORD_NAME_GOOD.keys())
+def test_a_banned_word_as_a_local_name_is_allowed(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/config.py": source})
+    assert check_network(root) == []
+
+
+@pytest.mark.parametrize("source", WORD_NAME_BAD.values(), ids=WORD_NAME_BAD.keys())
+def test_the_word_functions_are_still_banned(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/config.py": source})
+    assert check_network(root)
+
+
+def test_word_names_are_the_two_words() -> None:
+    assert WORD_NAMES == ("system", "fork")
+
+
+@pytest.mark.parametrize("source", NETWORK_BAD.values(), ids=NETWORK_BAD.keys())
+def test_network_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/web/client.py": source})
+    assert check_network(root)
+
+
+NETWORK_GOOD = {
+    "the contract": "from brain.core.connector_api import Fetcher, Source\n",
+    "the fetcher": "async def f(source, url):\n    return await source.fetcher.get(url)\n",
+    "pin": "async def f(source):\n    return await source.fetcher.pin('files.test', 445)\n",
+    "stdlib without network": "import json\nimport zlib\nimport urllib.parse\nimport http\n",
+    "names that only look alike": "import sockets_extra\nimport requests_toolbelt_x\n",
+    "a method named like no banned call": "def f(cursor):\n    return cursor.execute('x')\n",
+    "a parameter named like a module": "def f(requests, dns):\n"
+    "    return requests.append(dns.name)\n",
+    "XML parsing from bytes": "import defusedxml.ElementTree\nimport xml.etree.ElementTree\n\n\n"
+    "def f(data):\n    return defusedxml.ElementTree.fromstring(data)\n",
+    "a logger": "import logging\n\nlog = logging.getLogger(__name__)\n",
+}
+
+
+@pytest.mark.parametrize("source", NETWORK_GOOD.values(), ids=NETWORK_GOOD.keys())
+def test_network_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/web/client.py": source})
+    assert check_network(root) == []
+
+
+def test_network_rule_reports_file_and_line(tmp_path: Path) -> None:
+    source = "import json\n\n\ndef f(x):\n    return x.create_connection(1)\n"
+    root = build_tree(tmp_path, {"connectors/web/client.py": source})
+    assert check_network(root) == [
+        Violation("brain/connectors/web/client.py", 5, "network", "uses create_connection")
+    ]
+
+
+def test_network_rule_ignores_other_packages_for_connector_bans(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {
+            "core/fetch_resolver.py": "import socket\n\n\ndef f(loop):\n    loop.getaddrinfo()\n",
+            "testing/netguard.py": "import socket\nimport subprocess\n",
+            "connectors/__init__.py": "",
+        },
+    )
+    assert check_network(root) == []
+
+
+@pytest.mark.parametrize("library", TRANSPORT_LIBRARIES)
+def test_transport_libraries_only_in_the_transport(tmp_path: Path, library: str) -> None:
+    files = {
+        "core/fetch_transport.py": f"import {library}\n",
+        "core/fetch_client.py": f"import {library}\n",
+        "testing/fake_fetch.py": f"from {library} import x\n",
+        "api/app.py": f"import {library}.sub\n",
+    }
+    shown = {v.path for v in check_network(build_tree(tmp_path, files))}
+    assert shown == {
+        "brain/core/fetch_client.py",
+        "brain/testing/fake_fetch.py",
+        "brain/api/app.py",
+    }
