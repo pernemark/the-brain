@@ -1,0 +1,128 @@
+"""What the engine reads for one item: its content (stored at once) and its permissions.
+
+``fetch_item`` calls ``fetch``, then ``put`` of the content (always: it never asks ``exists`` to
+skip
+``put``, which also completes a missing ledger row, and passes the connector's media type), and
+returns what the revision needs without the bytes. Which outcome is which (M02-8 3, M02-10 1):
+
+* ``ItemTooLarge`` (caught before ``ContractViolation``, which it subclasses) is ``skipped`` with
+  the reason ``max_item_bytes``;
+* any other ``ContractViolation`` is ``failed`` with ``contract_violation``;
+* ``ItemDenied`` is ``denied``; ``ItemGone`` is ``gone`` (the caller applies a deletion);
+* any other ``ConnectorError`` is ``failed`` with its class name (never its text).
+
+An exception from ``put`` is not caught: every store failure is whole-batch (M02-9 2).
+``read_permissions`` turns ``PermissionUnknown`` into ``unknown`` and any other error into
+``error`` (D5); neither carries principals. Cancellation is never caught.
+
+No database connection is held here (``put`` opens its own for the ledger row).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from brain.core import engine_reasons as reasons
+from brain.core.connector_api import (
+    CheckedConnector,
+    ConnectorError,
+    ContractViolation,
+    FetchedItem,
+    ItemDenied,
+    ItemGone,
+    ItemRef,
+    ItemTooLarge,
+    PermissionUnknown,
+    Source,
+)
+from brain.core.content_store import ContentIntegrityError, ContentStore
+from brain.core.job_types import read_clock
+
+FETCHED = "fetched"
+DENIED = "denied"
+SKIPPED = "skipped"
+FAILED = "failed"
+GONE = "gone"
+
+KNOWN = "known"
+UNKNOWN = "unknown"
+ERROR = "error"
+
+
+@dataclass(frozen=True)
+class Content:
+    """What a stored item says about itself (the bytes are in the store, not here)."""
+
+    source_revision: str
+    path: str
+    title: str
+    canonical_url: str
+    media_type: str
+    owner: str | None
+    fetched_at: datetime
+    content_hash: str
+
+
+@dataclass(frozen=True)
+class Fetch:
+    status: str
+    content: Content | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class Read:
+    """One read of an item's permissions. ``now`` is the platform clock at the call (D5)."""
+
+    status: str
+    now: datetime
+    principals: tuple[str, ...] = ()
+    read_at: datetime | None = None
+
+
+def _content(item: FetchedItem, content_hash: str) -> Content:
+    return Content(
+        item.source_revision,
+        item.path,
+        item.title,
+        item.canonical_url,
+        item.media_type,
+        item.owner,
+        item.fetched_at,
+        content_hash,
+    )
+
+
+async def fetch_item(
+    connector: CheckedConnector, source: Source, ref: ItemRef, store: ContentStore
+) -> Fetch:
+    try:
+        item = await connector.fetch(source, ref)
+    except ItemTooLarge:  # before ContractViolation: it is one
+        return Fetch(SKIPPED, reason=reasons.MAX_ITEM_BYTES)
+    except ContractViolation:
+        return Fetch(FAILED, reason=reasons.CONTRACT_VIOLATION)
+    except ItemDenied:
+        return Fetch(DENIED, reason=reasons.DENIED)
+    except ItemGone:
+        return Fetch(GONE)
+    except ConnectorError as error:
+        return Fetch(FAILED, reason=reasons.reason_of(error))
+    blob = await store.put(item.content, item.media_type)
+    if blob.content_hash != item.content_hash:
+        raise ContentIntegrityError  # the store holds something else than was sent
+    return Fetch(FETCHED, _content(item, blob.content_hash))
+
+
+async def read_permissions(
+    connector: CheckedConnector, source: Source, ref: ItemRef, clock: Callable[[], datetime]
+) -> Read:
+    try:
+        evidence = await connector.permissions(source, ref)
+    except PermissionUnknown:
+        return Read(UNKNOWN, read_clock(clock))
+    except Exception:  # any other failure of the read is error evidence (criterion 5)
+        return Read(ERROR, read_clock(clock))
+    return Read(KNOWN, read_clock(clock), tuple(evidence.principal_strings()), evidence.read_at)

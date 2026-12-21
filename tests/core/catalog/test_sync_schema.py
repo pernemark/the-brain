@@ -511,3 +511,27 @@ async def test_record_unreadable_does_not_call_through_record(
     monkeypatch.setattr(evidence, "record", broken)
     await evidence.record_unreadable(aconn, asset_id, "error", datetime.now(UTC))
     assert (await current(aconn, asset_id))[0] == "error"
+
+
+async def test_asset_changes_have_an_increasing_sequence_within_one_transaction(
+    aconn: AConn, source_id: UUID
+) -> None:
+    async with aconn.transaction():
+        cursor = await aconn.execute(
+            "INSERT INTO assets (source_id, external_id, path) VALUES (%s, 'seq', 'seq') "
+            "RETURNING id",
+            (source_id,),
+        )
+        row = await cursor.fetchone()
+        assert row is not None
+        for key in ("k1", "k2", "k3"):
+            await aconn.execute(
+                "INSERT INTO asset_changes (asset_id, kind, change_key) VALUES (%s, 'changed', %s)",
+                (row[0], key),
+            )
+    cursor = await aconn.execute(
+        "SELECT change_key FROM asset_changes WHERE asset_id = %s ORDER BY seq", (row[0],)
+    )
+    assert [r[0] for r in await cursor.fetchall()] == ["k1", "k2", "k3"]
+    with pytest.raises(psycopg.errors.GeneratedAlways):
+        await aconn.execute("UPDATE asset_changes SET seq = 1 WHERE asset_id = %s", (row[0],))

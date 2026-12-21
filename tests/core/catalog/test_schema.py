@@ -75,6 +75,7 @@ TABLES = {
         "new_path",
         "change_key",
         "observed_at",
+        "seq",
     ],
     "permission_evidence": ["id", "asset_id", "status", "principals", "read_at", "recorded_at"],
 }

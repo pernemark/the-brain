@@ -28,11 +28,11 @@ from uuid import UUID
 import psycopg
 
 _STATE = (
-    "SELECT a.id, a.external_id, a.deleted_at, a.current_revision_id, "
+    "SELECT a.id, a.external_id, a.deleted_at, a.current_revision_id, a.path, "
     "(SELECT count(*) FROM asset_changes c WHERE c.asset_id = a.id), "
     "r.crawl_status, r.source_revision, "
     "(SELECT c.kind FROM asset_changes c WHERE c.asset_id = a.id "
-    " ORDER BY c.observed_at DESC, c.id DESC LIMIT 1) "
+    " ORDER BY c.seq DESC LIMIT 1) "
     "FROM assets a LEFT JOIN asset_revisions r "
     "ON r.id = a.current_revision_id AND r.asset_id = a.id"
 )
@@ -51,15 +51,11 @@ class AssetState:
     revision_status: str | None
     revision_source: str | None
     last_change: str | None
+    path: str
 
     @property
     def live(self) -> bool:
         return self.deleted_at is None
-
-    def needs_content(self) -> bool:
-        """A live asset with no current revision, a revision that is not fetched, or whose latest
-        logged change is ``failed``: reconcile fetches it again."""
-        return self.live and (self.revision_status != "fetched" or self.last_change == "failed")
 
 
 def _state(row: tuple[Any, ...]) -> AssetState:
@@ -68,11 +64,25 @@ def _state(row: tuple[Any, ...]) -> AssetState:
         row[1],
         row[2],
         None if row[3] is None else UUID(str(row[3])),
-        int(row[4]),
-        row[5],
+        int(row[5]),
         row[6],
         row[7],
+        row[8],
+        row[4],
     )
+
+
+async def key_logged(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str, change_key: str
+) -> bool:
+    """Whether the asset ``(source_id, external_id)`` already has ``change_key`` in its change log
+    (a replay). Read without a lock: the caller holds the source's checkpoint lock."""
+    cursor = await conn.execute(
+        "SELECT 1 FROM asset_changes c JOIN assets a ON a.id = c.asset_id "
+        "WHERE a.source_id = %s AND a.external_id = %s AND c.change_key = %s",
+        (source_id, external_id, change_key),
+    )
+    return await cursor.fetchone() is not None
 
 
 async def source_state(

@@ -134,6 +134,7 @@ def state(**changes: Any) -> AssetState:
         "revision_status": "fetched",
         "revision_source": "r1",
         "last_change": "changed",
+        "path": "docs/doc.txt",
     }
     return AssetState(**(base | changes))
 
@@ -197,27 +198,51 @@ async def test_a_delete_then_a_restore_changes_only_the_change_count(
     assert changed(before, after)
 
 
-@pytest.mark.parametrize(
-    ("status", "last", "deleted", "expected"),
-    [
-        ("fetched", "changed", False, False),
-        (None, "added", False, True),  # no current revision
-        ("failed", "failed", False, True),
-        ("denied", "added", False, True),
-        ("skipped", "added", False, True),
-        ("fetched", "failed", False, True),  # the latest logged change failed
-        ("failed", "failed", True, False),  # deleted assets are not re-fetched
-    ],
-)
-def test_needs_content(status: str | None, last: str, deleted: bool, expected: bool) -> None:
-    found = state(
-        revision_status=status,
-        last_change=last,
-        deleted_at=datetime.now(UTC) if deleted else None,
-        current_revision_id=None if status is None else uuid4(),
-    )
-    assert found.needs_content() is expected
-
-
 def test_the_module_names_no_evidence_table() -> None:
     assert "permission_evidence" not in inspect.getsource(snapshot)
+
+
+async def test_key_logged_is_scoped_to_the_asset_of_the_source(
+    aconn: AConn, source_id: UUID
+) -> None:
+    await add(aconn, source_id, "one", "k1")
+    assert await snapshot.key_logged(aconn, source_id, "one", "k1")
+    assert not await snapshot.key_logged(aconn, source_id, "one", "other")
+    assert not await snapshot.key_logged(aconn, source_id, "two", "k1")  # the key is per asset
+    assert not await snapshot.key_logged(aconn, uuid4(), "one", "k1")
+
+
+async def test_the_snapshot_holds_the_path(aconn: AConn, source_id: UUID) -> None:
+    await add(aconn, source_id, "p1")
+    await assets.apply_change(aconn, Change(source_id, "p1", "renamed", "k2", path="docs/moved.md"))
+    found = (await source_state(aconn, source_id))["p1"]
+    assert found.path == "docs/moved.md"
+
+
+async def test_the_latest_change_of_two_written_in_one_transaction_is_the_later(
+    aconn: AConn, source_id: UUID
+) -> None:
+    """``now()`` is one value for a whole transaction, so the order is the change's ``seq``."""
+    async with aconn.transaction():
+        await add(aconn, source_id, "twice")
+        await failures.record_failed(
+            aconn, source_id, "twice", "k2", path="docs/twice.md", reason="X", source_revision="r2"
+        )
+    assert (await source_state(aconn, source_id))["twice"].last_change == "failed"
+    async with aconn.transaction():
+        await assets.apply_change(
+            aconn,
+            Change(
+                source_id, "twice", "changed", "k3", path="docs/twice.md", revision=fetched("r3")
+            ),
+        )
+        await failures.record_failed(
+            aconn, source_id, "twice", "k4", path="docs/twice.md", reason="X", source_revision="r4"
+        )
+        await assets.apply_change(
+            aconn,
+            Change(
+                source_id, "twice", "changed", "k5", path="docs/twice.md", revision=fetched("r5")
+            ),
+        )
+    assert (await source_state(aconn, source_id))["twice"].last_change == "changed"

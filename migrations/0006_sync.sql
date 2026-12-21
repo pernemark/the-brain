@@ -7,6 +7,7 @@
 --   * sync_runs: one row per run, written in its own short transaction, so a batch that rolls back
 --     still leaves its run with a non-success status and the error class in `counts`.
 --   * asset_revisions.reason: a fixed reason code for failed, denied and skipped, NULL for fetched.
+--   * asset_changes.seq orders the changes of an asset, also those written in one transaction.
 --   * asset_changes.kind gains `failed` (an item that could not be recorded as the source reported).
 --   * permission_evidence is append-only: no UPDATE of a row, ever. Cached permission decisions are
 --     keyed on the evidence id and assume the row behind it never changes (M03-2, M02-10 6).
@@ -53,6 +54,11 @@ ALTER TABLE asset_revisions
 COMMENT ON COLUMN asset_revisions.reason IS
     'A fixed reason code for a revision that is not fetched (failed: the error class; denied; '
     'skipped: the rule or the reason discover reported). Never exception text. NULL when fetched.';
+
+-- The order of an asset's changes: `now()` is the same for a whole transaction, so `observed_at`
+-- cannot order rows written together. Reconcile re-ingests an asset whose latest change is `failed`.
+ALTER TABLE asset_changes ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY;
+CREATE INDEX asset_changes_asset_seq_idx ON asset_changes (asset_id, seq);
 
 ALTER TABLE asset_changes DROP CONSTRAINT asset_changes_kind_check;
 ALTER TABLE asset_changes ADD CONSTRAINT asset_changes_kind_check

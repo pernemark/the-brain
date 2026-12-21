@@ -46,3 +46,13 @@ async def save(
         "UPDATE sync_checkpoints SET checkpoint = %s, updated_at = %s WHERE source_id = %s",
         (Jsonb(value), now, source_id),
     )
+
+
+async def peek(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> str | None:
+    """The committed checkpoint without a lock (to name a run ``backfill`` or ``incremental``;
+    never to decide what to read: ``lock`` does that)."""
+    cursor = await conn.execute(
+        "SELECT checkpoint FROM sync_checkpoints WHERE source_id = %s", (source_id,)
+    )
+    row = await cursor.fetchone()
+    return None if row is None or row[0] is None else str(row[0])

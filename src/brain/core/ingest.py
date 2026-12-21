@@ -1,0 +1,108 @@
+"""The ``sync`` handler: changes since the checkpoint, fetched, stored, catalogued and evidenced.
+
+One transaction per ``ChangeBatch`` (criterion 4, amendments M02-11 2): it locks the source's
+``sync_checkpoints`` row (insert if missing, then ``FOR UPDATE``) **before** it reads the
+checkpoint, so two syncs, and a sync and a reconcile, of one source run batch by batch, one after
+the other. The checkpoint it reads is the last committed one (a NULL checkpoint is "none": a
+backfill). It calls ``changes``, handles every change in its own savepoint
+(``brain.core.ingest_item``) and saves ``next_checkpoint`` in the same transaction, so the
+checkpoint is never committed without the items it covers, and a crash before the commit leaves
+neither. The transaction runs at READ COMMITTED and has no ``lock_timeout``. A batch with more
+changes than ``BRAIN_SYNC_BATCH_SIZE`` fails the run closed with nothing committed; one that says
+"more" with no change and no new checkpoint is ``NoProgress``.
+
+The run row (``sync_runs``) is written in its own short transactions with the batch connection
+released: started before the first batch, its counts after each commit, finished at the end. A
+batch that rolls back still leaves a finished run with status ``failed`` and the error class.
+After the rollback of a failing deletion or failure record for an identified item, ``error``
+evidence is written for that item (every attempt), then the original exception is raised again for
+the worker to retry (M02-4). Cancellation is never caught.
+
+Heartbeat rule (M02-11 1): this handler never reads, locks or updates its own ``jobs`` row (no
+``heartbeat``, ``complete``, ``fail`` or ``SELECT ... FOR UPDATE`` on ``jobs``), on its batch
+connection or any other, so the worker's heartbeat, which takes a pool connection for one
+statement, only ever waits for a connection and never for a lock this handler holds. A handler
+holds at most two pool connections at once (the batch and the content store's ledger write)."""
+
+from __future__ import annotations
+
+import logging
+from uuid import UUID
+
+from brain.core import engine_source
+from brain.core.catalog import checkpoints, runs
+from brain.core.connector_api import Checkpoint
+from brain.core.engine_counts import Counts, class_name
+from brain.core.engine_env import Env, job_source
+from brain.core.engine_errors import BatchTooLarge, NoProgress
+from brain.core.ingest_item import Context, handle
+from brain.core.item_writes import hide_item
+from brain.core.job_types import Job, read_clock
+
+logger = logging.getLogger(__name__)
+
+
+async def sync(env: Env, job: Job) -> None:
+    source_id = job_source(job)
+    row = await engine_source.load_source(env, source_id)
+    if row is None:
+        return
+    async with env.connect() as conn:
+        kind = "incremental" if await checkpoints.peek(conn, source_id) else "backfill"
+        run_id = await runs.start(conn, source_id, kind, read_clock(env.clock))
+    totals = Counts()
+    ctx = Context(
+        source_id,
+        engine_source.connector_for(row),
+        engine_source.source_for(row, env.settings),
+        env.store,
+        env.clock,
+        Counts(),
+    )
+    try:
+        while True:
+            ctx.counts = Counts()
+            more = await _batch(env, ctx)
+            totals.merge(ctx.counts)  # after the commit
+            await _record(env, run_id, totals)
+            if not more:
+                break
+    except Exception as error:
+        if ctx.identified is not None:
+            await hide_item(env.connect, env.clock, source_id, ctx.identified)
+        await _finish(env, run_id, "failed", totals.with_error(error))
+        raise
+    await _finish(env, run_id, "succeeded", totals.as_dict())
+
+
+async def _batch(env: Env, ctx: Context) -> bool:
+    """One ChangeBatch in one transaction. Returns True when the connector has more."""
+    async with env.connect() as conn, conn.transaction():
+        saved = await checkpoints.lock(conn, ctx.source_id, read_clock(env.clock))
+        batch = await ctx.connector.changes(
+            ctx.source, None if saved is None else Checkpoint(saved)
+        )
+        if len(batch.changes) > env.settings.sync_batch_size:
+            raise BatchTooLarge()
+        for change in batch.changes:
+            await handle(ctx, conn, change)
+        following = batch.next_checkpoint.value
+        if not batch.complete and not batch.changes and following == saved:
+            raise NoProgress()
+        await checkpoints.save(conn, ctx.source_id, following, read_clock(env.clock))
+    return not batch.complete
+
+
+async def _record(env: Env, run_id: UUID, counts: Counts) -> None:
+    async with env.connect() as conn:
+        await runs.set_counts(conn, run_id, counts.as_dict())
+
+
+async def _finish(env: Env, run_id: UUID, status: str, counts: dict[str, int | str]) -> None:
+    try:
+        async with env.connect() as conn:
+            await runs.finish(conn, run_id, status, counts, read_clock(env.clock))
+    except Exception as error:  # the run row is a record, not the job: keep the original failure
+        if status == "succeeded":
+            raise
+        logger.warning("run not finished", extra={"fields": {"error_class": class_name(error)}})

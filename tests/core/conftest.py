@@ -17,6 +17,7 @@ from tests.core.content_store_support import (
     settings_for,
     write_secrets,
 )
+from tests.core.engine_support import Rig, make_rig
 
 
 @dataclass(frozen=True)
@@ -99,3 +100,9 @@ def engine_url() -> Iterator[str]:
     other test's sources, jobs or assets may be in it)."""
     with temporary_database(services.database_url()) as url:
         yield url
+
+
+@pytest.fixture
+async def rig(engine_url: str) -> AsyncIterator[Rig]:
+    async with make_rig(engine_url) as made:
+        yield made
