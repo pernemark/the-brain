@@ -1,0 +1,30 @@
+# SYNTHETIC example task. Invented text; every link uses the reserved example.org domain.
+format = 1
+id = "example-plan-rollout"
+title = "Plan the rollout of a fictional billing service"
+origin = "synthetic"
+corpus = "synthetic-example"
+caller = "planner"
+work_item = "Plan how to roll out the fictional Ledgerly billing service to the pilot team."
+
+[[queries]]
+text = "ledgerly rollout plan"
+
+[[queries]]
+text = "ledgerly pilot team onboarding"
+filters = { source_type = ["web", "confluence"] }
+
+[[essential]]
+link = "https://docs.example.org/ledgerly/rollout"
+source_type = "web"
+marked_by = "reviewer-a"
+note = "Synthetic: the rollout page."
+
+[[essential]]
+link = "https://wiki.example.org/pages/ledgerly-pilot"
+source_type = "confluence"
+marked_by = "reviewer-a"
+
+[[forbidden]]
+link = "https://wiki.example.org/pages/ledgerly-board-only"
+note = "Synthetic: a page the planner profile may not see."
