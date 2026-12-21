@@ -7,6 +7,7 @@ are in ``test_ingest_failures.py``. Synthetic data only.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from datetime import timedelta
 from typing import Any
@@ -121,7 +122,8 @@ async def test_a_connector_that_says_more_without_progress_is_refused(rig: Rig) 
 
     rig.connector.changes = stuck  # type: ignore[method-assign]
     with pytest.raises(Exception, match="made no progress"):
-        await rig.sync()
+        async with asyncio.timeout(10):  # without the check this loops: the test fails, not hangs
+            await rig.sync()
     assert await rig.checkpoint() == "7"  # the first batch moved it; the second is refused
 
 

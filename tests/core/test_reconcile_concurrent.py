@@ -426,6 +426,29 @@ async def test_a_failing_evidence_write_on_a_changed_item_records_error_evidence
     assert (await rig.runs())[-1][1] == "succeeded"
 
 
+async def test_unknown_asset_while_writing_the_evidence_of_a_changed_item_is_left_alone(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``UnknownAsset`` is injected from ``evidence.record`` (said so): the asset vanished under
+    the evidence write. Nothing is written and nothing fails. Mutation: ``UnknownAsset`` goes to
+    the ``error`` evidence path like any other ``CatalogError`` (an ``error`` row is written)."""
+    rig.add("x", b"one", "g")
+    await rig.sync()
+    armed = [False]
+    asset_id = (await rig.asset("x"))[0]
+    patch_record(monkeypatch, lambda: asset_id, UnknownAsset("injected"), armed)
+
+    async def between() -> None:
+        rig.backend.change("x", b"two")
+        await rig.sync()
+        armed[0] = True
+
+    await reconcile_between(rig, "discovered", between)
+    assert (await last_counts(rig)).get("evidence_unreadable", 0) == 0
+    assert (await rig.current_evidence("x"))[0] == "known"  # the sync's, untouched
+    assert (await rig.runs())[-1][1] == "succeeded"
+
+
 # --- retries ---------------------------------------------------------------------------------
 
 

@@ -6,6 +6,7 @@ reads are in ``test_reconcile_concurrent.py``. Synthetic data only.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -419,3 +420,22 @@ async def test_a_reconcile_logs_nothing_but_counts_when_it_skips_items(
     with caplog.at_level(logging.WARNING, logger="brain.core.reconcile"):
         await rig.reconcile()
     assert [r for r in caplog.records if r.name == "brain.core.reconcile"] == []
+
+
+async def test_cancelling_a_reconcile_is_not_recorded_as_a_failure(rig: Rig) -> None:
+    """Mutation: ``except BaseException`` in the handler (the run row would be ``failed``)."""
+    rig.add("a")
+    entered = asyncio.Event()
+
+    async def hang(ext: str) -> None:
+        entered.set()
+        await asyncio.Event().wait()
+
+    rig.connector.hooks["fetch"] = hang
+    task = asyncio.create_task(rig.reconcile())
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert [(r[0], r[1], r[2]) for r in await rig.runs()] == [("reconcile", "running", {})]
+    assert await count_rows(rig, "assets") == 0

@@ -15,7 +15,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from brain.core.catalog import assets, evidence, failures, revisions
+from brain.core.catalog import assets, checkpoints, evidence, failures, revisions
 from brain.core.catalog.errors import InvalidInput
 from brain.core.catalog.revisions import RevisionInput
 from brain.core.connector_api import (
@@ -175,6 +175,8 @@ async def test_a_restore_whose_evidence_fails_stays_deleted_with_a_failed_row(
     assert await rig.changes("a", "failed") == [("failed", "event-3")]
     assert await rig.checkpoint() == "3"  # the batch and its checkpoint committed
     assert not await rig.sees("a", "h")
+    # a deleted asset gets no evidence from the failure record: only the first sync's row
+    assert len(await rig.evidence_rows("a")) == 1
 
 
 async def test_a_restore_records_the_new_read_and_the_old_grant_is_gone(rig: Rig) -> None:
@@ -323,6 +325,22 @@ async def test_cancelling_a_sync_is_not_recorded_as_a_failure(rig: Rig) -> None:
     assert await rig.checkpoint() is None
     assert await count(rig, "assets") == 0
     assert [(r[1], r[2]) for r in await rig.runs()] == [("running", {})]  # nothing swallowed
+
+
+async def test_a_checkpoint_that_cannot_be_saved_rolls_the_items_back_with_it(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Criterion 4: the items and the checkpoint commit together or not at all. Mutation: the
+    checkpoint is saved on another connection after the batch commits (the items stay)."""
+    rig.add("a")
+    monkeypatch.setattr(
+        checkpoints, "save", raising(checkpoints.save, lambda *_a, **_k: True, Poisoned("x"))
+    )
+    with pytest.raises(Poisoned):
+        await rig.sync()
+    assert await count(rig, "assets") == 0
+    assert await count(rig, "asset_revisions") == 0
+    assert await rig.checkpoint() is None
 
 
 @pytest.mark.parametrize("where", ["fail_fetch", "fail_permissions"])
