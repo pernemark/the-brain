@@ -9,6 +9,7 @@ real over the replay transport, so nothing opens a socket.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
@@ -231,7 +232,8 @@ def app_config(api_url: str = API, **changes: Any) -> dict[str, Any]:
 
 
 class Transport(ReplayTransport):
-    """The replay transport; with ``tick``, every hop sent moves ``clock`` that many seconds."""
+    """The replay transport, suspending once per hop as a network send would; with ``tick``,
+    every hop sent moves ``clock`` that many seconds."""
 
     def __init__(self, exchanges: list[Exchange], clock: Clock | None = None, tick: float = 0):
         super().__init__(exchanges)
@@ -241,6 +243,7 @@ class Transport(ReplayTransport):
     async def send(self, hop: Hop) -> Replayed:
         if self.clock is not None:
             self.clock.now += self.tick
+        await asyncio.sleep(0)  # a real suspension, so concurrent callers interleave here
         return await super().send(hop)
 
 
