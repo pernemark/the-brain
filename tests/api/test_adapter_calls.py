@@ -119,9 +119,11 @@ def test_api_modules_use_only_the_guards(path: Path) -> None:
 
 
 def test_run_identity_calls_the_guards() -> None:
-    source = (API_ROOT / "run_identity.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    called = {_dotted(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    # Phase two (the entitlements and the scope) moved to run_scope_in.py (M12-10 decision 9).
+    called: set[str | None] = set()
+    for name in ("run_identity.py", "run_scope_in.py"):
+        tree = ast.parse((API_ROOT / name).read_text(encoding="utf-8"))
+        called |= {_dotted(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
     assert {"authenticate", "map_principals", "intersect"} <= called
     assert {"evaluator.user_entitlement", "evaluator.service_entitlement"} <= called
 
