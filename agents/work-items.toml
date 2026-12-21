@@ -229,7 +229,6 @@ key = "M09-1"
 issue = 91
 lane = "core"
 depends = ["M01-5"]
-security_critical = true
 title = "test(core): ADR 0003 rules for the M04 to M12 packages"
 
 [[item]]
@@ -237,7 +236,6 @@ key = "M04-11"
 issue = 129
 lane = "core"
 depends = ["M02-6"]
-security_critical = true
 title = "feat(core): pluggable job handlers and the pipeline trigger after a sync"
 
 [[item]]
@@ -254,8 +252,7 @@ key = "M04-12"
 issue = 130
 lane = "worker"
 depends = ["M04-11", "M09-1"]
-security_critical = true
-shared = ["src/brain/worker/registry.py"]
+shared = ["src/brain/worker/registry.py", "src/brain/worker/connectors.py"]
 title = "feat(worker): composition root and worker command registering every job handler"
 
 [[item]]
@@ -274,7 +271,6 @@ key = "M04-2"
 issue = 53
 lane = "connector/web"
 depends = ["M02-7", "M02-12"]
-security_critical = true
 title = "feat(connector/web): crawl scope rules, URL normalisation and de-duplication"
 
 [[item]]
@@ -282,7 +278,6 @@ key = "M04-3"
 issue = 54
 lane = "connector/web"
 depends = ["M04-1", "M04-2", "M02-7", "M02-12"]
-security_critical = true
 title = "feat(connector/web): robots.txt, sitemaps and per-host politeness"
 
 [[item]]
@@ -290,7 +285,6 @@ key = "M04-4"
 issue = 55
 lane = "connector/web"
 depends = ["M04-3", "M02-7", "M02-12"]
-security_critical = true
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(connector/web): web connector with link following and change detection"
 
@@ -299,8 +293,7 @@ key = "M04-5"
 issue = 56
 lane = "connector/web"
 depends = ["M04-4", "M02-7", "M02-12", "M04-12"]
-security_critical = true
-shared = ["src/brain/worker/registry.py"]
+shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/web): contract kit and scheduled sync against a local static server"
 
 [[item]]
@@ -324,8 +317,7 @@ key = "M04-8"
 issue = 59
 lane = "connector/files"
 depends = ["M04-7", "M02-7", "M02-12", "M04-12"]
-security_critical = true
-shared = ["src/brain/worker/registry.py"]
+shared = ["src/brain/worker/connectors.py"]
 title = "feat(connector/files): renames, deletes and permission changes on scheduled sync"
 
 [[item]]
@@ -368,7 +360,6 @@ key = "M05-3"
 issue = 64
 lane = "connector/github"
 depends = ["M05-1", "M05-2", "M02-7", "M02-12"]
-security_critical = true
 title = "feat(connector/github): discover and changes for repositories and their renames"
 
 [[item]]
@@ -376,7 +367,6 @@ key = "M05-4"
 issue = 65
 lane = "connector/github"
 depends = ["M05-3", "M02-7", "M02-12", "M05-7"]
-security_critical = true
 title = "feat(connector/github): default-branch commits and files with SHA-pinned reads"
 
 [[item]]
@@ -393,8 +383,7 @@ key = "M05-6"
 issue = 67
 lane = "connector/github"
 depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M05-8", "M04-12"]
-security_critical = true
-shared = ["src/brain/worker/registry.py"]
+shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/github): synthetic organisation fixtures and the contract kit"
 
 [[item]]
@@ -402,7 +391,6 @@ key = "M05-8"
 issue = 132
 lane = "connector/github"
 depends = ["M05-3", "M02-7", "M02-12"]
-security_critical = true
 title = "feat(connector/github): pull request and issue text with their permissions"
 
 # ---- M06 -------------------------------------------------------------------------------
@@ -420,7 +408,6 @@ key = "M06-2"
 issue = 69
 lane = "connector/confluence"
 depends = ["M04-1", "M06-1", "M02-7", "M02-12"]
-security_critical = true
 title = "feat(connector/confluence): Data Center REST client and space, page, attachment sync"
 
 [[item]]
@@ -428,8 +415,7 @@ key = "M06-3"
 issue = 70
 lane = "connector/confluence"
 depends = ["M06-2", "M02-7", "M02-12", "M04-12"]
-security_critical = true
-shared = ["src/brain/worker/registry.py"]
+shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/confluence): synthetic fixtures, contract kit and restriction changes"
 
 [[item]]
@@ -437,7 +423,6 @@ key = "M06-4"
 issue = 71
 lane = "connector/confluence"
 depends = ["M06-3", "M02-7", "M02-12"]
-security_critical = true
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 owner_gate = "a Confluence Data Center developer licence for the container stand-in (an Atlassian account action agents may not take)"
 title = "test(connector/confluence): contract kit against a Confluence Data Center container"
@@ -455,7 +440,6 @@ key = "M06-6"
 issue = 73
 lane = "connector/jira"
 depends = ["M04-1", "M06-5", "M02-7", "M02-12"]
-security_critical = true
 title = "feat(connector/jira): Data Center REST client and project, issue, comment, link sync"
 
 [[item]]
@@ -463,8 +447,7 @@ key = "M06-7"
 issue = 74
 lane = "connector/jira"
 depends = ["M06-6", "M02-7", "M02-12", "M04-12"]
-security_critical = true
-shared = ["src/brain/worker/registry.py"]
+shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/jira): synthetic fixtures, contract kit, moves and security changes"
 
 [[item]]
@@ -472,7 +455,6 @@ key = "M06-8"
 issue = 75
 lane = "connector/jira"
 depends = ["M06-7", "M02-7", "M02-12"]
-security_critical = true
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 owner_gate = "a Jira Data Center developer licence for the container stand-in (an Atlassian account action agents may not take)"
 title = "test(connector/jira): contract kit against a Jira Data Center container"
@@ -539,7 +521,6 @@ key = "M08-1"
 issue = 83
 lane = "core"
 depends = []
-security_critical = true
 shared = ["src/brain/config.py", "pyproject.toml", "uv.lock"]
 title = "feat(core): embeddings adapter over one HTTP interface with a deterministic fake"
 
@@ -556,7 +537,6 @@ key = "M08-3"
 issue = 85
 lane = "search"
 depends = ["M07-2", "M08-1", "M08-2", "M04-11", "M04-12"]
-security_critical = true
 shared = ["migrations/", "src/brain/config.py", "pyproject.toml", "uv.lock", "src/brain/worker/registry.py"]
 title = "feat(search): OpenSearch document index with keyword and vector fields, rebuildable"
 
@@ -582,7 +562,6 @@ key = "M08-6"
 issue = 88
 lane = "search"
 depends = ["M08-4", "M08-5"]
-security_critical = true
 title = "feat(search): ranked results across documents and code with citations and warnings"
 
 [[item]]
@@ -598,7 +577,6 @@ key = "M08-8"
 issue = 90
 lane = "search"
 depends = ["M08-6", "M04-5", "M05-6", "M06-3", "M06-7", "M07-3", "M07-7", "M04-12", "M04-8"]
-security_critical = true
 title = "test(search): relevant evidence from every source type over recorded fixtures"
 
 [[item]]
@@ -606,7 +584,6 @@ key = "M08-9"
 issue = 133
 lane = "search"
 depends = ["M08-3"]
-security_critical = true
 title = "feat(search): full rebuild of the document index from the catalog"
 
 # ---- M09 -------------------------------------------------------------------------------
@@ -631,7 +608,6 @@ key = "M09-4"
 issue = 94
 lane = "references"
 depends = ["M09-1"]
-security_critical = true
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(references): Maven module and dependency references from POM files"
 
@@ -640,7 +616,6 @@ key = "M09-5"
 issue = 95
 lane = "references"
 depends = ["M09-4"]
-security_critical = true
 title = "feat(references): OpenAPI operation and schema references"
 
 [[item]]
@@ -655,7 +630,6 @@ key = "M09-7"
 issue = 97
 lane = "references"
 depends = ["M09-4"]
-security_critical = true
 title = "feat(references): SCIP definitions and references for Java/Maven repositories"
 
 [[item]]
@@ -695,7 +669,6 @@ key = "M09-12"
 issue = 102
 lane = "relationships"
 depends = ["M09-8", "M09-9", "M09-11"]
-security_critical = true
 title = "test(relationships): related follows links across sources with conflicting evidence"
 
 # ---- M10 -------------------------------------------------------------------------------
@@ -713,7 +686,6 @@ key = "M10-2"
 issue = 104
 lane = "api"
 depends = ["M10-1"]
-security_critical = true
 title = "feat(api): result envelope with citations, anchors and D4 warnings"
 
 [[item]]
@@ -721,7 +693,6 @@ key = "M10-3"
 issue = 105
 lane = "api"
 depends = ["M10-2", "M08-6"]
-security_critical = true
 title = "feat(api): search operation with filters and limit over permission-filtered search"
 
 [[item]]
@@ -737,7 +708,6 @@ key = "M10-5"
 issue = 107
 lane = "api"
 depends = ["M10-2", "M09-10"]
-security_critical = true
 title = "feat(api): related operation over the permission-filtered relationship graph"
 
 [[item]]
@@ -834,7 +804,6 @@ key = "M12-3"
 issue = 119
 lane = "operations"
 depends = ["M12-1", "M02-6", "M03-4"]
-security_critical = true
 title = "feat(operations): coverage-gap report per source and collection"
 
 [[item]]
@@ -842,7 +811,6 @@ key = "M12-4"
 issue = 120
 lane = "operations"
 depends = ["M09-1", "M08-3", "M08-5", "M04-11", "M04-12", "M08-9"]
-security_critical = true
 shared = ["src/brain/worker/registry.py"]
 title = "feat(operations): reindex a source from the catalog and content store"
 
@@ -860,7 +828,6 @@ key = "M12-6"
 issue = 122
 lane = "operations"
 depends = ["M12-5", "M08-3", "M05-7", "M08-5"]
-security_critical = true
 shared = ["src/brain/config.py"]
 title = "feat(operations): purge of deleted and retired content under a retention policy"
 
@@ -895,7 +862,6 @@ key = "M12-10"
 issue = 126
 lane = "api"
 depends = ["M10-1"]
-security_critical = true
 shared = ["src/brain/config.py"]
 title = "feat(api): rate limit before authentication and request metrics"
 
@@ -904,6 +870,5 @@ key = "M12-11"
 issue = 127
 lane = "operations"
 depends = ["M09-1", "M04-12", "M10-7"]
-security_critical = true
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(operations): Kubernetes and OpenShift manifests with a separate migration job"

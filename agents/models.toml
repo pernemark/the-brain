@@ -14,21 +14,21 @@ parallel = 1
 
 [roles.architect]
 model = "opus"          # work files, contracts, ADRs, integration review before merge
-parallel = 3
+parallel = 4
 
 [roles.developer]
 model = "sonnet"
 security_critical_model = "opus"
-parallel = 6
+parallel = 10
 
 [roles.reviewer]
 model = "sonnet"
 security_critical_model = "opus"
-parallel = 5
+parallel = 8
 
 [roles.security-reviewer]
 model = "opus"          # second, independent review of every security-critical PR
-parallel = 2
+parallel = 3
 pool = "reviewer"       # counts among the reviewers
 
 [roles.explorer]

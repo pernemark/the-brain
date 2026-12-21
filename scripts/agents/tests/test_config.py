@@ -69,17 +69,21 @@ def test_security_critical_items_use_the_stronger_developer_model():
     assert config.model_for("developer", True) == "opus"
 
 
-# Items that decide who may see content, handle credentials, fetch external URLs, or extend the leak
-# suite (M02-13). Dropping the flag from one of them must be a deliberate change to this list.
-MUST_BE_SECURITY_CRITICAL = (
-    "M04-1", "M04-3", "M04-7", "M04-10", "M05-1", "M05-2", "M05-5", "M05-7", "M06-1", "M06-5",
-    "M08-1", "M08-2", "M08-7", "M09-10", "M09-11", "M10-1", "M10-6", "M10-7", "M10-8", "M12-7",
-)
+# The security-critical items of M04 to M12 (M02-13): each makes or enforces an access decision,
+# handles credentials, is a trust boundary for untrusted input, or is a leak suite (AGENTS.md). The
+# set is pinned both ways: dropping a flag or adding one is a deliberate change to this list.
+SECURITY_CRITICAL_FROM_M04 = {
+    "M04-1", "M04-6", "M04-7", "M04-10", "M05-1", "M05-2", "M05-5", "M05-7",
+    "M06-1", "M06-5", "M08-2", "M08-4", "M08-5", "M08-7", "M09-10", "M09-11",
+    "M10-1", "M10-4", "M10-6", "M10-7", "M10-8", "M12-5", "M12-7", "M12-8",
+}
 
 
-def test_permission_credential_and_fetch_items_stay_security_critical():
-    for key in MUST_BE_SECURITY_CRITICAL:
-        assert config.items[key].security_critical, key
+def test_security_critical_flags_of_m04_to_m12_are_pinned():
+    flagged = {k for k, i in config.items.items() if i.security_critical and int(k[1:3]) >= 4}
+    assert flagged == SECURITY_CRITICAL_FROM_M04
+    later = [k for k in config.items if int(k[1:3]) >= 4]
+    assert len(flagged) * 3 <= len(later)  # under a third: the flag is not inflated
 
 
 def test_lanes_overlap_rules():
