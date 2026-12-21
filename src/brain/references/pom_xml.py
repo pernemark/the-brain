@@ -151,7 +151,7 @@ def read_pom(data: bytes) -> Node:
         raise
     except defusedxml.DTDForbidden:
         raise ParseRefused("dtd") from None
-    except Exception:
+    except (ElementTree.ParseError, defusedxml.DefusedXmlException, ValueError, LookupError):
         raise ParseRefused("not_xml") from None
     if not isinstance(root, Node):
         raise ParseRefused("not_xml")
