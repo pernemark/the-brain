@@ -881,8 +881,8 @@ title = "feat(operations): source onboarding with validation, secret binding and
 key = "M12-9"
 issue = 125
 lane = "core"
-depends = ["M02-6"]
-shared = ["migrations/"]
+depends = ["M02-6", "M04-11"]
+shared = ["src/brain/config.py", "migrations/"]
 title = "feat(core): stale sync-run sweep and retention of finished jobs"
 
 [[item]]
