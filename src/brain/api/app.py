@@ -11,8 +11,15 @@ from collections.abc import Awaitable, Callable, Mapping
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
+from brain.api.run_identity import (
+    ConnectionFactory,
+    RunIdentityConfig,
+    database_connections,
+    install,
+)
 from brain.config import Settings
 from brain.core.health import Check, default_checks, run_checks
+from brain.core.identity import CallerAuthenticator, MappingProvider
 from brain.core.log import request_id_var
 
 REQUEST_ID_HEADER = "X-Request-ID"
@@ -28,10 +35,31 @@ def _request_id_from(header_value: str | None) -> str:
     return str(uuid.uuid4())
 
 
-def create_app(settings: Settings, checks: Mapping[str, Check] | None = None) -> FastAPI:
-    """Build the app. ``checks`` default to ``default_checks(settings)``."""
+def create_app(
+    settings: Settings,
+    checks: Mapping[str, Check] | None = None,
+    *,
+    authenticator: CallerAuthenticator | None = None,
+    mapping_provider: MappingProvider | None = None,
+    connections: ConnectionFactory | None = None,
+) -> FastAPI:
+    """Build the app. ``checks`` default to ``default_checks(settings)``.
+
+    ``authenticator`` and ``mapping_provider`` are the identity adapters of the run identity
+    (``brain.api.run_identity``); the mechanism is a deployment decision, and without an
+    authenticator every run is refused (401). ``connections`` defaults to short-lived connections
+    from the database settings. No route here returns content (M10).
+    """
     readiness: Mapping[str, Check] = default_checks(settings) if checks is None else checks
     app = FastAPI(title="The Brain", docs_url=None, redoc_url=None, openapi_url=None)
+    install(
+        app,
+        RunIdentityConfig(
+            authenticator,
+            mapping_provider,
+            database_connections(settings) if connections is None else connections,
+        ),
+    )
 
     @app.middleware("http")
     async def request_context(
