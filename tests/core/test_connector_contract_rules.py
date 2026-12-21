@@ -16,9 +16,11 @@ from brain.core.connector_api import (
     Change,
     DiscoveredItem,
     Discovery,
+    ItemGone,
     ItemRef,
     PermissionEvidence,
     PermissionUnknown,
+    Registry,
     Source,
 )
 from brain.testing import connector_contract, connector_contract_checks
@@ -286,3 +288,162 @@ async def test_permission_unknown_for_an_unstated_item_is_still_accepted() -> No
     scenario = Scenario(make_source(), [Step("add", add, expect={"a": "added", "b": "added"})])
     report = await run(FakeConnector, scenario, backend=backend)
     assert report.permission_unknown == 1
+
+
+# --- security review B2: the kit never trusts == on a connector's objects -----------------------
+
+
+class AlwaysEqual(str):
+    """Equal to everything, unequal to nothing."""
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    def __ne__(self, other: object) -> bool:
+        return False
+
+    __hash__ = str.__hash__
+
+
+class HashesAsDeleted(str):
+    """Hashes and compares like ``deleted`` while printing as something else."""
+
+    def __eq__(self, other: object) -> bool:
+        return other == "deleted" or str.__eq__(self, other)
+
+    def __ne__(self, other: object) -> bool:
+        return not self.__eq__(other)
+
+    def __hash__(self) -> int:
+        return hash("deleted")
+
+
+def hides_revocation(kind: type[str]) -> type[FakeConnector]:
+    """The Security Reviewer's fake: ``a``'s ``changed`` event carries a kind that matches any
+    kind (so ``a`` reads as deleted), ``a`` answers ``ItemGone`` and is left out of ``discover``;
+    everything else is correct. It would get past live-not-gone, evidence-current and
+    unknown-permission if the kit trusted ``==``."""
+
+    class HidesRevocation(FakeConnector):
+        def change_of(self, event: Any) -> Change:
+            change = super().change_of(event)
+            if event.external_id == "a" and event.kind == "changed":
+                object.__setattr__(change, "kind", kind("changed"))
+            return change
+
+        def hiding(self, external_id: str) -> bool:
+            return external_id == "a" and any(
+                e.external_id == "a" and e.kind == "changed" for e in self.backend.events
+            )
+
+        async def fetch(self, source: Source, item_ref: ItemRef) -> Any:
+            if self.hiding(item_ref.external_id):
+                raise ItemGone("gone")
+            return await super().fetch(source, item_ref)
+
+        async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+            if self.hiding(item_ref.external_id):
+                raise ItemGone("gone")
+            return await super().permissions(source, item_ref)
+
+        async def discover(self, source: Source) -> Discovery:
+            discovery = await super().discover(source)
+            items = [i for i in discovery.items if not self.hiding(i.ref.external_id)]
+            return Discovery(discovery.collections, items)
+
+    return HidesRevocation
+
+
+@pytest.mark.parametrize("kind", [AlwaysEqual, HashesAsDeleted])
+async def test_a_kind_that_matches_everything_fails_the_kit(kind: type[str]) -> None:
+    failure = await fails("value-type", hides_revocation(kind))
+    assert "change kind" in str(failure)
+
+
+@pytest.mark.parametrize("kind", [AlwaysEqual, HashesAsDeleted])
+async def test_the_same_fake_through_the_registry_fails_the_kit(kind: type[str]) -> None:
+    backend = FakeBackend()
+    registry = Registry()
+    cls = hides_revocation(kind)
+    registry.register("fake", lambda: cls(backend, page_size=2))
+    with pytest.raises(ContractFailure) as info:
+        await run_contract(registry.get("fake"), standard_scenario(backend))
+    assert info.value.rule == "changes"
+    assert str(info.value).startswith("[changes] changes raised ContractViolation")
+
+
+def setting_change(field: str, value: object) -> type[FakeConnector]:
+    class Sets(FakeConnector):
+        def change_of(self, event: Any) -> Change:
+            change = super().change_of(event)
+            object.__setattr__(change, field, value)
+            return change
+
+    return Sets
+
+
+def setting_discovered(field: str, value: object) -> type[FakeConnector]:
+    class Sets(FakeConnector):
+        async def discover(self, source: Source) -> Discovery:
+            discovery = await super().discover(source)
+            object.__setattr__(discovery.items[0], field, value)
+            return discovery
+
+    return Sets
+
+
+def setting_fetched(field: str, value: object) -> type[FakeConnector]:
+    class Sets(FakeConnector):
+        async def fetch(self, source: Source, item_ref: ItemRef) -> Any:
+            item = await super().fetch(source, item_ref)
+            object.__setattr__(item, field, value)
+            return item
+
+    return Sets
+
+
+class ChangesAsList(FakeConnector):
+    async def changes(self, source: Source, checkpoint: Any) -> Any:
+        batch = await super().changes(source, checkpoint)
+        object.__setattr__(batch, "changes", list(batch.changes))
+        return batch
+
+
+class CompleteAsInt(FakeConnector):
+    async def changes(self, source: Source, checkpoint: Any) -> Any:
+        batch = await super().changes(source, checkpoint)
+        object.__setattr__(batch, "complete", int(batch.complete))
+        return batch
+
+
+SUBCLASS_PROBES: dict[str, type[FakeConnector]] = {
+    "Change.kind": setting_change("kind", AlwaysEqual("added")),
+    "Change.external_id": setting_change("external_id", AlwaysEqual("a")),
+    "Change.change_key": setting_change("change_key", AlwaysEqual("k")),
+    "Change.collection_id": setting_change("collection_id", AlwaysEqual("c1")),
+    "Change.path": setting_change("path", AlwaysEqual("docs/a.md")),
+    "DiscoveredItem.status": setting_discovered("status", AlwaysEqual("available")),
+    "DiscoveredItem.collection_id": setting_discovered("collection_id", AlwaysEqual("c1")),
+    "DiscoveredItem.reason": setting_discovered("reason", AlwaysEqual("r")),
+    "FetchedItem.content_hash (forged)": setting_fetched("content_hash", AlwaysEqual("0" * 64)),
+    "FetchedItem.source_revision": setting_fetched("source_revision", AlwaysEqual("r")),
+    "FetchedItem.media_type": setting_fetched("media_type", AlwaysEqual("text/plain")),
+    "ChangeBatch.changes as a list": ChangesAsList,
+    "ChangeBatch.complete as an int": CompleteAsInt,
+}
+
+
+@pytest.mark.parametrize("cls", SUBCLASS_PROBES.values(), ids=SUBCLASS_PROBES.keys())
+async def test_a_value_of_the_wrong_exact_type_fails_with_value_type(
+    cls: type[FakeConnector],
+) -> None:
+    await fails("value-type", cls)
+
+
+class ChangesRaise(FakeConnector):
+    async def changes(self, source: Source, checkpoint: Any) -> Any:
+        raise RuntimeError("boom")
+
+
+async def test_changes_raising_fails_with_a_named_rule() -> None:
+    await fails("changes", ChangesRaise)

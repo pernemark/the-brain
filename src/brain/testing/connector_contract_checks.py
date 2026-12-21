@@ -32,6 +32,7 @@ from brain.core.connector_api import (
     Source,
 )
 from brain.core.principals import RESERVED_NAMESPACES, is_name
+from brain.testing import connector_contract_values as values
 from brain.testing.connector_contract_evidence import ContractFailure, check_evidence
 
 if TYPE_CHECKING:
@@ -139,6 +140,7 @@ class Checks:
     def _fetched(self, item: object, external_id: str) -> None:
         if type(item) is not FetchedItem:
             raise ContractFailure("fetch", f"{external_id!r} gave no FetchedItem")
+        values.fetched(item)
         if type(item.ref) is not ItemRef or item.ref.external_id != external_id:
             raise ContractFailure("fetch-ref", f"fetch of {external_id!r} returned another ref")
         revision = item.source_revision
@@ -222,6 +224,7 @@ class Checks:
             raise ContractFailure("discover", f"discover raised {type(error).__name__}") from None
         if type(discovery) is not Discovery:
             raise ContractFailure("discover", "discover gave no Discovery")
+        values.discovery(discovery)
         ids = [item.ref.external_id for item in discovery.items]
         if len(ids) != len(set(ids)):
             raise ContractFailure("discover", "an item is discovered twice")

@@ -9,6 +9,10 @@ principals or content.
 
 Rules:
 
+- ``value-type``: before anything is compared, every value a connector returns is exactly its
+  contract type (``str``, not a subclass that could override ``==``; ``bool``; ``tuple``), even
+  if it was altered after construction (``brain.testing.connector_contract_values``).
+- ``changes``: ``changes`` raises nothing.
 - ``namespaces-declared``: ``principal_namespaces`` is a frozenset of valid names, none reserved.
 - ``replay-changes`` / ``replay-keys``: a checkpoint replayed gives the same changes, with the
   same change keys.
@@ -50,6 +54,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from brain.core.connector_api import Change, Checkpoint, Connector, Source
+from brain.testing import connector_contract_values as values
 from brain.testing.connector_contract_checks import Checks, ContractFailure, declared
 
 __all__ = ["ContractFailure", "ContractReport", "Scenario", "Step", "run_contract"]
@@ -103,17 +108,28 @@ def _signature(changes: Sequence[Change]) -> list[tuple[str, str, str | None, st
     return [(c.kind, c.external_id, c.path, c.source_revision) for c in changes]
 
 
+async def _changes(
+    make_connector: Callable[[], Connector], source: Source, checkpoint: Checkpoint | None
+) -> tuple[tuple[Change, ...], Checkpoint, bool]:
+    """One ``changes`` call on a fresh connector, its result checked for exact types first."""
+    try:
+        batch = await make_connector().changes(source, checkpoint)
+    except Exception as error:
+        raise ContractFailure("changes", f"changes raised {type(error).__name__}") from None
+    return values.change_batch(batch)
+
+
 async def _read_all(
     make_connector: Callable[[], Connector], source: Source, checkpoint: Checkpoint | None
 ) -> list[Change]:
     """Every change since ``checkpoint``, without the per-page replay."""
     found: list[Change] = []
     for _ in range(MAX_PAGES):
-        batch = await make_connector().changes(source, checkpoint)
-        found.extend(batch.changes)
-        if batch.complete:
+        changes, next_checkpoint, complete = await _changes(make_connector, source, checkpoint)
+        found.extend(changes)
+        if complete:
             return found
-        checkpoint = batch.next_checkpoint
+        checkpoint = next_checkpoint
     raise ContractFailure("changes-progress", f"no complete batch in {MAX_PAGES} pages")
 
 
@@ -138,18 +154,18 @@ async def _drain(
     """Every change since ``checkpoint``, each page replayed on a fresh connector."""
     found: list[Change] = []
     for _ in range(MAX_PAGES):
-        batch = await make_connector().changes(source, checkpoint)
-        replay = await make_connector().changes(source, checkpoint)
-        if _signature(batch.changes) != _signature(replay.changes):
+        changes, next_checkpoint, complete = await _changes(make_connector, source, checkpoint)
+        replay, _, _ = await _changes(make_connector, source, checkpoint)
+        if _signature(changes) != _signature(replay):
             raise ContractFailure("replay-changes", "a replayed checkpoint gave other changes")
-        if [c.change_key for c in batch.changes] != [c.change_key for c in replay.changes]:
+        if [c.change_key for c in changes] != [c.change_key for c in replay]:
             raise ContractFailure("replay-keys", "a replayed checkpoint gave other change keys")
-        found.extend(batch.changes)
-        if batch.complete:
-            return found, batch.next_checkpoint
-        if batch.next_checkpoint == checkpoint:
+        found.extend(changes)
+        if complete:
+            return found, next_checkpoint
+        if checkpoint is not None and next_checkpoint.value == checkpoint.value:
             raise ContractFailure("changes-progress", "an incomplete batch did not move on")
-        checkpoint = batch.next_checkpoint
+        checkpoint = next_checkpoint
     raise ContractFailure("changes-progress", f"no complete batch in {MAX_PAGES} pages")
 
 
