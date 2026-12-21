@@ -105,13 +105,23 @@ def next_state(current: str | None, event: str) -> str | None:
 
 
 def reason_ok(reason: object) -> bool:
-    """A reason is exactly ``str``, not blank, within the length of ``asset_revisions.reason``."""
+    """A reason is exactly ``str``, not blank, within the length of ``asset_revisions.reason``,
+    without NUL, and text the database can store (it encodes to UTF-8: no lone surrogate)."""
     return (
         type(reason) is str
         and bool(reason.strip())
         and len(reason) <= MAX_REASON_CHARS
         and "\x00" not in reason
+        and _encodes(reason)
     )
+
+
+def _encodes(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def transition(current: Coverage | None, step: Step) -> Coverage | None:

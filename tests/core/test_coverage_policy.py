@@ -70,7 +70,7 @@ def test_a_str_subclass_is_not_an_event() -> None:
 
 
 @pytest.mark.parametrize("event", ["denied", "skipped", "failed"])
-@pytest.mark.parametrize("reason", [None, "", "  ", "x" * 201, "a\x00b"])
+@pytest.mark.parametrize("reason", [None, "", "  ", "x" * 201, "a\x00b", "a\ud800b"])
 def test_denied_skipped_and_failed_need_a_clean_reason_code(event: str, reason: str | None) -> None:
     with pytest.raises(InvalidTransition):
         policy.transition(Coverage(I, None), Step(event, reason))

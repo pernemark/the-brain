@@ -24,7 +24,11 @@ from tests.core.engine_support import Rig
 
 pytestmark = pytest.mark.anyio
 
-BAD_REASONS = {"long": "r" * 201, "nul": "a\x00b"}  # a blank one is refused by DiscoveredItem
+BAD_REASONS = {
+    "long": "r" * 201,
+    "nul": "a\x00b",
+    "surrogate": "a\ud800b",
+}  # a blank one is refused by DiscoveredItem
 
 
 @pytest.mark.parametrize("reason", ["r" * 200, "a b", "x"])
