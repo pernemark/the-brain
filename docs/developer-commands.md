@@ -177,6 +177,38 @@ its pooled connection (M12-10). Settings:
 - **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
   the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
 
+## Operator metrics
+
+The operator app (`brain.operations`, M12-1) is a separate app on its own listener. It serves `GET /metrics` (Prometheus text
+format 0.0.4) and `GET /healthz`, nothing else. Settings:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `BRAIN_OPERATOR_HTTP_HOST` | `127.0.0.1` | Address the operator listener binds to (keep it on loopback, see below) |
+| `BRAIN_OPERATOR_HTTP_PORT` | 8081 | Port of the operator listener; must differ from `BRAIN_HTTP_PORT` |
+| `BRAIN_OPERATOR_IDENTITIES` | empty | Service identities that are operators (JSON list of service names, at most 32) |
+| `BRAIN_OPERATOR_TIMEOUT_SECONDS` | 10 | Bound of one scrape: borrow, snapshot, operator check and queries (1 to 120; 503 past it) |
+| `BRAIN_OPERATOR_RUN_WINDOW_SECONDS` | 86400 | Run metrics count runs started in this window (3600 to 2592000) |
+| `BRAIN_OPERATOR_METRICS_CACHE_SECONDS` | 15 | Reuse of a rendered answer (0 to 300; 0 turns the cache off) |
+
+```sh
+uv run python -m brain.operations
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:8081/metrics
+```
+
+- **Operators only.** The token must authenticate a service identity named in `BRAIN_OPERATOR_IDENTITIES` and still stored and
+  enabled. A missing or bad token is `401`, any other caller `403`, a failed read `503`, each with a fixed body. `python -m
+  brain.operations` passes no authenticator, so every request is `401` until a deployment supplies one.
+- **Operator-wide.** An operator sees every source's id and counts, whatever its read entitlement. Give an operator identity no
+  principals and no sources, so the same credential reads nothing through the read API (documented, not enforced).
+- **Not for callers.** The operator port is for the deployment's monitoring only; callers use the API port.
+- **No limit before authentication.** The operator listener has none (M12-10's limiter lives in `brain.api`). Setting
+  `BRAIN_OPERATOR_HTTP_HOST` to an address other than loopback before M12-11's network policy is in place exposes an
+  unthrottled way to probe credentials. Keep it on loopback until then.
+- **What is exported.** Source ids, connector types, run kinds and statuses, job kinds and states, counts, ages and the scrape
+  duration. Never a source's name, a configuration value, an error class (other than the count of abandoned runs) or any
+  item, content or permission data.
+
 ## Container image
 
 ```bash
