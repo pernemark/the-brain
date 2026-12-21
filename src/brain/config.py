@@ -9,17 +9,37 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _IPV4 = re.compile(r"[0-9]+(\.[0-9]+){3}")
 _REGION = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+# A connector type is a principal-style name (`brain.core.connector_registry`).
+_CONNECTOR_TYPE = re.compile(r"[a-z][a-z0-9-]{0,31}")
+# Permission freshness window (spec D5): one day by default, at most 366 days, so the window
+# arithmetic in `brain.permissions` can never overflow.
+DEFAULT_PERMISSION_FRESHNESS_SECONDS = 86_400
+MAX_PERMISSION_FRESHNESS_SECONDS = 366 * 86_400
+DEFAULT_PERMISSION_CACHE_SECONDS = 60
+MAX_PERMISSION_CACHE_SECONDS = 3_600
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+
+
+def _no_bool(value: object) -> object:
+    # A JSON `true` would otherwise read as 1 second: refuse it rather than guess.
+    if isinstance(value, bool):
+        raise ValueError("a permission window is a whole number of seconds")
+    return value
+
+
+FreshnessSeconds = Annotated[
+    int, BeforeValidator(_no_bool), Field(ge=0, le=MAX_PERMISSION_FRESHNESS_SECONDS)
+]
 
 
 class MissingSecret(Exception):
@@ -31,8 +51,13 @@ class Settings(BaseSettings):
 
     # `hide_input_in_errors`: a rejected value (an endpoint with a password in it, say) is never
     # repeated in the validation error text.
+    # `env_nested_delimiter`: `BRAIN_PERMISSION_FRESHNESS__<type>` sets one connector type's window.
     model_config = SettingsConfigDict(
-        env_prefix="BRAIN_", extra="ignore", frozen=True, hide_input_in_errors=True
+        env_prefix="BRAIN_",
+        extra="ignore",
+        frozen=True,
+        hide_input_in_errors=True,
+        env_nested_delimiter="__",
     )
 
     http_host: str = Field(default="127.0.0.1", min_length=1)
@@ -55,6 +80,17 @@ class Settings(BaseSettings):
     content_store_endpoint: str = "http://127.0.0.1:8333"
     content_store_bucket: str = "brain-content"
     content_store_region: str = "us-east-1"
+
+    # Permission freshness (spec D5, M03-2): evidence older than its connector type's window is
+    # stale, so the item is invisible. `permission_freshness` holds the per-type overrides
+    # (`BRAIN_PERMISSION_FRESHNESS__<type>`); every other type gets the default. 0 means always
+    # stale. An invalid or negative value fails here, at start-up.
+    permission_freshness_seconds: FreshnessSeconds = DEFAULT_PERMISSION_FRESHNESS_SECONDS
+    permission_freshness: dict[str, FreshnessSeconds] = Field(default_factory=dict)
+    # How long `brain.permissions.decision_cache` keeps a decision, at most (0 disables it).
+    permission_cache_seconds: int = Field(
+        default=DEFAULT_PERMISSION_CACHE_SECONDS, ge=0, le=MAX_PERMISSION_CACHE_SECONDS
+    )
 
     @model_validator(mode="after")
     def _pool_bounds(self) -> Settings:
@@ -92,6 +128,19 @@ class Settings(BaseSettings):
         if _REGION.fullmatch(value) is None:
             raise ValueError("content_store_region is not a valid region name")
         return value
+
+    @field_validator("permission_freshness")
+    @classmethod
+    def _freshness_types(cls, value: dict[str, int]) -> dict[str, int]:
+        # Environment names are read case-insensitively, so keys arrive in lower case.
+        if any(_CONNECTOR_TYPE.fullmatch(key) is None for key in value):
+            raise ValueError("a permission freshness override names an invalid connector type")
+        return value
+
+    @field_validator("permission_cache_seconds", mode="before")
+    @classmethod
+    def _cache_no_bool(cls, value: object) -> object:
+        return _no_bool(value)
 
     @field_validator("log_level", mode="before")
     @classmethod
