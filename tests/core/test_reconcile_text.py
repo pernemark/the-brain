@@ -104,6 +104,7 @@ async def test_a_listed_item_with_refused_text_is_hidden_and_a_missing_item_dele
     assert "a" not in connector.permission_reads[len(reads_before) :]  # never read
     assert await rig.sees("b")
     assert (counts["failed"], counts["refused"], counts["deleted"]) == (1, 1, 1)
+    assert "skipped_concurrent" not in counts  # the refused item was never a missing one
     assert await count(rig, "assets") == 3  # nothing for the refused id
     await no_canary_in_any_row(rig)
 
