@@ -21,6 +21,8 @@ from tests.api.read_support import query_text
 pytestmark = pytest.mark.anyio
 
 KINDS = [True, False]
+# The hold bound every snapshot takes (M12-10 decision 7): 10 s, shown by PostgreSQL as ``10s``.
+BOUND_MS = 10_000
 
 
 @asynccontextmanager
@@ -52,7 +54,7 @@ async def test_inside_is_a_read_only_repeatable_read_snapshot(
     default = await server_default(db_url)
     async with opened(db_url, autocommit) as conn:
         before = attributes(conn)
-        async with snapshot(conn) as inside:
+        async with snapshot(conn, statement_timeout_ms=BOUND_MS) as inside:
             assert inside is conn
             assert await one(conn, "SELECT current_setting('transaction_isolation')") == (
                 "repeatable read"
@@ -77,7 +79,7 @@ async def test_a_write_fails_and_the_connection_is_idle_after(
     async with opened(db_url, autocommit) as conn:
         before = attributes(conn)
         with pytest.raises(errors.ReadOnlySqlTransaction):
-            async with snapshot(conn):
+            async with snapshot(conn, statement_timeout_ms=BOUND_MS):
                 await conn.execute(
                     b"INSERT INTO sources (name, connector_type) VALUES ('synthetic', 'fake')"
                 )
@@ -94,7 +96,7 @@ async def test_the_snapshot_is_rolled_back_never_committed(db_url: str, autocomm
         await conn.execute(b"CREATE TEMP TABLE written (x int)")
         if not autocommit:
             await conn.commit()
-        async with snapshot(conn):
+        async with snapshot(conn, statement_timeout_ms=BOUND_MS):
             await conn.execute(b"INSERT INTO written VALUES (1)")
             assert await one(conn, "SELECT count(*) FROM written") == 1
         assert conn.info.transaction_status == TransactionStatus.IDLE
@@ -106,7 +108,7 @@ async def test_the_snapshot_is_rolled_back_never_committed(db_url: str, autocomm
 async def test_ending_the_snapshot_early_raises(db_url: str, autocommit: bool, end: str) -> None:
     async with opened(db_url, autocommit) as conn:
         with pytest.raises(psycopg.ProgrammingError):
-            async with snapshot(conn):
+            async with snapshot(conn, statement_timeout_ms=BOUND_MS):
                 await getattr(conn, end)()
         assert conn.info.transaction_status == TransactionStatus.IDLE
 
@@ -117,7 +119,7 @@ async def test_a_connection_in_a_transaction_is_refused_and_left_alone(db_url: s
         await conn.execute(b"INSERT INTO mine VALUES (1)")
         assert conn.info.transaction_status == TransactionStatus.INTRANS
         with pytest.raises(SnapshotUnavailable) as raised:
-            async with snapshot(conn):
+            async with snapshot(conn, statement_timeout_ms=BOUND_MS):
                 pytest.fail("a snapshot inside another transaction")
         assert str(raised.value) == "the connection is not idle"
         # Neither rolled back (the row is still there, in the same transaction) ...
@@ -144,7 +146,7 @@ class SettingsLiar:
 
     async def execute(self, query: Any, params: Any = None) -> Any:
         if b"current_setting('transaction_isolation')" in query_text(query):
-            return await self._inner.execute(b"SELECT 'read committed', 'on'")
+            return await self._inner.execute(b"SELECT 'read committed', 'on', '10s'")
         return await self._inner.execute(query, params)
 
 
@@ -155,7 +157,7 @@ async def test_a_settings_read_that_is_not_the_snapshot_is_refused(
     async with opened(db_url, autocommit) as conn:
         liar = cast(Connection, SettingsLiar(conn))
         with pytest.raises(SnapshotUnavailable) as raised:
-            async with snapshot(liar):
+            async with snapshot(liar, statement_timeout_ms=BOUND_MS):
                 pytest.fail("a snapshot that is not repeatable read")
         assert str(raised.value) == "the transaction is not a read-only snapshot"
         assert raised.value.__context__ is None

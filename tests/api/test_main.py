@@ -26,6 +26,9 @@ def test_main_serves_configured_host_and_port(monkeypatch: pytest.MonkeyPatch) -
     assert captured["host"] == "127.0.0.1"
     assert captured["port"] == 8123
     assert captured["log_config"] is None
+    # uvicorn's proxy headers stay off: BRAIN_API_TRUSTED_PROXIES is the only trusted-proxy setting.
+    assert captured["proxy_headers"] is False
+    assert captured["forwarded_allow_ips"] == ""
 
 
 def _free_port() -> int:

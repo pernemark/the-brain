@@ -54,9 +54,19 @@ _PROBE = (
 )
 
 
+# The widest rate limits the settings allow: these suites send hundreds of requests from one test
+# client to test isolation and leaks, not the limiter (its own tests are M12-10's).
+WIDE_LIMITS: dict[str, Any] = {
+    "api_rate_limit_per_second": 10_000,
+    "api_rate_limit_burst": 100_000,
+    "api_auth_failure_per_second": 100,
+    "api_auth_failure_burst": 10_000,
+}
+
+
 def pool_settings(url: str, secrets_dir: Path, **overrides: Any) -> Settings:
     """Settings for the database at ``url`` (a test fixture URL), its password in a secret file,
-    and a pool of one connection unless ``overrides`` say otherwise."""
+    a pool of one connection and :data:`WIDE_LIMITS` unless ``overrides`` say otherwise."""
     parts = conninfo_to_dict(url)
     (secrets_dir / "database_password").write_text(str(parts["password"]))
     values: dict[str, Any] = {
@@ -67,6 +77,7 @@ def pool_settings(url: str, secrets_dir: Path, **overrides: Any) -> Settings:
         "database_user": str(parts["user"]),
         "database_pool_min": 1,
         "database_pool_max": 1,
+        **WIDE_LIMITS,
         **overrides,
     }
     return Settings(**values)
