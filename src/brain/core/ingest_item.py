@@ -27,6 +27,11 @@ the
 rollback (M02-8 9). Nothing else is caught here: a store error, a database error and cancellation
 all roll the batch back.
 
+A change the guard refused (its text failed the one predicate) goes to ``handle_refused``: a
+refused ``deleted`` is still applied and any other refused kind goes to the failure record, under
+the change's key or the core's ``refused:`` replacement key, so no refused change leaves an older
+grant current; a refused ``external_id`` writes nothing.
+
 Reason codes are class names or fixed codes, never exception text.
 """
 
@@ -41,9 +46,10 @@ import psycopg
 from brain.core.catalog import assets, snapshot
 from brain.core.catalog.errors import CatalogError
 from brain.core.connector_api import Change, CheckedConnector, Source
+from brain.core.connector_refusals import RefusedChange
 from brain.core.content_store import ContentStore
 from brain.core.engine_counts import Counts
-from brain.core.engine_reasons import reason_of
+from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
 from brain.core.item_reads import GONE, Fetch, Read, fetch_item, read_permissions
 from brain.core.item_writes import (
     behind_source,
@@ -72,12 +78,12 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
         ctx.counts.add("replayed")
         return
     if change.kind == "deleted":
-        await _delete(ctx, conn, change, change.change_key)
+        await _delete(ctx, conn, change.external_id, change.path, change.change_key)
         return
     fetch = await fetch_item(ctx.connector, ctx.source, change.ref, ctx.store)
     if fetch.status == GONE:
         ctx.counts.add("gone")
-        await _delete(ctx, conn, change, f"gone:{change.change_key}")
+        await _delete(ctx, conn, change.external_id, change.path, f"gone:{change.change_key}")
         return
     read = await read_permissions(ctx.connector, ctx.source, change.ref, ctx.clock)
     item = Counts()  # merged only when the item's savepoint committed
@@ -90,14 +96,59 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
         ctx.counts.merge(item)
 
 
-async def _delete(
-    ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change, key: str
+async def handle_refused(
+    ctx: Context, conn: psycopg.AsyncConnection[Any], entry: RefusedChange
 ) -> None:
-    ctx.identified = change.external_id
+    """A change the guard refused (``docs/work/M02-15.md`` criterion 4 a and b).
+
+    Its ``external_id`` refused: nothing is written, counted ``refused``. Otherwise, under its own
+    key or the core's replacement key (a replayed key is a no-op): a ``deleted`` is applied as a
+    deletion (D13), without the fields that were refused; any other kind is neither fetched nor
+    read and goes to the failure record with ``contract_violation``, no title, the change's path
+    if it passed or else the stored asset's (no stored asset: no asset, counted ``refused``), and
+    its collection only if its id passed. The record's ``error`` evidence hides a stored asset.
+    """
+    external_id, key = entry.external_id, entry.key
+    if external_id is None or key is None:
+        ctx.counts.add("refused")
+        return
+    if await snapshot.key_logged(conn, ctx.source_id, external_id, key):
+        ctx.counts.add("replayed")
+        return
+    if entry.kind == "deleted":
+        await _delete(ctx, conn, external_id, entry.path, key)
+        return
+    path = entry.path
+    if path is None:
+        stored = await assets.get(conn, ctx.source_id, external_id)
+        path = None if stored is None else stored.path
+    if path is None:
+        ctx.counts.add("refused")
+        return
+    ctx.identified = external_id
+    await record_failure(
+        conn,
+        ctx.source_id,
+        external_id,
+        key,
+        path=path,
+        reason=CONTRACT_VIOLATION,
+        collection_external_id=entry.collection_id,
+        title=None,
+        source_revision=entry.source_revision,
+        now=read_clock(ctx.clock),
+    )
+    ctx.identified = None
+    ctx.counts.add("failed")
+
+
+async def _delete(
+    ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str, path: str | None, key: str
+) -> None:
+    ctx.identified = external_id
     async with conn.transaction():
         applied = await assets.apply_change(
-            conn,
-            assets.Change(ctx.source_id, change.external_id, "deleted", key, path=change.path),
+            conn, assets.Change(ctx.source_id, external_id, "deleted", key, path=path)
         )
         if applied.applied and applied.asset_id is not None:  # not a replayed key (D8)
             await record_outcome(

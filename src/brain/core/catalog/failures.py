@@ -24,7 +24,8 @@ from uuid import UUID
 
 import psycopg
 
-from brain.core.catalog import revisions
+from brain.core import text_policy
+from brain.core.catalog import revisions, text_checks
 from brain.core.catalog.errors import CatalogError, InvalidInput
 from brain.core.catalog.revisions import RevisionInput
 
@@ -51,6 +52,13 @@ async def record_failed(
     source_revision: str | None = None,
 ) -> FailureRecord:
     """Record that the item could not be recorded; see the module text."""
+    text_checks.check(
+        (external_id, text_policy.MAX_KEY_BYTES, False),
+        (change_key, text_policy.MAX_STORED_KEY_BYTES, False),
+        (path, text_policy.MAX_PATH_BYTES, False),
+        (title, text_policy.MAX_TITLE_BYTES, True),
+        (source_revision, text_policy.MAX_KEY_BYTES, True),
+    )
     if not path.strip() or not external_id.strip() or not change_key.strip():
         raise InvalidInput("path, external id and change key must not be blank")
     failed = (

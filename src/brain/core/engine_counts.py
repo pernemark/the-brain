@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
+from uuid import UUID
+
+from brain.core.engine_reasons import is_class_name
+
+logger = logging.getLogger(__name__)
 
 ERROR_CLASS = "error_class"
 
@@ -31,5 +37,16 @@ class Counts:
 
 
 def class_name(error: BaseException) -> str:
+    """The class name if it is an ASCII identifier of at most 100 characters (the rule of
+    ``engine_reasons.reason_of``), else ``Exception``."""
     name = type(error).__name__
-    return name if type(name) is str and name.isidentifier() else "Exception"
+    return name if is_class_name(name) else "Exception"
+
+
+def log_refused(source_id: UUID, count: int, fields: tuple[str, ...]) -> None:
+    """One fixed line for the entries the guard refused: the field names (names of contract
+    fields, never values) and the count; never a value or an external id."""
+    logger.warning(
+        "connector entries refused",
+        extra={"fields": {"source_id": str(source_id), "count": count, "refused": list(fields)}},
+    )

@@ -82,7 +82,6 @@ CHANGE_MUTATIONS: dict[str, Callable[[ChangeBatch], None]] = {
     "path with ..": set_change("path", f"docs/../{CANARY}"),
     "backslash path": set_change("path", f"docs\\{CANARY}"),
     "blank collection": set_change("collection_id", ""),
-    "collection of the wrong type": set_change("collection_id", 7),
     "unknown kind": set_change("kind", CANARY),
     "missing revision": set_change("source_revision", None),
     "removed field": lambda batch: object.__delattr__(batch.changes[0], "external_id"),
@@ -120,7 +119,9 @@ class KeepsChanges(FakeConnector):
 
 
 async def test_the_checked_batch_is_built_again() -> None:
-    batch = await checked(KeepsChanges).changes(make_source(), None)
+    checked_batch = await checked(KeepsChanges).changes(make_source(), None)
+    batch = checked_batch.batch  # M02-15: the valid changes; here every entry is one
+    assert checked_batch.entries == tuple(batch.changes)
     own = KeepsChanges.returned[-1]
     assert batch == own
     assert batch is not own
@@ -154,7 +155,6 @@ DISCOVERY_MUTATIONS: dict[str, Callable[[Discovery], None]] = {
     "skipped without reason": lambda d: object.__setattr__(d.items[0], "status", "skipped"),
     "unknown status": lambda d: object.__setattr__(d.items[0], "status", CANARY),
     "blank collection id": lambda d: object.__setattr__(d.collections[0], "external_id", " "),
-    "collection name not a string": lambda d: object.__setattr__(d.collections[0], "name", 1),
     "an item that is no DiscoveredItem": lambda d: object.__setattr__(
         d, "items", (*d.items, CANARY)
     ),
@@ -191,7 +191,9 @@ class KeepsDiscovery(FakeConnector):
 
 
 async def test_the_checked_discovery_is_built_again() -> None:
-    discovery = await checked(KeepsDiscovery).discover(make_source())
+    checked_discovery = await checked(KeepsDiscovery).discover(make_source())
+    assert checked_discovery.refused_items == checked_discovery.refused_collections == ()
+    discovery = checked_discovery.discovery  # M02-15: the valid entries; here every one
     own = KeepsDiscovery.returned[-1]
     assert discovery == own
     assert discovery is not own
@@ -546,23 +548,9 @@ SUBCLASSED: dict[str, tuple[str, type[FakeConnector]]] = {
         "changes",
         mutating_changes(set_change("kind", AlwaysEqual("changed"))),
     ),
-    "Change.external_id": (
-        "changes",
-        mutating_changes(set_change("external_id", AlwaysEqual("a"))),
-    ),
-    "Change.collection_id": (
-        "changes",
-        mutating_changes(set_change("collection_id", AlwaysEqual("c1"))),
-    ),
     "DiscoveredItem.status": (
         "discover",
         mutating_discovery(lambda d: object.__setattr__(d.items[0], "status", AlwaysEqual("x"))),
-    ),
-    "DiscoveredItem.collection_id": (
-        "discover",
-        mutating_discovery(
-            lambda d: object.__setattr__(d.items[0], "collection_id", AlwaysEqual("c1"))
-        ),
     ),
     "FetchedItem.content_hash": (
         "fetch",
@@ -573,6 +561,42 @@ SUBCLASSED: dict[str, tuple[str, type[FakeConnector]]] = {
         mutating_fetch(lambda i: object.__setattr__(i, "media_type", AlwaysEqual("text/plain"))),
     ),
 }
+
+
+# M02-15: a str subclass in a text field fails the one predicate (exactly str), so the entry is
+# refused on its own (a refused entry, never handed on) instead of the whole result.
+SUBCLASSED_TEXT: dict[str, tuple[str, type[FakeConnector]]] = {
+    "Change.external_id": (
+        "changes",
+        mutating_changes(set_change("external_id", AlwaysEqual("a"))),
+    ),
+    "Change.collection_id": (
+        "changes",
+        mutating_changes(set_change("collection_id", AlwaysEqual("c1"))),
+    ),
+    "DiscoveredItem.collection_id": (
+        "discover",
+        mutating_discovery(
+            lambda d: object.__setattr__(d.items[0], "collection_id", AlwaysEqual("c1"))
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize(("method", "cls"), SUBCLASSED_TEXT.values(), ids=SUBCLASSED_TEXT.keys())
+async def test_a_str_subclass_in_a_text_field_refuses_that_entry_only(
+    method: str, cls: type[FakeConnector]
+) -> None:
+    connector = checked(cls)
+    field = next(name for name, (_, c) in SUBCLASSED_TEXT.items() if c is cls).split(".")[1]
+    if method == "changes":
+        batch = await connector.changes(make_source(), None)
+        assert [type(c.external_id) for c in batch.changes] == [str]
+        assert [r.refused for r in batch.refused] == [(field,)]
+    else:
+        found = await connector.discover(make_source())
+        assert [type(i.collection_id) for i in found.items] == [str]
+        assert [r.refused for r in found.refused_items] == [(field,)]
 
 
 @pytest.mark.parametrize(("method", "cls"), SUBCLASSED.values(), ids=SUBCLASSED.keys())

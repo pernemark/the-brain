@@ -15,6 +15,12 @@ exception becomes a :class:`ConnectorError` with fixed text. Every result handed
 instance, never the connector's own. Nothing here turns a failure into evidence: every error path
 raises.
 
+``changes`` and ``discover`` return the core's own :class:`CheckedBatch` and
+:class:`CheckedDiscovery` (``brain.core.connector_refusals``): the valid entries, and separately
+the entries whose text the one predicate refused, so one bad entry never refuses the whole result
+(``docs/work/M02-15.md`` criterion 4). A :class:`CheckedConnector` is therefore not itself a
+``Connector``: nothing hands it to code that expects one.
+
 Every call into a connector's own code made here (the factory, and the reads of
 ``connector_type`` and ``principal_namespaces``) runs inside a guard: any exception becomes a
 :class:`RegistryError` with fixed text, raised outside the ``except`` block, and a
@@ -36,6 +42,7 @@ from brain.core.connector_errors import (
 )
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
 from brain.core.connector_protocol import Connector, ConnectorFactory
+from brain.core.connector_refusals import CheckedBatch, CheckedDiscovery
 from brain.core.connector_source import Source
 from brain.core.connector_values import ChangeBatch, Checkpoint, Discovery, FetchedItem, ItemRef
 from brain.core.principals import RESERVED_NAMESPACES, is_name
@@ -81,11 +88,6 @@ def _declared(connector: object) -> tuple[object, object]:
         ),
         UNREADABLE,
     )
-
-
-def declared_namespaces(connector: object) -> frozenset[str]:
-    """The connector's ``principal_namespaces``, checked; :class:`RegistryError` otherwise."""
-    return checked_namespaces(_declared(connector)[1])
 
 
 def checked_namespaces(namespaces: object) -> frozenset[str]:
@@ -152,14 +154,14 @@ class CheckedConnector:
         if type(source) is not Source or source.connector_type != self._type:
             raise ContractViolation("the source is not of this connector's type")
 
-    async def discover(self, source: Source) -> Discovery:
+    async def discover(self, source: Source) -> CheckedDiscovery:
         self._check_source(source)
         result = await self._guard(lambda: self._inner.discover(source), _too_large_outside())
         if type(result) is not Discovery:
             raise ContractViolation("discover returned something other than a Discovery")
         return connector_rebuild.discovery(result)
 
-    async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
+    async def changes(self, source: Source, checkpoint: Checkpoint | None) -> CheckedBatch:
         self._check_source(source)
         result = await self._guard(
             lambda: self._inner.changes(source, checkpoint), _too_large_outside()
@@ -220,13 +222,13 @@ class Registry:
         self._entries[connector_type] = (factory, namespaces)
         self._owners.update(dict.fromkeys(namespaces, connector_type))
 
-    def get(self, connector_type: str) -> ConnectorFactory:
+    def get(self, connector_type: str) -> Callable[[], CheckedConnector]:
         entry = self._entries.get(connector_type)
         if entry is None:
             raise RegistryError("unknown connector type")
         factory, namespaces = entry
 
-        def build() -> Connector:
+        def build() -> CheckedConnector:
             return CheckedConnector(_guarded(factory, FACTORY_FAILED), connector_type, namespaces)
 
         return build

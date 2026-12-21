@@ -20,6 +20,9 @@ earlier write.
 * A deletion that raises is not sent to a failure record: it propagates, the write transaction
   rolls back and the run fails and retries; the engine then writes ``error`` evidence for the item
   (``Writer.identified``, M02-8 9).
+* A listed item the guard refused (``Unit.refused``) goes to the failure record with
+  ``contract_violation`` (no fetch, no read; its ``error`` evidence hides the asset). Changed since
+  the snapshot, it is counted ``skipped_concurrent`` and gets ``error`` evidence if live.
 * A missing-item ``deleted`` replayed on an asset a sync restored in between leaves it live: it
   gets ``error`` evidence and is counted ``replayed_live``.
 * Coverage (M02-6): the events of a write go to ``brain.core.coverage`` in the item's savepoint,
@@ -41,11 +44,12 @@ from brain.core.catalog import assets, evidence, snapshot
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
 from brain.core.catalog.snapshot import AssetState
+from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
 from brain.core.coverage_policy import reason_ok
 from brain.core.engine_counts import Counts
 from brain.core.engine_env import Env
-from brain.core.engine_reasons import reason_of
+from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
 from brain.core.item_reads import Fetch, Read
 from brain.core.item_writes import (
     behind_source,
@@ -69,6 +73,7 @@ class Unit:
     read: Read | None = None
     ingest: bool = False
     delete: bool = False
+    refused: RefusedItem | None = None
 
 
 @dataclass
@@ -89,6 +94,8 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
             await _evidence_only(w, conn, unit.read, current)
     elif unit.delete:
         await _delete(w, conn, unit)
+    elif unit.refused is not None:
+        await _refused(w, conn, unit, unit.refused)
     else:
         await _write(w, conn, unit)
 
@@ -131,6 +138,32 @@ async def _delete(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> 
                 await evidence.record_unreadable(conn, after.id, "error", read_clock(w.env.clock))
                 w.counts.add("replayed_live")
     w.identified = None
+
+
+async def _refused(
+    w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, entry: RefusedItem
+) -> None:
+    """The failure record of a listed item the guard refused: its path if that passed, else the
+    stored asset's; no stored asset and no path: no asset, counted ``refused``."""
+    path = entry.path or (unit.old.path if unit.old is not None else None)
+    if path is None:
+        w.counts.add("refused")
+        return
+    w.identified = unit.external_id
+    await record_failure(
+        conn,
+        w.source_id,
+        unit.external_id,
+        run_key(w.run_id, FAILED),
+        path=path,
+        reason=CONTRACT_VIOLATION,
+        collection_external_id=entry.collection_id,
+        title=None,
+        source_revision=entry.source_revision,
+        now=read_clock(w.env.clock),
+    )
+    w.identified = None
+    w.counts.add("failed")
 
 
 async def _write(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> None:

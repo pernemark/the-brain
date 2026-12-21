@@ -8,6 +8,7 @@ Synthetic data only.
 from __future__ import annotations
 
 import dataclasses
+import inspect
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from brain.core.connector_api import (
     ItemRef,
     PermissionEvidence,
     PermissionUnknown,
+    Principal,
     Registry,
     Source,
 )
@@ -367,12 +369,13 @@ async def test_the_same_fake_through_the_registry_fails_the_kit(kind: type[str])
     registry = Registry()
     cls = hides_revocation(kind)
     registry.register("fake", lambda: cls(backend, page_size=2))
-    with pytest.raises(ContractFailure) as info:
-        await run_contract(registry.get("fake"), standard_scenario(backend))
-    assert info.value.rule == "changes"
-    # M02-12 criterion 6: the kit names no class the connector raised; the registry's own
-    # answer is a ContractViolation.
-    assert str(info.value) == "[changes] changes raised an exception"
+    # M02-15: a CheckedConnector returns the core's CheckedBatch, not a Connector's ChangeBatch,
+    # so the kit is no longer run through the registry; the registry's own answer to the forged
+    # kind is still a ContractViolation (below), and the kit's is rule value-type (above).
+    for step in standard_scenario(backend).steps:
+        applied = step.apply()
+        if inspect.isawaitable(applied):
+            await applied
     checked = registry.get("fake")()
 
     async def read_every_page() -> None:
@@ -459,3 +462,21 @@ class ChangesRaise(FakeConnector):
 
 async def test_changes_raising_fails_with_a_named_rule() -> None:
     await fails("changes", ChangesRaise)
+
+
+class SubPrincipal(Principal):
+    """A ``Principal`` subclass: its own methods could answer for any principal."""
+
+
+class SubclassedMember(FakeConnector):
+    async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+        evidence = await super().permissions(source, item_ref)
+        members = frozenset(SubPrincipal(p.value) for p in evidence.principals)
+        object.__setattr__(evidence, "principals", members)
+        return evidence
+
+
+async def test_a_principal_subclass_as_an_evidence_member_fails_the_kit() -> None:
+    """M02-12 Agent review, surviving mutation: ``isinstance(member, Principal)`` in the kit."""
+    failure = await fails("value-type", SubclassedMember)
+    assert "is not exactly a Principal" in str(failure)

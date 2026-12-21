@@ -30,6 +30,8 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from brain.core import text_policy
+from brain.core.catalog import text_checks
 from brain.core.catalog.errors import InvalidInput, SourceConflict
 from brain.core.principals import is_name
 from brain.core.secret_refs import is_secret_name
@@ -198,6 +200,10 @@ async def upsert_collection(
     ``name=None`` keeps a stored name and names a new collection by its external id (a sync's
     change carries the collection's id but not its name; ``discover`` reports the name).
     """
+    text_checks.check(
+        (external_id, text_policy.MAX_KEY_BYTES, False),
+        (name, text_policy.MAX_TITLE_BYTES, True),
+    )
     if not external_id.strip():
         raise InvalidInput("collection external id must not be blank")
     async with conn.transaction():
