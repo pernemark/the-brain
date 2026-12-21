@@ -293,6 +293,15 @@ lane = "core"
 depends = []
 title = "chore(tests): make tests/connectors a package and guard test package parents"
 
+# From the M04-4 prepare (PR #179 Architect review): the kit rule replay-earlier cannot hold for a
+# source that observes only its present state. Before M04-5 and M04-8 (their kit scenarios).
+[[item]]
+key = "M04-14"
+issue = 180
+lane = "core"
+depends = ["M02-12"]
+title = "test(core): replay-present kit rule for snapshot sources"
+
 [[item]]
 key = "M05-7"
 issue = 131
@@ -324,14 +333,14 @@ key = "M04-4"
 issue = 55
 lane = "connector/web"
 depends = ["M04-3", "M02-7", "M02-12", "M02-15"]
-shared = ["pyproject.toml", "uv.lock"]
+security_critical = true
 title = "feat(connector/web): web connector with link following and change detection"
 
 [[item]]
 key = "M04-5"
 issue = 56
 lane = "connector/web"
-depends = ["M04-4", "M02-7", "M02-12", "M02-15", "M04-12"]
+depends = ["M04-4", "M02-7", "M02-12", "M02-15", "M04-12", "M04-14"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/web): contract kit and scheduled sync against a local static server"
 
@@ -355,7 +364,7 @@ title = "feat(connector/files): POSIX ACL and owner mapping to fs: principals"
 key = "M04-8"
 issue = 59
 lane = "connector/files"
-depends = ["M04-7", "M02-7", "M02-12", "M02-15", "M04-12"]
+depends = ["M04-7", "M02-7", "M02-12", "M02-15", "M04-12", "M04-14"]
 security_critical = true
 shared = ["src/brain/worker/connectors.py"]
 title = "feat(connector/files): renames, deletes and permission changes on scheduled sync"

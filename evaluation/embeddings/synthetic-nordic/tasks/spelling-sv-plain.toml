@@ -1,0 +1,17 @@
+# SYNTHETIC: original text written for this repository about an invented town. Not a quality benchmark; the language may contain mistakes.
+format = 1
+id = "spelling-sv-plain"
+title = "Swedish query without diacritics"
+origin = "synthetic"
+corpus = "synthetic-nordic"
+caller = "planner"
+work_item = "Find the page that answers a question about the invented town of Ormvik."
+
+[[queries]]
+text = "oppettider pa lordagar bibliotek"
+
+[[essential]]
+link = "https://library.example.org/sv"
+source_type = "web"
+marked_by = "reviewer-a"
+note = "Spelling. The query drops the diacritics of the Swedish letters a, a and o with marks."

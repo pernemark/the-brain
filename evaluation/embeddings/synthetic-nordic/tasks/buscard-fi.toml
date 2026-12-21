@@ -1,0 +1,16 @@
+# SYNTHETIC: original text written for this repository about an invented town. Not a quality benchmark; the language may contain mistakes.
+format = 1
+id = "buscard-fi"
+title = "fi page for buscard"
+origin = "synthetic"
+corpus = "synthetic-nordic"
+caller = "planner"
+work_item = "Find the page that answers a question about the invented town of Ormvik."
+
+[[queries]]
+text = "opiskelijan kuukausilippu hinta"
+
+[[essential]]
+link = "https://buscard.example.org/fi"
+source_type = "web"
+marked_by = "reviewer-a"

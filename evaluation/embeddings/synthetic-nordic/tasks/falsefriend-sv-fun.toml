@@ -1,0 +1,17 @@
+# SYNTHETIC: original text written for this repository about an invented town. Not a quality benchmark; the language may contain mistakes.
+format = 1
+id = "falsefriend-sv-fun"
+title = "False friend: rolig means fun in Swedish"
+origin = "synthetic"
+corpus = "synthetic-nordic"
+caller = "planner"
+work_item = "Find the page that answers a question about the invented town of Ormvik."
+
+[[queries]]
+text = "rolig berättarstund för barn"
+
+[[essential]]
+link = "https://library.example.org/sv-storytime"
+source_type = "web"
+marked_by = "reviewer-a"
+note = "False friend. Swedish rolig means fun; Danish and Norwegian rolig means calm. The Danish and Norwegian quiet-room pages are distractors."
