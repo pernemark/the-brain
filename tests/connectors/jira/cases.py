@@ -11,6 +11,14 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, tzinfo
 
+from brain.connectors.jira import (
+    MAX_LISTING,
+    AccessRequest,
+    FieldValue,
+    Holder,
+    RoleRef,
+    instance_key,
+)
 from tests.connectors.jira.builders import (
     actors,
     at,
@@ -30,15 +38,6 @@ from tests.connectors.jira.builders import (
     site,
     state,
     user,
-)
-
-from brain.connectors.jira import (
-    MAX_LISTING,
-    AccessRequest,
-    FieldValue,
-    Holder,
-    RoleRef,
-    instance_key,
 )
 
 Case = tuple[str, object]

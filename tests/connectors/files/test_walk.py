@@ -14,11 +14,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+from brain.connectors.files import backend, walk
 from tests.connectors.files import support
 from tests.connectors.files.recorder import OsRecorder
 from tests.connectors.files.support import file_id, write
-
-from brain.connectors.files import backend, walk
 
 pytestmark = pytest.mark.anyio
 

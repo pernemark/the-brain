@@ -6,10 +6,10 @@ Synthetic: invented names under ``example.org``; see ``cases.py``.
 from __future__ import annotations
 
 import pytest
-from tests.connectors.confluence.cases import malformed
 
 from brain.connectors.confluence import map_access
 from brain.core.connector_api import PermissionUnknown
+from tests.connectors.confluence.cases import malformed
 
 CASES = malformed()
 

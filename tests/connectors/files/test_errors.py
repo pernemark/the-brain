@@ -19,10 +19,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.acl_support import acl, acl_supported, encode, set_acl
-from tests.connectors.files.recorder import OsRecorder
-from tests.connectors.files.support import file_id
 
 from brain.connectors.files import FileShareConnector, local_access, local_proc, local_read
 from brain.connectors.files.backend import BackendFailure, TooLarge, Unreadable, Vanished
@@ -34,6 +30,10 @@ from brain.connectors.files.errors import (
     RootUnavailable,
 )
 from brain.core.connector_api import ConnectorError, ItemRef, PermissionUnknown, Source
+from tests.connectors.files import support
+from tests.connectors.files.acl_support import acl, acl_supported, encode, set_acl
+from tests.connectors.files.recorder import OsRecorder
+from tests.connectors.files.support import file_id
 
 pytestmark = pytest.mark.anyio
 CANARY = "LEAK-CANARY-"

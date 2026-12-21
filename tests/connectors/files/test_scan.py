@@ -6,12 +6,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.support import Clock, settle, write
 
 from brain.connectors.files import local_backend, passes
 from brain.connectors.files.backend import BackendFailure, FileRead
 from brain.connectors.files.errors import ListingFailed
+from tests.connectors.files import support
+from tests.connectors.files.support import Clock, settle, write
 
 pytestmark = pytest.mark.anyio
 

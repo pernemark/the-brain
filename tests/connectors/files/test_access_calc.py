@@ -15,6 +15,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+
+from brain.connectors.files import access_calc, mount_calc
+from brain.connectors.files.backend import NodeAccess
+from brain.core.connector_api import PermissionEvidence, Principal, check_namespaces
 from tests.connectors.files import posix_model as model
 from tests.connectors.files.acl_support import (
     HOST,
@@ -29,10 +33,6 @@ from tests.connectors.files.acl_support import (
     node,
     top,
 )
-
-from brain.connectors.files import access_calc, mount_calc
-from brain.connectors.files.backend import NodeAccess
-from brain.core.connector_api import PermissionEvidence, Principal, check_namespaces
 
 SEED = 4207
 MODES_24 = (

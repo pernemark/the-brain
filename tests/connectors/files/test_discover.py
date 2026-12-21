@@ -9,12 +9,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.recorder import OsRecorder
-from tests.connectors.files.support import file_id, is_root, write
 
 from brain.connectors.files.errors import ListingFailed
 from brain.core.connector_api import ItemDenied, ItemRef
+from tests.connectors.files import support
+from tests.connectors.files.recorder import OsRecorder
+from tests.connectors.files.support import file_id, is_root, write
 
 pytestmark = pytest.mark.anyio
 

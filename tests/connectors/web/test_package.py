@@ -40,9 +40,11 @@ def test_no_subpackages_or_other_files() -> None:
 
 
 def test_connectors_is_a_namespace_package() -> None:
-    """Decision 1: no ``__init__.py`` directly in ``src/brain/connectors`` or the tests."""
+    """Decision 1: no ``__init__.py`` directly in ``src/brain/connectors``.
+
+    The tests directory is a regular package since M04-13 (``test_architecture.py`` guards it).
+    """
     assert not (PACKAGE_DIR.parent / "__init__.py").exists()
-    assert not (Path(__file__).parent.parent / "__init__.py").exists()
 
 
 def _imported(path: Path) -> list[str]:

@@ -9,6 +9,9 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
+
+from brain.connectors.jira import NO_SECURITY, AccessRequest, Holder, with_users
+from brain.core.connector_api import PermissionUnknown
 from tests.connectors.jira.builders import (
     G,
     U,
@@ -30,9 +33,6 @@ from tests.connectors.jira.builders import (
     state,
     user,
 )
-
-from brain.connectors.jira import NO_SECURITY, AccessRequest, Holder, with_users
-from brain.core.connector_api import PermissionUnknown
 
 K1, K2 = "JIRAUSER10001", "JIRAUSER10002"
 

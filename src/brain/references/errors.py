@@ -3,9 +3,11 @@ a target or a candidate (spec D11)."""
 
 from __future__ import annotations
 
-# The reasons a whole document is refused. Empty in M09-3, which never refuses a document;
-# M09-4 adds the first.
-REFUSAL_REASONS: frozenset[str] = frozenset()
+# The reasons a whole document is refused. M09-3 never refuses a document; M09-4 (POM files)
+# adds the first.
+REFUSAL_REASONS: frozenset[str] = frozenset(
+    {"too_large", "not_xml", "dtd", "not_a_pom", "too_deep", "too_many_elements"}
+)
 
 
 class InvalidReference(ValueError):

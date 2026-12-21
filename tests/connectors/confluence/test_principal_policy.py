@@ -9,7 +9,6 @@ import random
 import unicodedata
 
 import pytest
-from tests.connectors.confluence.builders import INSTANCE, decode
 
 from brain.connectors.confluence import (
     fold_group_name,
@@ -18,6 +17,7 @@ from brain.connectors.confluence import (
     user_principal,
 )
 from brain.core.connector_api import InvalidValue, parse_principal
+from tests.connectors.confluence.builders import INSTANCE, decode
 
 NAMES = [
     "dev team",

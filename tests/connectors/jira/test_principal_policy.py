@@ -10,7 +10,6 @@ import random
 import unicodedata
 
 import pytest
-from tests.connectors.jira.builders import INSTANCE, decode
 
 from brain.connectors.jira import (
     app_principal,
@@ -21,6 +20,7 @@ from brain.connectors.jira import (
     user_principal,
 )
 from brain.core.connector_api import InvalidValue, parse_principal
+from tests.connectors.jira.builders import INSTANCE, decode
 
 NAMES = [
     "dev team",
