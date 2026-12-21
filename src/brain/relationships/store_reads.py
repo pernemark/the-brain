@@ -3,7 +3,8 @@
 An edge is returned only when its subject asset is live and at least one piece of its evidence is
 current: the evidence asset is live and the evidence revision is that asset's current revision with
 ``crawl_status = 'fetched'`` (standing rule 2). A deleted object asset reads as unresolved.
-Who may see an edge, an endpoint or a piece of evidence is decided by the traversal (M09-10).
+Who may see an edge, an endpoint or a piece of evidence is decided by the traversal (M09-10);
+``current_revisions`` gives the traversal the revision each asset is verified at.
 """
 
 from __future__ import annotations
@@ -116,3 +117,27 @@ async def edges(
         for head in heads.values()
     ]
     return Edges(tuple(result[:limit]), len(result) > limit)
+
+
+# Live assets whose current revision (joined on both ids) is ``fetched``. Ids only: no content.
+_CURRENT_REVISIONS = (
+    "SELECT a.id, a.current_revision_id FROM assets a "
+    "JOIN asset_revisions r ON r.id = a.current_revision_id AND r.asset_id = a.id "
+    "WHERE a.id = ANY(%s) AND a.deleted_at IS NULL AND r.crawl_status = 'fetched'"
+)
+
+
+async def current_revisions(conn: AConn, asset_ids: Sequence[UUID]) -> dict[UUID, UUID]:
+    """For each live asset of ``asset_ids`` whose current revision is ``fetched``, that revision.
+
+    Other ids are absent. At most ``MAX_EDGES`` ids, each exactly a ``UUID``, in a tuple or list;
+    anything else raises ``InvalidClaim`` (fixed text) before any read. No access decision.
+    """
+    if type(asset_ids) is not list and type(asset_ids) is not tuple:
+        raise InvalidClaim("the asset ids must be a tuple or list")
+    if len(asset_ids) > vocab.MAX_EDGES or not all(is_exactly(a, UUID) for a in asset_ids):
+        raise InvalidClaim("the asset ids must be UUIDs, at most MAX_EDGES")
+    if not asset_ids:
+        return {}
+    cursor = await conn.execute(_CURRENT_REVISIONS.encode(), (list(asset_ids),))
+    return {UUID(str(row[0])): UUID(str(row[1])) for row in await cursor.fetchall()}
