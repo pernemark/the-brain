@@ -8,15 +8,18 @@ operation come from one ``REPEATABLE READ READ ONLY`` snapshot; the snapshot end
 goes back to the pool before :func:`read_in_run` returns, so a route builds its whole answer from
 what ``read`` returned.
 
-Answers. The refusals of ``authenticate_run`` (401, 400, 503) come first; then 403 for an unknown or
-disabled service identity; any other failure in the run (borrowing the connection, the snapshot,
-the scope, ``read`` itself, an ``HTTPException`` raised by ``read`` included) is 503 with fixed
-text and no context, and is logged by class name only. A run never answers with a partial result.
-Nothing of the run (caller, subject, scope, connection) is kept once it returns.
+Answers. The refusals of ``authenticate_run`` (429, 401, 400, 503) come first; then 403 for an
+unknown or disabled service identity; any other failure in the run (borrowing the connection, the
+snapshot, the scope, ``read`` itself, an ``HTTPException`` raised by ``read`` included) is 503 with
+fixed text and no context, and is logged by class name only. So is a run that goes over its hold
+bound (``BRAIN_API_RUN_TIMEOUT_SECONDS``: ``TimeoutError`` or ``QueryCanceled``), which is also
+counted. A run never answers with a partial result. Nothing of the run (caller, subject, scope,
+connection) is kept once it returns.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -30,9 +33,11 @@ from brain.api.run_identity import (
     RunContext,
     RunIdentityConfig,
     authenticate_run,
+    client_of,
+    run_timed_out,
     scope_in,
 )
-from brain.api.snapshot import Connection, snapshot
+from brain.api.snapshot import Connection, snapshot, timeout_ms
 from brain.permissions.decision_cache import DecisionCache
 from brain.permissions.permission_policy import Freshness
 
@@ -93,21 +98,32 @@ async def read_in_run[T](
     response.headers["Cache-Control"] = NO_STORE
     headers = request.headers
     run = await authenticate_run(
-        config, headers.getlist("authorization"), headers.getlist("x-brain-sources")
+        config,
+        headers.getlist("authorization"),
+        headers.getlist("x-brain-sources"),
+        client=client_of(request, config),
     )
     refused: int | None = None
     error = ""
     try:
-        async with config.connections() as conn, snapshot(conn):
-            try:
-                context = await scope_in(conn, run)
-            except HTTPException as exc:
-                refused = exc.status_code  # 403 or 503, already logged by scope_in
-                raise
-            result = await read(RunSnapshot(conn, context, settings.freshness, settings.cache))
+        # The hold bound (M12-10 decision 7): the borrow, the snapshot, the scope and the read, on
+        # the client side; every statement in the snapshot on the server side as well.
+        async with asyncio.timeout(config.run_timeout):
+            async with (
+                config.connections() as conn,
+                snapshot(conn, statement_timeout_ms=timeout_ms(config.run_timeout)),
+            ):
+                try:
+                    context = await scope_in(conn, run)
+                except HTTPException as exc:
+                    refused = exc.status_code  # 403 or 503, already logged by scope_in
+                    raise
+                snap = RunSnapshot(conn, context, settings.freshness, settings.cache)
+                result = await read(snap)
         return result
     except Exception as exc:
         error = type(exc).__name__
+        run_timed_out(config, exc)
     if refused is not None and refused in SCOPE_REFUSALS:
         raise refusal(refused) from None
     raise _unavailable(error) from None
