@@ -55,6 +55,7 @@ paths = [
   "tests/conftest.py",
   "tests/core/",
   "tests/test_architecture.py",
+  "tests/connectors/__init__.py",  # the parent of the connector test packages (M04-13)
   "docs/adr/0003-package-boundaries.md",  # kept in step with tests/test_architecture.py (M09-1)
 ]
 
