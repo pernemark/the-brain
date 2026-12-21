@@ -42,7 +42,7 @@ MODES_24 = (
 
 
 def _evidence(nodes: Sequence[NodeAccess], share_nodes: int | None = None, **kw: object) -> object:
-    share = len(nodes) - 2 if share_nodes is None else share_nodes  # "/" and the root by default
+    share = len(nodes) - 1 if share_nodes is None else share_nodes  # all but "/" by default
     return access_calc.evidence(item(nodes, **kw), HOST, share)  # type: ignore[arg-type]
 
 

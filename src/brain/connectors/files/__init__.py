@@ -57,7 +57,10 @@ O_NOCTTY | O_CLOEXEC`` and a bound (``local_proc``): once per call ``/proc/self/
 and, last, ``/proc/self/mountinfo`` (1 MiB; on a host whose ``mountinfo`` is larger every evidence
 is unknown); once per node ``/proc/self/fdinfo/<n>`` of that node's own descriptor (4096 bytes).
 
-Not reflected: root and ``CAP_DAC_*`` bypass, and MAC policies (SELinux, AppArmor). ``FetchedItem``
+Not reflected: root and ``CAP_DAC_*`` bypass, and MAC policies (SELinux, AppArmor). Not detected:
+Samba's ``vfs_acl_tdb`` (NT ACLs in a database, not on the file) and an ``acl_xattr`` configured
+with another attribute name; an operator who serves a directory over SMB with either must not also
+configure it as a local share. ``FetchedItem``
 ``owner`` stays ``None``. This package exports no ``ConnectorFactory`` and calls no ``register``
 (M04-8 does), and it logs nothing.
 """

@@ -188,10 +188,10 @@ async def test_the_fixture_tree(tree: Path) -> None:
 
 
 async def test_a_directory_without_search(tree: Path) -> None:
+    ref = ItemRef(file_id(tree / "locked/f"), "locked/f")
     (tree / "locked").chmod(0o000)
     src = _src(tree)
     try:
-        ref = ItemRef(file_id(tree / "locked/f"), "locked/f")
         if is_root():  # the backend's open succeeds; nobody may search the directory
             evidence = await _evidence(src, ref)
             assert evidence.principals == frozenset()
