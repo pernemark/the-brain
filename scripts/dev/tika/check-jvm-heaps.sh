@@ -1,6 +1,6 @@
 #!/bin/sh
 # Check the forked parsing JVMs of a Tika server (M04-9). Runs inside the `tika` container (this
-# directory is mounted at /etc/tika), POSIX sh, no tools beyond tr, grep and head:
+# directory is mounted at /etc/tika), POSIX sh, no tools beyond tr, grep, head and cut:
 #   sh /etc/tika/check-jvm-heaps.sh [proc-root]      # default /proc
 # A forked JVM is any process but PID 1 (the server) and this script whose first argument is a path
 # ending in /java. Each one must carry exactly one -Xmx option (on its command line or in an @argfile

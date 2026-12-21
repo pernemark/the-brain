@@ -22,6 +22,13 @@ HIGHER_LAYERS = ("brain.connectors", "brain.search", "brain.extraction", "brain.
 EVIDENCE_TABLE = "permission_evidence"
 EVIDENCE_WRITE_PATH = ("core", "catalog", "evidence.py")
 PURE_SUFFIXES = ("_policy.py", "_calc.py")
+# Raw coverage counts are operator data (M02-6, ADR 0003 rule 2): the packages that answer callers
+# never read them. Counts for callers are filtered per asset by `brain.permissions` (M03-4).
+RAW_COVERAGE_MODULE = "brain.core.coverage"
+RAW_COVERAGE_NAMES = ("coverage_counts", "coverage_items")
+COUNTS_ALLOWED = ("core", "permissions", "testing")
+PACKAGE_IMPORTS = ("brain", "brain.core")
+CALLER_FACING = ("api", "search", "extraction", "connectors", "other")  # samples for the tests
 # The S3 client library is imported by the S3 content store adapter only (M02-3, ADR 0003 rule 5).
 S3_CLIENT_LIBRARIES = ("boto3", "botocore", "aiobotocore", "s3transfer")
 S3_ADAPTER_PATH = ("core", "s3_content_store.py")
@@ -333,6 +340,65 @@ def check_s3_client(root: Path) -> list[Violation]:
     return found
 
 
+def mentions_coverage(name: str) -> bool:
+    """A name that can stand for the raw counts (the pure ``coverage_policy`` is allowed)."""
+    lowered = name.lower()
+    return "coverage" in lowered and lowered != "coverage_policy"
+
+
+def check_coverage_counts(root: Path) -> list[Violation]:
+    """Only ``brain.core``, ``brain.permissions`` and ``brain.testing`` may reach the raw counts.
+
+    Every other module (``api``, ``config``, any package added later) may not import
+    ``brain.core.coverage``, import ``brain`` or ``brain.core`` as a package (which would let
+    ``core.coverage`` be reached by attribute), use a dynamic import without a literal name, use
+    a name, attribute or import alias that mentions coverage (``from brain.core.item_writes import
+    coverage as c`` included: a module may re-export it), or hold a string that mentions coverage
+    (a query, a name given to ``getattr``). A name built from pieces that each avoid the word is
+    not caught here; review reads the diff of any caller-facing module for it.
+    """
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if path.relative_to(root).parts[0] in COUNTS_ALLOWED:
+            continue
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "coverage-counts", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif under(ref.name, RAW_COVERAGE_MODULE):
+                add(ref.line, f"imports {ref.name}")
+            elif ref.name in PACKAGE_IMPORTS or ref.name == "brain.core.*":
+                add(ref.line, f"imports {ref.name}, which reaches {RAW_COVERAGE_MODULE}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and mentions_coverage(node.attr):
+                add(node.lineno, f"attribute {node.attr}")
+            elif isinstance(node, ast.Name) and mentions_coverage(node.id):
+                add(node.lineno, f"name {node.id}")
+            elif isinstance(node, ast.ImportFrom) and any(
+                mentions_coverage(part) for part in (node.module or "").split(".")
+            ):
+                add(node.lineno, f"imports from {node.module}")
+            elif isinstance(node, ast.alias) and any(
+                mentions_coverage(part)
+                for part in [*node.name.split("."), *(node.asname or "").split(".")]
+            ):
+                add(getattr(node, "lineno", 0), f"imports {node.name} as {node.asname}")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and "coverage" in node.value.lower()
+            ):
+                add(node.lineno, "a string that mentions coverage")
+        for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            for name in RAW_COVERAGE_NAMES:
+                if name in text:
+                    add(number, name)
+    return found
+
+
 RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "connectors": check_connectors,
     "private-access": check_private_access,
@@ -342,6 +408,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "pure": check_pure_modules,
     "line-cap": check_line_cap,
     "s3-client": check_s3_client,
+    "coverage-counts": check_coverage_counts,
 }
 
 
@@ -655,6 +722,93 @@ def test_evidence_table_rule_does_not_allow_lookalike_paths(tmp_path: Path) -> N
     assert len(check_evidence_table(root)) == 3
 
 
+# --- raw coverage counts stay out of the packages that answer callers --------------------------
+
+
+@pytest.mark.parametrize("package", CALLER_FACING)
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from brain.core import coverage\n",
+        "import brain.core.coverage\n",
+        "from brain.core.coverage import counts\n",
+        "from brain.core.coverage import CollectionCounts as C\n",
+        "def f():\n    from brain.core import coverage\n",
+    ],
+)
+def test_coverage_counts_rule_fails_on_an_import_of_the_recorder(
+    tmp_path: Path, package: str, source: str
+) -> None:
+    root = build_tree(tmp_path, {f"{package}/x.py": source})
+    found = check_coverage_counts(root)
+    assert found
+    assert {v.rule for v in found} == {"coverage-counts"}
+
+
+@pytest.mark.parametrize("name", RAW_COVERAGE_NAMES)
+def test_coverage_counts_rule_fails_on_a_query_of_the_raw_view_or_table(
+    tmp_path: Path, name: str
+) -> None:
+    root = build_tree(tmp_path, {"api/x.py": f'QUERY = "SELECT * FROM {name}"\n'})
+    found = check_coverage_counts(root)
+    assert found
+    assert {v.path for v in found} == {"brain/api/x.py"}
+
+
+@pytest.mark.parametrize("package", CALLER_FACING)
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from brain import core\nx = core.coverage.counts\n",
+        "import brain\nx = brain.core.coverage\n",
+        "import brain.core\nx = brain.core.coverage\n",
+        "from brain.core import *\n",
+        "x = core.coverage\n",
+        "from brain.core.item_writes import coverage\n",
+        "from brain.core.item_writes import coverage as c\nx = c.counts\n",
+        "from brain.core import item_writes as coverage\n",
+        "import brain.core.item_writes as coverage_module\n",
+        "x = coverage_counts_for(1)\n",
+        "x = coverage_summary(1)\n",
+        "from brain.core.coverage_view import x\n",
+        "x = something.coverage_items\n",
+        'x = getattr(core, "coverage")\n',
+        'q = "SELECT * FROM " + "coverage_" + "counts"\n',
+        'q = f"SELECT * FROM coverage_{x}"\n',
+        "import importlib\nm = importlib.import_module(name)\n",
+        "m = __import__(name)\n",
+    ],
+)
+def test_coverage_counts_rule_fails_on_the_bypasses(
+    tmp_path: Path, package: str, source: str
+) -> None:
+    """Mutation: fall back to the first version of the rule (imports of the module, raw names)."""
+    root = build_tree(tmp_path, {f"{package}/x.py": source})
+    assert check_coverage_counts(root)
+
+
+def test_coverage_counts_rule_covers_a_top_level_module_and_allows_testing(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {"config.py": "from brain import core\n", "testing/k.py": "from brain import core\n"},
+    )
+    assert {v.path for v in check_coverage_counts(root)} == {"brain/config.py"}
+
+
+def test_coverage_counts_rule_allows_the_pure_rules_core_and_permissions(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {
+            "api/a.py": "from brain.core import coverage_policy\n",
+            "api/b.py": "from brain.core.coverage_policy import STATES\n",
+            "core/coverage.py": "T = 'coverage_counts'\n",
+            "core/ingest.py": "from brain.core import coverage\n",
+            "permissions/v.py": "from brain.core import coverage\nT = 'coverage_items'\n",
+        },
+    )
+    assert check_coverage_counts(root) == []
+
+
 # --- 4. pure rule modules do no I/O ----------------------------------------------------------
 
 PURE_BAD = {name: f"import {name}\n" for name in IO_MODULES}
@@ -807,6 +961,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "core/long.py": "\n" * 400,
             "testing/s3.py": "import boto3\n",
             "connectors/github/p.py": "def f(source):\n    return source.secrets._read\n",
+            "api/counts.py": "from brain.core import coverage\n",
         },
     )
     assert {rule for rule, check in RULES.items() if check(root)} == set(RULES)
@@ -821,6 +976,9 @@ def test_a_clean_synthetic_tree_passes_every_rule(tmp_path: Path) -> None:
             "core/catalog/evidence.py": "T = 'permission_evidence'\n",
             "permissions/p.py": "from brain.core import db\n",
             "permissions/p_policy.py": "import re\n",
+            "core/coverage.py": "T = 'coverage_counts'\n",
+            "permissions/views.py": "from brain.core import coverage\nT = 'coverage_items'\n",
+            "api/rules.py": "from brain.core import coverage_policy\n",
         },
     )
     assert {rule: check(root) for rule, check in RULES.items()} == {rule: [] for rule in RULES}

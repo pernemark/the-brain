@@ -15,16 +15,12 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog.errors import InvalidInput, RevisionConflict
+from brain.core.coverage_policy import reason_ok
 from brain.core.exact_types import is_exactly
 from brain.core.utc_times import to_utc
 
 CRAWL_STATUSES = ("fetched", "failed", "denied", "skipped")
 _HASH = re.compile(r"[0-9a-f]{64}")
-MAX_REASON_CHARS = 200
-
-
-def _reason_ok(reason: str) -> bool:
-    return bool(reason.strip()) and len(reason) <= MAX_REASON_CHARS and "\x00" not in reason
 
 
 @dataclass(frozen=True)
@@ -65,7 +61,7 @@ class RevisionInput:
         if self.crawl_status == "fetched":
             if self.reason is not None:
                 raise InvalidInput("a fetched revision has no reason")
-        elif self.reason is None or not is_exactly(self.reason, str) or not _reason_ok(self.reason):
+        elif self.reason is None or not reason_ok(self.reason):
             raise InvalidInput("a revision that is not fetched needs a reason code")
         if self.fetched_at is not None:
             # Stored as a new stdlib UTC datetime (`to_utc`): the given tzinfo is never called
@@ -139,3 +135,17 @@ async def record(
         ),
     )
     return revision_id
+
+
+async def is_fetched(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str, source_revision: str
+) -> bool:
+    """Whether the asset ``(source_id, external_id)`` already holds ``source_revision`` as a
+    fetched revision. A read, with no lock: the caller holds the source's checkpoint lock."""
+    cursor = await conn.execute(
+        "SELECT 1 FROM asset_revisions r JOIN assets a ON a.id = r.asset_id "
+        "WHERE a.source_id = %s AND a.external_id = %s AND r.source_revision = %s "
+        "AND r.crawl_status = 'fetched'",
+        (source_id, external_id, source_revision),
+    )
+    return await cursor.fetchone() is not None
