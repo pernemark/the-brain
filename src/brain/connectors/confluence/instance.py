@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from types import MappingProxyType
 from urllib.parse import urlsplit
 
 from brain.connectors.confluence.principal_policy import escape_b
 from brain.core.connector_api import InvalidValue
 
 MAX_INSTANCE_LENGTH = 128
-_DEFAULT_PORTS = {"http": 80, "https": 443}
+_DEFAULT_PORTS = MappingProxyType({"http": 80, "https": 443})
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 _PORT = re.compile(r"[0-9]{1,5}")
 

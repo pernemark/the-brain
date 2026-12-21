@@ -415,6 +415,37 @@ def test_level_with_only_unrepresentable_entries_stays() -> None:
     assert reasons(result)["user_key_missing"] == 2
 
 
+def test_empty_user_key_is_inexact() -> None:
+    """An empty-string ``userKey`` counts as missing (M06-2 criterion 14 (d))."""
+    result = map_access(
+        access(
+            node("c", grants([user(""), user("alice")], ["staff"])),
+            space_value=space(grants(["alice"], ["staff"])),
+            user_states=[state("alice")],
+        )
+    )
+    assert names(result) == {group_id("staff"), user_id("alice")}
+    assert result.exact is False
+    assert reasons(result)["user_key_missing"] == 1
+
+
+def test_unrepresentable_group_members_are_users() -> None:
+    """A sound group whose id cannot be represented covers nobody: its members still qualify
+    as users (M06-2 criterion 14 (f))."""
+    long = "x" * 600
+    result = map_access(
+        access(
+            node("c", grants(groups=[long])),
+            space_value=space(grants(groups=[long])),
+            memberships=[membership(long, ["alice", "bob"])],
+            user_states=[state("alice"), state("bob", active=False)],
+        )
+    )
+    assert names(result) == {user_id("alice")}
+    assert reasons(result)["id_unrepresentable"] == 1
+    assert result.exact is False
+
+
 def test_bounds() -> None:
     ancestors = [node(f"a{i}") for i in range(1000)]
     assert names(map_access(access(node("c"), ancestors=ancestors))) == {group_id("staff")}
