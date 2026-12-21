@@ -333,19 +333,22 @@ def test_evidence_refuses_a_bare_string_or_non_collection(principals: Any) -> No
         PermissionEvidence(principals, NOW)
 
 
+# Each value is built when the test runs: a future time computed at collection can be in the
+# past by the time a long suite reaches the test.
 @pytest.mark.parametrize(
-    "read_at",
+    "make_read_at",
     [
-        datetime(2026, 1, 1),
-        datetime.now(UTC) + timedelta(minutes=5),
-        datetime.now(timezone(timedelta(hours=-5))) + timedelta(minutes=1),
-        "2026-01-01T00:00:00Z",
-        None,
+        lambda: datetime(2026, 1, 1),
+        lambda: datetime.now(UTC) + timedelta(minutes=5),
+        lambda: datetime.now(timezone(timedelta(hours=-5))) + timedelta(minutes=1),
+        lambda: "2026-01-01T00:00:00Z",
+        lambda: None,
     ],
+    ids=["naive", "future utc", "future other zone", "string", "none"],
 )
-def test_evidence_refuses_a_naive_future_or_missing_read_at(read_at: Any) -> None:
+def test_evidence_refuses_a_naive_future_or_missing_read_at(make_read_at: Any) -> None:
     with pytest.raises(InvalidValue):
-        PermissionEvidence(["public"], read_at)
+        PermissionEvidence(["public"], make_read_at())
 
 
 def test_evidence_has_no_defaults() -> None:
