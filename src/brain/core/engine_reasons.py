@@ -15,6 +15,11 @@ FALLBACK = "ConnectorError"
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,99}")
 
 
+def is_class_name(name: object) -> bool:
+    """Exactly ``str``, an ASCII identifier of at most 100 characters."""
+    return type(name) is str and _NAME.fullmatch(name) is not None
+
+
 def reason_of(error: BaseException) -> str:
     name = type(error).__name__
-    return name if type(name) is str and _NAME.fullmatch(name) else FALLBACK
+    return name if is_class_name(name) else FALLBACK

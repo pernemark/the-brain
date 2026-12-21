@@ -195,6 +195,7 @@ class Checks:
         if type(item) is not FetchedItem:
             raise ContractFailure("fetch", f"{self.label(external_id)} gave no FetchedItem")
         values.fetched(item)
+        values.fetched_text(item, self.named)
         if type(item.ref) is not ItemRef or item.ref.external_id != external_id:
             raise ContractFailure(
                 "fetch-ref", f"fetch of {self.label(external_id)} returned another ref"

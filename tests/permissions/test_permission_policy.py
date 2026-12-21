@@ -11,8 +11,10 @@ from uuid import uuid4
 
 import pytest
 
+from brain.config import MAX_PERMISSION_FRESHNESS_SECONDS
 from brain.core.principals import InvalidPrincipal, Principal, Subject, parse_principal
 from brain.permissions.permission_policy import (
+    MAX_WINDOW_SECONDS,
     AssetFacts,
     Decision,
     Freshness,
@@ -152,10 +154,52 @@ def test_remaining_freshness() -> None:
 
 @pytest.mark.parametrize("bad", [-1, 1.5, True, "60"])
 def test_freshness_refuses_invalid_windows(bad: object) -> None:
-    with pytest.raises(ValueError, match="whole, non-negative"):
+    with pytest.raises(ValueError, match=WINDOW_TEXT):
         Freshness(bad)  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="whole, non-negative"):
+    with pytest.raises(ValueError, match=WINDOW_TEXT):
         Freshness(DAY, {"fake": bad})  # type: ignore[dict-item]
+
+
+# --- amendment M02-10 4: the bounds of a window and the end of the datetime range ---------------
+
+WINDOW_TEXT = "^freshness windows are whole seconds from 0 to 366 days$"
+LAST = datetime.max.replace(tzinfo=UTC)
+
+
+@pytest.mark.parametrize("bad", [367 * DAY, 366 * DAY + 1, -1, 10**18, 2**63])
+def test_freshness_refuses_windows_outside_0_to_366_days(bad: int) -> None:
+    with pytest.raises(ValueError, match=WINDOW_TEXT):
+        Freshness(bad)
+    with pytest.raises(ValueError, match=WINDOW_TEXT):
+        Freshness(DAY, {"fake": bad})
+
+
+def test_freshness_accepts_the_bounds_settings_enforce() -> None:
+    assert MAX_WINDOW_SECONDS == MAX_PERMISSION_FRESHNESS_SECONDS == 366 * DAY
+    assert Freshness(366 * DAY, {"fake": 0}).window("other") == timedelta(days=366)
+
+
+def test_read_at_at_the_end_of_the_range_is_unknown_and_never_raises() -> None:
+    case = facts(SRC, read_at=LAST - timedelta(microseconds=1))
+    assert run(case).reason == "evidence_unknown"
+    assert run(case, now=datetime.now(UTC)).reason == "evidence_unknown"
+    assert remaining(case, NOW, FRESHNESS) == timedelta(0)
+    assert remaining(case, NOW, Freshness(366 * DAY)) == timedelta(0)
+
+
+def test_a_read_at_after_now_has_no_remaining_freshness() -> None:
+    ahead = facts(SRC, read_at=NOW + timedelta(hours=1))
+    assert remaining(ahead, NOW, FRESHNESS) == timedelta(0)
+    assert run(ahead).reason == "evidence_unknown"
+
+
+def test_now_at_the_end_of_the_range_never_raises() -> None:
+    now = LAST - timedelta(microseconds=1)
+    case = facts(SRC, read_at=now - timedelta(seconds=1))
+    # read_at + window cannot be computed: no remaining freshness, so stale, never an error.
+    assert remaining(case, now, Freshness(366 * DAY)) == timedelta(0)
+    assert run(case, now=now, freshness=Freshness(366 * DAY)).reason == "evidence_stale"
+    assert run(case, now=now).reason == "evidence_stale"
 
 
 def test_freshness_overrides_cannot_be_changed_afterwards() -> None:

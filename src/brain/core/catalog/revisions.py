@@ -14,6 +14,8 @@ from uuid import UUID
 
 import psycopg
 
+from brain.core import text_policy
+from brain.core.catalog import text_checks
 from brain.core.catalog.errors import InvalidInput, RevisionConflict
 from brain.core.coverage_policy import reason_ok
 from brain.core.exact_types import is_exactly
@@ -47,6 +49,11 @@ class RevisionInput:
         # `==` for any value and skip `RevisionConflict`, and a non-`str` must not reach `.strip()`.
         if not is_exactly(self.source_revision, str):
             raise InvalidInput("source revision must be a string")
+        text_checks.check(
+            (self.source_revision, text_policy.MAX_KEY_BYTES, False),
+            (self.owner, text_policy.MAX_OWNER_BYTES, True),
+            (self.canonical_url, text_policy.MAX_URL_BYTES, True),
+        )
         if self.content_hash is not None and not is_exactly(self.content_hash, str):
             raise InvalidInput("content hash must be a string")
         if not self.source_revision.strip():

@@ -37,7 +37,8 @@ from uuid import UUID
 
 import psycopg
 
-from brain.core.catalog import revisions
+from brain.core import text_policy
+from brain.core.catalog import revisions, text_checks
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
 
@@ -62,6 +63,14 @@ class Change:
     def __post_init__(self) -> None:
         if self.kind not in REPORTED_KINDS:
             raise InvalidInput("unknown change kind")
+        text_checks.check(
+            (self.external_id, text_policy.MAX_KEY_BYTES, False),
+            (self.change_key, text_policy.MAX_STORED_KEY_BYTES, False),
+            (self.path, text_policy.MAX_PATH_BYTES, True),
+            (self.title, text_policy.MAX_TITLE_BYTES, True),
+            (self.canonical_url, text_policy.MAX_URL_BYTES, True),
+            (self.source_revision, text_policy.MAX_KEY_BYTES, True),
+        )
         if not self.external_id.strip() or not self.change_key.strip():
             raise InvalidInput("external id and change key must not be blank")
         if self.path is not None and not self.path.strip():

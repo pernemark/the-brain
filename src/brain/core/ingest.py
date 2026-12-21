@@ -7,9 +7,13 @@ the other. The checkpoint it reads is the last committed one (a NULL checkpoint 
 backfill). It calls ``changes``, handles every change in its own savepoint
 (``brain.core.ingest_item``) and saves ``next_checkpoint`` in the same transaction, so the
 checkpoint is never committed without the items it covers, and a crash before the commit leaves
-neither. The transaction runs at READ COMMITTED and has no ``lock_timeout``. A batch with more
-changes than ``BRAIN_SYNC_BATCH_SIZE`` fails the run closed with nothing committed; one that says
-"more" with no change and no new checkpoint is ``NoProgress``.
+neither. An entry the guard refused for its text is handled in its place in the batch
+(``ingest_item.handle_refused``) and never fails the batch; one log line per batch names the
+refused fields and their count, never a value or an external id. A refused checkpoint refuses
+the whole batch: nothing of it is written. The transaction runs at READ COMMITTED and has no
+``lock_timeout``. A batch with more entries than ``BRAIN_SYNC_BATCH_SIZE`` fails the run closed
+with nothing committed; one that says "more" with no entry and no new checkpoint is
+``NoProgress``.
 
 The run row (``sync_runs``) is written in its own short transactions with the batch connection
 released: started before the first batch, its counts after each commit, finished at the end. A
@@ -31,11 +35,12 @@ from uuid import UUID
 
 from brain.core import engine_source
 from brain.core.catalog import checkpoints, runs
-from brain.core.connector_api import Checkpoint
-from brain.core.engine_counts import Counts, class_name
+from brain.core.connector_api import Change, Checkpoint
+from brain.core.connector_refusals import RefusedChange
+from brain.core.engine_counts import Counts, class_name, log_refused
 from brain.core.engine_env import Env, job_source
 from brain.core.engine_errors import BatchTooLarge, NoProgress
-from brain.core.ingest_item import Context, handle
+from brain.core.ingest_item import Context, handle, handle_refused
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 
@@ -82,13 +87,19 @@ async def _batch(env: Env, ctx: Context) -> bool:
         batch = await ctx.connector.changes(
             ctx.source, None if saved is None else Checkpoint(saved)
         )
-        if len(batch.changes) > env.settings.sync_batch_size:
+        if len(batch.entries) > env.settings.sync_batch_size:
             raise BatchTooLarge()
-        for change in batch.changes:
-            await handle(ctx, conn, change)
+        for entry in batch.entries:
+            if type(entry) is RefusedChange:
+                await handle_refused(ctx, conn, entry)
+            else:
+                assert type(entry) is Change
+                await handle(ctx, conn, entry)
         following = batch.next_checkpoint.value
-        if not batch.complete and not batch.changes and following == saved:
+        if not batch.complete and not batch.entries and following == saved:
             raise NoProgress()
+        if batch.refused:
+            log_refused(ctx.source_id, len(batch.refused), batch.refused_fields())
         await checkpoints.save(conn, ctx.source_id, following, read_clock(env.clock))
     return not batch.complete
 

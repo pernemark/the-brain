@@ -97,7 +97,7 @@ def _apply(
 ) -> Decision:
     if cache is None:
         return permission_policy.decide(subject, scope, facts, now, freshness=freshness)
-    key = key_for(subject.principals, scope, facts)
+    key = key_for(subject.principals, scope, facts, freshness)
     cached = cache.get(key, now)
     if cached is not None:
         return cached

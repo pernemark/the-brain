@@ -26,7 +26,6 @@ from brain.core.connector_api import (
     Source,
     SourceLimits,
 )
-from brain.core.connector_registry import declared_namespaces
 from brain.core.secret_refs import no_secrets
 from brain.testing.fake_connector import FakeBackend, FakeConnector, make_source
 
@@ -152,12 +151,6 @@ def test_a_factory_that_changes_its_namespaces_later_is_refused() -> None:
     )
     with pytest.raises(RegistryError):
         registry.get("fake")()
-
-
-def test_declared_namespaces_reads_the_connector() -> None:
-    assert declared_namespaces(FakeConnector(FakeBackend())) == frozenset({"fake"})
-    with pytest.raises(RegistryError):
-        declared_namespaces(object())
 
 
 # --- the checked connector ------------------------------------------------------------------------

@@ -74,8 +74,15 @@ async def test_a_bad_skip_reason_fails_its_item_and_the_reconcile_completes(
     kind, status, _ = (await rig.runs())[-1]
     assert (kind, status) == ("reconcile", "succeeded")
     found = await states(rig)
+    # M02-15: NUL and a lone surrogate fail the one text predicate at the guard (a refused entry,
+    # contract_violation); a reason over 200 characters passes it and fails RevisionInput.
+    expected = {
+        "long": "InvalidInput",
+        "nul": "contract_violation",
+        "surrogate": "contract_violation",
+    }
     for name in BAD_REASONS:
-        assert found[f"bad-{name}"] == ("failed", "InvalidInput"), name
+        assert found[f"bad-{name}"] == ("failed", expected[name]), name
     assert found["good"] == ("indexed", None)
     assert found["fine-skip"] == ("skipped", "unsupported_type")
     assert "gone" not in found  # the missing-item deletion of the same run still ran

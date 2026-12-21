@@ -10,10 +10,19 @@ of the value types' own validation, so a value altered after construction
 :func:`~brain.testing.connector_contract_failure.read`, so a deleted field
 (``object.__delattr__``) or a read that raises is the named rule, never a bare error. A failure
 is rule ``value-type``; its message names the field, never the value.
+
+Rule ``text-value`` (:func:`batch_text`, :func:`discovery_text`, :func:`fetched_text`, run right
+after the exact-type checks and before any comparison): every text field passes the core's one
+predicate with the core's bounds (``brain.core.text_policy`` through the table of
+``brain.core.connector_text``, the same the guard applies), and no ``change_key`` starts with the
+reserved ``refused:``. So a connector learns of a dirty title in its own kit run, not in
+production. The message names the field and the entry's external id if the scenario names it,
+never the text.
 """
 
 from __future__ import annotations
 
+from brain.core import connector_text, text_policy
 from brain.core.connector_api import (
     Change,
     ChangeBatch,
@@ -28,6 +37,7 @@ from brain.core.utc_times import to_utc
 from brain.testing.connector_contract_failure import VALUE_TYPE, ContractFailure, read
 
 RULE = VALUE_TYPE
+TEXT_VALUE = "text-value"
 CHANGE_KINDS = ("added", "changed", "renamed", "deleted")
 DISCOVERY_STATUSES = ("available", "skipped")
 
@@ -131,3 +141,53 @@ def fetched(item: FetchedItem) -> None:
     read(item, "content", "the fetched item.content")
     if to_utc(read(item, "fetched_at", "fetched_at")) is None:
         raise _fail("fetched_at")
+
+
+def _label(external_id: object, named: frozenset[str]) -> str:
+    """The entry's id quoted if it is text the core accepts and the scenario names it."""
+    if text_policy.text_ok(external_id, text_policy.MAX_KEY_BYTES) and external_id in named:
+        return repr(external_id)
+    return "an item the scenario does not name"
+
+
+def _text_fields(value: object, cls: type, what: str, entry: object, named: frozenset[str]) -> None:
+    """Rule ``text-value`` on the text fields of ``value`` (exactly ``cls``, already checked)."""
+    fields = {
+        name: read(value, name, f"{what}.{name}") for name, _, _ in connector_text.TEXT_FIELDS[cls]
+    }
+    refused = connector_text.refused(fields, cls)
+    if refused:
+        raise ContractFailure(
+            TEXT_VALUE,
+            f"{what}.{refused[0]} of {_label(entry, named)} is not text the core accepts",
+        )
+
+
+def batch_text(
+    changes: tuple[Change, ...], checkpoint: Checkpoint, named: frozenset[str] = frozenset()
+) -> None:
+    """Rule ``text-value`` on a batch whose types :func:`change_batch` checked."""
+    _text_fields(checkpoint, Checkpoint, "next_checkpoint", None, named)
+    for change in changes:
+        _text_fields(change, Change, "a change", read(change, "external_id", "a change"), named)
+
+
+def discovery_text(result: Discovery, named: frozenset[str] = frozenset()) -> None:
+    """Rule ``text-value`` on a discovery whose types :func:`discovery` checked."""
+    collections = read(result, "collections", "collections")
+    for collection in _tuple_of(collections, DiscoveredCollection, "collections"):
+        entry = read(collection, "external_id", "a collection")
+        _text_fields(collection, DiscoveredCollection, "a collection", entry, named)
+    for item in _tuple_of(read(result, "items", "items"), DiscoveredItem, "items"):
+        item_ref = read(item, "ref", "a discovered item ref")
+        entry = read(item_ref, "external_id", "a discovered item ref")
+        _text_fields(item_ref, ItemRef, "a discovered item ref", entry, named)
+        _text_fields(item, DiscoveredItem, "a discovered item", entry, named)
+
+
+def fetched_text(item: FetchedItem, named: frozenset[str] = frozenset()) -> None:
+    """Rule ``text-value`` on a fetched item whose types :func:`fetched` checked."""
+    item_ref = read(item, "ref", "ref")
+    entry = read(item_ref, "external_id", "ref")
+    _text_fields(item_ref, ItemRef, "the fetched item ref", entry, named)
+    _text_fields(item, FetchedItem, "the fetched item", entry, named)
