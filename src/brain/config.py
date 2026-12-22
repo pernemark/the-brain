@@ -16,11 +16,10 @@ from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_v
 from pydantic.functional_validators import PlainValidator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from brain import __version__
-from brain.core import embeddings_endpoint, fetch_header_policy
+from brain.core import embeddings_endpoint
 from brain.core.embeddings_errors import InvalidEmbeddingSpace
 from brain.core.embeddings_space import EmbeddingSpace
-from brain.core.fetch_config import FetchAllow, Port, Seconds, no_bool_items, no_bool_number
+from brain.core.fetch_config import FetchFields, Seconds, no_bool_number
 from brain.core.secret_names_policy import is_secret_name
 from brain.core.trusted_proxy_policy import Network, trusted_network
 
@@ -60,8 +59,10 @@ class MissingSecret(Exception):
     """A secret file is absent or unusable. The message names the file, never a value."""
 
 
-class Settings(BaseSettings):
-    """Non-secret service settings. Reads the environment only, never a ``.env`` file."""
+class Settings(BaseSettings, FetchFields):
+    """Non-secret service settings. Reads the environment only, never a ``.env`` file.
+
+    The fetch layer's ``fetch_*`` fields are declared in :class:`FetchFields`."""
 
     # `hide_input_in_errors`: a rejected value (an endpoint with a password in it, say) is never
     # repeated in the validation error text.
@@ -129,20 +130,24 @@ class Settings(BaseSettings):
     max_item_bytes: int = Field(default=DEFAULT_MAX_ITEM_BYTES, ge=1, le=MAX_MAX_ITEM_BYTES)
     worker_concurrency: int = Field(default=1, ge=1, le=50)
 
-    # The fetch layer (M04-1, `brain.core.fetch_settings`): the operator allow-list for internal
-    # hosts, the ports reachable without it, time-outs, the redirect limit, extra trusted CA
-    # certificates (PEM, never a secret) and the User-Agent.
-    fetch_allow: list[FetchAllow] = Field(default_factory=list)
-    fetch_ports: list[Port] = Field(default_factory=lambda: [80, 443], min_length=1)
-    fetch_connect_timeout_seconds: Seconds = Field(default=10.0, gt=0, le=60)
-    fetch_read_timeout_seconds: Seconds = Field(default=30.0, gt=0, le=300)
-    fetch_total_timeout_seconds: Seconds = Field(default=120.0, gt=0, le=900)
-    fetch_dns_timeout_seconds: Seconds = Field(default=5.0, gt=0, le=30)
-    fetch_max_redirects: Annotated[int, BeforeValidator(no_bool_number)] = Field(
-        default=5, ge=0, le=10
-    )
-    fetch_ca_file: Path | None = None
-    fetch_user_agent: str = Field(default=f"brain/{__version__}", min_length=1, max_length=200)
+    # Queue maintenance (M12-9, `brain.core.maintenance`): whole seconds, no bool. Finished jobs
+    # are deleted after their retention window (one day to 3650); a running run whose job lost its
+    # lease is swept after the grace; the loop ticks every `maintenance_interval_seconds`.
+    job_retention_succeeded_seconds: Count = Field(default=604_800, ge=86_400, le=315_360_000)
+    job_retention_dead_seconds: Count = Field(default=2_592_000, ge=86_400, le=315_360_000)
+    sync_run_stale_grace_seconds: Count = Field(default=300, ge=0, le=86_400)
+    maintenance_interval_seconds: Seconds = Field(default=300.0, ge=10, le=86_400)
+
+    # The Git mirror store (M05-7, `brain.core.git_mirror`): the mirror root (unset: no store),
+    # the absolute path of the `git` binary (never looked up in PATH), the wall-clock bound of one
+    # Git process, the wait for a mirror's lock, the size bound of a mirror, and how many Git
+    # processes run at once in a worker process.
+    git_mirror_dir: Path | None = None
+    git_binary: Path = Path("/usr/bin/git")
+    git_timeout_seconds: Seconds = Field(default=900.0, gt=0, le=7200)
+    git_lock_timeout_seconds: Seconds = Field(default=60.0, gt=0, le=600)
+    git_max_mirror_bytes: Count = Field(default=4 * 1024**3, ge=1024**2, le=1024**4)
+    git_max_processes: Count = Field(default=2, ge=1, le=16)
 
     # Embeddings (M08-1, spec D7): one operator-configured HTTP service. No default names a model,
     # a vendor or a host. The credential is the secret file named by `embeddings_credential_ref`.
@@ -200,17 +205,12 @@ class Settings(BaseSettings):
             raise ValueError("the embeddings model settings are not valid") from None
         return self
 
-    @field_validator("fetch_user_agent")
+    @field_validator("git_mirror_dir", "git_binary")
     @classmethod
-    def _user_agent(cls, value: str) -> str:
-        if not fetch_header_policy.value_ok(value):
-            raise ValueError("fetch_user_agent must be visible ASCII, spaces or tabs")
+    def _absolute(cls, value: Path | None) -> Path | None:
+        if value is not None and not value.is_absolute():
+            raise ValueError("a Git path setting must be an absolute path")
         return value
-
-    @field_validator("fetch_ports", mode="before")
-    @classmethod
-    def _ports_no_bool(cls, value: object) -> object:
-        return no_bool_items(value)
 
     @model_validator(mode="after")
     def _pool_bounds(self) -> Settings:

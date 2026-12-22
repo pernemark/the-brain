@@ -7,6 +7,12 @@ raises, nothing of it is kept, the run is recorded ``failed`` with the error's c
 effort, as for every failure) and the error is raised again, so the job fails and is retried.
 ``fail`` is that best-effort write for a run that failed in its own work: a failure of the write is
 logged by class name and swallowed, so the original error is the one raised.
+
+Fencing (M12-9): both writes name the attempt that owns the run (``runs.finish`` is fenced). A
+``failed`` write the run's row refuses (the stale-run sweep or a later attempt got there first) is
+logged as ``run not owned`` (run id only) and ignored. A ``succeeded`` write it refuses raises
+``RunAbandoned`` inside the transaction, so the triggers are rolled back with it: a swept run never
+triggers.
 """
 
 from __future__ import annotations
@@ -19,15 +25,25 @@ from brain.core import pipeline_trigger
 from brain.core.catalog import runs
 from brain.core.engine_counts import ERROR_CLASS, class_name
 from brain.core.engine_env import Env
+from brain.core.engine_errors import RunAbandoned
 from brain.core.job_types import read_clock
 
 logger = logging.getLogger(__name__)
 
 
-async def fail(env: Env, run_id: UUID, counts: Mapping[str, int | str]) -> None:
+async def fail(
+    env: Env, run_id: UUID, counts: Mapping[str, int | str], *, job_attempt: int
+) -> None:
     try:
         async with env.connect() as conn:
-            await runs.finish(conn, run_id, "failed", counts, read_clock(env.clock))
+            owned = await runs.finish(
+                conn, run_id, "failed", counts, read_clock(env.clock), job_attempt=job_attempt
+            )
+        if not owned:
+            logger.warning(
+                "run not owned",
+                extra={"fields": {"run_id": str(run_id), "error_class": RunAbandoned.__name__}},
+            )
     except Exception as error:  # the run row is a record: keep the original failure
         logger.warning("run not finished", extra={"fields": {"error_class": class_name(error)}})
 
@@ -38,13 +54,19 @@ async def succeed(
     run_id: UUID,
     counts: Mapping[str, int | str],
     after_run: tuple[str, ...],
+    *,
+    job_attempt: int,
 ) -> None:
     try:
         async with env.connect() as conn, conn.transaction():
-            await runs.finish(conn, run_id, "succeeded", counts, read_clock(env.clock))
+            owned = await runs.finish(
+                conn, run_id, "succeeded", counts, read_clock(env.clock), job_attempt=job_attempt
+            )
+            if not owned:
+                raise RunAbandoned()
             await pipeline_trigger.enqueue_after_run(
                 conn, after_run, source_id, run_id, clock=env.clock
             )
     except Exception as error:
-        await fail(env, run_id, {**counts, ERROR_CLASS: class_name(error)})
+        await fail(env, run_id, {**counts, ERROR_CLASS: class_name(error)}, job_attempt=job_attempt)
         raise

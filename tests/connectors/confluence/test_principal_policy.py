@@ -73,6 +73,9 @@ def test_escape_forms() -> None:
     spaced = group_principal(INSTANCE, "a b%")
     assert spaced is not None
     assert spaced.value == f"confluence:group/{INSTANCE}/a%20b%25"
+    leading = group_principal(INSTANCE, "\u0301a")
+    assert leading is not None
+    assert leading.value == f"confluence:group/{INSTANCE}/%CC%81a"  # a leading mark is escaped
 
 
 def test_injective_on_a_generated_set() -> None:

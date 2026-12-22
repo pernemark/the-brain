@@ -56,7 +56,14 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
         return
     async with env.connect() as conn:
         kind = "incremental" if await checkpoints.peek(conn, source_id) else "backfill"
-        run_id = await runs.start(conn, source_id, kind, read_clock(env.clock))
+        run_id = await runs.start(
+            conn,
+            source_id,
+            kind,
+            read_clock(env.clock),
+            job_key=job.idempotency_key,
+            job_attempt=job.attempts,
+        )
     totals = Counts()
     ctx = Context(
         source_id,
@@ -71,15 +78,17 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
             ctx.counts = Counts()
             more = await _batch(env, ctx)
             totals.merge(ctx.counts)  # after the commit
-            await _record(env, run_id, totals)
+            await _record(env, run_id, totals, job.attempts)
             if not more:
                 break
     except Exception as error:
         if ctx.identified is not None:
             await hide_item(env.connect, env.clock, source_id, ctx.identified)
-        await engine_finish.fail(env, run_id, totals.with_error(error))
+        await engine_finish.fail(env, run_id, totals.with_error(error), job_attempt=job.attempts)
         raise
-    await engine_finish.succeed(env, source_id, run_id, totals.as_dict(), after_run)
+    await engine_finish.succeed(
+        env, source_id, run_id, totals.as_dict(), after_run, job_attempt=job.attempts
+    )
 
 
 async def _batch(env: Env, ctx: Context) -> bool:
@@ -106,6 +115,6 @@ async def _batch(env: Env, ctx: Context) -> bool:
     return not batch.complete
 
 
-async def _record(env: Env, run_id: UUID, counts: Counts) -> None:
+async def _record(env: Env, run_id: UUID, counts: Counts, job_attempt: int) -> None:
     async with env.connect() as conn:
-        await runs.set_counts(conn, run_id, counts.as_dict())
+        await runs.set_counts(conn, run_id, counts.as_dict(), job_attempt=job_attempt)

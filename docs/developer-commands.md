@@ -142,6 +142,27 @@ link-local IPv4 address. List exact, narrow networks only.
 The layer ignores every proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `.netrc`. Tests use
 `brain.testing.fake_fetch` (`replay_fetcher`, `ReplayTransport`, `FakeResolver`): recorded exchanges, synthetic names, no network.
 
+## Git mirror store
+
+Git-backed connectors keep one bare mirror per repository through `Source.mirrors` (M05-7, `brain.core.connector_api.MirrorStore`).
+Only `brain/core/git_process.py` starts `git`: an explicit argument list and environment, no shell, no hooks, no system or
+global configuration, credentials only in the child's environment, and connections only to the addresses `Fetcher.pin`
+checked (`http.curloptResolve`). Settings:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_GIT_MIRROR_DIR` | none | Absolute mirror root (a volume). Unset: no store, and a sync is refused |
+| `BRAIN_GIT_BINARY` | `/usr/bin/git` | Absolute path of `git` 2.37 or later (never looked up in `PATH`) |
+| `BRAIN_GIT_TIMEOUT_SECONDS` | `900` | Wall-clock bound of one Git process (at most 7200); its process group is killed after it |
+| `BRAIN_GIT_LOCK_TIMEOUT_SECONDS` | `60` | Wait for a mirror's lock (at most 600) |
+| `BRAIN_GIT_MAX_MIRROR_BYTES` | `4294967296` | Size bound of one mirror, received pack included (1 MiB to 1 TiB) |
+| `BRAIN_GIT_MAX_PROCESSES` | `2` | Git processes at once in one worker process (1 to 16) |
+
+Remote HTTP(S) hosts follow `BRAIN_FETCH_ALLOW`, `BRAIN_FETCH_PORTS` and `BRAIN_FETCH_CA_FILE`. The Git tests
+(`tests/core/test_git_*.py`) need `git` 2.37 or later at `/usr/bin/git`: without it they skip locally and fail with `CI=true`.
+They serve repositories from `127.0.0.1` (`git http-backend` behind TLS from `trustme`) and never reach the network;
+`brain.testing.fake_git` builds synthetic repositories and a local transport.
+
 ## Embeddings
 
 Vectors come from one operator-configured HTTP service (`brain.core.embeddings` is the port and its guard `embed`,
@@ -208,7 +229,7 @@ docker run --rm --read-only --tmpfs /tmp --user 12345:0 -p 127.0.0.1:8000:8000 b
 curl -fsS localhost:8000/healthz               # {"status":"ok"}
 ```
 
-The runtime stage has no compiler, no `uv` and no `pip`. It holds only `/app/.venv` and `/app/migrations`. It runs as user `10001` with group 0, and the default command
+The runtime stage has no compiler, no `uv` and no `pip`. It holds only `/app/.venv`, `/app/migrations` and the Debian `git` and `ca-certificates` packages (M05-7). It runs as user `10001` with group 0, and the default command
 is `python -m brain.api`. The image sets `BRAIN_HTTP_HOST=0.0.0.0` (the code default is `127.0.0.1`, which a published
 port cannot reach); `BRAIN_HTTP_PORT` stays `8000`. The service writes nothing to disk. Secrets are read only from
 files under `BRAIN_SECRETS_DIR` (default `/run/secrets`), never from environment variables.
@@ -369,3 +390,16 @@ skipped when the variable is unset. Keep the list in your own environment, never
 ```bash
 BRAIN_FORBIDDEN_TERMS="term1,term2" python3 -m pytest scripts/agents/tests -q
 ```
+
+## Queue maintenance (M12-9)
+
+The worker process (`engine.serve`) runs a maintenance loop: it marks `sync_runs` rows that no live job attempt owns as `failed` (`counts.error_class` `RunAbandoned`), and deletes finished jobs (`succeeded`, `dead`) past their window, in batches of 1000. The newest job of each scheduler key (sync and reconcile, per source) and the jobs of a still-open pipeline run are kept. `sync_runs` rows are never deleted. Settings:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_JOB_RETENTION_SUCCEEDED_SECONDS` | `604800` (7 days) | Age (from `updated_at`) at which a `succeeded` job is deleted (1 day to 10 years) |
+| `BRAIN_JOB_RETENTION_DEAD_SECONDS` | `2592000` (30 days) | The same for a `dead` job (1 day to 10 years) |
+| `BRAIN_SYNC_RUN_STALE_GRACE_SECONDS` | `300` | Time after a lease expired before its run is swept (0 to 86400) |
+| `BRAIN_MAINTENANCE_INTERVAL_SECONDS` | `300` | Pause between maintenance ticks (10 to 86400) |
+
+Lease, retry, sweep and retention times come from each process's own clock, so a deployment on several hosts needs synchronised clocks.

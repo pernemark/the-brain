@@ -1,0 +1,140 @@
+"""``MirrorStore.sync``: named branches from a remote into a mirror (``docs/work/M05-7.md`` 3, 7).
+
+Under the mirror's lock:
+
+1. ``ls-remote --heads`` (traced, smart protocol v2 required) says which requested branches the
+   remote has, matched on the full refname.
+2. One atomic ``fetch`` of exactly those branches into a quarantine (``git_quarantine``), traced
+   again, watched for the size bound while it runs; the quarantine is then checked and its packs
+   installed.
+3. The mirror's refs move in one ``update-ref --stdin`` transaction, each with the old value read
+   under the lock. A branch the remote no longer has is deleted.
+
+A first sync builds the mirror in a temporary sibling (``.n-``) renamed into place at the end.
+Every temporary repository is removed on every exit path. The URL is given to ``git`` on the
+command line only (after ``--end-of-options``), never written to a config.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from brain.core.connector_errors import MirrorFailed, ResponseTooLarge
+from brain.core.git_calls import RemoteSpec
+from brain.core.git_context import Context, checked_binary, failure
+from brain.core.git_location import Location, remove_tree, tree_bytes
+from brain.core.git_process import remote_call
+from brain.core.git_quarantine import check_complete, create, install, verify_packs
+from brain.core.git_ref_policy import check_branches, check_key
+from brain.core.git_trace_policy import local_heads, negotiated_v2, remote_heads
+
+FETCH_OPTIONS = (
+    "fetch",
+    "--quiet",
+    "--atomic",
+    "--no-tags",
+    "--no-recurse-submodules",
+    "--no-write-fetch-head",
+    "--no-auto-gc",
+    "--no-auto-maintenance",
+    "--no-show-forced-updates",
+)
+
+
+async def sync(
+    context: Context, key: object, url: object, branches: object, credential: object
+) -> dict[str, str | None]:
+    checked_key = check_key(key)
+    names = check_branches(branches)
+    spec = await context.remote.prepare(url, credential)
+    await checked_binary(context)
+    location = context.location
+    async with location.lock(checked_key, context.lock_timeout):
+        location.clean(checked_key)
+        fresh = not location.exists(checked_key)
+        target = location.temporary("n", checked_key) if fresh else location.mirror(checked_key)
+        try:
+            if fresh:
+                args = ("init", "--quiet", "--bare", "--template=", str(target))
+                await context.local(None, args)
+            result = await _into(context, location, checked_key, target, spec, names)
+            mirror = location.mirror(checked_key)
+            if fresh:
+                os.rename(target, mirror)
+            if tree_bytes(mirror) > context.max_bytes:
+                remove_tree(mirror)
+                raise ResponseTooLarge()
+            return result
+        finally:
+            location.clean(checked_key)
+
+
+async def heads(context: Context, git_dir: Path) -> dict[str, str]:
+    args = ("for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/")
+    return local_heads((await context.local(git_dir, args)).stdout)
+
+
+async def _into(
+    context: Context,
+    location: Location,
+    key: str,
+    target: Path,
+    spec: RemoteSpec,
+    names: tuple[str, ...],
+) -> dict[str, str | None]:
+    setup = context.setup()
+    refs = tuple(f"refs/heads/{name}" for name in names)
+    args = ("ls-remote", "--heads", "--end-of-options", spec.target, *refs)
+    listed = await context.runner.run(remote_call(setup, target, spec, args))
+    if listed.status != 0 or listed.stdout_over:
+        raise failure(listed)
+    if not negotiated_v2(listed.trace or b""):
+        raise MirrorFailed("integrity")
+    found = remote_heads(listed.stdout, names)
+    old = await heads(context, target)
+    new: dict[str, str] = {}
+    if found:
+        quarantine = location.temporary("q", key)
+        await create(context, quarantine, target)
+        refspecs = tuple(f"+refs/heads/{name}:refs/heads/{name}" for name in found)
+        fetch = (*FETCH_OPTIONS, "--end-of-options", spec.target, *refspecs)
+
+        def over() -> bool:
+            return tree_bytes(quarantine, target) > context.max_bytes
+
+        fetched = await context.runner.run(remote_call(setup, quarantine, spec, fetch, watch=over))
+        if fetched.status != 0 or fetched.too_large:
+            # A file stopped at RLIMIT_FSIZE leaves the quarantine at the bound: too large.
+            raise ResponseTooLarge() if over() else failure(fetched)
+        if not negotiated_v2(fetched.trace or b""):
+            raise MirrorFailed("integrity")
+        new = await heads(context, quarantine)
+        if set(new) != set(found):
+            raise MirrorFailed("integrity")
+        packs = await verify_packs(context, quarantine, target)
+        await check_complete(context, quarantine, tuple(new.values()), tuple(old.values()))
+        if over():
+            raise ResponseTooLarge()
+        install(quarantine, target, packs)
+        remove_tree(quarantine)
+    transaction = _transaction(old, new, names)
+    if transaction:
+        await context.local(target, ("update-ref", "--stdin"), stdin=transaction)
+    return {name: new.get(name) for name in names}
+
+
+def _transaction(old: dict[str, str], new: dict[str, str], names: tuple[str, ...]) -> bytes:
+    lines: list[str] = []
+    for name in names:
+        ref = f"refs/heads/{name}"
+        before, after = old.get(name), new.get(name)
+        if after is None and before is not None:
+            lines.append(f"delete {ref} {before}")
+        elif after is not None and before is None:
+            lines.append(f"create {ref} {after}")
+        elif after is not None and before is not None and after != before:
+            lines.append(f"update {ref} {after} {before}")
+    if not lines:
+        return b""
+    return "\n".join(["start", *lines, "prepare", "commit", ""]).encode("ascii")

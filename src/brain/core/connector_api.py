@@ -26,6 +26,11 @@ only to its own origin, and responses are bounded. Other protocols connect only 
 of :meth:`Fetcher.pin`. A connector opens no connection of its own (architecture rule
 ``network``) and maps :class:`ResponseTooLarge` to :class:`ItemTooLarge` in ``fetch`` only.
 
+Git (``docs/work/M05-7.md``): a connector reaches its source's bare mirrors only through
+``source.mirrors`` (:class:`MirrorStore`: ``sync`` of named branches, ``open`` for a
+:class:`Mirror`'s reads by object id, ``remove``). The core builds the store; a connector never
+constructs a :class:`MirrorStore` or :class:`Mirror` (architecture rule ``mirror-construct``).
+
 A variable holding a :class:`PermissionEvidence` is named ``evidence``.
 """
 
@@ -33,6 +38,7 @@ from __future__ import annotations
 
 from brain.core.connector_errors import (
     FAILED_REASONS,
+    MIRROR_FAILED_REASONS,
     REFUSED_REASONS,
     TOO_LARGE_REASONS,
     ConnectorError,
@@ -43,6 +49,7 @@ from brain.core.connector_errors import (
     ItemDenied,
     ItemGone,
     ItemTooLarge,
+    MirrorFailed,
     PermissionUnknown,
     RegistryError,
     ResponseTooLarge,
@@ -77,6 +84,9 @@ from brain.core.fetch_values import (
     HttpResponse,
     PinnedTarget,
 )
+from brain.core.git_mirror import Mirror, MirrorStore
+from brain.core.git_object_policy import MAX_CHANGES, MAX_TREE_ENTRIES
+from brain.core.git_values import CommitInfo, TreeChange, TreeEntry
 from brain.core.principals import PUBLIC, InvalidPrincipal, Principal, parse_principal
 from brain.core.secret_refs import Secret, SecretReader
 from brain.core.text_policy import (
@@ -93,6 +103,7 @@ from brain.core.text_policy import (
 
 __all__ = [
     "FAILED_REASONS",
+    "MAX_CHANGES",
     "MAX_CHECKPOINT_BYTES",
     "MAX_DNS_ADDRESSES",
     "MAX_HEADER_VALUE_BYTES",
@@ -105,7 +116,9 @@ __all__ = [
     "MAX_RESPONSE_HEADERS",
     "MAX_RESPONSE_HEADER_BYTES",
     "MAX_TITLE_BYTES",
+    "MAX_TREE_ENTRIES",
     "MAX_URL_BYTES",
+    "MIRROR_FAILED_REASONS",
     "PUBLIC",
     "REFUSED_PREFIX",
     "REFUSED_REASONS",
@@ -114,6 +127,7 @@ __all__ = [
     "ChangeBatch",
     "CheckedConnector",
     "Checkpoint",
+    "CommitInfo",
     "Connector",
     "ConnectorError",
     "ConnectorFactory",
@@ -133,6 +147,9 @@ __all__ = [
     "ItemGone",
     "ItemRef",
     "ItemTooLarge",
+    "Mirror",
+    "MirrorFailed",
+    "MirrorStore",
     "PermissionEvidence",
     "PermissionUnknown",
     "PinnedTarget",
@@ -145,6 +162,8 @@ __all__ = [
     "SecretUnavailable",
     "Source",
     "SourceLimits",
+    "TreeChange",
+    "TreeEntry",
     "check_namespaces",
     "get",
     "parse_principal",

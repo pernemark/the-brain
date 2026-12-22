@@ -239,6 +239,13 @@ lane = "agents"
 depends = []
 title = "fix(agents): merged work-file pull requests no longer mark their items merged"
 
+[[item]]
+key = "M02-18"
+issue = 218
+lane = "agents"
+depends = []
+title = "fix(agents): merged docs pull requests no longer mark their items merged"
+
 
 [[item]]
 key = "M02-13"
@@ -417,13 +424,14 @@ key = "M05-4"
 issue = 65
 lane = "connector/github"
 depends = ["M05-3", "M02-7", "M02-12", "M02-15", "M05-7"]
+security_critical = true
 title = "feat(connector/github): default-branch commits and files with SHA-pinned reads"
 
 [[item]]
 key = "M05-5"
 issue = 66
 lane = "connector/github"
-depends = ["M05-2", "M02-7", "M02-12", "M02-15"]
+depends = ["M05-3", "M05-2", "M02-7", "M02-12", "M02-15"]
 security_critical = true
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(connector/github): GitHub App authentication with installation tokens"
@@ -872,16 +880,17 @@ title = "feat(operations): reindex a source from the catalog and content store"
 key = "M12-5"
 issue = 121
 lane = "operations"
-depends = ["M09-1", "M02-6", "M08-2", "M09-10"]
-security_critical = true
-shared = ["migrations/"]
+# M12-12 holds the retired state and the evaluator change; this item is the operator's command
+# over it and decides no access (docs/work/M12-5.md, "Why the item is split").
+depends = ["M09-1", "M12-12"]
 title = "feat(operations): retire a collection, invisible at once with coverage kept"
 
 [[item]]
 key = "M12-6"
 issue = 122
 lane = "operations"
-depends = ["M12-5", "M08-3", "M05-7", "M08-5"]
+# M12-13: a purge never races a sync of a retired collection (docs/work/M12-5.md).
+depends = ["M12-5", "M12-13", "M08-3", "M05-7", "M08-5"]
 shared = ["src/brain/config.py"]
 title = "feat(operations): purge of deleted and retired content under a retention policy"
 
@@ -927,3 +936,21 @@ lane = "operations"
 depends = ["M09-1", "M04-12", "M10-7"]
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(operations): Kubernetes and OpenShift manifests with a separate migration job"
+
+[[item]]
+key = "M12-12"
+issue = 206
+lane = "permissions"
+# Split out of M12-5 by its prepare: the retired state is a fact of the permission decision.
+depends = ["M09-1", "M02-6", "M08-2", "M09-10"]
+security_critical = true
+shared = ["migrations/"]
+title = "feat(permissions): retired collections invisible in every decision, coverage kept"
+
+[[item]]
+key = "M12-13"
+issue = 207
+lane = "core"
+depends = ["M12-12", "M02-6"]
+shared = ["migrations/"]
+title = "feat(core): sync skips a retired collection, and raw counts show it retired"
