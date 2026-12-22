@@ -472,7 +472,7 @@ title = "feat(connector/github): GitHub App authentication with installation tok
 key = "M05-6"
 issue = 67
 lane = "connector/github"
-depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12"]
+depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12", "M05-11"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/github): synthetic organisation fixtures and the contract kit"
 
@@ -503,6 +503,16 @@ lane = "connector/github"
 depends = ["M05-4", "M05-9"]
 security_critical = true
 title = "feat(connector/github): adopt mirror log and unrelated-history refusal in file sync"
+
+[[item]]
+key = "M05-11"
+issue = 248
+lane = "connector/github"
+# Split out of the M05-6 prepare (PR #232 Architect review): a changes batch ends after each
+# mirror sync and v3:git:...:0 is valid. Rules (a)/(c). After M05-10; M05-6 depends on it.
+depends = ["M05-4", "M05-10"]
+security_critical = true
+title = "fix(connector/github): end a changes batch after each mirror sync so pages replay"
 
 # ---- M06 -------------------------------------------------------------------------------
 
