@@ -61,3 +61,7 @@ The rule `packages` refuses an import of a package outside the row, `import brai
 ### 2026-12-21 (M05-7)
 
 Two rules for the Git mirror store (`docs/work/M05-7.md` decisions 1 and 11). `git`: under `src/brain` only `core/git_process.py` imports a process module or uses a process call, so one core module builds every `git` argument list and environment; the `network` rule for connectors is unchanged. `mirror-construct`: a connector module names `MirrorStore` or `Mirror` only in an annotation or an `isinstance`/`issubclass` class, never calls them or reaches their attributes, and uses `source.mirrors` built by the core.
+
+### 2026-12-22 (M04-15)
+
+The known-items view (`docs/work/M04-15.md`). `known-construct`: a connector module names `KnownItems` only in an annotation or an `isinstance`/`issubclass` class, and never imports or reaches the engine binding (`brain.core.known_binding`, `brain.core.catalog.known`); it reads `source.known`, which the core builds for each connector call.

@@ -154,9 +154,11 @@ def git_run(
 @dataclass
 class SyncRecorder:
     """A wrapper around ``MirrorStore.sync`` (monkeypatched on the class in a test) that records
-    each call and can run ``after`` right after a sync returns."""
+    each call (``require_related`` in :attr:`related`, one entry per call) and can run ``before``
+    right before and ``after`` right after a sync."""
 
     calls: list[tuple[str, str, tuple[str, ...], Credential | None]] = field(default_factory=list)
+    related: list[bool] = field(default_factory=list)
     after: Callable[[MirrorStore, str], Awaitable[None]] | None = None
     before: Callable[[MirrorStore, str], Awaitable[None]] | None = None
 
@@ -171,11 +173,20 @@ class SyncRecorder:
             *,
             branches: list[str] | tuple[str, ...],
             credential: Credential | None = None,
+            require_related: bool = False,
         ) -> dict[str, str | None]:
             recorder.calls.append((key, url, tuple(branches), credential))
+            recorder.related.append(require_related)
             if recorder.before is not None:
                 await recorder.before(store, key)
-            heads = await original(store, key, url, branches=branches, credential=credential)
+            heads = await original(
+                store,
+                key,
+                url,
+                branches=branches,
+                credential=credential,
+                require_related=require_related,
+            )
             if recorder.after is not None:
                 await recorder.after(store, key)
             return heads

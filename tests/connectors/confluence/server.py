@@ -20,7 +20,8 @@ from urllib.parse import quote
 
 from brain.connectors.confluence.access_model import Grants, UserGrant, UserState
 from brain.connectors.confluence.access_reads import SpaceGrants
-from brain.connectors.confluence.connector import ConfluenceConnector, Undocumented, create
+from brain.connectors.confluence.connector import ConfluenceConnector, Undocumented
+from brain.connectors.confluence.connector import factory as connector_factory
 from brain.connectors.confluence.instance import instance_key
 from brain.connectors.confluence.principal_policy import group_principal, user_principal
 from brain.core.connector_api import CheckedConnector, Registry, Source, SourceLimits
@@ -347,7 +348,7 @@ def connector(
 
 def factory() -> CheckedConnector:
     registry = Registry()
-    registry.register("confluence", create)
+    registry.register("confluence", connector_factory)
     return registry.get("confluence")()
 
 

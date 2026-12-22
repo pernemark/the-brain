@@ -734,6 +734,53 @@ def check_mirror_construct(root: Path) -> list[Violation]:
     return found
 
 
+# M04-15: a connector reads `source.known`; it never builds the view or reaches the engine binding.
+KNOWN_NAMES = ("KnownItems", "no_known_items", "known_binding")
+KNOWN_BINDING_MODULES = ("brain.core.known_binding", "brain.core.catalog.known")
+
+
+def names_the_known_binding(node: ast.expr, bound: dict[str, str]) -> bool:
+    name = dotted(node, bound)
+    if name is None:
+        return False
+    return name.rpartition(".")[2] in KNOWN_NAMES or any(
+        under(name, module) for module in KNOWN_BINDING_MODULES
+    )
+
+
+def check_known_construct(root: Path) -> list[Violation]:
+    """A connector module names ``KnownItems`` only in an annotation or as an ``isinstance`` class,
+    and never imports or reaches the engine binding (``known_binding``, ``catalog.known``), by
+    name, alias, attribute chain or ``getattr``."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        if not (len(parts) >= 3 and parts[1] == "connectors"):
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is not None and any(under(ref.name, m) for m in KNOWN_BINDING_MODULES):
+                found.append(Violation(shown, ref.line, "known-construct", "imports the binding"))
+        bound = import_bindings(tree)
+        allowed = allowed_mirror_references(tree)  # annotations and isinstance classes
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Name | ast.Attribute)
+                and isinstance(node.ctx, ast.Load)
+                and id(node) not in allowed
+                and names_the_known_binding(node, bound)
+            ):
+                found.append(Violation(shown, node.lineno, "known-construct", "uses the class"))
+            elif (
+                isinstance(node, ast.Call)
+                and called_name(node) in NAMED_ATTRIBUTE_CALLS
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in KNOWN_NAMES
+            ):
+                found.append(Violation(shown, node.lineno, "known-construct", "getattr"))
+    return found
+
+
 # M08-1 criterion 14: the embeddings wire format lives in one module and the HTTP adapter is built
 # only by the composition root (`worker/`), the readiness registration, the local stand-in and
 # `evaluation/embedding_main.py` (M11-5). The `evaluation` row of the package table does not lift
@@ -1610,6 +1657,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "network": check_network,
     "git": check_git_process,
     "mirror-construct": check_mirror_construct,
+    "known-construct": check_known_construct,
     "coverage-counts": check_coverage_counts,
     "exact-type": check_exact_type,
     "embeddings-wire": check_embeddings_wire,
@@ -2197,6 +2245,8 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "connectors/github/r.py": "from brain.core.connector_api import get\n",
             "connectors/github/m.py": "from brain.core.connector_api import MirrorStore\n"
             "store = MirrorStore(None, None)\n",
+            "connectors/github/k.py": "from brain.core.connector_api import KnownItems\n"
+            "v = KnownItems()\n",
             **{
                 f"connectors/github/net_{i}.py": source
                 for i, source in enumerate(ASYNC_NETWORK_FORMS.values())
@@ -2907,6 +2957,61 @@ def test_mirror_construct_rule_reports_file_and_line(tmp_path: Path) -> None:
     assert check_mirror_construct(root) == [
         Violation("brain/connectors/web/m.py", 4, "mirror-construct", "uses the class")
     ]
+
+
+# --- M04-15 criterion 11: connectors never build the known-items view or reach its binding ------
+
+KNOWN_BAD = {
+    "KnownItems(...)": "from brain.core.connector_api import KnownItems\n\nv = KnownItems()\n",
+    "connector_api.KnownItems(...)": "from brain.core import connector_api\n\n"
+    "v = connector_api.KnownItems()\n",
+    "module alias": "import brain.core.connector_api as api\n\nv = api.KnownItems()\n",
+    "name alias": "from brain.core.connector_api import KnownItems as K\n\nv = K()\n",
+    "re-bound then called": "from brain.core.connector_api import KnownItems\n\n"
+    "make = KnownItems\nv = make()\n",
+    "getattr": "from brain.core import connector_api\n\nv = getattr(connector_api, 'KnownItems')\n",
+    "attribute chain": "from brain.core import connector_api\n\n"
+    "v = connector_api.connector_known.no_known_items()\n",
+    "import the binding": "from brain.core import known_binding\n",
+    "import from the binding": "from brain.core.known_binding import viewing\n",
+    "import the binding module": "import brain.core.known_binding as b\n\nx = b.viewing\n",
+    "binding by chain": "import brain.core\n\nx = brain.core.known_binding.viewing\n",
+    "the catalog read": "from brain.core.catalog import known\n",
+    "catalog read by chain": "import brain.core\n\nx = brain.core.catalog.known.lookup\n",
+    "no_known_items": "from brain.core.connector_known import no_known_items\n\n"
+    "v = no_known_items()\n",
+}
+
+
+@pytest.mark.parametrize("source", KNOWN_BAD.values(), ids=KNOWN_BAD.keys())
+def test_known_construct_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/walk.py": source})
+    found = check_known_construct(root)
+    assert found
+    assert {v.rule for v in found} == {"known-construct"}
+
+
+KNOWN_GOOD = {
+    "annotations": "from brain.core.connector_api import KnownItem, KnownItems, Source\n\n\n"
+    "async def f(source: Source, view: KnownItems) -> dict[str, KnownItem]:\n"
+    "    found: KnownItems = source.known\n    return dict(await found.lookup(['a']))\n",
+    "isinstance": "from brain.core.connector_api import KnownItems\n\n\n"
+    "def f(x: object) -> bool:\n    return isinstance(x, KnownItems)\n",
+    "the source's view": "async def f(source):\n"
+    "    return await source.known.live_after(None, 10)\n",
+}
+
+
+@pytest.mark.parametrize("source", KNOWN_GOOD.values(), ids=KNOWN_GOOD.keys())
+def test_known_construct_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/walk.py": source})
+    assert check_known_construct(root) == []
+
+
+def test_known_construct_rule_is_for_connectors_only(tmp_path: Path) -> None:
+    source = "from brain.core.connector_known import KnownItems\n\nv = KnownItems()\n"
+    root = build_tree(tmp_path, {"core/x.py": source, "testing/y.py": source})
+    assert check_known_construct(root) == []
 
 
 # --- M08-1 criterion 14: one embeddings adapter, no wire format elsewhere ---------------------
