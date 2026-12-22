@@ -51,6 +51,10 @@ class InvalidEnvelope(ValueError):
     """An envelope input or body that is not valid. The text never holds a value."""
 
 
+class TooLarge(InvalidEnvelope):
+    """A body over :data:`MAX_BODY_BYTES`, so that an operation can answer with less."""
+
+
 @dataclass(frozen=True)
 class CitedItem:
     """One item an operation has verified, with the catalog facts of the revision it cites."""
@@ -157,36 +161,33 @@ def build(context: RunContext, items: Sequence[CitedItem], *, more: bool = False
     return Envelope(warnings, tuple(r for r in made if r is not None), more)
 
 
-def _result_json(result: Result) -> dict[str, object]:
-    cite_ = result.citation
+def citation_json(citation: Citation) -> dict[str, object]:
+    """The JSON form of one citation, the same in every body."""
+    return {
+        "link": citation.link,
+        "revision": citation.revision,
+        "revision_id": str(citation.revision_id),
+        "captured_at": captured_text(citation.captured_at),
+        "anchor": citation.anchor,
+    }
+
+
+def result_json(result: Result) -> dict[str, object]:
+    """The JSON form of one result, the same in every body."""
     return {
         "asset": str(result.asset_id),
         "source": str(result.source_id),
         "path": result.path,
         "title": result.title,
-        "citation": {
-            "link": cite_.link,
-            "revision": cite_.revision,
-            "revision_id": str(cite_.revision_id),
-            "captured_at": captured_text(cite_.captured_at),
-            "anchor": cite_.anchor,
-        },
+        "citation": citation_json(result.citation),
         "warnings": list(result.warnings),
         "content": result.content,
     }
 
 
-def render(envelope: Envelope) -> bytes:
-    """The one JSON form of ``envelope``: deterministic UTF-8 bytes."""
-    if not is_exactly(envelope, Envelope):
-        raise InvalidEnvelope(_INVALID)
-    body = {
-        "format": FORMAT,
-        "warnings": list(envelope.warnings),
-        "evidence": EVIDENCE_NOTICE,
-        "results": [_result_json(result) for result in envelope.results],
-        "more": envelope.more,
-    }
+def encode(body: dict[str, object]) -> bytes:
+    """One body as deterministic UTF-8 bytes: :class:`TooLarge` over the size limit,
+    ``InvalidEnvelope`` when it cannot be rendered."""
     try:
         data = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode(
             "utf-8", errors="strict"
@@ -194,8 +195,22 @@ def render(envelope: Envelope) -> bytes:
     except (ValueError, TypeError):
         raise InvalidEnvelope(_TOO_BIG) from None
     if len(data) > MAX_BODY_BYTES:
-        raise InvalidEnvelope(_TOO_BIG)
+        raise TooLarge(_TOO_BIG)
     return data
+
+
+def render(envelope: Envelope) -> bytes:
+    """The one JSON form of ``envelope``: deterministic UTF-8 bytes."""
+    if not is_exactly(envelope, Envelope):
+        raise InvalidEnvelope(_INVALID)
+    body: dict[str, object] = {
+        "format": FORMAT,
+        "warnings": list(envelope.warnings),
+        "evidence": EVIDENCE_NOTICE,
+        "results": [result_json(result) for result in envelope.results],
+        "more": envelope.more,
+    }
+    return encode(body)
 
 
 def respond(body: bytes) -> Response:
