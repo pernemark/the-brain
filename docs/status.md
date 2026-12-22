@@ -606,6 +606,7 @@ Findings with no work item yet. The Architect turns each into an item, or folds 
 - Security-critical item needed before any production deployment (M08-3 decision 2; M08-11, issue #302): OpenSearch credentials and TLS (a credential file under `/run/secrets`, a CA file, `https` required outside loopback) and the security plugin on in a test stand-in. Until then OpenSearch must run on a private network, and M12-11 should not ship without it.
 - Core (from M08-3): an OpenSearch check among `brain.core.health.default_checks`.
 - M08-9 or M12-6 (from M08-3): documents no ledger entry describes can remain after a crash between the OpenSearch write and the ledger write (a deleted asset, or chunks past a later, shorter rewrite). `verify_hits` decides every hit, so this costs no access; the rebuild leaves them behind. M12-6 removes a purged asset's documents and its ledger row first (the foreign keys refuse otherwise).
+- M10-3 (from the M08-4 prepare, 2026-12-22; `docs/work/M08-4.md`, "Out of scope / follow-ups"): the search operation builds `OpenSearchClient` and, with an endpoint, `HttpEmbedder` in the API process and closes them in the app's lifespan, passes `settings.search_index` as `alias` to `search_documents`, maps every search error to one 503, and sizes the pool and `search_timeout_seconds` knowing that the index requests run while M10-1's snapshot holds a pooled connection.
 
 ## Waiting for the owner
 
