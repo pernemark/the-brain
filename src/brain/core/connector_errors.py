@@ -45,6 +45,17 @@ class KnownItemsUnavailable(ConnectorError):
         return (type(self), ())
 
 
+class LocalRootRefused(ConnectorError):
+    """A local path is not under the operator's local roots (``BRAIN_LOCAL_ROOTS``), or is not in
+    canonical form (``brain.core.local_roots``). The text is fixed: no path and no root."""
+
+    def __init__(self) -> None:
+        super().__init__("the local path is not under an allowed local root")
+
+    def __reduce__(self) -> str | tuple[object, ...]:
+        return (type(self), ())
+
+
 class SecretUnavailable(ConnectorError):
     """A secret reference is missing, not a valid secret name, unreadable or empty."""
 

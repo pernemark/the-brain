@@ -1,5 +1,6 @@
-"""Revisions, change keys and candidates (pure; ``docs/work/M04-6.md`` criterion 10, decisions 1,
-5, 6 and 7)."""
+"""Revisions, ids and re-hashing (pure; ``docs/work/M04-6.md`` criterion 10, decisions 1 and 5;
+``docs/work/M04-8.md`` decision 2: the ancestor-``ctime`` candidate rule is dropped). The change
+keys are ``test_key_calc.py``."""
 
 from __future__ import annotations
 
@@ -9,6 +10,9 @@ import pytest
 
 from brain.connectors.files import scan_calc
 from brain.connectors.files.backend import Entry
+from brain.core.connector_api import KnownItem
+
+SHA = "sha256:" + "0" * 64
 
 
 def _entry(**changes: object) -> Entry:
@@ -35,34 +39,6 @@ def test_two_writes_in_one_tick_give_two_revisions() -> None:
     assert scan_calc.meta_revision(entry) == "meta:4:100:200"
 
 
-def test_change_keys() -> None:
-    base = ("fid:7", "a/b", "sha256:" + "0" * 64, 200)
-    key = scan_calc.change_key(*base)
-    assert key == scan_calc.change_key(*base)
-    assert key is not None
-    assert key.startswith("fs1:")
-    assert len(key) == 4 + 64
-    for index, other in enumerate(("fid:8", "a/c", "sha256:" + "1" * 64, 201)):
-        changed = list(base)
-        changed[index] = other
-        assert scan_calc.change_key(*changed) != key  # type: ignore[arg-type]
-
-
-def test_the_kind_is_not_part_of_the_key() -> None:
-    assert "kind" not in scan_calc.change_key.__code__.co_varnames
-
-
-def test_length_prefixes_keep_fields_apart() -> None:
-    assert scan_calc.change_key("a:b", "c", "r", 1) != scan_calc.change_key("a", "b:c", "r", 1)
-    assert scan_calc.change_key("ab", "c", "r", 1) != scan_calc.change_key("a", "bc", "r", 1)
-
-
-def test_no_key_is_a_core_replacement_key() -> None:
-    key = scan_calc.change_key("refused:", "x", "y", 0)
-    assert key is not None
-    assert not key.startswith("refused:")
-
-
 @pytest.mark.parametrize(
     ("value", "expected"),
     [("fid:0", 0), ("fid:12", 12), (f"fid:{2**64 - 1}", 2**64 - 1)],
@@ -79,14 +55,21 @@ def test_external_ids_it_never_wrote(value: object) -> None:
     assert scan_calc.file_id_of(value) is None
 
 
-def test_candidates() -> None:
+def _known(revision: str | None = SHA, deleted: bool = False) -> KnownItem:
+    return KnownItem("fid:7", "f", deleted, revision, None)
+
+
+def test_when_a_file_is_read_again() -> None:
     entry = _entry(mtime_ns=100, ctime_ns=200)
-    assert scan_calc.is_candidate(None, entry, ())
-    assert scan_calc.is_candidate(200, entry, ())  # at since
-    assert not scan_calc.is_candidate(201, entry, ())
-    assert scan_calc.is_candidate(100, _entry(mtime_ns=100, ctime_ns=50), ())
-    assert scan_calc.is_candidate(300, entry, (10, 300))  # an ancestor directory moved
-    assert not scan_calc.is_candidate(300, entry, (10, 299))
+    assert scan_calc.needs_hash(None, entry, _known())  # a full pass
+    assert scan_calc.needs_hash(300, entry, None)  # unknown
+    assert scan_calc.needs_hash(300, entry, _known(deleted=True))
+    assert scan_calc.needs_hash(300, entry, _known(None))
+    assert scan_calc.needs_hash(300, entry, _known("meta:4:100:200"))
+    assert scan_calc.needs_hash(200, entry, _known())  # ctime at since
+    assert scan_calc.needs_hash(100, _entry(mtime_ns=100, ctime_ns=50), _known())
+    assert not scan_calc.needs_hash(201, entry, _known())
+    assert "ancestor" not in str(scan_calc.needs_hash.__code__.co_varnames)
 
 
 @pytest.mark.parametrize(

@@ -41,6 +41,13 @@ resolve an external id to a path. It works only inside the connector call, raise
 :class:`KnownItemsUnavailable` when it cannot answer, and a connector never constructs it
 (architecture rule ``known-construct``).
 
+Local roots (``docs/work/M04-16.md``): ``source.local_roots`` (:class:`LocalRoots`) is the
+operator's list of local directories (``BRAIN_LOCAL_ROOTS``), carried on every ``Source``. A
+connector that opens a local path taken from its configuration calls ``check`` on it before any
+I/O, which raises :class:`LocalRootRefused` (fixed text) unless the path is canonical and equal to
+or under an allowed root; the default (:func:`no_local_roots`) allows nothing. A connector never
+constructs a :class:`LocalRoots` (architecture rule ``local-roots-construct``).
+
 A variable holding a :class:`PermissionEvidence` is named ``evidence``.
 """
 
@@ -60,6 +67,7 @@ from brain.core.connector_errors import (
     ItemGone,
     ItemTooLarge,
     KnownItemsUnavailable,
+    LocalRootRefused,
     MirrorFailed,
     PermissionUnknown,
     RegistryError,
@@ -104,6 +112,7 @@ from brain.core.fetch_values import (
 from brain.core.git_mirror import Mirror, MirrorStore
 from brain.core.git_object_policy import MAX_CHANGES, MAX_TREE_ENTRIES
 from brain.core.git_values import CommitInfo, TreeChange, TreeEntry
+from brain.core.local_roots import LocalRoots, no_local_roots
 from brain.core.principals import PUBLIC, InvalidPrincipal, Principal, parse_principal
 from brain.core.secret_refs import Secret, SecretReader
 from brain.core.text_policy import (
@@ -169,6 +178,8 @@ __all__ = [
     "KnownItem",
     "KnownItems",
     "KnownItemsUnavailable",
+    "LocalRootRefused",
+    "LocalRoots",
     "Mirror",
     "MirrorFailed",
     "MirrorStore",
@@ -188,6 +199,7 @@ __all__ = [
     "TreeEntry",
     "check_namespaces",
     "get",
+    "no_local_roots",
     "parse_principal",
     "register",
     "registered_types",

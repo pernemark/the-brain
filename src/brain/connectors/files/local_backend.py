@@ -67,6 +67,12 @@ class LocalBackend:
         root = self._opened()
         return await _in_thread(local_access.access, root, tuple(path), file_id)
 
+    async def root_access(self) -> ItemAccess:
+        return await _in_thread(local_access.root_access, self._opened())
+
+    async def stat_path(self, path: tuple[str, ...]) -> Entry:
+        return await _in_thread(local_read.stat_entry, self._opened(), tuple(path))
+
 
 def parent_canonical(root: str) -> bool:
     parent = os.path.dirname(root)
