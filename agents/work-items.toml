@@ -911,14 +911,14 @@ title = "feat(api): result envelope with citations, anchors and D4 warnings"
 key = "M10-3"
 issue = 105
 lane = "api"
-depends = ["M10-2", "M08-6", "M12-10"]
+depends = ["M10-2", "M08-6", "M12-10", "M10-10", "M10-11"]
 title = "feat(api): search operation with filters and limit over permission-filtered search"
 
 [[item]]
 key = "M10-4"
 issue = 106
 lane = "api"
-depends = ["M10-2", "M07-7", "M05-7", "M05-4"]
+depends = ["M10-2", "M07-7", "M05-7", "M05-4", "M10-10", "M10-11"]
 security_critical = true
 title = "feat(api): read operation by ref and range, pinned or labelled unavailable"
 
@@ -926,7 +926,7 @@ title = "feat(api): read operation by ref and range, pinned or labelled unavaila
 key = "M10-5"
 issue = 107
 lane = "api"
-depends = ["M10-2", "M09-10"]
+depends = ["M10-2", "M09-10", "M10-10", "M10-11"]
 title = "feat(api): related operation over the permission-filtered relationship graph"
 
 [[item]]
@@ -960,6 +960,26 @@ issue = 111
 lane = "mcp"
 depends = ["M10-7", "M11-2"]
 title = "test(mcp): an MCP client plans against the public corpus with resolving citations"
+
+[[item]]
+key = "M10-10"
+issue = 293
+lane = "core"
+# Added 2026-12-22 from the M04-4 prepare follow-up (docs/work/M10-10.md): a contract field and
+# the per-source pass note behind scope_incomplete. M10-3, M10-4 and M10-5 depend on it.
+depends = ["M02-7", "M02-12", "M02-15"]
+shared = ["migrations/"]
+title = "feat(core): partial pass flag on Discovery and ChangeBatch, kept as a per-source note"
+
+[[item]]
+key = "M10-11"
+issue = 294
+lane = "permissions"
+# Added 2026-12-22 from the M10-2 prepare follow-up (docs/work/M10-11.md): the permissions read of
+# revision facts (current or pinned) and partial sources. M10-3, M10-4 and M10-5 depend on it.
+depends = ["M10-10", "M03-4", "M08-2", "M12-12", "M10-2"]
+security_critical = true
+title = "feat(permissions): revision facts for citations, current or pinned, and partial sources"
 
 # ---- M11 -------------------------------------------------------------------------------
 
