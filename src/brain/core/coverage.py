@@ -17,6 +17,9 @@ or a tombstone is counted in no state. The asset's collection is copied from the
 moment of writing, and ``updated_at`` moves only when the state or the reason changes. The time is
 the engine's injected clock, never the database's.
 
+``finish_pass`` keeps a second, per-source record: whether the latest finished pass of the source
+observed all of it (``coverage_sources``).
+
 ``counts`` is **operator-only and unfiltered**: it counts every live asset of a source whatever
 its permission evidence says, so it must never be served to a caller. Counts for callers are
 filtered per asset by ``brain.permissions`` (M03-4, ADR 0003 rule 2) and never read this module or
@@ -84,6 +87,28 @@ async def record(
         (asset_id, source_id, collection_id, final.state, final.reason, stamp),
     )
     return final
+
+
+async def finish_pass(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, partial: bool, now: datetime
+) -> None:
+    """Keep the outcome of the source's latest finished pass (sync or reconcile): whether it was
+    partial. A source with no row has finished no pass, and reads as partial.
+
+    Only inside the transaction that finishes the pass, which holds the source's
+    ``sync_checkpoints`` row lock; this is the one writer of the note.
+    """
+    if conn.info.transaction_status != TransactionStatus.INTRANS:
+        raise CoverageError("coverage is written inside the transaction of the catalog change")
+    stamp = to_utc(now)
+    if stamp is None:
+        raise CoverageError("the time of a coverage change must be timezone-aware")
+    await conn.execute(
+        "INSERT INTO coverage_sources (source_id, partial, finished_at) VALUES (%s, %s, %s) "
+        "ON CONFLICT (source_id) DO UPDATE SET partial = EXCLUDED.partial, "
+        "finished_at = EXCLUDED.finished_at",
+        (source_id, partial, stamp),
+    )
 
 
 async def _current(conn: psycopg.AsyncConnection[Any], asset_id: UUID) -> Coverage | None:

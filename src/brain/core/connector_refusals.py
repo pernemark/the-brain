@@ -88,6 +88,10 @@ class CheckedBatch:
         return self.batch.complete
 
     @property
+    def partial(self) -> bool:
+        return self.batch.partial
+
+    @property
     def refused(self) -> tuple[RefusedChange, ...]:
         return tuple(entry for entry in self.entries if type(entry) is RefusedChange)
 
@@ -111,6 +115,10 @@ class CheckedDiscovery:
     @property
     def items(self) -> tuple[DiscoveredItem, ...]:
         return tuple(self.discovery.items)
+
+    @property
+    def partial(self) -> bool:
+        return self.discovery.partial
 
     def refused_fields(self) -> tuple[str, ...]:
         """The names of every refused field, sorted, each once (for a log line)."""
