@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import unicodedata
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -289,22 +289,35 @@ async def _visible(conn: AConn, corpus: Corpus, subject: Subject, ids: list[UUID
     return await evaluator.visible(conn, subject, scope, ids, freshness=FRESHNESS)
 
 
-async def test_sync_after_retire_keeps_state(retired: Corpus) -> None:
+async def test_sync_after_retire_keeps_state(
+    retired: Corpus, record_property: Callable[[str, object], None]
+) -> None:
     stored = await retired.retire()
     fresh = Item("an", 9, "retire", "A", ("readers", "admins", "public"))
     add_item(retired.rig, fresh)
     await retired.rig.sync()
     await retired.rig.reconcile()
     await retired.assert_retired_not_deleted()
-    new_id = (await retired.rig.asset(fresh.ext))[0]
+    # Either the sync held the new item back (absent) or it wrote it (present); a present row
+    # must be invisible. Two rows cannot exist (unique key), so more than one is a failure.
+    found = await retired.rig.rows(
+        "SELECT id FROM assets WHERE source_id = %s AND external_id = %s",
+        retired.rig.source_id,
+        fresh.ext,
+    )
+    assert len(found) <= 1, found
+    branch = "present" if found else "absent"
+    record_property("new_item_branch", branch)
+    new_ids = [row[0] for row in found]
     async with await _connect(retired.url) as conn:
         state = await collection_states.find(conn, "retire-src", "A")
         assert state is not None
         assert state.retired_at == stored
         subjects = [retired.subject(name) for name in SUBJECTS] + [retired.everyone()]
-        hidden = [new_id, *(retired.ids[i.key] for i in RETIRED)]
+        hidden = [*new_ids, *(retired.ids[i.key] for i in RETIRED)]
         for subject in subjects:
-            assert await _visible(conn, retired, subject, hidden) == set()
+            shown = await _visible(conn, retired, subject, hidden)
+            assert shown == set(), f"new item {branch}: retired content visible"
         assert await _visible(conn, retired, retired.everyone(), [retired.ids["br"]])
 
 
