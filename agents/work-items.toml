@@ -491,6 +491,17 @@ depends = ["M05-4", "M05-9"]
 security_critical = true
 title = "feat(connector/github): adopt mirror log and unrelated-history refusal in file sync"
 
+[[item]]
+key = "M05-12"
+issue = 257
+lane = "connector/github"
+# Issue #257: Git change keys repeat after a branch returns to an earlier head, so the engine
+# skips a real change as a replay. Chains each key to the item's last key through M04-15's view.
+# Not security-critical (docs/work/M05-12.md): no evidence, credential or trust boundary changes.
+# Runs after M05-11 (PR #249) in this lane: whichever of the two merges second adds "M05-11" here.
+depends = ["M05-4", "M05-10", "M04-15", "M02-7", "M02-12", "M02-15"]
+title = "fix(connector/github): chain Git change keys to the item's last key so cycles apply"
+
 # ---- M06 -------------------------------------------------------------------------------
 
 [[item]]
