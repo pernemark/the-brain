@@ -148,8 +148,9 @@ async def enqueue(
                 row = await cursor.fetchone()
                 if row is not None:
                     break
-                # The key exists: ON CONFLICT waited for an uncommitted writer of it. A purge
-                # can still delete the job before this re-read; then the next attempt inserts.
+                # The key exists: ON CONFLICT waits for an uncommitted writer or deleter, but a
+                # committed row, locked or not, conflicts at once. A purge can delete it before
+                # this re-read; then the next attempt inserts.
                 cursor = await conn.execute(
                     "SELECT id FROM jobs WHERE idempotency_key = %s", (idempotency_key,)
                 )
