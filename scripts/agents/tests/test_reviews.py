@@ -170,18 +170,37 @@ def test_merged_docs_pull_requests_do_not_mark_their_items_merged():
     assert merged_keys(pulls, frozenset({"M02-11"})) == set()
 
 
-def test_docs_pull_is_recognised_by_branch_or_title():
+IMPLEMENTATION_TYPES = ("feat", "fix", "test", "refactor", "perf", "build", "ci", "chore")
+
+
+def test_docs_pull_is_recognised_by_title_or_work_files_branch():
     from agentlib import is_docs_pull
 
-    for ref in ("m04-4-memory-amendment-work-files", "m04-4-work-files", "claude/work-m05-4-x",
-                "claude/docs-status", "claude/prep-m06-1"):
+    for ref in ("m04-4-memory-amendment-work-files", "m04-4-work-files", "m05-4-a-b-work-files"):
         assert is_docs_pull(ref, None), ref
-    for title in ("docs(work): a", "docs(status): b", "docs(adr): c", "docs: d", "Docs(Work): e"):
-        assert is_docs_pull("m05-4-files", title), title
-    for ref, title in (("m05-4-files", "feat(connector/github): x"), ("claude/m05-4-impl", "fix: y"),
-                       ("claude/workaround", None), ("m04-4-work-files-x", "test(core): z"),
-                       ("m05-4-files", "docs(api): reference")):
+        assert is_docs_pull(ref, "docs(work): x"), ref
+    for title in ("docs(work): a", "docs(status): b", "docs(adr): c", "docs: d", "Docs(Work): e", "docs!: f"):
+        for ref in ("m05-4-files", "claude/work-m05-4-x", "claude/impl"):
+            assert is_docs_pull(ref, title), (ref, title)
+    for ref, title in (("m05-4-files", "docs(api): reference"), ("claude/work-m05-4-x", None),
+                       ("claude/docs-x", "update"), ("m04-4-work-files-x", None), ("claude/workaround", None)):
         assert not is_docs_pull(ref, title), (ref, title)
+
+
+# Review of #219: the title type wins over the branch, so an implementation pull request on a
+# work-, docs- or prep-looking branch still merges its item (no double start, the gate still blocks).
+def test_implementation_title_counts_on_every_docs_looking_branch():
+    from agentlib import is_docs_pull
+    from ghstate import merged_keys
+
+    branches = ("claude/work-m05-4-2700612556", "claude/docs-m05-4", "claude/prep-m05-4",
+                "m05-4-memory-amendment-work-files")
+    for ref in branches:
+        for kind in IMPLEMENTATION_TYPES:
+            title = f"{kind}(connector/github): files and commits"
+            assert not is_docs_pull(ref, title), (ref, title)
+            assert merged_keys([_closed(ref, "Work item: M05-4\nCloses #65", title=title)]) == {"M05-4"}, (ref, kind)
+            assert merged_keys([_closed(ref, "Work item: M05-4", title=f"{kind}: x")]) == {"M05-4"}, (ref, kind)
 
 
 def test_implementation_pull_requests_still_mark_their_items_merged():
@@ -204,6 +223,15 @@ def test_a_docs_item_is_merged_by_its_docs_pull_request():
     assert merged_keys([pull]) == set()
     # An exact work-file branch never merges an item, docs item or not (unchanged).
     assert merged_keys([_closed("m02-14-work-files", title="docs(work): x")], frozenset({"M02-14"})) == set()
+
+
+def test_load_merged_wires_the_docs_items_from_the_work_items(monkeypatch):
+    import ghstate
+
+    closed = [_closed("m02-14-split-m02-12", "Closes #137", title="docs(work): split M02-12 into three core items"),
+              _closed("claude/work-m05-4-x", "Work item: M05-4", title="docs(work): criteria for M05-4")]
+    monkeypatch.setattr(ghstate, "pages", lambda *args, **kwargs: closed)
+    assert ghstate.load_merged("o/r") == {"M02-14"}
 
 
 def test_docs_items_are_read_from_the_work_items():

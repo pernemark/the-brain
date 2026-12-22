@@ -16,11 +16,13 @@ BODY_KEY = re.compile(r"^Work item:[ \t]*(M\d{2}-\d+)[ \t\r]*$", re.I | re.M)
 # (`m04-11-work-files`, `m12-1-m12-10-work-files`). It never implements the item it is named after.
 WORK_FILES_BRANCH = re.compile(r"^m\d{2}-\d+(?:-m\d{2}-\d+)*-work-files$")
 # A documentation pull request: it may name an item (branch key or `Work item:` line) but does not
-# implement it. Branch: an item key, any slug, then `-work-files` (`m04-4-memory-amendment-work-files`),
-# or `claude/work-`, `claude/docs-`, `claude/prep-`. Title: `docs(work)`, `docs(status)`,
-# `docs(adr)` or plain `docs`. Used only to decide whether a merged pull request merged its item.
-DOCS_BRANCH = re.compile(r"^(?:m\d{2}-\d+(?:-[a-z0-9]+)*-work-files|claude/(?:work|docs|prep)-.+)$")
+# implement it. Title `docs(work)`, `docs(status)`, `docs(adr)` or plain `docs`; or a branch that is an
+# item key, any slug, then `-work-files` (`m04-4-memory-amendment-work-files`) whose title is not an
+# implementation type. An implementation title type always wins over the branch. Used only to decide
+# whether a merged pull request merged its item.
+DOCS_BRANCH = re.compile(r"^m\d{2}-\d+(?:-[a-z0-9]+)*-work-files$")
 DOCS_TITLE = re.compile(r"^docs(?:\((?:work|status|adr)\))?!?:", re.I)
+IMPLEMENTATION_TITLE = re.compile(r"^(?:feat|fix|test|refactor|perf|build|ci|chore)(?:\([^)]*\))?!?:", re.I)
 
 
 @dataclass(frozen=True)
@@ -99,9 +101,13 @@ def is_docs_title(title: str | None) -> bool:
 
 def is_docs_pull(branch: str, title: str | None) -> bool:
     """A pull request that changes documentation for an item rather than implementing it: a docs
-    branch (`DOCS_BRANCH`) or a docs title (`DOCS_TITLE`). Wider than `is_work_files_branch`, which
-    stays exact because the gate and the running-branch scan rely on it."""
-    return bool(DOCS_BRANCH.match(branch.lower())) or is_docs_title(title)
+    title (`DOCS_TITLE`), or a `DOCS_BRANCH` branch without an implementation title. Wider than
+    `is_work_files_branch`, which stays exact because the gate and the running-branch scan rely on it."""
+    if is_docs_title(title):
+        return True
+    if IMPLEMENTATION_TITLE.match((title or "").strip()):
+        return False
+    return bool(DOCS_BRANCH.match(branch.lower()))
 
 
 def key_for_pull(branch: str, body: str | None) -> str | None:
