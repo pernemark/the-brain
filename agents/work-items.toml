@@ -357,6 +357,15 @@ lane = "core"
 depends = ["M04-14", "M04-5"]
 title = "test(core): kit accepts ItemDenied for a deleted id the step lists as denied"
 
+# From M06-7's stop (criterion 2): the kit reads evidence with a bare id, the engine with the
+# reported ref and its path. Docs: M06-7 amendment of 2026-12-22. Before M06-7.
+[[item]]
+key = "M04-19"
+issue = 287
+lane = "core"
+depends = ["M02-12", "M04-17"]
+title = "test(core): kit reads evidence with the reported ref and path, as the engine does"
+
 [[item]]
 key = "M05-7"
 issue = 131
@@ -608,7 +617,8 @@ title = "feat(connector/jira): Data Center REST client and project, issue, comme
 key = "M06-7"
 issue = 74
 lane = "connector/jira"
-depends = ["M06-6", "M02-7", "M02-12", "M02-15", "M04-12"]
+# M04-19: the kit reads evidence with the reported ref and path (docs/work/M06-7.md amendment).
+depends = ["M06-6", "M02-7", "M02-12", "M02-15", "M04-12", "M04-19"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/jira): synthetic fixtures, contract kit, moves and security changes"
 
