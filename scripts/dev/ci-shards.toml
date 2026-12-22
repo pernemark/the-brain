@@ -61,4 +61,5 @@ paths = [
   "tests/test_architecture.py",
   "tests/test_audit_allowlist.py",
   "tests/test_package.py",
+  "tests/worker",
 ]
