@@ -117,6 +117,56 @@ it with `pipeline_trigger.trigger_payload(job)`. Rules every registered handler 
 The worker records a failure by class name only if it is an ASCII identifier of at most 100 characters (the rule of the guards), else
 `Exception`. A `BaseExceptionGroup` holding `KeyboardInterrupt` or `SystemExit` records nothing and leaves `worker.run` as the same object.
 
+## Worker (M04-12)
+
+`python -m brain.worker` is the second process of the image (the first is `python -m brain.api`). It runs `brain.core.engine.serve`
+(the scheduler, the worker and the queue maintenance) with every connector type of `src/brain/worker/connectors.py` and every
+pipeline job handler of `src/brain/worker/registry.py`. It takes no arguments; settings come from `BRAIN_*` variables and secrets
+from files in `BRAIN_SECRETS_DIR`, as for the API. There is no Compose `worker` service yet (status "Follow-ups"); run it by hand
+against the dev stack or your own test services, with the migrations applied:
+
+```bash
+# DIR holds database_password, content_store_access_key and content_store_secret_key (copies of the dev stack's
+# secrets/postgres_password, s3_access_key and s3_secret_key; mode 0600, outside the repository)
+BRAIN_SECRETS_DIR=DIR BRAIN_DATABASE_PORT=5432 BRAIN_CONTENT_STORE_ENDPOINT=http://127.0.0.1:8333 \
+  uv run python -m brain.worker                  # logs worker_started; Ctrl-C (SIGINT) or SIGTERM stops it
+```
+
+The worker's tests (`tests/worker/`) need `BRAIN_TEST_DATABASE_URL` (with a password) and the `BRAIN_TEST_S3_*` variables; they
+run `python -m brain.worker` in subprocesses against a database of their own.
+
+Start-up (`brain.worker.composition.run`) takes these steps in order: configure logging; `engine.check_pool`; build and cache the
+fetch layer's TLS context from `BRAIN_FETCH_CA_FILE` (`fetch_transport.tls_context`); register the connectors; open the database;
+build the content store and the `Env`; build the job handlers (`registry.job_handlers`) and check them with the core's registry; run
+`engine.serve`. One `AsyncExitStack` owns the database and every resource a registration puts on it, and closes them in reverse
+order on any return or error. A failure in the pool, CA bundle, connector or job handler step stops the start before any job is
+leased, as `StartupRefused` with a fixed message and no chained exception (the original's type name only, at `DEBUG`).
+
+| Exit | When | Log (`msg`, with its fields) |
+|---|---|---|
+| 0 | a clean stop: the first SIGTERM or SIGINT stops leasing and lets running jobs finish | `worker_stopping` (`signal`), then `worker_stopped` |
+| 1 | a second signal cancels the running jobs (they stay `running` until their lease expires, then run again) | `worker_cancelled` |
+| 1 | any other error | `worker_crashed` (`error_type`: the exception's type name only) |
+| 2 | a start-up refusal | `worker_startup_refused` (`code`: `pool_too_small`, `fetch_ca_file`, `connector_registration` or `job_registration`) |
+| 2 | invalid settings (stderr names the keys and fixed messages, never a value) or any argument (a usage line on stderr) | none |
+
+The `pool_too_small` message names `BRAIN_DATABASE_POOL_MAX` or `BRAIN_WORKER_CONCURRENCY`; the `fetch_ca_file` message names
+`BRAIN_FETCH_CA_FILE` only, never the path, the file's content or the TLS library's text.
+
+Registering (two shared files, one line per item; each item declares the file it changes as `shared`):
+
+- **A connector** (M04-5, M04-8, M05-6, M06-3, M06-7): the package's module `brain.connectors.<name>.connector` defines
+  `CONNECTOR_TYPE: str` and a module-level `def factory()` (a `connector_api.ConnectorFactory`); the item imports that module in
+  `src/brain/worker/connectors.py` and adds `(<module>.CONNECTOR_TYPE, <module>.factory)` to `CONNECTORS`, in alphabetical order of
+  the type. A module with `CONNECTOR_TYPE` and no `factory` is not ready and is not registered.
+- **A pipeline job handler** (M07-2, M08-3, M08-5, M09-8, M09-9, M12-4): the module defines `JOB_KIND: str` and `JOB_AFTER`; the
+  item imports it in `src/brain/worker/registry.py` and adds one block to `job_handlers(env, resources)` that builds the handler's
+  dependencies from `env.settings`, puts every closable resource on `resources`, opens no connection while building, and returns
+  `JobHandler(kind=module.JOB_KIND, handler=..., after=module.JOB_AFTER)`.
+
+`tests/worker/test_connector_registrations.py` and `tests/worker/test_job_registrations.py` scan the tree with `ast` and fail when a
+module with a factory or a `JOB_KIND` is not registered, or a registration names a module without one.
+
 ## Fetch layer (outbound HTTP)
 
 Connectors reach the network only through `Source.fetcher` (M04-1, `brain.core.connector_api.Fetcher`): every hop's URL, port and
