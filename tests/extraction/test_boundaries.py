@@ -41,6 +41,8 @@ IO_ALLOWED: dict[str, tuple[str, ...]] = {
         "brain.core.pipeline_trigger.trigger_payload",
     ),
     "extraction_store.py": ("psycopg",),
+    # M07-4: the one module that talks to the Tika service.
+    "tika_extractor.py": ("httpx", "logging", "brain.core.library_logs.quiet_library_logs"),
     "records.py": (
         "psycopg",
         "brain.core.content_store.BlobNotFound",
@@ -323,12 +325,28 @@ def test_asyncio_is_imported_by_no_other_real_module() -> None:
             assert path.name in ASYNCIO_MODULES, path.name
 
 
+# M07-4 decision 1: the only module that may import each of these.
+PARSER_OR_NETWORK_OWNERS = {"tika_xhtml.py": "defusedxml", "tika_extractor.py": "httpx"}
+
+
 def test_no_module_imports_an_html_or_xml_parser_or_the_network() -> None:
-    banned = ("html.parser", "xml", "xmlrpc", "defusedxml", "socket", "urllib", "http", "httpx")
+    banned = (
+        "html.parser",
+        "xml",
+        "xmlrpc",
+        "defusedxml",
+        "lxml",
+        "socket",
+        "urllib",
+        "http",
+        "httpx",
+    )
     found = [
         (path.name, name)
         for path in ROOT.rglob("*.py")
         for name, _ in imported_names(ast.parse(path.read_text(encoding="utf-8")))
-        if name and any(under(name, parser) for parser in banned)
+        if name
+        and any(under(name, parser) for parser in banned)
+        and not under(name, PARSER_OR_NETWORK_OWNERS.get(path.name, "-"))
     ]
     assert found == []

@@ -78,4 +78,4 @@ What `brain.config` imports (paragraph 8 of the M09-1 amendment). The search set
 
 ### 2026-12-22 (M07-4)
 
-What `brain.config` imports (paragraph 8 of the M09-1 amendment). The Git mirror store settings moved into the mixin `brain.core.git_mirror_config` (`GitMirrorFields`), so `brain.config` also imports it. It imports from `brain` only `brain.core.fetch_config` (`Seconds`, `no_bool_number`). The rule is unchanged.
+What `brain.config` imports (paragraph 8 of the M09-1 amendment). The Git mirror store settings moved into the mixin `brain.core.git_mirror_config` (`GitMirrorFields`), so `brain.config` also imports it. It imports from `brain` only `brain.core.fetch_config` (`Seconds`, `no_bool_number`). `brain.config` also imports the pure `brain.core.embeddings_endpoint` (`endpoint_ok`, the rule of `BRAIN_TIKA_ENDPOINT`). The rule is unchanged.

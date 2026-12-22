@@ -17,6 +17,7 @@ from pydantic.functional_validators import PlainValidator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from brain.core.embeddings_config import EmbeddingsFields
+from brain.core.embeddings_endpoint import endpoint_ok
 from brain.core.fetch_config import FetchFields, Seconds, no_bool_number
 from brain.core.git_mirror_config import GitMirrorFields
 from brain.core.local_roots_config import LocalRootFields
@@ -142,6 +143,17 @@ class Settings(
     job_retention_dead_seconds: Count = Field(default=2_592_000, ge=86_400, le=315_360_000)
     sync_run_stale_grace_seconds: Count = Field(default=300, ge=0, le=86_400)
     maintenance_interval_seconds: Seconds = Field(default=300.0, ge=10, le=86_400)
+
+    # The Apache Tika server of the extraction fallback (M07-4, `BRAIN_TIKA_ENDPOINT`): a base URL
+    # without credentials, query or fragment. Unset: there is no Tika adapter.
+    tika_endpoint: str | None = Field(default=None, repr=False)
+
+    @field_validator("tika_endpoint")
+    @classmethod
+    def _tika_endpoint(cls, value: str | None) -> str | None:
+        if value is not None and not endpoint_ok(value):
+            raise ValueError("tika_endpoint must be an http or https base URL without credentials")
+        return value
 
     @model_validator(mode="after")
     def _pool_bounds(self) -> Settings:

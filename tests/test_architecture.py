@@ -1392,6 +1392,7 @@ XML_SAFETY_KEYWORDS = ("forbid_dtd", "forbid_entities", "forbid_external")
 CONFIG_CORE_MODULES = frozenset(
     {
         "brain.core.embeddings_config",
+        "brain.core.embeddings_endpoint",
         "brain.core.fetch_config",
         "brain.core.git_mirror_config",
         "brain.core.local_roots_config",
