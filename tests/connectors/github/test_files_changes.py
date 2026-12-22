@@ -643,7 +643,7 @@ async def test_replay_same_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     replay = await built.connector.changes(built.source, first.next_checkpoint)
     assert list(again.changes) == list(replay.changes)
     assert [c.change_key for c in again.changes] == [c.change_key for c in replay.changes]
-    assert all(c.change_key.startswith("gh1:") for c in again.changes)
+    assert all(c.change_key.startswith("gh2:") for c in again.changes)
 
 
 async def test_readd_new_key(tmp_path: Path) -> None:

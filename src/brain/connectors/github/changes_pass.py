@@ -38,11 +38,17 @@ thread), and at most :data:`SYNCS_PER_BATCH` syncs (a bound; the batch ends afte
 sync starts only while the batch has room for one more change and for one more sync; otherwise the
 batch ends at the last reported position (``complete=False``). A pass that reaches its end is
 ``complete=True`` at ``v3:start``.
+
+**Chained keys** (``docs/work/M05-12.md``): before a batch is returned, the keys of its changes
+from Git lists are chained to each item's last key (:func:`chain_keys`, one ``source.known`` read
+per batch with a Git change). Only ``change_key`` is read from the view, and it is only hashed. A
+view that cannot answer fails the call: no batch is returned, never an unchained key.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 
 from brain.connectors.github import pass_policy as checkpoints
 from brain.connectors.github import repository_policy as repos
@@ -50,7 +56,7 @@ from brain.connectors.github.git_auth import GitCredentials
 from brain.connectors.github.git_items import GitList, resumed_list, synced_heads
 from brain.connectors.github.git_target_policy import target
 from brain.connectors.github.inventory import Repository, RestApi, inventory
-from brain.connectors.github.pass_policy import Position
+from brain.connectors.github.pass_policy import Position, chained_key
 from brain.connectors.github.sync_config_policy import SyncSettings
 from brain.connectors.github.thread_listings import (
     lists_threads,
@@ -58,10 +64,19 @@ from brain.connectors.github.thread_listings import (
     thread_change,
     thread_facts,
 )
-from brain.core.connector_api import Change, ChangeBatch, Checkpoint, Source
+from brain.core.connector_api import (
+    MAX_KNOWN_LOOKUP,
+    Change,
+    ChangeBatch,
+    Checkpoint,
+    KnownItems,
+    Source,
+)
 
 CHANGES_PER_BATCH = 500
 SYNCS_PER_BATCH = 50
+if CHANGES_PER_BATCH > MAX_KNOWN_LOOKUP:  # one lookup holds every Git id of a batch
+    raise RuntimeError("a batch may not hold more ids than one lookup takes")
 
 
 @dataclass(repr=False)
@@ -69,6 +84,7 @@ class _Batch:
     checkpoint: str
     changes: list[Change] = field(default_factory=list)
     syncs: int = 0
+    git: list[int] = field(default_factory=list)  # the indexes of the changes from Git lists
 
     def room(self) -> bool:
         return len(self.changes) < CHANGES_PER_BATCH
@@ -79,6 +95,10 @@ class _Batch:
     def report(self, change: Change, checkpoint: str) -> None:
         self.changes.append(change)
         self.checkpoint = checkpoint
+
+    def report_git(self, change: Change, checkpoint: str) -> None:
+        self.git.append(len(self.changes))
+        self.report(change, checkpoint)
 
 
 def repository_change(described: repos.Described) -> Change:
@@ -140,7 +160,7 @@ class _Pass:
             if not batch.room():
                 return True
             reached = checkpoints.git_checkpoint(repository_id, git.old, git.new, index)
-            batch.report(change, reached)
+            batch.report_git(change, reached)
         return False
 
     async def threads(self, batch: _Batch, repository: Repository, full: str, after: int) -> bool:
@@ -160,6 +180,24 @@ class _Pass:
             reached = checkpoints.thread_checkpoint(repository.id, thread.id.number)
             batch.report(thread_change(thread_facts(full, web_origin, thread)), reached)
         return False
+
+
+async def chain_keys(known: KnownItems, changes: list[Change], git: Sequence[int]) -> list[Change]:
+    """``changes`` with the key of each change at an index in ``git`` chained, after one
+    ``lookup`` of their ids (none when ``git`` is empty). A second change of one id chains to the
+    first one's new key."""
+    if not git:
+        return changes
+    ids = list(dict.fromkeys(changes[index].external_id for index in git))
+    found = await known.lookup(ids)
+    last = {external_id: entry.change_key for external_id, entry in found.items()}
+    chained = list(changes)
+    for index in git:
+        change = changes[index]
+        key = chained_key(change.change_key, last.get(change.external_id))
+        chained[index] = replace(change, change_key=key)
+        last[change.external_id] = key
+    return chained
 
 
 async def changes_batch(
@@ -190,5 +228,7 @@ async def changes_batch(
             if repository.id == position.repository_id:
                 resume = position
         if await work.repository(batch, repository, resume):
-            return ChangeBatch(batch.changes, Checkpoint(batch.checkpoint), False)
-    return ChangeBatch(batch.changes, Checkpoint(checkpoints.START), True)
+            changes = await chain_keys(source.known, batch.changes, batch.git)
+            return ChangeBatch(changes, Checkpoint(batch.checkpoint), False)
+    changes = await chain_keys(source.known, batch.changes, batch.git)
+    return ChangeBatch(changes, Checkpoint(checkpoints.START), True)
