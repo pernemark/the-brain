@@ -7,7 +7,9 @@ Synthetic repositories through the real mirror store's local transport; the API 
 
 from __future__ import annotations
 
+import random
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -20,6 +22,7 @@ from brain.connectors.github import (
     changes_pass,
     git_items,
     mirror_sync,
+    pass_policy,
 )
 from brain.connectors.github import git_path_policy as paths
 from brain.connectors.github.git_auth import (
@@ -27,6 +30,7 @@ from brain.connectors.github.git_auth import (
     GitCredentialsFactory,
     TokenGitCredentials,
 )
+from brain.connectors.github.pass_policy import MAX_DECIMAL
 from brain.connectors.github.sync_config_policy import SyncSettings
 from brain.core.connector_api import (
     Change,
@@ -39,10 +43,12 @@ from brain.core.connector_api import (
     Source,
 )
 from brain.testing import connector_contract_values as kit
+from brain.testing.fake_fetch import Exchange
 from brain.testing.fake_git import Commit, Executable, Symlink, add_commits
 from tests.connectors.github.git_support import (
     GitRig,
     SyncRecorder,
+    checks,
     drain,
     git,  # noqa: F401
     git_run,
@@ -52,7 +58,15 @@ from tests.connectors.github.git_support import (
     repository,
     served,
 )
-from tests.connectors.github.sync_support import record
+from tests.connectors.github.rest_support import ok
+from tests.connectors.github.sync_support import (
+    link,
+    no_threads,
+    org_object,
+    org_url,
+    record,
+    repos_url,
+)
 from tests.connectors.github.thread_support import issue, pull, threads
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
@@ -91,10 +105,14 @@ def fid(repository_id: int, path: bytes) -> str:
 async def test_first_pass_adds_everything(tmp_path: Path) -> None:
     shas = await repository(tmp_path / "1001.git", [{b"a.md": b"a\n"}, {b"b.md": b"b\n"}])
     built = rig(tmp_path, [record(1001)], uuid4())
-    (batch,) = await drain(built.connector, built.source)
+    synced, batch = await drain(built.connector, built.source)
+    # M05-11: the batch that synced ends there, and the next one lists from :0
+    assert summary(list(synced.changes)) == [("added", "repo/1001")]
+    assert synced.next_checkpoint == Checkpoint(f"v3:git:1001:-:{shas[1]}:0")
+    assert not synced.complete
     assert batch.complete
     assert batch.next_checkpoint == Checkpoint("v3:start")
-    assert summary(list(batch.changes)) == [
+    assert summary([*synced.changes, *batch.changes]) == [
         ("added", "repo/1001"),
         ("added", fid(1001, b"a.md")),
         ("added", fid(1001, b"b.md")),
@@ -103,7 +121,7 @@ async def test_first_pass_adds_everything(tmp_path: Path) -> None:
     ]
     for change in batch.changes:
         assert change.collection_id == "repo/1001"
-    file = batch.changes[1]
+    file = batch.changes[0]
     assert file.source_revision == "git:" + paths.blob_id(b"a\n", 40)
     assert file.path is not None
     assert file.title == "a.md"
@@ -144,8 +162,8 @@ async def test_diff(tmp_path: Path) -> None:
             }
         ],
     )
-    (batch,) = await drain(built.connector, built.source)
-    assert summary(list(batch.changes)) == [
+    changes = flat(await drain(built.connector, built.source))
+    assert summary(changes) == [
         ("added", "repo/1001"),
         ("added", fid(1001, b"a.md")),
         ("deleted", fid(1001, b"b.md")),
@@ -157,7 +175,7 @@ async def test_diff(tmp_path: Path) -> None:
         ("deleted", fid(1001, b"old.md")),
         ("added", f"repo/1001/commit/{head}"),
     ]
-    for change in batch.changes:
+    for change in changes:
         if change.kind == "deleted":
             assert (change.path, change.source_revision, change.title) == (None, None, None)
 
@@ -171,8 +189,7 @@ async def test_force_push_related(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     (new,) = await add_commits(path, [{b"fresh.md": b"f\n"}])
     recorder = SyncRecorder()
     recorder.install(monkeypatch)
-    (batch,) = await drain(built.connector, built.source)
-    assert summary(list(batch.changes)) == [
+    assert summary(flat(await drain(built.connector, built.source))) == [
         ("added", "repo/1001"),
         ("added", fid(1001, b"fresh.md")),
         ("deleted", fid(1001, b"gone.md")),
@@ -230,6 +247,19 @@ async def _orphaned(path: Path, files: dict[bytes, bytes]) -> str:
     return new
 
 
+def count_syncs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The key of each ``mirror_sync.sync_checked`` call (one checked sync each), in order."""
+    checked: list[str] = []
+    original = mirror_sync.sync_checked
+
+    async def spy(*args: Any) -> Any:
+        checked.append(args[2].key)
+        return await original(*args)
+
+    monkeypatch.setattr(git_items, "sync_checked", spy)
+    return checked
+
+
 async def test_unrelated_history_resynced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "1001.git"
     old = await repository(path, [{b"keep.md": b"k\n", b"gone.md": b"g\n"}])
@@ -248,14 +278,14 @@ async def test_unrelated_history_resynced(tmp_path: Path, monkeypatch: pytest.Mo
     )
     recorder = SyncRecorder()
     events = _events(monkeypatch, recorder)
-    (batch,) = await drain(again.connector, again.source)
-    assert summary(list(batch.changes)) == [
+    changes = flat(await drain(again.connector, again.source))
+    assert summary(changes) == [
         ("added", "repo/1001"),
         ("added", fid(1001, b"fresh.md")),
         ("added", fid(1001, b"keep.md")),
         ("added", f"repo/1001/commit/{new}"),
     ]
-    assert fid(1001, b"gone.md") not in {change.external_id for change in batch.changes}
+    assert fid(1001, b"gone.md") not in {change.external_id for change in changes}
     mirror = await again.mirror(1001)
     assert mirror is not None
     assert not await mirror.has_commit(old[-1])
@@ -263,7 +293,7 @@ async def test_unrelated_history_resynced(tmp_path: Path, monkeypatch: pytest.Mo
     assert events == ["sync r1001", "remove r1001", "sync r1001"]
     assert recorder.related == [True, True]
     assert [call[0] for call in recorder.calls] == ["r1001", "r1001"]
-    assert [provider.calls for provider in counted] == [1]
+    assert [provider.calls for provider in counted] == [1, 0]  # M05-11: the list needs none
     assert recorder.calls[0][3] is recorder.calls[1][3]  # the same credential, asked once
 
 
@@ -280,9 +310,10 @@ async def test_unrelated_resume_in_repository(
     recorder.install(monkeypatch)
     first = await built.connector.changes(built.source, None)
     assert not first.complete
-    assert first.next_checkpoint == Checkpoint(f"v3:git:1001:-:{new}:2")
+    assert first.next_checkpoint == Checkpoint(f"v3:git:1001:-:{new}:0")  # M05-11: ends at sync
     assert len(recorder.calls) == 2  # the refused sync and the fresh one
     rest = await drain(built.connector, built.source, first.next_checkpoint.value)
+    assert rest[0].next_checkpoint == Checkpoint(f"v3:git:1001:-:{new}:3")
     assert len(recorder.calls) == 2  # the resume reads the list again without a sync
     assert summary([*first.changes, *flat(rest)]) == [
         ("added", "repo/1001"),
@@ -302,23 +333,19 @@ async def test_unrelated_counts_one_sync(tmp_path: Path, monkeypatch: pytest.Mon
     await drain(built.connector, built.source)
     new = await _orphaned(tmp_path / "1001.git", {b"fresh.md": b"f\n"})
     monkeypatch.setattr(changes_pass, "SYNCS_PER_BATCH", 2)
-    checked: list[str] = []
-    original = mirror_sync.sync_checked
-
-    async def spy(*args: Any) -> Any:
-        checked.append(args[2].key)
-        return await original(*args)
-
-    monkeypatch.setattr(git_items, "sync_checked", spy)
+    checked = count_syncs(monkeypatch)
     recorder = SyncRecorder()
     recorder.install(monkeypatch)
     batch = await built.connector.changes(built.source, None)
     assert not batch.complete
-    assert checked == ["r1001", "r1002"]
-    assert recorder.keys() == ["r1001", "r1001", "r1002"]
-    assert batch.next_checkpoint == Checkpoint("v3:repo:1003")
-    assert summary(list(batch.changes)) == [
-        ("added", "repo/1001"),
+    # M05-11: the batch ends after its one checked sync (a refusal, remove and a fresh sync)
+    assert checked == ["r1001"]
+    assert recorder.keys() == ["r1001", "r1001"]
+    assert batch.next_checkpoint == Checkpoint(f"v3:git:1001:-:{new}:0")
+    assert summary(list(batch.changes)) == [("added", "repo/1001")]
+    rest = await drain(built.connector, built.source, batch.next_checkpoint.value)
+    assert checked == ["r1001", "r1002", "r1003"]
+    assert summary(flat(rest)) == [
         ("added", fid(1001, b"fresh.md")),
         ("added", f"repo/1001/commit/{new}"),
         ("added", "repo/1002"),
@@ -378,8 +405,7 @@ async def test_branch_deleted_on_remote(tmp_path: Path) -> None:
     built = rig(tmp_path, [record(1001)], uuid4())
     await drain(built.connector, built.source)
     _bare(path, "update-ref", "-d", "refs/heads/main")
-    (batch,) = await drain(built.connector, built.source)
-    assert summary(list(batch.changes)) == [
+    assert summary(flat(await drain(built.connector, built.source))) == [
         ("added", "repo/1001"),
         ("deleted", fid(1001, b"a.md")),
         ("deleted", fid(1001, b"b.md")),
@@ -396,8 +422,7 @@ async def test_default_branch_switched(tmp_path: Path) -> None:
     built = rig(tmp_path, [record(1001)], source_id)
     await drain(built.connector, built.source)
     switched = rig(tmp_path, [record(1001, default_branch="dev")], source_id)
-    (batch,) = await drain(switched.connector, switched.source)
-    assert summary(list(batch.changes))[1:] == [
+    assert summary(flat(await drain(switched.connector, switched.source)))[1:] == [
         ("added", fid(1001, b"a.md")),
         ("added", fid(1001, b"dev.md")),
         ("added", f"repo/1001/commit/{dev}"),
@@ -415,11 +440,12 @@ async def test_resume_in_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     recorder.install(monkeypatch)
     built = rig(tmp_path, [record(1001)], uuid4())
     batches = await drain(built.connector, built.source)
-    assert [len(batch.changes) for batch in batches] == [500, 500, 203]
-    assert [batch.complete for batch in batches] == [False, False, True]
+    assert [len(batch.changes) for batch in batches] == [1, 500, 500, 202]
+    assert [batch.complete for batch in batches] == [False, False, False, True]
     assert [batch.next_checkpoint.value for batch in batches] == [
-        f"v3:git:1001:-:{head}:499",
-        f"v3:git:1001:-:{head}:999",
+        f"v3:git:1001:-:{head}:0",
+        f"v3:git:1001:-:{head}:500",
+        f"v3:git:1001:-:{head}:1000",
         "v3:start",
     ]
     assert recorder.keys() == ["r1001"]
@@ -438,7 +464,8 @@ async def test_resume_deleted_branch(tmp_path: Path) -> None:
     _bare(path, "update-ref", "-d", "refs/heads/main")
     batches = await drain(built.connector, built.source)
     assert [batch.next_checkpoint.value for batch in batches] == [
-        f"v3:git:1001:{old}:-:499",
+        f"v3:git:1001:{old}:-:0",
+        f"v3:git:1001:{old}:-:500",
         "v3:start",
     ]
     deleted = [c.external_id for c in flat(batches) if c.kind == "deleted"]
@@ -447,24 +474,19 @@ async def test_resume_deleted_branch(tmp_path: Path) -> None:
 
 
 async def test_sync_bound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    await repository(tmp_path / "shared.git", [{b"a.md": b"a\n"}])
-    values = [record(n) for n in range(1001, 1061)]
-    remotes = {git_url(name_of(v["id"])): tmp_path / "shared.git" for v in values}
-    source_id = uuid4()
-    built = rig(tmp_path, values, source_id, remotes)
-    await drain(built.connector, built.source)  # every mirror synced: unchanged from now on
+    """``SYNCS_PER_BATCH`` stays a bound (M05-11 decision 1): without room for a sync the batch
+    ends before it, at the last reported position."""
+    await repository(tmp_path / "1001.git", [{b"a.md": b"a\n"}])
+    built = rig(tmp_path, [record(1001)], uuid4())
+    assert SYNCS_PER_BATCH == 50
+    monkeypatch.setattr(changes_pass, "SYNCS_PER_BATCH", 0)
     recorder = SyncRecorder()
     recorder.install(monkeypatch)
     first = await built.connector.changes(built.source, None)
     assert not first.complete
-    assert len(recorder.calls) == SYNCS_PER_BATCH == 50
-    assert first.next_checkpoint == Checkpoint("v3:repo:1051")
-    assert summary(list(first.changes)) == [("added", f"repo/{n}") for n in range(1001, 1052)]
-    second = await built.connector.changes(built.source, first.next_checkpoint)
-    assert second.complete
-    assert len(recorder.calls) == 60
-    assert summary(list(second.changes)) == [("added", f"repo/{n}") for n in range(1052, 1061)]
-    assert len(set(recorder.keys())) == 60
+    assert first.next_checkpoint == Checkpoint("v3:repo:1001")
+    assert summary(list(first.changes)) == [("added", "repo/1001")]
+    assert recorder.calls == []
 
 
 async def test_no_sync_on_full_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -486,11 +508,14 @@ async def test_no_sync_on_full_batch(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert recorder.keys() == []
     second = await built.connector.changes(built.source, first.next_checkpoint)
     assert recorder.keys() == ["r1000"]
-    assert summary(list(second.changes)) == [
+    assert list(second.changes) == []  # M05-11: the batch that synced ends there
+    third = await built.connector.changes(built.source, second.next_checkpoint)
+    assert recorder.keys() == ["r1000"]
+    assert summary(list(third.changes)) == [
         ("deleted", fid(1000, b"gone.md")),
         ("added", f"repo/1000/commit/{head}"),
     ]
-    assert second.complete
+    assert third.complete
 
 
 @pytest.mark.parametrize("case", ["left", "disabled", "dash-name"])
@@ -513,9 +538,9 @@ async def test_resume_repository_changed(
     recorder = SyncRecorder()
     recorder.install(monkeypatch)
     checkpoint = f"v3:git:7:-:{seven}:1"  # a list with entries left to report
-    (batch,) = await drain(built.connector, built.source, checkpoint)
-    assert all(not change.external_id.startswith("repo/7") for change in batch.changes)
-    assert summary(list(batch.changes)) == [("added", "repo/8")]
+    changes = flat(await drain(built.connector, built.source, checkpoint))
+    assert all(not change.external_id.startswith("repo/7") for change in changes)
+    assert summary(changes) == [("added", "repo/8")]
     assert [call[0] for call in recorder.calls] == ["r8"]  # r7 is never synced
 
 
@@ -527,9 +552,10 @@ async def test_resume_after_lost_commit(tmp_path: Path, monkeypatch: pytest.Monk
     await built.store.remove("r1001")
     recorder = SyncRecorder()
     recorder.install(monkeypatch)
-    (batch,) = await drain(built.connector, built.source, f"v3:git:1001:{old}:{new}:1")
+    batches = await drain(built.connector, built.source, f"v3:git:1001:{old}:{new}:1")
     assert recorder.keys() == ["r1001"]
-    assert summary(list(batch.changes)) == [
+    assert batches[0].next_checkpoint == Checkpoint(f"v3:git:1001:-:{new}:0")
+    assert summary(flat(batches)) == [
         ("added", fid(1001, b"a.md")),
         ("added", fid(1001, b"b.md")),
         ("added", f"repo/1001/commit/{old}"),
@@ -560,8 +586,7 @@ async def test_earlier_checkpoints_never_skip(
     (head,) = await add_commits(path, [{b"gone.md": None}])
     recorder = SyncRecorder()
     recorder.install(monkeypatch)
-    (batch,) = await drain(built.connector, built.source, value)
-    got = summary(list(batch.changes))
+    got = summary(flat(await drain(built.connector, built.source, value)))
     git_part = [("deleted", fid(1001, b"gone.md")), ("added", f"repo/1001/commit/{head}")]
     if value.startswith(("v1:after", "v2:after")):
         assert got == [*git_part, ("added", "repo/1002")]
@@ -602,8 +627,9 @@ async def test_order_within_repository(
     kinds = [batch.next_checkpoint.value.split(":")[1] for batch in batches]
     assert kinds[-1] == "start"
     if limit == 1:
-        # the repository part, then every Git entry and every thread, each resuming in its own part
-        assert kinds[:-1] == ["repo", "git", "git", "git", "git", "git", "thread"]
+        # the repository part, the sync (M05-11: at :0), then every Git entry and every thread,
+        # each resuming in its own part
+        assert kinds[:-1] == ["repo", "git", "git", "git", "git", "git", "git", "thread"]
     assert all(kind in ("repo", "git", "thread") for kind in kinds[:-1])
 
 
@@ -617,22 +643,22 @@ async def test_replay_same_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     replay = await built.connector.changes(built.source, first.next_checkpoint)
     assert list(again.changes) == list(replay.changes)
     assert [c.change_key for c in again.changes] == [c.change_key for c in replay.changes]
-    assert all(c.change_key.startswith("gh1:") for c in again.changes)
+    assert all(c.change_key.startswith("gh2:") for c in again.changes)
 
 
 async def test_readd_new_key(tmp_path: Path) -> None:
     path = tmp_path / "1001.git"
     await repository(path, [{b"a.md": b"same\n", b"b.md": b"b\n"}])
     built = rig(tmp_path, [record(1001)], uuid4())
-    (first,) = await drain(built.connector, built.source)
+    first = await drain(built.connector, built.source)
     await add_commits(path, [{b"a.md": None}])
-    (second,) = await drain(built.connector, built.source)
+    second = await drain(built.connector, built.source)
     await add_commits(path, [{b"a.md": b"same\n"}])
-    (third,) = await drain(built.connector, built.source)
+    third = await drain(built.connector, built.source)
     target = fid(1001, b"a.md")
 
-    def of(batch: ChangeBatch) -> Change:
-        (change,) = (c for c in batch.changes if c.external_id == target)
+    def of(batches: list[ChangeBatch]) -> Change:
+        (change,) = (c for c in flat(batches) if c.external_id == target)
         return change
 
     assert of(second).kind == "deleted"
@@ -649,7 +675,11 @@ SHA = "a" * 40
     [
         "v4:start",
         "v3:git:7:-:-:1",
-        f"v3:git:7:{SHA}:{SHA}:0",
+        "v3:git:7:-:-:0",
+        f"v3:git:7:{SHA}:{SHA}:00",
+        f"v3:git:7:{SHA}:{SHA}:01",
+        f"v3:git:7:{SHA}:{SHA}:{MAX_DECIMAL + 1}",
+        f"v3:git:7:{SHA}:{SHA}:" + "9" * 19,
         "v3:repo:07",
         "v3:thread:7",
         "v2:after:7",
@@ -660,8 +690,8 @@ SHA = "a" * 40
 async def test_malformed_checkpoint_starts_pass(tmp_path: Path, value: str) -> None:
     await repository(tmp_path / "7.git", [{b"a.md": b"a\n"}])
     built = rig(tmp_path, [record(7)], uuid4())
-    (batch,) = await drain(built.connector, built.source, value)
-    assert summary(list(batch.changes))[:2] == [("added", "repo/7"), ("added", fid(7, b"a.md"))]
+    changes = flat(await drain(built.connector, built.source, value))
+    assert summary(changes)[:2] == [("added", "repo/7"), ("added", fid(7, b"a.md"))]
     assert len(value) <= 4096
 
 
@@ -681,9 +711,11 @@ async def test_values_pass_kit_rules(tmp_path: Path) -> None:
     }
     await repository(tmp_path / "1001.git", [files])
     built = rig(tmp_path, [record(1001)], uuid4())
-    batch = await built.connector.changes(built.source, None)  # first: the mirror is new
-    changes, checkpoint, _ = kit.change_batch(batch)
-    kit.batch_text(changes, checkpoint)
+    changes: list[Change] = []
+    for batch in await drain(built.connector, built.source):  # first: the mirror is new
+        page, checkpoint, _ = kit.change_batch(batch)
+        kit.batch_text(page, checkpoint)
+        changes.extend(page)
     listed = {change.external_id for change in changes}
     assert fid(1001, b"bad-\xff\xfe.txt") in listed
     assert fid(1001, b"surrogate-\xed\xa0\x80.txt") in listed
@@ -699,3 +731,221 @@ async def test_values_pass_kit_rules(tmp_path: Path) -> None:
     assert len((await checked.discover(built.source)).items) == len(found.items)
     assert len((await checked.changes(built.source, None)).changes) == 1  # unchanged now
     assert all(not external_id.startswith("repo/1001/file-sha256/") for external_id in listed)
+
+
+# ---- M05-11: a batch ends right after a mirror sync; ``v3:git:<id>:<old>:<new>:0`` -----------
+
+
+def keyed(changes: Sequence[Change]) -> list[tuple[str, str, str]]:
+    return [(change.kind, change.external_id, change.change_key) for change in changes]
+
+
+async def test_batch_ends_after_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "1001.git"
+    (old,) = await repository(path, [{b"a.md": b"a\n", b"gone.md": b"g\n"}])
+    source_id = uuid4()
+    built = rig(tmp_path, [record(1001)], source_id)
+    await drain(built.connector, built.source)
+    (new,) = await add_commits(path, [{b"a.md": b"a changed\n", b"gone.md": None}])
+    checked = count_syncs(monkeypatch)
+    first = await built.connector.changes(built.source, None)
+    assert checked == ["r1001"]
+    assert not first.complete
+    assert first.next_checkpoint == Checkpoint(f"v3:git:1001:{old}:{new}:0")
+    assert summary(list(first.changes)) == [("added", "repo/1001")]  # nothing of the Git list
+    replayed = await rig(tmp_path, [record(1001)], source_id).connector.changes(built.source, None)
+    assert keyed(replayed.changes) == keyed(first.changes)  # the same changes and keys
+    listing = await built.connector.changes(built.source, first.next_checkpoint)
+    again = await rig(tmp_path, [record(1001)], source_id).connector.changes(
+        built.source, first.next_checkpoint
+    )
+    assert checked == ["r1001", "r1001"]  # the replay synced; the two :0 reads did not
+    assert summary(list(listing.changes)) == [
+        ("added", fid(1001, b"a.md")),
+        ("deleted", fid(1001, b"gone.md")),
+        ("added", f"repo/1001/commit/{new}"),
+    ]
+    assert keyed(again.changes) == keyed(listing.changes)
+    assert listing.complete
+    assert again.next_checkpoint == listing.next_checkpoint == Checkpoint("v3:start")
+
+
+async def test_batch_ends_after_marker_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await repository(tmp_path / "1001.git", [{b"big.bin": random.Random(1).randbytes(1_300_000)}])
+    (other,) = await repository(tmp_path / "1002.git", [{b"b.md": b"b\n"}])
+    remotes = {git_url(name_of(n)): tmp_path / f"{n}.git" for n in (1001, 1002)}
+    built = git_run(
+        tmp_path,
+        served(record(1001), record(1002)),
+        remotes,
+        source_id=uuid4(),
+        git_max_mirror_bytes=1024**2,
+    )
+    checked = count_syncs(monkeypatch)
+    first = await built.connector.changes(built.source, None)
+    assert checked == ["r1001"]
+    assert not first.complete
+    assert first.next_checkpoint == Checkpoint("v3:thread:1001:0")  # too_large: no Git list
+    assert summary(list(first.changes)) == [("added", "repo/1001")]
+    rest = await drain(built.connector, built.source, first.next_checkpoint.value)
+    assert checked == ["r1001", "r1002"]
+    assert summary(flat(rest)) == [
+        ("added", "repo/1002"),
+        ("added", fid(1002, b"b.md")),
+        ("added", f"repo/1002/commit/{other}"),
+    ]
+    assert all(not c.external_id.startswith("repo/1001") for c in flat(rest))
+
+
+async def test_batch_ends_after_unrelated_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "1001.git"
+    (before,) = await repository(path, [{b"keep.md": b"k\n", b"gone.md": b"g\n"}])
+    await repository(tmp_path / "1002.git", [{b"z.md": b"z\n"}])
+    built = rig(tmp_path, [record(1001), record(1002)], uuid4())
+    await drain(built.connector, built.source)
+    new = await _orphaned(path, {b"keep.md": b"k\n", b"fresh.md": b"f\n"})
+    checked = count_syncs(monkeypatch)
+    recorder = SyncRecorder()
+    recorder.install(monkeypatch)
+    first = await built.connector.changes(built.source, None)
+    assert checked == ["r1001"]  # one checked sync: refused, removed, synced again
+    assert recorder.keys() == ["r1001", "r1001"]
+    assert not first.complete
+    assert first.next_checkpoint == Checkpoint(f"v3:git:1001:-:{new}:0")
+    assert before not in first.next_checkpoint.value
+    assert summary(list(first.changes)) == [("added", "repo/1001")]
+    second = await built.connector.changes(built.source, first.next_checkpoint)
+    assert checked == ["r1001", "r1002"]
+    assert summary(list(second.changes)) == [
+        ("added", fid(1001, b"fresh.md")),
+        ("added", fid(1001, b"keep.md")),
+        ("added", f"repo/1001/commit/{new}"),
+        ("added", "repo/1002"),
+    ]
+
+
+async def test_zero_resume_without_commits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (head,) = await repository(tmp_path / "1001.git", [{b"a.md": b"a\n"}])
+    built = rig(tmp_path, [record(1001)], uuid4())
+    await drain(built.connector, built.source)
+    checked = count_syncs(monkeypatch)
+    batches = await drain(built.connector, built.source, f"v3:git:1001:{'b' * 40}:{'c' * 40}:0")
+    assert checked == ["r1001"]  # read as v3:repo:1001: one sync
+    assert list(batches[0].changes) == []
+    assert batches[0].next_checkpoint == Checkpoint(f"v3:git:1001:{head}:{head}:0")
+    assert flat(batches) == []
+    assert [batch.complete for batch in batches] == [False, True]
+
+
+async def test_uncommitted_sync_loses_diff_until_reconcile(tmp_path: Path) -> None:
+    """Decision 4, the accepted residual: the batch that synced is not committed, so the engine
+    reads the earlier checkpoint again after the mirror moved."""
+    path = tmp_path / "1001.git"
+    await repository(path, [{b"a.md": b"a\n"}])
+    built = rig(tmp_path, [record(1001)], uuid4())
+    await drain(built.connector, built.source)
+    (new,) = await add_commits(path, [{b"b.md": b"b\n"}])
+    lost = await built.connector.changes(built.source, None)  # not committed
+    assert lost.next_checkpoint.value.endswith(f":{new}:0")
+    reread = await built.connector.changes(built.source, None)
+    assert reread.next_checkpoint == Checkpoint(f"v3:git:1001:{new}:{new}:0")
+    assert summary(list(reread.changes)) == [("added", "repo/1001")]
+    rest = await drain(built.connector, built.source, reread.next_checkpoint.value)
+    assert flat(rest) == []  # the Git diff is lost here; reconcile repairs it
+    found = await built.connector.discover(built.source)
+    assert fid(1001, b"b.md") in {item.ref.external_id for item in found.items}
+
+
+@pytest.mark.parametrize("case", ["other", "other-new", "absent"])
+async def test_forged_zero_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    (seven,) = await repository(tmp_path / "7.git", [{b"seven.md": b"7\n"}])
+    eight = await repository(
+        tmp_path / "8.git", [{b"eight.md": b"8\n"}, {b"eight-secret.md": b"synthetic\n"}]
+    )
+    built = rig(tmp_path, [record(7), record(8)], uuid4())
+    await drain(built.connector, built.source)
+    forged = {
+        "other": f"v3:git:7:{eight[0]}:{eight[1]}:0",
+        "other-new": f"v3:git:7:-:{eight[1]}:0",
+        "absent": f"v3:git:7:{'d' * 40}:{'e' * 40}:0",
+    }[case]
+    recorder = SyncRecorder()
+    recorder.install(monkeypatch)
+    opened: list[str] = []
+    original = MirrorStore.open
+
+    async def spy(store: MirrorStore, key: str) -> Any:
+        opened.append(key)
+        return await original(store, key)
+
+    monkeypatch.setattr(MirrorStore, "open", spy)
+    batches = await drain(built.connector, built.source, forged)
+    # read as v3:repo:7: a sync of r7's own key, which lists nothing (r7 is unchanged)
+    assert batches[0].next_checkpoint == Checkpoint(f"v3:git:7:{seven}:{seven}:0")
+    assert recorder.keys() == ["r7", "r8"]
+    assert opened[0] == "r7"
+    changes = flat(batches)
+    assert summary(changes) == [("added", "repo/8")]
+    assert all(not change.external_id.startswith("repo/7/") for change in changes)
+
+
+def _org_of(values: list[dict[str, Any]], times: int) -> list[Exchange]:
+    """The organisation and a two-page listing (100 per page) of ``values``, ``times`` times."""
+    page2 = repos_url(page=2)
+    found = [
+        ok(org_url(), org_object(), times=times),
+        ok(repos_url(), values[:100], (link(page2),), times=times),
+        ok(page2, values[100:], times=times),
+    ]
+    return found + checks(*values, times=times) + no_threads(*values, times=times)
+
+
+async def test_one_sync_per_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decision 3: a synthetic organisation of 120 repositories takes at least 120 batches per
+    pass, and every batch reads the inventory (the organisation and its two listing pages)."""
+    count = 120
+    await repository(tmp_path / "shared.git", [{b"a.md": b"a\n"}])
+    values = [record(n) for n in range(1001, 1001 + count)]
+    remotes = {git_url(name_of(v["id"])): tmp_path / "shared.git" for v in values}
+    built = git_run(tmp_path, _org_of(values, 2 * count), remotes, source_id=uuid4())
+    checked = count_syncs(monkeypatch)
+    per_batch: list[int] = []
+    batches: list[ChangeBatch] = []
+    checkpoint: Checkpoint | None = None
+    while not batches or not batches[-1].complete:
+        assert len(batches) <= 2 * count
+        before = len(checked)
+        batches.append(await built.connector.changes(built.source, checkpoint))
+        per_batch.append(len(checked) - before)
+        checkpoint = batches[-1].next_checkpoint
+    assert max(per_batch) == 1  # at most one checked sync per batch
+    assert sum(per_batch) == count
+    assert len(batches) == count + 1 >= count
+    asked = built.urls()
+    inventory = [url for url in asked if url == org_url() or url.startswith(repos_url())]
+    assert len(inventory) == len(batches) * 3 == 363
+    assert len(set(checked)) == count
+
+
+def test_synced_checkpoint_forms() -> None:
+    assert pass_policy.synced_checkpoint(7, (SHA, None)) == f"v3:git:7:{SHA}:-:0"
+    assert pass_policy.synced_checkpoint(7, (None, SHA)) == f"v3:git:7:-:{SHA}:0"
+    assert pass_policy.synced_checkpoint(7, (None, None)) == "v3:thread:7:0"
+    assert pass_policy.synced_checkpoint(7, None) == "v3:thread:7:0"  # a decision 9 marker
+    zero = pass_policy.parse(f"v3:git:7:{SHA}:{SHA}:0")
+    assert (zero.kind, zero.repository_id, zero.old, zero.new, zero.count) == (
+        "git",
+        7,
+        SHA,
+        SHA,
+        0,
+    )
+    for count, old, new in ((-1, SHA, SHA), (0, None, None)):
+        with pytest.raises(ValueError, match="a count and at least one head"):
+            pass_policy.git_checkpoint(7, old, new, count)

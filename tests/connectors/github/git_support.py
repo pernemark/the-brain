@@ -28,11 +28,13 @@ from brain.core.connector_api import (
     Credential,
     Discovery,
     ItemRef,
+    KnownItems,
     Mirror,
     MirrorStore,
     Source,
     SourceLimits,
 )
+from brain.testing.connector_contract_known import KitView
 from brain.testing.fake_fetch import Exchange, ReplayTransport, replay_fetcher
 from brain.testing.fake_git import Commit, Content, local_mirrors, make_repository
 from tests.connectors.github.app_support import KeyReads
@@ -103,6 +105,7 @@ class GitRig:
     store: MirrorStore
     root: Path
     remotes: dict[str, Path] = field(default_factory=dict)
+    known: KitView = field(default_factory=KitView)  # the source's known items (M05-12)
 
     def urls(self) -> list[str]:
         return self.transport.urls_asked()
@@ -135,7 +138,9 @@ def git_run(
     reads = Reads() if reads is None else reads
     given = config() if settings is None else settings
     limits = SourceLimits() if max_item_bytes is None else SourceLimits(max_item_bytes)
-    source = Source(chosen, "github", given, reads.reader(), limits, fetcher, store)
+    view = KitView()
+    known = KnownItems(chosen, view)
+    source = Source(chosen, "github", given, reads.reader(), limits, fetcher, store, known)
     clock = Clock()
     ticks = Ticks(transport=transport)
 
@@ -148,7 +153,9 @@ def git_run(
         built_connector = GitHubConnector(
             now=ticks, client_factory=client, git_credentials=git_credentials
         )
-    return GitRig(transport, source, built_connector, ticks, reads, clock, store, root, served)
+    return GitRig(
+        transport, source, built_connector, ticks, reads, clock, store, root, served, view
+    )
 
 
 @dataclass

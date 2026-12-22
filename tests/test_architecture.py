@@ -781,6 +781,79 @@ def check_known_construct(root: Path) -> list[Violation]:
     return found
 
 
+# M04-16 decision 4: a connector reads `source.local_roots`; only the core and `brain.testing`
+# construct the operator's local roots, so a connector cannot widen them.
+LOCAL_ROOTS_NAMES = ("LocalRoots", "no_local_roots", "allowed_local_roots", "local_roots_for")
+LOCAL_ROOTS_MODULES = (
+    "brain.core.local_roots",
+    "brain.core.local_roots_config",
+    "brain.core.local_roots_policy",
+    "brain.testing.local_roots",
+)
+
+
+def names_the_local_roots(node: ast.expr, bound: dict[str, str]) -> bool:
+    name = dotted(node, bound)
+    if name is None:
+        return False
+    return name.rpartition(".")[2] in LOCAL_ROOTS_NAMES or any(
+        under(name, module) for module in LOCAL_ROOTS_MODULES
+    )
+
+
+def check_local_roots_construct(root: Path) -> list[Violation]:
+    """A connector module names ``LocalRoots`` only in an annotation or as an ``isinstance`` class:
+    never called, re-bound or reached for an attribute, by name, alias, attribute chain or
+    ``getattr``; it never names ``no_local_roots`` or the constructor helpers, and never imports
+    the modules that build the view (``source.local_roots`` is the core's)."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        if not (len(parts) >= 3 and parts[1] == "connectors"):
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is not None and any(under(ref.name, m) for m in LOCAL_ROOTS_MODULES):
+                found.append(
+                    Violation(shown, ref.line, "local-roots-construct", "imports the builder")
+                )
+        bound = import_bindings(tree)
+        allowed = allowed_mirror_references(tree)  # annotations and isinstance classes
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Name | ast.Attribute)
+                and isinstance(node.ctx, ast.Load)
+                and id(node) not in allowed
+                and names_the_local_roots(node, bound)
+            ):
+                found.append(
+                    Violation(shown, node.lineno, "local-roots-construct", "uses the class")
+                )
+            elif (
+                isinstance(node, ast.Call)
+                and called_name(node) in NAMED_ATTRIBUTE_CALLS
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in LOCAL_ROOTS_NAMES
+            ):
+                found.append(Violation(shown, node.lineno, "local-roots-construct", "getattr"))
+            elif isinstance(node, ast.Call | ast.Attribute) and reaches_the_view_class(node, bound):
+                found.append(
+                    Violation(shown, node.lineno, "local-roots-construct", "the view's class")
+                )
+    return found
+
+
+def reaches_the_view_class(node: ast.AST, bound: dict[str, str]) -> bool:
+    """``type(x.local_roots)`` or ``x.local_roots.__class__``: the class reached from a view."""
+    if isinstance(node, ast.Call) and called_name(node) == "type" and len(node.args) == 1:
+        name = dotted(node.args[0], bound)
+        return name is not None and name.rpartition(".")[2] == "local_roots"
+    if isinstance(node, ast.Attribute) and node.attr == "__class__":
+        name = dotted(node.value, bound)
+        return name is not None and name.rpartition(".")[2] == "local_roots"
+    return False
+
+
 # M08-1 criterion 14: the embeddings wire format lives in one module and the HTTP adapter is built
 # only by the composition root (`worker/`), the readiness registration, the local stand-in and
 # `evaluation/embedding_main.py` (M11-5). The `evaluation` row of the package table does not lift
@@ -1318,11 +1391,9 @@ XML_SAFETY_KEYWORDS = ("forbid_dtd", "forbid_entities", "forbid_external")
 # embeddings adapter validate); no module they reach may import `brain.config`.
 CONFIG_CORE_MODULES = frozenset(
     {
-        "brain.core.embeddings_endpoint",
-        "brain.core.embeddings_errors",
-        "brain.core.embeddings_space",
+        "brain.core.embeddings_config",
         "brain.core.fetch_config",
-        "brain.core.secret_names_policy",
+        "brain.core.local_roots_config",
         "brain.core.trusted_proxy_policy",
     }
 )
@@ -1658,6 +1729,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "git": check_git_process,
     "mirror-construct": check_mirror_construct,
     "known-construct": check_known_construct,
+    "local-roots-construct": check_local_roots_construct,
     "coverage-counts": check_coverage_counts,
     "exact-type": check_exact_type,
     "embeddings-wire": check_embeddings_wire,
@@ -2247,6 +2319,8 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "store = MirrorStore(None, None)\n",
             "connectors/github/k.py": "from brain.core.connector_api import KnownItems\n"
             "v = KnownItems()\n",
+            "connectors/github/l.py": "from brain.core.connector_api import LocalRoots\n"
+            "v = LocalRoots(['/srv'])\n",
             **{
                 f"connectors/github/net_{i}.py": source
                 for i, source in enumerate(ASYNC_NETWORK_FORMS.values())
@@ -3012,6 +3086,84 @@ def test_known_construct_rule_is_for_connectors_only(tmp_path: Path) -> None:
     source = "from brain.core.connector_known import KnownItems\n\nv = KnownItems()\n"
     root = build_tree(tmp_path, {"core/x.py": source, "testing/y.py": source})
     assert check_known_construct(root) == []
+
+
+# --- M04-16 criterion 5: connectors never construct the operator's local roots ---------------
+
+LOCAL_ROOTS_BAD = {
+    "LocalRoots(...)": "from brain.core.connector_api import LocalRoots\n\nv = LocalRoots(['/'])\n",
+    "connector_api.LocalRoots(...)": "from brain.core import connector_api\n\n"
+    "v = connector_api.LocalRoots(['/srv'])\n",
+    "module alias": "import brain.core.connector_api as api\n\nv = api.LocalRoots(['/srv'])\n",
+    "name alias": "from brain.core.connector_api import LocalRoots as L\n\nv = L(['/srv'])\n",
+    "re-bound then called": "from brain.core.connector_api import LocalRoots\n\n"
+    "make = LocalRoots\nv = make(['/srv'])\n",
+    "class method": "from brain.core.connector_api import LocalRoots\n\n"
+    "v = LocalRoots.__new__(LocalRoots)\n",
+    "__init__": "from brain.core.connector_api import LocalRoots\n\n\ndef f(v):\n"
+    "    LocalRoots.__init__(v, ['/srv'])\n",
+    "in a default value": "from brain.core.connector_api import LocalRoots\n\n\n"
+    "def f(cls=LocalRoots):\n    return cls(['/srv'])\n",
+    "getattr": "from brain.core import connector_api\n\n"
+    "cls = getattr(connector_api, 'LocalRoots')\n",
+    "getattr of the default": "from brain.core import connector_api\n\n"
+    "f = getattr(connector_api, 'no_local_roots')\n",
+    "no_local_roots": "from brain.core.connector_api import no_local_roots\n\n"
+    "v = no_local_roots()\n",
+    "attribute chain": "from brain.core import connector_api\n\n"
+    "v = connector_api.local_roots.allowed_local_roots(['/srv'])\n",
+    "import the module": "from brain.core import local_roots\n",
+    "import from the module": "from brain.core.local_roots import allowed_local_roots\n",
+    "module by chain": "import brain.core\n\nx = brain.core.local_roots.LocalRoots\n",
+    "the settings mixin": "from brain.core.local_roots_config import LocalRootFields\n",
+    "the testing helper": "from brain.testing.local_roots import local_roots_for\n",
+    "type of the view": "def f(source):\n    return type(source.local_roots)(['/srv'])\n",
+    "__class__ of the view": "def f(source):\n    return source.local_roots.__class__(['/srv'])\n",
+}
+
+
+@pytest.mark.parametrize("source", LOCAL_ROOTS_BAD.values(), ids=LOCAL_ROOTS_BAD.keys())
+def test_local_roots_construct_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/local.py": source})
+    found = check_local_roots_construct(root)
+    assert found
+    assert {v.rule for v in found} == {"local-roots-construct"}
+
+
+LOCAL_ROOTS_GOOD = {
+    "annotations": "from brain.core.connector_api import LocalRoots, Source\n\n\n"
+    "def f(source: Source, view: LocalRoots) -> LocalRoots:\n"
+    "    found: LocalRoots = source.local_roots\n    return found\n",
+    "isinstance": "from brain.core.connector_api import LocalRoots\n\n\n"
+    "def f(x: object) -> bool:\n    return isinstance(x, LocalRoots)\n",
+    "the source's view": "def f(source, root):\n"
+    "    source.local_roots.check(root)\n    return source.local_roots.allows(root)\n",
+    "the refusal": "from brain.core.connector_api import LocalRootRefused\n\n\n"
+    "def f(source, root):\n    try:\n        source.local_roots.check(root)\n"
+    "    except LocalRootRefused:\n        raise\n",
+    "a local variable": "def f(source):\n    local_roots = source.local_roots\n"
+    "    return local_roots\n",
+}
+
+
+@pytest.mark.parametrize("source", LOCAL_ROOTS_GOOD.values(), ids=LOCAL_ROOTS_GOOD.keys())
+def test_local_roots_construct_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/local.py": source})
+    assert check_local_roots_construct(root) == []
+
+
+def test_local_roots_construct_rule_is_for_connectors_only(tmp_path: Path) -> None:
+    source = "from brain.core.local_roots import LocalRoots\n\nv = LocalRoots(['/srv'])\n"
+    root = build_tree(tmp_path, {"core/x.py": source, "testing/y.py": source})
+    assert check_local_roots_construct(root) == []
+
+
+def test_local_roots_construct_rule_reports_file_and_line(tmp_path: Path) -> None:
+    source = "from brain.core.connector_api import LocalRoots as L\n\n\nv = L(['/srv'])\n"
+    root = build_tree(tmp_path, {"connectors/web/m.py": source})
+    assert check_local_roots_construct(root) == [
+        Violation("brain/connectors/web/m.py", 4, "local-roots-construct", "uses the class")
+    ]
 
 
 # --- M08-1 criterion 14: one embeddings adapter, no wire format elsewhere ---------------------
@@ -3873,9 +4025,9 @@ def test_config_rule_fails_on(tmp_path: Path, source: str) -> None:
 
 CONFIG_GOOD = (
     "from brain import __version__\n"
-    "from brain.core import secret_names_policy\n"
+    "from brain.core import trusted_proxy_policy\n"
     "from brain.core.fetch_config import FetchAllow\n"
-    "import brain.core.embeddings_space\n"
+    "import brain.core.embeddings_config\n"
     "from . import __version__ as v\n"
 )
 

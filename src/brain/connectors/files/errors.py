@@ -8,7 +8,13 @@ holds the file name).
 
 from __future__ import annotations
 
-from brain.core.connector_api import ConnectorError, ItemDenied, ItemTooLarge, PermissionUnknown
+from brain.core.connector_api import (
+    ConnectorError,
+    ItemDenied,
+    ItemGone,
+    ItemTooLarge,
+    PermissionUnknown,
+)
 
 
 class ConfigError(ConnectorError):
@@ -46,3 +52,8 @@ def denied() -> ItemDenied:
 
 def no_evidence() -> PermissionUnknown:
     return PermissionUnknown("the file share connector reports no permission evidence")
+
+
+def gone() -> ItemGone:
+    """Only for a ref without a path whose known item is deleted (``docs/work/M04-8.md``)."""
+    return ItemGone("the file was deleted from the file share")

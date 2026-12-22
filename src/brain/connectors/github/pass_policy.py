@@ -5,8 +5,10 @@ Written (decimals with no sign and no leading zero; SHAs 40 or 64 lower-case hex
 
 - ``v3:start``: a new pass;
 - ``v3:repo:<id>``: the repository change of ``<id>`` is reported, its Git part and threads not;
-- ``v3:git:<id>:<old>:<new>:<n>``: the first ``<n>`` (at least 1) entries of ``<id>``'s Git list
-  for ``(old, new)`` are reported; both SHAs ``-`` is malformed;
+- ``v3:git:<id>:<old>:<new>:<n>``: the first ``<n>`` entries of ``<id>``'s Git list for
+  ``(old, new)`` are reported; ``<n>`` 0 (``docs/work/M05-11.md`` decision 2) is the list from its
+  first entry, written right after the sync that gave ``(old, new)``; both SHAs ``-`` is
+  malformed;
 - ``v3:thread:<id>:<number>``: the Git part of ``<id>`` is done, and its threads up to
   ``<number>`` are reported (0: none yet).
 
@@ -15,10 +17,16 @@ M05-8's ``v2:after:<id>:<number>`` (every number, 0 included) as ``v3:repo:<id>`
 repository's Git part and threads are never skipped. Every other value, a malformed one included,
 starts a pass. Nothing here raises.
 
-A file or commit change key is ``gh1:`` and the SHA-256 hex digest of the canonical JSON (no
-whitespace, ASCII) of ``[kind, external_id, source_revision or null, new head or null]``: a replay
-of the same ``(old, new)`` gives the same keys, and a file deleted and re-added later gets a new
-one because the head differs. A thread change key is ``<external id>:<revision>``
+A file or commit change key is chained (``docs/work/M05-12.md`` decision 1, amending M05-4
+decision 8). Its base is ``gh1:`` and the SHA-256 hex digest of the canonical JSON (no
+whitespace, ASCII) of ``[kind, external_id, source_revision or null, new head or null]``. The
+reported key is ``gh2:`` and the same digest of ``[base, previous]``, where ``previous`` is the
+item's last change key or null (``changes_pass.chain_keys``). So a replay of the same
+``(old, new)`` over the same catalog state gives the same keys, and a branch returning to an
+earlier head gives a new one, which the engine does not skip as a replay. ``previous`` is only
+hashed: it may be in any of the engine's key forms and up to the key bound.
+
+A thread change key is ``<external id>:<revision>``
 (``thread_policy``, ``docs/work/M05-8.md`` decision 1): threads are only ever ``added``.
 """
 
@@ -34,6 +42,7 @@ from brain.connectors.github.principal_ids_policy import valid_id
 
 START = "v3:start"
 KEY_PREFIX = "gh1:"
+CHAINED_PREFIX = "gh2:"
 Kind = Literal["start", "repo", "git", "thread"]
 _DECIMAL = r"(0|[1-9][0-9]{0,18})"
 _ID = r"([1-9][0-9]{0,18})"
@@ -42,7 +51,7 @@ _STARTS = frozenset({START, "v1:start", "v2:start"})
 _V1_AFTER = re.compile(rf"v1:after:{_ID}")
 _V2_AFTER = re.compile(rf"v2:after:{_ID}:{_DECIMAL}")
 _REPO = re.compile(rf"v3:repo:{_ID}")
-_GIT = re.compile(rf"v3:git:{_ID}:{_SHA}:{_SHA}:{_ID}")
+_GIT = re.compile(rf"v3:git:{_ID}:{_SHA}:{_SHA}:{_DECIMAL}")
 _THREAD = re.compile(rf"v3:thread:{_ID}:{_DECIMAL}")
 MAX_DECIMAL = 2**63 - 1
 
@@ -104,9 +113,18 @@ def repo_checkpoint(repository_id: int) -> str:
 
 
 def git_checkpoint(repository_id: int, old: str | None, new: str | None, count: int) -> str:
-    if count < 1 or (old is None and new is None):
-        raise ValueError("a Git checkpoint names at least one entry and one head")
+    if count < 0 or (old is None and new is None):
+        raise ValueError("a Git checkpoint names a count and at least one head")
     return f"v3:git:{repository_id}:{old or '-'}:{new or '-'}:{count}"
+
+
+def synced_checkpoint(repository_id: int, heads: tuple[str | None, str | None] | None) -> str:
+    """Where a batch ends right after a sync of ``<id>`` (``docs/work/M05-11.md`` decision 1):
+    its Git list from the first entry when the sync gave no marker (``heads``) and a head that is
+    a SHA, else its threads from the first."""
+    if heads is None or heads == (None, None):
+        return thread_checkpoint(repository_id, 0)
+    return git_checkpoint(repository_id, heads[0], heads[1], 0)
 
 
 def thread_checkpoint(repository_id: int, number: int) -> str:
@@ -124,7 +142,16 @@ def checkpoint_of(position: Position) -> str:
     return START
 
 
+def _digest(prefix: str, value: list[str | None]) -> str:
+    text = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+    return prefix + hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
 def change_key(kind: str, external_id: str, revision: str | None, head: str | None) -> str:
-    """The change key of a file or commit change (module docstring)."""
-    text = json.dumps([kind, external_id, revision, head], ensure_ascii=True, separators=(",", ":"))
-    return KEY_PREFIX + hashlib.sha256(text.encode("ascii")).hexdigest()
+    """The base key of a file or commit change (module docstring)."""
+    return _digest(KEY_PREFIX, [kind, external_id, revision, head])
+
+
+def chained_key(base: str, previous: str | None) -> str:
+    """The reported key: ``base`` chained to the item's ``previous`` key (module docstring)."""
+    return _digest(CHAINED_PREFIX, [base, previous])

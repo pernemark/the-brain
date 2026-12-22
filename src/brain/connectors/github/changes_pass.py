@@ -1,38 +1,62 @@
-"""One ``changes`` batch of the whole connector (``docs/work/M05-4.md`` decision 8).
+"""One ``changes`` batch of the whole connector (``docs/work/M05-4.md`` decision 8, as
+``docs/work/M05-11.md`` decisions 1 and 2 amend it).
 
 Usable repositories (M05-3's rule) in id order; within one repository, its repository change
-(M05-3's form and key), then its Git part (one checked sync, then its Git list), then its thread
-part (``docs/work/M05-8.md``: its issues and pull requests in number order, from listings read only
-when the batch reaches that part). A resume at ``<id>`` (``v3:repo``, ``v3:git``, ``v3:thread``)
-continues there while ``<id>`` is still a usable repository of the inventory, else with the first
-usable repository with a larger id.
+(M05-3's form and key), then its Git part (one checked sync, then, in the next batch, its Git
+list), then its thread part (``docs/work/M05-8.md``: its issues and pull requests in number order,
+from listings read only when the batch reaches that part). A resume at ``<id>`` (``v3:repo``,
+``v3:git``, ``v3:thread``) continues there while ``<id>`` is still a usable repository of the
+inventory, else with the first usable repository with a larger id.
 
 - ``v3:repo:<id>``: the Git part of ``<id>`` runs (a sync).
 - ``v3:git:<id>:<old>:<new>:<n>``: the Git list for ``(old, new)`` is read again without a sync,
-  from the first ``n`` entries on; when the mirror no longer holds both SHAs as commits it reads
-  as ``v3:repo:<id>``. A repository that now has a marker has an empty Git list.
+  from the first ``n`` entries on (``n`` 0: from its first entry); when the mirror no longer holds
+  both SHAs as commits it reads as ``v3:repo:<id>``. A repository that now has a marker has an
+  empty Git list.
 - ``v3:thread:<id>:<number>``: the Git part of ``<id>`` is done and its threads up to
   ``<number>`` are reported: the thread listings are read again and the threads after
   ``<number>`` reported.
 
+**A batch ends right after a sync** (M05-11 decision 1), whatever its outcome, with
+``complete=False``: the Git list of a sync depends on the mirror's head before it, so a page read
+again after the mirror moved could not give the same changes (D8). The changes reported before the
+sync stay in the batch; nothing that depends on the sync is reported in it. The batch ends at
+``v3:git:<id>:<old>:<new>:0`` when the sync gave no marker and ``old`` or ``new`` is a SHA (after
+a recovery from an unrelated history ``old`` is ``-``), else at ``v3:thread:<id>:0``. One sync is
+one call of ``mirror_sync.sync_checked``, a recovery included, so a batch holds at most one.
+
+**The ``:0`` resume** (M05-11 decision 2) is an ordinary ``v3:git:`` resume and adds no reach:
+it lists only from ``r<id>`` of a repository still usable in this batch's inventory, both named
+SHAs must be commits of that key (else it syncs that key, as ``v3:repo:<id>``), the list is the
+diff of those two commits, decision 6's checks run on what is served, and every item gets that
+repository's own evidence. A forged ``:0`` can only pick two commits of the repository's own
+history, which reconcile corrects. A batch the engine does not commit after its sync moved the
+mirror loses that sync's Git diff until the next reconcile (M05-11 decision 4).
+
 Limits: at most :data:`CHANGES_PER_BATCH` changes of every kind (repository, file, commit and
-thread), and at most
-:data:`SYNCS_PER_BATCH` syncs. A sync starts only while the batch has room for one more change and
-for one more sync; otherwise the batch ends at the last reported position (``complete=False``).
-A pass that reaches its end is ``complete=True`` at ``v3:start``.
+thread), and at most :data:`SYNCS_PER_BATCH` syncs (a bound; the batch ends after the first). A
+sync starts only while the batch has room for one more change and for one more sync; otherwise the
+batch ends at the last reported position (``complete=False``). A pass that reaches its end is
+``complete=True`` at ``v3:start``.
+
+**Chained keys** (``docs/work/M05-12.md``): before a batch is returned, the keys of its changes
+from Git lists are chained to each item's last key (:func:`chain_keys`, one ``source.known`` read
+per batch with a Git change). Only ``change_key`` is read from the view, and it is only hashed. A
+view that cannot answer fails the call: no batch is returned, never an unchained key.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 
 from brain.connectors.github import pass_policy as checkpoints
 from brain.connectors.github import repository_policy as repos
 from brain.connectors.github.git_auth import GitCredentials
-from brain.connectors.github.git_items import GitList, resumed_list, synced_list
-from brain.connectors.github.git_target_policy import GitTarget, target
+from brain.connectors.github.git_items import GitList, resumed_list, synced_heads
+from brain.connectors.github.git_target_policy import target
 from brain.connectors.github.inventory import Repository, RestApi, inventory
-from brain.connectors.github.pass_policy import Position
+from brain.connectors.github.pass_policy import Position, chained_key
 from brain.connectors.github.sync_config_policy import SyncSettings
 from brain.connectors.github.thread_listings import (
     lists_threads,
@@ -40,10 +64,19 @@ from brain.connectors.github.thread_listings import (
     thread_change,
     thread_facts,
 )
-from brain.core.connector_api import Change, ChangeBatch, Checkpoint, Source
+from brain.core.connector_api import (
+    MAX_KNOWN_LOOKUP,
+    Change,
+    ChangeBatch,
+    Checkpoint,
+    KnownItems,
+    Source,
+)
 
 CHANGES_PER_BATCH = 500
 SYNCS_PER_BATCH = 50
+if CHANGES_PER_BATCH > MAX_KNOWN_LOOKUP:  # one lookup holds every Git id of a batch
+    raise RuntimeError("a batch may not hold more ids than one lookup takes")
 
 
 @dataclass(repr=False)
@@ -51,6 +84,7 @@ class _Batch:
     checkpoint: str
     changes: list[Change] = field(default_factory=list)
     syncs: int = 0
+    git: list[int] = field(default_factory=list)  # the indexes of the changes from Git lists
 
     def room(self) -> bool:
         return len(self.changes) < CHANGES_PER_BATCH
@@ -61,6 +95,10 @@ class _Batch:
     def report(self, change: Change, checkpoint: str) -> None:
         self.changes.append(change)
         self.checkpoint = checkpoint
+
+    def report_git(self, change: Change, checkpoint: str) -> None:
+        self.git.append(len(self.changes))
+        self.report(change, checkpoint)
 
 
 def repository_change(described: repos.Described) -> Change:
@@ -83,20 +121,6 @@ class _Pass:
     settings: SyncSettings
     credentials: GitCredentials
 
-    async def git_list(
-        self, batch: _Batch, found: GitTarget, resume: Position | None
-    ) -> tuple[GitList, int] | None:
-        """The Git list to report from, and how many of its entries are already reported;
-        None when the batch has no room for the sync it needs."""
-        if resume is not None and resume.kind == "git":
-            listed = await resumed_list(self.source, found, resume.old, resume.new)
-            if listed is not None:
-                return listed, resume.count
-        if not batch.sync_room():
-            return None
-        batch.syncs += 1
-        return await synced_list(self.source, self.client, found, self.credentials), 0
-
     async def repository(
         self, batch: _Batch, repository: Repository, resume: Position | None
     ) -> bool:
@@ -113,19 +137,30 @@ class _Pass:
         return await self.threads(batch, repository, described.path, 0)
 
     async def git(self, batch: _Batch, repository: Repository, resume: Position | None) -> bool:
-        """Report the Git part of ``repository``; True when the batch is full and stops here."""
+        """Report the Git part of ``repository``; True when the batch stops here: it is full, or
+        it ran a sync (module docstring)."""
         found = target(repository.record, repository.id, self.settings.web_origin)
         if isinstance(found, str):
             return False
-        listed = await self.git_list(batch, found, resume)
-        if listed is None:
+        if resume is not None and resume.kind == "git":
+            listed = await resumed_list(self.source, found, resume.old, resume.new)
+            if listed is not None:
+                return self.git_list(batch, repository.id, listed, resume.count)
+        if not batch.sync_room():
             return True
-        git, done = listed
+        batch.syncs += 1
+        heads = await synced_heads(self.source, self.client, found, self.credentials)
+        batch.checkpoint = checkpoints.synced_checkpoint(repository.id, heads)
+        return True
+
+    @staticmethod
+    def git_list(batch: _Batch, repository_id: int, git: GitList, done: int) -> bool:
+        """Report ``git`` after its first ``done`` entries; True when the batch is full."""
         for index, change in enumerate(git.changes[done:], start=done + 1):
             if not batch.room():
                 return True
-            reached = checkpoints.git_checkpoint(repository.id, git.old, git.new, index)
-            batch.report(change, reached)
+            reached = checkpoints.git_checkpoint(repository_id, git.old, git.new, index)
+            batch.report_git(change, reached)
         return False
 
     async def threads(self, batch: _Batch, repository: Repository, full: str, after: int) -> bool:
@@ -145,6 +180,24 @@ class _Pass:
             reached = checkpoints.thread_checkpoint(repository.id, thread.id.number)
             batch.report(thread_change(thread_facts(full, web_origin, thread)), reached)
         return False
+
+
+async def chain_keys(known: KnownItems, changes: list[Change], git: Sequence[int]) -> list[Change]:
+    """``changes`` with the key of each change at an index in ``git`` chained, after one
+    ``lookup`` of their ids (none when ``git`` is empty). A second change of one id chains to the
+    first one's new key."""
+    if not git:
+        return changes
+    ids = list(dict.fromkeys(changes[index].external_id for index in git))
+    found = await known.lookup(ids)
+    last = {external_id: entry.change_key for external_id, entry in found.items()}
+    chained = list(changes)
+    for index in git:
+        change = changes[index]
+        key = chained_key(change.change_key, last.get(change.external_id))
+        chained[index] = replace(change, change_key=key)
+        last[change.external_id] = key
+    return chained
 
 
 async def changes_batch(
@@ -175,5 +228,7 @@ async def changes_batch(
             if repository.id == position.repository_id:
                 resume = position
         if await work.repository(batch, repository, resume):
-            return ChangeBatch(batch.changes, Checkpoint(batch.checkpoint), False)
-    return ChangeBatch(batch.changes, Checkpoint(checkpoints.START), True)
+            changes = await chain_keys(source.known, batch.changes, batch.git)
+            return ChangeBatch(changes, Checkpoint(batch.checkpoint), False)
+    changes = await chain_keys(source.known, batch.changes, batch.git)
+    return ChangeBatch(changes, Checkpoint(checkpoints.START), True)

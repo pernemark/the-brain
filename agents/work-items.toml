@@ -641,8 +641,10 @@ title = "feat(extraction): text, Markdown, HTML and source-code extraction with 
 key = "M07-4"
 issue = 79
 lane = "extraction"
-depends = ["M07-2", "M04-9", "M02-16"]
-shared = ["src/brain/config.py", "compose.yaml"]
+# M07-3: the limits in the record key, required before any adapter writes a record (PR #260 ruling);
+# M07-8: `section=0` and the family `generic` (docs/work/M07-4.md, M07-4 prepare).
+depends = ["M07-2", "M04-9", "M02-16", "M07-3", "M07-8"]
+shared = ["src/brain/config.py", "compose.yaml", "docs/developer-commands.md"]
 title = "feat(extraction): Tika fallback extractor against the Tika service"
 
 [[item]]
