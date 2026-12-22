@@ -173,6 +173,9 @@ any `confluence` source: restriction, space-permission and move changes make no 
 `BRAIN_PERMISSION_FRESHNESS__github` must not exceed the reconcile interval of any `github` source: a permission-only change
 is observed by the `permissions()` reads of reconcile, not by `changes`.
 
+`BRAIN_PERMISSION_FRESHNESS__jira` must not exceed the reconcile interval of any `jira` source: deletions, moves out and
+permission-only changes are observed by reconcile only.
+
 ## Fetch layer (outbound HTTP)
 
 Connectors reach the network only through `Source.fetcher` (M04-1, `brain.core.connector_api.Fetcher`): every hop's URL, port and

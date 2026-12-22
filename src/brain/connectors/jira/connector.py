@@ -5,7 +5,7 @@ that lives for that call only. Log records hold fixed text, counts, reason codes
 codes only, never a key, name, path or body. A value that is never requested (empty, ``.`` or
 ``..``) ends the call with the method's own error.
 
-The factory :func:`create` builds the connector with :data:`UNDOCUMENTED` reads and the platform
+The factory :func:`factory` builds the connector with :data:`UNDOCUMENTED` reads and the platform
 clock: an issue or comment with a security level stays invisible, and nothing is ``public``,
 until the owner settles where level holders and the anonymous setting are read from.
 """
@@ -40,6 +40,15 @@ from brain.core.connector_api import (
 
 logger = logging.getLogger("brain.connectors.jira")
 Clock = Callable[[], datetime]
+
+__all__ = [
+    "CONNECTOR_TYPE",
+    "UNDOCUMENTED",
+    "JiraConnector",
+    "Undocumented",
+    "factory",
+    "platform_clock",
+]
 
 
 def platform_clock() -> datetime:
@@ -181,6 +190,6 @@ def _config_or_unknown(source: Source) -> JiraConfig:
     raise PermissionUnknown("the Jira source config is not valid")
 
 
-def create() -> Connector:
+def factory() -> Connector:
     """The connector with the documented reads only. No I/O, no secret, no registration."""
     return JiraConnector(UNDOCUMENTED, platform_clock)
