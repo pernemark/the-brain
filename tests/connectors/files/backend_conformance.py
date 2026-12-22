@@ -408,10 +408,16 @@ class BackendConformance:
         self, share: ShareUnderTest
     ) -> None:
         async with share.open() as backend:
-            nodes = (await backend.root_access()).nodes
+            for _ in range(20):  # compared only when no other process changed a directory above
+                chain = share.root_chain()
+                nodes = (await backend.root_access()).nodes
+                if share.root_chain() == chain:
+                    break
+            else:
+                pytest.fail("the directories above the root never stood still")
         assert nodes
         assert all(n.kind == "directory" for n in nodes)
-        assert tuple(share.node_key(n) for n in nodes) == share.root_chain()
+        assert tuple(share.node_key(n) for n in nodes) == chain
 
     async def test_root_access_releases_every_handle(self, share: ShareUnderTest) -> None:
         before = share.handles()
