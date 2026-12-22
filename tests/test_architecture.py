@@ -1318,11 +1318,8 @@ XML_SAFETY_KEYWORDS = ("forbid_dtd", "forbid_entities", "forbid_external")
 # embeddings adapter validate); no module they reach may import `brain.config`.
 CONFIG_CORE_MODULES = frozenset(
     {
-        "brain.core.embeddings_endpoint",
-        "brain.core.embeddings_errors",
-        "brain.core.embeddings_space",
+        "brain.core.embeddings_config",
         "brain.core.fetch_config",
-        "brain.core.secret_names_policy",
         "brain.core.trusted_proxy_policy",
     }
 )
@@ -3873,9 +3870,9 @@ def test_config_rule_fails_on(tmp_path: Path, source: str) -> None:
 
 CONFIG_GOOD = (
     "from brain import __version__\n"
-    "from brain.core import secret_names_policy\n"
+    "from brain.core import trusted_proxy_policy\n"
     "from brain.core.fetch_config import FetchAllow\n"
-    "import brain.core.embeddings_space\n"
+    "import brain.core.embeddings_config\n"
     "from . import __version__ as v\n"
 )
 

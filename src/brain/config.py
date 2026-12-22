@@ -16,11 +16,8 @@ from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_v
 from pydantic.functional_validators import PlainValidator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from brain.core import embeddings_endpoint
-from brain.core.embeddings_errors import InvalidEmbeddingSpace
-from brain.core.embeddings_space import EmbeddingSpace
+from brain.core.embeddings_config import EmbeddingsFields
 from brain.core.fetch_config import FetchFields, Seconds, no_bool_number
-from brain.core.secret_names_policy import is_secret_name
 from brain.core.trusted_proxy_policy import Network, trusted_network
 
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
@@ -59,10 +56,11 @@ class MissingSecret(Exception):
     """A secret file is absent or unusable. The message names the file, never a value."""
 
 
-class Settings(BaseSettings, FetchFields):
+class Settings(BaseSettings, FetchFields, EmbeddingsFields):
     """Non-secret service settings. Reads the environment only, never a ``.env`` file.
 
-    The fetch layer's ``fetch_*`` fields are declared in :class:`FetchFields`."""
+    The fetch layer's ``fetch_*`` fields are declared in :class:`FetchFields`, the embeddings
+    service's ``embeddings_*`` fields in :class:`EmbeddingsFields`."""
 
     # `hide_input_in_errors`: a rejected value (an endpoint with a password in it, say) is never
     # repeated in the validation error text.
@@ -148,62 +146,6 @@ class Settings(BaseSettings, FetchFields):
     git_lock_timeout_seconds: Seconds = Field(default=60.0, gt=0, le=600)
     git_max_mirror_bytes: Count = Field(default=4 * 1024**3, ge=1024**2, le=1024**4)
     git_max_processes: Count = Field(default=2, ge=1, le=16)
-
-    # Embeddings (M08-1, spec D7): one operator-configured HTTP service. No default names a model,
-    # a vendor or a host. The credential is the secret file named by `embeddings_credential_ref`.
-    # Fields that may hold text of the deployment are left out of `repr`.
-    embeddings_endpoint: str | None = Field(default=None, repr=False)
-    embeddings_model: str | None = None
-    embeddings_model_version: str | None = None
-    embeddings_dimension: Annotated[int | None, BeforeValidator(no_bool_number)] = None
-    embeddings_query_prefix: str = Field(default="", repr=False)
-    embeddings_document_prefix: str = Field(default="", repr=False)
-    embeddings_batch_size: Annotated[int, BeforeValidator(no_bool_number)] = Field(
-        default=32, ge=1, le=256
-    )
-    embeddings_max_text_chars: Annotated[int, BeforeValidator(no_bool_number)] = Field(
-        default=8192, ge=1, le=100_000
-    )
-    embeddings_timeout_seconds: Seconds = Field(default=30.0, gt=0, le=300)
-    embeddings_max_attempts: Annotated[int, BeforeValidator(no_bool_number)] = Field(
-        default=3, ge=1, le=5
-    )
-    embeddings_credential_ref: str | None = Field(default=None, repr=False)
-
-    @field_validator("embeddings_endpoint")
-    @classmethod
-    def _embeddings_endpoint(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if not embeddings_endpoint.endpoint_ok(value):
-            raise ValueError("embeddings_endpoint is not a valid http or https base URL")
-        return value.rstrip("/") if urlsplit(value).path == "/" else value
-
-    @field_validator("embeddings_credential_ref")
-    @classmethod
-    def _embeddings_credential_ref(cls, value: str | None) -> str | None:
-        if value is not None and not is_secret_name(value):
-            raise ValueError("embeddings_credential_ref is not a valid secret name")
-        return value
-
-    @model_validator(mode="after")
-    def _embeddings_space(self) -> Settings:
-        named = (self.embeddings_model, self.embeddings_model_version, self.embeddings_dimension)
-        if any(item is None for item in named):
-            if self.embeddings_endpoint is not None:
-                raise ValueError("an embeddings endpoint needs a model, a version and a dimension")
-            return self
-        try:
-            EmbeddingSpace(
-                self.embeddings_model or "",
-                self.embeddings_model_version or "",
-                self.embeddings_dimension or 0,
-                self.embeddings_query_prefix,
-                self.embeddings_document_prefix,
-            )
-        except InvalidEmbeddingSpace:
-            raise ValueError("the embeddings model settings are not valid") from None
-        return self
 
     @field_validator("git_mirror_dir", "git_binary")
     @classmethod

@@ -65,3 +65,7 @@ Two rules for the Git mirror store (`docs/work/M05-7.md` decisions 1 and 11). `g
 ### 2026-12-22 (M04-15)
 
 The known-items view (`docs/work/M04-15.md`). `known-construct`: a connector module names `KnownItems` only in an annotation or an `isinstance`/`issubclass` class, and never imports or reaches the engine binding (`brain.core.known_binding`, `brain.core.catalog.known`); it reads `source.known`, which the core builds for each connector call.
+
+### 2026-12-22 (M04-16)
+
+What `brain.config` imports (paragraph 8 of the M09-1 amendment). The embeddings settings moved into the mixin `brain.core.embeddings_config` (`EmbeddingsFields`), so `brain.config` imports it in place of `brain.core.embeddings_endpoint`, `brain.core.embeddings_errors`, `brain.core.embeddings_space` and `brain.core.secret_names_policy`, which it now reaches through the mixin. The rule is unchanged: no module those reach through `brain` imports, transitively, may import `brain.config`.
