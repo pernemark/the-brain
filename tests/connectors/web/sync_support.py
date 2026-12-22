@@ -4,14 +4,16 @@ the real worker against real PostgreSQL and the real object store. Synthetic dat
 ``Rig`` holds the server, the source, the settings and the database; ``worker`` runs
 ``composition.run`` (or ``engine.run_worker``) in a task. Schedules are cron lines of one minute of
 the hour, so a job is "due" at once and its key (``sync:<source>:<time>``) is new each time: no test
-waits for a minute boundary. Every wait is bounded and polls, none sleeps a fixed time.
+waits for a minute boundary. ``CronLines`` counts the minutes back from one instant fixed when it is
+built, so a clock that crosses a minute boundary between two lines cannot give both the same due
+time. Every wait is bounded and polls, none sleeps a fixed time.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -103,9 +105,35 @@ def web_config(server: StaticServer, **extra: Any) -> dict[str, Any]:
     return settings | extra
 
 
-def minute_cron(back: int) -> str:
-    """A cron line for the minute ``back`` minutes ago: due now, with a key of its own."""
-    return f"{(datetime.now(UTC) - timedelta(minutes=back)).minute} * * * *"
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def minute_cron(anchor: datetime, back: int) -> str:
+    """A cron line for the minute ``back`` minutes before ``anchor``: due at once."""
+    return f"{(anchor - timedelta(minutes=back)).minute} * * * *"
+
+
+@dataclass
+class CronLines:
+    """Cron lines that are each due now, with a due time (so a job key) of their own."""
+
+    clock: Callable[[], datetime] = utc_now
+    back: int = 0
+    anchor: datetime = field(init=False)
+    handed: set[datetime] = field(default_factory=set, init=False)
+
+    def __post_init__(self) -> None:
+        self.anchor = self.clock()
+
+    def next_cron(self) -> str:
+        self.back += 1
+        line = minute_cron(self.anchor, self.back)
+        due = previous_at_or_before(line, self.clock())
+        # A repeated job key enqueues nothing: fail here, not after ``BOUND``.
+        assert due not in self.handed, f"cron line {line!r} repeats the due time {due.isoformat()}"
+        self.handed.add(due)
+        return line
 
 
 @dataclass
@@ -117,11 +145,10 @@ class Rig:
     server: StaticServer
     source: sources.Source
     settings: Settings
-    back: int = field(default=0)
+    cron_lines: CronLines = field(default_factory=CronLines)
 
     def next_cron(self) -> str:
-        self.back += 1
-        return minute_cron(self.back)
+        return self.cron_lines.next_cron()
 
     async def schedule(self, *, sync: str | None = None, reconcile: str | None = None) -> None:
         """Set the schedules; ``None`` means no schedule, so nothing of that kind becomes due."""
