@@ -15,7 +15,8 @@ from brain.core.library_logs import QUIET_LOGGERS, quiet_library_logs
 
 def _package(name: str) -> Path:
     spec = find_spec(name)  # finds the package without importing it
-    assert spec is not None and spec.origin is not None
+    assert spec is not None
+    assert spec.origin is not None
     return Path(spec.origin).parent
 
 
