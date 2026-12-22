@@ -32,6 +32,12 @@ OTHER = "text/x-other"
 Hook = Callable[[], Coroutine[Any, Any, None]]
 
 
+def selection(names: str, *, max_bytes: int | None = None, timeout_ms: int = 300_000) -> str:
+    """The selection of the candidates ``names`` under the limits."""
+    size = Settings().max_item_bytes if max_bytes is None else max_bytes
+    return f"{names};limits={size}/{timeout_ms}"
+
+
 def document(word: str) -> bytes:
     """Fake-extractor input for a one-block document that says ``word``."""
     return f"layout lines\nat lines=1\ntext {word}\n".encode()

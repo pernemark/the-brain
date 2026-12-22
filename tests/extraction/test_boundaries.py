@@ -18,7 +18,7 @@ from tests.test_architecture import IO_MODULES, under
 
 PACKAGE = "brain.extraction"
 ROOT = Path(__file__).resolve().parents[2] / "src" / "brain" / "extraction"
-ASYNCIO_MODULES = ("extractor_guard.py", "fake_extractor.py")
+ASYNCIO_MODULES = ("extractor_guard.py", "fake_extractor.py", "slices.py")
 FORBIDDEN_CALLS = ("open", "print", "input", "eval", "exec", "compile")
 DYNAMIC_IMPORTS = ("__import__", "import_module")
 ALLOWED_BRAIN = (
@@ -321,3 +321,14 @@ def test_asyncio_is_imported_by_no_other_real_module() -> None:
         names = [name for name, _ in imported_names(tree) if name and under(name, "asyncio")]
         if names:
             assert path.name in ASYNCIO_MODULES, path.name
+
+
+def test_no_module_imports_an_html_or_xml_parser_or_the_network() -> None:
+    banned = ("html.parser", "xml", "xmlrpc", "defusedxml", "socket", "urllib", "http", "httpx")
+    found = [
+        (path.name, name)
+        for path in ROOT.rglob("*.py")
+        for name, _ in imported_names(ast.parse(path.read_text(encoding="utf-8")))
+        if name and any(under(name, parser) for parser in banned)
+    ]
+    assert found == []

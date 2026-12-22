@@ -1,16 +1,21 @@
-"""Migration 0012: each constraint refuses what breaks it (M07-2 criterion 1)."""
+"""Migrations 0012 and 0015: each constraint refuses what breaks it (M07-2 criterion 1, M07-3
+criterion 1)."""
 
 from __future__ import annotations
 
 import re
+import shutil
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from brain.core.migrate import upgrade
 from brain.extraction.document_policy import FAILURE_REASONS
-from brain.testing.postgres import MIGRATIONS
+from brain.testing import services
+from brain.testing.postgres import MIGRATIONS, temporary_database
 
 Conn = psycopg.Connection[tuple[object, ...]]
 BLOB = "a" * 64
@@ -26,6 +31,13 @@ LINK = (
 )
 
 
+LIMITED = (
+    "INSERT INTO extractions (content_hash, media_type, extractor, extractor_version, status, "
+    "reason, result_hash, max_item_bytes, timeout_ms) "
+    "VALUES (%s, 'text/plain', %s, '1', %s, %s, %s, %s, %s) RETURNING id"
+)
+
+
 def one(conn: Conn, sql: str, *params: object) -> Any:
     row = conn.execute(sql.encode(), params).fetchone()
     assert row is not None
@@ -38,24 +50,23 @@ def refused(conn: Conn, constraint: str, sql: str, *params: object) -> None:
     assert caught.value.diag.constraint_name == constraint
 
 
-@pytest.fixture
-def revisions(pg_conn: Conn) -> list[tuple[UUID, UUID]]:
+def _two_revisions(conn: Conn) -> list[tuple[UUID, UUID]]:
     """Two assets with one fetched revision each: (asset id, revision id)."""
     source = one(
-        pg_conn,
+        conn,
         "INSERT INTO sources (name, connector_type) VALUES ('m07-2', 'fake') RETURNING id",
     )
     made = []
     for name in ("a", "b"):
         asset = one(
-            pg_conn,
+            conn,
             "INSERT INTO assets (source_id, external_id, path) VALUES (%s, %s, %s) RETURNING id",
             source,
             name,
             name,
         )
         revision = one(
-            pg_conn,
+            conn,
             "INSERT INTO asset_revisions (asset_id, source_revision, content_hash, crawl_status) "
             "VALUES (%s, '1', %s, 'fetched') RETURNING id",
             asset,
@@ -65,9 +76,15 @@ def revisions(pg_conn: Conn) -> list[tuple[UUID, UUID]]:
     return made
 
 
+@pytest.fixture
+def revisions(pg_conn: Conn) -> list[tuple[UUID, UUID]]:
+    return _two_revisions(pg_conn)
+
+
 def test_it_is_the_next_migration() -> None:
     names = sorted(path.name for path in MIGRATIONS.glob("*.sql"))
     assert "0012_extraction_records.sql" in names
+    assert "0015_extraction_limits.sql" in names
 
 
 @pytest.mark.parametrize(
@@ -106,7 +123,8 @@ def test_the_reason_list_is_the_failure_reasons(pg_conn: Conn) -> None:
     listed = re.findall(r"'([^']*)'", definition)
     assert sorted(listed) == sorted(FAILURE_REASONS)
     for reason in FAILURE_REASONS:
-        one(pg_conn, RECORD, BLOB, f"x-{reason}", "failed", reason, None)
+        limits = (5, 5) if reason in ("too_large", "timeout") else (None, None)
+        one(pg_conn, LIMITED, BLOB, f"x-{reason}", "failed", reason, None, *limits)
 
 
 @pytest.mark.parametrize(
@@ -153,3 +171,70 @@ def test_deleting_a_revision_deletes_its_link(
     pg_conn.execute("DELETE FROM asset_revisions WHERE id = %s", (revisions[0][1],))
     left = pg_conn.execute("SELECT revision_id FROM revision_extractions").fetchall()
     assert left == [(revisions[1][1],)]
+
+
+MAX_ITEM = 4 * 1024 * 1024 * 1024
+DAY = 86_400_000
+
+
+@pytest.mark.parametrize(
+    ("constraint", "status", "reason", "size", "timeout"),
+    [
+        ("extractions_max_item_bytes_iff_limit", "extracted", None, 5, None),
+        ("extractions_timeout_ms_iff_limit", "extracted", None, None, 5),
+        ("extractions_max_item_bytes_iff_limit", "failed", "corrupt", 5, None),
+        ("extractions_timeout_ms_iff_limit", "failed", "corrupt", None, 5),
+        ("extractions_max_item_bytes_iff_limit", "failed", "too_large", None, 5),
+        ("extractions_timeout_ms_iff_limit", "failed", "too_large", 5, None),
+        ("extractions_max_item_bytes_iff_limit", "failed", "timeout", None, 5),
+        ("extractions_timeout_ms_iff_limit", "failed", "timeout", 5, None),
+        ("extractions_max_item_bytes_range", "failed", "timeout", 0, 5),
+        ("extractions_max_item_bytes_range", "failed", "timeout", MAX_ITEM + 1, 5),
+        ("extractions_timeout_ms_range", "failed", "timeout", 5, 0),
+        ("extractions_timeout_ms_range", "failed", "timeout", 5, DAY + 1),
+    ],
+)
+def test_each_limit_check(
+    pg_conn: Conn,
+    constraint: str,
+    status: str,
+    reason: str | None,
+    size: int | None,
+    timeout: int | None,
+) -> None:
+    result = RESULT if status == "extracted" else None
+    refused(pg_conn, constraint, LIMITED, BLOB, "fake", status, reason, result, size, timeout)
+
+
+def test_the_limits_are_in_the_key(pg_conn: Conn) -> None:
+    failed = (BLOB, "fake", "failed")
+    one(pg_conn, LIMITED, *failed, "corrupt", None, None, None)
+    refused(pg_conn, "extractions_key", LIMITED, *failed, "encrypted", None, None, None)
+    one(pg_conn, LIMITED, *failed, "too_large", None, MAX_ITEM, DAY)
+    refused(pg_conn, "extractions_key", LIMITED, *failed, "timeout", None, MAX_ITEM, DAY)
+    one(pg_conn, LIMITED, *failed, "too_large", None, 1, DAY)
+    one(pg_conn, LIMITED, *failed, "too_large", None, 1, 1)
+
+
+def test_old_limit_failures_and_their_links_are_removed(tmp_path: Path) -> None:
+    before = tmp_path / "before"
+    before.mkdir()
+    for path in MIGRATIONS.glob("*.sql"):
+        if path.name < "0015":
+            shutil.copy(path, before)
+    with temporary_database(services.database_url(), migrate=False) as url:
+        upgrade(before, url)
+        with psycopg.connect(url) as conn:
+            made = _two_revisions(conn)
+            kept = one(conn, RECORD, BLOB, "fake", "extracted", None, RESULT)
+            gone = one(conn, RECORD, BLOB, "other", "failed", "too_large", None)
+            one(conn, RECORD, BLOB, "slow", "failed", "timeout", None)
+            (asset, revision), (other_asset, other_revision) = made
+            conn.execute(LINK.encode(), (revision, asset, "extracted", kept))
+            conn.execute(LINK.encode(), (other_revision, other_asset, "failed", gone))
+        upgrade(MIGRATIONS, url)
+        with psycopg.connect(url) as conn:
+            records = conn.execute("SELECT id FROM extractions").fetchall()
+            links = conn.execute("SELECT revision_id, extraction_id FROM revision_extractions")
+            assert records == [(kept,)]
+            assert links.fetchall() == [(revision, kept)]
