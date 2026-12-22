@@ -5,11 +5,13 @@ decisions 6, 8 and 9; ``docs/work/M05-10.md`` decisions 1 to 3).
   M05-3's repository revision) when the repository has a marker; nothing when the checked head is
   None (an empty repository, or the branch missing on the remote); otherwise every file and
   commit item at the head this call's own sync returned.
-- :func:`resumed_list` and :func:`synced_list`: the Git list of a ``changes`` pass, from the two
-  SHAs of a ``v3:git:`` checkpoint (no sync; None when the mirror no longer holds them, so the
-  caller syncs again) or from a new checked sync.
+- :func:`resumed_list`: the Git list of a ``changes`` pass, from the two SHAs of a ``v3:git:``
+  checkpoint (no sync; None when the mirror no longer holds them, so the caller syncs again).
+- :func:`synced_heads`: one checked sync of a ``changes`` pass, and only its heads: nothing is
+  listed from it in the batch that synced (``docs/work/M05-11.md`` decision 1). The caller ends
+  the batch at a checkpoint from which the next batch lists without a sync.
 
-Each of :func:`discovered_git` and :func:`synced_list` makes one call of
+Each of :func:`discovered_git` and :func:`synced_heads` makes one call of
 ``mirror_sync.sync_checked``, which counts as one sync: ``store.sync`` with
 ``require_related=True``, and at most one recovery from an unrelated history inside it. After a
 recovery the sync's ``old`` is None, so the list is a first listing (``added`` for every file of
@@ -109,11 +111,11 @@ async def resumed_list(
     return await _listed(mirror, found, old, new)
 
 
-async def synced_list(
+async def synced_heads(
     source: Source, client: RestApi, found: GitTarget, credentials: GitCredentials
-) -> GitList:
-    """The Git list after a new checked sync (empty for a marker)."""
+) -> tuple[str | None, str | None] | None:
+    """``(old, new)`` of a new checked sync; None when the sync gave a decision 9 marker."""
     synced = await sync_checked(source, client, found, credentials)
     if isinstance(synced, str):
-        return GitList(None, None, [])
-    return await _listed(synced.mirror, found, synced.old, synced.new)
+        return None
+    return synced.old, synced.new
