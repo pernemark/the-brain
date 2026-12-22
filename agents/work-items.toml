@@ -1212,3 +1212,75 @@ lane = "permissions"
 depends = ["M12-12"]
 security_critical = true
 title = "test(permissions): retired-collection sync test accepts an absent or invisible new item"
+
+# ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
+
+[[item]]
+key = "M13-1"
+issue = 323
+lane = "cross"
+depends = []
+shared = ["docs/adr/README.md"]
+title = "docs: operator console milestone M13 with spec amendment, ADR 0004 and work items"
+
+[[item]]
+key = "M13-2"
+issue = 324
+lane = "core"
+depends = ["M13-1"]
+security_critical = true
+shared = ["src/brain/config.py"]
+title = "feat(core): store and read source credentials the operator enters in the console"
+
+[[item]]
+key = "M13-3"
+issue = 325
+lane = "core"
+depends = ["M13-1"]
+security_critical = true
+title = "feat(core): operator token authenticator for the operator listener"
+
+[[item]]
+key = "M13-4"
+issue = 326
+lane = "core"
+depends = ["M13-1"]
+security_critical = true
+shared = ["migrations/"]
+title = "feat(core): removed sources and the source overview read"
+
+[[item]]
+key = "M13-5"
+issue = 327
+lane = "operations"
+# M12-1: the operator app and its check. M13-2: the credential state needs the stored fields.
+depends = ["M13-2", "M13-3", "M13-4", "M12-1"]
+security_critical = true
+title = "feat(operations): console read API for sources, credential state and runs"
+
+[[item]]
+key = "M13-6"
+issue = 328
+lane = "operations"
+# M12-8: add, bind, dry run and enable are its functions.
+depends = ["M13-2", "M13-4", "M13-5", "M12-8"]
+security_critical = true
+title = "feat(operations): console write API to add, approve, test, switch and remove sources"
+
+[[item]]
+key = "M13-7"
+issue = 329
+lane = "operations"
+# The process is an entry point in brain.worker, beside M12-8's (docs/work/M04-12.md, "For M12-8").
+depends = ["M13-3", "M13-6", "M04-12"]
+security_critical = true
+title = "feat(operations): console web page and the process that serves it"
+
+[[item]]
+key = "M13-8"
+issue = 330
+lane = "infra"
+# M08-10: the Compose worker service, which mounts the source-credential volume read-only.
+depends = ["M13-7", "M08-10"]
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
+title = "build: Compose console service and the source-credential volume"
