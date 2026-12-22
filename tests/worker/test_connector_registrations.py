@@ -1,0 +1,191 @@
+"""Every connector factory is registered in ``brain.worker.connectors`` (M04-12 criterion 2).
+
+The scan reads ``src/brain/connectors/*/connector.py`` with ``ast`` and never imports it; synthetic
+trees in ``tmp_path`` show each rule turning red. Synthetic data only.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from brain.core import connector_api
+from brain.core.connector_api import RegistryError
+from brain.testing.fake_connector import FakeBackend, FakeConnector
+from brain.worker import composition
+from tests.worker.registration_scan import connector_entries, connector_problems
+
+REPO = Path(__file__).resolve().parents[2]
+SRC_BRAIN = REPO / "src" / "brain"
+
+
+def test_every_connector_factory_is_registered() -> None:
+    assert connector_problems(SRC_BRAIN) == []
+    from brain.worker.connectors import CONNECTORS
+
+    modules, problems = connector_entries(SRC_BRAIN / "worker" / "connectors.py", "brain.worker")
+    assert problems == []
+    assert len(CONNECTORS) == len(modules)
+    types = [connector_type for connector_type, _ in CONNECTORS]
+    assert types == sorted(set(types)), "entries in alphabetical order of the type, once each"
+    for (connector_type, factory), name in zip(CONNECTORS, modules, strict=True):
+        module = importlib.import_module(name)
+        assert (connector_type, factory) == (module.CONNECTOR_TYPE, module.factory)
+
+
+def test_scanner_never_imports() -> None:
+    code = textwrap.dedent(
+        """
+        import sys
+        from pathlib import Path
+        from tests.worker.registration_scan import connector_problems, job_scan
+        connector_problems(Path("src/brain"))
+        job_scan(Path("src/brain"))
+        loaded = sorted(m for m in sys.modules if m == "brain" or m.startswith("brain."))
+        print(loaded)
+        assert not any(m.startswith("brain.connectors") for m in loaded), loaded
+        """
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BRAIN_")}
+    env["PYTHONPATH"] = os.pathsep.join([str(REPO), str(REPO / "src")])
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", f"import sys; sys.path[:0] = {[str(REPO)]}\n{code}"],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip() == "[]"
+
+
+# --- synthetic trees ---------------------------------------------------------------------------
+
+HEADER = "from brain.core import connector_api\n"
+
+
+def tree(tmp_path: Path, files: dict[str, str], entries: str = "()") -> Path:
+    root = tmp_path / "brain"
+    for name, source in files.items():
+        path = root / "connectors" / name / "connector.py"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(source))
+    registrations = root / "worker" / "connectors.py"
+    registrations.parent.mkdir(parents=True, exist_ok=True)
+    registrations.write_text(HEADER + textwrap.dedent(entries))
+    return root
+
+
+BOTH = 'CONNECTOR_TYPE = "alpha"\n\ndef factory():\n    return None\n'
+ASYNC = 'CONNECTOR_TYPE = "alpha"\n\nasync def factory():\n    return None\n'
+TYPE_ONLY = 'CONNECTOR_TYPE = "alpha"\n\nclass AlphaConnector:\n    pass\n'
+IMPORTED_TYPE = "from brain.connectors.alpha import CONNECTOR_TYPE\n\ndef factory():\n    pass\n"
+FACTORY_ONLY = "def factory():\n    return None\n"
+NESTED = 'CONNECTOR_TYPE = "alpha"\n\nclass A:\n    def factory(self):\n        pass\n'
+REGISTERED = (
+    "from brain.connectors.alpha import connector as alpha\n"
+    "CONNECTORS = ((alpha.CONNECTOR_TYPE, alpha.factory),)\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "entries", "red"),
+    [
+        pytest.param(BOTH, "CONNECTORS = ()\n", True, id="both-unregistered"),
+        pytest.param(ASYNC, "CONNECTORS = ()\n", True, id="async-factory-unregistered"),
+        pytest.param(IMPORTED_TYPE, "CONNECTORS = ()\n", True, id="imported-type-unregistered"),
+        pytest.param(FACTORY_ONLY, "CONNECTORS = ()\n", True, id="factory-without-type"),
+        pytest.param(TYPE_ONLY, "CONNECTORS = ()\n", False, id="type-only"),
+        pytest.param(NESTED, "CONNECTORS = ()\n", False, id="factory-not-top-level"),
+        pytest.param(BOTH, REGISTERED, False, id="both-registered"),
+        pytest.param(ASYNC, REGISTERED, False, id="async-factory-registered"),
+        pytest.param(TYPE_ONLY, REGISTERED, True, id="entry-names-module-without-factory"),
+    ],
+)
+def test_the_scan_on_synthetic_trees(tmp_path: Path, source: str, entries: str, red: bool) -> None:
+    root = tree(tmp_path, {"alpha": source}, entries)
+    assert bool(connector_problems(root)) is red
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        pytest.param(
+            "from brain.connectors.ghost import connector as ghost\n"
+            "CONNECTORS = ((ghost.CONNECTOR_TYPE, ghost.factory),)\n",
+            id="missing-module",
+        ),
+        pytest.param("CONNECTORS = tuple()\n", id="not-a-literal-tuple"),
+        pytest.param("", id="no-assignment"),
+        pytest.param(
+            "import brain.connectors.alpha.connector as a\n"
+            "from brain.connectors.beta import connector as b\n"
+            "CONNECTORS = ((a.CONNECTOR_TYPE, b.factory),)\n",
+            id="type-and-factory-of-two-modules",
+        ),
+        pytest.param(REGISTERED + "CONNECTORS = CONNECTORS + CONNECTORS\n", id="assigned-twice"),
+        pytest.param(
+            REGISTERED.replace("),)", "), (alpha.CONNECTOR_TYPE, alpha.factory))"),
+            id="registered-twice",
+        ),
+    ],
+)
+def test_a_bad_entry_is_red(tmp_path: Path, entries: str) -> None:
+    root = tree(tmp_path, {"alpha": BOTH, "beta": BOTH.replace("alpha", "beta")}, entries)
+    assert connector_problems(root)
+
+
+def test_both_import_forms_name_the_module(tmp_path: Path) -> None:
+    entries = (
+        "import brain.connectors.alpha.connector\n"
+        "import brain.connectors.beta.connector as beta\n"
+        "CONNECTORS = (\n"
+        "    (brain.connectors.alpha.connector.CONNECTOR_TYPE,"
+        " brain.connectors.alpha.connector.factory),\n"
+        "    (beta.CONNECTOR_TYPE, beta.factory),\n"
+        ")\n"
+    )
+    root = tree(tmp_path, {"alpha": BOTH, "beta": BOTH.replace("alpha", "beta")}, entries)
+    assert connector_problems(root) == []
+
+
+# --- register_connectors -----------------------------------------------------------------------
+
+
+def fake(connector_type: str) -> connector_api.ConnectorFactory:
+    connector = FakeConnector(
+        FakeBackend(),
+        connector_type=connector_type,
+        principal_namespaces=frozenset({connector_type}),
+    )
+    return lambda: connector
+
+
+def test_register_connectors_registers_each_entry_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = f"wa{uuid4().hex[:8]}", f"wb{uuid4().hex[:8]}"
+    calls: list[str] = []
+    real = connector_api.register
+
+    def recording(connector_type: str, factory: connector_api.ConnectorFactory) -> None:
+        calls.append(connector_type)
+        real(connector_type, factory)
+
+    monkeypatch.setattr(connector_api, "register", recording)
+    composition.register_connectors(((second, fake(second)), (first, fake(first))))
+    assert calls == [second, first]
+    assert {first, second} <= connector_api.registered_types()
+
+
+def test_a_duplicate_type_raises_the_core_error_unchanged() -> None:
+    name = f"wd{uuid4().hex[:8]}"
+    with pytest.raises(RegistryError, match="already registered"):
+        composition.register_connectors(((name, fake(name)), (name, fake(name))))
