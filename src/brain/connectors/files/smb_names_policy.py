@@ -1,9 +1,10 @@
 """SMB names, kinds, times and handle names (pure; ``docs/work/M04-20.md`` decision 6).
 
-- A raw name is one component (:func:`component_ok`): a ``str`` that encodes to UTF-16LE with
-  ``surrogatepass`` in 1 to 255 code units, not ``.`` or ``..``, holding no ``\\``, ``/``, ``:``
-  (no alternate data stream) and no NUL. Names from the server are decoded from UTF-16LE with
-  ``surrogatepass`` (:func:`decode`), so a lone surrogate reaches M04-6's escape unchanged.
+- A raw name is one component (:func:`component_ok`): a ``str`` that encodes to UTF-16LE strictly
+  in 1 to 255 code units, not ``.`` or ``..``, holding no ``\\``, ``/``, ``:`` (no alternate
+  data stream) and no NUL. Names from the server are decoded from UTF-16LE with ``surrogatepass``
+  (:func:`decode`), so a lone surrogate reaches M04-6's escape unchanged; the library encodes a
+  path strictly, so such a name is listed ``special`` and never opened.
 - Kinds (:func:`kind`): a reparse point of any tag is ``symlink``; ``OFFLINE``,
   ``RECALL_ON_OPEN``, ``RECALL_ON_DATA_ACCESS`` or ``DEVICE`` is ``special``; a directory is
   ``directory``; anything else ``file``. A listed name that fails the component rule is ``special``.
@@ -45,8 +46,9 @@ SEPARATOR = "\\"
 def component_ok(name: object) -> bool:
     if type(name) is not str or name in ("", ".", "..") or FORBIDDEN & set(name):
         return False
-    try:
-        units = len(name.encode("utf-16-le", "surrogatepass")) // 2
+    try:  # strictly: the library encodes a path without ``surrogatepass``, so a name holding a
+        # lone surrogate can be listed (as ``special``) but never opened
+        units = len(name.encode("utf-16-le")) // 2
     except UnicodeEncodeError:
         return False
     return 1 <= units <= MAX_UNITS

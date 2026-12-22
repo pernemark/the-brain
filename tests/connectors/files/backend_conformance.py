@@ -23,6 +23,7 @@ import pytest
 
 from brain.connectors.files import backend as seam
 from brain.connectors.files.backend import (
+    BackendError,
     Entry,
     ItemAccess,
     NodeAccess,
@@ -56,9 +57,15 @@ class ShareWriter(Protocol):
 Facts = tuple[str, int, int, int, int]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ShareUnderTest:
-    """What every backend supplies (``docs/work/M04-20.md`` decision 15)."""
+    """What every backend supplies (``docs/work/M04-20.md`` decision 15).
+
+    The last three fields record what an SMB server reports less of (decision 15's widening, each
+    named in the M04-20 pull request): whether a symbolic link is listed at all, the kinds a FIFO
+    may be listed as, and the errors reading or describing a FIFO may give. No containment
+    assertion depends on them: a canary never appears and nothing outside the root is returned.
+    """
 
     writer: ShareWriter
     open: Callable[[], AbstractAsyncContextManager[ShareBackend]]
@@ -74,9 +81,12 @@ class ShareUnderTest:
     node_key: Callable[[NodeAccess | NtNodeAccess], object]
     root_chain: Callable[[], tuple[object, ...]]
     operations: Callable[[], int]  # requests (SMB) or system calls (local) made so far
+    links_listed: bool = True
+    fifo_kinds: frozenset[str] = frozenset({"special"})
+    fifo_refusals: tuple[type[BackendError], ...] = (Vanished,)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class PosixShare(ShareUnderTest):
     """The POSIX-only fields (``AccessConformance``)."""
 
@@ -109,12 +119,13 @@ class BackendConformance:
         share.writer.symlink("l", share.outside_dir)
         share.writer.fifo("p")
         entries = await _entries(share)
-        assert {n: e.kind for n, e in entries.items()} == {
-            "f": "file",
-            "d": "directory",
-            "l": "symlink",
-            "p": "special",
-        }
+        kinds = {n: e.kind for n, e in entries.items()}
+        assert kinds.pop("f") == "file"
+        assert kinds.pop("d") == "directory"
+        assert kinds.pop("p") in share.fifo_kinds
+        if share.links_listed:
+            assert kinds.pop("l") in ("symlink", "special")
+        assert kinds == {}
         assert entries["f"].size == len(CONTENT)
         assert entries["f"].links == 1
         assert all(e.same_volume for e in entries.values())
@@ -172,9 +183,11 @@ class BackendConformance:
         share.writer.symlink("inner", "target")
         share.writer.symlink("outer", share.outside_file)
         entries = await _entries(share)
+        assert ("inner" in entries) is share.links_listed
         async with share.open() as backend:
             for name in ("inner", "outer"):
-                for file_id in (entries[name].file_id, entries["target"].file_id):
+                listed = entries[name].file_id if name in entries else share.escape_file_id
+                for file_id in (listed, entries["target"].file_id):
                     with pytest.raises(Vanished):
                         await backend.read_file((name,), file_id, 1000)
 
@@ -194,7 +207,7 @@ class BackendConformance:
         share.writer.fifo("p")
         file_id = (await _entries(share))["p"].file_id
         async with share.open() as backend:
-            with anyio.fail_after(5), pytest.raises(Vanished):
+            with anyio.fail_after(5), pytest.raises(share.fifo_refusals):
                 await backend.read_file(("p",), file_id, 1000)
 
     async def test_never_reads_a_directory(self, share: ShareUnderTest) -> None:
@@ -337,9 +350,15 @@ class BackendConformance:
         async with share.open() as backend:
             with pytest.raises(Vanished):
                 await backend.access(("f",), entries["f"].file_id + 1)
-            for name in ("g", "h", "p", "d"):
+            for name in ("g", "h", "d"):
                 with pytest.raises(Vanished):
                     await backend.access((name,), entries[name].file_id)
+            if entries["p"].kind == "file":  # a server that reports the FIFO as a plain file
+                fifo = await backend.access(("p",), entries["p"].file_id)
+                assert fifo.nodes[-1].kind == "file"
+            else:
+                with pytest.raises(Vanished):
+                    await backend.access(("p",), entries["p"].file_id)
             with pytest.raises(Vanished):
                 await backend.access((), entries["f"].file_id)
             assert (await backend.access(("f",), entries["f"].file_id)).nodes[-1].kind == "file"
@@ -415,7 +434,12 @@ class BackendConformance:
         inner = await _entries(share, ("d",))
         async with share.open() as backend:
             for name in ("f", "d", "l", "k", "p"):
-                assert await backend.stat_path((name,)) == top[name]
+                if name in top:
+                    assert await backend.stat_path((name,)) == top[name]
+                else:
+                    assert not share.links_listed
+                    with pytest.raises(Vanished):
+                        await backend.stat_path((name,))
             assert await backend.stat_path(("d", "g")) == inner["g"]
 
     async def test_stat_path_refuses_what_it_cannot_reach(self, share: ShareUnderTest) -> None:

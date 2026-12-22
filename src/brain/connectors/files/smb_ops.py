@@ -10,7 +10,8 @@ and 8); each blocks the calling thread and closes every handle it opened.
 - ``read_file`` opens the file for attributes and checks it, then opens it again for
   ``FILE_READ_DATA`` and checks that handle again before the first read; it reads in requests of
   at most ``min(max_read_size, READ_CHUNK)`` and at most ``max_bytes + 1`` bytes, compares size
-  and times before and after, and re-checks the chain.
+  and times before the read with those of a third checked open after it (a server may answer
+  from the facts it took at open time), and re-checks the chain.
 - ``access`` and ``root_access`` read each node on its own checked handle: basic information,
   the descriptor (owner, group, DACL; never the SACL), basic information again.
 - ``stat_path`` lists the parent with the name as the pattern and keeps the exact match, so the
@@ -19,13 +20,13 @@ and 8); each blocks the calling thread and closes every handle it opened.
 
 from __future__ import annotations
 
+from brain.connectors.files import backend as seam
 from brain.connectors.files import smb_frame_policy as frames
 from brain.connectors.files import smb_info_calc as info
 from brain.connectors.files import smb_names_policy as names
 from brain.connectors.files import smb_status_policy as statuses
 from brain.connectors.files import smb_wire as w
 from brain.connectors.files.backend import (
-    MAX_DIRECTORY_ENTRIES,
     BackendFailure,
     Entry,
     FileRead,
@@ -62,7 +63,7 @@ def _pages(paths: Paths, handle: bytes, pattern: str) -> list[info.Listed]:
         if page is None:
             raise BackendFailure()
         listed.extend(entry for entry in page if entry.name not in SKIPPED)
-        if len(listed) > MAX_DIRECTORY_ENTRIES:
+        if len(listed) > seam.MAX_DIRECTORY_ENTRIES:
             raise TooLarge()
 
 
@@ -175,9 +176,15 @@ def read_file(paths: Paths, below: tuple[str, ...], file_id: int, max_bytes: int
         if size > max_bytes:
             raise TooLarge()
         content = _content(paths, handle.handle, max_bytes)
-        after, end = _basic(paths, handle.handle), _standard(paths, handle.handle).end_of_file
     finally:
         close_quietly(paths.wire, handle.handle)
+    # A server may answer from the facts it took when the handle was opened (Samba does), so the
+    # facts after the read come from a new checked handle.
+    again = paths.open(below, "file", ATTRIBUTES, file_id)
+    try:
+        after, end = _basic(paths, again.handle), _standard(paths, again.handle).end_of_file
+    finally:
+        close_quietly(paths.wire, again.handle)
     if before != after or size != end or len(content) != size:
         raise Vanished()  # changed during the read
     paths.recheck(below[:-1], ids)
