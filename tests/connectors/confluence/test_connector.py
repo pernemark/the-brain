@@ -12,8 +12,8 @@ from brain.connectors.confluence.connector import (
     UNDOCUMENTED,
     ConfluenceConnector,
     Undocumented,
-    create,
 )
+from brain.connectors.confluence.connector import factory as connector_factory
 from brain.core.connector_api import ItemRef, PermissionUnknown, Registry
 from brain.testing.fake_fetch import ReplayTransport
 
@@ -27,25 +27,30 @@ def _refuse(name: str) -> str:
 
 
 def test_factory_is_cheap() -> None:
-    """``create`` reads no config, no secret and sends nothing; it registers nothing."""
+    """``factory`` reads no config, no secret and sends nothing; registering it in a fresh
+    registry names the type and exactly its namespace."""
     transport = ReplayTransport([])
     source(transport, "ALPHA", secret=_refuse, raw={"anything": "x"})
-    built = create()
+    built = connector_factory()
     assert type(built) is ConfluenceConnector
     assert built.connector_type == "confluence"
     assert built.principal_namespaces == frozenset({"confluence"})
     tree = ast.parse(Path(module.__file__).read_text("utf-8"))
-    found = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "create")
+    found = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "factory")
     names = {n.id for n in ast.walk(found) if isinstance(n, ast.Name)}
     assert names == {"ConfluenceConnector", "UNDOCUMENTED", "platform_clock", "Connector"}
     registry = Registry()
-    registry.register("confluence", create)
-    assert registry.get("confluence")().connector_type == "confluence"
+    registry.register("confluence", connector_factory)
+    checked = registry.get("confluence")()
+    assert checked.connector_type == "confluence"
+    assert checked.principal_namespaces == frozenset({"confluence"})
+    assert registry.types() == frozenset({"confluence"})
+    assert module.CONNECTOR_TYPE == "confluence"
     assert transport.asked == []
 
 
 def test_factory_reads_are_undocumented() -> None:
-    built = create()
+    built = connector_factory()
     assert isinstance(built, ConfluenceConnector)
     assert built._reads is UNDOCUMENTED
     assert type(UNDOCUMENTED) is Undocumented

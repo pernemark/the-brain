@@ -1,4 +1,4 @@
--- 0013_relationship_inference: document vectors and the record of inferred revisions (M09-9;
+-- 0014_relationship_inference: document vectors and the record of inferred revisions (M09-9;
 -- spec D7, D10).
 --
 --   * relationship_vectors: one vector per revision and embedding space, little-endian float32,
