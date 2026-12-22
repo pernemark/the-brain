@@ -328,6 +328,15 @@ depends = ["M02-12", "M04-14"]
 shared = ["migrations/"]
 title = "feat(core): known items of a source for its connector, in the engine and the kit"
 
+# From M04-5's stop (criterion 9, PR #256): the kit's `deleted-not-present` accepts only
+# `ItemGone`; a page deleted because access was lost raises `ItemDenied`. Docs: M04-5 amendment.
+[[item]]
+key = "M04-17"
+issue = 261
+lane = "core"
+depends = ["M04-14"]
+title = "test(core): kit accepts ItemDenied for a deleted id the step lists as denied"
+
 [[item]]
 key = "M05-7"
 issue = 131
