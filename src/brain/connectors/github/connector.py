@@ -62,7 +62,6 @@ from brain.connectors.github.thread_reads import fetch_thread, thread_permission
 from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
-    Connector,
     DiscoveredCollection,
     DiscoveredItem,
     Discovery,
@@ -186,7 +185,7 @@ class GitHubConnector:
         )
 
 
-def factory() -> Connector:
+def factory() -> GitHubConnector:
     """The registered factory (``brain.worker.connectors``): default wiring, no I/O, no secret."""
     return GitHubConnector()
 
