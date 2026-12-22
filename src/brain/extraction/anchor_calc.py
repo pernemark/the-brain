@@ -31,6 +31,7 @@ from brain.extraction.document_policy import MAX_ELEMENTS, MAX_HEADING_LEVEL
 from brain.extraction.errors import InvalidAnchor
 
 MAX_ANCHOR_TEXT = 4_096
+_BAD_LEVELS = "heading levels must be a tuple of integers from 1 to 6"
 _PLAIN = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._")
 _NUMBER = r"[0-9]{1,10}"
 _PAGE = re.compile(rf"page=({_NUMBER})(?:-({_NUMBER}))?")
@@ -148,6 +149,27 @@ def parse_anchor(text: str) -> Anchor:
     return anchor
 
 
+class SectionNumbering:
+    """The section paths of headings given one at a time, in document order (the rule of
+    :func:`section_paths`, for a scanner that meets one heading after another)."""
+
+    def __init__(self) -> None:
+        self._stack: list[tuple[int, tuple[int, ...]]] = []
+        self._counts: dict[tuple[int, ...], int] = {}
+
+    def path(self, level: int) -> tuple[int, ...]:
+        """The path of the next heading, of level 1 to 6."""
+        if type(level) is not int or not 1 <= level <= MAX_HEADING_LEVEL:
+            raise InvalidAnchor(_BAD_LEVELS)
+        while self._stack and self._stack[-1][0] >= level:
+            self._stack.pop()
+        parent = self._stack[-1][1] if self._stack else ()
+        self._counts[parent] = self._counts.get(parent, 0) + 1
+        path = (*parent, self._counts[parent])
+        self._stack.append((level, path))
+        return path
+
+
 def section_paths(levels: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
     """The section path of each heading, for heading levels (1 to 6) in document order.
 
@@ -156,18 +178,6 @@ def section_paths(levels: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
     the path. Appending a heading never changes the path of an earlier one.
     """
     if not is_exactly(levels, tuple) or len(levels) > MAX_ELEMENTS:
-        raise InvalidAnchor("heading levels must be a tuple of integers from 1 to 6")
-    stack: list[tuple[int, tuple[int, ...]]] = []
-    counts: dict[tuple[int, ...], int] = {}
-    paths: list[tuple[int, ...]] = []
-    for level in levels:
-        if type(level) is not int or not 1 <= level <= MAX_HEADING_LEVEL:
-            raise InvalidAnchor("heading levels must be a tuple of integers from 1 to 6")
-        while stack and stack[-1][0] >= level:
-            stack.pop()
-        parent = stack[-1][1] if stack else ()
-        counts[parent] = counts.get(parent, 0) + 1
-        path = (*parent, counts[parent])
-        stack.append((level, path))
-        paths.append(path)
-    return tuple(paths)
+        raise InvalidAnchor(_BAD_LEVELS)
+    numbering = SectionNumbering()
+    return tuple(numbering.path(level) for level in levels)

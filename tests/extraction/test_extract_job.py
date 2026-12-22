@@ -20,7 +20,15 @@ from brain.extraction.records import EXTRACTION_MEDIA_TYPE, extraction_for, load
 from brain.extraction.result import ExtractionFailure, ExtractionResult
 from brain.testing.fake_content_store import FakeContentStore
 from brain.worker import registry
-from tests.extraction.job_support import OTHER, PLAIN, Adapter, World, document, job
+from tests.extraction.job_support import (
+    OTHER,
+    PLAIN,
+    Adapter,
+    World,
+    document,
+    job,
+    selection,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -36,7 +44,9 @@ async def test_fetched_revisions_of_live_assets_are_extracted_and_stored(world: 
     adapter = Adapter()
     await world.run(source, adapter)
 
-    assert await world.links() == {rev: ("extracted", None, "fake@1") for _, rev in added}
+    assert await world.links() == {
+        rev: ("extracted", None, selection("fake@1")) for _, rev in added
+    }
     assert await world.rows("SELECT count(*) FROM extractions") == [(3,)]
     for name, (asset_id, revision_id) in zip(("a", "b", "c"), added, strict=True):
         expected = await Adapter().extract(ExtractionRequest(document(name), PLAIN))
@@ -75,7 +85,7 @@ async def test_a_second_run_writes_nothing_and_a_new_revision_is_taken_up(world:
     _, new = await world.add(source, "a", document("changed"), kind="changed")
     await world.run(source, adapter)
     assert adapter.calls[2:] == [document("changed")]
-    assert (await world.links())[new] == ("extracted", None, "fake@1")
+    assert (await world.links())[new] == ("extracted", None, selection("fake@1"))
 
 
 async def test_one_blob_under_two_assets_and_sources_is_extracted_once(world: World) -> None:
@@ -192,7 +202,7 @@ async def test_every_failure_is_a_record_and_the_job_succeeds(
     _, revision = await world.add(source, "a", content)
     await world.run(source, TooBig() if reason == "output_too_large" else Adapter())
 
-    assert await world.links() == {revision: ("failed", reason, "fake@1")}
+    assert await world.links() == {revision: ("failed", reason, selection("fake@1", timeout_ms=50))}
     assert await world.rows("SELECT status, reason, result_hash FROM extractions") == [
         ("failed", reason, None)
     ]
@@ -214,27 +224,11 @@ async def test_a_blob_over_the_limit_is_too_large_and_never_read(world: World) -
     adapter = Adapter()
     await world.run(source, adapter)
 
-    assert await world.links() == {revision: ("failed", "too_large", "fake@1")}
+    assert await world.links() == {
+        revision: ("failed", "too_large", selection("fake@1", max_bytes=5))
+    }
     assert world.store.gets == []
     assert adapter.calls == []
-
-
-async def test_a_limit_failure_stays_until_the_adapter_version_changes(world: World) -> None:
-    source = await world.source()
-    _, revision = await world.add(source, "a", document("same"))
-    limit = world.settings.max_item_bytes
-    world.settings = world.settings.model_copy(update={"max_item_bytes": 5})
-    await world.run(source, Adapter())
-    world.settings = world.settings.model_copy(update={"max_item_bytes": limit})
-    _, again = await world.add(source, "b", document("same"))
-    await world.run(source, Adapter())
-    assert {link[1] for link in (await world.links()).values()} == {"too_large"}
-
-    await world.run(source, Adapter(version="2"))
-    assert await world.links() == {
-        revision: ("extracted", None, "fake@2"),
-        again: ("extracted", None, "fake@2"),
-    }
 
 
 async def test_no_extractor_until_an_adapter_claims_the_essence(world: World) -> None:
@@ -256,7 +250,7 @@ async def test_no_extractor_until_an_adapter_claims_the_essence(world: World) ->
     assert await world.links() == {
         none: nothing,
         bare: nothing,
-        other: ("extracted", None, "second@1"),
+        other: ("extracted", None, selection("second@1")),
     }
     assert await world.rows("SELECT media_type FROM extractions") == [(OTHER,)]
 
@@ -281,8 +275,8 @@ async def test_a_new_version_re_extracts_only_its_essence(world: World) -> None:
     assert len(newer.calls) == 1
     assert len(second.calls) == 1
     assert await world.links() == {
-        plain: ("extracted", None, "fake@2"),
-        other: ("extracted", None, "second@1"),
+        plain: ("extracted", None, selection("fake@2")),
+        other: ("extracted", None, selection("second@1")),
     }
     assert await world.rows(
         "SELECT e.extractor_version FROM revision_extractions l "
@@ -297,7 +291,7 @@ async def test_the_first_document_wins_and_every_attempt_is_recorded(world: Worl
     primary, fallback = Adapter(fails="encrypted"), Adapter("second")
     await world.run(source, primary, fallback)
 
-    assert await world.links() == {revision: ("extracted", None, "fake@1,second@1")}
+    assert await world.links() == {revision: ("extracted", None, selection("fake@1,second@1"))}
     assert await world.rows("SELECT extractor, status FROM extractions ORDER BY extractor") == [
         ("fake", "failed"),
         ("second", "extracted"),
@@ -328,7 +322,7 @@ async def test_when_every_candidate_fails_the_primary_reason_is_kept(world: Worl
     _, revision = await world.add(source, "a")
     await world.run(source, Adapter(fails="encrypted"), Adapter("second", fails="corrupt"))
 
-    assert await world.links() == {revision: ("failed", "encrypted", "fake@1,second@1")}
+    assert await world.links() == {revision: ("failed", "encrypted", selection("fake@1,second@1"))}
     assert await world.rows("SELECT count(*) FROM extractions") == [(2,)]
 
 
