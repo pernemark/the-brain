@@ -18,8 +18,10 @@ Read from ``source.config`` on every call, never cached. Keys (ASCII):
 
 Anything else (an unknown key, a missing required key, a value of the wrong exact type or one that
 fails its rule) raises :class:`~brain.connectors.files.errors.ConfigError`, whose fixed text names
-no value. The source configuration's author is trusted to choose a root; an operator allow-list of
-roots is a follow-up (M12).
+no value. The root must also lie under the operator's local roots (``source.local_roots``,
+``BRAIN_LOCAL_ROOTS``, M04-16): ``backend.open_backend`` checks it with exactly the string parsed
+here before any I/O on it, and the local backend refuses a mount point below the covering allowed
+root (``docs/work/M04-10.md`` decisions 2 and 3).
 """
 
 from __future__ import annotations

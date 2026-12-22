@@ -19,6 +19,12 @@ and :meth:`end_access` (the conftest wraps ``local_access.access``), and never o
 not closed; only with exactly :data:`PROC_FLAGS`, read for at most bound + 1 bytes in all (each
 size asked for plus the bytes already returned), and closed before the call ends. Every ``/proc``
 open is recorded in :attr:`events` with the descriptors open at that moment.
+
+When a root is opened (``docs/work/M04-10.md`` decision 3), between :meth:`begin_mount_check` and
+:meth:`end_mount_check` (the conftest wraps ``local_volume.same_mount``), only
+``/proc/self/fdinfo/<n>`` is allowed, under the same rules: once per ``<n>`` for a descriptor the
+backend holds from ``os.open``, with :data:`PROC_FLAGS`, bounded and closed before the check ends;
+each is recorded in :attr:`events` as ``("mount", path, open fds)``.
 """
 
 from __future__ import annotations
@@ -66,6 +72,7 @@ class OsRecorder:
         self.opened: set[int] = set()  # every descriptor from ``open`` not yet closed
         self.checked_any: set[int] = set()  # of those, the ``fstat``-ed ones
         self.in_access = False
+        self.in_mount_check = False
         self.proc_seen: set[str] = set()  # ``/proc`` paths opened in this ``access`` call
         self.proc_fds: dict[int, list[Any]] = {}  # descriptor -> [path, bound, bytes returned]
         self.events: list[tuple[str, str, frozenset[int]]] = []  # ("proc", path, open fds)
@@ -185,6 +192,18 @@ class OsRecorder:
         if still_open:
             self._bad("a /proc file left open after the access call")
 
+    def begin_mount_check(self) -> None:
+        with self.lock:
+            self.in_mount_check = True
+            self.proc_seen = set()
+
+    def end_mount_check(self) -> None:
+        with self.lock:
+            self.in_mount_check = False
+            still_open = list(self.proc_fds)
+        if still_open:
+            self._bad("a /proc file left open after the mount check")
+
     def _attribute_target(self, call: str, path: Any, follow_symlinks: bool) -> None:
         number = -1
         if type(path) is str and path.startswith(PROC) and path[len(PROC) :].isdigit():
@@ -233,13 +252,17 @@ class OsRecorder:
     def _open_proc(self, path: str, flags: int) -> int:
         self.calls.append(("open", path))
         with self.lock:
-            active = self.in_access
+            fdinfo_only = self.in_mount_check and not self.in_access
+            active = self.in_access or self.in_mount_check
             repeated = path in self.proc_seen
             self.proc_seen.add(path)
-            self.events.append(("proc", path, frozenset(self.opened)))
+            phase = "mount" if fdinfo_only else "proc"
+            self.events.append((phase, path, frozenset(self.opened)))
         bound = self._proc_bound(path)
         if not active:
             self._bad("a /proc open outside an access call")
+        if fdinfo_only and not path.startswith(FDINFO):
+            self._bad("a /proc file other than fdinfo in the mount check")
         if bound is None:
             self._bad("a /proc file outside the allow-list")
         if repeated:

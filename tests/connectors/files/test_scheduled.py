@@ -290,6 +290,7 @@ async def _world(
         scheduler_tick_seconds=1,
         content_store_endpoint=endpoint,
         content_store_bucket=name,
+        local_roots=[str(root)],
     )
     store_secrets(
         tmp_path / "secrets",

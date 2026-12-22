@@ -27,7 +27,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from brain.connectors.files import config_policy
+from brain.connectors.files import config_policy, roots_policy
+from brain.connectors.files.errors import RootUnavailable
 from brain.core.connector_api import Source
 
 Kind = Literal["file", "directory", "symlink", "special"]
@@ -157,10 +158,19 @@ class ShareBackend(Protocol):
 @asynccontextmanager
 async def open_backend(source: Source) -> AsyncIterator[ShareBackend]:
     """The backend ``source.config["backend"]`` names, released on exit (also on error and
-    cancellation). Raises the connector's config error for a configuration it refuses."""
+    cancellation). Raises the connector's config error for a configuration it refuses.
+
+    For the local backend the configured root is checked against the operator's local roots
+    (``source.local_roots.check``, ``docs/work/M04-10.md`` decision 2) with exactly the string that
+    will be opened, before any I/O on it: a root outside the list raises the core's
+    ``LocalRootRefused``, unchanged."""
     config = config_policy.parse(source.config)
+    source.local_roots.check(config.root)
+    covering = roots_policy.covering(config.root, source.local_roots.allows)
+    if covering is None:  # never once ``check`` passed: the root itself is allowed
+        raise RootUnavailable
     # The only place that knows the local backend (``test_seam.py``).
     from brain.connectors.files import local_backend
 
-    async with local_backend.open_local(config.root) as backend:
+    async with local_backend.open_local(config.root, roots_policy.depth(covering)) as backend:
         yield backend

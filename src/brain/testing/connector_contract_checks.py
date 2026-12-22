@@ -125,22 +125,28 @@ class Checks:
 
     async def item(self, connector: Connector, step: Step, change: Change) -> None:
         if change.kind == "deleted":
-            await self._deleted(connector, change.ref)
+            await self._deleted(connector, step, change.ref)
             await self.permissions(connector, step, change.external_id, deleted=True)
             return
         await self.fetch(connector, step, change.ref)
         await self.permissions(connector, step, change.external_id, deleted=False)
 
-    async def _deleted(self, connector: Connector, ref: ItemRef) -> None:
+    async def _deleted(self, connector: Connector, step: Step, ref: ItemRef) -> None:
+        """Rule ``deleted-not-present``: ``fetch`` raises ``ItemGone``, or ``ItemDenied`` where
+        this step lists the id in ``denied``."""
         label = self.label(ref.external_id)
+        accepted: tuple[type[ConnectorError], ...] = (ItemGone,)
+        names = "ItemGone"
+        if ref.external_id in step.denied:
+            accepted, names = (ItemGone, ItemDenied), "ItemGone or ItemDenied"
         try:
             await connector.fetch(self.source, ref)
-        except ItemGone:
+        except accepted:
             return
         except Exception:
             raise ContractFailure(
                 "deleted-not-present",
-                f"fetch of deleted {label} raised an exception other than ItemGone",
+                f"fetch of deleted {label} raised an exception other than {names}",
             ) from None
         raise ContractFailure("deleted-not-present", f"deleted {label} was fetched as present")
 
