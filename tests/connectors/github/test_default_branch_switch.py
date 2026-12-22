@@ -93,9 +93,9 @@ async def logged(built: Cycle, external_id: str) -> list[str]:
     return await built.keys(external_id) if found else []
 
 
-async def switch(built: Cycle, branch: str, *, replayed: int = 0) -> list[Change]:
+async def switch(built: Cycle, branch: str) -> list[Change]:
     """One engine sync after the default branch is ``branch``: every Git change is applied under
-    a key the item had not logged, and the run counts ``replayed`` changes."""
+    a key the item had not logged, and the run counts no replayed change."""
     built.default_branch(branch)
     before = {external_id: await logged(built, external_id) for external_id in (A, B, BOTH)}
     built.spied.reported.clear()
@@ -112,7 +112,7 @@ async def switch(built: Cycle, branch: str, *, replayed: int = 0) -> list[Change
         "SELECT counts FROM sync_runs WHERE source_id = %s ORDER BY started_at DESC LIMIT 1",
         built.rig.source_id,
     )
-    assert counts.get("replayed", 0) == replayed, counts
+    assert counts.get("replayed", 0) == 0, counts
     return reported
 
 
@@ -128,9 +128,8 @@ async def test_switch_away_and_back(built: Cycle) -> None:
     assert await built.holds(B, b"b\n")
     assert await built.holds(BOTH, b"of B\n")
 
-    # The one replay is the repository item: its key is a hash of its state (M05-3), which is
-    # the first pass's again. No Git change is replayed.
-    back = await switch(built, "main", replayed=1)
+    # The repository item is in its first state again: its key is chained (M05-16), no replay.
+    back = await switch(built, "main")
     assert files(back) == {A: "added", B: "deleted", BOTH: "added"}
     assert await built.deleted(B)
     assert not await built.deleted(A)
