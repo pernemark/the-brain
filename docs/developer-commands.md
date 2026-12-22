@@ -122,8 +122,8 @@ The worker records a failure by class name only if it is an ASCII identifier of 
 `python -m brain.worker` is the second process of the image (the first is `python -m brain.api`). It runs `brain.core.engine.serve`
 (the scheduler, the worker and the queue maintenance) with every connector type of `src/brain/worker/connectors.py` and every
 pipeline job handler of `src/brain/worker/registry.py`. It takes no arguments; settings come from `BRAIN_*` variables and secrets
-from files in `BRAIN_SECRETS_DIR`, as for the API. There is no Compose `worker` service yet (status "Follow-ups"); run it by hand
-against the dev stack or your own test services, with the migrations applied:
+from files in `BRAIN_SECRETS_DIR`, as for the API. In the dev stack it is the Compose `worker` service (M08-10, below); run it by
+hand against the dev stack or your own test services, with the migrations applied:
 
 ```bash
 # DIR holds database_password, content_store_access_key and content_store_secret_key (copies of the dev stack's
@@ -288,7 +288,7 @@ files under `BRAIN_SECRETS_DIR` (default `/run/secrets`), never from environment
 
 ```bash
 scripts/dev/make-dev-secrets.sh                  # random dev secrets in secrets/ (git-ignored); safe to run again
-BRAIN_UID=$(id -u) docker compose up -d --wait   # brain, postgres, opensearch, s3; returns when all are healthy
+BRAIN_UID=$(id -u) docker compose up -d --wait   # every service; returns when all are healthy and the one-shots exited 0
 docker compose down -v                           # stop and delete the stack's data
 ```
 
@@ -304,7 +304,26 @@ docker compose down -v                           # stop and delete the stack's d
   property the image is built for. It is acceptable only for this local dev stack. The recommended way is a non-root user who owns
   `secrets/`; only that user's ID needs to read the 0600 files.
 - Services (all pinned to a version tag; ports are published on `127.0.0.1` only): `s3-init` is a one-shot service that creates the
-  content store bucket and exits 0; `brain` starts after it.
+  content store bucket and exits 0; `brain` starts after it. `migrate` is a one-shot that runs `python -m brain.core.migrate upgrade`
+  from the image (idempotent) and exits 0.
+- `worker` (M08-10) is `python -m brain.worker` from the same image, user, read-only root and secrets as `brain`, with no published
+  port and only `BRAIN_DATABASE_HOST` and `BRAIN_CONTENT_STORE_ENDPOINT` set. It starts after `postgres` and `s3` are healthy and
+  `s3-init`, `migrate` and `spool-init` exited 0. Its healthcheck checks that PID 1 is `python -m brain.worker` (it has no HTTP
+  endpoint; readiness through the job heartbeat is M12's); a worker that refuses to start exits 2, so `up --wait` fails. It has no
+  Git mirror volume yet, so the GitHub connector and the code index job do nothing in Compose (status "Follow-ups").
+- **The Zoekt archive indexer** (M08-10; the spool contract is `docs/work/M08-5.md` decision 3). The worker writes index requests
+  `<name>.<snapshot>.tar` and removal requests `<name>.delete` (`<name>` is `brain-<source UUID>-r<id>`) into the `zoekt-spool`
+  volume at `/data/spool`, each as a dot file renamed into place. `zoekt-indexer` runs `scripts/zoekt-indexer/indexer.sh /data/spool
+  /data/index` in the pinned Zoekt image: every 2 s it deletes every entry that is a link, not a regular file or not a valid name,
+  takes the newest request per name (on a tie a `.delete` beats a `.tar`), runs `zoekt-archive-index -incremental=false -disable_ctags
+  -name <name> -branch brain -commit <snapshot> -index /data/index <file>` (timeout 600 s, output discarded) or deletes
+  `<name>_v*.zoekt` and their `.meta`, and deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
+  with a validated name. Before every pass it checks the spool (a directory, not a link, writable, no sticky bit, nothing for
+  others) and exits 1 otherwise. `spool-init` (one-shot, root with no capability) runs `indexer.sh --init /data/spool`: `chmod 2770`,
+  then it requires owner 0, group 0, mode 2770, else exits 1, and neither the worker nor the indexer starts. The indexer runs as the
+  image's user plus group 0 (`group_add`), so it reads and deletes the worker's group-0 files. Only `spool-init`, `worker` and
+  `zoekt-indexer` mount the spool; only `zoekt-indexer` and the `zoekt-index` tool write the index (`zoekt` mounts it read-only).
+  `docker compose logs zoekt-indexer` shows what it did.
   `brain` 8000; `postgres` 16 on 5432 (user `brain`, database `brain`); `opensearch` 3.x single node on 9200 with the
   security plugin off (acceptable only because it is loopback-only); `s3` (SeaweedFS) on 8333. Each has a
   healthcheck and `brain` starts only when the other three are healthy. `samba`, `tika` and `zoekt` (below) start with the
@@ -325,12 +344,14 @@ without Docker):
 scripts/dev/test-check-pinned-images.sh && scripts/dev/test-check-containers.sh && scripts/dev/test-make-dev-secrets.sh
 scripts/dev/test-check-compose-services.sh                                # the configuration check, on synthetic JSON
 scripts/dev/test-check-jvm-heaps.sh                                       # Tika's forked-JVM heap check, on a fake /proc tree
+scripts/dev/test-zoekt-indexer.sh                                         # the indexer with a stub zoekt-archive-index (non-root; dash or sh)
 docker compose --profile tools config --images | scripts/dev/check-pinned-images.sh   # every image has a tag other than latest, or a digest
 docker compose --profile tools config --format json | scripts/dev/check-compose-services.sh   # see below
 docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh  # the stack: ports on 127.0.0.1 only; no PASSWORD/SECRET/TOKEN/... variable
 docker inspect <container> | scripts/dev/check-containers.sh --read-only # also: HostConfig.ReadonlyRootfs is true
 docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh --limits   # also: a memory and a CPU limit (Memory, NanoCpus above 0)
 scripts/dev/check-build-context.sh                                       # the build context holds no secrets/ or .env* file
+scripts/dev/smoke-zoekt-indexer.sh                                       # the running stack: a synthetic request indexed, found, removed
 ```
 
 `check-pinned-images.sh` treats a registry port as a port, not a tag: `localhost:5000/img` is unpinned, `registry.example:5000/team/img:1.2`
@@ -360,29 +381,30 @@ HTTP request) and `ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963` 
 tags, this tag is one build's timestamp and commit and does not move). Docker Hub is anonymous and rate-limited per address: a `429` on a pull means wait, not that the image is gone.
 
 **Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 384 MiB, `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
-`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB; the default stack adds up to 4992 MiB; no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
+`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 6400 MiB (the one-shots: `s3-init` 128 MiB, `migrate` 256 MiB, `spool-init` 32 MiB); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
 `docker stats --no-stream` after a run shows the peak against each limit. `check-compose-services.sh` (needs `jq`; `test-check-compose-services.sh` runs it on synthetic JSON without Docker) fails, naming the service and the rule
 and never a value, when any service has an image without an exact version tag or digest (`latest`, `main`, `3` and `3.2` are floating; `postgres`, `chrislusf/seaweedfs` and `quay.io/samba.org/samba-server` are exact at two numbers,
-listed in the script), a published port not on `127.0.0.1`, `privileged`, `network_mode: host`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
+listed in the script), a published port not on `127.0.0.1`, `privileged`, `volumes_from`, `devices`, a `host`, `service:` or `container:` value of `pid`, `ipc`, `network_mode`, `userns_mode`, `uts` or `cgroup`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
 `/run/secrets` is allowed), a `-full` image tag (Tika's OCR and GIS extras), a capability added outside the list in the script (only `samba` adds any: `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`), or, for the
-hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, a writable root file system (the services that are read-only in `compose.yaml`) or a configuration directory or the Zoekt index of
-`zoekt` that is not mounted read-only; or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit. No input fails.
+hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, or a writable root file system (the services that are read-only in `compose.yaml`); or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit.
+It also holds three **allowlists** (M08-10 decision 6), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every secret file is directly under `secrets/`. **A new service, mount or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
 
-**Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika` and `zoekt` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
-fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600) and the Zoekt index directory, and prints the `BRAIN_TEST_*` variables below. On a shared machine, agents use it
+**Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika`, `zoekt` and `zoekt-indexer` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
+fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600), the Zoekt index directory and the indexer's spool (mode 0700), and prints the `BRAIN_TEST_*` variables below. `zoekt` and
+`zoekt-indexer` run as your own user and group there, so what your tests write into the spool and the index is readable and removable by both; the indexer needs no `spool-init` and no image build. On a shared machine, agents use it
 with a suffix of their own instead of `docker compose up` with the default project (which clashes on fixed ports and names), and run `down` when done:
 
 ```bash
 eval "$(scripts/dev/test-services.sh up mytask)"   # project brain-mytask; or without a suffix for a random one (printed on a # line)
-scripts/dev/check-test-env.sh                      # every variable is set, Tika, Zoekt and an SMB login (password file) answer
+scripts/dev/check-test-env.sh                      # every variable is set (the spool a 0700 directory of yours), Tika, Zoekt and an SMB login answer
 uv run pytest
 scripts/dev/test-services.sh down mytask           # removes the containers, volumes, network and the temporary directory
 ```
 
 `smoke-stand-ins.sh` (the behaviour of the three services on the running dev stack: login, write, wrong password, anonymous, guest and SMB1 refused, an NT ACL for a synthetic group set and read back;
 Tika's version and text extraction, no `/pipes`, no fetch header, the heap limits (`scripts/dev/tika/check-jvm-heaps.sh` in the container: every forked JVM, found by its first argument ending in `/java`, has exactly `-Xmx512m`, and at least one exists; the server has `-Xmx256m`); a synthetic Git repository indexed with `zoekt-index` and found through the published port, and an absent identifier not found),
-`check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, the `tools` profile included; reports found or not found, never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs) and `smoke-test-services.sh` (two
-`test-services.sh` runs at once: different ports and passwords, both answer, both leave nothing behind) are the `compose-smoke` steps for these services.
+`check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, the `tools` profile included; reports found or not found, never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs), `smoke-zoekt-indexer.sh` (the spool is 2770 group 0 in the worker; a synthetic request written in the worker by the M08-5 rule, with group 0, is indexed within 60 s and found in `brain-<uuid>-r<id>` at its snapshot through Zoekt's port, and a `.delete` removes it; `brain` has no `/data/spool`; `zoekt` cannot write `/data/index`) and `smoke-test-services.sh` (two
+`test-services.sh` runs at once: different ports, passwords and spools, both answer, each indexer indexes and removes a request the host user writes into its spool, `check-test-env.sh` fails without the spool variable, both leave nothing behind) are the `compose-smoke` steps for these services.
 
 ## Backend test shards in CI (M01-10)
 
@@ -404,7 +426,7 @@ eval "$(scripts/dev/test-env.sh)" && uv run pytest
 ```
 
 `scripts/dev/test-env.sh` prints `export` lines built from `secrets/` for the running dev stack (including the Samba and Tika variables; the Zoekt
-variables come only from `scripts/dev/test-services.sh`, because the dev stack's index is a named volume); the output contains
+variables come only from `scripts/dev/test-services.sh`, because the dev stack's index and spool are named volumes); the output contains
 secrets, so use it only with `eval`. The CI `ci` job sets the same variables for its throwaway service containers, using
 fixed synthetic values (commented in `.github/workflows/ci.yml`). Backend tests skip when a variable is unset locally and
 fail in CI (`brain.testing.services` reads them: a missing variable skips the test locally and fails it when `CI=true`).
@@ -436,6 +458,7 @@ built by hand from some other string is not checked, so take the URL from `servi
 | `BRAIN_TEST_TIKA_URL` | Base URL of the Tika server (`GET /version`, `PUT /tika`) |
 | `BRAIN_TEST_ZOEKT_URL` | Base URL of the Zoekt web server (`GET /healthz`, `POST /api/search`) |
 | `BRAIN_TEST_ZOEKT_INDEX_DIR` | A host directory the tests may write index shards into, which that Zoekt web server serves (from `test-services.sh` only) |
+| `BRAIN_TEST_ZOEKT_SPOOL_DIR` | The spool of that run's `zoekt-indexer` (mode 0700, yours): requests written into it by the M08-5 rule are indexed into `BRAIN_TEST_ZOEKT_INDEX_DIR` or removed from it (from `test-services.sh` only) |
 
 Agent framework:
 
