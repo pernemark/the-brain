@@ -265,8 +265,12 @@ jobs:
       # fails.
       - name: Pytest
         env:
-          SHARD_PATHS: ${{ matrix.paths }}
-        run: uv run pytest $SHARD_PATHS -rs --durations=30 --junitxml="$RUNNER_TEMP/junit-${{ matrix.slug }}.xml"
+          SHARD_ARGS: ${{ matrix.args }}
+        run: |
+          set -euo pipefail
+          : "${SHARD_ARGS:?the shard has no pytest selection}"
+          uv run pytest $SHARD_ARGS -rs --durations=30 \
+            --junitxml="$RUNNER_TEMP/junit-${{ matrix.slug }}.xml"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
