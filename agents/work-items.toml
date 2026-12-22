@@ -167,6 +167,15 @@ depends = ["M01-0"]
 title = "docs(work): amend work files after M01 verification and the M02-1 reviews"
 
 [[item]]
+key = "M01-10"
+issue = 224
+lane = "infra"
+# Added 2026-12-22: the backend Pytest step grew to 27 minutes against a 30-minute job limit.
+depends = ["M01-7", "M04-9"]
+shared = [".github/workflows/ci.yml", "docs/developer-commands.md"]
+title = "ci: shard the backend tests into parallel jobs behind one `ci` gate job"
+
+[[item]]
 key = "M02-7"
 issue = 34
 lane = "core"
