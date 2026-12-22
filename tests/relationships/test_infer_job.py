@@ -150,6 +150,60 @@ async def test_subject_is_never_its_own_object(world: InferWorld) -> None:
     assert await world.candidates(a[0]) == []
 
 
+async def test_co_reference_minimum_score(world: InferWorld) -> None:
+    source = await world.source()
+    a = await world.doc(source, "a")
+    at_minimum = await world.doc(source, "at")
+    below = await world.doc(source, "below")
+    extra = [f"url:example.test/only{n}" for n in range(9)]
+    await world.names(*a, T[0], T[1])
+    await world.names(*at_minimum, T[0], T[1], *extra[:8])  # 2 of 10
+    await world.names(*below, T[0], T[1], *extra)  # 2 of 11
+    await world.infer(source, None)
+    assert [(r[0], r[2]) for r in await world.candidates(a[0])] == [(key(at_minimum), 0.2)]
+
+
+async def test_co_reference_reads_current_evidence_of_objects(
+    world: InferWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(co_reference, "MAX_TARGET_FANIN", 2)  # history subjects would exceed it
+    mine, theirs = await world.source(), await world.source()
+    a = await world.doc(mine, "a")
+    await world.names(*a, T[0], T[1])
+    # Evidence of a method the new revision does not record stays on the history revision.
+    old = [f"url:example.test/old{n}" for n in range(6)]
+    shares_now = await world.doc(theirs, "now")
+    shared_before = await world.doc(theirs, "before")
+    await world.names(*shares_now, *old)
+    await world.names(*await world.doc(theirs, "keeper"), *old)  # they are current targets
+    await world.names(*shared_before, T[0], T[1])
+    for name, targets in (("now", T[:2]), ("before", T[2:])):
+        newer = await world.doc(theirs, name, "changed")
+        await world.say(
+            *newer,
+            *(claim(newer[0], t, method="issue_key") for t in targets),
+            method="issue_key",
+        )
+    await world.infer(mine, None)
+    assert [(r[0], r[2]) for r in await world.candidates(a[0])] == [(key(shares_now), 1.0)]
+
+
+async def test_a_common_target_only_the_object_names_is_left_out(
+    world: InferWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(co_reference, "MAX_TARGET_FANIN", 3)
+    mine, theirs = await world.source(), await world.source()
+    a = await world.doc(mine, "a")
+    b = await world.doc(theirs, "b")
+    common = "url:example.test/common"
+    await world.names(*a, T[0], T[1])
+    await world.names(*b, T[0], T[1], common)
+    for name in ("c", "d", "e"):
+        await world.names(*await world.doc(theirs, name), common)
+    await world.infer(mine, None)
+    assert [(r[0], r[2]) for r in await world.candidates(a[0])] == [(key(b), 1.0)]
+
+
 # ---- criterion 3: embedding ----------------------------------------------------------------
 
 
@@ -223,6 +277,18 @@ async def test_top_k_and_threshold_over_a_corpus(world: InferWorld) -> None:
     assert {(r[0], r[2]) for r in found} == {
         (f"asset:{asset}", score) for score, asset in above[: calc.MAX_CANDIDATES]
     }
+
+
+async def test_a_pair_just_below_the_threshold_is_no_candidate(world: InferWorld) -> None:
+    base = [f"word{n}" for n in range(30)]
+    near = " ".join(base[:22] + [f"new{n}" for n in range(8)])
+    assert 0.7 <= stored_cosine(" ".join(base), near) < 0.75
+    source = await world.source()
+    made = await docs(world, source, a=" ".join(base), b=near)
+    await world.infer(source, embedder())
+    assert len(await world.vectors()) == 2
+    for doc in made.values():
+        assert await world.candidates(doc[0]) == []
 
 
 async def test_the_scan_reads_every_page(
@@ -318,6 +384,20 @@ async def test_deleted_object_with_vector_is_not_a_candidate(world: InferWorld) 
     assert await world.inference(changed[1]) is not None
     assert await world.candidates(a[0]) == []
     assert b[1] in {r[0] for r in await world.vectors()}
+
+
+async def test_a_history_revision_with_a_vector_is_never_an_object(world: InferWorld) -> None:
+    theirs, mine = await world.source(), await world.source()
+    b = (await docs(world, theirs, b=TOPIC))["b"]
+    model = embedder()
+    await world.infer(theirs, model)
+    newer = await world.add(theirs, "b", b"layout lines\n")
+    await world.extract(theirs)
+    assert newer[1] != b[1]
+    a = (await docs(world, mine, a=TOPIC))["a"]
+    await world.infer(mine, model)
+    assert b[1] in {r[0] for r in await world.vectors()}  # the history vector is still there
+    assert await world.candidates(a[0]) == []
 
 
 async def test_stale_subject_writes_no_inference_row(world: InferWorld) -> None:
