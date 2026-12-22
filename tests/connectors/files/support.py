@@ -230,6 +230,18 @@ def file_id(path: Path) -> str:
     return f"fid:{os.lstat(path).st_ino}"
 
 
+def open_evidence(host: str, path: Path) -> frozenset[str]:
+    """The evidence of ``path`` when it and every directory above it grant their owner, group and
+    others access (``access_calc`` decision 4): ``other`` plus the owner and group of every node
+    from ``/`` down to ``path``. The directories above a test share belong to whoever made them
+    (``root`` on a CI runner), so they are read, never assumed to be the test user's."""
+    found = {f"fs:other/{host}"}
+    for node in (path, *path.parents):
+        status = os.stat(node)
+        found |= {f"fs:uid/{host}/{status.st_uid}", f"fs:gid/{host}/{status.st_gid}"}
+    return frozenset(found)
+
+
 @contextmanager
 def umask_zero() -> Iterator[None]:
     old = os.umask(0)

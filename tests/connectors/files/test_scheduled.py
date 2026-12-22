@@ -400,7 +400,6 @@ async def test_scheduled_sync_and_reconcile(
     tmp_path: Path,
     open_root: Path,
     monkeypatch: pytest.MonkeyPatch,
-    record_property: Callable[[str, object], None],
 ) -> None:
     ids = _tree(open_root)
     aside = open_root.parent / "aside"
@@ -417,8 +416,6 @@ async def test_scheduled_sync_and_reconcile(
             assert not task.done(), "the worker stopped early"
             await phase()
     pages, seconds = sum(world.cost.pages), sum(world.cost.seconds)
-    record_property("sweep_live_after_pages", pages)
-    record_property("sweep_seconds", round(seconds, 4))
     print(f"\nsweep cost: {len(world.cost.pages)} sweep pages, {pages} live_after pages, "
           f"{seconds:.4f} s in total")  # fmt: skip
     assert world.cost.pages, "the sweep ran"

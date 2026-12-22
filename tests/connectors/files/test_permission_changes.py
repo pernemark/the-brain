@@ -84,7 +84,8 @@ async def test_changes_on_a_file(open_root: Path, clock: Clock) -> None:
     passes = _passes(root, clock)
     (first,) = [c for c in await passes.run() if c.path == "f.txt"]
     before = await _evidence(passes, root, "f.txt")
-    assert before == {_uid(uid), _gid(gid), OTHER}
+    assert before == support.open_evidence(HOST, path)
+    assert {_uid(uid), _gid(gid), OTHER} <= before
 
     steps: list[tuple[str, Callable[[], None], Callable[[frozenset[str]], bool]]] = [
         ("chmod o-r", lambda: path.chmod(0o640), lambda e: OTHER not in e),
@@ -155,8 +156,9 @@ async def test_other_execute_removed_from_a_directory(open_root: Path, clock: Cl
     ]
     for rel, earlier in before.items():
         now = await _evidence(passes, root, rel)
-        assert OTHER in earlier
-        assert now == earlier - {OTHER}
+        assert earlier == support.open_evidence(HOST, root / rel)
+        closed = os.stat(root / "d")  # only its owner and group may still search it
+        assert now == {_uid(closed.st_uid), _gid(closed.st_gid)}
     (root / "d").chmod(0o755)
     found = await passes.run()
     assert sorted(str(c.path) for c in found) == ["d/open.txt", "d/s/deep.txt"]

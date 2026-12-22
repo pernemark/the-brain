@@ -50,8 +50,9 @@ class World:
                 (self.stage / staged).chmod(0o644)
         self.ids = {n: f"fid:{os.lstat(self.stage / n).st_ino}" for n in STAGED}
         status = os.stat(self.stage / "a.txt")
-        self.full = frozenset(
-            {f"fs:uid/{HOST}/{status.st_uid}", f"fs:gid/{HOST}/{status.st_gid}", f"fs:other/{HOST}"}
+        # Every file and directory the steps make is the test user's, mode 0644 or 0755.
+        self.full = support.open_evidence(HOST, self.stage / "a.txt") | support.open_evidence(
+            HOST, self.root
         )
         self.owner = frozenset({f"fs:uid/{HOST}/{status.st_uid}"})
 
