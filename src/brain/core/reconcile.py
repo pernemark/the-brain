@@ -17,7 +17,9 @@ so the per-run change keys ``reconcile:<run>:<kind>`` replay as no-ops):
    ``external_id`` was refused writes nothing and is counted ``refused``; a refused collection is
    not written, and the guard refuses every item that names it;
 5. the items the source no longer lists (live in the snapshot), in write transactions of the same
-   size. ``ItemGone`` from reconcile's own fetch is treated like a missing item.
+   size. ``ItemGone`` from reconcile's own fetch is treated like a missing item;
+6. the source's pass note (``brain.core.coverage``: ``Discovery.partial``), in a transaction that
+   holds the checkpoint lock. The flag changes no other write.
 
 Everything reconcile writes comes from the snapshot's comparison under the lock: an item a sync
 changed since is left to that sync, counted ``skipped_concurrent`` and logged once per run with
@@ -42,7 +44,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 
-from brain.core import engine_finish, engine_source, known_binding
+from brain.core import coverage, engine_finish, engine_source, known_binding
 from brain.core.catalog import checkpoints, retired_reads, runs, snapshot, sources
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_api import Discovery, Source
@@ -145,6 +147,15 @@ async def _run(
     missing = sorted(ext for ext, state in before.items() if state.live and ext not in names)
     for gone in _slices(missing, size):
         await _write(env, w, totals, [Unit(ext, before[ext], delete=True) for ext in gone])
+    await _pass_note(env, w, checked.partial)
+
+
+async def _pass_note(env: Env, w: Writer, partial: bool) -> None:
+    """The source's pass note, after the last write: a run that failed before writes none."""
+    async with env.connect() as conn, conn.transaction():
+        now = read_clock(env.clock)
+        await checkpoints.lock(conn, w.source_id, now)
+        await coverage.finish_pass(conn, w.source_id, partial, now)
 
 
 async def _collections(env: Env, w: Writer, discovery: Discovery) -> None:

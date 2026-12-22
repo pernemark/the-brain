@@ -1,5 +1,7 @@
 """The guard: the only way the package calls an adapter. It never raises for anything the adapter
-or the content does.
+or the content does, with one exception: an adapter that raises exactly
+:class:`~brain.extraction.errors.ExtractorUnavailable` (its service cannot be used now, M07-4)
+gets a new instance raised from the guard, with no cause or context, and nothing is recorded.
 
 It bounds the input (``max_bytes``) and the time (``timeout``), turns every adapter exception and
 every invalid output into a recorded failure with a fixed reason code and nothing else (no
@@ -31,6 +33,7 @@ from brain.extraction.document_policy import ADAPTER_REASONS
 from brain.extraction.errors import (
     DocumentTooLarge,
     EncodedTooLarge,
+    ExtractorUnavailable,
     InvalidLimits,
 )
 from brain.extraction.extractor import ExtractionRequest, SelectedExtractor
@@ -88,7 +91,8 @@ def _classify(error: BaseException, timed_out: bool) -> str | None:
 async def _call(
     selected: SelectedExtractor, request: ExtractionRequest, timeout: float
 ) -> tuple[object, str | None]:
-    """The adapter's value, or the failure reason. Raises only what must propagate."""
+    """The adapter's value, or the failure reason. Raises only what must propagate, and a new
+    ``ExtractorUnavailable`` when the adapter raised exactly that."""
     scope = asyncio.timeout(timeout)
     value: object = None
     caught: BaseException | None = None
@@ -97,6 +101,8 @@ async def _call(
             value = await selected.adapter.extract(request)
     except BaseException as error:  # decided below, after the scope has exited
         caught = error
+    if type(caught) is ExtractorUnavailable:
+        raise ExtractorUnavailable()  # a new one, outside the ``except``: no cause, no context
     if caught is None:
         # An adapter that ignored the cancellation and answered late still timed out.
         return (None, "timeout") if scope.expired() else (value, None)
@@ -155,8 +161,8 @@ async def run(
     timeout: float,
 ) -> ExtractionResult:
     """Extract ``request`` with the selected adapter and return a validated result. Raises only
-    for a bad argument, cancellation or an interpreter exit; an adapter's failure, a wrong output
-    and a time-out are results."""
+    for a bad argument, cancellation, an interpreter exit or ``ExtractorUnavailable``; an
+    adapter's failure, a wrong output and a time-out are results."""
     if (
         type(selected) is not SelectedExtractor
         or type(request) is not ExtractionRequest
