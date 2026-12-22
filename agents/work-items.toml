@@ -452,6 +452,26 @@ depends = ["M05-3", "M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/github): pull request and issue text with their permissions"
 
+[[item]]
+key = "M05-9"
+issue = 214
+lane = "core"
+# Store gaps from the M05-4 work-file reviews (PR #212). M05-4 does not wait for it (Architect
+# ruling there); M12-6's prepare decides whether its purge needs the key listing.
+depends = ["M05-7"]
+security_critical = true
+title = "feat(core): Git mirror log, blob-mode rule, key listing and unrelated-history refusal"
+
+[[item]]
+key = "M05-10"
+issue = 220
+lane = "connector/github"
+# M05-4 adopts M05-9's Mirror.log and sync(require_related=True) (docs/work/M05-4.md, amendment
+# M05-9). Rule (a): it decides which repository's mirror content is listed under its evidence.
+depends = ["M05-4", "M05-9"]
+security_critical = true
+title = "feat(connector/github): adopt mirror log and unrelated-history refusal in file sync"
+
 # ---- M06 -------------------------------------------------------------------------------
 
 [[item]]
@@ -890,6 +910,7 @@ key = "M12-6"
 issue = 122
 lane = "operations"
 # M12-13: a purge never races a sync of a retired collection (docs/work/M12-5.md).
+# Its prepare adds M05-9 to depends if the purge needs the mirror key listing (docs/work/M05-9.md).
 depends = ["M12-5", "M12-13", "M08-3", "M05-7", "M08-5"]
 shared = ["src/brain/config.py"]
 title = "feat(operations): purge of deleted and retired content under a retention policy"
