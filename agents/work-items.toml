@@ -489,7 +489,7 @@ title = "feat(connector/github): GitHub App authentication with installation tok
 key = "M05-6"
 issue = 67
 lane = "connector/github"
-depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12", "M05-11"]
+depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12", "M05-11", "M05-13"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/github): synthetic organisation fixtures and the contract kit"
 
@@ -541,6 +541,17 @@ lane = "connector/github"
 # Runs after M05-11 in this lane (both change changes_pass.py).
 depends = ["M05-4", "M05-10", "M04-15", "M02-7", "M02-12", "M02-15", "M05-11"]
 title = "fix(connector/github): chain Git change keys to the item's last key so cycles apply"
+
+[[item]]
+key = "M05-13"
+issue = 282
+lane = "connector/github"
+# From the M05-6 Developer's stop (issue #67): a file `changes` reports deleted, fetched with
+# change.ref, is RevisionMismatch and its permissions return evidence (kit deleted-not-present).
+# Rule (a): permissions() gains a read-only mirror presence check. Amends M05-4 decisions 8, 10, 11.
+depends = ["M05-4", "M05-10", "M05-11", "M05-12"]
+security_critical = true
+title = "fix(connector/github): a deleted file is ItemGone to fetch and permissions"
 
 # ---- M06 -------------------------------------------------------------------------------
 
