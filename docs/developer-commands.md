@@ -272,9 +272,46 @@ its security plugin on, or outside a private network, OpenSearch is not supporte
 | Variable | Default | Meaning |
 |---|---|---|
 | `BRAIN_SEARCH_URL` | `http://127.0.0.1:9200` | `http` or `https` base URL; no user, path, query or fragment |
-| `BRAIN_SEARCH_INDEX` | `brain-documents` | Alias of the document index (`[a-z][a-z0-9-]{0,62}`); the index is `<alias>-m1-<space key or kw>` |
+| `BRAIN_SEARCH_INDEX` | `brain-documents` | Alias of the document index (`[a-z][a-z0-9-]{0,62}`); each physical index is `<alias>-m1-<space key or kw>-g<UTC time><6 hex>`, never reused |
 | `BRAIN_SEARCH_TIMEOUT_SECONDS` | `30` | Each request (more than 0, at most 300) |
 | `BRAIN_SEARCH_INDEX_REPLICAS` | `1` | Replicas of an index the service creates (0 to 5; 0 on a single node) |
+
+### Rebuilding the document index (M08-9)
+
+```bash
+python -m brain.worker.rebuild_index check
+python -m brain.worker.rebuild_index rebuild [--lock-wait-seconds N] [--grace-seconds N]
+```
+
+Both read the worker's settings (`BRAIN_*`, the database password, the OpenSearch endpoint) and serve no port. `rebuild`
+builds a new index from the catalog, the extraction records and the content store, switches the alias to it in one request
+when it holds as many documents as the ledger describes, runs every source's index job once (the catch-up) and deletes the
+replaced index after the grace period. No source needs a resync.
+
+Run it:
+
+- after an `index` job fails with `IndexStale`, or a search does (another mapping, embeddings space or terms version, or an
+  index named by an older version without a generation);
+- after a `search_index_created` warning (an index job made an empty index because there was none: it fills only as each
+  source's next job runs);
+- after changing the embeddings model;
+- when `check` reports `no_index`, `stale` or `count`.
+
+`check` changes nothing and reads no content. It prints `ok <index> <documents> documents`, or `not ok` with the first
+problem: `no_index` (nothing behind the alias; run `rebuild`), `stale` (run `rebuild`), `pending <n>` (the next index job of
+each source clears it) or `count` (the index and the ledger differ; a job writing at that moment can cause it, so run
+`check` again, then `rebuild`). It does not report documents of a disabled source (no search returns them; `rebuild` removes
+them).
+
+Cost: every chunk is embedded again, and index jobs do nothing while the rebuild holds the index (they succeed and log
+`index_deferred`; the catch-up does their work). A failed rebuild leaves the alias and its index as they were; a stopped one
+leaves an unused index that the next `rebuild` deletes. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
+running index jobs; `--grace-seconds` (0 to 3600, default four times `BRAIN_SEARCH_TIMEOUT_SECONDS`) keeps the replaced
+index for the searches in flight.
+
+Exit codes: `0` success (`check`: ok); `1` a failure (the error's class name on stderr), including a failed catch-up after
+the switch; `2` usage or settings; `3` another rebuild or check runs, or index jobs kept the index too long; `4` `check`
+found the index not ok.
 
 ## API limits and the run hold bound
 
