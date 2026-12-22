@@ -98,7 +98,8 @@ async def _current(conn: psycopg.AsyncConnection[Any], asset_id: UUID) -> Covera
 class CollectionCounts:
     """The live assets of one collection of a source (``collection_id`` None: no collection) by
     state. ``total`` counts live assets, not rows: ``states_sum`` is less when an asset has no
-    row."""
+    row. ``retired`` says that the collection is retired, or that its row is missing (unknown, D5):
+    its items are still counted (D9), as they were at the retire."""
 
     collection_id: UUID | None
     discovered: int
@@ -108,6 +109,7 @@ class CollectionCounts:
     skipped: int
     failed: int
     total: int
+    retired: bool
 
     @property
     def states_sum(self) -> int:
@@ -121,11 +123,14 @@ async def counts(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> list[Co
     live asset is counted whatever its permission evidence says. It is never a caller's answer;
     caller-facing counts are filtered per asset by ``brain.permissions`` (M03-4)."""
     cursor = await conn.execute(
-        "SELECT collection_id, discovered, indexed, stale, denied, skipped, failed, total "
-        "FROM coverage_counts WHERE source_id = %s ORDER BY collection_id NULLS FIRST",
+        "SELECT v.collection_id, v.discovered, v.indexed, v.stale, v.denied, v.skipped, v.failed, "
+        "v.total, v.collection_id IS NOT NULL AND (c.id IS NULL OR c.retired_at IS NOT NULL) "
+        "FROM coverage_counts v LEFT JOIN collections c "
+        "ON c.id = v.collection_id AND c.source_id = v.source_id "
+        "WHERE v.source_id = %s ORDER BY v.collection_id NULLS FIRST",
         (source_id,),
     )
     return [
-        CollectionCounts(None if row[0] is None else UUID(str(row[0])), *(int(n) for n in row[1:]))
+        CollectionCounts(None if row[0] is None else UUID(str(row[0])), *row[1:])
         for row in await cursor.fetchall()
     ]

@@ -26,6 +26,11 @@ the source id and the count only. A write that raises rolls its transaction back
 failure record raised, ``error`` evidence is written after the rollback on every attempt, so a
 poison item is hidden at once.
 
+A listed item of a retired collection (``brain.core.catalog.retired_reads``, M12-13) counts as
+listed and is neither fetched, read nor written: ``_unit`` asks without a lock, only to save the
+fetch, and ``write_unit`` decides under the lock. They are counted ``retired``, and logged once per
+run with the source id and the count only.
+
 The connector's known-items view reads, per read, on a connection of its own in a short read-only
 transaction, so no connection is held between reads (``brain.core.known_binding``).
 
@@ -38,7 +43,7 @@ import logging
 from collections.abc import Sequence
 
 from brain.core import engine_finish, engine_source, known_binding
-from brain.core.catalog import checkpoints, runs, snapshot, sources
+from brain.core.catalog import checkpoints, retired_reads, runs, snapshot, sources
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_api import Discovery, Source
 from brain.core.connector_refusals import RefusedItem
@@ -101,6 +106,11 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
                 }
             },
         )
+    if totals.get("retired"):
+        logger.info(
+            "reconcile left items of retired collections",
+            extra={"fields": {"source_id": str(source_id), "count": totals.get("retired")}},
+        )
     await engine_finish.succeed(
         env, source_id, run_id, totals.as_dict(), after_run, job_attempt=job.attempts
     )
@@ -159,6 +169,10 @@ async def _unit(
 ) -> Unit:
     ext = item.ref.external_id
     old = before.get(ext)
+    async with env.connect() as conn:
+        hold = await retired_reads.hold_of(conn, w.source_id, ext, item.collection_id, lock=False)
+    if hold is not None:
+        return Unit(ext, old, item, held=True)
     ingest = needs_ingest(old, item)
     fetch = None
     if ingest and item.status == "available":
