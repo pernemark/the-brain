@@ -994,3 +994,12 @@ lane = "core"
 depends = ["M12-12", "M02-6"]
 shared = ["migrations/"]
 title = "feat(core): sync skips a retired collection, and raw counts show it retired"
+
+[[item]]
+key = "M12-14"
+issue = 246
+lane = "permissions"
+# Split out of M12-13 by its prepare (docs/work/M12-13.md, decision 8): M12-13 stays in `core`.
+depends = ["M12-12"]
+security_critical = true
+title = "test(permissions): retired-collection sync test accepts an absent or invisible new item"

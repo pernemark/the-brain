@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from brain.config import Settings
 from brain.core import connector_api, git_mirror, git_reads, git_values
 from brain.core.connector_errors import FetchRefused, InvalidValue, MirrorFailed
 from brain.core.fetch_values import Credential
@@ -48,6 +49,7 @@ def test_exports() -> None:
         "storage",
         "too_many",
         "bad_object",
+        "unrelated",
     }
     assert connector_api.MAX_TREE_ENTRIES == 1_000_000
     assert connector_api.MAX_CHANGES == 100_000
@@ -58,15 +60,37 @@ def test_exports() -> None:
 
 def test_signatures() -> None:
     sync = inspect.signature(connector_api.MirrorStore.sync)
-    assert list(sync.parameters) == ["self", "key", "url", "branches", "credential"]
+    assert list(sync.parameters) == [
+        "self",
+        "key",
+        "url",
+        "branches",
+        "credential",
+        "require_related",
+    ]
     assert sync.parameters["branches"].kind is inspect.Parameter.KEYWORD_ONLY
     assert sync.parameters["credential"].default is None
-    for name in ("sync", "open", "remove"):
+    assert sync.parameters["require_related"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sync.parameters["require_related"].default is False
+    for name in ("sync", "open", "remove", "keys"):
         assert inspect.iscoroutinefunction(getattr(connector_api.MirrorStore, name))
-    for name in ("head", "has_commit", "commit", "tree", "changes", "blob", "read_path"):
+    assert list(inspect.signature(connector_api.MirrorStore.keys).parameters) == ["self"]
+    for name in ("head", "has_commit", "commit", "log", "tree", "changes", "blob", "read_path"):
         assert inspect.iscoroutinefunction(getattr(connector_api.Mirror, name))
     blob = inspect.signature(connector_api.Mirror.blob)
     assert blob.parameters["max_bytes"].kind is inspect.Parameter.KEYWORD_ONLY
+    log = inspect.signature(connector_api.Mirror.log)
+    assert list(log.parameters) == ["self", "head_sha", "limit"]
+    assert log.parameters["limit"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert log.parameters["limit"].default is inspect.Parameter.empty
+
+
+def test_reason_table() -> None:
+    table = connector_api.MIRROR_FAILED_REASONS
+    assert table["unrelated"] == "the fetched Git history is unrelated to the mirror"
+    error = MirrorFailed("unrelated")
+    assert error.reason == "unrelated"
+    assert str(error) == "the fetched Git history is unrelated to the mirror"
 
 
 def test_errors() -> None:
@@ -192,3 +216,37 @@ async def test_invalid_arguments_before_git(git: None, tmp_path: Path) -> None: 
             await store.sync("r1", URL, branches=["main"], credential=credential)
         assert info.value.reason == "credential"
     assert runner.calls == []
+
+
+async def test_store_for_purge(
+    git: None,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = tmp_path / "repo.git"
+    ids = await make_repository(repo, [{b"a": b"1"}])
+    root = tmp_path / "mirrors"
+    root.mkdir()
+    await local_mirrors(SOURCE, root, {URL: repo}).sync("r1", URL, branches=["main"])
+    runner = RecordingRunner()
+    monkeypatch.setattr(git_mirror, "_runner", lambda _count: runner)
+    settings = Settings.model_validate({"git_mirror_dir": str(root)})
+    store = git_mirror.store_for_purge(settings, SOURCE)
+    with pytest.raises(MirrorFailed) as info:
+        await store.sync("r1", URL, branches=["main"])
+    assert info.value.reason == "unavailable"
+    with pytest.raises(MirrorFailed) as info:
+        await store.sync("r2", URL, branches=["main"], require_related=True)
+    assert info.value.reason == "unavailable"
+    assert runner.calls == []
+    assert not (root / str(SOURCE) / "r2.lock").exists()
+    assert await store.keys() == ("r1",)
+    mirror = await store.open("r1")
+    assert mirror is not None
+    assert await mirror.head("main") == ids[0]
+    await store.remove("r1")
+    assert await store.keys() == ()
+    assert await store.open("r1") is None
+    for bad in (str(SOURCE), None, 1):
+        with pytest.raises(InvalidValue):
+            git_mirror.store_for_purge(settings, bad)  # type: ignore[arg-type]

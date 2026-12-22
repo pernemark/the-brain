@@ -28,8 +28,12 @@ of :meth:`Fetcher.pin`. A connector opens no connection of its own (architecture
 
 Git (``docs/work/M05-7.md``): a connector reaches its source's bare mirrors only through
 ``source.mirrors`` (:class:`MirrorStore`: ``sync`` of named branches, ``open`` for a
-:class:`Mirror`'s reads by object id, ``remove``). The core builds the store; a connector never
-constructs a :class:`MirrorStore` or :class:`Mirror` (architecture rule ``mirror-construct``).
+:class:`Mirror`'s reads by object id, ``remove``, ``keys``). The core builds the store; a connector
+never constructs a :class:`MirrorStore` or :class:`Mirror` (architecture rule ``mirror-construct``).
+``docs/work/M05-9.md``: :meth:`Mirror.log` gives a bounded first-parent chain; ``keys()`` lists the
+source's mirror keys; ``sync(..., require_related=True)`` refuses, as ``MirrorFailed("unrelated")``,
+a fetched history that shares no commit with the key's previous heads (a fork, or a key with no
+previous heads, still passes: it binds a key to its past, not to a repository).
 
 A variable holding a :class:`PermissionEvidence` is named ``evidence``.
 """
