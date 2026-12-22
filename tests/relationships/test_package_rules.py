@@ -32,6 +32,19 @@ INFERENCE_MODULES = (
     "inference_store.py",
     "inference_calc.py",
 )
+LINK_MODULES = (
+    "link_job.py",
+    "link_parse.py",
+    "link_calc.py",
+    "link_targets.py",
+    "link_store.py",
+    "link_resolve.py",
+)
+# The only link modules that may name the catalog columns, in SQL and outside it.
+CATALOG_READERS = frozenset({"link_store.py", "link_resolve.py"})
+SQL_WORD = re.compile(r"\b(SELECT|UPDATE|INSERT|DELETE|WITH)\b")
+SQL_COLUMNS = re.compile(r"\b(title|path|canonical_url)\b")
+OTHER_COLUMNS = re.compile(r"\b(title|canonical_url)\b")
 # The only names of ``brain.permissions`` the traversal modules may import, each by name.
 ALLOWED = {
     "brain.permissions.hit_verification": frozenset({"Hit", "verify_hits", "MAX_HITS"}),
@@ -86,19 +99,46 @@ def permission_imports(text: str) -> list[str]:
     return found
 
 
+def _strings(node: ast.AST) -> str | None:
+    """The text of a string constant, or of a concatenated or formatted one."""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.JoinedStr):
+        return "".join(_strings(part) or " " for part in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _strings(node.left), _strings(node.right)
+        return None if left is None and right is None else (left or " ") + (right or " ")
+    return None
+
+
+def link_column_violations(name: str, text: str) -> list[str]:
+    """Decision 9: each catalog column a link module names where it must not."""
+    if name in CATALOG_READERS:
+        return []
+    found: list[str] = []
+    for node in ast.walk(ast.parse(text)):
+        value = _strings(node)
+        if value is not None and SQL_WORD.search(value):
+            found += [f"sql {m}" for m in SQL_COLUMNS.findall(value)]
+    found += [f"text {m}" for m in OTHER_COLUMNS.findall(text)]
+    return found
+
+
 def test_the_package_has_sources() -> None:
     names = {p.name for p in SOURCES}
     assert {*STORE_MODULES, *TRAVERSAL_MODULES} <= names
 
 
 def test_store_modules_import_no_permissions() -> None:
-    for name in (*STORE_MODULES, *INFERENCE_MODULES):
+    for name in (*STORE_MODULES, *INFERENCE_MODULES, *LINK_MODULES):
         text = (PACKAGE / name).read_text(encoding="utf-8")
         assert not any("permissions" in n for n in imported(text)), name
 
 
-def test_every_module_is_a_store_a_traversal_or_an_inference_module() -> None:
-    assert {p.name for p in SOURCES} == {*STORE_MODULES, *TRAVERSAL_MODULES, *INFERENCE_MODULES}
+def test_every_module_belongs_to_one_group() -> None:
+    groups = (*STORE_MODULES, *TRAVERSAL_MODULES, *INFERENCE_MODULES, *LINK_MODULES)
+    assert {p.name for p in SOURCES} == set(groups)
+    assert len(groups) == len(set(groups))
 
 
 def test_traversal_modules_import_only_named_public_permission_symbols() -> None:
@@ -140,7 +180,40 @@ def test_no_module_names_content_columns_or_the_evidence_table() -> None:
     for source in SOURCES:
         text = source.read_text(encoding="utf-8")
         assert "permission_evidence" not in text, source.name
-        assert CONTENT_COLUMNS.search(text) is None, source.name
+        assert "current_evidence_id" not in text, source.name
+        if source.name in LINK_MODULES:
+            assert link_column_violations(source.name, text) == [], source.name
+        else:
+            assert CONTENT_COLUMNS.search(text) is None, source.name
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("link_job.py", 'Q = "SELECT title FROM assets"\n'),
+        ("link_calc.py", '''def f() -> None:\n    """Uses canonical_url."""\n'''),
+        ("link_parse.py", 'Q = "SELECT a.path " "FROM assets a"\n'),
+        ("link_parse.py", 'Q = "SELECT a." + "path FROM assets a"\n'),
+        ("link_targets.py", 'Q = f"SELECT 1 WHERE path = {x}"\n'),
+    ],
+)
+def test_the_link_column_rules_refuse(name: str, source: str) -> None:
+    assert link_column_violations(name, source)
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("link_calc.py", 'K = ("path", "path:")\n'),
+        ("link_parse.py", "parse_pom(data, path=location)\n"),
+        ("link_store.py", 'Q = "SELECT a.path, a.canonical_url FROM assets a"\n'),
+        ("link_resolve.py", 'Q = "SELECT title FROM assets"\n'),
+        ("link_targets.py", "def join(rest: str, base: str) -> None:\n    pass\n"),
+        ("link_job.py", '''"""Parse with a path."""\n'''),
+    ],
+)
+def test_the_link_column_rules_allow(name: str, source: str) -> None:
+    assert link_column_violations(name, source) == []
 
 
 def test_custom_reprs_are_fixed_text() -> None:
@@ -164,10 +237,21 @@ def test_every_module_is_under_the_line_cap() -> None:
 
 
 def test_pure_modules_do_no_io() -> None:
-    pure = ("vocabulary_policy.py", "conflict_calc.py", "graph_calc.py", "inference_calc.py")
+    pure = (
+        "vocabulary_policy.py",
+        "conflict_calc.py",
+        "graph_calc.py",
+        "inference_calc.py",
+        "link_calc.py",
+    )
     for name in pure:
         text = (PACKAGE / name).read_text(encoding="utf-8")
         assert not re.search(r"import (psycopg|os|sys|socket|pathlib)|open\(", text), name
+
+
+def test_link_targets_is_the_module_that_joins_urls() -> None:
+    text = (PACKAGE / "link_targets.py").read_text(encoding="utf-8")
+    assert "urllib.parse" in imported(text)
 
 
 def test_value_modules_hold_no_sql_and_no_driver() -> None:
