@@ -176,6 +176,14 @@ shared = [".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "ci: shard the backend tests into parallel jobs behind one `ci` gate job"
 
 [[item]]
+key = "M01-11"
+issue = 255
+lane = "core"
+# Added 2026-12-22: the M12-9 concurrency test turned CI red on unrelated pull requests (issue #255).
+depends = ["M12-9"]
+title = "fix(core): enqueue inserts again when the conflicting job is purged before the re-read"
+
+[[item]]
 key = "M02-7"
 issue = 34
 lane = "core"
