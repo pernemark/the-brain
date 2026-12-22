@@ -291,6 +291,34 @@ ALLOWED: dict[str, frozenset[str]] = {
             "brain.permissions.views",
         }
     ),
+    "related_query_policy": frozenset({"brain.relationships.vocabulary_policy"}),
+    "related_calc": frozenset(
+        {
+            "brain.api.envelope",
+            "brain.api.citation_policy",
+            "brain.api.warning_policy",
+            "brain.extraction.anchors",
+            "brain.permissions.revision_facts",
+            "brain.relationships.graph_calc",
+            "brain.relationships.related_types",
+            "brain.relationships.vocabulary_policy",
+        }
+    ),
+    "related_route": frozenset(
+        {
+            "brain.api.envelope",
+            "brain.api.related_calc",
+            "brain.api.related_query_policy",
+            "brain.api.refusals",
+            "brain.api.run_headers",
+            "brain.api.run_identity",
+            "brain.api.run_reads",
+            "brain.permissions.revision_facts",
+            "brain.permissions.source_notes",
+            "brain.relationships.traversal",
+            "brain.relationships.related_types",
+        }
+    ),
 }
 
 
