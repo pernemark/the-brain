@@ -11,7 +11,7 @@ injected name and byte is synthetic.
 from __future__ import annotations
 
 import struct
-import time
+import threading
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -47,23 +47,33 @@ class Sent:
         from brain.connectors.files import smb_transport
 
         self.requests: list[tuple[int, int, int]] = []
+        self._recorded = threading.Condition()
         original = smb_transport.GuardedConnection.send
 
         def send(connection: Any, message: Any, sid: Any = None, *args: Any, **kwargs: Any) -> Any:
             request = original(connection, message, sid, *args, **kwargs)
-            self.requests.append(
-                (
-                    int(message.COMMAND),
-                    int(request.message["message_id"].get_value()),
-                    int(sid or 0),
-                )
+            entry = (
+                int(message.COMMAND),
+                int(request.message["message_id"].get_value()),
+                int(sid or 0),
             )
+            with self._recorded:
+                self.requests.append(entry)
+                self._recorded.notify_all()
             return request
 
         monkeypatch.setattr(smb_transport.GuardedConnection, "send", send)
 
-    def last(self, command: int) -> tuple[int, int, int]:
-        return [r for r in self.requests if r[0] == command][-1]
+    def first(self, command: int) -> tuple[int, int, int]:
+        """The first ``command`` request. The request is on the wire before ``send`` returns and
+        records it, so the relay's thread, with the server's answer in hand, waits for it."""
+
+        def found() -> list[tuple[int, int, int]]:
+            return [r for r in self.requests if r[0] == command]
+
+        with self._recorded:
+            assert self._recorded.wait_for(found, timeout=30), "the request was never sent"
+            return found()[0]
 
 
 class Lengths:
@@ -233,7 +243,7 @@ async def test_a_plaintext_listing_is_refused(
     area: Area, relay: Relay, wires: Wires, sent: Sent, refusals: list[str]
 ) -> None:
     def forge(frame: bytes) -> bytes:
-        _, message_id, session_id = sent.last(smb_frames.QUERY_DIRECTORY)
+        _, message_id, session_id = sent.first(smb_frames.QUERY_DIRECTORY)
         return _listing(message_id, session_id)
 
     await _listing_refused(area, relay, wires, forge)
@@ -244,7 +254,7 @@ async def test_a_signed_plaintext_listing_is_refused(
     area: Area, relay: Relay, wires: Wires, sent: Sent, refusals: list[str]
 ) -> None:
     def forge(frame: bytes) -> bytes:
-        _, message_id, session_id = sent.last(smb_frames.QUERY_DIRECTORY)
+        _, message_id, session_id = sent.first(smb_frames.QUERY_DIRECTORY)
         return _listing(message_id, session_id, signed=True)
 
     await _listing_refused(area, relay, wires, forge)
@@ -293,7 +303,7 @@ async def test_a_plaintext_tree_connect_answer_is_refused(
     area: Area, relay: Relay, sent: Sent, refusals: list[str]
 ) -> None:
     def forge(frame: bytes) -> bytes:
-        _, message_id, session_id = sent.last(smb_frames.TREE_CONNECT)
+        _, message_id, session_id = sent.first(smb_frames.TREE_CONNECT)
         body = struct.pack("<HBBIII", 16, 1, 0, 0, 0, 0x001F01FF)
         return framed(
             smb_frames.header(smb_frames.TREE_CONNECT, message_id=message_id, session_id=session_id)
@@ -332,11 +342,7 @@ async def test_the_switch_race_is_refused(
     def inject(position: int) -> bytes | None:
         if position != TREE_AT or injected:
             return None
-        for _ in range(1000):  # the relay's thread waits until TREE_CONNECT is on the wire
-            if any(r[0] == smb_frames.TREE_CONNECT for r in sent.requests):
-                break
-            time.sleep(0.005)
-        _, message_id, session_id = sent.last(smb_frames.TREE_CONNECT)
+        _, message_id, session_id = sent.first(smb_frames.TREE_CONNECT)
         injected.append(True)
         return framed(
             smb_frames.header(

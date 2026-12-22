@@ -87,19 +87,28 @@ The SMB backend (``docs/work/M04-20.md``; ``smb_backend``, ``smb_ops``, ``smb_pa
   every call. Time-outs: 10 seconds to connect and 60 for each request.
 - *Containment.* SMB opens by path, so every directory from the share root down is opened in turn
   without following a reparse point, and each handle's kind, own name, volume and id are checked,
-  again after the use; the library's own symbolic-link redirect is off. A junction a server
-  follows, a swap or a link is ``Vanished``. A file the server lists under another name than its
-  own (Samba's alias for ``CON`` or ``a:b``) is ``skipped``.
+  again after the use; the library's own symbolic-link redirect is off. A junction the
+  server follows and names, a swap or a link is ``Vanished``. A file the server lists under
+  another name than its own (Samba's alias for ``CON`` or ``a:b``) is ``skipped``.
+- *Windows servers are not verified.* The name check, which refuses a junction the server follows
+  on the way to a file, is shown against a test seam and not against a Windows server. Until a
+  recorded test against one shows that it holds, a share on a Windows server must hold no junction
+  and no mount point that a share user can create; the operator sees to that.
 - *Evidence.* The DACL of every node (``sd_calc``, ``nt_calc``): read on the file and traverse on
   every directory from the share root down, together with ``share_access``. A principal is
   ``fs:sid/<principal_host>/<SID>``. A deny entry for the right asked for, a generic bit in an
   entry, a SID whose members depend on the request or the way of logging on, a missing or refused
   descriptor: unknown, so no access. Everyone, Network and Authenticated Users stand for each
-  other and never become ``public``. A mapping provider gives a subject the ``fs:sid`` of its
-  account, of every group it is in (nested ones included) and of those three.
+  other and never become ``public``.
+- *The mapping provider's obligation.* A subject holds ``fs:sid/<host>/<SID>`` for its own SID and
+  for each group SID its token holds on that server, well-known and ``BUILTIN`` groups included,
+  as the server builds the token for a network logon over SMB: never an interactive, service or
+  batch token. It holds the three universal SIDs (``S-1-1-0``, ``S-1-5-2``, ``S-1-5-11``) only if
+  it is an account of that identity domain. Anything wider opens every file Everyone may read.
 - *What the client cannot see is the operator's part.* ``share_access`` (without it nothing in the
   share is visible) lists the SIDs the share admits, at most as wide as everything the server
-  enforces that is not in a descriptor: the share-level permission; on Samba ``valid users``,
+  enforces that the backend does not read: the share-level permission; central access policies
+  and mandatory labels, which are in the SACL the backend never asks for; on Samba ``valid users``,
   ``invalid users``, ``read list``, ``hosts allow`` and ``hosts deny``; and, with ``acl_xattr``
   without ``ignore system acls``, the POSIX modes and ACLs. The share uses no ``force user`` or
   ``force group``; a Samba share has ``follow symlinks = no`` and ``wide links = no``; one

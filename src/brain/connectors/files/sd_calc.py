@@ -42,7 +42,7 @@ _HEADER = 20
 _ACL_HEADER = 8
 _ACE_HEADER = 8
 _MIN_ACE = 16
-_NUMBER = r"(?:0|[1-9][0-9]*)"
+_NUMBER = r"(?:0|[1-9][0-9]{0,9})"  # 2**32 - 1 has ten digits
 _SID = re.compile(rf"S-1-{_NUMBER}(?:-{_NUMBER}){{0,{MAX_SUB_AUTHORITIES}}}", re.ASCII)
 
 

@@ -7,6 +7,7 @@ SMB backend is never opened. Every host and SID is synthetic.
 
 from __future__ import annotations
 
+import socket
 import uuid
 from typing import Any
 
@@ -15,6 +16,7 @@ import pytest
 from brain.connectors.files import FileShareConnector, config_policy, smb_backend
 from brain.connectors.files.errors import ConfigError
 from brain.core.connector_api import ItemRef, PermissionUnknown, SecretReader, Source
+from brain.core.fetch_client import Fetcher
 from brain.testing.fake_fetch import replay_fetcher
 from tests.connectors.files import support
 
@@ -59,6 +61,7 @@ REFUSED: dict[str, dict[str, object]] = {
     "share_access lower case": {"share_access": ["s-1-1-0"]},
     "share_access leading zero": {"share_access": ["S-1-01-0"]},
     "share_access authority 2**32": {"share_access": [f"S-1-{2**32}-0"]},
+    "share_access number of 5000 digits": {"share_access": ["S-1-5-" + "9" * 5000]},
     "share_access text": {"share_access": "S-1-1-0"},
     "domain with space": {"domain": "a b"},
     "unknown key": {"exclude": ["*.tmp"]},
@@ -71,7 +74,7 @@ class NoIo:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.events: list[str] = []
 
-        async def opened(*args: Any, **kwargs: Any) -> Any:
+        def opened(*args: Any, **kwargs: Any) -> Any:
             self.events.append("open")
             raise AssertionError("the SMB backend was opened")
 
@@ -151,6 +154,38 @@ def test_accepted(extra: dict[str, object]) -> None:
     assert parsed is not None
     assert parsed.host == extra.get("host", "share.test")
     assert parsed.port == extra.get("port", 445)
+
+
+async def test_permissions_without_share_access_does_no_io(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Decisions 7 and 12: ``PermissionUnknown`` with no secret read, no ``pin``, no socket. The
+    other three methods accept the same configuration and go on to open the share."""
+    io = NoIo(monkeypatch)
+    declared = BASE | {"principal_host": "share.test"}
+    src = _source({k: v for k, v in declared.items() if k != "share_access"}, io)
+
+    async def pin(self: Fetcher, host: str, port: int) -> Any:
+        io.events.append("pin")
+        raise AssertionError("an address was pinned")
+
+    def connected(*args: Any, **kwargs: Any) -> Any:
+        io.events.append("socket")
+        raise AssertionError("a socket was opened")
+
+    monkeypatch.setattr(Fetcher, "pin", pin)
+    monkeypatch.setattr(socket, "create_connection", connected)
+    connector = FileShareConnector()
+    for ref in (ItemRef("fid:1", "a.txt"), ItemRef("fid:1")):
+        with pytest.raises(PermissionUnknown):
+            await connector.permissions(src, ref)
+    assert io.events == []
+    # The recorder sees an open, and only the missing declaration kept ``permissions`` from it.
+    with pytest.raises(AssertionError, match="the SMB backend was opened"):
+        await connector.discover(src)
+    with pytest.raises(AssertionError, match="the SMB backend was opened"):
+        await connector.permissions(_source(declared, io), ItemRef("fid:1", "a.txt"))
+    assert io.events == ["open", "open"]
 
 
 def test_share_access_absent_is_accepted() -> None:

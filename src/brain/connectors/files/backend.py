@@ -7,7 +7,10 @@ directory backend (``local_backend``) is the first implementation and the SMB ba
 ``tests/connectors/files/backend_conformance.py`` holds the properties every backend keeps:
 
 - it never follows a symbolic link or reparse point and never resolves a name outside the root;
-- it never opens anything but a regular file for reading;
+- it never opens anything but a regular file for reading; an SMB server may report a FIFO as a
+  plain file, and the SMB backend may then send a read open for it, which ends as
+  :class:`Vanished` or :class:`Unreadable` with no content (``docs/work/M04-20.md``, amendment
+  of 2026-12-22);
 - it verifies ``file_id`` and volume on the opened handle, and refuses a link count other than 1;
 - it reads at most ``max_bytes + 1`` bytes and reports a file changed or moved during the read;
 - it releases every handle before a call returns, also on error and cancellation;

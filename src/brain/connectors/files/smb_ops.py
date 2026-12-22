@@ -56,6 +56,7 @@ SKIPPED = (".", "..")
 
 def _pages(paths: Paths, handle: bytes, pattern: str) -> list[info.Listed]:
     listed: list[info.Listed] = []
+    seen = 0  # with ``.`` and ``..``, so a server that repeats them does not go on without end
     first = True
     while True:
         buffer = call(paths.wire.query_directory, handle, pattern, first, w.DIRECTORY_PAGE)
@@ -65,8 +66,10 @@ def _pages(paths: Paths, handle: bytes, pattern: str) -> list[info.Listed]:
         page = info.directory(buffer, w.DIRECTORY_PAGE)
         if page is None:
             raise BackendFailure()
+        seen += len(page)
         listed.extend(entry for entry in page if entry.name not in SKIPPED)
-        if len(listed) > seam.MAX_DIRECTORY_ENTRIES:
+        limit = seam.MAX_DIRECTORY_ENTRIES
+        if len(listed) > limit or seen > limit + len(SKIPPED):
             raise TooLarge()
 
 

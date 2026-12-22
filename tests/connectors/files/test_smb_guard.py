@@ -97,6 +97,23 @@ def test_a_setup_frame_is_accepted_and_kept_in_the_setup_phase(pair: Pair) -> No
     assert _refusal(pair.tcp) == fp.SECOND_SETUP
 
 
+@pytest.mark.parametrize("after_success", [False, True])
+def test_a_second_negotiate_response_is_refused_and_not_kept(
+    pair: Pair, after_success: bool
+) -> None:
+    """A plaintext ``NEGOTIATE`` frame injected before the switch to strict is never delivered as
+    the answer to ``TREE_CONNECT`` and does not replace the server's clock."""
+    genuine = f.negotiate_response()
+    pair.peer.sendall(f.framed(genuine))
+    assert pair.tcp.recv(5) == genuine
+    if after_success:
+        pair.peer.sendall(f.framed(f.session_setup_response(0)))
+        assert pair.tcp.recv(5)
+    pair.peer.sendall(f.framed(f.negotiate_response(system_time=1)))
+    assert _refusal(pair.tcp) == fp.SETUP
+    assert pair.tcp.negotiate == genuine
+
+
 @pytest.mark.parametrize(
     "frame",
     [f.transform(), f.header(f.TREE_CONNECT), f.header(f.CREATE)],

@@ -256,13 +256,26 @@ other source secret. The host needs an entry in `BRAIN_FETCH_ALLOW`, because por
 Before anything in the share is visible the operator declares two things. `principal_host` names the one identity domain
 whose SIDs the descriptors use. `share_access` lists the SIDs the share itself admits, because a client cannot read that:
 
-- It is at most as wide as everything the server enforces outside the files' descriptors: the share-level permission; on
+- It is at most as wide as everything the server enforces that the backend does not read: the share-level permission;
+  central access policies and mandatory labels (they are in the SACL, which the backend never asks for); on
   Samba also `valid users`, `invalid users`, `read list`, `hosts allow` and `hosts deny`; and, with `acl_xattr` without
   `ignore system acls`, the POSIX mode and ACL of every file and directory. A host-side `chmod` that narrows them is the
   operator's to avoid or to reflect in `share_access`.
 - `S-1-1-0` (Everyone) means every account of the domain.
 - The share uses no `force user` or `force group`, and a Samba share has `follow symlinks = no` and `wide links = no`.
 - Privileges on the server (backup, take ownership, Samba `admin users`) are not reflected in the evidence.
+
+**Windows servers are not verified.** A server may itself follow a junction in the middle of a path. The backend refuses
+that by comparing the name each handle reports with the path it asked for, which is tested with a simulated junction, not
+against a Windows server. Until a recorded test against one shows that it holds, a share on a Windows server must hold no
+junction and no mount point that a share user can create. Creating a junction needs no privilege, so check who may create
+directories in the share. Otherwise a file could be shown to people whom the directories really above it keep out.
+
+**Identity mapping.** Whatever maps people to `fs:sid/<principal_host>/<SID>` principals gives a subject its own SID and each
+group SID its token holds on that server (well-known and `BUILTIN` groups included), as the server builds the token for a
+network logon over SMB, never for an interactive, service or batch logon. It gives the three universal SIDs (`S-1-1-0`
+Everyone, `S-1-5-2` Network, `S-1-5-11` Authenticated Users) only to an account of that identity domain: a subject that
+holds them can read every file Everyone may read.
 
 The server must offer SMB 3.1.1 with encryption and accept NTLMv2. The worker's environment must not set `LM_COMPAT_LEVEL`
 to anything but `3`, `4` or `5`, `NTLM_ALLOW_WEAK_KEYS` to anything but `0`, nor `PYSPNEGO_LOG_CFG` at all: the SMB backend refuses to connect and
@@ -459,7 +472,7 @@ Ports are on `127.0.0.1` only, with the host port from a variable:
 
 | Service | Port (variable, default) | What it is |
 |---|---|---|
-| `samba` | `BRAIN_SMB_PORT`, 1445 (container 445) | Samba 4.24 as a standalone server, one share `brain-test`, the synthetic users and groups of `scripts/dev/samba/users.list` (`fs-user-a`..`c`, `fs-group-x`..`z`, fixed IDs), one login account `brain_test` whose password is the secret file `secrets/smb_password`. SMB2 or later only, no guest, no anonymous listing; NT ACLs are stored in the `user.NTACL` attribute (`acl_xattr`: it needs no extra capability, unlike a mapping to POSIX ACLs, and the share is an ordinary volume). The share is empty at start. Only five capabilities are added (each commented in `compose.yaml`) |
+| `samba` | `BRAIN_SMB_PORT`, 1445 (container 445) | Samba 4.24 as a standalone server, one share `brain-test`, the synthetic users and groups of `scripts/dev/samba/users.list` (`fs-user-a`..`c`, `fs-group-x`..`z`, fixed IDs), one login account `brain_test` whose password is the secret file `secrets/smb_password`. SMB 3.1.1 only, always encrypted, NTLMv2 only, no guest, no anonymous listing; NT ACLs are stored in the `user.NTACL` attribute (`acl_xattr`: it needs no extra capability, unlike a mapping to POSIX ACLs, and the share is an ordinary volume). The share is empty at start. Only five capabilities are added (each commented in `compose.yaml`) |
 | `tika` | `BRAIN_TIKA_PORT`, 9998 | Apache Tika server 4.3.0, the plain image. `scripts/dev/tika/tika-config.json`: no pipes, fetchers or emitters, no per-request configuration; the parsing child JVM has `-Xmx512m` (`pipes.forkedJvmArgs`) and the server process `-Xmx256m` (`JDK_JAVA_OPTIONS`, the image's entrypoint takes no JVM options). Read-only root, `/tmp` is a 128 MiB tmpfs. `GET /version`, `PUT /tika` with `Accept: text/plain` |
 | `zoekt` | `BRAIN_ZOEKT_PORT`, 6070 | `zoekt-webserver` with the JSON API (`POST /api/search`, `GET /healthz`) over the `zoekt-index` volume, mounted read-only. **Zoekt has no authentication** and returns every indexed shard to any caller: the port stays on loopback and permission filtering is the platform's job (M08-5) |
 | `zoekt-index` | none | One-shot tool, profile `tools`, not started by `up`: `docker compose --profile tools run --rm --no-deps -v /path/to/repo:/repos/r:ro zoekt-index zoekt-git-index -index /data/index /repos/r` |

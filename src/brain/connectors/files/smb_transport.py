@@ -91,7 +91,7 @@ class GuardedTcp(Tcp):  # type: ignore[misc]
     def _classify(self, frame: bytes) -> str | None:
         if self._strict is not None:
             return frames.strict_refusal(frame, self._strict)
-        refusal = frames.setup_refusal(frame, len(self.kept))
+        refusal = frames.setup_refusal(frame, len(self.kept), self.negotiate is not None)
         if refusal is None and frames.command(frame) == frames.NEGOTIATE:
             self.negotiate = frame
         elif refusal is None and frames.status(frame) == frames.STATUS_SUCCESS:

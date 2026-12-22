@@ -203,7 +203,10 @@ class BackendConformance:
             with pytest.raises(Vanished):
                 await backend.read_file(("away", "secret"), file_id, 1000)
 
-    async def test_never_opens_a_fifo_for_reading(self, share: ShareUnderTest) -> None:
+    async def test_never_reads_a_fifo(self, share: ShareUnderTest) -> None:
+        """Refused at once, with no content. The local backend never opens it for reading; an SMB
+        server may report it as a plain file, so there the read open is the server's to refuse
+        (``docs/work/M04-20.md``, amendment of 2026-12-22)."""
         share.writer.fifo("p")
         file_id = (await _entries(share))["p"].file_id
         async with share.open() as backend:

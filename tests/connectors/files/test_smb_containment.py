@@ -19,6 +19,7 @@ from typing import Any
 import anyio
 import pytest
 
+from brain.connectors.files import backend as backend_seam
 from brain.connectors.files import smb_paths, smb_wire
 from brain.connectors.files.backend import (
     Entry,
@@ -497,6 +498,27 @@ async def test_the_library_never_follows_a_symlink_redirect(
     _no_canary(raised.value)
     assert armed == ["armed", "forged"]
     assert sent.count(CREATE) == 1  # no second CREATE for the link's target
+
+
+async def test_a_listing_of_dot_entries_without_end_is_too_large(
+    area: Area, monkeypatch: pytest.MonkeyPatch, wires: Wires
+) -> None:
+    """A server that never ends the listing and only repeats ``.`` and ``..``."""
+    monkeypatch.setattr(backend_seam, "MAX_DIRECTORY_ENTRIES", 20)
+    pages: list[bytes] = []
+
+    def repeat(name: str, args: tuple[Any, ...], result: Any) -> Any:
+        if name != "query_directory":
+            return result
+        pages.append(result if not pages else pages[0])
+        assert len(pages) < 100, "the listing went on"
+        return pages[0]
+
+    wires.afters.append(repeat)
+    async with _open(area) as backend:
+        with pytest.raises(TooLarge):
+            await backend.list_directory(())
+    assert len(pages) == 12  # two entries a page, over the limit of 20 and the two names
 
 
 # A FIFO swapped in for a listed file --------------------------------------------------------

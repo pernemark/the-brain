@@ -65,7 +65,14 @@ SETUP: dict[str, tuple[bytes, int, str | None]] = {
 
 @pytest.mark.parametrize(("frame", "successes", "expected"), SETUP.values(), ids=SETUP.keys())
 def test_setup_phase(frame: bytes, successes: int, expected: str | None) -> None:
-    assert fp.setup_refusal(frame, successes) == expected
+    assert fp.setup_refusal(frame, successes, negotiated=False) == expected
+
+
+@pytest.mark.parametrize("successes", [0, 1])
+def test_only_the_first_negotiate_response_is_accepted(successes: int) -> None:
+    assert fp.setup_refusal(f.negotiate_response(), successes, negotiated=True) == fp.SETUP
+    setup = f.session_setup_response(0, status=f.MORE_PROCESSING)
+    assert fp.setup_refusal(setup, 0, negotiated=True) is None
 
 
 # --- the strict phase --------------------------------------------------------------------------

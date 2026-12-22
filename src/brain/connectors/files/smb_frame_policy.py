@@ -7,7 +7,8 @@
   frame exists.
 - :func:`setup_refusal`: until the session switches the transport to strict, a frame is an SMB2
   response (``\\xfeSMB``, ``SMB2_FLAGS_SERVER_TO_REDIR``, ``NextCommand`` 0) to ``NEGOTIATE`` or
-  ``SESSION_SETUP``, and only one ``SESSION_SETUP`` response with ``STATUS_SUCCESS``.
+  ``SESSION_SETUP``, only one of them to ``NEGOTIATE``, and only one ``SESSION_SETUP`` response
+  with ``STATUS_SUCCESS``.
 - :func:`strict_refusal`: afterwards, a frame is an SMB 3 transform (``\\xfdSMB``) of at least 116
   bytes with ``Flags`` 1, the session's id and an ``OriginalMessageSize`` of the frame less the
   52-byte transform header. Plaintext SMB2 (signed or not), compressed (``\\xfcSMB``) and any other
@@ -69,15 +70,15 @@ def flags(frame: bytes) -> int:
     return int(struct.unpack_from("<I", frame, 16)[0])
 
 
-def setup_refusal(frame: bytes, successes: int) -> str | None:
+def setup_refusal(frame: bytes, successes: int, negotiated: bool) -> str | None:
     """Why a setup-phase frame is refused, or ``None``; ``successes`` is the number of successful
-    ``SESSION_SETUP`` responses kept so far."""
+    ``SESSION_SETUP`` responses kept so far, ``negotiated`` whether a ``NEGOTIATE`` response was."""
     if len(frame) < SMB2_HEADER or frame[:4] != SMB2:
         return SETUP
     if not flags(frame) & SERVER_TO_REDIR or struct.unpack_from("<I", frame, 20)[0] != 0:
         return SETUP
     kind = command(frame)
-    if kind not in (NEGOTIATE, SESSION_SETUP):
+    if kind not in (NEGOTIATE, SESSION_SETUP) or (kind == NEGOTIATE and negotiated):
         return SETUP
     if kind == SESSION_SETUP and status(frame) == STATUS_SUCCESS and successes:
         return SECOND_SETUP
