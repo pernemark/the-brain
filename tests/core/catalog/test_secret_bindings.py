@@ -16,6 +16,7 @@ from brain.core.catalog import sources
 from brain.core.catalog.errors import InvalidInput
 from brain.core.catalog.secret_bindings import Binding, bind, get, unbind
 from brain.core.secret_binding_policy import config_digest
+from brain.core.source_secret_names_policy import source_secret_name
 
 pytestmark = pytest.mark.anyio
 
@@ -63,6 +64,34 @@ async def test_bind_stores_exactly_the_names_and_the_current_digest(aconn: AConn
     assert found is not None
     assert found[0] == digest_of(row)
     assert sorted(found[1]) == ["a_token", "b_token"]
+
+
+async def test_a_reserved_name_is_bound_only_to_its_own_source(aconn: AConn) -> None:
+    """M13-2 criterion 3, the bind layer alone: another source's entered credential, or a
+    malformed ``ui.`` name, is refused with fixed text and nothing is written."""
+    created = await new_source(aconn)
+    own = source_secret_name(created.id, "token")
+    foreign = source_secret_name(uuid4(), "token")
+    config = {"a_ref": own, "b_ref": foreign, "c_ref": "ui.x", "d_ref": "a_token"}
+    row = await sources.upsert(aconn, name=created.name, connector_type="fake", config=config)
+
+    async def attempt(*names: str) -> Binding:
+        return await bind(
+            aconn,
+            row.id,
+            list(names),
+            expected_config_digest=digest_of(row),
+            settings_named=None,
+        )
+
+    for names in ([foreign], ["ui.x"], [own, foreign], ["a_token", "ui.x"]):
+        with pytest.raises(InvalidInput) as info:
+            await attempt(*names)
+        assert str(info.value) == "a reserved name can be bound only to the source it belongs to"
+        assert await stored(aconn, row.id) is None
+    made = await attempt(own, "a_token")
+    assert made.names == {own, "a_token"}  # the table's constraint accepts the name too
+    assert await get(aconn, row.id) == made
 
 
 async def test_a_rebind_replaces_the_list(aconn: AConn) -> None:
