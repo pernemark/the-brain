@@ -87,6 +87,10 @@ paths = ["src/brain/evaluation/", "tests/evaluation/", "evaluation/"]
 [lanes.operations]
 paths = ["src/brain/operations/", "tests/operations/", "deploy/"]
 
+# The console's static page (M13-9): no Python, apart from `operations` so that both run in parallel.
+[lanes.console]
+paths = ["src/brain/console/", "tests/console/"]
+
 [lanes.worker]
 paths = ["src/brain/worker/", "tests/worker/"]
 
