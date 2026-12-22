@@ -30,6 +30,7 @@ ANCHORS: list[Anchor] = [
     SlideAnchor(7, True),
     SectionAnchor((2, 1, 3)),
     SectionAnchor((1,)),
+    SectionAnchor((0,)),
     LineAnchor(10, 24),
     LineAnchor(10, 10),
     SheetAnchor("Sheet1", 1, 1, 20, 4),
@@ -88,7 +89,11 @@ BAD_TEXTS = [
     "slide=07",
     "section=1..2",
     "section=1.2.3.4.5.6.7",
-    "section=0",
+    "section=00",
+    "section=0.1",
+    "section=1.0",
+    "section=-0",
+    "section=0.0",
     "lines=5-5",
     "lines=2-1",
     "lines=10000001",
@@ -152,7 +157,7 @@ def test_anchor_text_refuses_what_is_not_an_anchor() -> None:
         lambda v: PageAnchor(v, v),
         lambda v: LineAnchor(v, v),
         lambda v: SlideAnchor(v, False),
-        lambda v: SectionAnchor((v,)),
+        lambda v: SectionAnchor((1, v)),
         lambda v: SheetAnchor("s", v, 1, v, 1),
         lambda v: SheetAnchor("s", 1, v, 1, v),
     ],
@@ -194,6 +199,14 @@ def test_section_depth_and_order_bounds() -> None:
         SheetAnchor("s", 2, 1, 1, 1)
     with pytest.raises(InvalidAnchor):
         SheetAnchor("s", 1, 2, 1, 1)
+
+
+def test_section_zero_is_the_whole_path_or_nothing() -> None:
+    assert anchor_text(SectionAnchor((0,))) == "section=0"
+    assert parse_anchor("section=0") == SectionAnchor((0,))
+    for bad in ((0, 1), (1, 0), (0, 0), (), (False,), (-1,), (0.0,), [0]):
+        with pytest.raises(InvalidAnchor):
+            SectionAnchor(bad)  # type: ignore[arg-type]
 
 
 def test_slide_notes_flag_must_be_a_bool() -> None:
