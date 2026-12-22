@@ -498,7 +498,7 @@ title = "feat(connector/github): GitHub App authentication with installation tok
 key = "M05-6"
 issue = 67
 lane = "connector/github"
-depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12", "M05-11"]
+depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12", "M05-11", "M05-13"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/github): synthetic organisation fixtures and the contract kit"
 
@@ -550,6 +550,17 @@ lane = "connector/github"
 # Runs after M05-11 in this lane (both change changes_pass.py).
 depends = ["M05-4", "M05-10", "M04-15", "M02-7", "M02-12", "M02-15", "M05-11"]
 title = "fix(connector/github): chain Git change keys to the item's last key so cycles apply"
+
+[[item]]
+key = "M05-13"
+issue = 282
+lane = "connector/github"
+# From the M05-6 Developer's stop (issue #67): a file `changes` reports deleted, fetched with
+# change.ref, is RevisionMismatch and its permissions return evidence (kit deleted-not-present).
+# Rule (a): permissions() gains a read-only mirror presence check. Amends M05-4 decisions 8, 10, 11.
+depends = ["M05-4", "M05-10", "M05-11", "M05-12"]
+security_critical = true
+title = "fix(connector/github): a deleted file is ItemGone to fetch and permissions"
 
 # ---- M06 -------------------------------------------------------------------------------
 
@@ -660,9 +671,11 @@ title = "feat(extraction): Tika fallback extractor against the Tika service"
 key = "M07-5"
 issue = 80
 lane = "extraction"
-depends = ["M07-2"]
-shared = ["pyproject.toml", "uv.lock", "Dockerfile"]
-title = "feat(extraction): Docling extractor for PDF, Office and slides with anchors"
+# M07-3: the limits in the record key before any adapter writes (PR #260 ruling); M07-8: `section=0`.
+# PDF waits for the owner (layout models), so it is out (docs/work/M07-5.md, M07-5 prepare).
+depends = ["M07-2", "M07-3", "M07-8"]
+shared = ["pyproject.toml", "uv.lock", "Dockerfile", "compose.yaml", "docs/developer-commands.md"]
+title = "feat(extraction): Docling extractor for Office documents, slides and sheets with anchors"
 
 [[item]]
 key = "M07-6"
@@ -670,6 +683,7 @@ issue = 81
 lane = "extraction"
 depends = ["M07-5"]
 shared = ["Dockerfile", "src/brain/config.py"]
+owner_gate = "the Docling PDF and OCR models: whether the platform may take model weights from a hosted hub (or which source), their licences and the runtime (docs/status.md, Waiting for the owner)"
 title = "feat(extraction): OCR for scanned PDFs and images with page anchors"
 
 [[item]]
