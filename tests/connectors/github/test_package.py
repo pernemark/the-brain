@@ -1,5 +1,6 @@
-"""M05-1 criterion 1, M05-2 criterion 11, M05-3 criterion 11, M05-5 criterion 9 and M05-4
-criterion 11: package, purity and interface of ``brain.connectors.github``."""
+"""M05-1 criterion 1, M05-2 criterion 11, M05-3 criterion 11, M05-5 criterion 9, M05-4
+criterion 11 and M05-8 criterion 10: package, purity and interface of
+``brain.connectors.github``."""
 
 from __future__ import annotations
 
@@ -85,7 +86,11 @@ GIT_POLICIES = frozenset(
         "pass_policy.py",
     }
 )
-IO_MODULES = CLIENT_MODULES | SYNC_MODULES | GIT_MODULES
+# The thread modules (M05-8): the API through the client only, no log records.
+THREAD_MODULES = frozenset({"thread_listings.py", "thread_reads.py"})
+# The pure modules M05-8 adds.
+THREAD_POLICIES = frozenset({"thread_policy.py", "thread_view_policy.py"})
+IO_MODULES = CLIENT_MODULES | SYNC_MODULES | GIT_MODULES | THREAD_MODULES
 FORBIDDEN_NAMES = frozenset({"register", "ConnectorFactory", "Connector", "registered_types"})
 # The one connector class (M05-3 decision 10), defined in ``connector.py`` only.
 CONNECTOR_CLASS = ("connector.py", "GitHubConnector")
@@ -402,3 +407,31 @@ def test_git_exports() -> None:
         assert exported in github.__all__
     assert github.COMMIT_WINDOW == 100
     assert github.SYNCS_PER_BATCH == 50
+
+
+def test_thread_modules_import_only_connector_api_and_stdlib() -> None:
+    names = {name for name, _ in modules()}
+    assert names >= THREAD_MODULES | THREAD_POLICIES
+    assert {name for name, _ in pure_modules()} >= THREAD_POLICIES
+    for name, tree in modules():
+        if name not in THREAD_MODULES:
+            continue
+        for module in imported(tree):
+            allowed = (
+                module in SYNC_STDLIB
+                or module in (CONNECTOR_API, OWN)
+                or module.startswith(OWN + ".")
+            )
+            assert allowed, f"{name} imports {module}"
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                assert node.func.id not in {"open", "print", "__import__", "eval", "exec"}
+            if isinstance(node, ast.Attribute):
+                assert node.attr not in FOLDING_CALLS, f"{name} folds or normalises a value"
+                assert node.attr not in {"getLogger", "warning", "info", "debug", "error"}
+                assert node.attr != "fetcher", f"{name} calls the fetcher"
+
+
+def test_thread_exports() -> None:
+    assert "MAX_THREADS" in github.__all__
+    assert github.MAX_THREADS == 500_000

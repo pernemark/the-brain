@@ -30,6 +30,7 @@ from tests.connectors.github.git_support import (
     served,
 )
 from tests.connectors.github.sync_support import record
+from tests.connectors.github.thread_support import issue, pull, threads
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 
@@ -374,20 +375,25 @@ async def test_order_within_repository(
         ("added", fid(1001, b"c.md")),
         ("added", f"repo/1001/commit/{shas[0]}"),
         ("added", f"repo/1001/commit/{shas[1]}"),
+        ("added", "repo/1001/issue/1"),  # M05-8: the threads after the Git part
+        ("added", "repo/1001/pull/2"),
     ]
     recorder = SyncRecorder()
     recorder.install(monkeypatch)
     monkeypatch.setattr(changes_pass, "CHANGES_PER_BATCH", limit)
-    built = rig(tmp_path, [record(1001)], uuid4())
+    name = "synthetic-repo-1001"
+    listed = threads(1001, [issue(1, name=name)], [pull(2, 1001, name=name)], times=50)
+    remotes = {git_url(name_of(1001)): tmp_path / "1001.git"}
+    built = git_run(tmp_path, [*listed, *served(record(1001))], remotes, source_id=uuid4())
     batches = await drain(built.connector, built.source)
     assert summary(flat(batches)) == expected
     assert recorder.keys() == ["r1001"]
     kinds = [batch.next_checkpoint.value.split(":")[1] for batch in batches]
     assert kinds[-1] == "start"
     if limit == 1:
-        # the repository part, then every Git entry, each resuming in its own part
-        assert kinds[:-1] == ["repo", "git", "git", "git", "git"]
-    assert all(kind in ("repo", "git") for kind in kinds[:-1])
+        # the repository part, then every Git entry and every thread, each resuming in its own part
+        assert kinds[:-1] == ["repo", "git", "git", "git", "git", "git", "thread"]
+    assert all(kind in ("repo", "git", "thread") for kind in kinds[:-1])
 
 
 async def test_replay_same_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

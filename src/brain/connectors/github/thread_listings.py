@@ -1,0 +1,160 @@
+"""The issues and pull requests of one repository (``docs/work/M05-8.md`` decisions 2 and 3).
+
+For a repository whose record's ``disabled`` is not exactly ``True`` (the caller has already
+checked that its login and name are usable):
+
+- issues: ``GET /repositories/{id}/issues?state=all&sort=created&direction=asc`` through
+  ``get_listing``, unless ``has_issues`` is exactly ``False``. An entry with a ``pull_request`` key
+  is a pull request, never an issue item;
+- pull requests: ``GET /repositories/{id}/pulls?state=all&sort=created&direction=asc``; each
+  entry's ``base.repo.id`` must be the repository id, else :class:`ScopeMismatch`.
+
+Fail closed (spec D5): a listing with ``complete`` not exactly ``True``, or with more than
+:data:`MAX_THREADS` entries, is :class:`ListingIncomplete`; gone or denied on either listing is
+:class:`ListingUnavailable` (raised outside the ``except`` block); an entry that is not an object or
+has no valid ``number``, and a number listed as both an issue and a pull request, are
+:class:`ListingInvalid`. A number listed twice in one listing keeps the last entry. Operational
+errors propagate unchanged. Nothing is kept between calls.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from brain.connectors.github import thread_policy as threads
+from brain.connectors.github.api_config_policy import Query
+from brain.connectors.github.inventory import Repository, RestApi
+from brain.connectors.github.records_policy import Listing
+from brain.connectors.github.sync_errors import (
+    ListingIncomplete,
+    ListingInvalid,
+    ListingUnavailable,
+    ScopeMismatch,
+)
+from brain.connectors.github.thread_policy import Kind, ThreadFacts, ThreadId
+from brain.core.connector_api import Change, DiscoveredItem, ItemDenied, ItemGone, ItemRef
+
+MAX_THREADS = 500_000
+THREADS_QUERY: Query = (("state", "all"), ("sort", "created"), ("direction", "asc"))
+_RESOURCE = {"issue": "issues", "pull": "pulls"}
+
+
+@dataclass(frozen=True, repr=False)
+class Thread:
+    """One listed thread: its id and its listing entry."""
+
+    id: ThreadId
+    record: dict[str, object]
+
+    def __repr__(self) -> str:
+        return "<Thread>"
+
+
+@dataclass(repr=False)
+class Tally:
+    """The threads read so far in one call, bounded by :data:`MAX_THREADS`."""
+
+    count: int = 0
+
+    def add(self, found: int) -> None:
+        self.count += found
+        if self.count > MAX_THREADS:
+            raise ListingIncomplete()
+
+    def __repr__(self) -> str:
+        return "<Tally>"
+
+
+async def _entries(client: RestApi, repository_id: int, kind: Kind) -> Sequence[object]:
+    unavailable = False
+    listing: Listing | None = None
+    try:
+        listing = await client.get_listing(
+            ("repositories", repository_id, _RESOURCE[kind]), THREADS_QUERY
+        )
+    except (ItemGone, ItemDenied):
+        unavailable = True
+    if unavailable or listing is None:
+        raise ListingUnavailable()
+    if listing.complete is not True:
+        raise ListingIncomplete()
+    entries = listing.entries
+    if type(entries) is not tuple and type(entries) is not list:
+        raise ListingInvalid()
+    assert isinstance(entries, Sequence)  # for the type checker: exact already
+    if len(entries) > MAX_THREADS:
+        raise ListingIncomplete()
+    return entries
+
+
+def _number(entry: object) -> tuple[dict[str, object], int]:
+    if type(entry) is not dict:
+        raise ListingInvalid()
+    number = entry.get("number")
+    if not threads.number_ok(number):
+        raise ListingInvalid()
+    assert type(number) is int  # for the type checker: number_ok checked the exact type
+    return entry, number
+
+
+def _base_repository(entry: dict[str, object]) -> object:
+    base = entry.get("base")
+    repo = base.get("repo") if type(base) is dict else None
+    return repo.get("id") if type(repo) is dict else None
+
+
+async def _listed(client: RestApi, repository: Repository, kind: Kind) -> dict[int, Thread]:
+    found: dict[int, Thread] = {}
+    for entry in await _entries(client, repository.id, kind):
+        record, number = _number(entry)
+        if kind == "issue" and "pull_request" in record:
+            continue
+        if kind == "pull":
+            base = _base_repository(record)
+            if type(base) is not int or base != repository.id:
+                raise ScopeMismatch()
+        found[number] = Thread(ThreadId(kind, repository.id, number), record)
+    return found
+
+
+def lists_threads(repository: Repository) -> bool:
+    """A disabled repository (``disabled`` exactly ``True``) lists no threads of either kind."""
+    return repository.record.get("disabled") is not True
+
+
+async def repository_threads(client: RestApi, repository: Repository) -> tuple[Thread, ...]:
+    """Every issue and pull request of ``repository`` in number order (module docstring)."""
+    if not lists_threads(repository):
+        return ()
+    issues: dict[int, Thread] = {}
+    if repository.record.get("has_issues") is not False:
+        issues = await _listed(client, repository, "issue")
+    pulls = await _listed(client, repository, "pull")
+    if not issues.keys().isdisjoint(pulls.keys()):
+        raise ListingInvalid()
+    merged = {**issues, **pulls}
+    if len(merged) > MAX_THREADS:
+        raise ListingIncomplete()
+    return tuple(merged[number] for number in sorted(merged))
+
+
+def thread_facts(full: str, web_origin: str, thread: Thread) -> ThreadFacts:
+    return threads.facts(full, web_origin, thread.id, thread.record)
+
+
+def discovered_item(facts: ThreadFacts) -> DiscoveredItem:
+    ref = ItemRef(facts.external_id, facts.path, facts.revision)
+    return DiscoveredItem(ref, facts.collection_id, "available")
+
+
+def thread_change(facts: ThreadFacts) -> Change:
+    return Change(
+        kind="added",
+        external_id=facts.external_id,
+        change_key=facts.change_key,
+        path=facts.path,
+        source_revision=facts.revision,
+        title=facts.label,
+        collection_id=facts.collection_id,
+    )

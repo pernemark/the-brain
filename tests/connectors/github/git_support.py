@@ -42,6 +42,7 @@ from tests.connectors.github.sync_support import (
     ORG,
     Ticks,
     config,
+    no_threads,
     org_exchanges,
     org_object,
     org_url,
@@ -82,11 +83,12 @@ def checks(*values: dict[str, Any], api: str = API, times: int = 1) -> list[Exch
 
 def listing(*values: dict[str, Any], api: str = API, times: int = 1) -> list[Exchange]:
     """The organisation check, the listing of ``values`` and one post-sync check each (the
-    disabled ones get none), ``times`` times."""
+    disabled ones get none) and empty thread listings (M05-8), ``times`` times."""
     found: list[Exchange] = []
     for _ in range(times):
         found += org_exchanges(list(values), api=api)
         found += checks(*(value for value in values if value.get("disabled") is False), api=api)
+        found += no_threads(*values, api=api)
     return found
 
 
@@ -210,8 +212,9 @@ def off(repository_id: int, **extra: Any) -> dict[str, Any]:
 
 
 def served(*values: dict[str, Any], api: str = API, times: int = 50) -> list[Exchange]:
-    """The organisation, the listing of ``values`` and the check of each synced record, each
-    answered up to ``times`` times (for tests that call the connector several times)."""
+    """The organisation, the listing of ``values``, the check of each synced record and empty
+    thread listings (M05-8), each answered up to ``times`` times (for tests that call the
+    connector several times)."""
     found = [
         ok(org_url(api=api), org_object(), times=times),
         ok(repos_url(api=api), list(values), times=times),
@@ -219,6 +222,7 @@ def served(*values: dict[str, Any], api: str = API, times: int = 50) -> list[Exc
     found += checks(
         *(value for value in values if value.get("disabled") is False), api=api, times=times
     )
+    found += no_threads(*values, api=api, times=times)
     return found
 
 

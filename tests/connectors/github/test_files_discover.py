@@ -38,7 +38,14 @@ from tests.connectors.github.git_support import (
     repository,
 )
 from tests.connectors.github.rest_support import GHES, NOW, Reads, answer
-from tests.connectors.github.sync_support import config, ok, org_exchanges, record, repo_url
+from tests.connectors.github.sync_support import (
+    config,
+    no_threads,
+    ok,
+    org_exchanges,
+    record,
+    repo_url,
+)
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 FILES = {b"README.md": b"# synthetic\n", b"src/a.py": b"a = 1\n"}
@@ -180,7 +187,7 @@ async def test_sync_failure_removes(
     assert await first.mirror(1001) is not None
     recorder = SyncRecorder()
     recorder.install(monkeypatch)
-    exchanges = org_exchanges([value])
+    exchanges = [*org_exchanges([value]), *no_threads(value)]
     if case == "git":
         recorder.after = await _raise_on_sync(MirrorFailed("git"))
     elif case == "too-large":
@@ -210,7 +217,10 @@ async def test_refused_branch_keeps_mirror(tmp_path: Path) -> None:
     await first.connector.discover(first.source)
     refused = record(1001, default_branch="bad..branch")
     built = git_run(
-        tmp_path, org_exchanges([refused]), remotes_of(tmp_path, 1001), source_id=source_id
+        tmp_path,
+        [*org_exchanges([refused]), *no_threads(refused)],
+        remotes_of(tmp_path, 1001),
+        source_id=source_id,
     )
     found = items_of(await built.connector.discover(built.source), 1001)
     assert {key: item.reason for key, item in found.items()} == {
@@ -277,7 +287,7 @@ async def test_marker_reasons(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, c
     if case == "too-many":
         monkeypatch.setattr(git_object_policy, "MAX_TREE_ENTRIES", 1)
     value = record(1001) | changes
-    exchanges = org_exchanges([value])
+    exchanges = [*org_exchanges([value]), *no_threads(value)]
     if case == "too-many":
         exchanges.append(ok(repo_url(1001), value))
     remotes = {git_url(name_of(1001)): path}

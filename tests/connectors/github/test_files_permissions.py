@@ -19,8 +19,10 @@ from tests.connectors.github.sync_support import (
     API,
     collaborator,
     fixture,
+    ok,
     permission_exchanges,
     record,
+    repo_url,
     run,
 )
 from tests.connectors.github.test_git_path_policy import DOT_SEGMENTS, NON_CANONICAL
@@ -87,8 +89,8 @@ UNKNOWN = [
     "repo/7/commit/",
     "file/7",
     "repo/7/tree/x",
-    "repo/7/issue/5",  # M05-8's thread forms: unknown until its code merges
-    "repo/7/pull/5",
+    "repo/7/issue/05",  # M05-8's thread forms with a non-canonical number
+    "repo/7/pull/0",
 ]
 
 
@@ -132,3 +134,28 @@ async def test_no_cache_between_calls() -> None:
     assert after.principal_strings() == ["github:user/github.com/7"]
     assert len(built.urls()) == 6
     built.transport.assert_all_used()
+
+
+@pytest.mark.parametrize("kind", ["issue", "pull"])
+async def test_thread_forms_bound(kind: str) -> None:
+    """M05-8: the thread forms go to the thread binding, never straight to the repository's
+    evidence. A record bound to another repository (an issue moved away with its number kept, or
+    a pull request of another base) is unknown, and no evidence request is made."""
+    moved: dict[str, Any] = {"id": 900_005, "number": 5, "state": "open"}
+    if kind == "issue":
+        moved["repository_url"] = f"{API}/repos/synthetic-org/synthetic-repo-1002"
+    else:
+        moved["base"] = {"repo": {"id": 1002}}
+        moved["issue_url"] = f"{API}/repos/synthetic-org/synthetic-repo-1002/issues/5"
+    resource = "issues" if kind == "issue" else "pulls"
+    exchanges = [
+        ok(repo_url(1001), record(1001)),
+        ok(f"{API}/repositories/1001/{resource}/5", moved),
+        *fixture("private_repository.json"),
+    ]
+    built = run(exchanges)
+    with pytest.raises(PermissionUnknown) as raised:
+        await built.connector.permissions(built.source, ItemRef(f"repo/1001/{kind}/5"))
+    assert str(raised.value) == fail.THREAD
+    assert built.urls() == [repo_url(1001), f"{API}/repositories/1001/{resource}/5"]
+    assert not any("collaborators" in url for url in built.urls())
