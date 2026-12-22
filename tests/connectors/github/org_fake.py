@@ -1,0 +1,232 @@
+"""A stateful synthetic GitHub for the M05-6 tests: the REST API of two organisations.
+
+One in-memory model, changed by the scenario's steps; every resource the connector reads is
+answered from it through the replay transport, with JSON, ``ETag``, rate-limit and ``Link``
+paging headers. URLs are read and built here, never with the connector's own code. Everything is
+hand-written and synthetic, recorded from no account: organisations ``synthetic-org`` (500) and
+``synthetic-org-2`` (600), made-up ids, logins and tokens. ``api.github.com`` is replayed and
+never reached. Git content is in ``org_git``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import parse_qsl, urlsplit
+
+from brain.core.fetch_adapters import Hop
+from brain.core.fetch_values import authorization
+from brain.testing.fake_fetch import Exchange, Replayed, ReplayTransport
+from tests.connectors.github.rest_support import JSON, TOKEN
+from tests.connectors.github.sync_support import collaborator, record, repo_team, tree_team
+from tests.connectors.github.thread_support import comment, issue, pull, pull_in_issues
+
+ORG, ORG2 = "synthetic-org", "synthetic-org-2"
+ORG_IDS = {ORG: 500, ORG2: 600}
+ALPHA, BETA, GAMMA, DELTA, EPSILON, ETA, ZETA = 1001, 1002, 1003, 1004, 1005, 1006, 2001
+PAGE = 2  # entries per page, so that every listing of three or more pages
+Json = Any
+Answer = tuple[int, Json]
+
+
+@dataclass
+class Thread:
+    kind: str  # "issue" or "pull"
+    title: str
+    comments: int = 1
+
+
+@dataclass
+class Repo:
+    id: int
+    name: str
+    owner: str = ORG
+    visibility: str = "private"
+    archived: bool = False
+    disabled: bool = False
+    collaborators: list[int] = field(default_factory=list)
+    teams: list[int] = field(default_factory=list)
+    threads: dict[int, Thread] = field(default_factory=dict)
+
+
+def _repositories() -> dict[int, Repo]:
+    alpha = Repo(ALPHA, "alpha", collaborators=[7, 8], teams=[10])
+    alpha.threads = {
+        1: Thread("issue", "Synthetic issue", comments=3),
+        2: Thread("pull", "Synthetic pull request"),
+    }
+    repos = [
+        alpha,
+        Repo(BETA, "beta", visibility="public"),
+        Repo(GAMMA, "gamma", visibility="internal", collaborators=[7]),
+        Repo(DELTA, "delta", archived=True, collaborators=[8]),
+        Repo(EPSILON, "epsilon", disabled=True),
+        Repo(ETA, "eta", visibility="public", threads={1: Thread("issue", "Synthetic eta")}),
+        Repo(ZETA, "zeta", owner=ORG2, collaborators=[7], teams=[30]),
+    ]
+    repos[-1].threads = {1: Thread("issue", "Synthetic zeta")}
+    return {repo.id: repo for repo in repos}
+
+
+class GitHubModel:
+    """The organisations, their repositories and teams, and what the steps change."""
+
+    def __init__(self) -> None:
+        self.repos = _repositories()
+        # organisation -> {team id: parent id}
+        self.tree: dict[str, dict[int, int | None]] = {
+            ORG: {10: None, 11: 10, 20: None},
+            ORG2: {30: None},
+        }
+        self.tick = 0
+        self.record_403: set[int] = set()
+        self.teams_404: set[int] = set()
+        self.broken_listing: str | None = None  # its second page answers 404
+        self.minted: list[str] = []
+
+    def touch(self) -> None:
+        """Move ``updated_at`` of every repository and thread (M05-6 decision 4)."""
+        self.tick += 1
+
+    def stamp(self) -> str:
+        return f"2026-05-01T10:00:{self.tick:02d}Z"
+
+    def record(self, repo: Repo) -> dict[str, Any]:
+        return record(
+            repo.id,
+            repo.name,
+            owner=repo.owner,
+            owner_id=ORG_IDS[repo.owner],
+            visibility=repo.visibility,
+            archived=repo.archived,
+            disabled=repo.disabled,
+            updated_at=self.stamp(),
+            pushed_at=self.stamp(),
+        )
+
+    # --- threads ------------------------------------------------------------------------------
+
+    def _thread(self, repo: Repo, number: int) -> dict[str, Any]:
+        thread = repo.threads[number]
+        names = {"owner": repo.owner, "name": repo.name}
+        given = {"title": thread.title, "updated_at": self.stamp()}
+        if thread.kind == "pull":
+            return pull(number, repo.id, **names, **given)
+        return issue(number, **names, **given)
+
+    def _listed_issues(self, repo: Repo) -> list[dict[str, Any]]:
+        names = {"owner": repo.owner, "name": repo.name, "updated_at": self.stamp()}
+        return [
+            pull_in_issues(number, **names) if t.kind == "pull" else self._thread(repo, number)
+            for number, t in sorted(repo.threads.items())
+        ]
+
+    def _comments(self, repo: Repo, number: int) -> list[dict[str, Any]]:
+        url = f"https://api.github.com/repos/{repo.owner}/{repo.name}/issues/{number}"
+        count = repo.threads[number].comments
+        return [comment(url, n, f"Synthetic comment {n}") for n in range(1, count + 1)]
+
+    # --- routes -------------------------------------------------------------------------------
+
+    def get(self, path: str) -> Answer | list[Json]:
+        """``(status, object)``, or the whole listing to be paged."""
+        found = re.fullmatch(r"/orgs/([^/]+)(/repos|/teams)?", path)
+        if found is not None:
+            return self._organisation(found.group(1), found.group(2))
+        found = re.fullmatch(r"/repositories/(\d+)(/.*)?", path)
+        if found is None:
+            return 404, {}
+        repo = self.repos.get(int(found.group(1)))
+        if repo is None:
+            return 404, {}
+        return self._repository(repo, found.group(2) or "")
+
+    def _organisation(self, login: str, rest: str | None) -> Answer | list[Json]:
+        if login not in ORG_IDS:
+            return 404, {}
+        if rest is None:
+            return 200, {"login": login, "id": ORG_IDS[login], "type": "Organization"}
+        if rest == "/teams":
+            return [tree_team(team, parent) for team, parent in self.tree[login].items()]
+        return [self.record(r) for _, r in sorted(self.repos.items()) if r.owner == login]
+
+    def _repository(self, repo: Repo, rest: str) -> Answer | list[Json]:
+        if rest == "":
+            return (403, {}) if repo.id in self.record_403 else (200, self.record(repo))
+        if rest == "/collaborators":
+            return [collaborator(user) for user in repo.collaborators]
+        if rest == "/teams":
+            if repo.id in self.teams_404:
+                return 404, {}
+            return [repo_team(team) for team in repo.teams]
+        if rest == "/issues":
+            return self._listed_issues(repo)
+        if rest == "/pulls":
+            return [
+                self._thread(repo, n) for n, t in sorted(repo.threads.items()) if t.kind == "pull"
+            ]
+        found = re.fullmatch(r"/(issues|pulls)/(\d+)(/comments)?", rest)
+        if found is None or int(found.group(2)) not in repo.threads:
+            return 404, {}
+        number = int(found.group(2))
+        if found.group(3):
+            return self._comments(repo, number)
+        return 200, self._thread(repo, number)
+
+    def mint(self) -> Answer:
+        token = f"synthetic-installation-token-{len(self.minted) + 1:04d}"
+        self.minted.append(token)
+        expires = datetime.fromtimestamp(time.time() + 3600, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return 201, {"token": token, "expires_at": expires}
+
+
+class OrgTransport(ReplayTransport):
+    """The replay transport over the model: each request's exchange is built when it is asked."""
+
+    def __init__(self, model: GitHubModel) -> None:
+        super().__init__([])
+        self.model = model
+        self.hook: Callable[[str], Awaitable[None]] | None = None
+
+    def _answer(self, hop: Hop) -> tuple[int, tuple[tuple[str, str], ...], bytes]:
+        url = urlsplit(hop.url.text)
+        headers: tuple[tuple[str, str], ...] = (
+            *JSON,
+            ("ETag", '"synthetic"'),
+            ("x-ratelimit-remaining", "4999"),
+        )
+        if hop.method == "POST":
+            if not re.fullmatch(r"/app/installations/2002/access_tokens", url.path):
+                return 404, headers, b"{}"
+            status, value = self.model.mint()
+            return status, headers, json.dumps(value).encode()
+        sent = None if hop.credential is None else authorization(hop.credential)
+        if sent not in {f"Bearer {token}" for token in (TOKEN, *self.model.minted)}:
+            return 401, headers, b"{}"
+        found = self.model.get(url.path)
+        if isinstance(found, tuple):
+            return found[0], headers, json.dumps(found[1]).encode()
+        query = dict(parse_qsl(url.query))
+        page = int(query.get("page", "1"))
+        login = url.path.split("/")[2] if url.path.startswith("/orgs/") else None
+        if page > 1 and login == self.model.broken_listing and url.path.endswith("/repos"):
+            return 404, headers, b"{}"
+        if page * PAGE < len(found):
+            kept = "&".join(f"{k}={v}" for k, v in query.items() if k != "page")
+            target = f"https://{url.netloc}{url.path}?{kept}&page={page + 1}"
+            headers += (("Link", f'<{target}>; rel="next"'),)
+        return 200, headers, json.dumps(found[(page - 1) * PAGE : page * PAGE]).encode()
+
+    async def send(self, hop: Hop) -> Replayed:
+        await asyncio.sleep(0)
+        if self.hook is not None:
+            await self.hook(hop.url.text)
+        status, headers, body = self._answer(hop)
+        self.exchanges = [Exchange(hop.method, hop.url.text, status, headers, body)]
+        return await super().send(hop)
