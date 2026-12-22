@@ -4,7 +4,7 @@ One canonical ASCII text per anchor, and a parser that accepts exactly those tex
 
 - ``page=3``, ``page=3-4`` (one page is never written ``3-3``)
 - ``slide=7``, ``slide=7/notes``
-- ``section=2.1.3``
+- ``section=2.1.3`` (``section=0`` is the text before the first heading)
 - ``lines=10-24`` (one line is written ``lines=10``)
 - ``sheet=<name>!A1:D20`` (a one-cell range is written ``A1``, columns in spreadsheet letters)
 

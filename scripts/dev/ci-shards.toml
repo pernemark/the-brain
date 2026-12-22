@@ -58,6 +58,7 @@ paths = [
   "tests/permissions",
   "tests/references",
   "tests/relationships",
+  "tests/search",
   "tests/test_architecture.py",
   "tests/test_audit_allowlist.py",
   "tests/test_package.py",

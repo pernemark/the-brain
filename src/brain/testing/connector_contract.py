@@ -55,6 +55,11 @@ Rules:
   untrusted, and one revision never names two contents.
 - ``deleted-not-present``: ``fetch`` of a deleted item raises ``ItemGone``, or ``ItemDenied`` where
   the step lists the id in ``denied``; it is never fetched as present and has no evidence.
+- The ref ``permissions`` gets is the engine's: a reported change's own ``ref`` (id, path and
+  revision, a ``deleted`` change's too); for an id a step states in ``principals`` or ``unknown``
+  without reporting it, the ref of its last reported change that was not ``deleted``; for an id
+  never reported so, ``ItemRef(external_id)`` alone. A connector that resolves an item from its
+  path answers ``PermissionUnknown`` for that bare id.
 - ``evidence-valid`` / ``evidence-read-at``: ``permissions`` returns valid evidence (aware, past
   ``read_at``) or raises ``PermissionUnknown``.
 - ``unknown-permission``: where the step makes evidence unknown, ``PermissionUnknown`` is raised:
@@ -108,6 +113,9 @@ class Step:
     ``denied`` also covers a deleted id: where the step lists an id it reports ``deleted``, its
     ``fetch`` may raise ``ItemDenied`` instead of ``ItemGone`` (the source took the platform's
     access away). The listing counts for that step only.
+
+    The evidence read gets a reported change's ``ref``; for an id stated but not reported, the ref
+    of its last reported non-``deleted`` change; else ``ItemRef(external_id)``.
 
     For an id that is a key of ``principals`` and not in ``unknown``, ``permissions`` must return
     exactly those principals: ``PermissionUnknown`` fails (``evidence-current``). For an id in
@@ -230,7 +238,7 @@ async def run_contract(
         for change in last.values():
             await checks.item(connector, step, change)
         for external_id in sorted((set(step.principals) | step.unknown) - set(last)):
-            await checks.permissions(connector, step, external_id, deleted=False)
+            await checks.stated(connector, step, external_id)
     final = scenario.steps[-1]
     discovered = await discovery_rules.discovery(checks, make_connector(), final)
     replay = check_replay_present if scenario.snapshot else check_replay_earlier

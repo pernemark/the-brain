@@ -1407,6 +1407,7 @@ CONFIG_CORE_MODULES = frozenset(
         "brain.core.embeddings_config",
         "brain.core.fetch_config",
         "brain.core.local_roots_config",
+        "brain.core.search_config",
         "brain.core.trusted_proxy_policy",
     }
 )

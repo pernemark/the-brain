@@ -19,6 +19,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from brain.core.embeddings_config import EmbeddingsFields
 from brain.core.fetch_config import FetchFields, Seconds, no_bool_number
 from brain.core.local_roots_config import LocalRootFields
+from brain.core.search_config import SearchFields
 from brain.core.trusted_proxy_policy import Network, trusted_network
 
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
@@ -57,7 +58,7 @@ class MissingSecret(Exception):
     """A secret file is absent or unusable. The message names the file, never a value."""
 
 
-class Settings(BaseSettings, FetchFields, EmbeddingsFields, LocalRootFields):
+class Settings(BaseSettings, FetchFields, EmbeddingsFields, LocalRootFields, SearchFields):
     """Non-secret service settings. Reads the environment only, never a ``.env`` file.
 
     The fetch layer's ``fetch_*`` fields are declared in :class:`FetchFields`, the embeddings

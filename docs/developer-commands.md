@@ -261,6 +261,18 @@ endpoint; with the optional `BRAIN_EMBEDDINGS_QUERY_PREFIX` and `BRAIN_EMBEDDING
 Tests need no service: `brain.testing.embeddings_stand_in.EmbeddingsStandIn` serves the same interface on `127.0.0.1` with
 scripted faults, and `tests/core/test_embedder_contract.py` runs one contract against the fake and the adapter over it.
 
+## Search index (M08-3)
+
+The `index` job writes each source's documents to OpenSearch (`brain.search`). There is no credential or TLS setting yet: with
+its security plugin on, or outside a private network, OpenSearch is not supported.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_SEARCH_URL` | `http://127.0.0.1:9200` | `http` or `https` base URL; no user, path, query or fragment |
+| `BRAIN_SEARCH_INDEX` | `brain-documents` | Alias of the document index (`[a-z][a-z0-9-]{0,62}`); the index is `<alias>-m1-<space key or kw>` |
+| `BRAIN_SEARCH_TIMEOUT_SECONDS` | `30` | Each request (more than 0, at most 300) |
+| `BRAIN_SEARCH_INDEX_REPLICAS` | `1` | Replicas of an index the service creates (0 to 5; 0 on a single node) |
+
 ## API limits and the run hold bound
 
 The caller-facing API (`brain.api`) limits each client before the authenticator is called, and bounds how long a run may hold
