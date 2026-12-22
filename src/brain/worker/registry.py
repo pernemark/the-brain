@@ -32,6 +32,8 @@ from brain.core.http_embedder import HttpEmbedder
 from brain.core.job_registry import JobHandler
 from brain.extraction import adapters, extract_job
 from brain.relationships import infer_job
+from brain.search import index_job
+from brain.search.opensearch_client import OpenSearchClient
 
 
 async def job_handlers(env: Env, resources: contextlib.AsyncExitStack) -> tuple[JobHandler, ...]:
@@ -46,9 +48,16 @@ async def job_handlers(env: Env, resources: contextlib.AsyncExitStack) -> tuple[
     if env.settings.embeddings_endpoint is not None:
         embedder = HttpEmbedder(env.settings)
         resources.push_async_callback(embedder.aclose)
+    search = OpenSearchClient(env.settings)
+    resources.push_async_callback(search.aclose)
+    index = JobHandler(
+        kind=index_job.JOB_KIND,
+        handler=index_job.build_handler(env, embedder, search),
+        after=index_job.JOB_AFTER,
+    )
     infer = JobHandler(
         kind=infer_job.JOB_KIND,
         handler=infer_job.build_handler(env, embedder),
         after=infer_job.JOB_AFTER,
     )
-    return (extract, infer)
+    return (extract, index, infer)

@@ -21,11 +21,13 @@ from __future__ import annotations
 
 from brain.connectors.confluence import connector as confluence
 from brain.connectors.files import connector as files
+from brain.connectors.github import connector as github
 from brain.connectors.web import connector as web
 from brain.core import connector_api
 
 CONNECTORS: tuple[tuple[str, connector_api.ConnectorFactory], ...] = (
     (confluence.CONNECTOR_TYPE, confluence.factory),
     (files.CONNECTOR_TYPE, files.factory),
+    (github.CONNECTOR_TYPE, github.factory),
     (web.CONNECTOR_TYPE, web.factory),
 )

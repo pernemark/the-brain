@@ -1,0 +1,144 @@
+"""The calls the indexer makes to OpenSearch, over ``httpx`` (``docs/work/M08-3.md`` 9).
+
+No redirect is followed, no proxy of the environment is used, and a response is read with a bound.
+Errors have fixed text and never hold anything of a response: ``IndexUnavailable`` for a
+connection error, a time-out or a ``5xx``, ``IndexRejected`` for everything else unexpected.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from typing import Any, Final
+
+import httpx
+
+from brain.config import Settings
+from brain.search import bulk_calc
+from brain.search.search_errors import IndexRejected, IndexUnavailable, SearchError
+
+MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
+_EXISTS: Final = "resource_already_exists_exception"
+_MISSING_DOC: Final = "document_missing_exception"
+
+
+def _parse(content: bytes) -> dict[str, Any]:
+    try:
+        value = json.loads(content)
+    except ValueError:
+        value = None
+    if type(value) is not dict:
+        raise IndexRejected
+    return value
+
+
+def _error_type(answer: dict[str, Any]) -> object:
+    error = answer.get("error")
+    return error.get("type") if isinstance(error, dict) else None
+
+
+def _missing_ids(actions: list[bulk_calc.Action], answer: dict[str, Any]) -> set[str]:
+    """The ids an ``update`` found no document for; any other item error is ``IndexRejected``."""
+    items = answer.get("items")
+    if type(items) is not list or len(items) != len(actions):
+        raise IndexRejected
+    missing: set[str] = set()
+    for action, item in zip(actions, items, strict=True):
+        result = item.get(action.verb) if isinstance(item, dict) else None
+        if not isinstance(result, dict) or type(status := result.get("status")) is not int:
+            raise IndexRejected
+        if action.verb == "update" and status == 404 and _error_type(result) == _MISSING_DOC:
+            missing.add(action.doc_id)
+        elif "error" in result or not (
+            200 <= status < 300 or (action.verb == "delete" and status == 404)
+        ):
+            raise IndexRejected
+    return missing
+
+
+class OpenSearchClient:
+    """One connection pool to the configured node. Building it makes no request."""
+
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+        self._client = httpx.AsyncClient(
+            base_url=settings.search_url,
+            timeout=settings.search_timeout_seconds,
+            follow_redirects=False,
+            trust_env=False,
+            headers={"Accept-Encoding": "identity"},
+            transport=transport,
+        )
+
+    def __repr__(self) -> str:
+        return "<OpenSearchClient>"
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def _call(
+        self,
+        method: str,
+        path: str,
+        content: bytes | None = None,
+        media_type: str = "application/json",
+    ) -> tuple[int, bytes]:
+        failure: type[SearchError] | None = None
+        status = 0
+        received = bytearray()
+        try:
+            headers = None if content is None else {"Content-Type": media_type}
+            async with self._client.stream(
+                method, path, content=content, headers=headers
+            ) as response:
+                status = response.status_code
+                async for piece in response.aiter_bytes():
+                    received += piece
+                    if len(received) > MAX_RESPONSE_BYTES:
+                        failure = IndexRejected
+                        break
+        except (httpx.HTTPError, httpx.InvalidURL):
+            failure = IndexUnavailable
+        if failure is None and status >= 500:
+            failure = IndexUnavailable
+        if failure is not None:
+            raise failure  # outside the handler: the cause, with its URL, is not chained
+        return status, bytes(received)
+
+    async def create_index(self, name: str, body: dict[str, Any]) -> None:
+        """Create ``name``; an index that already exists is left as it is."""
+        status, content = await self._call("PUT", f"/{name}", json.dumps(body).encode())
+        if status != 200 and not (status == 400 and _error_type(_parse(content)) == _EXISTS):
+            raise IndexRejected
+
+    async def put_alias(self, index: str, alias: str) -> None:
+        status, _ = await self._call("PUT", f"/{index}/_alias/{alias}")
+        if status != 200:
+            raise IndexRejected
+
+    async def alias_targets(self, alias: str) -> list[str]:
+        """The indexes ``alias`` points to; empty if there is no such alias."""
+        status, content = await self._call("GET", f"/_alias/{alias}")
+        if status == 404:
+            return []
+        if status != 200:
+            raise IndexRejected
+        return sorted(_parse(content))
+
+    async def meta(self, index: str) -> object:
+        """The ``_meta`` of the mapping of ``index``."""
+        status, content = await self._call("GET", f"/{index}/_mapping")
+        if status != 200:
+            raise IndexRejected
+        found = _parse(content).get(index)
+        mapping = found.get("mappings") if isinstance(found, dict) else None
+        return mapping.get("_meta") if isinstance(mapping, dict) else None
+
+    async def bulk(self, index: str, actions: Iterable[bulk_calc.Action]) -> set[str]:
+        """Send ``actions`` in bounded requests; the ids of updates with no document."""
+        missing: set[str] = set()
+        for held, body in bulk_calc.batches(index, actions):
+            status, content = await self._call("POST", "/_bulk", body, "application/x-ndjson")
+            if status != 200:
+                raise IndexRejected
+            missing |= _missing_ids(held, _parse(content))
+        return missing
