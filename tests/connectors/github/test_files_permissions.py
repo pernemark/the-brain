@@ -61,13 +61,19 @@ async def test_same_evidence_as_repository() -> None:
 
 
 async def test_id_selects_repository() -> None:
-    exchanges = load_exchanges(FILES / "two_private_repositories.json")
-    built = run(exchanges + load_exchanges(FILES / "two_private_repositories.json"))
+    exchanges = [
+        exchange
+        for _ in range(3)
+        for exchange in load_exchanges(FILES / "two_private_repositories.json")
+    ]
+    built = run(exchanges)
     for value, users in (
         ("repo/1001/file/same.md", [7, 8]),
         ("repo/1002/file/same.md", [70, 80]),
         (f"repo/1001/commit/{SHA}", [7, 8]),
         (f"repo/1002/commit/{SHA}", [70, 80]),
+        ("repo/1001/file/repo/1002", [7, 8]),  # a later segment never chooses the repository
+        ("repo/1002/file/1001", [70, 80]),
     ):
         evidence = await built.connector.permissions(built.source, ItemRef(value))
         assert evidence.principal_strings() == [f"github:user/github.com/{n}" for n in users]
