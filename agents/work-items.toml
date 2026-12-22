@@ -609,7 +609,10 @@ title = "feat(extraction): extraction records, failure records and the extract j
 key = "M07-3"
 issue = 78
 lane = "extraction"
+# Prepare 2026-12-22 (docs/work/M07-3.md): migrations/ for the limits in the extraction record's key,
+# the binding ruling of the M07-2 Architect review (PR #260).
 depends = ["M07-2"]
+shared = ["migrations/"]
 title = "feat(extraction): text, Markdown, HTML and source-code extraction with anchors"
 
 [[item]]
