@@ -117,7 +117,9 @@ async def test_second_pass_changes_and_deletions(tmp_path: Path) -> None:
             a, gone, locked, moved, moved_to, b, flaky = ids(
                 r, "a", "gone", "locked", "moved", "moved-to", "b", "flaky"
             ).values()
+            c, d = ids(r, "c", "d").values()
             second_site(r, flaky=200)
+            r.server.put("/d", body_of("c"))  # ``/d`` now duplicates ``/c``, linked before it
             await r.sync_once()
             after = await r.assets()
             assert after[a]["revision"] != before[a]["revision"]
@@ -143,6 +145,12 @@ async def test_second_pass_changes_and_deletions(tmp_path: Path) -> None:
             assert (await r.assets())[b]["deleted"] is True
             assert (await r.changes(b))[-1][0] == "deleted"
             assert (await r.assets())[flaky]["deleted"] is False
+            # The duplicate pair ends with one live asset, the first URL in crawl order.
+            last = await r.assets()
+            pair = [key for key in (c, d) if not last[key]["deleted"]]
+            assert pair == [c]
+            same = [k for k, v in last.items() if not v["deleted"] and v["hash"] == last[c]["hash"]]
+            assert same == [c]
 
 
 async def test_incomplete_pass_deletes_nothing(tmp_path: Path) -> None:

@@ -80,11 +80,10 @@ def scenario(
     """Adds, a changed body, 404 and 410, a redirect in scope, ``noindex``, a page over
     ``max_item_bytes``, a 503 and its recovery, and a last step that leaves a page deleted.
 
-    Two cases of the work file do not pass the kit and are off by default (the Architect decides,
-    ``test_contract_kit_open_points.py``): ``denied`` adds a page that answers 403 and later 200
-    again (its ``fetch`` raises ``ItemDenied`` where the kit requires ``ItemGone`` for a deleted
-    item) and ``duplicates`` adds a duplicate pair (the later URL, deleted, is fetched as present
-    by a connector without the pass's memory)."""
+    Both options are off by default and used only by ``test_contract_kit_open_points.py``:
+    ``denied`` adds a page that answers 403 and later 200 again (its ``fetch`` raises
+    ``ItemDenied``, which the kit accepts for a deleted item only after M04-17) and ``duplicates``
+    adds a duplicate pair, a documented limit of the kit."""
     ids = {name: ident(f"/{name}") for name in (*NAMES, "moved-to", "d1", "d2", "big")}
     a, big, flaky = ids["a"], ids["big"], ids["flaky"]
 
