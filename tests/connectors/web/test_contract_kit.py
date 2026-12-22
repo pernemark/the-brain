@@ -21,7 +21,7 @@ pytestmark = pytest.mark.anyio
 async def test_web_connector_passes_the_kit() -> None:
     site = KitSite()
     report = await run_contract(site.make, scenario(site))
-    assert report.steps == 9
+    assert report.steps == 11
     assert {"added", "deleted"} <= report.kinds
     assert report.left_deleted >= 1
     assert report.too_large >= 1
@@ -47,3 +47,17 @@ async def test_the_scenario_states_its_deletions() -> None:
     with pytest.raises(ContractFailure) as info:
         await run_contract(site.make, dataclasses.replace(built, steps=steps))
     assert info.value.rule == "deleted-expected"
+
+
+async def test_the_403_step_passes_only_because_it_lists_the_page_as_denied() -> None:
+    """``/locked`` dropped from the 403 step's ``denied``: ``fetch`` raises ``ItemDenied``."""
+    site = KitSite()
+    built = scenario(site)
+    steps = list(built.steps)
+    index = next(i for i, step in enumerate(steps) if step.name == "403")
+    assert steps[index].denied == {f"{SITE}/locked"}
+    steps[index] = dataclasses.replace(steps[index], denied=frozenset())
+    with pytest.raises(ContractFailure) as info:
+        await run_contract(site.make, dataclasses.replace(built, steps=steps))
+    assert info.value.rule == "deleted-not-present"
+    assert f"'{SITE}/locked'" in str(info.value)

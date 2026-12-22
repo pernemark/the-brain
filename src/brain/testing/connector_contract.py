@@ -53,7 +53,8 @@ Rules:
 - ``fetch-ref`` / ``fetch-revision`` / ``content-hash`` / ``untrusted`` / ``revision-immutable``:
   a fetched item has the ref it was asked for, a non-empty revision, the hash of its content, is
   untrusted, and one revision never names two contents.
-- ``deleted-not-present``: a deleted item is never fetched as present and has no evidence.
+- ``deleted-not-present``: ``fetch`` of a deleted item raises ``ItemGone``, or ``ItemDenied`` where
+  the step lists the id in ``denied``; it is never fetched as present and has no evidence.
 - ``evidence-valid`` / ``evidence-read-at``: ``permissions`` returns valid evidence (aware, past
   ``read_at``) or raises ``PermissionUnknown``.
 - ``unknown-permission``: where the step makes evidence unknown, ``PermissionUnknown`` is raised:
@@ -103,6 +104,10 @@ class Step:
     may raise ``ItemDenied`` or ``ConnectorError``; ``too_large`` lists ids whose ``fetch`` must
     raise ``ItemTooLarge`` (a connector that knows the size from metadata raises it before reading
     the content).
+
+    ``denied`` also covers a deleted id: where the step lists an id it reports ``deleted``, its
+    ``fetch`` may raise ``ItemDenied`` instead of ``ItemGone`` (the source took the platform's
+    access away). The listing counts for that step only.
 
     For an id that is a key of ``principals`` and not in ``unknown``, ``permissions`` must return
     exactly those principals: ``PermissionUnknown`` fails (``evidence-current``). For an id in

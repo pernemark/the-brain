@@ -74,16 +74,13 @@ class KitSite:
         return self.w.connector()
 
 
-def scenario(
-    site: KitSite, *, snapshot: bool = True, denied: bool = False, duplicates: bool = False
-) -> Scenario:
-    """Adds, a changed body, 404 and 410, a redirect in scope, ``noindex``, a page over
+def scenario(site: KitSite, *, snapshot: bool = True, duplicates: bool = False) -> Scenario:
+    """Adds, a changed body, 404 and 410, a 403 and its recovery (the step lists the page as
+    ``denied``: its ``fetch`` raises ``ItemDenied``), a redirect in scope, ``noindex``, a page over
     ``max_item_bytes``, a 503 and its recovery, and a last step that leaves a page deleted.
 
-    Both options are off by default and used only by ``test_contract_kit_open_points.py``:
-    ``denied`` adds a page that answers 403 and later 200 again (its ``fetch`` raises
-    ``ItemDenied``, which the kit accepts for a deleted item only after M04-17) and ``duplicates``
-    adds a duplicate pair, a documented limit of the kit."""
+    ``duplicates`` is off by default and used only by ``test_contract_kit_limits.py``: it adds a
+    duplicate pair, a documented limit of the kit."""
     ids = {name: ident(f"/{name}") for name in (*NAMES, "moved-to", "d1", "d2", "big")}
     a, big, flaky = ids["a"], ids["big"], ids["flaky"]
 
@@ -139,22 +136,21 @@ def scenario(
             expect=and_gone("g404", "g410"),
         ),
     ]
-    if denied:
-        steps += [
-            Step(
-                "403",
-                lambda: site.put("/locked", status(403)),
-                expect=and_gone("locked"),
-                denied=frozenset({ids["locked"]}),
-            ),
-            Step(
-                "200 again after 403",
-                lambda: site.put("/locked", page("locked", 2)),
-                expect={ids["locked"]: "added"} | gone(*(n for n in deleted if n != "locked")),
-                principals={ids["locked"]: PUBLIC},
-            ),
-        ]
-        deleted.remove("locked")
+    steps += [
+        Step(
+            "403",
+            lambda: site.put("/locked", status(403)),
+            expect=and_gone("locked"),
+            denied=frozenset({ids["locked"]}),
+        ),
+        Step(
+            "200 again after 403",
+            lambda: site.put("/locked", page("locked", 2)),
+            expect={ids["locked"]: "added"} | gone(*(n for n in deleted if n != "locked")),
+            principals={ids["locked"]: PUBLIC},
+        ),
+    ]
+    deleted.remove("locked")
     steps += [
         Step(
             "a redirect within scope",
