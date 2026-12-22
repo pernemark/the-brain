@@ -11,9 +11,10 @@ when the call leaves the backend, also on error and cancellation:
    reported name, name class and volume serial recorded (``smb_paths.record_root``).
 
 Any failure of step 1's environment or secret checks or of step 3 is the connector's "root
-unavailable" (fixed text). Every contract method then runs its ``smb_ops`` step in a worker thread,
-one at a time. A cancelled call closes the socket, which ends the running step, and waits for the
-step and the library's receive thread to end before the cancellation propagates.
+unavailable" (fixed text; for the environment, ``EnvironmentRefused`` names the variable). Every
+contract method then runs its ``smb_ops`` step in a worker thread, one at a time. A cancelled call
+closes the socket, which ends the running step, and waits for the step and the library's receive
+thread to end before the cancellation propagates.
 
 ``now_ns`` is the server's clock: the negotiate response's ``SystemTime`` plus the platform's
 monotonic time since. ``clock_margin_ns`` is :data:`CLOCK_MARGIN_NS` (5 seconds).
@@ -37,7 +38,7 @@ from brain.connectors.files.backend import (
     FileRead,
     NtItemAccess,
 )
-from brain.connectors.files.errors import RootUnavailable
+from brain.connectors.files.errors import EnvironmentRefused, RootUnavailable
 from brain.connectors.files.smb_config_policy import SmbConfig
 from brain.core.connector_api import SecretUnavailable, Source
 
@@ -64,6 +65,7 @@ class SmbBackend:
     async def _run[R](self, step: Callable[..., R], *args: object) -> R:
         async with self._lock:
             running = asyncio.ensure_future(asyncio.to_thread(_guarded, step, *args))
+            running.add_done_callback(_retrieved)  # a cancelled caller never reads it
             self._running = running
             result = await asyncio.shield(running)
             self._running = None
@@ -94,6 +96,11 @@ class SmbBackend:
 
     def release_blocking(self) -> None:
         self._wire.release()
+
+
+def _retrieved(finished: asyncio.Future[Any]) -> None:
+    if not finished.cancelled():
+        finished.exception()
 
 
 def _guarded[R](step: Callable[..., R], *args: object) -> R:
@@ -160,8 +167,9 @@ def _release_opened(opening: asyncio.Future[SmbBackend | None]) -> None:
 
 @asynccontextmanager
 async def open_smb(source: Source, config: SmbConfig) -> AsyncIterator[SmbBackend]:
-    if smb_env_policy.refusal(os.environ) is not None:
-        raise RootUnavailable
+    refused = smb_env_policy.refusal(os.environ)
+    if refused is not None:
+        raise EnvironmentRefused(refused)
     secrets = _secrets(source, config)
     if secrets is None:
         raise RootUnavailable

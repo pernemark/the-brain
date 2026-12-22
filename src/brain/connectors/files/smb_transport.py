@@ -1,7 +1,7 @@
 """The only module that imports ``smbprotocol`` and ``spnego`` (``docs/work/M04-20.md``
 decisions 4, 5, 6 and 16 to 20).
 
-Nothing imports this module at module level: ``smb_session`` imports it inside its connect path,
+Nothing imports this module at module level: ``smb_backend`` imports it inside its connect path,
 after ``smb_env_policy`` has passed (decision 19's import order).
 
 - :class:`GuardedConnection` is the library's ``Connection`` with a ``transport`` property that
