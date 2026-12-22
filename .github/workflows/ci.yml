@@ -192,7 +192,9 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # PLACEHOLDER
+    # Measured (M01-10, docs/status.md): the slowest shard job, `memmix`, took 385 s and at worst about
+    # 560 s (its test alone was 462 s on a slow runner). 25 minutes is more than twice that, and a
+    # shard over 15 minutes means the map needs rebalancing (scripts/dev/ci-shards.toml).
     timeout-minutes: 25
     strategy:
       fail-fast: false
