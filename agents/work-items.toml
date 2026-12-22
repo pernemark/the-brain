@@ -483,6 +483,14 @@ depends = ["M04-10"]
 security_critical = true
 title = "fix(connector/files): refuse same-filesystem bind mounts inside the share root"
 
+# The connector side of M10-10 (docs/work/M04-22.md): the web connector sets `partial`.
+[[item]]
+key = "M04-22"
+issue = 343
+lane = "connector/web"
+depends = ["M04-5", "M10-10"]
+title = "feat(connector/web): web passes that miss part of the site are reported partial"
+
 # ---- M05 -------------------------------------------------------------------------------
 
 [[item]]
@@ -621,6 +629,24 @@ lane = "connector/github"
 depends = ["M05-12", "M05-15"]
 security_critical = true
 title = "fix(connector/github): chain the repository change key so a returning state applies"
+
+# From the PR #342 reviews. M05-17 (Architect): the key decides whether permissions() is read for a
+# returned item. M05-18 (Security): evidence and revision come from two reads. Both rule (a).
+[[item]]
+key = "M05-17"
+issue = 345
+lane = "connector/github"
+depends = ["M05-16"]
+security_critical = true
+title = "fix(connector/github): threads and files of a returning item come back in the next pass"
+
+[[item]]
+key = "M05-18"
+issue = 346
+lane = "connector/github"
+depends = ["M05-16"]
+security_critical = true
+title = "fix(connector/github): repository evidence is bound to the revision it was read at"
 
 # ---- M06 -------------------------------------------------------------------------------
 
