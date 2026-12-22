@@ -12,7 +12,10 @@ keeps:
 - it reads at most ``max_bytes + 1`` bytes and reports a file changed or moved during the read;
 - it releases every handle before a call returns, also on error and cancellation;
 - ``access`` reports the owner, group, mode, ACL and mount of every node from ``/`` to the file
-  as observed on that node's own handle, under the same containment (``docs/work/M04-7.md``).
+  as observed on that node's own handle, under the same containment (``docs/work/M04-7.md``);
+  ``root_access`` the same for ``/`` down to the root;
+- ``stat_path`` reports the entry at a path as a listing would (never followed), under the same
+  containment, without opening it (``docs/work/M04-8.md`` decision 3).
 
 Errors are the classes below. They carry no text and no arguments; the connector maps them.
 """
@@ -136,6 +139,18 @@ class ShareBackend(Protocol):
         """The access facts of the regular file at ``path`` whose id is ``file_id`` and of every
         directory from ``/`` to its parent, under the same containment as ``read_file``; the
         file is never opened for reading."""
+        ...
+
+    async def root_access(self) -> ItemAccess:
+        """The access facts of ``/``, every directory above the root and the root itself (the
+        root last), as ``access`` reads them; every node is a directory."""
+        ...
+
+    async def stat_path(self, path: tuple[str, ...]) -> Entry:
+        """The entry at ``path`` (raw names from the root) as ``list_directory`` would give it,
+        never following a link and opening nothing but the directories on the way.
+        :class:`Vanished` when there is none or a directory on the way is gone or is not one (or
+        a name containment refuses), :class:`Unreadable` when the platform may not search one."""
         ...
 
 
