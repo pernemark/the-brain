@@ -34,6 +34,7 @@ never constructs a :class:`MirrorStore` or :class:`Mirror` (architecture rule ``
 source's mirror keys; ``sync(..., require_related=True)`` refuses, as ``MirrorFailed("unrelated")``,
 a fetched history that shares no commit with the key's previous heads (a fork, or a key with no
 previous heads, still passes: it binds a key to its past, not to a repository).
+``docs/work/M05-14.md``: :meth:`Mirror.synced` gives the head the last one-branch sync installed.
 
 Known items (``docs/work/M04-15.md``): ``source.known`` (:class:`KnownItems`) reads what the core
 recorded in the catalog for this source, so a connector can find what it no longer lists and
