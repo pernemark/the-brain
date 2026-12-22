@@ -980,9 +980,10 @@ title = "feat(permissions): retired collections invisible in every decision, cov
 [[item]]
 key = "M12-13"
 issue = 207
-lane = "cross"
+lane = "core"
 # Prepare 2026-12-22 (docs/work/M12-13.md): security-critical (the hold keeps a retired item from
-# moving to a live collection); cross for one M12-12 test; no migration, so no shared file.
+# moving to a live collection, and hides a live item named under one); no migration, so no shared
+# file. Starts after M12-14 (decision 8); `M12-14` joins depends once its entry is on main.
 depends = ["M12-12", "M02-6"]
 security_critical = true
 title = "feat(core): sync skips a retired collection, and raw counts show it retired"

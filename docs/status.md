@@ -117,7 +117,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-10 | #126 | `api` | M10-1 | yes | rate limit before authentication, request metrics and run hold bound |
 | M12-11 | #127 | `operations` | M09-1, M04-12, M10-7 | - | Kubernetes and OpenShift manifests with a separate migration job |
 | M12-12 | #206 | `permissions` | M09-1, M02-6, M08-2, M09-10 | yes | retired collections invisible in every decision, coverage kept (split out of M12-5) |
-| M12-13 | #207 | `cross` | M12-12, M02-6 | yes | sync skips a retired collection, and raw counts show it retired (split out of M12-5; `docs/work/M12-13.md`) |
+| M12-13 | #207 | `core` | M12-12, M02-6, M12-14 (once on main) | yes | sync skips a retired collection, and raw counts show it retired (split out of M12-5; `docs/work/M12-13.md`) |
 
 
 ## Evidence
