@@ -10,13 +10,9 @@ nothing about access, and no index content is shown before ``verify_hits`` (M08-
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from typing import Final
 from uuid import UUID
-
-import psycopg
 
 from brain.core.embeddings import Embedder
 from brain.core.engine_env import Env
@@ -26,51 +22,18 @@ from brain.extraction import extract_job
 from brain.permissions.evaluator import freshness_from_settings
 from brain.permissions.index_terms_policy import TERMS_VERSION
 from brain.search import index_ledger as ledger
+from brain.search import index_locks as locks
 from brain.search import index_mapping_policy as mapping
 from brain.search.index_content import Content, asset_content
 from brain.search.index_writer import Writer
 from brain.search.opensearch_client import OpenSearchClient
-from brain.search.search_errors import IndexBusy, IndexStale
+from brain.search.search_errors import IndexStale
 
 JOB_KIND = "index"
 JOB_AFTER = extract_job.JOB_KIND
 PAGE: Final = 500
 # Documents held in memory before they are written.
 GROUP_CHUNKS: Final = 2_000
-LOCK_TIMEOUT_SECONDS: Final = 30.0
-_LOCK_DOMAIN: Final = b"brain-search-index\x00"
-
-
-def lock_key(source_id: UUID) -> int:
-    """The advisory lock of a source's index job: 64 signed bits."""
-    digest = hashlib.sha256(_LOCK_DOMAIN + source_id.bytes).digest()
-    return int.from_bytes(digest[:8], "big", signed=True)
-
-
-@contextlib.asynccontextmanager
-async def _source_lock(conn: ledger.Conn, source_id: UUID) -> AsyncIterator[None]:
-    key = lock_key(source_id)
-    busy = False
-    try:
-        try:
-            async with conn.transaction():
-                await conn.execute(
-                    "SELECT set_config('lock_timeout', %s, true)",
-                    (f"{round(LOCK_TIMEOUT_SECONDS * 1000)}ms",),
-                )
-                await conn.execute("SELECT pg_advisory_lock(%s)", (key,))
-        except psycopg.errors.LockNotAvailable:
-            busy = True
-        if busy:
-            raise IndexBusy
-        yield
-    finally:
-        if not busy:
-            try:
-                async with conn.transaction():
-                    await conn.execute("SELECT pg_advisory_unlock(%s)", (key,))
-            except psycopg.Error:
-                await conn.close()  # the lock goes with the session, never back to the pool
 
 
 async def _ensure_index(env: Env, client: OpenSearchClient, embedder: Embedder | None) -> str:
@@ -152,7 +115,7 @@ async def _index_source(
         connector_type = await ledger.source_type(conn, source_id)
         if connector_type is None:
             return
-        async with _source_lock(conn, source_id):
+        async with locks.source_lock(conn, source_id):
             index = await _ensure_index(env, client, embedder)
             window = freshness_from_settings(env.settings).window(connector_type)
             layout = f"{TERMS_VERSION}:{int(window.total_seconds())}"

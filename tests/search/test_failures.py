@@ -14,7 +14,7 @@ import pytest
 
 from brain.core import jobs, worker
 from brain.core.embeddings import FAILURE_REASONS, EmbeddingBatch, EmbeddingSpace, embed
-from brain.search import index_content, index_job, index_ledger, opensearch_client
+from brain.search import index_content, index_job, index_ledger, index_locks, opensearch_client
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.search_errors import (
     EmbeddingsUnavailable,
@@ -221,11 +221,11 @@ async def test_two_jobs_of_one_source_do_not_interleave(world: World) -> None:
 async def test_a_held_lock_is_index_busy_and_is_released_after(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(index_job, "LOCK_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(index_locks, "LOCK_TIMEOUT_SECONDS", 0.1)
     source = await world.source()
     await world.add(source, "a")
     async with world.connect() as conn:
-        await conn.execute("SELECT pg_advisory_lock(%s)", (index_job.lock_key(source),))
+        await conn.execute("SELECT pg_advisory_lock(%s)", (index_locks.lock_key(source),))
         await conn.commit()
         with pytest.raises(IndexBusy):
             await world.run(source)
