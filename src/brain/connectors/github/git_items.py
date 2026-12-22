@@ -1,5 +1,5 @@
 """The Git part of one repository for ``discover`` and ``changes`` (``docs/work/M05-4.md``
-decisions 6, 8 and 9).
+decisions 6, 8 and 9; ``docs/work/M05-10.md`` decisions 1 to 3).
 
 - :func:`discovered_git`: the tree marker ``repo/<id>/tree`` (``skipped``, with its reason, at
   M05-3's repository revision) when the repository has a marker; nothing when the checked head is
@@ -9,9 +9,17 @@ decisions 6, 8 and 9).
   SHAs of a ``v3:git:`` checkpoint (no sync; None when the mirror no longer holds them, so the
   caller syncs again) or from a new checked sync.
 
-``MirrorFailed("too_many")`` and ``MirrorFailed("integrity")`` from a listing read are markers
-(the repository's files are not listed); every other error raises, so no transient or credential
-failure shrinks a listing.
+Each of :func:`discovered_git` and :func:`synced_list` makes one call of
+``mirror_sync.sync_checked``, which counts as one sync: ``store.sync`` with
+``require_related=True``, and at most one recovery from an unrelated history inside it. After a
+recovery the sync's ``old`` is None, so the list is a first listing (``added`` for every file of
+``tree(new)`` and the window) and its checkpoints read ``v3:git:<id>:-:<new>:<n>``; files only in
+the replaced (pre-recovery) history are not reported ``deleted`` (reconcile deletes them). The
+window is one ``Mirror.log`` read.
+
+``MirrorFailed("too_many")`` and ``MirrorFailed("integrity")`` from a listing read (``tree``,
+``changes`` or the window's ``log``) are markers (the repository's files are not listed); every
+other error raises, so no transient or credential failure shrinks a listing.
 """
 
 from __future__ import annotations

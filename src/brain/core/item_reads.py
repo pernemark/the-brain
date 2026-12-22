@@ -23,10 +23,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 
 from brain.core import engine_reasons as reasons
 from brain.core.connector_api import (
-    CheckedConnector,
     ConnectorError,
     ContractViolation,
     FetchedItem,
@@ -34,6 +34,7 @@ from brain.core.connector_api import (
     ItemGone,
     ItemRef,
     ItemTooLarge,
+    PermissionEvidence,
     PermissionUnknown,
     Source,
 )
@@ -49,6 +50,14 @@ GONE = "gone"
 KNOWN = "known"
 UNKNOWN = "unknown"
 ERROR = "error"
+
+
+class ItemCalls(Protocol):
+    """The two calls read here: a ``CheckedConnector`` or the engine's bound one."""
+
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem: ...
+
+    async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence: ...
 
 
 @dataclass(frozen=True)
@@ -96,7 +105,7 @@ def _content(item: FetchedItem, content_hash: str) -> Content:
 
 
 async def fetch_item(
-    connector: CheckedConnector, source: Source, ref: ItemRef, store: ContentStore
+    connector: ItemCalls, source: Source, ref: ItemRef, store: ContentStore
 ) -> Fetch:
     try:
         item = await connector.fetch(source, ref)
@@ -117,7 +126,7 @@ async def fetch_item(
 
 
 async def read_permissions(
-    connector: CheckedConnector, source: Source, ref: ItemRef, clock: Callable[[], datetime]
+    connector: ItemCalls, source: Source, ref: ItemRef, clock: Callable[[], datetime]
 ) -> Read:
     try:
         evidence = await connector.permissions(source, ref)

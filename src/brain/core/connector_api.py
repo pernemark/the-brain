@@ -35,6 +35,12 @@ source's mirror keys; ``sync(..., require_related=True)`` refuses, as ``MirrorFa
 a fetched history that shares no commit with the key's previous heads (a fork, or a key with no
 previous heads, still passes: it binds a key to its past, not to a repository).
 
+Known items (``docs/work/M04-15.md``): ``source.known`` (:class:`KnownItems`) reads what the core
+recorded in the catalog for this source, so a connector can find what it no longer lists and
+resolve an external id to a path. It works only inside the connector call, raises
+:class:`KnownItemsUnavailable` when it cannot answer, and a connector never constructs it
+(architecture rule ``known-construct``).
+
 A variable holding a :class:`PermissionEvidence` is named ``evidence``.
 """
 
@@ -53,6 +59,7 @@ from brain.core.connector_errors import (
     ItemDenied,
     ItemGone,
     ItemTooLarge,
+    KnownItemsUnavailable,
     MirrorFailed,
     PermissionUnknown,
     RegistryError,
@@ -60,6 +67,12 @@ from brain.core.connector_errors import (
     SecretUnavailable,
 )
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
+from brain.core.connector_known import (
+    MAX_KNOWN_LOOKUP,
+    MAX_KNOWN_PAGE,
+    KnownItem,
+    KnownItems,
+)
 from brain.core.connector_protocol import Connector, ConnectorFactory
 from brain.core.connector_registry import CheckedConnector, Registry, get, register
 from brain.core.connector_registry import types as registered_types
@@ -112,6 +125,8 @@ __all__ = [
     "MAX_DNS_ADDRESSES",
     "MAX_HEADER_VALUE_BYTES",
     "MAX_KEY_BYTES",
+    "MAX_KNOWN_LOOKUP",
+    "MAX_KNOWN_PAGE",
     "MAX_OWNER_BYTES",
     "MAX_PATH_BYTES",
     "MAX_REASON_BYTES",
@@ -151,6 +166,9 @@ __all__ = [
     "ItemGone",
     "ItemRef",
     "ItemTooLarge",
+    "KnownItem",
+    "KnownItems",
+    "KnownItemsUnavailable",
     "Mirror",
     "MirrorFailed",
     "MirrorStore",

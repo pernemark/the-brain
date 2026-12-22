@@ -28,14 +28,16 @@ Heartbeat rule (M02-11 1): this handler never reads, locks or updates its own ``
 ``heartbeat``, ``complete``, ``fail`` or ``SELECT ... FOR UPDATE`` on ``jobs``), on its batch
 connection or any other, so the worker's heartbeat, which takes a pool connection for one
 statement, only ever waits for a connection and never for a lock this handler holds. A handler
-holds at most two pool connections at once (the batch and the content store's ledger write)."""
+holds at most two pool connections at once (the batch and the content store's ledger write). The
+connector's known-items view reads on the batch connection, in a savepoint, only during a connector
+call (``brain.core.known_binding``)."""
 
 from __future__ import annotations
 
 import logging
 from uuid import UUID
 
-from brain.core import engine_finish, engine_source
+from brain.core import engine_finish, engine_source, known_binding
 from brain.core.catalog import checkpoints, runs
 from brain.core.connector_api import Change, Checkpoint
 from brain.core.connector_refusals import RefusedChange
@@ -95,9 +97,8 @@ async def _batch(env: Env, ctx: Context) -> bool:
     """One ChangeBatch in one transaction. Returns True when the connector has more."""
     async with env.connect() as conn, conn.transaction():
         saved = await checkpoints.lock(conn, ctx.source_id, read_clock(env.clock))
-        batch = await ctx.connector.changes(
-            ctx.source, None if saved is None else Checkpoint(saved)
-        )
+        connector = known_binding.BoundConnector(ctx.connector, known_binding.in_batch(conn))
+        batch = await connector.changes(ctx.source, None if saved is None else Checkpoint(saved))
         if len(batch.entries) > env.settings.sync_batch_size:
             raise BatchTooLarge()
         for entry in batch.entries:
