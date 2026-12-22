@@ -28,6 +28,7 @@ from brain.testing import connector_contract_values as kit
 from brain.testing.fake_fetch import Exchange
 from tests.connectors.github.git_support import (
     checks,
+    drain,
     git,  # noqa: F401
     git_run,
     git_url,
@@ -119,17 +120,21 @@ async def test_changes_one_pass(tmp_path: Path) -> None:
         path = tmp_path / f"{value['id']}.git"
         await repository(path, [{b"README.md": b"# synthetic\n"}])
         remotes[git_url(name_of(value["id"]))] = path
-    built = git_run(tmp_path, listing(*records), remotes)
-    batch = await built.connector.changes(built.source, None)
-    repositories = [c for c in batch.changes if REPOSITORY_ID.fullmatch(c.external_id)]
+    built = git_run(tmp_path, listing(*records, times=4), remotes)
+    batches = await drain(built.connector, built.source)
+    # M05-11: a batch ends after each sync, so one batch per repository and one to list the last
+    assert [batch.complete for batch in batches] == [False, False, False, True]
+    batch = batches[-1]
+    changes = [change for page in batches for change in page.changes]
+    repositories = [c for c in changes if REPOSITORY_ID.fullmatch(c.external_id)]
     assert [change.external_id for change in repositories] == [
         "repo/1001",
         "repo/1002",
         "repo/1003",
     ]
-    order = [change.external_id.split("/")[1] for change in batch.changes]
+    order = [change.external_id.split("/")[1] for change in changes]
     assert order == sorted(order)  # each repository's Git part follows its repository change
-    assert len(batch.changes) == 9  # per repository: its change, one file, one commit
+    assert len(changes) == 9  # per repository: its change, one file, one commit
     for change in repositories:
         assert change.kind == "added"
         assert change.collection_id == change.external_id
