@@ -20,6 +20,7 @@ Agents update this file with every merge.
 | M10 Knowledge API and MCP | In progress | 11 work items (M10-1, M10-2, M10-3, M10-4, M10-5, M10-6, M10-7, M10-8, M10-9, M10-10, M10-11; issues #103, #104, #105, #106, #107, #108, #109, #110, #111, #293, #294; M10-10 and M10-11 added 2026-12-22 from the M04-4 and M10-2 prepare follow-ups), see "Plan for M04 to M12"; M10-1 (pooled run identity and one-snapshot reads, issue #103, PR #151, security-critical) **Implemented**, see below; M10-2 (result envelope with citations, anchors and D4 warnings, issue #104, PR #184) **Implemented**, see below |
 | M11 Evaluation | In progress | 5 work items (M11-1, M11-2, M11-3, M11-4, M11-5; issues #112, #113, #114, #115, #116), see "Plan for M04 to M12"; M11-1 (replayable task format and scorecard harness, issue #112) **Implemented**, M11-5 (embedding evaluation on English and Nordic text, issue #116) **Implemented**, see below |
 | M12 Operations | In progress | 14 work items (M12-1, M12-2, M12-3, M12-4, M12-5, M12-6, M12-7, M12-8, M12-9, M12-10, M12-11, M12-12, M12-13, M12-14; issues #117, #118, #119, #120, #121, #122, #123, #124, #125, #126, #127, #206, #207, #246; M12-12 and M12-13 split out of M12-5 by its prepare, `docs/work/M12-5.md`; M12-14 out of M12-13 by its prepare), see "Plan for M04 to M12"; M12-7 (per-source secret allow-list bound by the operator, issue #123, security-critical) **Implemented**, see below; M12-10 (rate limit before authentication, request metrics and run hold bound, issue #126, security-critical) **Implemented**, see below; M12-12 (retired collections invisible in every decision, issue #206, security-critical) **Implemented**, see below; M12-13 (sync and reconcile hold a retired collection's items, raw counts show it retired, issue #207, security-critical) **Implemented**, see below |
+| M13 Operator console | In progress | 8 work items (M13-1 to M13-8; issues #323 to #330), see "Plan for M13"; added 2026-12-22 at the owner's request (spec amendment of that date, ADR 0004, `docs/work/M13-plan.md`) by M13-1 (issue #323, documents and agent configuration only). No product code yet |
 
 ## Tracking
 
@@ -138,6 +139,21 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-13 | #207 | `core` | M12-12, M02-6, M12-14 | yes | sync skips a retired collection, and raw counts show it retired (split out of M12-5; `docs/work/M12-13.md`) |
 | M12-14 | #246 | `permissions` | M12-12 | yes | M12-12's retired-collection sync test accepts an absent or invisible new item (split out of M12-13; `docs/work/M12-14.md`) |
 
+
+## Plan for M13
+
+The owner asked on 2026-12-22 for a user interface to add sources, check the last sync, remove sources and handle the authorization to them, to be planned and implemented, with the UI styles of the public repository `pernemark/playbooks`. The design is `docs/work/M13-plan.md` and ADR 0004. M12-1 and M12-8 are not merged; M13-2 to M13-4 do not wait for them.
+
+| Item | Issue | Lane | Depends on | Security-critical | What |
+|---|---|---|---|---|---|
+| M13-1 | #323 | `cross` | - | - | spec amendment, ADR 0004, plan, items, agent scope and the first work files |
+| M13-2 | #324 | `core` | M13-1 | yes | store and read source credentials the operator enters |
+| M13-3 | #325 | `core` | M13-1 | yes | operator token authenticator |
+| M13-4 | #326 | `core` | M13-1 | yes | removed sources and the source overview read |
+| M13-5 | #327 | `operations` | M13-2, M13-3, M13-4, M12-1 | yes | console read API |
+| M13-6 | #328 | `operations` | M13-2, M13-4, M13-5, M12-8 | yes | console write API |
+| M13-7 | #329 | `operations` | M13-3, M13-6, M04-12 | yes | web page, its process and the operator identity command |
+| M13-8 | #330 | `infra` | M13-7, M08-10 | - | Compose console service and source-credential volume |
 
 ## Evidence
 
@@ -663,6 +679,12 @@ Findings with no work item yet. The Architect turns each into an item, or folds 
 - **Web connector defaults (non-blocking, from the M04-4 prepare).** A pass with a transient failure (a page fetch that failed, a host given up, an unreachable robots.txt) observes no deletion in reconcile, so one page that keeps failing holds back deletions for its source; robots meta `noindex` and `nofollow` are honoured; duplicate content keeps the first URL in crawl order; a pass holds at most 48 MiB of URLs (about 23 400 URLs of 30 characters or 3 280 of 2048 characters, after the 2026-12-21 measurement ruling) whatever `max_pages` says, so a larger site is crawled incomplete each pass and budget-cut URLs past the 1000 listed are deleted by reconcile; and content a web source reads anonymously from a host the operator allow-lists for the fetch layer becomes `public` to every caller of that source. Today's behaviour is the conservative one (`docs/work/M04-4.md`, decisions 5, 7, 9, 10 and 11).
 - **Renamed retired collection (non-blocking, from M12-13, decision 4).** The retired state is kept per collection row, and an item stored in a retired collection is never moved out by a sync or reconcile, so a collection that gets a new external id at the source (for example a renamed repository whose id is name-based) brings none of its stored items back; items new to the catalog under the new id are a new, live collection, which the operator retires too if wanted. Residual: when the source changes the items' external ids as well as the collection's, the platform cannot tell the old items from new ones; the old assets are deleted as no longer listed and the new ones are visible in the new collection (`test_renamed_items_are_new_content`). Following a collection's identity across such a rename needs a stable id from the connector, a contract change.
 - **Retiring and syncs (non-blocking, from M12-5 and M12-13).** Whether retiring a collection should also stop its syncs (as built from M12-13: its items are neither fetched, read nor written, observed deletions still apply, `docs/work/M12-13.md` decisions 2 and 3) or only hide it; and whether a reinstate should enqueue a reconcile at once instead of waiting for the next scheduled one (decision 9). Recorded by M12-13's prepare; M12-5's merge keeps this entry and adds none.
+- **Operator console (M13, all five non-blocking; the default is used until the owner says otherwise).** `docs/work/M13-plan.md`, ADR 0004.
+  1. **Meaning of "authorization to sources".** Default: the credentials the platform reads a source with. The console never grants anyone access to content.
+  2. **Credentials entered in the browser.** Default: yes, when `BRAIN_SOURCE_SECRETS_DIR` is configured. The other choice: the operator places secret files and the console only approves them.
+  3. **Operator sign-in.** Default: one shared token in the secret file `operator_token`, so the log does not name a person. Named operators or OIDC would be a later item.
+  4. **What remove does.** Default: the content is hidden at once and purged later under the retention rule (M12-6), and the name stays taken. No immediate hard delete.
+  5. **Where the console may be reached.** Default: loopback or an internal network only, with TLS from the deployment's proxy.
 
 ## Rulings
 
