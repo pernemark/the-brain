@@ -195,6 +195,21 @@ link-local IPv4 address. List exact, narrow networks only.
 The layer ignores every proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `.netrc`. Tests use
 `brain.testing.fake_fetch` (`replay_fetcher`, `ReplayTransport`, `FakeResolver`): recorded exchanges, synthetic names, no network.
 
+## Local roots
+
+`BRAIN_LOCAL_ROOTS` (M04-16) is the operator's list of local directories a connector may open: a JSON list of at most 64
+absolute paths, for example `["/srv/share","/data/files"]`. Unset or `[]` (the default) allows no local root, so a
+file-share source with a local root cannot run until the operator sets the list (once M04-10 adopts the check). Every
+`Source` carries the list (`source.local_roots`), whatever its type; a connector that opens a local path from its
+configuration calls `source.local_roots.check(path)` first. A path is allowed only if it equals an entry or lies under it,
+segment by segment (`/srv/share` allows `/srv/share/a`, not `/srv/shared`). The comparison is byte-exact and case-sensitive,
+with no Unicode normalisation and no symbolic link resolved, so write each entry exactly as the configured roots spell it.
+
+Each entry must be the real path of a directory: no symbolic link anywhere along it (the connector refuses to open a root
+reached through one), no trailing `/`, no empty, `.` or `..` segment, not `/`. An invalid entry stops the service at
+start-up, and the error names the entry's position, never its value. The list is one list for every source: it does not
+keep one source out of another source's directory, so only the operator writes source configurations.
+
 ## Git mirror store
 
 Git-backed connectors keep one bare mirror per repository through `Source.mirrors` (M05-7, `brain.core.connector_api.MirrorStore`).

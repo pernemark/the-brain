@@ -36,11 +36,13 @@ from brain.core.connector_api import (
     ItemRef,
     ItemTooLarge,
     KnownItemsUnavailable,
+    LocalRoots,
     MirrorStore,
     PermissionEvidence,
     PermissionUnknown,
     SecretReader,
     Source,
+    no_local_roots,
 )
 from brain.core.fetch_client import no_network
 from brain.core.git_mirror import no_mirrors
@@ -206,10 +208,12 @@ def make_source(
     *,
     source_id: UUID | None = None,
     mirrors: MirrorStore | None = None,
+    local_roots: LocalRoots | None = None,
 ) -> Source:
     """A synthetic source for tests; it holds no secret unless ``secrets`` is given, reaches no
     network unless ``fetcher`` is given (for example ``brain.testing.fake_fetch.replay_fetcher``)
-    and has no Git mirrors unless ``mirrors`` is given (``brain.testing.fake_git.local_mirrors``).
+    and has no Git mirrors unless ``mirrors`` is given (``brain.testing.fake_git.local_mirrors``)
+    and no local root unless ``local_roots`` is given (``brain.testing.local_roots``).
     Without ``source_id`` it takes the id the fetcher or the store was built for."""
     chosen = (
         source_id
@@ -224,4 +228,5 @@ def make_source(
         secrets or no_secrets(),
         fetcher=fetcher or no_network(),
         mirrors=mirrors or no_mirrors(),
+        local_roots=local_roots or no_local_roots(),
     )

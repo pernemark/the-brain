@@ -12,7 +12,9 @@ the default one (``docs/work/M02-5.md``, amendments M02-8 2 and 13), and the sou
 connection (one connection per hop), so nothing of it outlives the job. Tests replace
 :data:`fetcher_factory` (one injection point) with ``brain.testing.fake_fetch.replay_fetcher``.
 The source's Git mirror store comes from :data:`mirrors_factory`, built with that same fetcher
-(``docs/work/M05-7.md``; the unavailable store when ``git_mirror_dir`` is unset).
+(``docs/work/M05-7.md``; the unavailable store when ``git_mirror_dir`` is unset). Every source,
+whatever its connector type, carries the operator's local roots (``BRAIN_LOCAL_ROOTS``,
+``docs/work/M04-16.md``), built for the row's id; unset, they allow nothing.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from brain.core.fetch_resolver import SystemResolver
 from brain.core.fetch_settings import for_source
 from brain.core.fetch_transport import HttpTransport
 from brain.core.git_mirror import MirrorStore, real_mirrors
+from brain.core.local_roots import allowed_local_roots
 from brain.core.secret_binding_policy import (
     Binding,
     binding_state,
@@ -123,6 +126,7 @@ def source_for(loaded: Loaded, settings: config.Settings) -> connector_api.Sourc
         connector_api.SourceLimits(max_item_bytes=settings.max_item_bytes),
         fetcher,
         mirrors_factory(settings, row.id, fetcher),
+        local_roots=allowed_local_roots(settings.local_roots, row.id),
     )
 
 
