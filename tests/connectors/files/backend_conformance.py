@@ -521,9 +521,17 @@ class AccessConformance(BackendConformance):
         share.writer.chmod("a/b/f", 0o640)
         file_id = (await _entries(share, ("a", "b")))["f"].file_id
         async with share.open() as backend:
-            access = posix(await backend.access(("a", "b", "f"), file_id))
+            for _ in range(20):
+                # Other processes write in the directories above the test's own (``/tmp``), which
+                # moves their change times: compare only a call they stood still around.
+                above = share.above()
+                access = posix(await backend.access(("a", "b", "f"), file_id))
+                if share.above() == above:
+                    break
+            else:
+                pytest.fail("the directories above the root never stood still")
         expected = (
-            *share.above(),
+            *above,
             share.facts(""),
             share.facts("a"),
             share.facts("a/b"),
