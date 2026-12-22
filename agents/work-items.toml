@@ -918,8 +918,9 @@ title = "feat(references): SCIP definitions and references for Java/Maven reposi
 key = "M09-8"
 issue = 98
 lane = "relationships"
+# migrations/ for the parse record `relationship_links` (docs/work/M09-8.md, M09-8 prepare).
 depends = ["M09-2", "M09-3", "M09-4", "M09-5", "M09-6", "M09-7", "M07-3", "M04-11", "M04-12"]
-shared = ["src/brain/worker/registry.py"]
+shared = ["src/brain/worker/registry.py", "migrations/"]
 title = "feat(relationships): typed links from parsed references resolved across sources"
 
 [[item]]
