@@ -185,7 +185,12 @@ def test_the_migration_applies_on_rows_and_creates_the_partial_index(
         )
         conn.commit()
         before = conn.execute(columns).fetchall()
-    applied = upgrade(MIGRATIONS, empty_database_url)
+    upto = tmp_path / "upto"  # later migrations may add columns of their own
+    upto.mkdir()
+    for file in files:
+        if file.name <= new.name:
+            shutil.copy(file, upto / file.name)
+    applied = upgrade(upto, empty_database_url)
     assert new.stem in applied
     with psycopg.connect(empty_database_url) as conn:
         assert conn.execute(columns).fetchall() == before  # no column added
