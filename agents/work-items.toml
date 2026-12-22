@@ -501,6 +501,17 @@ depends = ["M05-4", "M05-10"]
 security_critical = true
 title = "fix(connector/github): end a changes batch after each mirror sync so pages replay"
 
+[[item]]
+key = "M05-12"
+issue = 257
+lane = "connector/github"
+# Issue #257: Git change keys repeat after a branch returns to an earlier head, so the engine
+# skips a real change as a replay. Chains each key to the item's last key through M04-15's view.
+# Not security-critical (docs/work/M05-12.md): no evidence, credential or trust boundary changes.
+# Runs after M05-11 in this lane (both change changes_pass.py).
+depends = ["M05-4", "M05-10", "M04-15", "M02-7", "M02-12", "M02-15", "M05-11"]
+title = "fix(connector/github): chain Git change keys to the item's last key so cycles apply"
+
 # ---- M06 -------------------------------------------------------------------------------
 
 [[item]]
