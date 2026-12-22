@@ -248,6 +248,9 @@ jobs:
       # The Samba, Tika and Zoekt stand-ins for the backend tests (M04-9): from compose.yaml, under a
       # project of this run and shard with ephemeral loopback ports and a password file in a
       # temporary directory. Their BRAIN_TEST_* variables go to the environment of the later steps.
+      - name: Mutation, forced failure
+        if: matrix.slug == 'rest'
+        run: exit 1
       - name: Start the Samba, Tika and Zoekt stand-ins
         run: |
           set -euo pipefail
