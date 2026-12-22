@@ -63,6 +63,7 @@ from tests.connectors.github.sync_support import (
     collaborator,
     collaborators_url,
     config,
+    no_threads,
     ok,
     org_url,
     record,
@@ -147,6 +148,8 @@ def api(*records: dict[str, Any], checks: int = 20) -> list[Any]:
         ok(collaborators_url(REPOSITORY), [collaborator(7)], times=20),
         ok(teams_url(REPOSITORY), [], times=20),
     ]
+    if records:
+        found += no_threads(records[0], times=20)  # M05-8: no threads in this repository
     return found
 
 

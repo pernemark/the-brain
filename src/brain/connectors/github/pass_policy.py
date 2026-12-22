@@ -15,10 +15,11 @@ M05-8's ``v2:after:<id>:<number>`` (every number, 0 included) as ``v3:repo:<id>`
 repository's Git part and threads are never skipped. Every other value, a malformed one included,
 starts a pass. Nothing here raises.
 
-A file, commit or thread change key is ``gh1:`` and the SHA-256 hex digest of the canonical JSON
-(no whitespace, ASCII) of ``[kind, external_id, source_revision or null, new head or null]``: a
-replay of the same ``(old, new)`` gives the same keys, and a file deleted and re-added later gets a
-new one because the head differs.
+A file or commit change key is ``gh1:`` and the SHA-256 hex digest of the canonical JSON (no
+whitespace, ASCII) of ``[kind, external_id, source_revision or null, new head or null]``: a replay
+of the same ``(old, new)`` gives the same keys, and a file deleted and re-added later gets a new
+one because the head differs. A thread change key is ``<external id>:<revision>``
+(``thread_policy``, ``docs/work/M05-8.md`` decision 1): threads are only ever ``added``.
 """
 
 from __future__ import annotations
@@ -124,6 +125,6 @@ def checkpoint_of(position: Position) -> str:
 
 
 def change_key(kind: str, external_id: str, revision: str | None, head: str | None) -> str:
-    """The change key of a file, commit or thread change (module docstring)."""
+    """The change key of a file or commit change (module docstring)."""
     text = json.dumps([kind, external_id, revision, head], ensure_ascii=True, separators=(",", ":"))
     return KEY_PREFIX + hashlib.sha256(text.encode("ascii")).hexdigest()

@@ -64,3 +64,16 @@ repositories of the M05-4 tests are not fixtures: each test builds its own synth
 | File | Shape of |
 | --- | --- |
 | `two_private_repositories.json` | `GET /repositories/{id}`, its collaborators and its teams for two private repositories with disjoint collaborators: 1001 (users 7 and 8) and 1002 (users 70 and 80), no teams |
+
+## `threads/` (M05-8)
+
+The files under `threads/` are hand-written replay exchanges in the same format as `sync/`, written once by a short script
+from made-up values (organisation `synthetic-org` 500, repositories `alpha` 101 and `beta` 205, users `synthetic-user-1` to
+`synthetic-user-5`; every `html_url` is under `example.test`). Nothing is recorded from GitHub, from any real account or from
+any other server. The bodies carry `LEAK-CANARY-GH-*` strings for the no-leak tests.
+
+| File | Shape of |
+| --- | --- |
+| `private_issue.json` | `GET /repositories/101`, `GET /repositories/101/issues/5` (two labels) and its three comments over two pages |
+| `private_pull.json` | `GET /repositories/101`, `GET /repositories/101/pulls/6` (merged) and its three comments over two pages |
+| `transferred_issue.json` | `GET /repositories/101` and `GET /repositories/101/issues/5` answering an issue whose `repository_url` names `beta`: an issue moved to another repository that kept the number |
