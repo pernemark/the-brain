@@ -26,6 +26,15 @@ item's last change key or null (``changes_pass.chain_keys``). So a replay of the
 earlier head gives a new one, which the engine does not skip as a replay. ``previous`` is only
 hashed: it may be in any of the engine's key forms and up to the key bound.
 
+A repository change key (:func:`repository_key`, ``docs/work/M05-16.md`` decision 1, amending
+M05-3) follows what the catalog holds for the item, so an unchanged repository stays a replay and
+a state that returns is read again, its permissions included:
+
+- the item is not known: the base key ``<external id>:<revision>``;
+- it is live at the described revision: its last change key as it is, which is logged;
+- anything else (another revision, deleted, no last key, or a last key with the core's reserved
+  ``refused:`` prefix, which a connector may not report): ``gh2:`` chained as above.
+
 A thread change key is ``<external id>:<revision>``
 (``thread_policy``, ``docs/work/M05-8.md`` decision 1): threads are only ever ``added``.
 """
@@ -39,6 +48,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from brain.connectors.github.principal_ids_policy import valid_id
+from brain.core.connector_api import REFUSED_PREFIX, KnownItem
 
 START = "v3:start"
 KEY_PREFIX = "gh1:"
@@ -155,3 +165,15 @@ def change_key(kind: str, external_id: str, revision: str | None, head: str | No
 def chained_key(base: str, previous: str | None) -> str:
     """The reported key: ``base`` chained to the item's ``previous`` key (module docstring)."""
     return _digest(CHAINED_PREFIX, [base, previous])
+
+
+def repository_key(base: str, revision: str | None, known: KnownItem | None) -> str:
+    """The reported key of a repository change with the base key ``base`` (module docstring).
+    ``known`` is the catalog's entry of the item, None when it has none."""
+    if known is None:
+        return base
+    last = known.change_key
+    unchanged = not known.deleted and known.source_revision == revision
+    if unchanged and last is not None and not last.startswith(REFUSED_PREFIX):
+        return last
+    return chained_key(base, last)

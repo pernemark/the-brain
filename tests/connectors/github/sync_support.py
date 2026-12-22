@@ -8,7 +8,7 @@ made-up numeric ids and a made-up token. The fetch layer runs for real over the 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,7 +16,8 @@ from uuid import uuid4
 
 from brain.connectors.github import GitHubClient, GitHubConnector, Listing
 from brain.connectors.github.rest_values import ApiObject, NotModified
-from brain.core.connector_api import ItemRef, Source, SourceLimits
+from brain.core.connector_api import ItemRef, KnownItems, Source, SourceLimits
+from brain.testing.connector_contract_known import KitView
 from brain.testing.fake_connector import make_source
 from brain.testing.fake_fetch import Exchange, ReplayTransport, load_exchanges, replay_fetcher
 from tests.connectors.github.rest_support import SECRET_NAME, Clock, Reads, answer, ok
@@ -226,6 +227,11 @@ class Ticks:
         return value
 
 
+def with_known(source: Source) -> Source:
+    """``source`` with an empty known-items view: a repository change needs one (M05-16)."""
+    return replace(source, known=KnownItems(source.id, KitView()))
+
+
 @dataclass
 class Run:
     transport: ReplayTransport
@@ -251,11 +257,11 @@ def run(
     fetcher = replay_fetcher(transport, source_id=source_id)
     reads = reads or Reads()
     given = config() if settings is None else settings
-    source = make_source("github", given, reads.reader(), fetcher, source_id=source_id)
-    if max_item_bytes is not None:
-        source = Source(
-            source.id, "github", given, reads.reader(), SourceLimits(max_item_bytes), fetcher
-        )
+    limits = SourceLimits() if max_item_bytes is None else SourceLimits(max_item_bytes)
+    known = KnownItems(source_id, KitView())  # a repository change needs a view (M05-16)
+    source = Source(
+        source_id, "github", given, reads.reader(), limits, fetcher=fetcher, known=known
+    )
     clock = Clock()
     ticks = Ticks(transport=transport)
 
@@ -294,7 +300,8 @@ class StubClient:
 
 
 def stub_source(settings: dict[str, Any] | None = None) -> Source:
-    return make_source("github", config() if settings is None else settings, Reads().reader())
+    given = config() if settings is None else settings
+    return with_known(make_source("github", given, Reads().reader()))
 
 
 def stub_connector(stub: StubClient) -> GitHubConnector:
