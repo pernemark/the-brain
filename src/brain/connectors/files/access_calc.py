@@ -152,6 +152,16 @@ def mounts_ok(access: ItemAccess, share_nodes: int) -> bool:
     return True
 
 
+def root_trusted(access: ItemAccess) -> bool:
+    """``docs/work/M04-8.md`` decision 6: the root (the last node of ``root_access``) is a directory
+    whose mount is known, not idmapped, and of a trusted local filesystem type."""
+    nodes = access.nodes
+    if not nodes or any(node.kind != "directory" for node in nodes):
+        return False
+    mount = mount_calc.mount_of(mount_calc.mounts(access.mountinfo), nodes[-1].mount_id)
+    return mount is not None and not mount.idmapped and mount.trusted
+
+
 def _shape_ok(access: ItemAccess, share_nodes: int) -> bool:
     nodes = access.nodes
     if type(share_nodes) is not int or share_nodes < 1 or len(nodes) < share_nodes + 1:

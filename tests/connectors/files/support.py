@@ -1,6 +1,9 @@
 """Helpers for the file-share connector tests: sources, kit checks, a fake clock, fixture trees.
 
-Every tree is synthetic and lives in a test's own temporary directory. Every ``Discovery``,
+Every tree is synthetic and lives in a test's own temporary directory. Every source carries a
+known-items view (:class:`View`, the contract kit's ``KitView``, ``docs/work/M04-15.md``) that
+:func:`changes` feeds with the changes of each page after the page is read, as the engine commits
+a batch; :func:`view_of` gives a test the view of its source. Every ``Discovery``,
 ``ChangeBatch`` and ``FetchedItem`` obtained through :func:`discover`, :func:`changes` and
 :func:`fetch` passes the kit's value rules (``value-type`` and ``text-value``) and, run again
 through a test-local ``Registry``/``CheckedConnector``, has no refused entry
@@ -26,12 +29,15 @@ from brain.core.connector_api import (
     Discovery,
     FetchedItem,
     ItemRef,
+    KnownItem,
+    KnownItems,
     Registry,
     SecretReader,
     Source,
     SourceLimits,
 )
 from brain.testing import connector_contract_values as kit
+from brain.testing.connector_contract_known import KitView
 
 BASE_URL = "https://files.example.test/share/"
 OUTSIDE_CANARY = b"LEAK-CANARY-OUT-CONTENT"
@@ -44,6 +50,37 @@ def _no_secret(name: str) -> str:
     raise AssertionError("the file-share connector reads no secret")
 
 
+class View(KitView):
+    """The kit's view, which a test can also seed or read directly."""
+
+    def items(self) -> dict[str, KnownItem]:
+        return dict(self._items)
+
+    def put(self, item: KnownItem) -> None:
+        self._items[item.external_id] = item
+
+
+_VIEWS: dict[uuid.UUID, View] = {}
+
+
+def view_of(src: Source) -> View:
+    return _VIEWS[src.id]
+
+
+def with_view(src: Source, view: View | None = None) -> Source:
+    """``src`` under a new id with ``view`` (a new empty one by default)."""
+    new_id = uuid.uuid4()
+    _VIEWS[new_id] = view if view is not None else View()
+    return Source(
+        new_id,
+        src.connector_type,
+        src.config,
+        src.secrets,
+        src.limits,
+        known=KnownItems(new_id, _VIEWS[new_id]),
+    )
+
+
 def source(share_root: Path | str, /, limit: int | None = None, **extra: object) -> Source:
     return source_with(share_root, extra, limit)
 
@@ -54,7 +91,12 @@ def source_with(
     config: dict[str, object] = {"backend": "local", "root": str(share_root), "base_url": BASE_URL}
     config.update(extra)
     limits = SourceLimits() if limit is None else SourceLimits(max_item_bytes=limit)
-    return Source(uuid.uuid4(), "files", config, SecretReader(_no_secret), limits)
+    return with_view(Source(uuid.uuid4(), "files", config, SecretReader(_no_secret), limits))
+
+
+def bare(src: Source) -> Source:
+    """``src`` without a known-items view (every read raises ``KnownItemsUnavailable``)."""
+    return Source(src.id, src.connector_type, src.config, src.secrets, src.limits)
 
 
 def checked_connector() -> CheckedConnector:
@@ -89,12 +131,18 @@ async def discover(src: Source, guard: bool = True) -> Discovery:
     return result
 
 
-async def changes(src: Source, checkpoint: Checkpoint | None, guard: bool = True) -> ChangeBatch:
+async def changes(
+    src: Source, checkpoint: Checkpoint | None, guard: bool = True, apply: bool = True
+) -> ChangeBatch:
+    """One page; with ``apply`` its changes then go to the source's view (the engine's commit)."""
     batch = await FileShareConnector().changes(src, checkpoint)
     check_batch(batch)
     if guard:
         checked = await checked_connector().changes(src, checkpoint)
         assert checked.refused == ()
+        assert [e.change_key for e in checked.entries] == [c.change_key for c in batch.changes]
+    if apply and src.id in _VIEWS:
+        _VIEWS[src.id].apply(batch.changes)
     return batch
 
 
@@ -133,6 +181,25 @@ class Clock:
 
     async def now_ns(self, _backend: object) -> int:
         return time.time_ns() if self.value is None else self.value
+
+
+class Passes:
+    """Complete passes of one source, each starting after timestamps settled, each from the
+    checkpoint the previous one ended with (the view is fed by every page)."""
+
+    def __init__(self, src: Source, clock: Clock) -> None:
+        self.src = src
+        self.clock = clock
+        self.checkpoint: Checkpoint | None = None
+
+    async def run(self, guard: bool = True) -> list[Change]:
+        self.clock.value = settle() + MARGIN
+        found, _, self.checkpoint = await full_pass(self.src, self.checkpoint, guard)
+        return found
+
+    async def by_path(self, guard: bool = True) -> dict[str | None, Change]:
+        found = await self.run(guard)
+        return {c.path if c.kind != "deleted" else c.external_id: c for c in found}
 
 
 def settle() -> int:

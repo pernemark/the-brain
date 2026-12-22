@@ -159,6 +159,26 @@ def _above(root: Root) -> tuple[list[NodeAccess], list[os.stat_result]]:
     return nodes, statuses
 
 
+def _call_facts(nodes: list[NodeAccess]) -> ItemAccess:
+    """The call-wide facts (step 5), read while every node's descriptor is still open."""
+    uid_map, gid_map = local_proc.uid_map(), local_proc.gid_map()
+    overflow_uid, overflow_gid = local_proc.overflow_uid(), local_proc.overflow_gid()
+    mountinfo = local_proc.mountinfo()  # last, with every node's descriptor still open
+    return ItemAccess(uid_map, gid_map, mountinfo, overflow_uid, overflow_gid, tuple(nodes))
+
+
+def root_access(root: Root) -> ItemAccess:
+    """Steps 1, 3, 4 (the chain only) and 5 for ``/`` down to the root
+    (``ShareBackend.root_access``; ``docs/work/M04-8.md`` decision 6)."""
+    scope = Descriptors()
+    try:
+        nodes, above = _above(root)
+        recheck_chain(scope, root.path, above)
+        return _call_facts(nodes)
+    finally:
+        scope.close_all()
+
+
 def access(root: Root, names: tuple[str, ...], file_id: int) -> ItemAccess:
     if not names:
         raise Vanished
@@ -177,9 +197,6 @@ def access(root: Root, names: tuple[str, ...], file_id: int) -> ItemAccess:
         nodes.append(read_node(path_fd, "file")[0])
         recheck(root_fd, path)
         recheck_chain(scope, root.path, above)
-        uid_map, gid_map = local_proc.uid_map(), local_proc.gid_map()
-        overflow_uid, overflow_gid = local_proc.overflow_uid(), local_proc.overflow_gid()
-        mountinfo = local_proc.mountinfo()  # last, with every node's descriptor still open
-        return ItemAccess(uid_map, gid_map, mountinfo, overflow_uid, overflow_gid, tuple(nodes))
+        return _call_facts(nodes)
     finally:
         scope.close_all()
