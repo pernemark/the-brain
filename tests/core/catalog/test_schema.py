@@ -39,7 +39,7 @@ TABLES = {
         "created_at",
         "updated_at",
     ],
-    "collections": ["id", "source_id", "external_id", "name"],
+    "collections": ["id", "source_id", "external_id", "name", "retired_at"],  # 0011
     "assets": [
         "id",
         "source_id",

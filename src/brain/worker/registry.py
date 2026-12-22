@@ -1,0 +1,36 @@
+"""Every pipeline job handler the worker registers (shared file, M04-12 decision 2).
+
+Binding convention for every pipeline item (M07-2, M08-3, M08-5, M09-8, M09-9, M12-4). A pipeline
+module defines a module-level ``JOB_KIND: str`` and ``JOB_AFTER`` (the value of
+``brain.core.job_registry.JobHandler.after``: ``AFTER_RUN``, another pipeline kind or ``None``). Its
+item imports the module here and adds one block to :func:`job_handlers` that:
+
+- builds the handler's dependencies from ``env.settings`` (and ``env.connect``, ``env.store``,
+  ``env.clock``);
+- registers every closable resource on ``resources``
+  (``await resources.enter_async_context(...)`` or ``resources.push_async_callback(...)``), so that
+  the composition root closes it at shutdown, in reverse order;
+- returns ``JobHandler(kind=module.JOB_KIND, handler=..., after=module.JOB_AFTER)`` among the
+  results.
+
+Building opens no connection and makes no request: a resource that must connect does so on first
+use, or is opened through ``resources``. The embedder (M08-1) is built here, inside the block of
+the first item that needs it (M08-3), not by the composition root (M04-12 decision 4).
+
+``tests/worker/test_job_registrations.py`` scans ``src/brain/`` (by ``ast``) for module-level
+``JOB_KIND`` assignments and fails when such a module is not imported here with its ``JOB_KIND``
+used, or a ``JOB_KIND`` used here belongs to a module without one.
+"""
+
+from __future__ import annotations
+
+import contextlib
+
+from brain.core.engine_env import Env
+from brain.core.job_registry import JobHandler
+
+
+async def job_handlers(env: Env, resources: contextlib.AsyncExitStack) -> tuple[JobHandler, ...]:
+    """The pipeline registrations, built from ``env``; ``resources`` closes what they open."""
+    del env, resources  # no pipeline item has registered yet (M07-2 adds the first)
+    return ()
