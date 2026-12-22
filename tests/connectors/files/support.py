@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from brain.connectors.files import FileShareConnector, local_backend
+from brain.core import local_roots_policy
 from brain.core.connector_api import (
     Change,
     ChangeBatch,
@@ -31,13 +32,16 @@ from brain.core.connector_api import (
     ItemRef,
     KnownItem,
     KnownItems,
+    LocalRoots,
     Registry,
     SecretReader,
     Source,
     SourceLimits,
+    no_local_roots,
 )
 from brain.testing import connector_contract_values as kit
 from brain.testing.connector_contract_known import KitView
+from brain.testing.local_roots import local_roots_for
 
 BASE_URL = "https://files.example.test/share/"
 OUTSIDE_CANARY = b"LEAK-CANARY-OUT-CONTENT"
@@ -61,6 +65,12 @@ class View(KitView):
 
 
 _VIEWS: dict[uuid.UUID, View] = {}
+_ROOTS: dict[uuid.UUID, LocalRoots] = {}  # the unbound local roots each source was built with
+
+
+def _unbound_roots(src: Source) -> LocalRoots:
+    """The local roots ``src`` was built with here, unbound, so a copy under a new id gets them."""
+    return _ROOTS.get(src.id, no_local_roots())
 
 
 def view_of(src: Source) -> View:
@@ -71,6 +81,8 @@ def with_view(src: Source, view: View | None = None) -> Source:
     """``src`` under a new id with ``view`` (a new empty one by default)."""
     new_id = uuid.uuid4()
     _VIEWS[new_id] = view if view is not None else View()
+    roots = _unbound_roots(src)
+    _ROOTS[new_id] = roots
     return Source(
         new_id,
         src.connector_type,
@@ -78,6 +90,7 @@ def with_view(src: Source, view: View | None = None) -> Source:
         src.secrets,
         src.limits,
         known=KnownItems(new_id, _VIEWS[new_id]),
+        local_roots=roots,
     )
 
 
@@ -85,18 +98,39 @@ def source(share_root: Path | str, /, limit: int | None = None, **extra: object)
     return source_with(share_root, extra, limit)
 
 
+def roots_for(share_root: Path | str) -> LocalRoots:
+    """The operator's local roots for a test share: the share root itself when it is canonical
+    (``docs/work/M04-10.md`` criterion 1), none otherwise (such a root is refused anyway)."""
+    text = os.fspath(share_root)
+    return local_roots_for(text) if local_roots_policy.canonical(text) else no_local_roots()
+
+
 def source_with(
-    share_root: Path | str, extra: dict[str, object], limit: int | None = None
+    share_root: Path | str,
+    extra: dict[str, object],
+    limit: int | None = None,
+    roots: LocalRoots | None = None,
 ) -> Source:
+    """A source of ``share_root``; its local roots are ``roots``, by default :func:`roots_for`."""
     config: dict[str, object] = {"backend": "local", "root": str(share_root), "base_url": BASE_URL}
     config.update(extra)
     limits = SourceLimits() if limit is None else SourceLimits(max_item_bytes=limit)
-    return with_view(Source(uuid.uuid4(), "files", config, SecretReader(_no_secret), limits))
+    allowed = roots_for(share_root) if roots is None else roots
+    first = Source(uuid.uuid4(), "files", config, SecretReader(_no_secret), limits)
+    _ROOTS[first.id] = allowed
+    return with_view(first)
 
 
 def bare(src: Source) -> Source:
     """``src`` without a known-items view (every read raises ``KnownItemsUnavailable``)."""
-    return Source(src.id, src.connector_type, src.config, src.secrets, src.limits)
+    return Source(
+        src.id,
+        src.connector_type,
+        src.config,
+        src.secrets,
+        src.limits,
+        local_roots=src.local_roots,
+    )  # the same id: the bound view is kept
 
 
 def checked_connector() -> CheckedConnector:

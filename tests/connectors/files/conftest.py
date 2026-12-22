@@ -11,7 +11,14 @@ from pathlib import Path
 
 import pytest
 
-from brain.connectors.files import local_access, local_backend, local_fs, local_proc, local_read
+from brain.connectors.files import (
+    local_access,
+    local_backend,
+    local_fs,
+    local_proc,
+    local_read,
+    local_volume,
+)
 from brain.connectors.files.backend import ItemAccess
 from tests.connectors.files.recorder import OsRecorder
 from tests.connectors.files.support import OUTSIDE_CANARY, OUTSIDE_NAME, Clock
@@ -82,9 +89,10 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
 @pytest.fixture
 def recorder(monkeypatch: pytest.MonkeyPatch, root: Path) -> OsRecorder:
     """Every ``os`` call of the local backend, checked as it is made (M04-6 and M04-7 criterion
-    4); the ``/proc`` allow-list is open only inside ``local_access.access``."""
+    4); the ``/proc`` allow-list is open only inside ``local_access.access``, and only for
+    ``fdinfo`` inside ``local_volume.same_mount`` (M04-10 decision 3)."""
     recording = OsRecorder(os, str(root))
-    for module in (local_fs, local_read, local_access, local_proc):
+    for module in (local_fs, local_read, local_access, local_proc, local_volume):
         monkeypatch.setattr(module, "os", recording)
     original = local_access.access
     original_root = local_access.root_access
@@ -103,6 +111,16 @@ def recorder(monkeypatch: pytest.MonkeyPatch, root: Path) -> OsRecorder:
         finally:
             recording.end_access()
 
+    original_mount = local_volume.same_mount
+
+    def same_mount(root: local_fs.Root, covering_depth: int) -> bool:
+        recording.begin_mount_check()
+        try:
+            return original_mount(root, covering_depth)
+        finally:
+            recording.end_mount_check()
+
+    monkeypatch.setattr(local_volume, "same_mount", same_mount)
     monkeypatch.setattr(local_access, "access", access)
     monkeypatch.setattr(local_access, "root_access", root_access)
     return recording

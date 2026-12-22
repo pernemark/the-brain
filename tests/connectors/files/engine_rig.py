@@ -45,14 +45,19 @@ async def files_rig(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
     factory: Callable[[], connector_api.Connector] = connector.factory,
+    allow: bool = True,
 ) -> AsyncIterator[Rig]:
+    """The rig of a ``files`` source of ``root``; with ``allow`` the operator's local roots
+    (``BRAIN_LOCAL_ROOTS``) list ``root`` itself, without it they are unset (none allowed)."""
     register(monkeypatch, factory)
     pool: AsyncConnectionPool[AConn] = AsyncConnectionPool(
         url, min_size=1, max_size=4, timeout=10, open=False
     )
     await pool.open(wait=True)
     try:
-        settings = Settings.model_validate({"database_pool_max": 4})
+        settings = Settings.model_validate(
+            {"database_pool_max": 4, "local_roots": [str(root)] if allow else []}
+        )
         config = {
             "backend": "local",
             "root": str(root),

@@ -199,7 +199,7 @@ The layer ignores every proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`
 
 `BRAIN_LOCAL_ROOTS` (M04-16) is the operator's list of local directories a connector may open: a JSON list of at most 64
 absolute paths, for example `["/srv/share","/data/files"]`. Unset or `[]` (the default) allows no local root, so a
-file-share source with a local root cannot run until the operator sets the list (once M04-10 adopts the check). Every
+file-share source with a local root cannot run until the operator sets the list (the file-share connector checks it, M04-10). Every
 `Source` carries the list (`source.local_roots`), whatever its type; a connector that opens a local path from its
 configuration calls `source.local_roots.check(path)` first. A path is allowed only if it equals an entry or lies under it,
 segment by segment (`/srv/share` allows `/srv/share/a`, not `/srv/shared`). The comparison is byte-exact and case-sensitive,
@@ -209,6 +209,15 @@ Each entry must be the real path of a directory: no symbolic link anywhere along
 reached through one), no trailing `/`, no empty, `.` or `..` segment, not `/`. An invalid entry stops the service at
 start-up, and the error names the entry's position, never its value. The list is one list for every source: it does not
 keep one source out of another source's directory, so only the operator writes source configurations.
+
+The file-share connector checks its `root` with exactly the configured string before any I/O on it, on every call: a
+root outside the list fails `discover`, `changes` and `fetch` with `LocalRootRefused` (the run records the class) and
+gives no permission evidence. It also refuses a mount point below the allowed root (M04-10 decision 3): the *covering*
+allowed root of a configured root is its shortest prefix the list allows, and every directory from it down to the root
+must be on the covering root's device and mount (a bind mount of the same filesystem counts as another mount); otherwise
+the root is "root unavailable". **Nested roots:** when the list holds both `/srv` and `/srv/share` and `/srv/share` is a
+separate mount, a root under `/srv/share` is refused, because its covering root is `/srv`. List only the inner root
+(`/srv/share`) for a share on its own mount; a root that is itself a mount point works when it is listed itself.
 
 ## Git mirror store
 
