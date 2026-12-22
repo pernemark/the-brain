@@ -174,6 +174,33 @@ async def test_sections_fixture_uses_section_paths_as_anchors() -> None:
     assert result.outcome.keys()[3:5] == ("section=1.1#2", "section=1.1#3")
 
 
+async def test_sections_preamble() -> None:
+    source = "layout sections\nat section=0\ntext a\ntext b\nh1 One\ntext c\n"
+    result = await extract(source)
+    one = SectionAnchor((1,))
+    preamble = SectionAnchor((0,))
+    assert result.outcome == Document(
+        "sections",
+        (
+            Element("text", preamble, None, "a"),
+            Element("text", preamble, None, "b"),
+            Element("heading", one, one, "One", 1),
+            Element("text", one, one, "c"),
+        ),
+    )
+    assert result.outcome.keys() == ("section=0#1", "section=0#2", "section=1#1", "section=1#2")
+
+
+async def test_sections_preamble_without_a_heading_and_a_lost_part() -> None:
+    result = await extract("layout sections\nat section=0\ntable a|b\nlost unreadable\n")
+    preamble = SectionAnchor((0,))
+    assert result.outcome == Document(
+        "sections",
+        (Element("table", preamble, None, "", None, (("a", "b"),)),),
+        (PartFailure(preamble, "unreadable"),),
+    )
+
+
 async def test_lines_fixture() -> None:
     result = await extract(LINES)
     assert result.outcome == Document(
@@ -233,6 +260,10 @@ BAD_INPUT = [
     b"layout paged\nat page=1\nnotes x\n",
     b"layout sections\ntext before any heading\n",
     b"layout sections\nat section=1\n",
+    b"layout sections\nat section=00\ntext x\n",
+    b"layout sections\nh1 One\nat section=0\ntext after a heading\n",
+    b"layout sections\nat section=0\nh1 One\nat page=1\ntext x\n",
+    b"layout paged\nat section=0\ntext x\n",
     b"layout sheets\nat page=1\nsheet a\n",
     b"fail nonsense\n",
     b"fail\n",

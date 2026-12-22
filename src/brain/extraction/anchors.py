@@ -66,12 +66,15 @@ class SlideAnchor:
 @dataclass(frozen=True, slots=True)
 class SectionAnchor:
     """A section by the ordinals of its ancestors and itself (``(2, 1)`` is the first subsection
-    of the second top-level section)."""
+    of the second top-level section). ``(0,)`` is the text before the first heading, and 0 is
+    an ordinal nowhere else."""
 
     path: tuple[int, ...]
 
     def __post_init__(self) -> None:
         path = self.path
+        if type(path) is tuple and len(path) == 1 and _in_range(path[0], 0, 0):
+            return
         if type(path) is not tuple or not 1 <= len(path) <= MAX_SECTION_DEPTH:
             raise InvalidAnchor("section path must be a tuple of 1 to 6 ordinals")
         if not all(_in_range(ordinal, 1, MAX_ELEMENTS) for ordinal in path):

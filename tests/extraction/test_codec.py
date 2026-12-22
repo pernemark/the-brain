@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from typing import Any, cast
 
@@ -17,10 +18,13 @@ from brain.extraction import (
     ExtractionError,
     ExtractionFailure,
     PageAnchor,
+    PartFailure,
+    SectionAnchor,
     decode,
     encode,
 )
 from tests.extraction.support import result_of, sample_documents
+from tests.extraction.test_document import preamble_document
 
 
 def results() -> list[Any]:
@@ -35,6 +39,45 @@ def test_round_trip_is_exact_and_deterministic(result: Any) -> None:
     assert decode(data) == result
     assert encode(decode(data)) == data
     assert encode(result) == data
+
+
+PREAMBLE_DOCUMENTS = [
+    preamble_document(),
+    Document("sections", (Element("text", SectionAnchor((0,)), None, "only"),)),
+    Document("sections", (), (PartFailure(SectionAnchor((0,)), "unreadable"),)),
+]
+
+
+@pytest.mark.parametrize("document", PREAMBLE_DOCUMENTS, ids=["headed", "no-heading", "failure"])
+def test_section_zero_round_trips_byte_for_byte(document: Document) -> None:
+    data = encode(result_of(document))
+    assert b'"section=0"' in data
+    assert decode(data) == result_of(document)
+    assert encode(decode(data)) == data
+
+
+def test_decoder_refuses_what_the_section_zero_rules_refuse() -> None:
+    good = encode(result_of(PREAMBLE_DOCUMENTS[0])).decode()
+    refuse(good.replace('"section":null', '"section":"section=0"', 1).encode())
+    refuse(good.replace('"anchor":"section=1"', '"anchor":"section=0"').encode())
+
+
+# SHA-256 of the encodings made before section=0 existed (format 1): stored blobs are unchanged.
+ENCODED_BEFORE = {
+    "paged": "07ed6ab4d2efd34b4145903e5f8b28d18697025d06b81e306e8c3f94c526ae1f",
+    "slides": "bc01241009314d85f712cd4c9199940ebe29d1cede9892ccff42d7637b334067",
+    "sections": "a9108d60926321b27710231e51266a6b98c710354ef3631e64e74369ce29e0cc",
+    "lines": "701e1d5f241e2ef7578ac2f8bf4c98cd1b045fbcd93d51f58adb050cdd35fbf0",
+    "sheets": "1d159a6d944a37a05a6e8ff1d15a5b734663d27c34ddede8bb06e5e1e891a5f0",
+    "empty": "6677034bc877c60e24a8bd3f4feebd0f0b7fc1d844404c7606f7d1c6808c717b",
+}
+
+
+@pytest.mark.parametrize("name", list(sample_documents()))
+def test_earlier_encodings_are_unchanged(name: str) -> None:
+    data = encode(result_of(sample_documents()[name]))
+    assert hashlib.sha256(data).hexdigest() == ENCODED_BEFORE[name]
+    assert encode(decode(data)) == data
 
 
 def test_encoding_is_canonical_json() -> None:
