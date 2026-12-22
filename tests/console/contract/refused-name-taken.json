@@ -1,0 +1,11 @@
+{
+  "request": "POST api/sources",
+  "status": 409,
+  "body": {
+    "error": {
+      "code": "name_taken",
+      "field": null,
+      "message": "This name is taken, also by a removed source."
+    }
+  }
+}

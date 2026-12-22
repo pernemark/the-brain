@@ -1,0 +1,11 @@
+{
+  "request": "POST api/sources",
+  "status": 422,
+  "body": {
+    "error": {
+      "code": "invalid",
+      "field": "name",
+      "message": "A name has 1 to 200 characters."
+    }
+  }
+}

@@ -1,0 +1,120 @@
+/* Tokens and the page frame. The colours, curves and shapes are the playbook's, as ADR 0004
+   decision 8 names them; the pairs of text and background keep at least 4.5 to 1. */
+:root {
+  color-scheme: light dark;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-edge: cubic-bezier(.4, 0, .2, 1);
+  --ease-pop: cubic-bezier(.34, 1.4, .64, 1);
+  --ink: #0b0a10;
+  --surface: #f8f6fb;
+  --muted: #e6e4ea;
+  --accent: #1fa74f;
+  --danger: #ee4d43;
+  --band: #ff4a1c;
+  --page: #ffffff;
+  --text: #0b0a10;
+  --secondary: #4c4a53;
+  --field: #ffffff;
+  --field-line: #85828e;
+  --main-button: #0b0a10;
+  --main-button-text: #ffffff;
+  --pill: #ffffff;
+  --track: #d6d5da;
+  --ok: #dff3e6;
+  --ok-text: #0f5c2c;
+  --neutral: #e6e4ea;
+  --neutral-text: #3b3942;
+  --warn: #fdeccb;
+  --warn-text: #7a4a00;
+  --bad: #fde0de;
+  --bad-text: #8f241d;
+  --failed-text: #b3372f;
+  --removed: #c22f25;
+  --removed-text: #ffffff;
+  --hold: 1400ms;
+  --hold-back: #edebf0;
+  --hold-fill: #ee4d4344;
+  --toast: #0b0a10;
+  --toast-text: #ffffff;
+  --toast-line: #0b0a10;
+  --shine: #ffffffcc;
+  --condensed: "Sofia Sans Condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #1d1b24;
+    --muted: #35323f;
+    --page: #0b0a10;
+    --text: #f5f3fa;
+    --secondary: #b9b6c4;
+    --field: #0b0a10;
+    --main-button: #f5f3fa;
+    --main-button-text: #0b0a10;
+    --pill: #0b0a10;
+    --track: #57535f;
+    --ok: #123d23;
+    --ok-text: #a5e8bd;
+    --neutral: #35323f;
+    --neutral-text: #dcd9e4;
+    --warn: #46300a;
+    --warn-text: #fbd592;
+    --bad: #55201c;
+    --bad-text: #ffc4be;
+    --failed-text: #ff9d94;
+    --hold-back: #35323f;
+    --toast: #35323f;
+    --toast-text: #f5f3fa;
+    --toast-line: #85828e;
+    --shine: #ffffff22;
+  }
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html { background: var(--page); }
+body {
+  margin: 0;
+  color: var(--text);
+  background: var(--page);
+  font: 16px/1.5 "Instrument Sans", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+h1, h2 { margin: 0; font-family: var(--condensed); font-weight: 800; line-height: 1.1; }
+h1 { font-size: 48px; line-height: 1.05; }
+h2 { font-size: 24px; }
+h1:focus { outline: none; }
+p, ul { margin: 0; }
+ul { padding: 0; list-style: none; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+.band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 28px 40px;
+  color: var(--ink);
+  background: var(--band);
+}
+.band :focus-visible { outline-color: var(--ink); }
+.band-text { flex: 0 1 auto; }
+.band-line { margin-top: 4px; }
+.band-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.back { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+
+main { max-width: 1208px; margin: 0 auto; padding: 28px 24px 120px; }
+main:has(.sign-in, .field) { max-width: 808px; }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.card { padding: 20px; border-radius: 16px; background: var(--surface); }
+.secondary, .hint { color: var(--secondary); }
+.hint { font-size: 14px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.noscript { padding: 24px; }
+
+@media (max-width: 600px) {
+  h1 { font-size: 40px; }
+  .band { padding: 20px 16px; }
+  main { padding: 16px 16px 120px; }
+  .band-button:first-child { margin-left: -14px; }
+}

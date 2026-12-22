@@ -1,0 +1,11 @@
+{
+  "request": "POST api/sources/{id}/sync",
+  "status": 409,
+  "body": {
+    "error": {
+      "code": "not_on",
+      "field": null,
+      "message": "This source is switched off."
+    }
+  }
+}
