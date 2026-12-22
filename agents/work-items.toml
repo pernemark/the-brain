@@ -455,10 +455,33 @@ key = "M04-10"
 issue = 61
 lane = "connector/files"
 # M04-16: the local backend checks its root against source.local_roots (docs/work/M04-16.md).
+# Narrowed on 2026-12-22 to its part A (local roots), merged as PR #291: an item merges once, so
+# parts B to E (the SMB backend) became M04-20 with their decisions and criteria.
 depends = ["M04-8", "M04-9", "M02-7", "M02-12", "M02-15", "M04-1", "M02-16", "M04-16"]
+security_critical = true
+title = "feat(connector/files): check local roots and mounts below the covering root"
+
+# Parts B to E of M04-10 (docs/work/M04-20.md): the SMB backend, its receive guard (the M04-10
+# amendment of PR #295, folded in with that PR's review notes), NT evidence, the stand-in.
+# Rules (a), (b) and (c): NT evidence, the share's credential, what an SMB server sends.
+[[item]]
+key = "M04-20"
+issue = 298
+lane = "connector/files"
+depends = ["M04-10", "M04-8", "M04-9", "M02-7", "M02-12", "M02-15", "M04-1", "M02-16", "M04-16"]
 security_critical = true
 shared = ["pyproject.toml", "uv.lock", "compose.yaml"]
 title = "feat(connector/files): SMB backend with SMB-style ACL mapping against Samba"
+
+# From the PR #291 Security review, note 2: a same-filesystem bind mount inside the share root is
+# walked and read (only st_dev is compared below the root). Rule (c): path containment.
+[[item]]
+key = "M04-21"
+issue = 299
+lane = "connector/files"
+depends = ["M04-10"]
+security_critical = true
+title = "fix(connector/files): refuse same-filesystem bind mounts inside the share root"
 
 # ---- M05 -------------------------------------------------------------------------------
 
@@ -570,6 +593,24 @@ lane = "connector/github"
 depends = ["M05-4", "M05-10", "M05-11", "M05-12"]
 security_critical = true
 title = "fix(connector/github): a deleted file is ItemGone to fetch and permissions"
+
+# Issue #257's remaining case (PR #259 Agent review; docs/work/M05-12.md "Out of scope"): after a
+# default-branch switch and back, `old` is a stale ref. Contract first (M05-14, the Git mirror
+# store, rule (c)), then the connector (M05-15, not flagged: it changes which changes are listed).
+[[item]]
+key = "M05-14"
+issue = 300
+lane = "core"
+depends = ["M05-7", "M05-9"]
+security_critical = true
+title = "feat(core): Git mirror records the head its last sync installed"
+
+[[item]]
+key = "M05-15"
+issue = 301
+lane = "connector/github"
+depends = ["M05-14", "M05-4", "M05-10", "M05-11", "M05-12", "M05-13"]
+title = "fix(connector/github): list from the last synced head after a default-branch switch"
 
 # ---- M06 -------------------------------------------------------------------------------
 
@@ -802,6 +843,27 @@ depends = ["M04-9", "M04-12"]
 security_critical = true
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "build: Compose worker service and the Zoekt archive indexer over a spool directory"
+
+# From the M08-10 follow-ups (docs/work/M08-10.md "Out of scope"; PR #271 reviews): the worker's
+# Git mirror volume and the three Compose checker gaps. Not flagged: Compose wiring and a dev check.
+[[item]]
+key = "M08-12"
+issue = 303
+lane = "infra"
+depends = ["M08-10", "M05-7"]
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
+title = "build: Compose Git mirror volume for the worker and the Compose checker gaps"
+
+# From the M08-3 prepare (docs/work/M08-3.md decision 2): credentials and TLS for OpenSearch and a
+# stand-in with the security plugin on, before production. Rule (b): credential handling.
+[[item]]
+key = "M08-11"
+issue = 302
+lane = "search"
+depends = ["M08-3", "M08-12"]
+security_critical = true
+shared = ["compose.yaml", "docs/developer-commands.md"]
+title = "feat(search): OpenSearch credential file, CA file and required https with a secured stand-in"
 
 # ---- M09 -------------------------------------------------------------------------------
 
