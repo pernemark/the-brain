@@ -57,6 +57,11 @@ _ENTRIES = (
     "AND (%(after)s::uuid IS NULL OR asset_id > %(after)s::uuid) "
     "ORDER BY asset_id LIMIT %(limit)s"
 )
+_ENABLED = "SELECT id, connector_type FROM sources WHERE enabled ORDER BY id"
+_TOTALS = (
+    "SELECT count(*), coalesce(sum(chunks), 0)::bigint FROM search_index_entries "
+    "WHERE index_name = %(index)s"
+)
 _UPSERT = (
     "INSERT INTO search_index_entries (asset_id, source_id, revision_id, link_outcome, "
     "extraction_id, evidence_id, meta_digest, terms_layout, index_name, chunks, reason, "
@@ -105,6 +110,23 @@ async def source_type(conn: Conn, source_id: UUID) -> str | None:
         {"source": source_id},
     )
     return str(found[0][0]) if found else None
+
+
+async def enabled_sources(conn: Conn) -> list[tuple[UUID, str]]:
+    """``(id, connector type)`` of every enabled source, ordered by id."""
+    return [(row[0], str(row[1])) for row in await _rows(conn, _ENABLED, {})]
+
+
+async def totals(conn: Conn, index: str) -> tuple[int, int]:
+    """How many entries name ``index``, and the sum of their documents."""
+    items, documents = (await _rows(conn, _TOTALS, {"index": index}))[0]
+    return int(items), int(documents)
+
+
+async def forget_other_indexes(conn: Conn, index: str) -> None:
+    """Delete every entry that does not name ``index``."""
+    async with conn.transaction():
+        await conn.execute("DELETE FROM search_index_entries WHERE index_name <> %s", (index,))
 
 
 async def pending_page(

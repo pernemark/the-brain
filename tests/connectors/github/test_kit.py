@@ -32,6 +32,7 @@ from tests.connectors.github.kit_scenario import (
 from tests.connectors.github.org_fake import ALPHA, ETA, GitHubModel, OrgTransport
 from tests.connectors.github.org_git import build
 from tests.connectors.github.rest_support import Reads
+from tests.connectors.github.sync_support import with_known
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 
@@ -88,7 +89,7 @@ async def test_denied_repository_is_denied(world: World, tmp_path: Path) -> None
     transport = OrgTransport(world.model)
     built = source(transport, world.remotes, _mirrors(tmp_path), token_settings(), Reads().reader())
     connector = github.factory()
-    await connector.changes(built, None)  # fills the mirrors
+    await connector.changes(with_known(built), None)  # fills the mirrors
     head = world.remotes.heads[ETA]
     names = (f"repo/{ETA}", f"repo/{ETA}/file/README.md", f"repo/{ETA}/commit/{head}")
     refs = [await _ref(connector, built, name) for name in names]

@@ -51,9 +51,10 @@ async def test_the_first_job_creates_the_index_and_alias(
     await world.run(source, embedder)
 
     tag = "kw" if embedder is None else embedder.space.key
-    name = f"{world.alias}-m1-{tag}"
+    name = await world.index()
     assert await world.indexes() == [name]
-    assert list((await world.call("GET", f"/_alias/{world.alias}")).json()) == [name]
+    space_key = None if embedder is None else tag
+    assert mapping.is_current_index(world.alias, space_key, name)
     made = (await world.call("GET", f"/{name}/_mapping")).json()[name]["mappings"]
     expected = dict(FIELDS)
     if embedder is not None:
@@ -82,7 +83,9 @@ async def test_two_jobs_started_together_create_one_index(world: World) -> None:
     for source in sources:
         await world.add(source, "a.md")
     await asyncio.gather(*(world.run(source) for source in sources))
-    assert await world.indexes() == [f"{world.alias}-m1-kw"]
+    name = await world.index()
+    assert await world.indexes() == [name]
+    assert mapping.is_current_index(world.alias, None, name)
     assert len(await world.documents()) == 2
 
 
@@ -91,15 +94,24 @@ async def _state(world: World, index: str) -> tuple[dict[str, Any], dict[Any, An
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("how", ["other-index", "space", "mapping-version"])
+@pytest.mark.parametrize("how", ["other-index", "space", "mapping-version", "no-generation", "two"])
 async def test_a_stale_index_is_refused_and_untouched(world: World, how: str) -> None:
     source = await world.source()
     await world.add(source, "a.md")
     embedder = FakeEmbedder(8)
     await world.run(source, embedder)
-    name = f"{world.alias}-m1-{embedder.space.key}"
+    name = await world.index()
     target = name
-    if how == "other-index":
+    if how in ("no-generation", "two"):
+        base = mapping.index_name(world.alias, embedder.space)
+        other = base if how == "no-generation" else base + "-g20000101000000000000"
+        await world.call("PUT", f"/{other}", mapping.index_body(embedder.space, 0))
+        actions = [{"add": {"index": other, "alias": world.alias}}]
+        if how == "no-generation":
+            actions.insert(0, {"remove": {"index": name, "alias": world.alias}})
+            target = other
+        await world.call("POST", "/_aliases", {"actions": actions})
+    elif how == "other-index":
         target = f"{world.alias}-other"
         await world.call("PUT", f"/{target}", mapping.index_body(embedder.space, 0))
         swap = [
