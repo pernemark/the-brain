@@ -12,6 +12,7 @@ from brain.connectors.github import connector as github
 from brain.core.connector_api import (
     MAX_TITLE_BYTES,
     Connector,
+    ItemDenied,
     ItemRef,
     Registry,
     Source,
@@ -28,7 +29,7 @@ from tests.connectors.github.kit_scenario import (
     source,
     token_settings,
 )
-from tests.connectors.github.org_fake import ALPHA, GitHubModel, OrgTransport
+from tests.connectors.github.org_fake import ALPHA, ETA, GitHubModel, OrgTransport
 from tests.connectors.github.org_git import build
 from tests.connectors.github.rest_support import Reads
 
@@ -80,6 +81,29 @@ async def _checks_after(built: Source) -> None:
     assert titles[3] == f"{head}3: nultitle"
     assert titles[4] == f"{head}4: lone \ufffd surrogate"
     assert len((titles[5] or "").encode()) == MAX_TITLE_BYTES
+
+
+async def test_denied_repository_is_denied(world: World, tmp_path: Path) -> None:
+    """The denied step's claim that the kit only tolerates: both calls raise ``ItemDenied``."""
+    transport = OrgTransport(world.model)
+    built = source(transport, world.remotes, _mirrors(tmp_path), token_settings(), Reads().reader())
+    connector = github.factory()
+    await connector.changes(built, None)  # fills the mirrors
+    head = world.remotes.heads[ETA]
+    names = (f"repo/{ETA}", f"repo/{ETA}/file/README.md", f"repo/{ETA}/commit/{head}")
+    refs = [await _ref(connector, built, name) for name in names]
+    world.model.record_403.add(ETA)
+    world.model.repos[ETA].disabled = True
+    for ref in refs:
+        with pytest.raises(ItemDenied):
+            await connector.fetch(built, ref)
+        with pytest.raises(ItemDenied):
+            await connector.permissions(built, ref)
+
+
+async def _ref(connector: Connector, built: Source, name: str) -> ItemRef:
+    found = await connector.discover(built)
+    return next(item.ref for item in found.items if item.ref.external_id == name)
 
 
 class _Watched:
