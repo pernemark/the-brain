@@ -167,6 +167,9 @@ Registering (two shared files, one line per item; each item declares the file it
 `tests/worker/test_connector_registrations.py` and `tests/worker/test_job_registrations.py` scan the tree with `ast` and fail when a
 module with a factory or a `JOB_KIND` is not registered, or a registration names a module without one.
 
+`BRAIN_PERMISSION_FRESHNESS__confluence` (seconds, `permission_freshness` of the type) must not exceed the reconcile interval of
+any `confluence` source: restriction, space-permission and move changes make no new version, so only reconcile observes them.
+
 ## Fetch layer (outbound HTTP)
 
 Connectors reach the network only through `Source.fetcher` (M04-1, `brain.core.connector_api.Fetcher`): every hop's URL, port and
