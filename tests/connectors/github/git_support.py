@@ -232,4 +232,4 @@ async def drain(
         batches.append(batch)
         if batch.complete or len(batches) > 100:
             return batches
-        checkpoint = batch.checkpoint
+        checkpoint = batch.next_checkpoint
