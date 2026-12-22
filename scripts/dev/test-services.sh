@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the Samba, Tika and Zoekt stand-ins for tests, from the same compose.yaml as the dev stack,
+# Start the Samba, Tika and Zoekt stand-ins and the Zoekt archive indexer for tests, from the same compose.yaml as the dev stack,
 # under a project name of its own, with ephemeral loopback ports (M04-9). CI and agents use it, so
 # two runs on one machine never clash:
 #   eval "$(scripts/dev/test-services.sh up [SUFFIX])"   # starts the services, exports BRAIN_TEST_*
@@ -9,9 +9,12 @@
 # `brain`, never a fixed host port. Use it, with a suffix of your own, instead of `docker compose up`
 # with the default project on a shared machine, and run `down` when you are done.
 #
-# Credentials and the Zoekt index directory live in one fresh `mktemp -d` directory (mode 0700; files
-# 0600; the index directory is 0755 so the unprivileged Zoekt user can read what your tests write into
-# it). Nothing is written to the repository. The output of `up` names the password FILE, never the
+# Credentials, the Zoekt index directory and the indexer's spool live in one fresh `mktemp -d`
+# directory (mode 0700; files 0600; the index directory 0755, the spool 0700). `zoekt` and
+# `zoekt-indexer` run as your own user and group, so the shards and requests your tests write are
+# readable and removable by both, and `down` can delete them; `zoekt-indexer` needs no `spool-init`
+# (and no image build) here, because the spool is your own 0700 directory (M08-10 decision 7).
+# Nothing is written to the repository. The output of `up` names the password FILE, never the
 # password. All progress goes to stderr; stdout is only `export` lines and `#` comment lines.
 set -euo pipefail
 
@@ -108,11 +111,13 @@ up() {
   printf '%s' "$value" >"$dir/smb_password"
   unset value
   chmod 0600 "$dir/smb_password"
-  mkdir "$dir/index"
+  mkdir "$dir/index" "$dir/spool"
   chmod 0755 "$dir/index"
+  chmod 0700 "$dir/spool"
 
-  # The same services as compose.yaml with the loopback ports chosen by Docker, the password file
-  # and the Zoekt index directory of this run, and a label that tells `down` where the directory is.
+  # The same services as compose.yaml with the loopback ports chosen by Docker, the password file,
+  # the Zoekt index directory and spool of this run, and a label that tells `down` where the directory
+  # is. Zoekt and the indexer run as the caller (see the header).
   cat >"$dir/override.yaml" <<YAML
 services:
   samba:
@@ -122,8 +127,16 @@ services:
   tika:
     ports: !override ["127.0.0.1::9998"]
   zoekt:
+    user: "$(id -u):$(id -g)"
     ports: !override ["127.0.0.1::6070"]
     volumes: !override ["$dir/index:/data/index:ro"]
+  zoekt-indexer:
+    user: "$(id -u):$(id -g)"
+    depends_on: !reset {}
+    volumes: !override
+      - "$root/scripts/zoekt-indexer:/etc/zoekt-indexer:ro"
+      - "$dir/spool:/data/spool"
+      - "$dir/index:/data/index"
 secrets:
   smb_password:
     file: "$dir/smb_password"
@@ -132,7 +145,7 @@ YAML
 
   echo "test-services: starting $project" >&2
   docker compose --project-directory "$root" -p "$project" -f "$root/compose.yaml" -f "$dir/override.yaml" \
-    up -d --wait --wait-timeout 300 samba tika zoekt >&2
+    up -d --wait --wait-timeout 300 samba tika zoekt zoekt-indexer >&2
 
   port() { # port <service> <container port>: the host port Docker chose, on 127.0.0.1
     local mapped
@@ -161,6 +174,7 @@ YAML
   emit BRAIN_TEST_TIKA_URL "http://127.0.0.1:$tika_port"
   emit BRAIN_TEST_ZOEKT_URL "http://127.0.0.1:$zoekt_port"
   emit BRAIN_TEST_ZOEKT_INDEX_DIR "$dir/index"
+  emit BRAIN_TEST_ZOEKT_SPOOL_DIR "$dir/spool"
   ok=true
 }
 
