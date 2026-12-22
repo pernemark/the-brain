@@ -63,7 +63,7 @@ for s in "${suffixes[@]}"; do
   fi
 done
 
-for name in BRAIN_TEST_SMB_PORT BRAIN_TEST_TIKA_URL BRAIN_TEST_ZOEKT_URL BRAIN_TEST_ZOEKT_INDEX_DIR BRAIN_TEST_ZOEKT_SPOOL_DIR BRAIN_TEST_SMB_PASSWORD_FILE; do
+for name in BRAIN_TEST_SMB_PORT BRAIN_TEST_TIKA_URL BRAIN_TEST_ZOEKT_URL BRAIN_TEST_ZOEKT_INDEX_DIR BRAIN_TEST_ZOEKT_SPOOL_DIR BRAIN_TEST_SMB_PASSWORD_FILE BRAIN_TEST_SMB_SHARE_DIR; do
   [ "$(value "${suffixes[0]}" "$name")" != "$(value "${suffixes[1]}" "$name")" ] || fail "both runs have the same $name"
 done
 # Different passwords (compared by hash; the values are not printed).
@@ -82,6 +82,23 @@ if docker run --rm --network host --user "$(id -u):$(id -g)" --cap-drop ALL --se
   '; then
   fail "the password of one run opened the other run's share"
 fi
+# A file written over SMB lands in that run's share directory on the host, under the server's ids
+# (M04-20 decision 14); `down` below must still leave no directory behind.
+for s in "${suffixes[@]}"; do
+  share_dir="$(value "$s" BRAIN_TEST_SMB_SHARE_DIR)"
+  docker run --rm --network host --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+    --read-only --tmpfs /tmp -e HOME=/tmp \
+    -e "SMB_PORT=$(value "$s" BRAIN_TEST_SMB_PORT)" \
+    -v "$(value "$s" BRAIN_TEST_SMB_PASSWORD_FILE):/run/secrets/smb_password:ro" \
+    --entrypoint sh "$image" -c '
+      umask 077
+      printf "username=brain_test\npassword=%s\n" "$(cat /run/secrets/smb_password)" >/tmp/auth
+      printf "synthetic\n" >/tmp/up.txt
+      smbclient //127.0.0.1/brain-test -p "$SMB_PORT" -s /dev/null -A /tmp/auth -m SMB3 \
+        -c "mkdir synthetic-dir; put /tmp/up.txt synthetic-dir/up.txt" >/dev/null 2>&1
+    ' || fail "$s: a file could not be written over SMB"
+  [ -f "$share_dir/synthetic-dir/up.txt" ] || fail "$s: a file written over SMB is not in BRAIN_TEST_SMB_SHARE_DIR"
+done
 
 # Each run's indexer: a request the host user writes into the spool (the M08-5 rule: a dot temporary
 # file, mode 0640, synced, renamed) is indexed and found through that run's Zoekt, and a removal

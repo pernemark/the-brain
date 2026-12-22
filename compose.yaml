@@ -287,14 +287,15 @@ services:
   # Stand-in for a file share (spec section 3): Samba as a standalone server with one share, the
   # synthetic users and groups of scripts/dev/samba/users.list and one login account, `brain_test`,
   # whose password is the secret file smb_password (entrypoint.sh gives it to smbpasswd on standard
-  # input). smb.conf refuses SMB1, guests and anonymous listing; NT ACLs are kept in the user.NTACL
+  # input). smb.conf accepts only SMB 3.1.1, encrypted, with NTLMv2 (M04-20), and refuses guests and
+  # anonymous listing; it follows no symbolic link. NT ACLs are kept in the user.NTACL
   # extended attribute (acl_xattr), which the named volume's file system takes without extra
   # capabilities. The share is empty at start; M04-10 creates its own fixture tree.
   # The server runs as root inside the container (smbd must switch to the account it serves), so the
   # root file system stays writable (Samba writes its state under /var/lib/samba and /run/samba); every
   # capability but five is dropped:
   #   CHOWN, FOWNER  entrypoint.sh gives the share to brain_test; smbd sets owners and modes of files
-  #   SETUID, SETGID smbd serves each session as the logged-in account (force user) and its groups
+  #   SETUID, SETGID smbd serves each session as the logged-in account and its groups
   #   DAC_OVERRIDE   read the 0600 secret file mounted from the host, and files the account does not own
   # No NET_BIND_SERVICE: Docker lets a container bind 445 without it.
   samba:
