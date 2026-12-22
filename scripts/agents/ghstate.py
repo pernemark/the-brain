@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agentlib import ROOT, is_work_files_branch, key_for_pull, key_from_branch
+from agentlib import ROOT, is_docs_pull, is_docs_title, is_work_files_branch, key_for_pull, key_from_branch, load
 from reviews import PR
 from verdicts import Comment
 
@@ -117,22 +117,34 @@ def prepared_keys() -> set[str]:
     return {Path(n).stem.upper() for n in names if Path(n).stem.upper() != "README"}
 
 
-def merged_keys(closed_pulls: list[dict]) -> set[str]:
+def merged_keys(closed_pulls: list[dict], docs_items: frozenset[str] = frozenset()) -> set[str]:
     """Item keys of closed pull requests that were merged (`merged_at` set); a closed, unmerged
     pull request does not count. The key comes from the branch, or the body for a keyless branch.
-    A work-file pull request (`m04-11-work-files`) merges acceptance criteria, not the item: skipped."""
+    A work-file pull request (`m04-11-work-files`) merges acceptance criteria, not the item: skipped.
+    A documentation pull request (`agentlib.is_docs_pull`) is skipped too, unless its item is itself
+    a documentation item (`docs_items`, such as M02-11 `docs(work): amend work files ...`)."""
     found: set[str] = set()
     for pull in closed_pulls:
-        if is_work_files_branch(pull["head"]["ref"]):
+        branch = pull["head"]["ref"]
+        if is_work_files_branch(branch):
             continue
-        key = key_for_pull(pull["head"]["ref"], pull.get("body"))
-        if key and pull.get("merged_at"):
-            found.add(key)
+        key = key_for_pull(branch, pull.get("body"))
+        if not key or not pull.get("merged_at"):
+            continue
+        if is_docs_pull(branch, pull.get("title")) and key not in docs_items:
+            continue
+        found.add(key)
     return found
 
 
+def docs_item_keys() -> frozenset[str]:
+    """Items whose own deliverable is documentation (their title is a docs title)."""
+    return frozenset(k for k, item in load().items.items() if is_docs_title(item.title))
+
+
 def load_merged(repo: str) -> set[str]:
-    return merged_keys(pages(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc", limit=30))
+    closed = pages(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc", limit=30)
+    return merged_keys(closed, docs_item_keys())
 
 
 def load_state(repo: str) -> State:
