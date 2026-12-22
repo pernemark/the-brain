@@ -1,0 +1,133 @@
+"""One repository's sync and its post-sync check (``docs/work/M05-4.md`` decisions 6 and 9).
+
+:func:`sync_checked`:
+
+1. ``old``: ``head(<default branch>)`` of the mirror ``open("r<id>")`` returns (None without a
+   mirror). A branch the store refuses is ``branch_unusable`` (the mirror is kept).
+2. The Git credential (decision 7), obtained only now.
+3. ``sync("r<id>", <web origin>/<login>/<name>.git, branches=[<default branch>], credential=...)``.
+4. ``GET /repositories/{id}`` again, with no ETag: its ``id``, ``owner.id``, ``owner.login`` and
+   ``name`` must be the ones the URL was built from, else :class:`MirrorMoved`.
+
+From the moment ``sync`` is called until the check passes, every other outcome removes the
+mirror before the call raises or a marker is listed: any exception of the sync or of the check,
+a mismatch, cancellation. ``MirrorFailed("unavailable")`` from ``remove`` is ignored; any other
+``MirrorFailed`` from it is raised in its place (fixed text, no chain). Only ``InvalidValue`` for
+the branch, raised by the store before Git runs, keeps the mirror.
+
+Markers (the repository's files are not listed): ``too_large`` for ``ResponseTooLarge`` and
+``integrity`` for ``MirrorFailed("integrity")`` from the sync. Every other error raises. The
+result's ``new`` is the head this call's own sync returned, never a later ``head()`` read, so a
+concurrent sync of the same key never supplies a listing. The store's error reasons choose only
+between a marker and a raise; they are never evidence.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from brain.connectors.github.git_auth import GitCredentials
+from brain.connectors.github.git_target_policy import (
+    BRANCH_UNUSABLE,
+    INTEGRITY,
+    TOO_LARGE,
+    GitTarget,
+    same_repository,
+)
+from brain.connectors.github.inventory import RestApi
+from brain.connectors.github.rest_values import ApiObject
+from brain.connectors.github.sync_errors import MirrorMoved, MirrorNotReady
+from brain.core.connector_api import (
+    InvalidValue,
+    Mirror,
+    MirrorFailed,
+    MirrorStore,
+    ResponseTooLarge,
+    Source,
+)
+
+
+@dataclass(frozen=True, repr=False)
+class Synced:
+    """A passing sync: the head before it, the head it returned, and the mirror to read."""
+
+    old: str | None
+    new: str | None
+    mirror: Mirror
+
+    def __repr__(self) -> str:
+        return "<Synced>"
+
+
+async def remove_mirror(store: MirrorStore, key: str) -> None:
+    """``remove(key)``; ``MirrorFailed("unavailable")`` is ignored, any other ``MirrorFailed``
+    raised afresh (outside the handler, so with no chain)."""
+    failed: str | None = None
+    try:
+        await store.remove(key)
+    except MirrorFailed as error:
+        if error.reason != "unavailable":
+            failed = error.reason
+    if failed is not None:
+        raise MirrorFailed(failed)
+
+
+async def head_before(store: MirrorStore, found: GitTarget) -> str | None:
+    """The mirror's head of the default branch before the sync, None without a mirror.
+    ``InvalidValue`` (a branch the store refuses) propagates."""
+    mirror = await store.open(found.key)
+    return None if mirror is None else await mirror.head(found.branch)
+
+
+async def check(client: RestApi, found: GitTarget) -> None:
+    """The post-sync read (module docstring, step 4)."""
+    answer = await client.get_object(("repositories", found.repository_id))
+    record = answer.data if type(answer) is ApiObject else None
+    if not same_repository(record, found):
+        raise MirrorMoved()
+
+
+def _marker(error: BaseException) -> str | None:
+    if isinstance(error, ResponseTooLarge):
+        return TOO_LARGE
+    if isinstance(error, MirrorFailed) and error.reason == "integrity":
+        return INTEGRITY
+    return None
+
+
+async def sync_checked(
+    source: Source, client: RestApi, found: GitTarget, credentials: GitCredentials
+) -> Synced | str:
+    """The checked sync of ``found`` (module docstring), or a marker reason."""
+    store = source.mirrors
+    try:
+        old = await head_before(store, found)
+    except InvalidValue:
+        return BRANCH_UNUSABLE
+    credential = await credentials.credential()
+    heads: dict[str, str | None] | None = None
+    error: BaseException | None = None
+    try:
+        heads = await store.sync(
+            found.key, found.url, branches=[found.branch], credential=credential
+        )
+    except InvalidValue:
+        return BRANCH_UNUSABLE
+    except BaseException as caught:  # cancellation included: the mirror is removed below
+        error = caught
+    if error is None:
+        try:
+            await check(client, found)
+        except BaseException as caught:
+            error = caught
+    if error is not None:
+        await remove_mirror(store, found.key)
+        marker = _marker(error) if heads is None else None
+        if marker is not None:
+            return marker
+        raise error
+    assert heads is not None  # for the type checker: no error means the sync returned
+    mirror = await store.open(found.key)
+    if mirror is None:
+        raise MirrorNotReady()
+    return Synced(old, heads.get(found.branch), mirror)

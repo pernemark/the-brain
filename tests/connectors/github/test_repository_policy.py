@@ -110,13 +110,15 @@ UNUSABLE: dict[str, dict[str, Any]] = {
 @pytest.mark.parametrize("changes", UNUSABLE.values(), ids=UNUSABLE.keys())
 async def test_unusable_names_skipped(changes: dict[str, Any]) -> None:
     value = record(1001) | changes
-    built = run([*org_exchanges([value, record(1002)]), *org_exchanges([value, record(1002)])])
+    other = record(1002, disabled=True)  # no Git part (M05-4)
+    built = run([*org_exchanges([value, other]), *org_exchanges([value, other])])
     found = await built.connector.discover(built.source)
     assert found.items[0] == DiscoveredItem(
         ItemRef("repo/1001", "repositories/1001"), "repo/1001", "skipped", "name_unusable"
     )
     assert found.collections[0].name == "repository 1001"
-    assert found.items[1].status == "available"
+    by_id = {item.ref.external_id: item for item in found.items}
+    assert by_id["repo/1002"].status == "available"
     batch = await built.connector.changes(built.source, None)
     assert [change.external_id for change in batch.changes] == ["repo/1002"]
     for text in (found.items[0].ref.path, found.collections[0].name):
@@ -198,6 +200,7 @@ def _change(value: dict[str, Any]) -> Change:
 
 
 async def _changes_of(value: dict[str, Any], settings: dict[str, Any] | None = None) -> Change:
+    value = value | {"disabled": True}  # no Git part (M05-4): the repository change only
     login = value["owner"]["login"]
     org_id = value["owner"]["id"]
     if settings is None:
@@ -242,4 +245,4 @@ async def test_rename_and_back() -> None:
     back = await _changes_of(record(1001, "synthetic-a", updated_at="2026-05-03T10:00:00Z"))
     assert len({first.change_key, middle.change_key, back.change_key}) == 3
     assert back.path == first.path
-    assert _change(record(1001, "synthetic-a")).change_key == first.change_key
+    assert _change(record(1001, "synthetic-a", disabled=True)).change_key == first.change_key

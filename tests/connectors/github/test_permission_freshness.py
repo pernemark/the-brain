@@ -173,10 +173,11 @@ async def test_no_conditional_requests() -> None:
         *_state(record(1001), [[collaborator(7)]], [repo_team(10)], etag=ETAG),
         ok(repo_url(1001), record(1001), ETAG),
         ok(repo_url(1001), record(1001), ETAG),
-        *org_exchanges([record(1001)]),
-        *org_exchanges([record(1001)]),
-        *org_exchanges([record(1001)]),
-        *org_exchanges([record(1001)]),
+        # Listed disabled: no Git part (M05-4), so these four calls make only these requests.
+        *org_exchanges([record(1001, disabled=True)]),
+        *org_exchanges([record(1001, disabled=True)]),
+        *org_exchanges([record(1001, disabled=True)]),
+        *org_exchanges([record(1001, disabled=True)]),
     ]
     for exchange in exchanges:
         exchange.headers = exchange.headers + (ETAG if ETAG[0] not in exchange.headers else ())

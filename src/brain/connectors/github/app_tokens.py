@@ -95,6 +95,7 @@ async def mint(
 ) -> Minted:
     """A new installation token for ``app``, after the bounded retries and waits."""
     url = mint_url(api, app)
+    _host, web_origin = api_config_policy.web(api)  # before the POST: a refused host mints nothing
     transient = 0
     while True:
         minted_at = clock()
@@ -124,6 +125,7 @@ async def mint(
                 charset=response.charset,
                 content=response.content,
                 origin=api.origin,
+                web_origin=web_origin,
                 minted_at=minted_at,
             )
         if kind == "rate_limited":

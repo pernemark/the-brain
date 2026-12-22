@@ -41,6 +41,17 @@ signature in ``app_jwt``, the only module that reveals a secret or imports ``cry
 answer is checked by ``token_policy``; the token is cached in the connector instance's
 :class:`InstallationTokens` and refreshed before it expires. :func:`default_client_factory`
 (``client_factory``) builds each client with the provider :func:`credentials_for` chooses.
+
+Files and commits (M05-4): the default branch of every usable repository is mirrored with
+``source.mirrors`` under ``r<repository id>`` (``mirror_sync``, with a post-sync check of the
+repository by id), with the Git credential of the source's mode (:class:`GitCredentials`,
+``git_auth``; in App mode from the same token cache). Files (``repo/<id>/file/<E(path)>``) and
+the most recent :data:`COMMIT_WINDOW` commits (``repo/<id>/commit/<sha>``) are listed from the
+checked heads (``tree_listing``, ``git_items``), with ``git:<object id>`` revisions
+(``git_path_policy``); ``changes`` is one ``v3`` pass (``changes_pass``, ``pass_policy``) of at
+most :data:`CHANGES_PER_BATCH` changes and :data:`SYNCS_PER_BATCH` syncs; ``fetch`` serves a file
+only at the revision it was given (``item_fetch``); ``permissions`` gives every known id form its
+own repository's evidence (``item_ids_policy``).
 """
 
 from __future__ import annotations
@@ -50,10 +61,16 @@ from brain.connectors.github.app_credentials import (
     AppCredentials,
     InstallationTokens,
 )
+from brain.connectors.github.changes_pass import CHANGES_PER_BATCH, SYNCS_PER_BATCH
 from brain.connectors.github.client_factory import default_client_factory
-from brain.connectors.github.connector import CHANGES_PER_BATCH, GitHubConnector
+from brain.connectors.github.connector import GitHubConnector
 from brain.connectors.github.evidence_policy import MAX_PRINCIPALS, repository_evidence
 from brain.connectors.github.evidence_reads import repository_permissions
+from brain.connectors.github.git_auth import (
+    AppGitCredentials,
+    GitCredentials,
+    TokenGitCredentials,
+)
 from brain.connectors.github.inventory import MAX_REPOSITORIES
 from brain.connectors.github.principal_ids_policy import (
     CONNECTOR_TYPE,
@@ -83,13 +100,18 @@ from brain.connectors.github.sync_errors import (
     ListingIncomplete,
     ListingInvalid,
     ListingUnavailable,
+    MirrorMoved,
+    MirrorNotReady,
+    RevisionMismatch,
     ScopeMismatch,
 )
 from brain.connectors.github.token_policy import MAX_TOKEN_LIFETIME, REFRESH_MARGIN
+from brain.connectors.github.tree_listing import COMMIT_WINDOW
 from brain.connectors.github.unknown_policy import MESSAGES
 
 __all__ = [
     "CHANGES_PER_BATCH",
+    "COMMIT_WINDOW",
     "CONNECTOR_TYPE",
     "MAX_CACHED_TOKENS",
     "MAX_ENTRIES",
@@ -101,14 +123,17 @@ __all__ = [
     "MESSAGES",
     "NAMESPACE",
     "REFRESH_MARGIN",
+    "SYNCS_PER_BATCH",
     "ApiError",
     "ApiObject",
     "ApiUnavailable",
     "AppAuthFailed",
     "AppCredentials",
+    "AppGitCredentials",
     "AuthFailed",
     "ConfigInvalid",
     "CredentialProvider",
+    "GitCredentials",
     "GitHubClient",
     "GitHubConnector",
     "InstallationTokens",
@@ -116,11 +141,15 @@ __all__ = [
     "ListingIncomplete",
     "ListingInvalid",
     "ListingUnavailable",
+    "MirrorMoved",
+    "MirrorNotReady",
     "NotModified",
     "RateLimited",
+    "RevisionMismatch",
     "ScopeMismatch",
     "TeamTree",
     "TokenCredentials",
+    "TokenGitCredentials",
     "credentials_for",
     "default_client_factory",
     "instance_users_principal",

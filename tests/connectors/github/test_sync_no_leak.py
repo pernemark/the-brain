@@ -166,8 +166,9 @@ def _check_error(error: BaseException, canaries: tuple[str, ...] = EVERY) -> Non
 async def test_success_leaks_nothing(captured: io.StringIO) -> None:
     exchanges = _etag(
         [
-            *_inventory([_record(), _record(1002, UNUSABLE)]),
-            *_inventory([_record(), _record(1002, UNUSABLE)]),
+            # Listed disabled: no Git part (M05-4); test_files_no_leak.py covers the Git part.
+            *_inventory([_record(disabled=True), _record(1002, UNUSABLE)]),
+            *_inventory([_record(disabled=True), _record(1002, UNUSABLE)]),
             ok(repo_url(1001), _record()),
             *_evidence_exchanges(_record()),
         ]
