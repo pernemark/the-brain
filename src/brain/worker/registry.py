@@ -15,7 +15,8 @@ item imports the module here and adds one block to :func:`job_handlers` that:
 
 Building opens no connection and makes no request: a resource that must connect does so on first
 use, or is opened through ``resources``. The embedder (M08-1) is built here, inside the block of
-the first item that needs it (M08-3), not by the composition root (M04-12 decision 4).
+the first item that needs it (M09-9; M08-3 reuses the object), not by the composition root
+(M04-12 decision 4).
 
 ``tests/worker/test_job_registrations.py`` scans ``src/brain/`` (by ``ast``) for module-level
 ``JOB_KIND`` assignments and fails when such a module is not imported here with its ``JOB_KIND``
@@ -27,17 +28,27 @@ from __future__ import annotations
 import contextlib
 
 from brain.core.engine_env import Env
+from brain.core.http_embedder import HttpEmbedder
 from brain.core.job_registry import JobHandler
 from brain.extraction import adapters, extract_job
+from brain.relationships import infer_job
 
 
 async def job_handlers(env: Env, resources: contextlib.AsyncExitStack) -> tuple[JobHandler, ...]:
     """The pipeline registrations, built from ``env``; ``resources`` closes what they open."""
-    del resources  # no registration opens anything yet
     extractors = adapters.production_extractors(env.settings)
     extract = JobHandler(
         kind=extract_job.JOB_KIND,
         handler=extract_job.build_handler(env, extractors),
         after=extract_job.JOB_AFTER,
     )
-    return (extract,)
+    embedder = None
+    if env.settings.embeddings_endpoint is not None:
+        embedder = HttpEmbedder(env.settings)
+        resources.push_async_callback(embedder.aclose)
+    infer = JobHandler(
+        kind=infer_job.JOB_KIND,
+        handler=infer_job.build_handler(env, embedder),
+        after=infer_job.JOB_AFTER,
+    )
+    return (extract, infer)

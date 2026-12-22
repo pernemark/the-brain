@@ -210,3 +210,29 @@ async def test_record_inside_a_callers_transaction_rolls_back_with_it(
     with pytest.raises(RuntimeError):
         await attempt()
     assert await rows_of(aconn, doc) == 0
+
+
+async def test_a_claim_recorded_again_takes_the_new_score_and_keeps_its_review(
+    aconn: AConn, source_id: UUID
+) -> None:
+    doc = await new_doc(aconn, source_id)
+    methods = frozenset({"co_reference"})
+    await store.record(
+        aconn, doc.ref, methods, [claim(doc.asset_id, method="co_reference", score=0.5)]
+    )
+    evidence = await scalar(
+        aconn, "SELECT id FROM relationship_evidence WHERE evidence_asset_id = %s", (doc.asset_id,)
+    )
+    await store.set_review(aconn, evidence, "rejected")
+    done = await store.record(
+        aconn, doc.ref, methods, [claim(doc.asset_id, method="co_reference", score=0.75)]
+    )
+    assert (done.added, done.removed, done.kept) == (0, 0, 1)
+    row = await (
+        await aconn.execute(
+            "SELECT id, score, review_status FROM relationship_evidence "
+            "WHERE evidence_asset_id = %s",
+            (doc.asset_id,),
+        )
+    ).fetchone()
+    assert row == (evidence, 0.75, "rejected")
