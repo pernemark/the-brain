@@ -62,6 +62,7 @@ from brain.connectors.github.thread_reads import fetch_thread, thread_permission
 from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
+    Connector,
     DiscoveredCollection,
     DiscoveredItem,
     Discovery,
@@ -72,7 +73,14 @@ from brain.core.connector_api import (
     Source,
 )
 
-__all__ = ["CHANGES_PER_BATCH", "START", "GitHubConnector", "platform_clock"]
+__all__ = [
+    "CHANGES_PER_BATCH",
+    "CONNECTOR_TYPE",
+    "START",
+    "GitHubConnector",
+    "factory",
+    "platform_clock",
+]
 
 ClientFactory = Callable[[Source], RestApi]
 Clock = Callable[[], datetime]
@@ -176,6 +184,11 @@ class GitHubConnector:
         return await repository_permissions(
             client, settings, item.repository_id, now=self._now, presence=presence
         )
+
+
+def factory() -> Connector:
+    """The registered factory (``brain.worker.connectors``): default wiring, no I/O, no secret."""
+    return GitHubConnector()
 
 
 def _thread(item: item_ids.ItemId) -> ThreadId | None:
