@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import brain.connectors.files as package
-from brain.connectors.files import FileShareConnector
+from brain.connectors.files import FileShareConnector, connector
 
 PACKAGE = Path(package.__file__).parent
 SECRET_CALLS = ("secret", "secrets", "read")
@@ -67,3 +67,26 @@ def test_building_does_no_io(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(os, name, refuse)
     connector = FileShareConnector()
     assert connector.connector_type == "files"
+
+
+def test_the_factory_builds_a_new_connector_without_io(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``docs/work/M04-8.md`` criterion 9 and decision 7."""
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("I/O while building the connector")
+
+    for name in ("open", "stat", "lstat", "scandir", "listdir"):
+        monkeypatch.setattr(os, name, refuse)
+    first, second = connector.factory(), connector.factory()
+    assert type(first) is FileShareConnector
+    assert type(second) is FileShareConnector
+    assert first is not second
+    assert connector.CONNECTOR_TYPE == first.connector_type == "files"
+
+
+def test_one_registration_entry() -> None:
+    from brain.worker.connectors import CONNECTORS
+
+    entries = [(t, f) for t, f in CONNECTORS if t == "files"]
+    assert entries == [("files", connector.factory)]
+    assert [t for t, _ in CONNECTORS] == sorted(t for t, _ in CONNECTORS)

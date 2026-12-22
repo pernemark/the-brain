@@ -1,15 +1,28 @@
 """``FileShareConnector``: the four contract methods (``docs/work/M04-6.md`` criteria 1, 2, 12).
 
 Building it takes no arguments and does no I/O; the configuration is read from ``source.config``
-on every call and never cached. ``permissions`` reads the file's owners, modes and POSIX access
+on every call and never cached. :func:`factory` builds a new one per call (``docs/work/M04-8.md``
+decision 7; registered in ``brain.worker.connectors``). ``changes``, ``discover`` and a
+``permissions`` call without a path read the source's known items (``source.known``,
+``docs/work/M04-8.md``); so does ``fetch`` of a ref without a path, only to raise ``ItemGone`` for
+a known item that is deleted (the contract kit's ``deleted-not-present``); any other ref without a
+path stays unavailable, as in M04-6. ``permissions`` reads the file's owners, modes and POSIX access
 ACLs and those of every directory from ``/`` to it (``permission_read``, ``docs/work/M04-7.md``);
 whatever it cannot establish raises ``PermissionUnknown`` (fail closed, D5).
 """
 
 from __future__ import annotations
 
-from brain.connectors.files import config_policy, fetching, listing, passes, permission_read
+from brain.connectors.files import (
+    config_policy,
+    fetching,
+    known_ref,
+    listing,
+    passes,
+    permission_read,
+)
 from brain.connectors.files.backend import open_backend
+from brain.connectors.files.errors import gone
 from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
@@ -38,17 +51,28 @@ class FileShareConnector:
     async def discover(self, source: Source) -> Discovery:
         config = config_policy.parse(source.config)
         async with open_backend(source) as backend:
-            return await listing.discover(backend, config, source.limits.max_item_bytes)
+            return await listing.discover(
+                backend, config, source.limits.max_item_bytes, source.known
+            )
 
     async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
         config = config_policy.parse(source.config)
         async with open_backend(source) as backend:
-            return await passes.changes(backend, config, source.limits.max_item_bytes, checkpoint)
+            return await passes.changes(
+                backend, config, source.limits.max_item_bytes, source.known, checkpoint
+            )
 
     async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
         config = config_policy.parse(source.config)
+        if item_ref.path is None and (await known_ref.resolve(source, item_ref)).deleted:
+            raise gone()
         async with open_backend(source) as backend:
             return await fetching.fetch(backend, config, source.limits.max_item_bytes, item_ref)
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         return await permission_read.permissions(source, item_ref)
+
+
+def factory() -> FileShareConnector:
+    """A new connector per call, with no I/O (``brain.core.connector_api.ConnectorFactory``)."""
+    return FileShareConnector()

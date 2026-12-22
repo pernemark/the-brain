@@ -14,6 +14,10 @@ fetcher and robots rules) of the latest pass or call, the observations of that p
 plus at most ``MAX_CALL_OBSERVATIONS`` from calls for URLs the pass did not reach) and the bodies
 held from the latest ``changes`` call (at most ``BATCH_BYTES``). The connector sends no credential,
 reads no secret and keeps no cookie.
+
+The connector is registered by ``src/brain/worker/connectors.py`` as
+``(CONNECTOR_TYPE, factory)``; ``factory`` takes no argument, does no I/O and returns a new
+instance per call.
 """
 
 from __future__ import annotations
@@ -43,6 +47,8 @@ from brain.connectors.web.polite_fetch import HostUnavailable
 from brain.connectors.web.site_rules import DISALLOWED
 from brain.connectors.web.url_policy import WebUrl
 from brain.core import connector_api
+
+CONNECTOR_TYPE = "web"
 
 _Key = tuple[UUID, WebSettings, connector_api.SourceLimits]
 
@@ -76,7 +82,7 @@ class WebConnector:
 
     @property
     def connector_type(self) -> str:
-        return "web"
+        return CONNECTOR_TYPE
 
     @property
     def principal_namespaces(self) -> frozenset[str]:
@@ -251,6 +257,11 @@ class WebConnector:
         if kind in page_policy.READABLE:
             return connector_api.PermissionEvidence(frozenset({connector_api.PUBLIC}), observed_at)
         _raise_for(kind, fetching=False)
+
+
+def factory() -> WebConnector:
+    """A new connector for the worker's registry: no argument, no I/O."""
+    return WebConnector()
 
 
 def _clean(title: str | None) -> str | None:
