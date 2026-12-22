@@ -10,7 +10,7 @@ check="$here/check-compose-services.sh"
 root="$(cd "$here/../.." && pwd -P)"
 failures=0
 
-# The passing stack: the shape `docker compose --profile tools config --format json` renders for
+# The passing stack: the shape `compose-config.sh --format json` renders for
 # compose.yaml (Compose v5.7.1), with commands, healthchecks and environment shortened. @ROOT@ stands
 # for the repository root. Synthetic: no value here is a real secret.
 good_template='
@@ -27,13 +27,14 @@ good_template='
     "samba": {"cap_add":["CHOWN","FOWNER","SETUID","SETGID","DAC_OVERRIDE"],"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":["/etc/samba-dev/entrypoint.sh"],"image":"quay.io/samba.org/samba-server:v0.10","mem_limit":"536870912","networks":{"default":null},"secrets":[{"source":"smb_password","target":"/run/secrets/smb_password"}],"security_opt":["no-new-privileges:true"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/dev/samba","target":"/etc/samba-dev","read_only":true,"bind":{}},{"type":"volume","source":"samba-share","target":"/share","volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":445,"published":"1445","protocol":"tcp"}]},
     "spool-init": {"restart":"no","cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"bind","source":"@ROOT@/scripts/zoekt-indexer","target":"/etc/zoekt-indexer","read_only":true,"bind":{}}]},
     "tika": {"cap_drop":["ALL"],"cpus":2,"command":["true"],"entrypoint":null,"environment":{"JDK_JAVA_OPTIONS":"-Xmx256m"},"image":"apache/tika:4.3.0","mem_limit":"1073741824","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp:size=128m"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/dev/tika","target":"/etc/tika","read_only":true,"bind":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":9998,"published":"9998","protocol":"tcp"}]},
-    "worker": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}}],"build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"migrate":{"condition":"service_completed_successfully"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"},"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
+    "worker": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}}],"build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"migrate":{"condition":"service_completed_successfully"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"},"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
+    "git-mirrors-init": {"restart":"no","cap_add":["CHOWN","FOWNER"],"cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"brain:dev","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"volumes":[{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}}]},
     "zoekt": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"536870912","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"volumes":[{"type":"volume","source":"zoekt-index","target":"/data/index","read_only":true,"volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":6070,"published":"6070","protocol":"tcp"}]},
     "zoekt-index": {"profiles":["tools"],"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{},"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"536870912","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"volumes":[{"type":"volume","source":"zoekt-index","target":"/data/index","volume":{}}]},
     "zoekt-indexer": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"group_add":["0"],"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"1073741824","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/zoekt-indexer","target":"/etc/zoekt-indexer","read_only":true,"bind":{}},{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"zoekt-index","target":"/data/index","volume":{}}],"depends_on":{"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}}
   },
   "secrets": {"postgres_password":{"name":"brain_postgres_password","file":"@ROOT@/secrets/postgres_password"},"s3_access_key":{"name":"brain_s3_access_key","file":"@ROOT@/secrets/s3_access_key"},"s3_config":{"name":"brain_s3_config","file":"@ROOT@/secrets/s3_config.json"},"s3_secret_key":{"name":"brain_s3_secret_key","file":"@ROOT@/secrets/s3_secret_key"},"smb_password":{"name":"brain_smb_password","file":"@ROOT@/secrets/smb_password"}},
-  "volumes": {"opensearch-data":{"name":"brain_opensearch-data"},"postgres-data":{"name":"brain_postgres-data"},"s3-data":{"name":"brain_s3-data"},"samba-share":{"name":"brain_samba-share"},"zoekt-index":{"name":"brain_zoekt-index"},"zoekt-spool":{"name":"brain_zoekt-spool"}}
+  "volumes": {"git-mirrors":{"name":"brain_git-mirrors"},"opensearch-data":{"name":"brain_opensearch-data"},"postgres-data":{"name":"brain_postgres-data"},"s3-data":{"name":"brain_s3-data"},"samba-share":{"name":"brain_samba-share"},"zoekt-index":{"name":"brain_zoekt-index"},"zoekt-spool":{"name":"brain_zoekt-spool"}}
 }
 '
 good="$(printf '%s' "$good_template" | jq -c --arg root "$root" 'walk(if type == "string" then sub("^@ROOT@"; $root) else . end)')"
@@ -138,7 +139,7 @@ expect fail "tika adds any capability" "$(mutate '.services.tika.cap_add = ["CHO
 expect fail "brain adds SYS_ADMIN" "$(mutate '.services.brain.cap_add = ["SYS_ADMIN"]')" "brain: adds capability SYS_ADMIN"
 expect fail "spool-init adds CHOWN" "$(mutate '.services["spool-init"].cap_add = ["CHOWN"]')" "spool-init: adds capability CHOWN"
 expect pass "samba with a smaller cap_add" "$(mutate '.services.samba.cap_add = ["CHOWN"]')"
-for svc in tika samba zoekt-index brain s3-init migrate worker spool-init zoekt zoekt-indexer; do
+for svc in tika samba zoekt-index brain s3-init migrate worker git-mirrors-init spool-init zoekt zoekt-indexer; do
   expect fail "$svc without cap_drop" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].cap_drop)')" "$svc: cap_drop does not include ALL"
   expect fail "$svc without no-new-privileges" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].security_opt)')" "$svc: no-new-privileges is not set"
 done
@@ -149,7 +150,7 @@ expect fail "security_opt label=disable" "$(mutate '.services["zoekt-indexer"].s
 expect fail "security_opt on a service that has none" "$(mutate '.services.zoekt.security_opt = ["seccomp=unconfined"]')" "zoekt: security_opt other than"
 expect fail "no-new-privileges false" "$(mutate '.services.samba.security_opt = ["no-new-privileges:false"]')" "samba: no-new-privileges is not set"
 expect fail "no-new-privileges spelt with =" "$(mutate '.services.tika.security_opt = ["no-new-privileges=true"]')" "tika: security_opt other than"
-for svc in brain s3-init migrate worker spool-init tika zoekt zoekt-index zoekt-indexer; do
+for svc in brain s3-init migrate worker git-mirrors-init spool-init tika zoekt zoekt-index zoekt-indexer; do
   expect fail "$svc root file system writable" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].read_only)')" "$svc: root file system is not read-only"
 done
 expect fail "tika switched to the -full image" "$(mutate '.services.tika.image = "apache/tika:4.3.0-full"')" "tika: image is a -full variant"
@@ -208,6 +209,30 @@ expect fail "a local driver binding a host path" "$(mutate '.volumes["zoekt-inde
 expect fail "a volume of another project" "$(mutate '.volumes["zoekt-spool"].name = "other_zoekt-spool"')" "volume zoekt-spool: must be exactly"
 expect fail "an undeclared top-level volume key" "$(mutate '.volumes.scratch = {"name": "brain_scratch"}')" "volume scratch: not in the mount table"
 
+# The Git mirrors (M08-12): the worker and its init only.
+mirrors_mount='{"type": "volume", "source": "git-mirrors", "target": "/data/git-mirrors", "volume": {}}'
+expect fail "zoekt-indexer mounts git-mirrors" "$(mutate ".services[\"zoekt-indexer\"].volumes += [$mirrors_mount]")" "zoekt-indexer: mount at /data/git-mirrors is not on its allowlist"
+expect fail "brain mounts git-mirrors read-only" "$(mutate ".services.brain.volumes = [$mirrors_mount + {\"read_only\": true}]")" "brain: mount at /data/git-mirrors"
+expect fail "the worker without the mirrors" "$(mutate 'del(.services.worker.volumes[1])')" "worker: mount at /data/git-mirrors is missing"
+expect fail "git-mirrors-init mounts the spool too" "$(mutate '.services["git-mirrors-init"].volumes += [.services["spool-init"].volumes[0]]')" "git-mirrors-init: mount at /data/spool"
+expect fail "git-mirrors-init adds DAC_OVERRIDE" "$(mutate '.services["git-mirrors-init"].cap_add += ["DAC_OVERRIDE"]')" "git-mirrors-init: adds capability DAC_OVERRIDE"
+expect fail "git-mirrors-init with a port" "$(mutate '.services["git-mirrors-init"].ports = []')" "git-mirrors-init: key ports is not in its key set"
+
+# Profiles (M08-12): a service under any profile is checked, given a configuration that holds it
+# (test-compose-config.sh renders one).
+expect fail "a hardened service under profile x with a writable root" "$(mutate '.services["zoekt-index"].profiles = ["x"] | del(.services["zoekt-index"].read_only)')" "zoekt-index: root file system is not read-only"
+expect fail "an unlisted service under profile x with a writable root" "$(mutate '.services.extra = {"profiles": ["x"], "restart": "no", "image": "example/img:1.0.0", "networks": {"default": null}}')" "extra: service is not in the mount table"
+
+# Networks: the default network only.
+expect pass "no networks at all" "$(mutate 'del(.networks) | del(.services[].networks)')"
+expect fail "a service on the external host network" "$(mutate '.networks["host-net"] = {"name": "host", "external": true} | .services.tika.networks = {"host-net": null}')" "tika: networks is not only the default network"
+expect fail "a service on the host network only by its key" "$(mutate '.services.tika.networks = {"host-net": null}')" "tika: networks is not only the default network"
+expect fail "a second network of a service" "$(mutate '.services.worker.networks.other = null')" "worker: networks is not only the default network"
+expect fail "options on the default network of a service" "$(mutate '.services.worker.networks.default = {"aliases": ["x"]}')" "worker: networks is not only the default network"
+expect fail "a top-level external network" "$(mutate '.networks["host-net"] = {"name": "host", "external": true}')" "configuration: top-level networks must be only the default network"
+expect fail "the default network as an external one" "$(mutate '.networks.default = {"name": "host", "external": true}')" "configuration: top-level networks must be only the default network"
+expect fail "a driver on the default network" "$(mutate '.networks.default.driver = "bridge"')" "configuration: top-level networks"
+
 # Top-level keys and secrets.
 expect fail "a top-level configs entry" "$(mutate '.configs = {"c": {"name": "brain_c", "file": "/etc/passwd"}}')" "configuration: top-level key configs is not allowed"
 expect fail "no project name" "$(mutate 'del(.name)')" "configuration: no project name"
@@ -224,6 +249,30 @@ expect fail "no services key" '{}'
 expect fail "empty input" ''
 expect fail "not JSON" 'not json'
 expect fail "two documents" "$good $good"
+
+# The mount table and the key sets name the same services (M08-12). The tables are in the check
+# itself, so a copy of it with one extra row runs on the passing stack at the copy's own root.
+tables_case() { # tables_case <description> <table variable> <row> <message>
+  local dir copy json msg
+  dir="$(mktemp -d)"
+  mkdir -p "$dir/scripts/dev"
+  copy="$dir/scripts/dev/check-compose-services.sh"
+  awk -v start="$2='{" -v row="$3" '{ print } $0 == start { print row }' "$check" >"$copy"
+  dir="$(cd "$dir" && pwd -P)"
+  json="$(printf '%s' "$good_template" | jq -c --arg root "$dir" 'walk(if type == "string" then sub("^@ROOT@"; $root) else . end)')"
+  if msg="$(printf '%s\n' "$json" | bash "$copy" 2>&1)"; then
+    echo "FAIL: $1: should fail, passed" >&2
+    failures=$((failures + 1))
+  elif [ "$msg" != "$4" ]; then
+    echo "FAIL: $1: expected only '$4', got: $msg" >&2
+    failures=$((failures + 1))
+  fi
+  rm -rf "$dir"
+}
+tables_case "a service in the mount table with no key set" mounts '"ghost": {"volumes": [], "tmpfs": []},' \
+  "ghost: in the mount table with no key set"
+tables_case "a service with a key set and no mount row" keys '"ghost": [],' \
+  "ghost: has a key set but is not in the mount table"
 
 # The messages name the rule and never print a value.
 sentinel="hunter2-sentinel-$$"
