@@ -91,7 +91,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M09-6 | #96 | `references` | M09-4 | - | table and column references from SQL migrations |
 | M09-7 | #97 | `references` | M09-4 | - | SCIP definitions and references for Java/Maven repositories |
 | M09-8 | #98 | `relationships` | M09-2, M09-3, M09-4, M09-5, M09-6, M09-7, M07-3, M04-11, M04-12 | - | typed links from parsed references resolved across sources |
-| M09-9 | #99 | `relationships` | M09-2, M08-1, M04-11, M04-12 | - | inferred candidate relationships with evidence |
+| M09-9 | #99 | `relationships` | M09-2, M08-1, M04-11, M04-12, M07-2 | - | inferred candidate relationships with evidence |
 | M09-10 | #100 | `relationships` | M09-2, M03-4 | yes | related traversal with permission-filtered edges and endpoints |
 | M09-11 | #101 | `relationships` | M09-10 | yes | leak suite for graph edges, endpoint titles, counts and caches |
 | M09-12 | #102 | `relationships` | M09-8, M09-9, M09-11 | - | related follows links across sources with conflicting evidence |
