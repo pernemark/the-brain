@@ -1,17 +1,21 @@
 """The permission evidence read of one repository (``docs/work/M05-3.md`` decision 9).
 
 :func:`repository_permissions` is the one function that gathers a repository's evidence from
-GitHub; M05-4 and M05-8 reuse it unchanged. The order is fixed:
+GitHub; M05-4 and M05-8 reuse it unchanged, and M05-13 adds only the optional ``presence`` step
+(3), which reads no REST. The order is fixed:
 
 1. ``read_at = now()``, before the first request;
 2. ``GET /repositories/{id}`` without an ETag: gone and denied propagate (both hide the item); an
    unreadable answer, a record of another id, or an owner that is not a configured
    organisation, is unknown (before any listing is read);
-3. only when ``private`` is exactly ``True`` and ``disabled`` exactly ``False``:
+3. for a ``file`` or ``file-sha256`` id only (``presence`` given), the read-only mirror check of
+   ``presence_reads`` on this same record: absent is ``ItemGone``, cannot tell is unknown, both
+   before any listing is read (``docs/work/M05-13.md`` decision 2);
+4. only when ``private`` is exactly ``True`` and ``disabled`` exactly ``False``:
    ``GET /repositories/{id}/collaborators?affiliation=all`` and ``GET /repositories/{id}/teams``,
    every page; when the teams listing has an entry, the organisation check by id
    (``inventory.check_organisation``) and then ``GET /orgs/{login}/teams`` as the team tree;
-4. every ``Listing`` goes to M05-1's :func:`repository_evidence` exactly as the client returned it.
+5. every ``Listing`` goes to M05-1's :func:`repository_evidence` exactly as the client returned it.
 
 Gone, denied and ``ApiError`` after the record, a scope mismatch and a ``NotModified`` are
 :class:`PermissionUnknown` (fixed text, raised outside the ``except`` block). Operational errors
@@ -27,6 +31,7 @@ from datetime import datetime
 from brain.connectors.github import unknown_policy as fail
 from brain.connectors.github.evidence_policy import repository_evidence
 from brain.connectors.github.inventory import RestApi, check_organisation
+from brain.connectors.github.presence_reads import Presence, check_presence
 from brain.connectors.github.principal_ids_policy import valid_id
 from brain.connectors.github.records_policy import Listing, TeamTree
 from brain.connectors.github.rest_errors import ApiError
@@ -87,6 +92,7 @@ async def repository_permissions(
     repository_id: int,
     *,
     now: Callable[[], datetime],
+    presence: Presence | None = None,
 ) -> PermissionEvidence:
     """The evidence of repository ``repository_id`` as read now (module docstring)."""
     read_at = now()
@@ -98,6 +104,8 @@ async def repository_permissions(
     teams: Listing | None = None
     tree: TeamTree | None = None
     assert type(record) is dict  # for the type checker: _owner refused anything else
+    if presence is not None:
+        await check_presence(presence, record, settings.web_origin)
     if record.get("private") is True and record.get("disabled") is False:
         unreadable = False
         try:
