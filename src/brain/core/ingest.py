@@ -15,6 +15,11 @@ the whole batch: nothing of it is written. The transaction runs at READ COMMITTE
 with nothing committed; one that says "more" with no entry and no new checkpoint is
 ``NoProgress``.
 
+A partial batch (``ChangeBatch.partial``) is remembered with the checkpoint until the pass ends;
+the batch that completes the pass writes the source's pass note (``brain.core.coverage``) in the
+same transaction, so a pass resumed by a later attempt keeps the flag of the batches committed
+before it.
+
 The run row (``sync_runs``) is written in its own short transactions with the batch connection
 released: started before the first batch, its counts after each commit, finished at the end. A
 batch that rolls back still leaves a finished run with status ``failed`` and the error class.
@@ -37,7 +42,7 @@ from __future__ import annotations
 import logging
 from uuid import UUID
 
-from brain.core import engine_finish, engine_source, known_binding
+from brain.core import coverage, engine_finish, engine_source, known_binding
 from brain.core.catalog import checkpoints, runs
 from brain.core.connector_api import Change, Checkpoint
 from brain.core.connector_refusals import RefusedChange
@@ -112,7 +117,13 @@ async def _batch(env: Env, ctx: Context) -> bool:
             raise NoProgress()
         if batch.refused:
             log_refused(ctx.source_id, len(batch.refused), batch.refused_fields())
-        await checkpoints.save(conn, ctx.source_id, following, read_clock(env.clock))
+        partial = batch.partial or await checkpoints.pass_partial(conn, ctx.source_id)
+        now = read_clock(env.clock)
+        await checkpoints.save(
+            conn, ctx.source_id, following, now, pass_partial=partial and not batch.complete
+        )
+        if batch.complete:  # the pass ends with this batch: its outcome is the source's note
+            await coverage.finish_pass(conn, ctx.source_id, partial, now)
     return not batch.complete
 
 

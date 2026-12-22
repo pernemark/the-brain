@@ -7,5 +7,12 @@
   "pipes": {
     "numClients": 1,
     "forkedJvmArgs": ["-Xms64m", "-Xmx512m"]
+  },
+  "parse-context": {
+    "timeout-limits": {
+      "totalTaskTimeoutMillis": 240000,
+      "progressTimeoutMillis": 240000,
+      "throwOnDeadline": true
+    }
   }
 }

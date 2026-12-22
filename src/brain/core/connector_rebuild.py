@@ -183,7 +183,9 @@ def _change_batch(batch: ChangeBatch) -> CheckedBatch:
         _change_entry(change, position, checkpoint.value) for position, change in enumerate(changes)
     )
     valid = tuple(entry for entry in entries if type(entry) is Change)
-    return CheckedBatch(ChangeBatch(valid, checkpoint, batch.complete), entries)
+    partial = _field_values(batch, ChangeBatch)["partial"]  # never the class default
+    rebuilt = ChangeBatch(valid, checkpoint, batch.complete, partial=partial)  # type: ignore[arg-type]
+    return CheckedBatch(rebuilt, entries)
 
 
 def _collection_entry(value: object) -> DiscoveredCollection | RefusedCollection:
@@ -245,8 +247,10 @@ def _discovery(discovery: Discovery) -> CheckedDiscovery:
     ids += [item.external_id for item in refused_items if item.external_id is not None]
     if len(ids) != len(set(ids)):
         raise InvalidValue("an item is discovered twice")
+    partial = _field_values(discovery, Discovery)["partial"]
+    valid = tuple(i for i in items if type(i) is DiscoveredItem)
     return CheckedDiscovery(
-        Discovery(valid_collections, tuple(i for i in items if type(i) is DiscoveredItem)),
+        Discovery(valid_collections, valid, partial=partial),  # type: ignore[arg-type]
         refused_items,
         tuple(c for c in collections if type(c) is RefusedCollection),
     )
