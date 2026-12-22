@@ -328,8 +328,11 @@ CASES: dict[str, tuple[str, Case]] = {
 
 @pytest.mark.parametrize("case", sorted(CASES))
 async def test_a_refused_start_changes_no_job(
-    own_database_url: str, tmp_path: Path, case: str
+    own_database_url: str, tmp_path: Path, case: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A case that passes no connectors registers the real CONNECTORS, so give each one a registry
+    # of its own: the process-wide one refuses a type twice.
+    monkeypatch.setattr(connector_api, "register", connector_api.Registry().register)
     code, build = CASES[case]
     fields, options = build(tmp_path)
     settings = settings_for(own_database_url, tmp_path / "secrets", **fields)

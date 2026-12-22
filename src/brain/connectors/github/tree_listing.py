@@ -1,17 +1,21 @@
 """File and commit items of one mirror at checked heads (``docs/work/M05-4.md`` decisions 4, 5
-and 8).
+and 8; the window as ``docs/work/M05-10.md`` decision 3 amends it).
 
 Every revision and key comes from SHAs a passing check gave (this call's own sync, or a ``v3:git:``
 checkpoint written after one): ``tree(new)``, ``changes(old, new)`` filtered against ``tree(new)``,
-and ``commit`` by SHA from ``new``. ``old`` only selects which entries of ``tree(new)`` are
-reported.
+and the first-parent chain from ``new`` read with one ``Mirror.log``. ``old`` only selects which
+entries of ``tree(new)`` are reported.
 
 - Entries: a ``blob`` with a usable id is ``available`` at ``git:<blob sha>``; a symlink is
   ``skipped`` (``symlink``) and a submodule ``skipped`` (``submodule``), and neither is read; an
   unusable path or an id over the bound is ``skipped`` under its ``file-sha256`` id. Skipped
   entries carry ``git:<entry sha>``.
 - The window: the head and its first parents, at most :data:`COMMIT_WINDOW` commits, read with
-  ``Mirror.commit``; second parents of merges are not items.
+  one ``Mirror.log(new, limit=COMMIT_WINDOW)`` and cut before the first commit equal to ``stop``
+  (all of it when ``stop`` is None or not in the chain); second parents of merges are not items.
+  ``log`` never returns a shorter window: a broken chain is ``MirrorFailed``, and output over the
+  store's listing bound is ``MirrorFailed("too_many")``, the ``too_many`` marker in
+  ``git_items``. Commits are never read one by one here.
 - The Git list for ``(old, new)``: ``deleted`` for every entry of ``tree(old)`` when ``new`` is
   None; nothing when ``old == new``; ``added`` for every available file of ``tree(new)`` when
   ``old`` is None or not a commit of the mirror; otherwise every path ``changes(old, new)`` names
@@ -73,13 +77,12 @@ def available(found: GitTarget, entry: TreeEntry | None) -> bool:
 
 async def window(mirror: Mirror, new: str, stop: str | None = None) -> list[CommitInfo]:
     """The head ``new`` and its first parents, newest first, at most :data:`COMMIT_WINDOW`,
-    ending before ``stop``."""
+    ending before ``stop`` (one ``log`` call)."""
     found: list[CommitInfo] = []
-    sha: str | None = new
-    while sha is not None and sha != stop and len(found) < COMMIT_WINDOW:
-        info = await mirror.commit(sha)
+    for info in await mirror.log(new, limit=COMMIT_WINDOW):
+        if info.sha == stop:
+            break
         found.append(info)
-        sha = info.parents[0] if info.parents else None
     return found
 
 
