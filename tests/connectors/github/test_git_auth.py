@@ -267,6 +267,7 @@ async def test_app_no_mint_without_sync(tmp_path: Path, monkeypatch: pytest.Monk
     await built.connector.changes(built.source, None)  # disabled repositories only
     sha = "a" * 40
     await built.connector.changes(built.source, Checkpoint(f"v3:git:1001:{sha}:{sha}:1"))
+    await built.connector.discover(built.source)  # disabled repositories only: no sync
     assert used == []
     assert posts(built) == 1  # the REST calls' one token
     assert reads.count == 1

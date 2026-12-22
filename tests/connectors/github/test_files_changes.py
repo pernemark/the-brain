@@ -300,7 +300,7 @@ async def test_resume_repository_changed(
     built = rig(tmp_path, values, source_id, remotes)
     recorder = SyncRecorder()
     recorder.install(monkeypatch)
-    checkpoint = f"v3:git:7:{seven}:{seven}:3"
+    checkpoint = f"v3:git:7:-:{seven}:1"  # a list with entries left to report
     (batch,) = await drain(built.connector, built.source, checkpoint)
     assert all(not change.external_id.startswith("repo/7") for change in batch.changes)
     assert summary(list(batch.changes)) == [("added", "repo/8")]
