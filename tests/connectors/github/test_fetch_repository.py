@@ -24,7 +24,6 @@ from tests.connectors.github.git_support import (
     git_run,
     git_url,
     name_of,
-    need_git,
     repository,
 )
 from tests.connectors.github.rest_support import Reads
@@ -40,6 +39,7 @@ from tests.connectors.github.sync_support import (
     run,
     stub_connector,
 )
+from tests.core.git_support import need_git
 
 pytestmark = pytest.mark.anyio
 CANARY = "LEAK-CANARY-GH-DESC"

@@ -252,7 +252,7 @@ def _bad_commit(tmp_path: Path) -> Any:
     return Commit(raw=raw)
 
 
-MARKERS = {
+MARKERS: dict[str, tuple[str, dict[str, Any]]] = {
     "disabled": ("disabled", {"disabled": True}),
     "missing-branch": ("branch_unusable", {"default_branch": None}),
     "branch-not-str": ("branch_unusable", {"default_branch": 7}),
@@ -281,7 +281,7 @@ async def test_marker_reasons(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, c
     if case == "too-many":
         exchanges.append(ok(repo_url(1001), value))
     remotes = {git_url(name_of(1001)): path}
-    store = {"git_max_mirror_bytes": 1024**2} if case == "too-large" else {}
+    store: dict[str, Any] = {"git_max_mirror_bytes": 1024**2} if case == "too-large" else {}
     built = git_run(tmp_path, exchanges, remotes, **store)
     found = await built.connector.discover(built.source)
     items = items_of(found, 1001)
