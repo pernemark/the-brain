@@ -265,7 +265,8 @@ def test_pr_body_is_populated_from_the_rest_payload():
 
 # M02-14: the items that add a Compose dependency for the M04-9 stand-ins hold compose.yaml while
 # they run (from the M04-9 Architect review); dropping it from one must turn this test red.
-COMPOSE_USERS = ("M04-10", "M07-4", "M08-5")
+# M08-10 adds the worker service and the Zoekt indexer (M08-5 prepare).
+COMPOSE_USERS = ("M04-10", "M07-4", "M08-5", "M08-10")
 
 
 def test_items_using_the_stand_ins_declare_compose_yaml():
