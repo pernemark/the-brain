@@ -403,7 +403,7 @@ async def test_missing_and_deleted_branches(tmp_path: Path) -> None:
     run_git("update-ref", "refs/pull/1/head", more[0], cwd=repo)
     await store.sync("r1", URL, branches=["main"])
     refs = run_git("for-each-ref", "--format=%(refname)", cwd=root / str(SOURCE) / "r1.git")
-    assert refs.decode().split() == ["refs/heads/main"]
+    assert refs.decode().split() == ["refs/brain/synced", "refs/heads/main"]
 
 
 async def test_oversized_mirror_refused(tmp_path: Path) -> None:

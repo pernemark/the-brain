@@ -143,8 +143,8 @@ async def test_exact_arguments_and_environment(
     calls = [call for call in runner.calls if subcommand(call) != "version"]
     names = [subcommand(call) for call in calls]
     assert names == [
-        "init", "ls-remote", "for-each-ref", "init", "fetch", "for-each-ref", "count-objects",
-        "index-pack", "rev-list", "update-ref",
+        "init", "ls-remote", "for-each-ref", "for-each-ref", "init", "fetch", "for-each-ref",
+        "count-objects", "index-pack", "rev-list", "update-ref",
     ]  # fmt: skip
     for call in runner.calls:
         assert call.argv[0] == str(GIT)
@@ -154,7 +154,7 @@ async def test_exact_arguments_and_environment(
     fresh = Path(str(calls[0].argv[-1]))
     assert fresh.parent == folder
     assert fresh.name.startswith(".n-r1-")
-    quarantine = Path(str(calls[3].argv[-1]))
+    quarantine = Path(str(calls[4].argv[-1]))
     assert quarantine.name.startswith(".q-r1-")
     by_name = dict(zip(names, calls, strict=False))
     ls_remote = calls[1]
@@ -173,7 +173,13 @@ async def test_exact_arguments_and_environment(
     assert ls_remote.trace_dir == real_root / ".tmp"
     assert fetch.watch is not None
     assert tail(calls[0]) == ["init", "--quiet", "--bare", "--template=", str(fresh)]
-    assert tail(calls[3]) == ["init", "--quiet", "--bare", "--template=", str(quarantine)]
+    assert git_dir(calls[3]) == fresh
+    assert tail(calls[3]) == [
+        "for-each-ref",
+        "--format=%(objectname) %(refname)",
+        "refs/brain/synced",
+    ]
+    assert tail(calls[4]) == ["init", "--quiet", "--bare", "--template=", str(quarantine)]
     assert tail(by_name["count-objects"]) == ["count-objects", "-v"]
     index = tail(by_name["index-pack"])
     assert index[:5] == ["index-pack", "--strict", "--fsck-objects", "--rev-index", "-o"]
