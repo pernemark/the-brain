@@ -32,7 +32,7 @@ from fastapi import Response
 from brain.api.citation_policy import Citation, InvalidCitation, captured_text, cite
 from brain.api.refusals import NO_STORE
 from brain.api.run_identity import RunContext
-from brain.api.warning_policy import item_warnings, run_warnings
+from brain.api.warning_policy import SCOPE_INCOMPLETE, item_warnings, run_warnings
 from brain.core.exact_types import is_exactly
 from brain.extraction.anchors import Anchor
 from brain.permissions.views import VisibleAsset
@@ -143,18 +143,31 @@ def _result(item: CitedItem) -> Result | None:
     )
 
 
-def build(context: RunContext, items: Sequence[CitedItem], *, more: bool = False) -> Envelope:
-    """The envelope of ``items`` (rank order kept) for the run ``context``."""
+def build(
+    context: RunContext,
+    items: Sequence[CitedItem],
+    *,
+    more: bool = False,
+    partial: bool = False,
+) -> Envelope:
+    """The envelope of ``items`` (rank order kept) for the run ``context``.
+
+    ``partial`` adds the run warning ``scope_incomplete``: the answer rests on a source whose
+    latest pass did not observe all of it (M10-11). The caller computes it from what the answer
+    shows and never names or counts such a source.
+    """
     if (
         not is_exactly(context, RunContext)
         or not is_exactly(items, list, tuple)
         or not is_exactly(more, bool)
+        or not is_exactly(partial, bool)
         or len(items) > MAX_RESULTS
         or not all(_item_ok(item) for item in items)
     ):
         raise InvalidEnvelope(_INVALID)
     try:
-        warnings = run_warnings(context.warnings, context.subject.kind)
+        incomplete = (SCOPE_INCOMPLETE,) if partial else ()
+        warnings = run_warnings(context.warnings + incomplete, context.subject.kind)
         made = [_result(item) for item in items]
     except (ValueError, InvalidCitation):
         raise InvalidEnvelope(_INVALID) from None

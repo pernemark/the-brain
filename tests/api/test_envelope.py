@@ -129,6 +129,29 @@ def test_refused_inputs_have_one_fixed_text(build_args: Any) -> None:
     assert str(caught.value) == "the envelope input is not valid"
 
 
+@pytest.mark.parametrize("kind", ["user", "service"])
+def test_partial_adds_scope_incomplete_once(kind: str) -> None:
+    unverified = ["permission_unverified"] if kind == "service" else []
+    for narrowed in (False, True):
+        made = env.build(context(kind, narrowed), [], partial=True)
+        assert list(made.warnings) == ["scope_incomplete", *unverified]
+    assert list(env.build(context(kind), [], partial=False).warnings) == unverified
+
+
+def test_partial_must_be_a_bool() -> None:
+    with pytest.raises(env.InvalidEnvelope):
+        env.build(context(), [], partial=1)  # type: ignore[arg-type]
+
+
+def test_a_body_over_the_limit_is_too_large(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(env, "MAX_BODY_BYTES", 5)
+    with pytest.raises(env.TooLarge):
+        env.encode({"format": 1})
+    with pytest.raises(env.InvalidEnvelope) as caught:
+        env.encode({"a": float("nan")})
+    assert type(caught.value) is env.InvalidEnvelope
+
+
 def test_more_must_be_a_bool() -> None:
     with pytest.raises(env.InvalidEnvelope):
         env.build(context(), [], more=1)  # type: ignore[arg-type]
