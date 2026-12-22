@@ -1,4 +1,6 @@
-"""M05-4 criterion 3: which tree entries and commits are items (decisions 4 and 5).
+"""M05-4 criterion 3: which tree entries and commits are items (decisions 4 and 5), and M05-10
+criterion 3: the commit window read with one ``Mirror.log`` (decision 3) and the raw-mode
+outcome under M05-9's version rule (decision 4).
 
 A synthetic repository with a regular file, an executable, a raw ``100664`` entry (a tree written
 with ``hash-object -t tree --literally`` here), a symlink, a submodule entry and a ``.gitmodules``
@@ -8,16 +10,19 @@ that names ``https://other.test/x.git`` (never reached).
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from brain.connectors.github import COMMIT_WINDOW
+from brain.connectors.github import COMMIT_WINDOW, tree_listing
 from brain.connectors.github import git_path_policy as paths
-from brain.core.connector_api import Mirror
+from brain.core import git_reads
+from brain.core.connector_api import CommitInfo, Mirror, MirrorFailed
 from brain.testing.fake_git import AUTHOR, Commit, Executable, Submodule, Symlink, add_commits
 from tests.connectors.github.git_support import (
+    drain,
     git,  # noqa: F401
     git_run,
     git_url,
@@ -27,6 +32,7 @@ from tests.connectors.github.git_support import (
     repository,
 )
 from tests.connectors.github.sync_support import ok, record, repo_url
+from tests.core.git_support import git_version
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 SUBMODULE = "c" * 40
@@ -146,16 +152,41 @@ async def test_submodule_not_followed(tmp_path: Path, monkeypatch: pytest.Monkey
     assert all("other.test" not in url for url in built.urls())
 
 
-async def test_mode_100664_available(tmp_path: Path) -> None:
+def _raw_mode_expected() -> set[str]:
+    # M05-9's version rule (tests/core/test_git_reads.py): git 2.43 lists the raw entry; another
+    # version may instead refuse it at sync (fsck), which fails closed.
+    return {"available"} if (git_version() or ())[:2] == (2, 43) else {"available", "refused"}
+
+
+async def test_mode_100664_available(
+    tmp_path: Path, record_property: Callable[[str, object], None]
+) -> None:
     _head, blob = await kinds_repository(tmp_path / "r.git")
     built = rig(tmp_path, checks=1)
     found = items_of(await built.connector.discover(built.source), 1001)
-    item = found["repo/1001/file/shared.txt"]
-    assert item.status == "available"
-    assert item.ref.source_revision == f"git:{blob}"
-    fetched = await built.connector.fetch(built.source, item.ref)
-    assert fetched.source_revision == f"git:{blob}"
-    assert fetched.content == b"group writable\n"
+    item = found.get("repo/1001/file/shared.txt")
+    if item is None:
+        outcome = "refused"
+        assert list(found) == ["repo/1001/tree"]  # no file item of the repository
+        assert (found["repo/1001/tree"].status, found["repo/1001/tree"].reason) == (
+            "skipped",
+            "integrity",
+        )
+        assert await built.mirror(1001) is None  # the removal guard
+    else:
+        outcome = "available"
+        assert item.status == "available"
+        assert item.ref.source_revision == f"git:{blob}"
+        try:
+            fetched = await built.connector.fetch(built.source, item.ref)
+        except Exception as error:
+            pytest.fail(f"shared.txt is listed but its fetch failed: {type(error).__name__}")
+        assert fetched.source_revision == f"git:{blob}"
+        assert fetched.content == b"group writable\n"
+    version = ".".join(map(str, git_version() or ()))
+    record_property("raw_mode_100664", f"{outcome} on git {version}")
+    print(f"raw mode 100664: {outcome} on git {version}")
+    assert outcome in _raw_mode_expected(), f"raw mode 100664: {outcome} on git {version}"
 
 
 async def test_commit_window(tmp_path: Path) -> None:
@@ -178,3 +209,120 @@ async def test_commit_window(tmp_path: Path) -> None:
     assert commits == set(chain[-COMMIT_WINDOW:])
     assert side not in commits
     assert COMMIT_WINDOW == 100
+
+
+def _log_spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    """Every ``log`` (with its ``limit``) and ``commit`` call on any mirror, in order."""
+    calls: list[tuple[str, Any]] = []
+    log, commit = Mirror.log, Mirror.commit
+
+    async def logged(self: Mirror, head_sha: str, *, limit: int) -> tuple[CommitInfo, ...]:
+        calls.append(("log", limit))
+        return await log(self, head_sha, limit=limit)
+
+    async def committed(self: Mirror, sha: str) -> CommitInfo:
+        calls.append(("commit", sha))
+        return await commit(self, sha)
+
+    monkeypatch.setattr(Mirror, "log", logged)
+    monkeypatch.setattr(Mirror, "commit", committed)
+    return calls
+
+
+def _numbered(count: int, start: int = 0, message: bytes = b"synthetic commit\n") -> list[Any]:
+    return [Commit({b"n": f"{n}\n".encode()}, message=message) for n in range(start, start + count)]
+
+
+async def test_window_uses_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "r.git"
+    await repository(path, _numbered(60))
+    calls = _log_spy(monkeypatch)
+    built = rig(tmp_path, times=3)
+    found = items_of(await built.connector.discover(built.source), 1001)
+    assert len([key for key in found if "/commit/" in key]) == 60
+    assert calls == [("log", COMMIT_WINDOW)]
+    await drain(built.connector, built.source)  # the first pass
+    new = await add_commits(path, _numbered(3, 60))
+    calls.clear()
+    (batch,) = await drain(built.connector, built.source)
+    commits = [c.external_id for c in batch.changes if "/commit/" in c.external_id]
+    assert commits == [f"repo/1001/commit/{sha}" for sha in new]
+    assert calls == [("log", COMMIT_WINDOW)]
+
+
+async def _walk(mirror: Mirror, new: str, stop: str | None) -> list[CommitInfo]:
+    """M05-4's walk: one ``commit`` per first parent, at most the window, ending before stop."""
+    found: list[CommitInfo] = []
+    sha: str | None = new
+    while sha is not None and sha != stop and len(found) < COMMIT_WINDOW:
+        info = await mirror.commit(sha)
+        found.append(info)
+        sha = info.parents[0] if info.parents else None
+    return found
+
+
+async def test_window_stop(tmp_path: Path) -> None:
+    path = tmp_path / "r.git"
+    chain = await repository(path, _numbered(120))
+    built = rig(tmp_path, times=2)
+    await built.connector.discover(built.source)
+    mirror = await built.mirror(1001)
+    assert mirror is not None
+    head = chain[-1]
+    for stop in (chain[-4], chain[0], None):
+        window = await tree_listing.window(mirror, head, stop)
+        assert window == await _walk(mirror, head, stop)
+    assert [info.sha for info in await tree_listing.window(mirror, head, chain[-4])] == [
+        chain[-1],
+        chain[-2],
+        chain[-3],
+    ]
+    # a force push related through an older ancestor: old is not on the new chain
+    subprocess.run(
+        ["/usr/bin/git", f"--git-dir={path}", "update-ref", "refs/heads/main", chain[49]],
+        env={"PATH": "/usr/bin:/bin", "HOME": str(path), "GIT_CONFIG_NOSYSTEM": "1"},
+        check=True,
+    )
+    rewritten = await add_commits(path, _numbered(60, 500))
+    await built.connector.discover(built.source)
+    mirror = await built.mirror(1001)
+    assert mirror is not None
+    window = await tree_listing.window(mirror, rewritten[-1], head)
+    assert len(window) == COMMIT_WINDOW
+    assert window == await _walk(mirror, rewritten[-1], head)
+    assert [info.sha for info in window] == [*reversed(rewritten), *reversed(chain[10:50])]
+
+
+async def test_window_too_many_is_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "r.git"
+    long = b"synthetic commit\n\n" + b"synthetic body line\n" * 40
+    await repository(path, _numbered(10, message=long))
+    built = rig(tmp_path, times=4)
+    await drain(built.connector, built.source)
+    await add_commits(path, _numbered(10, 10, message=long))
+    monkeypatch.setattr(git_reads, "LISTING_BYTES", 8192)  # the tree fits, the commits do not
+    failed: list[str] = []
+    log = Mirror.log
+
+    async def logged(self: Mirror, head_sha: str, *, limit: int) -> tuple[CommitInfo, ...]:
+        try:
+            return await log(self, head_sha, limit=limit)
+        except MirrorFailed as error:
+            failed.append(error.reason)
+            raise
+
+    monkeypatch.setattr(Mirror, "log", logged)
+    (batch,) = await drain(built.connector, built.source)
+    assert [c.external_id for c in batch.changes] == ["repo/1001"]  # an empty Git list
+    assert failed == ["too_many"]
+    found = items_of(await built.connector.discover(built.source), 1001)
+    assert {key: item.reason for key, item in found.items()} == {"repo/1001/tree": "too_many"}
+    assert failed == ["too_many", "too_many"]
+
+    async def broken(self: Mirror, head_sha: str, *, limit: int) -> tuple[CommitInfo, ...]:
+        raise MirrorFailed("bad_object")
+
+    monkeypatch.setattr(Mirror, "log", broken)  # any other reason from log raises
+    with pytest.raises(MirrorFailed) as raised:
+        await built.connector.discover(built.source)
+    assert raised.value.reason == "bad_object"
