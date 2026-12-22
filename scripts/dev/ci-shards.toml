@@ -34,11 +34,6 @@ paths = [
 ]
 ignore = ["tests/connectors/web/test_pass_memory.py"]
 
-# The core (about 240 s).
-[[shard]]
-slug = "core"
-paths = ["tests/core"]
-
 # Everything else (about 180 s).
 [[shard]]
 slug = "rest"
