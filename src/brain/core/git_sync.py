@@ -10,6 +10,13 @@ Under the mirror's lock:
 3. The mirror's refs move in one ``update-ref --stdin`` transaction, each with the old value read
    under the lock. A branch the remote no longer has is deleted.
 
+The same transaction ends with the line of ``refs/brain/synced`` (``docs/work/M05-14.md``
+decisions 1 and 2), the head the last sync installed: when ``branches`` names exactly one branch,
+that branch's head after the sync, also when the branch itself did not move, or no ref when the
+remote no longer has it; when it names several, no ref. No line is written when the ref is already
+so. Its old value is read under the lock, before anything is fetched. Only this module writes it,
+with an id the sync has just checked; ``Mirror.synced`` reads it.
+
 With ``require_related`` (``docs/work/M05-9.md`` decision 5) a changed branch must share history
 with the key's previous heads, checked in the quarantine before ``install``
 (``git_ancestry``), and the transaction keeps ``refs/brain/previous/*``. Without it nothing of
@@ -33,8 +40,15 @@ from brain.core.git_location import Location, remove_tree, tree_bytes
 from brain.core.git_process import remote_call
 from brain.core.git_quarantine import check_complete, create, install, verify_packs
 from brain.core.git_ref_policy import check_branches, check_key
-from brain.core.git_trace_policy import local_heads, negotiated_v2, remote_heads
+from brain.core.git_trace_policy import (
+    SYNCED_REF,
+    local_heads,
+    negotiated_v2,
+    remote_heads,
+    synced_ref,
+)
 
+SYNCED_BYTES = 4096
 FETCH_OPTIONS = (
     "fetch",
     "--quiet",
@@ -88,6 +102,13 @@ async def heads(context: Context, git_dir: Path) -> dict[str, str]:
     return local_heads((await context.local(git_dir, args)).stdout)
 
 
+async def read_synced(context: Context, git_dir: Path) -> str | None:
+    """The id ``refs/brain/synced`` names, whatever object that is, or None without the ref."""
+    args = ("for-each-ref", "--format=%(objectname) %(refname)", SYNCED_REF)
+    result = await context.local(git_dir, args, stdout_limit=SYNCED_BYTES)
+    return synced_ref(result.stdout, result.stdout_over)
+
+
 async def _into(
     context: Context,
     location: Location,
@@ -107,6 +128,7 @@ async def _into(
         raise MirrorFailed("integrity")
     found = remote_heads(listed.stdout, names)
     old = await heads(context, target)
+    synced = await read_synced(context, target)
     previous: dict[int, str] = {}
     if require_related:
         previous = await git_ancestry.read_previous(context, target)
@@ -139,10 +161,21 @@ async def _into(
         install(quarantine, target, packs)
         remove_tree(quarantine)
     extra = git_ancestry.previous_lines(old, new, names, previous) if require_related else []
+    extra = [*extra, *_synced_lines(new, names, synced)]
     transaction = _transaction(old, new, names, extra)
     if transaction:
         await context.local(target, ("update-ref", "--stdin"), stdin=transaction)
     return {name: new.get(name) for name in names}
+
+
+def _synced_lines(new: dict[str, str], names: tuple[str, ...], before: str | None) -> list[str]:
+    """The ``refs/brain/synced`` command of one sync: the one named branch's head, else no ref."""
+    after = new.get(names[0]) if len(names) == 1 else None
+    if after == before:
+        return []
+    if after is None:
+        return [f"delete {SYNCED_REF} {before}"]
+    return [f"update {SYNCED_REF} {after} {before or '0' * len(after)}"]
 
 
 def _transaction(

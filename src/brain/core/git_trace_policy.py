@@ -10,10 +10,12 @@
 - :func:`local_heads`: ``for-each-ref`` output of ``%(objectname) %(refname)`` lines.
 - :func:`previous_refs`: the same for ``refs/brain/previous/<index>`` only, the index in its
   canonical decimal form (``docs/work/M05-9.md`` decision 5).
+- :func:`synced_ref`: the same for the one ref ``refs/brain/synced`` (``docs/work/M05-14.md``
+  decision 3); its malformed output is ``MirrorFailed("integrity")``.
 - :func:`merge_base_related`: a ``merge-base`` answer as related, unrelated or a failure.
 - :func:`no_loose_objects`: ``count-objects -v`` reports ``count: 0``.
 
-Malformed output is :class:`MirrorFailed` (``git``); no error carries a byte of it.
+Other malformed output is :class:`MirrorFailed` (``git``); no error carries a byte of it.
 """
 
 from __future__ import annotations
@@ -34,9 +36,11 @@ _LOCAL_LINE = re.compile(rb"([0-9a-f]{40}|[0-9a-f]{64}) (refs/heads/[!-~]{1,255}
 _PREVIOUS_LINE = re.compile(
     rb"([0-9a-f]{40}|[0-9a-f]{64}) refs/brain/previous/(0|[1-9][0-9]{0,200})"
 )
+_SYNCED_LINE = re.compile(rb"([0-9a-f]{40}|[0-9a-f]{64}) refs/brain/synced\n")
 _MERGE_BASE = re.compile(rb"([0-9a-f]{40}|[0-9a-f]{64})\n")
 HEADS_PREFIX = "refs/heads/"
 PREVIOUS_PREFIX = "refs/brain/previous/"
+SYNCED_REF = "refs/brain/synced"
 
 
 def negotiated_v2(trace: bytes) -> bool:
@@ -135,6 +139,19 @@ def previous_refs(output: bytes) -> dict[int, str]:
             raise MirrorFailed("git")
         found[index] = match.group(1).decode("ascii")
     return found
+
+
+def synced_ref(output: bytes, over: bool) -> str | None:
+    """The id of ``for-each-ref --format='%(objectname) %(refname)' refs/brain/synced``: None for
+    no output, the id for exactly one ``<id> refs/brain/synced`` line; anything else (a second
+    line, a ref below that name, a malformed id, output over its bound) is
+    ``MirrorFailed("integrity")``."""
+    if not over and output == b"":
+        return None
+    match = _SYNCED_LINE.fullmatch(output)
+    if over or match is None:
+        raise MirrorFailed("integrity")
+    return match.group(1).decode("ascii")
 
 
 def merge_base_related(status: int, output: bytes, over: bool) -> bool:

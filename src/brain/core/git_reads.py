@@ -11,6 +11,8 @@ a blob over ``max_bytes`` is ``ResponseTooLarge`` before any content is read. Re
 ``head_sha``, newest first, at most ``limit`` commits, in three ``git`` processes whatever
 ``limit`` is: ``cat-file -t``, ``rev-list --first-parent`` and one ``cat-file --batch`` fed only
 the checked ids of ``rev-list``. A broken or short chain is an error, never a shorter window.
+``synced()`` (``docs/work/M05-14.md``) gives the head the mirror's last sync installed for the one
+branch it named.
 ``read_path`` reads only the regular-file modes ``git_object_policy.REGULAR_FILE_MODES``.
 """
 
@@ -37,7 +39,7 @@ from brain.core.git_ref_policy import (
     check_path,
     check_sha,
 )
-from brain.core.git_sync import heads
+from brain.core.git_sync import heads, read_synced
 from brain.core.git_values import CommitInfo, TreeChange, TreeEntry
 
 LISTING_BYTES = 256 * 1024 * 1024
@@ -67,6 +69,14 @@ class Mirror:
         if not branch_ok(branch):
             raise InvalidValue("a branch name is not valid")
         return await self._guard("head", lambda: self._head(branch))
+
+    async def synced(self) -> str | None:
+        """The head the last sync installed for the one branch it named (``refs/brain/synced``,
+        written in the sync's own ref transaction), also when that branch had not moved. None when
+        there is no such head: the last sync named several branches, or its branch was gone from
+        the remote, or no sync has recorded one. None as well when the ref names something that is
+        not a commit of this mirror. A malformed ref listing is ``MirrorFailed("integrity")``."""
+        return await self._guard("synced", self._synced)
 
     async def has_commit(self, sha: str) -> bool:
         checked = check_sha(sha)
@@ -110,6 +120,10 @@ class Mirror:
 
     async def _head(self, branch: str) -> str | None:
         return (await heads(self._context, self._path)).get(branch)
+
+    async def _synced(self) -> str | None:
+        sha = await read_synced(self._context, self._path)
+        return sha if sha is not None and await self._has_commit(sha) else None
 
     async def _type(self, sha: str) -> str | None:
         args = ("cat-file", "-t", "--end-of-options", sha)
