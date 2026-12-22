@@ -33,8 +33,9 @@ def test_item_keys_are_wellformed_and_in_known_milestones():
 
 
 def test_every_item_milestone_is_in_scope():
-    # The owner widened [scope] to M01-M12 (M02-13); narrowing it while items exist must fail here.
-    assert config.milestones == tuple(f"M{n:02d}" for n in range(1, 13))
+    # The owner widened [scope] to M01-M12 (M02-13) and asked for M13 (M13-1); narrowing it while
+    # items exist must fail here.
+    assert config.milestones == tuple(f"M{n:02d}" for n in range(1, 14))
     for key, item in config.items.items():
         assert item.milestone in config.milestones, key
 
@@ -69,7 +70,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
     assert config.model_for("developer", True) == "opus"
 
 
-# The security-critical items of M04 to M12 (M02-13): each makes or enforces an access decision or
+# The security-critical items of M04 to M13 (M02-13): each makes or enforces an access decision or
 # supplies the permission evidence it is made from, handles credentials, is a trust boundary for
 # untrusted input, or is a leak suite (AGENTS.md). The set is pinned both ways: dropping a flag or
 # adding one is a deliberate change to this list. M12-10 was added on 2026-12-21 by its prepare
@@ -100,17 +101,19 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # Added flagged on 2026-12-22: M05-16 (docs/work/M05-16.md, rule (a): the repository key decides
 # whether permissions() is read after a visibility change) and M12-15 (docs/work/M12-15.md, rule
 # (a): the stored collection decides whether an item is retired). M09-13 is not flagged.
+# M13-2 to M13-7 were added flagged on 2026-12-22 (docs/work/M13-plan.md): entered credentials and
+# the operator token (rule (b)), and the operator endpoints and source removal (rule (a)).
 SECURITY_CRITICAL_FROM_M04 = {
     "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M04-20", "M04-21", "M05-1",
     "M05-2", "M05-3", "M05-4", "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M05-11", "M05-13",
     "M05-14", "M05-16", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7",
     "M08-10", "M08-11", "M09-10", "M09-11", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M12-1", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
-    "M12-14", "M12-15",
+    "M12-14", "M12-15", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7",
 }
 
 
-def test_security_critical_flags_of_m04_to_m12_are_pinned():
+def test_security_critical_flags_of_m04_to_m13_are_pinned():
     flagged = {k for k, i in config.items.items() if i.security_critical and int(k[1:3]) >= 4}
     assert flagged == SECURITY_CRITICAL_FROM_M04
 
@@ -250,11 +253,13 @@ def test_load_rejects_a_missing_duplicate_or_invalid_issue(tmp_path):
 # Items of these milestones were all prepared before the scheduler's `prepare` step wrote work files
 # just before an item starts (M02-13); later items get theirs from `prepare`.
 PREPARED_UP_FRONT = ("M01", "M02", "M03")
+# The design of a whole milestone, not the work file of one item (M13-1).
+PLAN_FILES = ("M13-plan.md",)
 HEADINGS = ["Scope", "Decisions implemented", "Lane and shared files", "Acceptance criteria", "Out of scope / follow-ups"]
 
 
 def test_every_work_file_names_an_item_and_has_the_standard_headings():
-    files = [p for p in (ROOT / "docs" / "work").glob("*.md") if p.name != "README.md"]
+    files = [p for p in (ROOT / "docs" / "work").glob("*.md") if p.name not in ("README.md", *PLAN_FILES)]
     assert files
     for path in files:
         assert path.stem in config.items, path.name
@@ -285,7 +290,8 @@ def test_pr_body_is_populated_from_the_rest_payload():
 # they run (from the M04-9 Architect review); dropping it from one must turn this test red.
 # M08-10 adds the worker service and the Zoekt indexer (M08-5 prepare). M04-10's SMB part moved to
 # M04-20 on 2026-12-22; M08-11 (secured OpenSearch stand-in) and M08-12 (Git mirror volume) join.
-COMPOSE_USERS = ("M04-20", "M07-4", "M08-5", "M08-10", "M08-11", "M08-12")
+# M13-8 adds the console service and its volume.
+COMPOSE_USERS = ("M04-20", "M07-4", "M08-5", "M08-10", "M08-11", "M08-12", "M13-8")
 
 
 def test_items_using_the_stand_ins_declare_compose_yaml():
