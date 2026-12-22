@@ -19,6 +19,7 @@ from tests.worker.support import until
 
 from .crawl_support import redirect, status
 from .sync_support import (
+    FAR_OFF,
     PAGES,
     Rig,
     body_of,
@@ -40,8 +41,11 @@ def ident(path: str, server_base: str) -> str:
 
 
 async def first_pass(r: Rig) -> tuple[Any, ...]:
-    """The first scheduled sync, with no manual enqueue: only the schedule is set."""
-    await r.schedule(sync=r.next_cron())
+    """The first scheduled sync, with no manual enqueue: only the schedules are set. The far-off
+    reconcile schedule of criterion 5 has a previous time, so the job of that time is queued first
+    with a far ``run_after``: the scheduler finds it and no reconcile runs."""
+    await r.hold_reconcile(FAR_OFF)
+    await r.schedule(sync=r.next_cron(), reconcile=FAR_OFF)
 
     async def done() -> bool:
         return bool(await r.runs("backfill", "incremental"))
@@ -59,6 +63,8 @@ async def test_first_scheduled_pass(tmp_path: Path) -> None:
         async with rig(tmp_path) as r, worker(r.settings):
             run = await first_pass(r)
             assert run[1] == "succeeded", run[4]
+            assert await r.runs("reconcile") == []
+            assert (await r.coverage_total()) == (9, 9, 0)
             names = ("", *PAGES)
             found = ids(r, *names)
             assets = await r.assets()

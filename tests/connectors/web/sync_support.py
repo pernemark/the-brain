@@ -20,8 +20,9 @@ from typing import Any
 import psycopg
 
 from brain.config import Settings
-from brain.core import connector_api
+from brain.core import connector_api, coverage, jobs, scheduler
 from brain.core.catalog import sources
+from brain.core.cron_calc import previous_at_or_before
 from brain.core.principals import Subject
 from brain.permissions import views
 from brain.permissions.permission_policy import Freshness
@@ -35,6 +36,7 @@ from .crawl_support import Page, html
 from .static_server import StaticServer
 
 NO_SCHEDULE = None  # a cron line far off still fires once (its previous time is due): use none
+FAR_OFF = "0 3 1 1 *"  # the reconcile schedule criterion 5 names
 BOUND = 90.0  # seconds for one scheduled job
 FRESHNESS = Freshness(24 * 3600)
 PAGES = ("a", "b", "c", "d", "gone", "locked", "moved", "flaky")
@@ -61,7 +63,7 @@ def registered_web() -> Iterator[None]:
     from brain.worker.connectors import CONNECTORS
 
     for connector_type, factory in CONNECTORS:
-        if connector_type not in connector_api.registered_types():
+        if connector_type == "web" and connector_type not in connector_api.registered_types():
             connector_api.register(connector_type, factory)
     yield
 
@@ -132,6 +134,30 @@ class Rig:
                 schedule=sync,
                 reconcile_schedule=reconcile,
             )
+
+    async def hold_reconcile(self, cron: str) -> None:
+        """Queue, never to run, the reconcile job that ``cron`` makes due now."""
+        now = datetime.now(UTC)
+        due = previous_at_or_before(cron, now)
+        async with await psycopg.AsyncConnection.connect(self.url, autocommit=True) as conn:
+            await jobs.enqueue(
+                conn,
+                scheduler.RECONCILE,
+                {"source_id": str(self.source.id)},
+                scheduler.job_key(scheduler.RECONCILE, self.source.id, due),
+                now + timedelta(days=30),
+                clock=lambda: now,
+            )
+
+    async def coverage_total(self) -> tuple[int, int, int]:
+        """(live assets, discovered or indexed, anything else) over the source's collections."""
+        async with await psycopg.AsyncConnection.connect(self.url, autocommit=True) as conn:
+            found = await coverage.counts(conn, self.source.id)
+        return (
+            sum(c.total for c in found),
+            sum(c.discovered + c.indexed for c in found),
+            sum(c.stale + c.denied + c.skipped + c.failed for c in found),
+        )
 
     async def runs(self, *kinds: str) -> list[tuple[Any, ...]]:
         """Finished runs of the given kinds: (kind, status, started_at, finished_at, counts)."""

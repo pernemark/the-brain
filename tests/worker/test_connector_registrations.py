@@ -51,7 +51,7 @@ def test_web_connector_is_registered() -> None:
     from brain.connectors.web import connector as web
     from brain.worker.connectors import CONNECTORS
 
-    assert (("web", web.factory),) == CONNECTORS
+    assert [entry for entry in CONNECTORS if entry[0] == "web"] == [("web", web.factory)]
     assert connector_modules(SRC_BRAIN)["brain.connectors.web.connector"].has_factory
 
 
@@ -166,10 +166,16 @@ def test_the_reasons_of_the_new_cases(tmp_path: Path) -> None:
     assert "not registered" in reasons(ASSIGNED)[0]
     assert "but not CONNECTOR_TYPE" in reasons(ASSIGNED_NO_TYPE)[0]
     assert "star import" in reasons(STAR_IMPORT)[0]
+    assert "not registered" in reasons(TYPE_IN_IF)[0]
 
 
 BINDINGS = [
     "{n} = 1",
+    "type {n} = int",
+    "def f(a=({n} := 1)): pass",
+    "def f(*, a=({n} := 1)): pass",
+    "@({n} := dec)\ndef f(): pass",
+    "class C(({n} := Base)): pass",
     "{n}: int = 1",
     "{n} += 1",
     "a, {n} = 1, 2",

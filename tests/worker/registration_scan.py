@@ -81,11 +81,26 @@ class Bindings:
     star: bool = False
 
 
+def _header_expressions(
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+) -> list[ast.expr]:
+    """The decorators and the defaults (or bases and keywords) of a definition."""
+    if isinstance(node, ast.ClassDef):
+        return [*node.decorator_list, *node.bases, *(k.value for k in node.keywords)]
+    defaults = [d for d in node.args.kw_defaults if d is not None]
+    return [*node.decorator_list, *node.args.defaults, *defaults]
+
+
 def _bind_statement(node: ast.stmt, found: Bindings) -> None:
     """Add what one statement binds at module level, and descend into its blocks (never into a
     function or class body)."""
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
         found.names.add(node.name)
+        for expr in _header_expressions(node):  # evaluated at module level
+            found.names |= _walrus_names(expr)
+        return
+    if isinstance(node, ast.TypeAlias):
+        found.names.add(node.name.id)
         return
     if isinstance(node, ast.Assign):
         for target in node.targets:

@@ -9,7 +9,7 @@ reported deleted again by the next pass) and the pages a step changes.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from brain.connectors.web.connector import WebConnector
 from brain.core import connector_api
@@ -193,4 +193,22 @@ def scenario(
             too_large=oversized,
         ),
     ]
-    return Scenario(site.w.source, steps, snapshot=snapshot)
+    seed = ["/", *(f"/{name}" for name in NAMES)]
+    return Scenario(site.w.source, with_public_evidence(steps, seed), snapshot=snapshot)
+
+
+def with_public_evidence(steps: list[Step], first_pages: list[str]) -> list[Step]:
+    """Every step states ``public`` for each page then live: the first pages and every ``added``
+    one, less those deleted and those the step lists as unknown, denied or too large (their
+    evidence is not stated: the connector reads no page over the bound)."""
+    live = {ident(path) for path in first_pages}
+    stated = []
+    for step in steps:
+        for key, kind in step.expect.items():
+            if kind == "deleted":
+                live.discard(key)
+            else:
+                live.add(key)
+        principals = dict.fromkeys(live - step.unknown - step.denied - step.too_large, PUBLIC)
+        stated.append(replace(step, principals=principals))
+    return stated

@@ -17,13 +17,13 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 
 from brain.connectors.web import checkpoint_policy
-from brain.core import connector_api, db, engine, job_types, jobs
+from brain.core import connector_api, db, engine, ingest, job_types, jobs
 from brain.core.engine_env import Env
 from brain.core.s3_content_store import S3ContentStore
 from tests.worker.support import until
@@ -93,17 +93,63 @@ async def job_state(r: Rig, job_id: UUID) -> tuple[str, int]:
     return job.state, job.attempts
 
 
-async def run_job(r: Rig, key: str, *, lease: float) -> UUID:
-    """Enqueue one ``sync`` job, run it with ``lease_seconds`` and wait for ``succeeded``."""
+async def run_directly(r: Rig) -> None:
+    """One ``sync`` without the queue: no lease and no heartbeat, so it prepares the catalog and
+    the checkpoint whatever the worker under test does."""
+    database = db.Database(r.settings)
+    await database.open()
+    try:
+        env = Env(
+            r.settings,
+            database.connection,
+            S3ContentStore(r.settings, database.connection),
+            job_types.utc_now,
+        )
+        now = datetime.now(UTC)
+        job = job_types.Job(
+            uuid4(),
+            "sync",
+            {"source_id": str(r.source.id)},
+            "m045-direct",
+            "leased",
+            1,
+            5,
+            now,
+            None,
+            None,
+            None,
+            now,
+            now,
+        )
+        await ingest.sync(env, job)
+    finally:
+        await database.close()
+
+
+async def new_runs(r: Rig, before: int) -> list[tuple[Any, ...]]:
+    found = await rows(
+        r.url,
+        "SELECT status FROM sync_runs WHERE source_id = %s ORDER BY started_at",
+        r.source.id,
+    )
+    return found[before:]
+
+
+async def run_job(r: Rig, key: str, *, lease: float) -> tuple[str, int, int]:
+    """Enqueue one ``sync`` job and run it with ``lease_seconds`` until it succeeded, or until it
+    was leased a second time: its state, attempts and number of new ``sync_runs`` rows."""
+    before = len(await new_runs(r, 0))
     job_id = await enqueue_sync(r, key)
     async with engine_worker(r, lease_seconds=lease) as task:
 
         async def done() -> bool:
             assert not task.done(), "the worker stopped early"
-            return (await job_state(r, job_id))[0] == "succeeded"
+            state, attempts = await job_state(r, job_id)
+            return state == "succeeded" or attempts > 1
 
         await until(done, BOUND)
-    return job_id
+        state, attempts = await job_state(r, job_id)
+        return state, attempts, len(await new_runs(r, before))
 
 
 async def catalog(r: Rig) -> dict[str, tuple[Any, ...]]:
@@ -145,28 +191,20 @@ async def test_resumed_pass_rewalks_politely_under_one_lease(tmp_path: Path) -> 
             delay=ANSWER,
             config={"batch_pages": 1, "min_delay_seconds": DELAY},
         ) as r:
-            await run_job(r, "m045-first", lease=60.0)
+            await run_directly(r)
             first = await catalog(r)
             assert len(first) == PAGES + 1
             await set_checkpoint(r, await interrupted_after(r, RESUME_AT))
-            runs_before = len(await r.runs("backfill", "incremental"))
             marker = len(r.server.log())
-            job_id = await run_job(r, "m045-resumed", lease=LEASE)
+            outcome = await run_job(r, "m045-resumed", lease=LEASE)
+            # one lease, one run: without the heartbeat the job is leased (and run) again
+            assert outcome == ("succeeded", 1, 1)
 
             log = r.server.log()[marker:]
             assert [q.path for q in log] == ["/robots.txt", *PATHS]
             pages = log[1:]
             gaps = [b.at - a.at for a, b in itertools.pairwise(pages)]
             assert min(gaps) >= DELAY - TOLERANCE, gaps
-            assert (
-                len(pages) - RESUME_AT == PAGES + 1 - RESUME_AT
-            )  # steps from k on follow the re-walk
-
-            state, attempts = await job_state(r, job_id)
-            assert (state, attempts) == ("succeeded", 1)
-            runs = await r.runs("backfill", "incremental")
-            assert len(runs) == runs_before + 1
-            assert runs[-1][1] == "succeeded"
 
             # Only the steps from k on produced change rows; the first k were not reported again.
             rewalked = {r.url_of(path) for path in PATHS[:RESUME_AT]}
@@ -180,16 +218,16 @@ async def test_resumed_pass_catalog_equals_uninterrupted(tmp_path: Path) -> None
     with registered_web():
         config = {"batch_pages": 1, "min_delay_seconds": 0}
         async with rig(tmp_path / "resumed", pages=site(), config=config) as r:
-            await run_job(r, "m045-first", lease=60.0)
+            await run_directly(r)
             r.server.pages.update(site(2))  # the last page changes after the first pass
             await set_checkpoint(r, await interrupted_after(r, RESUME_AT))
-            await run_job(r, "m045-resumed", lease=LEASE)
+            assert await run_job(r, "m045-resumed", lease=LEASE) == ("succeeded", 1, 1)
             resumed = await catalog(r)
             changes = {p: await r.changes(r.url_of(p)) for p in PATHS}
         async with rig(tmp_path / "whole", pages=site(), config=config) as w:
-            await run_job(w, "m045-first", lease=60.0)
+            await run_directly(w)
             w.server.pages.update(site(2))
-            await run_job(w, "m045-second", lease=60.0)
+            await run_directly(w)
             whole = await catalog(w)
 
         def by_path(found: dict[str, tuple[Any, ...]], base: str) -> dict[str, tuple[Any, ...]]:
