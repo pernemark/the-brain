@@ -631,15 +631,20 @@ title = "feat(extraction): extraction records, failure records and the extract j
 key = "M07-3"
 issue = 78
 lane = "extraction"
+# Prepare 2026-12-22 (docs/work/M07-3.md): migrations/ for the limits in the extraction record's key,
+# the binding ruling of the M07-2 Architect review (PR #260).
 depends = ["M07-2"]
+shared = ["migrations/"]
 title = "feat(extraction): text, Markdown, HTML and source-code extraction with anchors"
 
 [[item]]
 key = "M07-4"
 issue = 79
 lane = "extraction"
-depends = ["M07-2", "M04-9", "M02-16"]
-shared = ["src/brain/config.py", "compose.yaml"]
+# M07-3: the limits in the record key, required before any adapter writes a record (PR #260 ruling);
+# M07-8: `section=0` and the family `generic` (docs/work/M07-4.md, M07-4 prepare).
+depends = ["M07-2", "M04-9", "M02-16", "M07-3", "M07-8"]
+shared = ["src/brain/config.py", "compose.yaml", "docs/developer-commands.md"]
 title = "feat(extraction): Tika fallback extractor against the Tika service"
 
 [[item]]
@@ -664,6 +669,15 @@ issue = 82
 lane = "extraction"
 depends = ["M07-4", "M07-6"]
 title = "feat(extraction): verifiable excerpts at an anchor for scanned PDFs and slide decks"
+
+[[item]]
+key = "M07-8"
+issue = 275
+lane = "extraction"
+# Contract change to the M07-1 document model, first and on its own (docs/work/M07-8.md): M07-4
+# (Tika) and M07-5 (Docling) anchor the text before a document's first heading with it.
+depends = ["M07-1"]
+title = "feat(extraction): section anchor for the text before the first heading"
 
 # ---- M08 -------------------------------------------------------------------------------
 
