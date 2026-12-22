@@ -99,9 +99,6 @@ class GuardedConnection(Connection, smb_limits.BoundedReceive):  # type: ignore[
     ) -> Any:
         """In place of the library's (``smb_limits``); a symbolic link is never followed."""
         response = self.final(request, timeout)
-        if response["status"].get_value() == 0x8000002D:
-            self.outstanding_requests[request.message["message_id"].get_value()] = request
-            return super().receive(request, timeout=5)
         if response["status"].get_value() != frames.STATUS_SUCCESS:
             raise SMBResponseException(response)
         return response
