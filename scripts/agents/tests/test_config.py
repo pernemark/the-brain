@@ -82,13 +82,15 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # credential.
 # M05-9 was added on 2026-12-21 (docs/work/M05-9.md): the Git mirror store is a trust boundary.
 # M05-10 was added on 2026-12-22 (docs/work/M05-4.md, amendment M05-9): it adopts M05-9 in M05-4.
+# M12-14 was added on 2026-12-22 by M12-13's prepare (docs/work/M12-14.md): it changes a leak
+# suite's test (rule d).
 # M12-13 was added on 2026-12-22 by its prepare (docs/work/M12-13.md, decision 7): its hold keeps
 # a retired collection's items from being moved into a live collection by sync or reconcile.
 SECURITY_CRITICAL_FROM_M04 = {
     "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M05-1", "M05-2", "M05-3", "M05-4",
     "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2",
     "M08-4", "M08-5", "M08-7", "M09-10", "M09-11", "M10-1", "M10-4", "M10-6", "M10-7", "M10-8",
-    "M12-1", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
+    "M12-1", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13", "M12-14",
 }
 
 

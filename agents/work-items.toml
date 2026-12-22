@@ -983,7 +983,16 @@ issue = 207
 lane = "core"
 # Prepare 2026-12-22 (docs/work/M12-13.md): security-critical (the hold keeps a retired item from
 # moving to a live collection, and hides a live item named under one); no migration, so no shared
-# file. Starts after M12-14 (decision 8); `M12-14` joins depends once its entry is on main.
-depends = ["M12-12", "M02-6"]
+# file. M12-14 changes the one M12-12 test the hold breaks (decision 8).
+depends = ["M12-12", "M02-6", "M12-14"]
 security_critical = true
 title = "feat(core): sync skips a retired collection, and raw counts show it retired"
+
+[[item]]
+key = "M12-14"
+issue = 246
+lane = "permissions"
+# Split out of M12-13 by its prepare (docs/work/M12-13.md, decision 8): M12-13 stays in `core`.
+depends = ["M12-12"]
+security_critical = true
+title = "test(permissions): retired-collection sync test accepts an absent or invisible new item"

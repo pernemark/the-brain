@@ -7,9 +7,16 @@ source with the source's own fetcher (``engine_source.source_for``), :func:`no_m
 store is configured, and ``brain.testing.fake_git.local_mirrors`` in tests. Core-side readers
 (``search``, ``api``, operations) use :func:`open_for_read`, which gives the read methods only.
 
-- ``sync(key, url, *, branches, credential=None)``: ``git_sync``.
-- ``open(key)``: a :class:`~brain.core.git_reads.Mirror`, or None when there is no mirror.
+- ``sync(key, url, *, branches, credential=None, require_related=False)``: ``git_sync``; with
+  ``require_related`` a history unrelated to the key's previous heads is
+  ``MirrorFailed("unrelated")`` (``git_ancestry``, ``docs/work/M05-9.md`` decision 5).
+- ``open(key)``: a :class:`~brain.core.git_reads.Mirror` (``head``, ``has_commit``, ``commit``,
+  ``log``, ``tree``, ``changes``, ``blob``, ``read_path``), or None when there is no mirror.
 - ``remove(key)``: deletes the mirror and its lock, under the lock.
+- ``keys()``: the keys of this source's mirrors, locks and temporaries (``Location.keys``).
+
+:func:`store_for_purge` gives core-side callers (purge, indexing) a store that can ``keys``,
+``open`` and ``remove`` but never ``sync``.
 
 Arguments are checked before anything runs (``InvalidValue``, fixed text). Every other failure is
 a fresh fixed-text error with one log record (``git_context.guarded``).
@@ -35,7 +42,14 @@ from brain.core.git_reads import Mirror
 from brain.core.git_ref_policy import check_branches, check_key
 from brain.core.git_remote import PinnedRemote, Remote
 
-__all__ = ["Mirror", "MirrorStore", "no_mirrors", "open_for_read", "real_mirrors"]
+__all__ = [
+    "Mirror",
+    "MirrorStore",
+    "no_mirrors",
+    "open_for_read",
+    "real_mirrors",
+    "store_for_purge",
+]
 
 
 class MirrorStore:
@@ -80,12 +94,17 @@ class MirrorStore:
         *,
         branches: list[str] | tuple[str, ...],
         credential: object = None,
+        require_related: bool = False,
     ) -> dict[str, str | None]:
         check_key(key)
         check_branches(branches)
+        if type(require_related) is not bool:
+            raise InvalidValue("require_related must be a bool")
         context = self._ready()
         return await guarded(
-            context, "sync", lambda: git_sync.sync(context, key, url, branches, credential)
+            context,
+            "sync",
+            lambda: git_sync.sync(context, key, url, branches, credential, require_related),
         )
 
     async def open(self, key: str) -> Mirror | None:
@@ -97,6 +116,10 @@ class MirrorStore:
         check_key(key)
         context = self._ready()
         await guarded(context, "remove", lambda: _remove(context, key))
+
+    async def keys(self) -> tuple[str, ...]:
+        context = self._ready()
+        return await guarded(context, "keys", lambda: _keys(context))
 
     def _ready(self) -> Context:
         if self._context is None:
@@ -110,6 +133,10 @@ async def _open(context: Context, key: str) -> Mirror | None:
     if not location.exists(key):
         return None
     return Mirror(context, location.mirror(key))
+
+
+async def _keys(context: Context) -> tuple[str, ...]:
+    return context.location.keys()
 
 
 async def _remove(context: Context, key: str) -> None:
@@ -183,6 +210,14 @@ async def open_for_read(settings: Settings, source_id: UUID, key: str) -> Mirror
         raise InvalidValue("a store is built for a source UUID")
     store = build_store(settings, source_id, _NoRemote())
     return await store.open(key)
+
+
+def store_for_purge(settings: Settings, source_id: UUID) -> MirrorStore:
+    """The store of one source for core-side purge and indexing: ``keys``, ``open`` and
+    ``remove`` work, ``sync`` is ``MirrorFailed("unavailable")``."""
+    if type(source_id) is not UUID:
+        raise InvalidValue("a store is built for a source UUID")
+    return build_store(settings, source_id, _NoRemote())
 
 
 class _NoRemote:
