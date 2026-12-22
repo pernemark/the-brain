@@ -92,6 +92,6 @@ In one transaction: switch off (content is invisible at once, D13), drop the app
 
 M12-1 (PR #189) and M12-8 were not merged when this was written. M13-2 to M13-4 do not wait for them. These three share the lane `core`, so they run one after another.
 
-## The owner's decisions
+## Defaults taken
 
-Five decisions are open, with the defaults in use until the owner says otherwise. They block nothing and are listed under "Waiting for the owner" in `docs/status.md`: the meaning of authorization, credential entry in the browser, the operator sign-in, what remove does, and where the console may be reached.
+The open questions of the plan are decided, with their reasons, in ADR 0004, "Defaults taken": the meaning of authorization, credential entry in the browser, the operator sign-in, what remove does, where the console may be reached, and the fonts. The owner can change any of them later.

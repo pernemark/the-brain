@@ -17,6 +17,19 @@ The owner asked for a user interface to add sources, check the last sync, remove
 7. **The console grants nobody access to content.** Who may see content comes from the source (D1, D5).
 8. **Look and motion.** The owner asked on 2026-12-22 to "use UI styles from the added repo": the public repository `pernemark/playbooks`, `ui-transitions/`, read at commit `c732510`. That repository has no licence file; its styles are used here because the owner asked for it. The console takes its colour tokens, easing curves, card, button and header look, dark palette and a few named transitions; `docs/work/M13-plan.md`, "Look and motion", lists them and binds M13-7. The styles are copied into the package and adapted to decision 1: no external font or asset, no inline style or script, no `innerHTML`, and the playbook's reduced-motion rule. The console does not depend on that repository.
 
+## Defaults taken
+
+On 2026-12-22 the owner asked, as relayed by the orchestrating session, that the agents decide open questions of M13 instead of waiting. These six are decided that way. The owner can change any of them later; none is an owner gate.
+
+| Question | Decision | Reason |
+|---|---|---|
+| What "authorization to sources" means | The credentials the platform reads a source with | Who may see content comes from the source (D1, D5) |
+| Credentials entered in the browser | Yes, when `BRAIN_SOURCE_SECRETS_DIR` is configured; otherwise the operator places secret files | It is what makes adding a source possible without shell access, and a deployment can leave it off |
+| Operator sign-in | One shared token in the secret file `operator_token` | It fails closed and needs no identity service; another adapter can replace it |
+| What remove does | Hide at once, purge later under the retention rule (M12-6); the name stays taken | D13 separates the two, and a mistaken removal destroys no stored copy at once |
+| Where the console may be reached | Loopback or an internal network, with TLS from the deployment's proxy | The listener has no request limit before authentication |
+| Fonts | None loaded and none bundled; the playbook's fonts when installed, else system fonts | No request to another host, and no font licence in the repository |
+
 ## What this supersedes
 
 Merged and open work files say that bindings and onboarding have no HTTP surface (`docs/work/M12-7.md` scope and criterion 8, `docs/work/M12-8.md` scope) and that the operator app has exactly the routes `/metrics` and `/healthz` (`docs/work/M12-1.md` decision 1 and criterion 7). From M13-5 and M13-6 these hold with one exception: the console routes on the operator listener. They hold unchanged for the read API and MCP. The architecture rule `secret-bindings-write` stays; M13-4 gives source removal in the core the right to unbind.
