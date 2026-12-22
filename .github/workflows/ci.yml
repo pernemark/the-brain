@@ -26,6 +26,7 @@ jobs:
           scripts/dev/test-check-pinned-images.sh
           scripts/dev/test-check-containers.sh
           scripts/dev/test-check-compose-services.sh
+          scripts/dev/test-compose-config.sh
           scripts/dev/test-check-jvm-heaps.sh
           scripts/dev/test-make-dev-secrets.sh
           scripts/dev/test-zoekt-indexer.sh
@@ -65,18 +66,18 @@ jobs:
           git check-ignore -q secrets/postgres_password
           test -z "$(git ls-files secrets)"
       # An image reference needs a tag other than `latest`, or a digest; a registry port is not a tag.
-      # `--profile tools` adds the one-shot Zoekt indexing tool to what is checked.
+      # compose-config.sh renders with `--profile '*'`, so a service under any profile is checked.
       - name: Pinned images
         run: |
           set -euo pipefail
-          docker compose --profile tools config --images | scripts/dev/check-pinned-images.sh
+          scripts/dev/compose-config.sh --images | scripts/dev/check-pinned-images.sh
       # The configuration, before anything starts: healthchecks, pinned tags, loopback ports, memory
       # and CPU limits, no privileged service or shared namespace, no container_name, no secret
       # variable, and the allowlists of services, service keys and mounts (M08-10 decision 6).
       - name: Compose configuration check
         run: |
           set -euo pipefail
-          docker compose --profile tools config --format json | scripts/dev/check-compose-services.sh
+          scripts/dev/compose-config.sh --format json | scripts/dev/check-compose-services.sh
       - name: Start the dev stack and wait for every healthcheck
         run: |
           set -euo pipefail
@@ -101,7 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           docker compose ps -a
-          for service in migrate s3-init spool-init; do
+          for service in migrate s3-init spool-init git-mirrors-init; do
             id="$(docker compose ps -aq "$service")"
             test -n "$id"
             test "$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$id")" = "exited 0"
@@ -131,6 +132,11 @@ jobs:
       # removed; `brain` has no spool and `zoekt` cannot write its index.
       - name: Zoekt archive indexer
         run: scripts/dev/smoke-zoekt-indexer.sh
+      # The Git mirror volume (M08-12 criteria 1 and 2): owner, mode, a sync through the real store
+      # in the worker, mounted by no other running container; the init refuses a link and a file, and
+      # the worker does not start then.
+      - name: Git mirror volume
+        run: scripts/dev/smoke-git-mirrors.sh
       # Every container of the stack: published ports on 127.0.0.1 only, no environment variable that
       # looks like a secret (a *_FILE variable under /run/secrets is allowed), a memory and a CPU
       # limit. The services below have a read-only root file system; `ps -a` includes the exited
@@ -139,7 +145,7 @@ jobs:
         run: |
           set -euo pipefail
           docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh --limits
-          for service in brain tika zoekt worker zoekt-indexer migrate spool-init; do
+          for service in brain tika zoekt worker zoekt-indexer migrate spool-init git-mirrors-init; do
             docker inspect "$(docker compose ps -aq "$service")" | scripts/dev/check-containers.sh --read-only --limits
           done
       # The generated Samba password is in no tracked file, `docker compose config`, `docker inspect`
