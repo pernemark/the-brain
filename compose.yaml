@@ -44,6 +44,9 @@
 # write the index: whoever can write either decides the line text code search shows. The mounts of
 # every service are an allowlist in scripts/dev/check-compose-services.sh; a new mount, service or
 # service key needs a reviewed entry there.
+# M08-12 adds the Git mirror volume `git-mirrors` for the `worker` alone: `git-mirrors-init` gives it
+# to the worker's user with mode 0700, and BRAIN_GIT_MIRROR_DIR points the mirror store at it. It holds
+# the history of synced repositories, so no other service mounts it (the indexer gets no group access).
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
 # agents' stacks: the memory limits of the long-running services of the default stack add up to
 # 6400 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
@@ -157,7 +160,7 @@ services:
   # The worker (M04-12): the scheduler, the job worker and queue maintenance, no published port. Same
   # image, user, hardening and secrets as `brain`. It mounts the spool read-write (it writes the index
   # requests; group 0 and the setgid directory make them group 0, so the indexer can read and delete
-  # them). It has no HTTP endpoint, so the healthcheck checks that PID 1 is `python -m brain.worker`;
+  # them). It alone mounts `git-mirrors` (M08-12), where the mirror store writes. It has no HTTP endpoint, so the healthcheck checks that PID 1 is `python -m brain.worker`;
   # readiness through the job heartbeat is M12's. A worker that refuses to start exits 2.
   worker:
     build:
@@ -177,6 +180,7 @@ services:
       BRAIN_DATABASE_HOST: postgres
       BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
       BRAIN_TIKA_ENDPOINT: http://tika:9998
+      BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
     secrets:
       - source: postgres_password
         target: database_password
@@ -186,6 +190,7 @@ services:
         target: content_store_secret_key
     volumes:
       - zoekt-spool:/data/spool
+      - git-mirrors:/data/git-mirrors
     healthcheck:
       test:
         - CMD
@@ -209,6 +214,48 @@ services:
         condition: service_completed_successfully
       tika:
         condition: service_healthy
+      git-mirrors-init:
+        condition: service_completed_successfully
+
+  # One-shot, as root (0:0) with only CHOWN and FOWNER (M08-12): it gives the `git-mirrors` volume to
+  # the worker's user (BRAIN_UID, group 0) with mode 0700, and refuses (exit 1) a mount point that is a
+  # link or not a directory, so the worker does not start on it. It puts nothing into the volume. The
+  # arguments are the mount point and the user ID, so CI runs this same command on a link and a file
+  # (scripts/dev/smoke-git-mirrors.sh). Same image as the worker.
+  git-mirrors-init:
+    build:
+      context: .
+    image: brain:dev
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        dir="$$1" uid="$$2"
+        if [ -L "$$dir" ] || [ ! -d "$$dir" ]; then
+          echo "git-mirrors-init: the mirror root is not a directory" >&2
+          exit 1
+        fi
+        chown "$$uid:0" "$$dir"
+        chmod 0700 "$$dir"
+        if [ "$$(stat -c '%u %g %a %F' "$$dir")" != "$$uid 0 700 directory" ]; then
+          echo "git-mirrors-init: the mirror root has not the expected owner and mode" >&2
+          exit 1
+        fi
+      - git-mirrors-init
+      - /data/git-mirrors
+      - "${BRAIN_UID:-10001}"
+    restart: "no"
+    mem_limit: 32m
+    cpus: 0.5
+    volumes:
+      - git-mirrors:/data/git-mirrors
 
   postgres:
     image: postgres:16.16-bookworm
@@ -489,3 +536,4 @@ volumes:
   samba-share:
   zoekt-index:
   zoekt-spool:
+  git-mirrors:

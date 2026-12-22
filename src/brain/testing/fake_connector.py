@@ -8,6 +8,8 @@ log, a change key is the event's sequence number, and a source revision is the S
 content, so one revision never names two contents. :func:`standard_scenario` exercises all of it
 and passes ``brain.testing.connector_contract``.
 
+With ``partial`` (off by default) every discovery and batch says that the pass was partial.
+
 With ``use_known`` (off by default) the connector uses ``source.known`` (M04-15): ``changes``
 reports ``deleted`` for a live known item the backend no longer holds (the sweep's finding is
 logged, so a replay reports it again), and ``permissions`` of a ref without a path resolves the path
@@ -76,6 +78,7 @@ class FakeConnector:
         page_size: int = 100,
         clock: Callable[[], datetime] | None = None,
         use_known: bool = False,
+        partial: bool = False,
     ) -> None:
         self.backend = backend
         self.connector_type = connector_type
@@ -83,6 +86,7 @@ class FakeConnector:
         self.page_size = page_size
         self.clock = clock or (lambda: datetime.now(UTC))
         self.use_known = use_known
+        self.partial = partial  # reported on every discovery and batch; a test may change it
 
     def _check(self, source: Source) -> None:
         if source.connector_type != self.connector_type:
@@ -120,7 +124,7 @@ class FakeConnector:
                 items.append(DiscoveredItem(ref, item.collection, "skipped", reason))
             else:
                 items.append(DiscoveredItem(ref, item.collection, "available"))
-        return Discovery(collections, items)
+        return Discovery(collections, items, partial=self.partial)
 
     async def sweep(self, source: Source) -> None:
         """Log ``deleted`` for every live known item the backend no longer holds. A view that
@@ -148,6 +152,7 @@ class FakeConnector:
             [self.change_of(event) for event in page],
             Checkpoint(str(end)),
             end >= len(self.backend.events),
+            partial=self.partial,
         )
 
     def position(self, checkpoint: Checkpoint) -> int:

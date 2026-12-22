@@ -107,11 +107,18 @@ def change_batch(batch: object) -> tuple[tuple[Change, ...], Checkpoint, bool]:
     complete = read(batch, "complete", "complete")
     if type(complete) is not bool:
         raise _fail("complete")
+    _partial(batch)
     return changes, checkpoint, complete
+
+
+def _partial(value: object) -> None:
+    if type(read(value, "partial", "partial")) is not bool:
+        raise _fail("partial")
 
 
 def discovery(result: Discovery) -> None:
     """Every collection and item of exactly its contract type, with exact text fields."""
+    _partial(result)
     collections = read(result, "collections", "collections")
     for collection in _tuple_of(collections, DiscoveredCollection, "collections"):
         _texts(collection, ("external_id", "name"), "a collection")
