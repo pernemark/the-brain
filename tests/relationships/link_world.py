@@ -52,9 +52,12 @@ class LinkWorld(World):
         url: str | None = None,
         collection: UUID | None = None,
         status: str = "fetched",
+        source_revision: str | None = None,
     ) -> tuple[UUID, UUID]:
-        """Add or change one item; ``external_id`` defaults to ``location``."""
-        revision = uuid4().hex
+        """Add or change one item; ``external_id`` defaults to ``location``. The same
+        ``source_revision`` again makes that revision current again."""
+        revision = source_revision or uuid4().hex
+        event = uuid4().hex
         if status == "fetched":
             ref = await self.store.put(content.encode(), PLAIN)
             observed = RevisionInput(revision, content_hash=ref.content_hash, media_type=media_type)
@@ -66,7 +69,7 @@ class LinkWorld(World):
             source,
             external_id or location,
             "changed",
-            revision,
+            event,
             path=location,
             title=title,
             canonical_url=url,

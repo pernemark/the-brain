@@ -2,7 +2,8 @@
 resolved to assets across sources (M09-8, D10).
 
 Level-triggered and idempotent. Every pending current fetched revision of a live asset of the job's
-source is parsed and recorded by one ``store.record``; then the relationships the run concerns are
+source is parsed and recorded by one ``store.record``, in one transaction with its parse record,
+which replaces the asset's earlier parse records; then the relationships the run concerns are
 resolved. A refused file is a record, not a failure; a store or database error or a missing blob
 fails the job, which is retried. The job enqueues nothing, and nothing it writes is shown without
 the permission decision of ``traversal.related``.
@@ -35,18 +36,21 @@ async def _link_revision(
 ) -> None:
     found = await link_parse.parse_revision(env, conn, pending, project_keys)
     ref = RevisionRef(pending.asset_id, pending.revision_id)
-    done = await store.record(conn, ref, link_calc.LINK_METHODS, found.claims)
-    if done.status != "stale":  # else the new revision is parsed by the next run
-        await link_store.put_link(
-            conn,
-            pending,
-            extraction_id=found.extraction_id,
-            keys_digest=keys_digest,
-            method_version=METHOD_VERSION,
-            file_parser=found.file_parser,
-            refused=found.refused,
-            truncated=found.truncated,
-        )
+    # Together: the evidence and the parse record must never disagree. The asset lock of
+    # ``store.record`` is held until both are written.
+    async with conn.transaction():
+        done = await store.record(conn, ref, link_calc.LINK_METHODS, found.claims)
+        if done.status != "stale":  # else the new revision is parsed by the next run
+            await link_store.put_link(
+                conn,
+                pending,
+                extraction_id=found.extraction_id,
+                keys_digest=keys_digest,
+                method_version=METHOD_VERSION,
+                file_parser=found.file_parser,
+                refused=found.refused,
+                truncated=found.truncated,
+            )
 
 
 async def _link_source(env: Env, source_id: UUID) -> None:

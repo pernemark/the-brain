@@ -5,6 +5,7 @@
 --     (extraction record, digest of the asset location, digest of the tracker keys, method
 --     version), for level triggering, and what came of it.
 --   * extraction_id is compared, never joined.
+--   * An asset keeps one row, for the revision last recorded.
 --   No column holds content text, a path, a title, a URL or a key. Nothing here decides who may
 --   see content.
 
@@ -26,6 +27,7 @@ CREATE TABLE relationship_links (
     CONSTRAINT relationship_links_refused_form CHECK (refused ~ '^[a-z_]{1,32}$'),
     CONSTRAINT relationship_links_refused_parser CHECK (refused IS NULL OR file_parser IS NOT NULL)
 );
+CREATE INDEX relationship_links_asset_idx ON relationship_links (asset_id);
 COMMENT ON TABLE relationship_links IS
     'The inputs a current revision was last parsed for references from. Ids, digests and fixed '
     'reason codes only.';

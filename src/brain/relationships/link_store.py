@@ -54,6 +54,11 @@ _PUT = (
 )
 
 
+# One ``store.record`` replaces the evidence of every earlier revision of the asset, so their rows
+# say nothing any more. The catalog reuses a revision row when content goes back (A, B, A).
+_FORGET = "DELETE FROM relationship_links WHERE asset_id = %s AND revision_id <> %s"
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class Pending:
     """A current revision to parse. ``location`` and ``base`` are parser input only."""
@@ -122,6 +127,7 @@ async def put_link(
         truncated,
     )
     async with conn.transaction():
+        await conn.execute(_FORGET, (pending.asset_id, pending.revision_id))
         await conn.execute(_PUT, params)
 
 

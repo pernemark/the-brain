@@ -394,6 +394,46 @@ async def test_retired_tracker_collection_changes_nothing(world: LinkWorld) -> N
     assert await world.keys(newer) == {"issue:ABC-13"}
 
 
+async def test_content_that_goes_back_keeps_its_links(world: LinkWorld) -> None:
+    repo = await world.connector()
+
+    async def show(revision: str, text: str) -> tuple[UUID, UUID]:
+        made = await world.page(
+            repo, "org/repo/a.md", text, media_type=MARKDOWN, source_revision=revision
+        )
+        await world.sync(repo)
+        return made
+
+    page, first = await show("a", "[x](x.md)\n")
+    _, second = await show("b", "[y](y.md)\n")
+    assert await world.keys(page) == {"loc:org/repo/y.md"}
+    _, again = await show("a", "[x](x.md)\n")
+    assert again == first  # the catalog reuses the revision row
+    assert await world.keys(page) == {"loc:org/repo/x.md"}
+    assert await world.parses(second) is None
+    await show("b", "[y](y.md)\n")
+    assert await world.keys(page) == {"loc:org/repo/y.md"}
+
+
+async def test_evidence_and_parse_record_are_written_together(
+    world: LinkWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = await world.connector()
+    await world.page(repo, "org/repo/a.md", "[x](x.md)\n", media_type=MARKDOWN)
+    await world.sync(repo)
+    await world.page(repo, "org/repo/a.md", "[y](y.md)\n", media_type=MARKDOWN)
+    await world.extract(repo)
+    before = await world.snapshot()
+
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise OSError("stopped between the two writes")
+
+    monkeypatch.setattr(link_store, "put_link", broken)
+    with pytest.raises(OSError, match="between"):
+        await world.link(repo)
+    assert await world.snapshot() == before
+
+
 async def test_a_stale_revision_writes_no_row(
     world: LinkWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
