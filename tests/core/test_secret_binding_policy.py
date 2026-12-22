@@ -85,9 +85,16 @@ def test_nan_and_infinities_are_refused(value: float) -> None:
         digest({"x": value})
 
 
-def test_the_platform_secret_names_are_exactly_the_three() -> None:
+def test_the_platform_secret_names_are_exactly_the_four() -> None:
     assert (
-        frozenset({"database_password", "content_store_access_key", "content_store_secret_key"})
+        frozenset(
+            {
+                "database_password",
+                "content_store_access_key",
+                "content_store_secret_key",
+                "operator_token",
+            }
+        )
         == PLATFORM_SECRET_NAMES
     )
     assert platform_secret_names() == PLATFORM_SECRET_NAMES
@@ -123,6 +130,13 @@ def test_a_name_bound_but_not_referenced_is_not_effective() -> None:
 
 def test_a_name_referenced_but_not_bound_is_not_effective() -> None:
     assert effective_names(REFERENCED, binding("b_token"), CURRENT) == {"b_token"}
+
+
+def test_the_operator_token_is_never_effective() -> None:
+    """M13-3 criterion 7: bound (by a row written past ``bind``) and referenced, still left out."""
+    referenced = frozenset({"a_token", "operator_token"})
+    bound = binding("a_token", "operator_token")
+    assert effective_names(referenced, bound, CURRENT) == {"a_token"}
 
 
 def test_a_platform_name_bound_and_referenced_is_never_effective() -> None:

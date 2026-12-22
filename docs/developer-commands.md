@@ -39,6 +39,28 @@ there, and the secrets in `BRAIN_SECRETS_DIR` still work.
 - The files are not encrypted by the platform; the volume's encryption is the deployment's. Deleting one does not erase the
   medium: revoke a credential by rotating it at its source.
 
+## Operator token (M13-3)
+
+The operator listener accepts one bearer token, the content of the file `operator_token` in `BRAIN_SECRETS_DIR`
+(`brain.core.operator_token`; M13-7 wires it into the operator process, and nothing else accepts it).
+
+```bash
+(umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_token")            # create
+(umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_token.new") &&
+  mv "$BRAIN_SECRETS_DIR/operator_token.new" "$BRAIN_SECRETS_DIR/operator_token"     # rotate
+```
+
+- 32 to 4096 characters of `A-Z a-z 0-9 . _ ~ + / -`, then optional `=`; one trailing newline is removed. Always use a random
+  value: the length check does not prove that a token is hard to guess. The process's user must be able to read the file.
+- The file is read on every request, so a new token works, and the old one stops, at the next request, without a restart.
+  Deleting the file locks everyone out. Where the file is mounted alone (not its directory), a rename outside is not seen until
+  the mount is renewed.
+- A missing, empty, unreadable, short, long or malformed file refuses every request. The log then has one warning, `operator token
+  not usable`, with `reason` `unavailable` (missing, unreadable, not UTF-8 or empty) or `malformed` (length or characters).
+- The token alone gives no access. `BRAIN_OPERATOR_IDENTITIES` must list `operator`, and the service identity `operator` must exist,
+  enabled and empty: no principals and no sources (M13-7 adds the command that creates it).
+- The name is a platform secret: no source can bind or read it.
+
 ## Database and migrations
 
 The service reads PostgreSQL settings from `BRAIN_DATABASE_HOST` (default `127.0.0.1`), `BRAIN_DATABASE_PORT` (5432),
