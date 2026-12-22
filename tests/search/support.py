@@ -266,6 +266,16 @@ class World:
         answer = await self.call("GET", f"/_cat/indices/{self.alias}*?format=json")
         return sorted(row["index"] for row in answer.json()) if answer.status_code == 200 else []
 
+    async def index(self) -> str:
+        """The one index behind the alias."""
+        (name,) = (await self.call("GET", f"/_alias/{self.alias}")).json()
+        return str(name)
+
+    async def refresh(self) -> None:
+        """Make every write so far visible to searches and counts."""
+        answer = await self.call("POST", f"/{self.alias}*/_refresh")
+        assert answer.status_code == 200, answer.text
+
     async def documents(self, index: str | None = None) -> dict[str, dict[str, Any]]:
         """``_id`` -> ``_source`` of every document of the alias (or of ``index``)."""
         name = index or self.alias

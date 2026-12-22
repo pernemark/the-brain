@@ -4,21 +4,21 @@ Level-triggered and idempotent (``brain.core.job_registry``): it takes every ass
 whose ledger entry differs from the catalog, never a run's change list. It removes what left the
 index (a deletion, a revision that is not fetched, anything ``brain.permissions`` leaves out, such
 as a retired collection), then writes what is pending. One job per source at a time holds an
-advisory lock. The permission terms are those of ``brain.permissions``; this package decides
-nothing about access, and no index content is shown before ``verify_hits`` (M08-2).
+advisory lock, and every job holds the index lock shared, which a rebuild takes exclusively
+(``index_locks``; ``docs/work/M08-9.md``). The permission terms are those of
+``brain.permissions``; this package decides nothing about access, and no index content is shown
+before ``verify_hits`` (M08-2).
 """
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
-from collections.abc import AsyncIterator, Awaitable, Callable
+import logging
+import secrets
+from collections.abc import Awaitable, Callable
 from typing import Final
 from uuid import UUID
 
-import psycopg
-
-from brain.core.embeddings import Embedder
+from brain.core.embeddings import Embedder, EmbeddingSpace
 from brain.core.engine_env import Env
 from brain.core.job_types import Job
 from brain.core.pipeline_trigger import trigger_payload
@@ -26,68 +26,63 @@ from brain.extraction import extract_job
 from brain.permissions.evaluator import freshness_from_settings
 from brain.permissions.index_terms_policy import TERMS_VERSION
 from brain.search import index_ledger as ledger
+from brain.search import index_locks as locks
 from brain.search import index_mapping_policy as mapping
 from brain.search.index_content import Content, asset_content
 from brain.search.index_writer import Writer
 from brain.search.opensearch_client import OpenSearchClient
-from brain.search.search_errors import IndexBusy, IndexStale
+from brain.search.search_errors import IndexRejected, IndexStale
+
+logger = logging.getLogger(__name__)
 
 JOB_KIND = "index"
 JOB_AFTER = extract_job.JOB_KIND
 PAGE: Final = 500
 # Documents held in memory before they are written.
 GROUP_CHUNKS: Final = 2_000
-LOCK_TIMEOUT_SECONDS: Final = 30.0
-_LOCK_DOMAIN: Final = b"brain-search-index\x00"
 
 
-def lock_key(source_id: UUID) -> int:
-    """The advisory lock of a source's index job: 64 signed bits."""
-    digest = hashlib.sha256(_LOCK_DOMAIN + source_id.bytes).digest()
-    return int.from_bytes(digest[:8], "big", signed=True)
-
-
-@contextlib.asynccontextmanager
-async def _source_lock(conn: ledger.Conn, source_id: UUID) -> AsyncIterator[None]:
-    key = lock_key(source_id)
-    busy = False
-    try:
-        try:
-            async with conn.transaction():
-                await conn.execute(
-                    "SELECT set_config('lock_timeout', %s, true)",
-                    (f"{round(LOCK_TIMEOUT_SECONDS * 1000)}ms",),
-                )
-                await conn.execute("SELECT pg_advisory_lock(%s)", (key,))
-        except psycopg.errors.LockNotAvailable:
-            busy = True
-        if busy:
-            raise IndexBusy
-        yield
-    finally:
-        if not busy:
-            try:
-                async with conn.transaction():
-                    await conn.execute("SELECT pg_advisory_unlock(%s)", (key,))
-            except psycopg.Error:
-                await conn.close()  # the lock goes with the session, never back to the pool
-
-
-async def _ensure_index(env: Env, client: OpenSearchClient, embedder: Embedder | None) -> str:
-    """The physical index to write to, created if there is no alias yet; ``IndexStale`` when the
-    alias or the index's ``_meta`` is not what this configuration would have built."""
+async def _ensure_index(
+    env: Env, conn: ledger.Conn, client: OpenSearchClient, embedder: Embedder | None
+) -> str:
+    """The physical index to write to, a new generation if there is no alias yet; ``IndexStale``
+    when the alias or the index's ``_meta`` is not what this configuration would have built."""
     space = None if embedder is None else embedder.space
     alias = env.settings.search_index
-    name = mapping.index_name(alias, space)
     targets = await client.alias_targets(alias)
     if not targets:
-        body = mapping.index_body(space, env.settings.search_index_replicas)
-        await client.create_index(name, body)
-        await client.put_alias(name, alias)
-        targets = await client.alias_targets(alias)
-    if targets != [name] or await client.meta(name) != mapping.index_meta(space):
+        async with locks.create_lock(conn):
+            targets = await client.alias_targets(alias)
+            if not targets:
+                name = new_generation(env, space)
+                body = mapping.index_body(space, env.settings.search_index_replicas)
+                await client.create_index(name, body, exists_ok=False)
+                try:
+                    await client.put_alias(name, alias)
+                except IndexRejected:  # refused, so nothing names it: none piles up per attempt
+                    await client.delete_index(name)
+                    raise
+                logger.warning("search_index_created", extra={"fields": {"index": name}})
+                targets = await client.alias_targets(alias)
+    if not await is_usable(client, alias, targets, space):
         raise IndexStale
-    return name
+    return targets[0]
+
+
+def new_generation(env: Env, space: EmbeddingSpace | None) -> str:
+    """A name for a physical index created now."""
+    alias = env.settings.search_index
+    return mapping.generation_name(alias, space, env.clock(), secrets.token_hex(3))
+
+
+async def is_usable(
+    client: OpenSearchClient, alias: str, targets: list[str], space: EmbeddingSpace | None
+) -> bool:
+    """Whether ``targets``, the indexes of ``alias``, are one current index of ``space``."""
+    space_key = None if space is None else space.key
+    if len(targets) != 1 or not mapping.is_current_index(alias, space_key, targets[0]):
+        return False
+    return await client.meta(targets[0]) == mapping.index_meta(space)
 
 
 async def _remove_departed(writer: Writer) -> None:
@@ -145,20 +140,43 @@ async def _write_pending(writer: Writer, embedder: Embedder | None) -> None:
         after = page[-1].asset_id
 
 
-async def _index_source(
+def writer_for(
+    env: Env,
+    conn: ledger.Conn,
+    client: OpenSearchClient,
+    source_id: UUID,
+    connector_type: str,
+    index: str,
+) -> Writer:
+    """The writer of one source into ``index``, with the source's terms layout."""
+    window = freshness_from_settings(env.settings).window(connector_type)
+    layout = f"{TERMS_VERSION}:{int(window.total_seconds())}"
+    return Writer(env, conn, client, source_id, index, layout)
+
+
+async def write_source(writer: Writer, embedder: Embedder | None) -> None:
+    """Make the writer's index follow the catalog for its source."""
+    await _remove_departed(writer)
+    await _write_pending(writer, embedder)
+
+
+async def index_source(
     env: Env, embedder: Embedder | None, client: OpenSearchClient, source_id: UUID
 ) -> None:
-    async with env.connect() as conn:  # holds the lock; a second one is the store's, if it asks
+    """The index job of one source. While a rebuild holds the index it does nothing: the
+    rebuild's catch-up does this work."""
+    async with env.connect() as conn:  # holds the locks; a second one is the store's, if it asks
         connector_type = await ledger.source_type(conn, source_id)
         if connector_type is None:
             return
-        async with _source_lock(conn, source_id):
-            index = await _ensure_index(env, client, embedder)
-            window = freshness_from_settings(env.settings).window(connector_type)
-            layout = f"{TERMS_VERSION}:{int(window.total_seconds())}"
-            writer = Writer(env, conn, client, source_id, index, layout)
-            await _remove_departed(writer)
-            await _write_pending(writer, embedder)
+        async with locks.shared_index_lock(conn) as granted:
+            if not granted:
+                logger.info("index_deferred", extra={"fields": {}})
+                return
+            async with locks.source_lock(conn, source_id):
+                index = await _ensure_index(env, conn, client, embedder)
+                writer = writer_for(env, conn, client, source_id, connector_type, index)
+                await write_source(writer, embedder)
 
 
 def build_handler(
@@ -167,6 +185,6 @@ def build_handler(
     """The handler of ``index`` jobs; without an embedder the index has no vectors."""
 
     async def handle(job: Job) -> None:
-        await _index_source(env, embedder, client, trigger_payload(job).source_id)
+        await index_source(env, embedder, client, trigger_payload(job).source_id)
 
     return handle

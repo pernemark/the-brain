@@ -1,5 +1,5 @@
 """The calls to OpenSearch, over ``httpx``: the indexer's (``docs/work/M08-3.md`` 9) and the
-document query's (``docs/work/M08-4.md`` 8).
+document query's (``docs/work/M08-4.md`` 8) and the rebuild's (``docs/work/M08-9.md`` 3).
 
 No redirect is followed, no proxy of the environment is used, and a response is read with a bound.
 Errors have fixed text and never hold anything of a response: ``IndexUnavailable`` for a
@@ -42,6 +42,12 @@ def _meta(found: object) -> object:
 def _error_type(answer: dict[str, Any]) -> object:
     error = answer.get("error")
     return error.get("type") if isinstance(error, dict) else None
+
+
+def _all_shards(status: int, answer: dict[str, Any]) -> None:
+    shards = answer.get("_shards")
+    if status != 200 or not isinstance(shards, dict) or shards.get("failed") != 0:
+        raise IndexRejected
 
 
 def _missing_ids(actions: list[bulk_calc.Action], answer: dict[str, Any]) -> set[str]:
@@ -111,10 +117,12 @@ class OpenSearchClient:
             raise failure  # outside the handler: the cause, with its URL, is not chained
         return status, bytes(received)
 
-    async def create_index(self, name: str, body: dict[str, Any]) -> None:
-        """Create ``name``; an index that already exists is left as it is."""
+    async def create_index(self, name: str, body: dict[str, Any], *, exists_ok: bool) -> None:
+        """Create ``name``. With ``exists_ok`` an index that already exists is left as it is."""
         status, content = await self._call("PUT", f"/{name}", json.dumps(body).encode())
-        if status != 200 and not (status == 400 and _error_type(_parse(content)) == _EXISTS):
+        if status == 200:
+            return
+        if not (exists_ok and status == 400 and _error_type(_parse(content)) == _EXISTS):
             raise IndexRejected
 
     async def put_alias(self, index: str, alias: str) -> None:
@@ -130,6 +138,42 @@ class OpenSearchClient:
         if status != 200:
             raise IndexRejected
         return sorted(_parse(content))
+
+    async def alias_indexes(self, alias: str) -> list[str]:
+        """Every index whose name starts ``<alias>-m``; the caller decides which are its own."""
+        status, content = await self._call("GET", f"/{alias}-m*/_alias")
+        if status != 200:
+            raise IndexRejected
+        return sorted(_parse(content))
+
+    async def switch_alias(self, index: str, alias: str) -> None:
+        """Move ``alias`` to ``index`` alone, in one atomic request."""
+        actions = [
+            {"remove": {"index": "*", "alias": alias}},
+            {"add": {"index": index, "alias": alias}},
+        ]
+        status, _ = await self._call("POST", "/_aliases", json.dumps({"actions": actions}).encode())
+        if status != 200:
+            raise IndexRejected
+
+    async def delete_index(self, name: str) -> None:
+        """Delete the index ``name``; one that is not there is accepted."""
+        status, _ = await self._call("DELETE", f"/{name}")
+        if status not in (200, 404):
+            raise IndexRejected
+
+    async def refresh(self, index: str) -> None:
+        status, content = await self._call("POST", f"/{index}/_refresh")
+        _all_shards(status, _parse(content))
+
+    async def count(self, index: str) -> int:
+        """The documents of ``index`` as of its last refresh."""
+        status, content = await self._call("GET", f"/{index}/_count")
+        answer = _parse(content)
+        _all_shards(status, answer)
+        if type(found := answer.get("count")) is not int:
+            raise IndexRejected
+        return found
 
     async def meta(self, index: str) -> object:
         """The ``_meta`` of the mapping of ``index``."""

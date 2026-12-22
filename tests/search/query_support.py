@@ -1,8 +1,6 @@
 """Searching a world's index (M08-4): the published index, recorded and scripted transports.
 
-M08-3's job names its index without a generation (``docs/work/M08-9.md`` 1), which the query
-refuses. :func:`publish` copies it into a generation index and moves the alias, as the rebuild
-will; it does nothing once the job itself names a generation. Synthetic data only.
+Synthetic data only.
 """
 
 from __future__ import annotations
@@ -34,20 +32,11 @@ def generation(alias: str, space: EmbeddingSpace | None = None) -> str:
 
 
 async def publish(world: World, space: EmbeddingSpace | None = None) -> str:
-    """The alias's index, as a generation of its space."""
-    (old,) = map(str, (await world.call("GET", f"/_alias/{world.alias}")).json())
-    if mapping.is_current_index(world.alias, None if space is None else space.key, old):
-        return old
-    new = generation(world.alias, space)
-    await create(world, new, space)
-    copy = {"source": {"index": old}, "dest": {"index": new}}
-    await world.call("POST", f"/{old}/_refresh")
-    copied = await world.call("POST", "/_reindex?refresh=true", copy)
-    assert copied.status_code == 200, copied.text
-    assert copied.json()["failures"] == []
-    await point(world, new)
-    await world.call("DELETE", f"/{old}")
-    return new
+    """The index the job made behind the alias, refreshed: a generation of ``space``."""
+    await world.refresh()
+    index = await world.index()
+    assert mapping.is_current_index(world.alias, None if space is None else space.key, index)
+    return index
 
 
 async def create(world: World, name: str, space: EmbeddingSpace | None = None) -> None:

@@ -143,22 +143,22 @@ async def test_one_lookup_with_exactly_the_git_ids(tmp_path: Path) -> None:
     view = Counting()
     source = viewed(built.source, view)
     first = await built.connector.changes(source, None)
-    assert view.lookups == []  # the repository change and the sync: no Git change yet
+    assert view.lookups == [(f"repo/{REPO}",)]  # the repository change (M05-16) and the sync
     listed = await built.connector.changes(source, first.next_checkpoint)
     git_ids = [c.external_id for c in listed.changes if is_git(c)]
     assert len(listed.changes) > len(git_ids) == 3  # two threads share the batch
-    assert view.lookups == [tuple(git_ids)]
+    assert view.lookups[1:] == [tuple(git_ids)]
     assert all(c.change_key.startswith("gh2:") for c in listed.changes if is_git(c))
 
 
-async def test_no_lookup_without_git_changes(tmp_path: Path) -> None:
+async def test_no_lookup_of_threads_without_git_changes(tmp_path: Path) -> None:
     await repository(tmp_path / f"{REPO}.git", [{b"a.md": b"a\n"}])
     built = with_threads(tmp_path)
     await drain(built.connector, built.source)
     view = Counting()
     batches = await drain(built.connector, viewed(built.source, view))
     changes = [c for batch in batches for c in batch.changes]
-    assert view.lookups == []
+    assert view.lookups == [(f"repo/{REPO}",)]  # the repository change's (M05-16)
     assert [c.external_id for c in changes] == [
         f"repo/{REPO}",
         f"repo/{REPO}/issue/1",
@@ -208,7 +208,7 @@ async def test_first_sync_of_many_files_looks_up_each_batch(tmp_path: Path) -> N
     while not batches or not batches[-1].complete:
         before = len(view.lookups)
         batch = await built.connector.changes(source, checkpoint)
-        ids = tuple(c.external_id for c in batch.changes if is_git(c))
+        ids = tuple(c.external_id for c in batch.changes)  # the repository change's (M05-16) too
         assert view.lookups[before:] == ([ids] if ids else [])
         assert len(ids) <= CHANGES_PER_BATCH
         assert all(c.change_key.startswith("gh2:") for c in batch.changes if is_git(c))
