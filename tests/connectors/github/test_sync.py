@@ -44,6 +44,7 @@ from tests.connectors.github.sync_support import (
     config,
     entries,
     fixture,
+    no_threads,
     ok,
     org_exchanges,
     org_object,
@@ -88,7 +89,7 @@ async def test_discover_items_and_collections(tmp_path: Path) -> None:
         remotes[git_url(name_of(value["id"]), owner=owner)] = path
     built = git_run(
         tmp_path,
-        [*fixture("two_organisations.json"), *checks(*records)],
+        [*fixture("two_organisations.json"), *checks(*records), *no_threads(*records)],
         remotes,
         settings=config(orgs=TWO_ORGS),
     )

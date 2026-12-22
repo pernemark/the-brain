@@ -32,6 +32,7 @@ READ_AT = "the GitHub permission read time is not valid"
 UNREADABLE = "a GitHub record the permissions need could not be read"
 OUT_OF_SCOPE = "the GitHub repository is outside the configured organisations"
 ITEM_ID = "the GitHub item id is not one this connector serves"
+THREAD = "the GitHub issue or pull request could not be bound to its repository"
 
 MESSAGES: tuple[str, ...] = (
     HOST,
@@ -55,6 +56,7 @@ MESSAGES: tuple[str, ...] = (
     UNREADABLE,
     OUT_OF_SCOPE,
     ITEM_ID,
+    THREAD,
 )
 
 

@@ -93,6 +93,30 @@ def tree_url(login: str = ORG, api: str = API, page: int = 1) -> str:
     return url if page == 1 else f"{url}&page={page}"
 
 
+THREADS_QUERY = "state=all&sort=created&direction=asc&per_page=100"
+
+
+def issues_url(repository_id: int, api: str = API, page: int = 1) -> str:
+    url = f"{api}/repositories/{repository_id}/issues?{THREADS_QUERY}"
+    return url if page == 1 else f"{url}&page={page}"
+
+
+def pulls_url(repository_id: int, api: str = API, page: int = 1) -> str:
+    url = f"{api}/repositories/{repository_id}/pulls?{THREADS_QUERY}"
+    return url if page == 1 else f"{url}&page={page}"
+
+
+def no_threads(*values: dict[str, Any], api: str = API, times: int = 1) -> list[Exchange]:
+    """Empty issues and pulls listings (M05-8) of each record that is not disabled."""
+    found: list[Exchange] = []
+    for value in values:
+        if value.get("disabled") is not True:
+            found.append(ok(pulls_url(value["id"], api), [], times=times))
+            if value.get("has_issues") is not False:
+                found.append(ok(issues_url(value["id"], api), [], times=times))
+    return found
+
+
 def link(target: str, rel: str = "next") -> tuple[str, str]:
     return ("Link", f'<{target}>; rel="{rel}"')
 

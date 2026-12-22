@@ -1,0 +1,29 @@
+{
+  "synthetic": true,
+  "exchanges": [
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/101",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "{\"id\":101,\"name\":\"alpha\",\"owner\":{\"login\":\"synthetic-org\",\"id\":500,\"type\":\"Organization\"},\"private\":true,\"visibility\":\"private\",\"disabled\":false,\"archived\":false,\"description\":\"Synthetic repository alpha\",\"default_branch\":\"main\",\"updated_at\":\"2026-05-01T10:00:00Z\",\"pushed_at\":\"2026-05-01T10:00:00Z\",\"html_url\":\"https://example.test/synthetic-org/alpha\"}"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/101/issues/5",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "{\"id\":900105,\"number\":5,\"title\":\"Moved issue\",\"state\":\"open\",\"locked\":false,\"updated_at\":\"2026-05-02T10:00:00Z\",\"closed_at\":null,\"body\":\"Moved body LEAK-CANARY-GH-MOVED\",\"user\":{\"login\":\"synthetic-user-1\",\"id\":1},\"labels\":[{\"name\":\"synthetic-bug\"},{\"name\":\"synthetic-docs\"}],\"comments\":3,\"repository_url\":\"https://api.github.com/repos/synthetic-org/beta\",\"url\":\"https://api.github.com/repos/synthetic-org/beta/issues/5\",\"html_url\":\"https://example.test/synthetic-org/beta/issues/5\"}"
+    }
+  ]
+}

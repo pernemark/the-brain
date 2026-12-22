@@ -1,11 +1,13 @@
-"""``GitHubConnector``: repository, file and commit items of the configured organisations
-(``docs/work/M05-3.md`` decisions 6 to 10, ``docs/work/M05-4.md``).
+"""``GitHubConnector``: repository, file, commit, issue and pull request items of the configured
+organisations (``docs/work/M05-3.md`` decisions 6 to 10, ``docs/work/M05-4.md``,
+``docs/work/M05-8.md``).
 
 One collection per repository, ``repo/<id>``, holding the repository item ``repo/<id>``, the
 files of its default branch ``repo/<id>/file/<E(path)>`` (or ``file-sha256``), its most recent
-commits ``repo/<id>/commit/<sha>`` and, when its files are not listed, the marker
-``repo/<id>/tree``. Each contract method parses the settings first (no I/O), then works through
-one client built for that call only, so the token is read at most once per call and nothing
+commits ``repo/<id>/commit/<sha>``, when its files are not listed the marker ``repo/<id>/tree``,
+and its issues ``repo/<id>/issue/<n>`` and pull requests ``repo/<id>/pull/<n>``. Each contract
+method parses the settings first (no I/O), then works through one client built for that call
+only, so the token is read at most once per call and nothing
 (record, listing, ETag, evidence) is kept on the instance between calls. The one exception is a
 GitHub App installation token (M05-5): each instance has one ``InstallationTokens`` cache, used
 by its default ``client_factory`` and its default ``git_credentials`` alike, so a valid token
@@ -14,12 +16,15 @@ secret.
 
 - ``discover``: every repository of the inventory; for each usable one, its Git part
   (``git_items.discovered_git``): one checked sync, then its files and commit window, or the
-  marker with its reason.
+  marker with its reason; then its issues and pull requests (``thread_listings``), unless it is
+  disabled. Any listing error raises, so nothing is listed.
 - ``changes``: one pass for the whole connector in the ``v3`` checkpoint grammar
   (``changes_pass``, ``pass_policy``).
-- ``fetch``: by id form (``item_ids_policy``, ``item_fetch``).
-- ``permissions``: :func:`repository_permissions` of the repository the id names, for every known
-  form; any other id is unknown, before any request.
+- ``fetch``: by id form (``item_ids_policy``; ``item_fetch``, or ``thread_reads.fetch_thread``
+  for a thread).
+- ``permissions``: for a thread, ``thread_reads.thread_permissions`` (bound to its repository
+  first); for every other known form, :func:`repository_permissions` of the repository the id
+  names; any other id is unknown, before any request.
 
 The repository view and repository content are untrusted data: no URL in them is followed.
 """
@@ -44,6 +49,14 @@ from brain.connectors.github.item_fetch import GONE, fetch_item
 from brain.connectors.github.pass_policy import START
 from brain.connectors.github.principal_ids_policy import CONNECTOR_TYPE, NAMESPACE
 from brain.connectors.github.sync_config_policy import parse_settings
+from brain.connectors.github.thread_listings import (
+    Tally,
+    discovered_item,
+    repository_threads,
+    thread_facts,
+)
+from brain.connectors.github.thread_policy import ThreadId
+from brain.connectors.github.thread_reads import fetch_thread, thread_permissions
 from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
@@ -68,7 +81,8 @@ def platform_clock() -> datetime:
 
 
 class GitHubConnector:
-    """GitHub repositories, their default branches' files and commits (spec section 3)."""
+    """GitHub repositories, their default branches' files and commits, their issues and pull
+    requests (spec section 3)."""
 
     connector_type = CONNECTOR_TYPE
     principal_namespaces = frozenset({NAMESPACE})
@@ -103,6 +117,7 @@ class GitHubConnector:
         client = self._client_factory(source)
         credentials = self._git_credentials(source, settings)
         found = await inventory(client, settings)
+        tally = Tally()
         collections: list[DiscoveredCollection] = []
         items: list[DiscoveredItem] = []
         for repository in found:
@@ -120,6 +135,11 @@ class GitHubConnector:
             items += await discovered_git(
                 source, client, repository, git, credentials, settings.web_origin
             )
+            if described.usable:
+                listed = await repository_threads(client, repository)
+                tally.add(len(listed))
+                web = settings.web_origin
+                items += [discovered_item(thread_facts(described.path, web, t)) for t in listed]
         return Discovery(collections, items)
 
     async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
@@ -134,6 +154,9 @@ class GitHubConnector:
         if item is None:
             raise ItemGone(GONE)
         client = self._client_factory(source)
+        thread = _thread(item)
+        if thread is not None:
+            return await fetch_thread(source, client, settings, thread, self._now)
         return await fetch_item(source, client, settings, item, item_ref, self._now)
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
@@ -142,4 +165,14 @@ class GitHubConnector:
         if item is None:
             raise fail.unknown(fail.ITEM_ID)
         client = self._client_factory(source)
+        thread = _thread(item)
+        if thread is not None:
+            return await thread_permissions(client, settings, thread, now=self._now)
         return await repository_permissions(client, settings, item.repository_id, now=self._now)
+
+
+def _thread(item: item_ids.ItemId) -> ThreadId | None:
+    """The thread of an ``issue`` or ``pull`` id, else None."""
+    if item.form == "issue" or item.form == "pull":
+        return ThreadId(item.form, item.repository_id, item.number)
+    return None
