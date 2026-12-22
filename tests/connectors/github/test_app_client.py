@@ -91,8 +91,9 @@ async def test_get_object_mints_then_gets() -> None:
 
 async def test_two_discovers_mint_once() -> None:
     exchanges = [
-        *org_exchanges([record(1001), record(1002)]),
-        *org_exchanges([record(1001), record(1002)]),
+        # Listed disabled: no Git part (M05-4); each repository adds its marker item.
+        *org_exchanges([record(1001, disabled=True), record(1002, disabled=True)]),
+        *org_exchanges([record(1001, disabled=True), record(1002, disabled=True)]),
         minted(),
     ]
     built = app_rig(exchanges, config=sync_app_config(config()))
@@ -103,7 +104,8 @@ async def test_two_discovers_mint_once() -> None:
     )
     first = await connector.discover(built.source)
     second = await connector.discover(built.source)
-    assert len(first.items) == len(second.items) == 2
+    assert len(first.items) == len(second.items) == 4
+    assert [item.ref.external_id for item in first.items][::2] == ["repo/1001", "repo/1002"]
     assert len(built.posts()) == 1
     assert len(built.gets()) == 4
     check_kinds(built)

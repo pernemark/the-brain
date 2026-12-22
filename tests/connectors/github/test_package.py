@@ -1,5 +1,5 @@
-"""M05-1 criterion 1, M05-2 criterion 11, M05-3 criterion 11 and M05-5 criterion 9: package,
-purity and interface of ``brain.connectors.github``."""
+"""M05-1 criterion 1, M05-2 criterion 11, M05-3 criterion 11, M05-5 criterion 9 and M05-4
+criterion 11: package, purity and interface of ``brain.connectors.github``."""
 
 from __future__ import annotations
 
@@ -62,7 +62,30 @@ REVEAL_FUNCTION = "load_key"
 # The connector's modules (M05-3): I/O through the client only, and no log records of their own.
 SYNC_MODULES = frozenset({"connector.py", "evidence_reads.py", "inventory.py", "sync_errors.py"})
 SYNC_STDLIB = PURE_STDLIB
-IO_MODULES = CLIENT_MODULES | SYNC_MODULES
+# The Git modules (M05-4): the mirror store through ``source.mirrors`` and the API through the
+# client only, no log records; ``git_auth`` takes the platform clock and sleep as defaults.
+GIT_MODULES = frozenset(
+    {
+        "changes_pass.py",
+        "git_auth.py",
+        "git_items.py",
+        "item_fetch.py",
+        "mirror_sync.py",
+        "tree_listing.py",
+    }
+)
+GIT_STDLIB = PURE_STDLIB | {"asyncio", "time"}
+# The pure modules M05-4 adds (``check_pure_modules`` above covers them by name).
+GIT_POLICIES = frozenset(
+    {
+        "git_path_policy.py",
+        "git_target_policy.py",
+        "item_ids_policy.py",
+        "media_policy.py",
+        "pass_policy.py",
+    }
+)
+IO_MODULES = CLIENT_MODULES | SYNC_MODULES | GIT_MODULES
 FORBIDDEN_NAMES = frozenset({"register", "ConnectorFactory", "Connector", "registered_types"})
 # The one connector class (M05-3 decision 10), defined in ``connector.py`` only.
 CONNECTOR_CLASS = ("connector.py", "GitHubConnector")
@@ -340,3 +363,42 @@ def test_connector_class_and_exports() -> None:
 def test_source_files_stay_small() -> None:
     for path in sorted(PACKAGE.glob("*.py")):
         assert len(path.read_text(encoding="utf-8").splitlines()) < 300, path.name
+
+
+def test_git_modules_import_only_connector_api_and_stdlib() -> None:
+    names = {name for name, _ in modules()}
+    assert names >= GIT_MODULES | GIT_POLICIES
+    assert {name for name, _ in pure_modules()} >= GIT_POLICIES
+    for name, tree in modules():
+        if name not in GIT_MODULES:
+            continue
+        for module in imported(tree):
+            allowed = (
+                module in GIT_STDLIB
+                or module in (CONNECTOR_API, OWN)
+                or module.startswith(OWN + ".")
+            )
+            assert allowed, f"{name} imports {module}"
+        assert "logging" not in imported(tree), f"{name} logs"
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                assert node.func.id not in {"open", "print", "__import__", "eval", "exec"}
+            if isinstance(node, ast.Attribute):
+                assert node.attr not in FOLDING_CALLS, f"{name} folds or normalises a value"
+                assert node.attr not in {"getLogger", "warning", "info", "debug", "error"}
+
+
+def test_git_exports() -> None:
+    for exported in (
+        "COMMIT_WINDOW",
+        "SYNCS_PER_BATCH",
+        "GitCredentials",
+        "TokenGitCredentials",
+        "AppGitCredentials",
+        "MirrorMoved",
+        "MirrorNotReady",
+        "RevisionMismatch",
+    ):
+        assert exported in github.__all__
+    assert github.COMMIT_WINDOW == 100
+    assert github.SYNCS_PER_BATCH == 50

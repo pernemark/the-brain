@@ -1,0 +1,201 @@
+"""Helpers of the M05-4 tests: synthetic Git repositories served by the real mirror store through
+its local transport (``brain.testing.fake_git.local_mirrors``), and API replays.
+
+Synthetic data only: repositories built in the test with ``make_repository`` (author
+``Synthetic Author``, fixed dates), served at ``https://github.com/synthetic-org/<name>.git`` and
+``https://ghes.example.test:8443/synthetic-org/<name>.git``; the API hosts ``api.github.com`` and
+``ghes.example.test`` are replayed and never reached. Every Git-backed test needs ``git`` 2.37 or
+later (``tests.core.git_support.need_git``): without it it skips locally and fails with ``CI=true``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+
+from brain.connectors.github import GitHubClient, GitHubConnector
+from brain.connectors.github.git_auth import GitCredentialsFactory
+from brain.core.connector_api import (
+    Credential,
+    Discovery,
+    ItemRef,
+    Mirror,
+    MirrorStore,
+    Source,
+    SourceLimits,
+)
+from brain.testing.fake_fetch import Exchange, ReplayTransport, replay_fetcher
+from brain.testing.fake_git import Commit, Content, local_mirrors, make_repository
+from tests.connectors.github.rest_support import Clock, Reads, ok
+from tests.connectors.github.sync_support import (
+    API,
+    ORG,
+    Ticks,
+    config,
+    org_exchanges,
+    record,
+    repo_url,
+)
+from tests.core.git_support import need_git
+
+WEB = "https://github.com"
+GHES_API = "https://ghes.example.test:8443/api/v3"
+GHES_WEB = "https://ghes.example.test:8443"
+Snapshot = Mapping[bytes, Content] | Commit
+
+
+@pytest.fixture
+def git() -> None:
+    need_git()
+
+
+def git_url(name: str, web: str = WEB, owner: str = ORG) -> str:
+    return f"{web}/{owner}/{name}.git"
+
+
+def name_of(repository_id: int) -> str:
+    return f"synthetic-repo-{repository_id}"
+
+
+async def repository(path: Path, commits: Sequence[Snapshot], branch: str = "main") -> list[str]:
+    """A synthetic bare repository at ``path``; its commit ids in order."""
+    return await make_repository(path, list(commits), branch=branch)
+
+
+def checks(*values: dict[str, Any], api: str = API, times: int = 1) -> list[Exchange]:
+    """The post-sync ``GET /repositories/{id}`` of each record."""
+    return [ok(repo_url(value["id"], api), value, times=times) for value in values]
+
+
+def listing(*values: dict[str, Any], api: str = API, times: int = 1) -> list[Exchange]:
+    """The organisation check, the listing of ``values`` and one post-sync check each (the
+    disabled ones get none), ``times`` times."""
+    found: list[Exchange] = []
+    for _ in range(times):
+        found += org_exchanges(list(values), api=api)
+        found += checks(*(value for value in values if value.get("disabled") is False), api=api)
+    return found
+
+
+@dataclass
+class GitRig:
+    transport: ReplayTransport
+    source: Source
+    connector: GitHubConnector
+    ticks: Ticks
+    reads: Reads
+    clock: Clock
+    store: MirrorStore
+    root: Path
+    remotes: dict[str, Path] = field(default_factory=dict)
+
+    def urls(self) -> list[str]:
+        return self.transport.urls_asked()
+
+    async def mirror(self, repository_id: int) -> Mirror | None:
+        return await self.store.open(f"r{repository_id}")
+
+
+def git_run(
+    tmp_path: Path,
+    exchanges: list[Exchange] | ReplayTransport,
+    remotes: Mapping[str, Path] | None = None,
+    *,
+    settings: dict[str, Any] | None = None,
+    max_item_bytes: int | None = None,
+    reads: Reads | None = None,
+    git_credentials: GitCredentialsFactory | None = None,
+    connector: Callable[[Callable[[Source], GitHubClient], Ticks], GitHubConnector] | None = None,
+    source_id: UUID | None = None,
+    **store_settings: Any,
+) -> GitRig:
+    """A source with a replayed API and the real mirror store over ``remotes``."""
+    transport = exchanges if isinstance(exchanges, ReplayTransport) else ReplayTransport(exchanges)
+    chosen = source_id or uuid4()
+    fetcher = replay_fetcher(transport, source_id=chosen)
+    root = tmp_path / f"mirrors-{chosen.hex[:8]}"
+    root.mkdir(exist_ok=True)
+    served = dict(remotes or {})
+    store = local_mirrors(chosen, root, served, **store_settings)
+    reads = reads or Reads()
+    given = config() if settings is None else settings
+    limits = SourceLimits() if max_item_bytes is None else SourceLimits(max_item_bytes)
+    source = Source(chosen, "github", given, reads.reader(), limits, fetcher, store)
+    clock = Clock()
+    ticks = Ticks(transport=transport)
+
+    def client(built: Source) -> GitHubClient:
+        return GitHubClient(built, clock=clock, sleep=clock.sleep)
+
+    if connector is not None:
+        built_connector = connector(client, ticks)
+    else:
+        built_connector = GitHubConnector(
+            now=ticks, client_factory=client, git_credentials=git_credentials
+        )
+    return GitRig(transport, source, built_connector, ticks, reads, clock, store, root, served)
+
+
+@dataclass
+class SyncRecorder:
+    """A wrapper around ``MirrorStore.sync`` (monkeypatched on the class in a test) that records
+    each call and can run ``after`` right after a sync returns."""
+
+    calls: list[tuple[str, str, tuple[str, ...], Credential | None]] = field(default_factory=list)
+    after: Callable[[MirrorStore, str], Awaitable[None]] | None = None
+    before: Callable[[MirrorStore, str], Awaitable[None]] | None = None
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        original = MirrorStore.sync
+        recorder = self
+
+        async def sync(
+            store: MirrorStore,
+            key: str,
+            url: str,
+            *,
+            branches: list[str] | tuple[str, ...],
+            credential: Credential | None = None,
+        ) -> dict[str, str | None]:
+            recorder.calls.append((key, url, tuple(branches), credential))
+            if recorder.before is not None:
+                await recorder.before(store, key)
+            heads = await original(store, key, url, branches=branches, credential=credential)
+            if recorder.after is not None:
+                await recorder.after(store, key)
+            return heads
+
+        monkeypatch.setattr(MirrorStore, "sync", sync)
+
+    def keys(self) -> list[str]:
+        return [call[0] for call in self.calls]
+
+
+def items_of(found: Discovery, repository_id: int) -> dict[str, Any]:
+    """The items of ``repository_id`` by external id (its repository item left out)."""
+    prefix = f"repo/{repository_id}/"
+    return {
+        item.ref.external_id: item
+        for item in found.items
+        if item.ref.external_id.startswith(prefix)
+    }
+
+
+def file_ref(found: Discovery, external_id: str) -> ItemRef:
+    (item,) = (item for item in found.items if item.ref.external_id == external_id)
+    return item.ref
+
+
+def git_record(repository_id: int, **extra: Any) -> dict[str, Any]:
+    """A repository record that is synced (``disabled`` False, ``default_branch`` ``main``)."""
+    return record(repository_id, **extra)
+
+
+def off(repository_id: int, **extra: Any) -> dict[str, Any]:
+    """A disabled repository record: listed and reported, never synced."""
+    return record(repository_id, disabled=True, **extra)

@@ -133,7 +133,8 @@ def test_refused_by_credentials_for() -> None:
 
 
 def _discover_exchanges() -> list[Exchange]:
-    return org_exchanges([record(1001), record(1002)])
+    # Listed disabled: no Git part (M05-4), so only the REST client mints.
+    return org_exchanges([record(1001, disabled=True), record(1002, disabled=True)])
 
 
 async def test_two_connectors_do_not_share_a_cache() -> None:

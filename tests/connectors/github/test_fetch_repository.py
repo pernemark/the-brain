@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from brain.connectors.github.connector import MEDIA_TYPE
+from brain.connectors.github.item_fetch import REPOSITORY_MEDIA_TYPE as MEDIA_TYPE
 from brain.connectors.github.repository_policy import revision
 from brain.core.connector_api import (
     ItemDenied,
