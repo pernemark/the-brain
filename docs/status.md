@@ -46,7 +46,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M04-13 | #160 | `core` | - | - | make tests/connectors a package and guard test package parents (added after the M04-1 Architect review, PR #154) |
 | M04-14 | #180 | `core` | M02-12 | - | replay-present kit rule for snapshot sources (added after the M04-4 Architect review, PR #179) |
 | M04-15 | #237 | `core` | M02-12, M04-14 | - | known items of a source for its connector, in the engine and the kit (added after the M04-8 prepare, PR #235; M04-8 depends on it) |
-| M04-17 | #261 | `core` | M04-14 | - | kit accepts `ItemDenied` for a deleted id the step lists as denied (added after M04-5's stop, PR #256; `docs/work/M04-5.md` amendment of 2026-12-22) |
+| M04-17 | #261 | `core` | M04-14, M04-5 | - | kit accepts `ItemDenied` for a deleted id the step lists as denied (added after M04-5's stop, PR #256; `docs/work/M04-5.md` amendment of 2026-12-22) |
 | M05-1 | #62 | `connector/github` | M02-7, M02-12, M02-15 | yes | repository and team permission mapping to github: principals |
 | M05-2 | #63 | `connector/github` | M04-1, M02-7, M02-12, M02-15, M04-13 | yes | REST client over the guarded fetch layer with token auth |
 | M05-3 | #64 | `connector/github` | M05-1, M05-2, M02-7, M02-12, M02-15 | yes | discover and changes for repositories and their renames |
