@@ -4,8 +4,9 @@
 # or after the dev stack and `eval "$(scripts/dev/test-env.sh)"`:
 #   scripts/dev/check-test-env.sh [--no-zoekt-index]
 # - Tika: GET /version answers 200;
-# - Zoekt: GET /healthz answers 200 (and BRAIN_TEST_ZOEKT_INDEX_DIR is a directory, unless
-#   --no-zoekt-index: the dev stack keeps its index in a named volume and has no such variable);
+# - Zoekt: GET /healthz answers 200 (and BRAIN_TEST_ZOEKT_INDEX_DIR is a directory and
+#   BRAIN_TEST_ZOEKT_SPOOL_DIR, the indexer's spool, a directory of yours with mode 0700, not a link,
+#   unless --no-zoekt-index: the dev stack keeps both in named volumes and has no such variables);
 # - Samba: a login with the account and the password FILE lists the share, from a throw-away client
 #   container (the image the stack's `samba` service uses) on the host network, so the published
 #   loopback port is what is tested. The password never reaches a command line or the output.
@@ -31,7 +32,7 @@ fail() {
 
 names=(BRAIN_TEST_SMB_HOST BRAIN_TEST_SMB_PORT BRAIN_TEST_SMB_SHARE BRAIN_TEST_SMB_USER
   BRAIN_TEST_SMB_PASSWORD_FILE BRAIN_TEST_TIKA_URL BRAIN_TEST_ZOEKT_URL)
-if [ "$need_index" = true ]; then names+=(BRAIN_TEST_ZOEKT_INDEX_DIR); fi
+if [ "$need_index" = true ]; then names+=(BRAIN_TEST_ZOEKT_INDEX_DIR BRAIN_TEST_ZOEKT_SPOOL_DIR); fi
 for name in "${names[@]}"; do
   [ -n "${!name:-}" ] || fail "$name is not set"
 done
@@ -45,6 +46,10 @@ esac
 [ -s "$BRAIN_TEST_SMB_PASSWORD_FILE" ] || fail "BRAIN_TEST_SMB_PASSWORD_FILE is not a non-empty file"
 if [ "$need_index" = true ]; then
   [ -d "$BRAIN_TEST_ZOEKT_INDEX_DIR" ] || fail "BRAIN_TEST_ZOEKT_INDEX_DIR is not a directory"
+  if [ -L "$BRAIN_TEST_ZOEKT_SPOOL_DIR" ] || [ ! -d "$BRAIN_TEST_ZOEKT_SPOOL_DIR" ] || [ ! -O "$BRAIN_TEST_ZOEKT_SPOOL_DIR" ] ||
+    [ "$(stat -c %a "$BRAIN_TEST_ZOEKT_SPOOL_DIR")" != 700 ]; then
+    fail "BRAIN_TEST_ZOEKT_SPOOL_DIR is not a directory of yours with mode 0700"
+  fi
 fi
 [ "$failed" -eq 0 ] || exit 1
 

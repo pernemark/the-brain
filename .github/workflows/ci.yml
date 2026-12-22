@@ -18,7 +18,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      # Tests of the checks below and of the secrets script (plain bash and jq, no Docker).
+      # Tests of the checks below, of the secrets script and of the Zoekt archive indexer with a stub
+      # zoekt-archive-index (plain bash, dash and jq, no Docker).
       - name: Script tests
         run: |
           set -euo pipefail
@@ -27,6 +28,7 @@ jobs:
           scripts/dev/test-check-compose-services.sh
           scripts/dev/test-check-jvm-heaps.sh
           scripts/dev/test-make-dev-secrets.sh
+          scripts/dev/test-zoekt-indexer.sh
       - name: Build the image
         run: docker build -t brain:dev .
       # Plants sentinel files in secrets/ and as .env.*, builds a probe image of the build context
@@ -69,7 +71,8 @@ jobs:
           set -euo pipefail
           docker compose --profile tools config --images | scripts/dev/check-pinned-images.sh
       # The configuration, before anything starts: healthchecks, pinned tags, loopback ports, memory
-      # and CPU limits, no privileged or host-network service, no container_name, no secret variable.
+      # and CPU limits, no privileged service or shared namespace, no container_name, no secret
+      # variable, and the allowlists of services, service keys and mounts (M08-10 decision 6).
       - name: Compose configuration check
         run: |
           set -euo pipefail
@@ -92,6 +95,24 @@ jobs:
           # The service reads its secrets from files under /run/secrets (the value is not printed).
           docker compose exec -T brain python -c \
             "import pathlib; assert pathlib.Path('/run/secrets/database_password').read_text().strip()"
+      # The one-shots exited 0, the worker started only after `migrate` finished, reads its secrets
+      # from files and logged worker_started (M08-10 criteria 2 and 3).
+      - name: One-shots and the worker
+        run: |
+          set -euo pipefail
+          docker compose ps -a
+          for service in migrate s3-init spool-init; do
+            id="$(docker compose ps -aq "$service")"
+            test -n "$id"
+            test "$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$id")" = "exited 0"
+          done
+          finished="$(docker inspect -f '{{.State.FinishedAt}}' "$(docker compose ps -aq migrate)")"
+          started="$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -aq worker)")"
+          echo "migrate finished $finished, worker started $started"
+          test "$(date -d "$started" +%s%N)" -ge "$(date -d "$finished" +%s%N)"
+          docker compose exec -T worker python -c \
+            "import pathlib; assert pathlib.Path('/run/secrets/database_password').read_text().strip()"
+          docker compose logs --no-color worker | grep -q worker_started
       # The image carries migrations/: run them from the image against the Compose PostgreSQL, twice
       # (the second run applies nothing), and check /readyz again.
       - name: Run migrations from the image
@@ -105,15 +126,21 @@ jobs:
       # repository indexed by the profile tool and found through Zoekt's published port.
       - name: Samba, Tika and Zoekt stand-ins
         run: scripts/dev/smoke-stand-ins.sh
+      # The Zoekt archive indexer (M08-10 criteria 6 and 7): the spool is 2770 group 0 in the worker;
+      # a synthetic request written in the worker is indexed and found through Zoekt's port, then
+      # removed; `brain` has no spool and `zoekt` cannot write its index.
+      - name: Zoekt archive indexer
+        run: scripts/dev/smoke-zoekt-indexer.sh
       # Every container of the stack: published ports on 127.0.0.1 only, no environment variable that
       # looks like a secret (a *_FILE variable under /run/secrets is allowed), a memory and a CPU
-      # limit. `brain`, `tika` and `zoekt` have a read-only root file system.
+      # limit. The services below have a read-only root file system; `ps -a` includes the exited
+      # one-shots.
       - name: Container assertions (loopback ports, no secret variables, limits, read-only)
         run: |
           set -euo pipefail
           docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh --limits
-          for service in brain tika zoekt; do
-            docker inspect "$(docker compose ps -q "$service")" | scripts/dev/check-containers.sh --read-only --limits
+          for service in brain tika zoekt worker zoekt-indexer migrate spool-init; do
+            docker inspect "$(docker compose ps -aq "$service")" | scripts/dev/check-containers.sh --read-only --limits
           done
       # The generated Samba password is in no tracked file, `docker compose config`, `docker inspect`
       # or log. Reports found or not found, never the value.
@@ -126,7 +153,15 @@ jobs:
           docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.MemPerc}}' $(docker compose ps -q)
           docker stats --no-stream --format '{{.Name}} {{.MemPerc}}' $(docker compose ps -q) |
             awk '{ gsub("%", "", $2); if ($2 + 0 >= 95) { print "over 95% of its memory limit: " $1; bad = 1 } } END { exit bad }'
-      # Two test-services runs at once: both healthy on different ports, own passwords, nothing left.
+      # A clean stop of the worker (SIGTERM) exits 0 (M04-12 exit codes).
+      - name: The worker stops cleanly
+        run: |
+          set -euo pipefail
+          docker compose stop worker
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq worker)")" = 0
+          docker compose logs --no-color worker | grep -q worker_stopped
+      # Two test-services runs at once: both healthy on different ports, own passwords, own spools
+      # whose indexers index and remove a request, nothing left.
       - name: Test services, two runs at once
         run: scripts/dev/smoke-test-services.sh
       - name: Logs on failure
