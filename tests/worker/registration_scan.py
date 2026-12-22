@@ -39,34 +39,132 @@ def _assigned(node: ast.stmt) -> list[str]:
     return []
 
 
-def _imported_names(node: ast.stmt) -> list[str]:
-    if isinstance(node, ast.ImportFrom):
-        return [alias.asname or alias.name for alias in node.names]
-    return []
-
-
 # --- criterion 2: connectors ---------------------------------------------------------------------
+
+
+def _target_names(target: ast.expr) -> set[str]:
+    """The plain names a target (a name, or a tuple, list or starred target of them) binds."""
+    if isinstance(target, ast.Name):
+        return {target.id}
+    if isinstance(target, ast.Starred):
+        return _target_names(target.value)
+    if isinstance(target, ast.Tuple | ast.List):
+        return {name for element in target.elts for name in _target_names(element)}
+    return set()  # an attribute or a subscript binds no module name
+
+
+def _walrus_names(node: ast.AST) -> set[str]:
+    """The names bound by ``:=`` in an expression, outside any lambda."""
+    if isinstance(node, ast.Lambda):
+        return set()
+    names = _target_names(node.target) if isinstance(node, ast.NamedExpr) else set()
+    for child in ast.iter_child_nodes(node):
+        names |= _walrus_names(child)
+    return names
+
+
+def _pattern_names(pattern: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(pattern):
+        if isinstance(node, ast.MatchAs | ast.MatchStar) and node.name is not None:
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest is not None:
+            names.add(node.rest)
+    return names
+
+
+@dataclass
+class Bindings:
+    """The names a module binds at the top level, and whether a ``*`` import hides some."""
+
+    names: set[str] = field(default_factory=set)
+    star: bool = False
+
+
+def _header_expressions(
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+) -> list[ast.expr]:
+    """The decorators and the defaults (or bases and keywords) of a definition."""
+    if isinstance(node, ast.ClassDef):
+        return [*node.decorator_list, *node.bases, *(k.value for k in node.keywords)]
+    defaults = [d for d in node.args.kw_defaults if d is not None]
+    return [*node.decorator_list, *node.args.defaults, *defaults]
+
+
+def _bind_statement(node: ast.stmt, found: Bindings) -> None:
+    """Add what one statement binds at module level, and descend into its blocks (never into a
+    function or class body)."""
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        found.names.add(node.name)
+        for expr in _header_expressions(node):  # evaluated at module level
+            found.names |= _walrus_names(expr)
+        return
+    if isinstance(node, ast.TypeAlias):
+        found.names.add(node.name.id)
+        return
+    if isinstance(node, ast.Assign):
+        for target in node.targets:
+            found.names |= _target_names(target)
+    elif (isinstance(node, ast.AnnAssign) and node.value is not None) or isinstance(
+        node, ast.AugAssign | ast.For | ast.AsyncFor
+    ):
+        found.names |= _target_names(node.target)
+    elif isinstance(node, ast.Import):
+        for alias in node.names:
+            found.names.add(alias.asname or alias.name.split(".")[0])
+    elif isinstance(node, ast.ImportFrom):
+        for alias in node.names:
+            if alias.name == "*":
+                found.star = True
+            else:
+                found.names.add(alias.asname or alias.name)
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.expr):
+            found.names |= _walrus_names(child)
+        elif isinstance(child, ast.withitem):
+            found.names |= _walrus_names(child.context_expr)
+            if child.optional_vars is not None:
+                found.names |= _target_names(child.optional_vars)
+        elif isinstance(child, ast.ExceptHandler):
+            if child.name is not None:
+                found.names.add(child.name)
+            for inner in child.body:
+                _bind_statement(inner, found)
+        elif isinstance(child, ast.match_case):
+            found.names |= _pattern_names(child.pattern)
+            for inner in child.body:
+                _bind_statement(inner, found)
+        elif isinstance(child, ast.stmt):
+            _bind_statement(child, found)
+
+
+def module_bindings(body: list[ast.stmt]) -> Bindings:
+    """Every name bound at the top level of a module body, by whatever statement (decision 3 of
+    M04-5): the one rule for ``factory`` and ``CONNECTOR_TYPE``. ``del`` is not a binding, nor is
+    a use, an attribute target or a binding inside a function or class body."""
+    found = Bindings()
+    for node in body:
+        _bind_statement(node, found)
+    return found
 
 
 @dataclass(frozen=True)
 class ConnectorModule:
     has_type: bool
     has_factory: bool
+    star: bool = False
 
 
 def connector_modules(root: Path) -> dict[str, ConnectorModule]:
-    """Every ``<root>/connectors/*/connector.py``: whether it binds ``CONNECTOR_TYPE`` at the top
-    level (an assignment, or an import that binds the name) and defines a top-level ``factory``
-    (``def`` or ``async def``: a factory is registered whatever its form)."""
+    """Every ``<root>/connectors/*/connector.py``: whether it binds ``CONNECTOR_TYPE`` and
+    ``factory`` at the top level (``module_bindings``: a factory is registered whatever its form)
+    and whether a ``*`` import hides bindings from the scan."""
     found: dict[str, ConnectorModule] = {}
     for path in sorted((root / "connectors").glob("*/connector.py")):
-        body = _parse(path).body
-        names = {n for node in body for n in _assigned(node) + _imported_names(node)}
-        factory = any(
-            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == FACTORY
-            for node in body
+        bound = module_bindings(_parse(path).body)
+        found[module_name(root, path)] = ConnectorModule(
+            CONNECTOR_TYPE in bound.names, FACTORY in bound.names, bound.star
         )
-        found[module_name(root, path)] = ConnectorModule(CONNECTOR_TYPE in names, factory)
     return found
 
 
@@ -152,6 +250,8 @@ def connector_problems(root: Path) -> list[str]:
         root / "worker" / "connectors.py", f"{root.name}.worker"
     )
     for module, info in found.items():
+        if info.star:
+            problems.append(f"{module} has a star import: the scan cannot see what it binds")
         if info.has_factory and not info.has_type:
             problems.append(f"{module} defines factory but not CONNECTOR_TYPE")
         elif info.has_factory and module not in registered:

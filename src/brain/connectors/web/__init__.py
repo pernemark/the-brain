@@ -5,8 +5,9 @@ pass and the connector class. Every module is either a pure ``*_policy.py`` or `
 I/O, no network, no name lookup, no logging) or one of the async modules ``polite_fetch``,
 ``site_rules``, ``sitemaps``, ``page_read``, ``crawl`` and ``connector``. From ``brain`` they import
 only ``brain.core.connector_api`` and this package. Only ``PoliteFetcher.get`` calls
-``Source.fetcher`` (the SSRF-guarded fetch layer of M04-1). Nothing here registers a connector type
-(M04-5 does).
+``Source.fetcher`` (the SSRF-guarded fetch layer of M04-1). Nothing in this package registers a
+connector type: ``src/brain/worker/connectors.py`` registers ``connector.CONNECTOR_TYPE`` with
+``connector.factory`` (M04-5).
 
 **Who may read a page.** The connector sends no credential, reads no secret and keeps no cookie.
 It reports ``public`` for a URL only when that URL is in normal form, in the source's current scope,

@@ -25,6 +25,13 @@ STORE_MODULES = (
     "store_reads.py",
 )
 TRAVERSAL_MODULES = ("traversal.py", "graph_calc.py", "related_types.py")
+INFERENCE_MODULES = (
+    "infer_job.py",
+    "co_reference.py",
+    "embedding_inference.py",
+    "inference_store.py",
+    "inference_calc.py",
+)
 # The only names of ``brain.permissions`` the traversal modules may import, each by name.
 ALLOWED = {
     "brain.permissions.hit_verification": frozenset({"Hit", "verify_hits", "MAX_HITS"}),
@@ -85,13 +92,13 @@ def test_the_package_has_sources() -> None:
 
 
 def test_store_modules_import_no_permissions() -> None:
-    for name in STORE_MODULES:
+    for name in (*STORE_MODULES, *INFERENCE_MODULES):
         text = (PACKAGE / name).read_text(encoding="utf-8")
         assert not any("permissions" in n for n in imported(text)), name
 
 
-def test_every_module_is_a_store_or_a_traversal_module() -> None:
-    assert {p.name for p in SOURCES} == {*STORE_MODULES, *TRAVERSAL_MODULES}
+def test_every_module_is_a_store_a_traversal_or_an_inference_module() -> None:
+    assert {p.name for p in SOURCES} == {*STORE_MODULES, *TRAVERSAL_MODULES, *INFERENCE_MODULES}
 
 
 def test_traversal_modules_import_only_named_public_permission_symbols() -> None:
@@ -157,13 +164,14 @@ def test_every_module_is_under_the_line_cap() -> None:
 
 
 def test_pure_modules_do_no_io() -> None:
-    for name in ("vocabulary_policy.py", "conflict_calc.py", "graph_calc.py"):
+    pure = ("vocabulary_policy.py", "conflict_calc.py", "graph_calc.py", "inference_calc.py")
+    for name in pure:
         text = (PACKAGE / name).read_text(encoding="utf-8")
         assert not re.search(r"import (psycopg|os|sys|socket|pathlib)|open\(", text), name
 
 
 def test_value_modules_hold_no_sql_and_no_driver() -> None:
-    for name in ("graph_calc.py", "related_types.py"):
+    for name in ("graph_calc.py", "related_types.py", "inference_calc.py"):
         text = (PACKAGE / name).read_text(encoding="utf-8")
         assert "psycopg" not in text, name
         assert not re.search(r"\b(SELECT|INSERT|UPDATE|DELETE|execute)\b", text), name
