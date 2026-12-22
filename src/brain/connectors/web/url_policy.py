@@ -17,6 +17,7 @@ decides what the crawler wants and what one URL is.
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 
 from brain.connectors.web import host_policy, path_policy, query_policy, reference_policy
@@ -107,9 +108,12 @@ class WebUrl:
         ):
             raise bad
 
-    @property
+    @functools.cached_property
     def text(self) -> str:
-        """The whole URL in normal form: visible ASCII, at most ``MAX_URL_LENGTH`` characters."""
+        """The whole URL in normal form: visible ASCII, at most ``MAX_URL_LENGTH`` characters.
+
+        Computed once per instance (M04-4 criterion 13), so every holder of the URL shares one
+        string; it is not a field, so equality, hash and ``repr`` are unchanged."""
         return _compose(self.scheme, self.host, self.port, self.path, self.query)
 
     @property

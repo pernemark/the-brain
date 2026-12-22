@@ -6,7 +6,8 @@ from datetime import timedelta
 
 import pytest
 
-from brain.connectors.web.site_rules import MAX_ORIGINS, ROBOTS_TTL
+from brain.connectors.web.robots_policy import MAX_ROBOTS_BYTES
+from brain.connectors.web.site_rules import MAX_ORIGINS, ROBOTS_PASS_BYTES, ROBOTS_TTL
 from brain.core import connector_api
 from brain.testing.fake_fetch import Exchange
 
@@ -175,6 +176,43 @@ async def test_the_origin_budget_at_200_and_201() -> None:
     assert len(r.asked()) == MAX_ORIGINS  # the 201st origin was not fetched
     await r.rules.load(url(f"{hosts[0]}/p"))  # a loaded origin is still served
     assert r.rules.check(url(f"{hosts[0]}/p")) is None
+
+
+def padded(size: int) -> bytes:
+    """A robots.txt body of exactly ``size`` bytes that disallows ``/private/``."""
+    head = BODY
+    return head + b"#" * (size - len(head) - 1) + b"\n"
+
+
+async def robots_budget(last: int) -> tuple[Rig, list[str | None]]:
+    """1000 bytes at the first origin, seven bodies at ``MAX_ROBOTS_BYTES``, ``last`` bytes at
+    the ninth origin, and a tenth tiny body."""
+    hosts = [f"https://h{n}.site.test" for n in range(10)]
+    sizes = [1000] + [MAX_ROBOTS_BYTES] * 7 + [last, 100]
+    r = rig(
+        [robots(padded(size), host) for size, host in zip(sizes, hosts, strict=True)],
+        crawl={"include": [{"host": "site.test", "subdomains": True}]},
+    )
+    seen: list[str | None] = []
+    for host in hosts:
+        await r.rules.load(url(f"{host}/private/x"))
+        seen.append(r.rules.check(url(f"{host}/private/x")))
+    return r, seen
+
+
+async def test_the_robots_pass_budget_at_its_bound() -> None:
+    """M04-4 decision 9: the bodies parsed in a pass add up to exactly ``ROBOTS_PASS_BYTES``."""
+    assert ROBOTS_PASS_BYTES == 4 * 1024 * 1024
+    r, seen = await robots_budget(ROBOTS_PASS_BYTES - 1000 - 7 * MAX_ROBOTS_BYTES)
+    assert seen[:9] == ["robots_disallowed"] * 9
+    assert seen[9] == "origin_limit"  # nothing remains: even 100 bytes would pass it
+    assert len(r.asked()) == 10  # a body over the budget is fetched, then dropped unparsed
+
+
+async def test_the_robots_pass_budget_one_byte_past() -> None:
+    _r, seen = await robots_budget(ROBOTS_PASS_BYTES - 1000 - 7 * MAX_ROBOTS_BYTES + 1)
+    assert seen[:8] == ["robots_disallowed"] * 8
+    assert seen[8:] == ["origin_limit", "robots_disallowed"]  # 100 bytes still fit
 
 
 async def test_an_out_of_scope_url_is_never_fetched() -> None:

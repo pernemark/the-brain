@@ -9,7 +9,7 @@ from brain.connectors.web.polite_fetch import HostUnavailable
 from brain.core import connector_api
 from brain.testing.fake_fetch import Exchange
 
-from .site_support import SITE, FakeClock, Rig, ScriptedTransport, ok, rig, status, url
+from .site_support import SITE, FakeClock, Rig, ScriptedTransport, ok, rig, robots, status, url
 
 pytestmark = pytest.mark.anyio
 
@@ -50,6 +50,26 @@ async def test_spaced_by_a_robots_crawl_delay() -> None:
     await r.polite.get(url(A))
     await r.polite.get(url(B))
     assert r.clock.slept == [5.0]
+
+
+async def test_the_first_request_after_robots_txt_waits_its_crawl_delay() -> None:
+    """M04-4 amendment of 2026-12-21: the interval is computed when the next request waits, so a
+    ``Crawl-delay`` parsed from the robots.txt just fetched is not skipped once."""
+    r = rig(
+        [robots("User-agent: *\nCrawl-delay: 7\n"), ok(A), ok(B)],
+        site={"min_delay_seconds": 1},
+    )
+    await r.rules.load(url(A))
+    await r.polite.get(url(A))
+    await r.polite.get(url(B))
+    assert r.asked() == [f"{SITE}/robots.txt", A, B]
+    assert r.clock.slept == [7.0, 7.0]
+
+
+async def test_a_back_off_wait_longer_than_the_interval_is_kept() -> None:
+    r = polite_rig([*retry_after(503, "20"), ok(A)], delay=1, asked=5)
+    await r.polite.get(url(A))
+    assert r.clock.slept == [20.0]
 
 
 async def test_a_crawl_delay_above_the_cap_is_capped() -> None:

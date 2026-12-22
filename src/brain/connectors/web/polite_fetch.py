@@ -3,9 +3,11 @@
 
 Per host name (whatever the scheme and port): one request in flight, under a lock held from the wait
 until the response or error; a request starts at least ``interval`` seconds after the previous one
-ended; a 429 or 503, or a time-out or connection failure, is a back-off event that makes the next
-attempt wait for ``Retry-After`` (or an exponential time); a request is tried ``MAX_ATTEMPTS`` times
-at most; and after ``MAX_CONSECUTIVE_BACKOFFS`` events in a row, or a ``Retry-After`` above
+ended, ``interval`` computed when the request waits (so a ``Crawl-delay`` read from the robots.txt
+just fetched counts for the very next request; M04-4 amendment of 2026-12-21); a 429 or 503,
+or a time-out or connection failure, is a back-off event that makes the next attempt wait for
+``Retry-After`` (or an exponential time); a request is tried ``MAX_ATTEMPTS`` times at most; and
+after ``MAX_CONSECUTIVE_BACKOFFS`` events in a row, or a ``Retry-After`` above
 ``MAX_RETRY_AFTER_SECONDS``, the host is given up for the pass (``HostUnavailable``, no fetch).
 
 The clock, the sleep and the wall clock are injected, so tests wait for nothing. Nothing is logged,
@@ -47,7 +49,7 @@ class HostUnavailable(connector_api.ConnectorError):
 class _Host:
     lock: asyncio.Lock
     last_end: float | None = None
-    wait: float = 0.0
+    wait: float = 0.0  # a back-off wait still owed; the interval is added when waiting
     backoffs: int = 0
     given_up: bool = False
 
@@ -111,7 +113,7 @@ class PoliteFetcher:
             for attempt in range(1, MAX_ATTEMPTS + 1):
                 if state.given_up:
                     raise HostUnavailable
-                await self._wait(state)
+                await self._wait(state, url.host)
                 try:
                     response = await self._request(state, url, accept, max_bytes, max_redirects)
                 except connector_api.FetchFailed as failure:
@@ -123,7 +125,7 @@ class PoliteFetcher:
                     continue
                 if response.status not in _BACKOFF_STATUSES:
                     state.backoffs = 0
-                    state.wait = self._interval(url.host)
+                    state.wait = 0.0
                     return response
                 value = response.header("retry-after")
                 asked = (
@@ -136,10 +138,11 @@ class PoliteFetcher:
                     return response
             raise AssertionError("unreachable")  # pragma: no cover
 
-    async def _wait(self, state: _Host) -> None:
+    async def _wait(self, state: _Host, host: str) -> None:
+        """Wait until the interval known now (or a longer back-off wait) has passed."""
         if state.last_end is None:
             return
-        remaining = state.last_end + state.wait - self._clock()
+        remaining = state.last_end + max(self._interval(host), state.wait) - self._clock()
         if remaining > 0:
             await self._sleep(remaining)
 
