@@ -7,6 +7,11 @@ log. Links use the reserved ``example.invalid`` name; nothing is ever fetched fr
 log, a change key is the event's sequence number, and a source revision is the SHA-256 of the
 content, so one revision never names two contents. :func:`standard_scenario` exercises all of it
 and passes ``brain.testing.connector_contract``.
+
+With ``use_known`` (off by default) the connector uses ``source.known`` (M04-15): ``changes``
+reports ``deleted`` for a live known item the backend no longer holds (the sweep's finding is
+logged, so a replay reports it again), and ``permissions`` of a ref without a path resolves the path
+through the view.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from brain.core.connector_api import (
+    MAX_KNOWN_PAGE,
     Change,
     ChangeBatch,
     Checkpoint,
@@ -29,6 +35,7 @@ from brain.core.connector_api import (
     ItemGone,
     ItemRef,
     ItemTooLarge,
+    KnownItemsUnavailable,
     MirrorStore,
     PermissionEvidence,
     PermissionUnknown,
@@ -66,12 +73,14 @@ class FakeConnector:
         principal_namespaces: frozenset[str] = frozenset({FAKE_NAMESPACE}),
         page_size: int = 100,
         clock: Callable[[], datetime] | None = None,
+        use_known: bool = False,
     ) -> None:
         self.backend = backend
         self.connector_type = connector_type
         self.principal_namespaces = principal_namespaces
         self.page_size = page_size
         self.clock = clock or (lambda: datetime.now(UTC))
+        self.use_known = use_known
 
     def _check(self, source: Source) -> None:
         if source.connector_type != self.connector_type:
@@ -111,8 +120,25 @@ class FakeConnector:
                 items.append(DiscoveredItem(ref, item.collection, "available"))
         return Discovery(collections, items)
 
+    async def sweep(self, source: Source) -> None:
+        """Log ``deleted`` for every live known item the backend no longer holds. A view that
+        cannot answer is no knowledge: nothing is logged."""
+        gone: list[tuple[str, str]] = []
+        after: str | None = None
+        try:
+            while page := await source.known.live_after(after, MAX_KNOWN_PAGE):
+                gone += [(i.external_id, i.path) for i in page]
+                after = page[-1].external_id
+        except KnownItemsUnavailable:
+            return
+        for external_id, path in gone:
+            if external_id not in self.backend.items:
+                self.backend.log_removed(external_id, path)
+
     async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
         self._check(source)
+        if self.use_known:
+            await self.sweep(source)
         start = 0 if checkpoint is None else self.position(checkpoint)
         page = self.backend.events[start : start + self.page_size]
         end = start + len(page)
@@ -151,8 +177,21 @@ class FakeConnector:
             fetched_at=self.clock(),
         )
 
+    async def _check_known_path(self, source: Source, external_id: str) -> None:
+        """Raise ``PermissionUnknown`` unless the view holds ``external_id`` live at the path the
+        backend has it: a path from the view is checked against the item."""
+        try:
+            found = (await source.known.lookup([external_id])).get(external_id)
+        except KnownItemsUnavailable:
+            found = None
+        item = self.backend.items.get(external_id)
+        if found is None or found.deleted or item is None or item.path != found.path:
+            raise PermissionUnknown("the item's path is not known")
+
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         self._check(source)
+        if self.use_known and item_ref.path is None:
+            await self._check_known_path(source, item_ref.external_id)
         item = self._readable(item_ref.external_id)
         if item_ref.external_id in self.backend.unknown:
             raise PermissionUnknown("the item's permissions cannot be read")

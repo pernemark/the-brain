@@ -2,7 +2,9 @@
 
 :class:`FakeBackend` scripts adds, changes, renames, deletions (and re-creation), permission
 changes, denied items, failing items, unknown permissions and skipped items, and keeps an event
-log. ``brain.testing.fake_connector`` serves it through the contract and re-exports these names.
+log. :meth:`FakeBackend.remove` takes an item away with no event, so only a sweep of the known items
+finds it (M04-15). ``brain.testing.fake_connector`` serves it through the contract and re-exports
+these names.
 """
 
 from __future__ import annotations
@@ -96,6 +98,19 @@ class FakeBackend:
         item = self._live(external_id)
         item.deleted = True
         self._log("deleted", external_id, item)
+
+    def remove(self, external_id: str) -> None:
+        """An item vanishes with no event: only a sweep of the known items can find it."""
+        self._live(external_id)
+        del self.items[external_id]
+
+    def log_removed(self, external_id: str, path: str) -> None:
+        """Log the deletion a sweep found, once."""
+        last = next((e for e in reversed(self.events) if e.external_id == external_id), None)
+        if last is not None and last.kind == "deleted":
+            return
+        seq = len(self.events) + 1
+        self.events.append(FakeEvent(seq, "deleted", external_id, path, None, None))
 
     def set_permissions(self, external_id: str, principals: Sequence[str]) -> None:
         """A permission change: no change event, read through ``permissions``."""

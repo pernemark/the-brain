@@ -6,7 +6,9 @@ connector type, a read-only deep copy of ``config``, the platform limits, and a
 :class:`~brain.core.secret_refs.SecretReader` scoped to the names under this source's ``*_ref``
 keys, the :class:`~brain.core.fetch_client.Fetcher` the core built for this source (the only
 way a connector reaches the network; by default ``no_network()``, which reaches nothing), and the
-source's :class:`~brain.core.git_mirror.MirrorStore` (by default the unavailable store). Both must
+source's :class:`~brain.core.git_mirror.MirrorStore` (by default the unavailable store), and the
+read-only view of what the catalog knows of this source
+(:class:`~brain.core.connector_known.KnownItems`, by default the unavailable view). All three must
 have been built for this source's id, and the store must pin through this source's fetcher.
 ``repr`` and ``str`` show the id and type only; no config value or secret appears in them.
 """
@@ -21,6 +23,7 @@ from uuid import UUID
 
 from brain.core.connector_errors import InvalidValue, SecretUnavailable
 from brain.core.connector_fields import text
+from brain.core.connector_known import KnownItems, no_known_items
 from brain.core.exact_types import is_exactly
 from brain.core.fetch_client import Fetcher, no_network
 from brain.core.git_mirror import MirrorStore, no_mirrors
@@ -95,6 +98,7 @@ class Source:
     limits: SourceLimits = field(default_factory=SourceLimits)
     fetcher: Fetcher = field(default_factory=no_network, compare=False)
     mirrors: MirrorStore = field(default_factory=no_mirrors, compare=False)
+    known: KnownItems = field(default_factory=no_known_items, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.id) is not UUID:
@@ -111,6 +115,7 @@ class Source:
         if self.fetcher.source_id not in (None, self.id):
             raise InvalidValue("the fetcher was built for another source")
         self._check_mirrors()
+        self._check_known()
         config = frozen_copy(self.config)
         object.__setattr__(self, "config", config)
         # The connector reaches only the secrets this source's own config names.
@@ -128,6 +133,17 @@ class Source:
             raise InvalidValue("the mirror store was built for another source")
         elif not store.uses_fetcher(self.fetcher):
             raise InvalidValue("the mirror store pins through another fetcher")
+
+    def _check_known(self) -> None:
+        """``known`` is exactly the core's view, for this source; the unconfigured default becomes
+        this source's unavailable view."""
+        view = self.known
+        if type(view) is not KnownItems:
+            raise InvalidValue("known must be the core's KnownItems")
+        if view.source_id is None:
+            object.__setattr__(self, "known", no_known_items(self.id))
+        elif view.source_id != self.id:
+            raise InvalidValue("the known items view was built for another source")
 
     def secret(self, key: str) -> Secret:
         """The secret named by the ``*_ref`` config key ``key`` (top level).

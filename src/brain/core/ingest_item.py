@@ -60,6 +60,7 @@ from brain.core.item_writes import (
     revision_for,
 )
 from brain.core.job_types import Clock, read_clock
+from brain.core.known_binding import BoundConnector, in_batch
 
 
 @dataclass
@@ -80,12 +81,13 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
     if change.kind == "deleted":
         await _delete(ctx, conn, change.external_id, change.path, change.change_key)
         return
-    fetch = await fetch_item(ctx.connector, ctx.source, change.ref, ctx.store)
+    connector = BoundConnector(ctx.connector, in_batch(conn))
+    fetch = await fetch_item(connector, ctx.source, change.ref, ctx.store)
     if fetch.status == GONE:
         ctx.counts.add("gone")
         await _delete(ctx, conn, change.external_id, change.path, f"gone:{change.change_key}")
         return
-    read = await read_permissions(ctx.connector, ctx.source, change.ref, ctx.clock)
+    read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
     item = Counts()  # merged only when the item's savepoint committed
     try:
         async with conn.transaction():
