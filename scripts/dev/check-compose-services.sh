@@ -2,7 +2,8 @@
 # Check the Compose configuration of the stack from `docker compose config --format json` on stdin
 # (needs jq). It reads only Compose's rendered output (every file merged, every path resolved), never
 # compose.yaml itself, and needs no Docker to run:
-#   docker compose --profile tools config --format json | scripts/dev/check-compose-services.sh
+#   scripts/dev/compose-config.sh --format json | scripts/dev/check-compose-services.sh
+# (that script renders every profile, so a service under any profile is checked).
 # Fails (exit 1, one line per violation on stderr, naming the service and the rule, never a value) when:
 #   every service
 #     - it is not in the mount table below (`mounts`), or has a key outside its own key set (`keys`);
@@ -16,8 +17,9 @@
 #       PRIVATE_KEY), unless it is a *_FILE variable pointing under /run/secrets;
 #     - its image tag is a `-full` variant (Tika's OCR and GIS extras are not wanted, M04-9);
 #     - it adds a capability outside its entry in `cap_allowed` below (samba: CHOWN, FOWNER, SETUID,
-#       SETGID, DAC_OVERRIDE; everything else: none), or has a security_opt other than
-#       no-new-privileges:true;
+#       SETGID, DAC_OVERRIDE; git-mirrors-init: CHOWN, FOWNER; everything else: none), or has a
+#       security_opt other than no-new-privileges:true;
+#     - its `networks` is anything but absent or {"default": null} (M08-12);
 #     - it has `group_add` other than exactly ["0"] on zoekt-indexer (no other service may have it);
 #     - its volumes are not exactly its row of `mounts`: each entry is compared as the whole rendered
 #       object; a named volume by its top-level key, a bind as the repository root plus a fixed
@@ -30,6 +32,10 @@
 #     - it has no memory limit or no CPU limit (`mem_limit`/`cpus` or deploy.resources.limits);
 #   the configuration
 #     - a top-level key other than name, networks, secrets, services and volumes;
+#     - a top-level `networks` other than absent or exactly the default network
+#       {"default": {"name": "<project>_default", "ipam": {}}} (no external, driver or other name);
+#     - a service named in the mount table but not in the key table, or the reverse (the tables
+#       themselves; M08-12);
 #     - a top-level volume not in `mounts`, or one that is anything but {name: <project>_<key>}
 #       (external, driver, driver_opts, another name), or two keys with one name;
 #     - a top-level secret whose file is not directly under <repository root>/secrets/.
@@ -57,21 +63,24 @@ short_version='{"postgres":2,"chrislusf/seaweedfs":2,"quay.io/samba.org/samba-se
 
 # The hardened services, by name. cap_drop ALL and no-new-privileges: every service that has them in
 # compose.yaml. The image of the others (postgres, opensearch, s3) needs root or its own capabilities.
-hardened='["brain","s3-init","migrate","worker","spool-init","samba","tika","zoekt","zoekt-index","zoekt-indexer"]'
+hardened='["brain","s3-init","migrate","worker","git-mirrors-init","spool-init","samba","tika","zoekt","zoekt-index","zoekt-indexer"]'
 # Of those, the ones whose root file system is read-only (samba's must stay writable, see compose.yaml).
-read_only='["brain","s3-init","migrate","worker","spool-init","tika","zoekt","zoekt-index","zoekt-indexer"]'
+read_only='["brain","s3-init","migrate","worker","git-mirrors-init","spool-init","tika","zoekt","zoekt-index","zoekt-indexer"]'
 # Capabilities a service may add; a service not listed adds none. Each is commented in compose.yaml.
-cap_allowed='{"samba":["CHOWN","FOWNER","SETUID","SETGID","DAC_OVERRIDE"]}'
+cap_allowed='{"samba":["CHOWN","FOWNER","SETUID","SETGID","DAC_OVERRIDE"],"git-mirrors-init":["CHOWN","FOWNER"]}'
 
 # The mount allowlist (M08-10 decision 6): per service, its exact volumes and its permitted tmpfs
 # targets. A volume entry is [type, source, target, read-only]: a named volume by its top-level key,
 # a bind by its path relative to the repository root (binds must be read-only). Nothing else mounts
-# the spool (zoekt-spool) or writes the index (zoekt-index).
+# the spool (zoekt-spool) or writes the index (zoekt-index); only `worker` and `git-mirrors-init` mount
+# the Git mirrors (git-mirrors).
 mounts='{
   "brain":         {"volumes": [], "tmpfs": ["/tmp"]},
   "s3-init":       {"volumes": [], "tmpfs": ["/tmp"]},
   "migrate":       {"volumes": [], "tmpfs": ["/tmp"]},
-  "worker":        {"volumes": [["volume", "zoekt-spool", "/data/spool", false]], "tmpfs": ["/tmp"]},
+  "worker":        {"volumes": [["volume", "zoekt-spool", "/data/spool", false],
+                                ["volume", "git-mirrors", "/data/git-mirrors", false]], "tmpfs": ["/tmp"]},
+  "git-mirrors-init": {"volumes": [["volume", "git-mirrors", "/data/git-mirrors", false]], "tmpfs": []},
   "spool-init":    {"volumes": [["volume", "zoekt-spool", "/data/spool", false],
                                 ["bind", "scripts/zoekt-indexer", "/etc/zoekt-indexer", true]], "tmpfs": []},
   "postgres":      {"volumes": [["volume", "postgres-data", "/var/lib/postgresql/data", false]], "tmpfs": []},
@@ -99,6 +108,8 @@ keys='{
               "networks","read_only","restart","secrets","security_opt","tmpfs","user"],
   "worker":  ["build","cap_drop","command","cpus","depends_on","entrypoint","environment","healthcheck","image",
               "mem_limit","networks","read_only","secrets","security_opt","tmpfs","user","volumes"],
+  "git-mirrors-init": ["build","cap_add","cap_drop","command","cpus","entrypoint","image","mem_limit","networks",
+                       "read_only","restart","security_opt","user","volumes"],
   "spool-init": ["cap_drop","command","cpus","entrypoint","image","mem_limit","networks","read_only","restart",
                  "security_opt","user","volumes"],
   "postgres":   ["command","cpus","entrypoint","environment","healthcheck","image","mem_limit","networks","ports",
@@ -149,6 +160,7 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
     else
       {"type": "bind", "source": ($root + "/" + .[1]), "target": .[2], "read_only": true, "bind": {}}
     end;
+  def default_network_only: . == null or . == {"default": null};
   def shared_ns: type == "string" and (. == "host" or startswith("service:") or startswith("container:"));
   if length != 1 or (.[0] | type) != "object" or ((.[0].services // {}) | length) == 0 then "no services to check"
   else
@@ -158,6 +170,10 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
         [ $cfg | keys[] | select(IN("name", "networks", "secrets", "services", "volumes") | not)
           | "configuration: top-level key \(.) is not allowed" ]
       + [ if ($project | type) != "string" or $project == "" then "configuration: no project name" else empty end ]
+      + [ if $cfg.networks == null or $cfg.networks == {"default": {"name": "\($project)_default", "ipam": {}}}
+          then empty else "configuration: top-level networks must be only the default network" end ]
+      + [ (($mounts | keys) - ($keys | keys))[] | "\(.): in the mount table with no key set" ]
+      + [ (($keys | keys) - ($mounts | keys))[] | "\(.): has a key set but is not in the mount table" ]
       + [ ($cfg.volumes // {}) | to_entries[] | .key as $k
           | if ([$mounts[] | .volumes[] | select(.[0] == "volume") | .[1]] | index($k)) == null
             then "volume \($k): not in the mount table"
@@ -182,6 +198,7 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
             + [ if ($s.build == null) and (($s.image // "") | pinned | not) then "\($n): image is not pinned to a version tag or digest" else empty end ]
             + [ if $s.build != null and $s.build != {"context": $root, "dockerfile": "Dockerfile"}
                 then "\($n): build is not exactly the repository root and Dockerfile" else empty end ]
+            + [ if $s.networks | default_network_only then empty else "\($n): networks is not only the default network" end ]
             + [ ($s.ports // [])[] | select((.host_ip // "") != "127.0.0.1")
                 | "\($n): port \(.target) is not published on 127.0.0.1" ]
             + [ if ($s.image // "") | (split("/") | last) | test(":[^:@]*-full(@|$)") then "\($n): image is a -full variant" else empty end ]
