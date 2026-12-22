@@ -3,9 +3,11 @@ its local transport (``brain.testing.fake_git.local_mirrors``), and API replays.
 
 Synthetic data only: repositories built in the test with ``make_repository`` (author
 ``Synthetic Author``, fixed dates), served at ``https://github.com/synthetic-org/<name>.git`` and
-``https://ghes.example.test:8443/synthetic-org/<name>.git``; the API hosts ``api.github.com`` and
-``ghes.example.test`` are replayed and never reached. Every Git-backed test needs ``git`` 2.37 or
-later (``tests.core.git_support.need_git``): without it it skips locally and fails with ``CI=true``.
+``https://ghes.example.test/synthetic-org/<name>.git``; the API hosts ``api.github.com`` and
+``ghes.example.test`` are replayed and never reached (``GHES_API`` with port 8443 is used only
+where no request is sent: the fetch layer refuses that port). Every Git-backed test needs
+``git`` 2.37 or later (``tests.core.git_support.need_git``): without it it skips locally and
+fails with ``CI=true``.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ import pytest
 from brain.connectors.github import GitHubClient, GitHubConnector
 from brain.connectors.github.git_auth import GitCredentialsFactory
 from brain.core.connector_api import (
+    ChangeBatch,
+    Checkpoint,
     Credential,
     Discovery,
     ItemRef,
@@ -38,8 +42,11 @@ from tests.connectors.github.sync_support import (
     Ticks,
     config,
     org_exchanges,
+    org_object,
+    org_url,
     record,
     repo_url,
+    repos_url,
 )
 from tests.core.git_support import need_git
 
@@ -199,3 +206,30 @@ def git_record(repository_id: int, **extra: Any) -> dict[str, Any]:
 def off(repository_id: int, **extra: Any) -> dict[str, Any]:
     """A disabled repository record: listed and reported, never synced."""
     return record(repository_id, disabled=True, **extra)
+
+
+def served(*values: dict[str, Any], api: str = API, times: int = 50) -> list[Exchange]:
+    """The organisation, the listing of ``values`` and the check of each synced record, each
+    answered up to ``times`` times (for tests that call the connector several times)."""
+    found = [
+        ok(org_url(api=api), org_object(), times=times),
+        ok(repos_url(api=api), list(values), times=times),
+    ]
+    found += checks(
+        *(value for value in values if value.get("disabled") is False), api=api, times=times
+    )
+    return found
+
+
+async def drain(
+    connector: GitHubConnector, source: Source, value: str | None = None
+) -> list[ChangeBatch]:
+    """Every batch from ``value`` up to and including the first complete one."""
+    batches: list[ChangeBatch] = []
+    checkpoint = None if value is None else Checkpoint(value)
+    while True:
+        batch = await connector.changes(source, checkpoint)
+        batches.append(batch)
+        if batch.complete or len(batches) > 100:
+            return batches
+        checkpoint = batch.checkpoint
