@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Run scripts/dev/test-services.sh twice at once with different suffixes and check that the two
 # runs do not clash (M04-9; compose-smoke runs it): both come up healthy on different ports, the
-# Samba login works on each with its own password, and both `down` runs leave no container, volume
-# or temporary directory. Uses only projects it names itself (brain-<suffix>); never the default one.
+# Samba login works on each with its own password, each has its own Zoekt spool (mode 0700) whose
+# indexer indexes and removes a request the host user writes (M08-10), and both `down` runs leave no
+# container, volume or temporary directory. Uses only projects it names itself (brain-<suffix>);
+# never the default one. The index requests are SYNTHETIC: a random name and one generated file.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -50,7 +52,18 @@ for s in "${suffixes[@]}"; do
   ) || fail "$s: the services do not answer"
 done
 
-for name in BRAIN_TEST_SMB_PORT BRAIN_TEST_TIKA_URL BRAIN_TEST_ZOEKT_URL BRAIN_TEST_ZOEKT_INDEX_DIR BRAIN_TEST_SMB_PASSWORD_FILE; do
+# check-test-env.sh fails without the spool variable.
+for s in "${suffixes[@]}"; do
+  if (
+    eval "$(grep '^export ' "$work/$s.env")"
+    unset BRAIN_TEST_ZOEKT_SPOOL_DIR
+    "$here/check-test-env.sh"
+  ) >/dev/null 2>&1; then
+    fail "$s: check-test-env.sh passes without BRAIN_TEST_ZOEKT_SPOOL_DIR"
+  fi
+done
+
+for name in BRAIN_TEST_SMB_PORT BRAIN_TEST_TIKA_URL BRAIN_TEST_ZOEKT_URL BRAIN_TEST_ZOEKT_INDEX_DIR BRAIN_TEST_ZOEKT_SPOOL_DIR BRAIN_TEST_SMB_PASSWORD_FILE; do
   [ "$(value "${suffixes[0]}" "$name")" != "$(value "${suffixes[1]}" "$name")" ] || fail "both runs have the same $name"
 done
 # Different passwords (compared by hash; the values are not printed).
@@ -70,6 +83,78 @@ if docker run --rm --network host --user "$(id -u):$(id -g)" --cap-drop ALL --se
   fail "the password of one run opened the other run's share"
 fi
 
+# Each run's indexer: a request the host user writes into the spool (the M08-5 rule: a dot temporary
+# file, mode 0640, synced, renamed) is indexed and found through that run's Zoekt, and a removal
+# request removes it. The other run's Zoekt never sees it.
+# request <spool> <file name> [literal]: write one request; with a literal, a PAX archive of one file.
+request() {
+  local spool="$1" req="$2" literal="${3:-}" tmp
+  tmp="$spool/.$req.tmp"
+  if [ -n "$literal" ]; then
+    mkdir "$work/src.$req"
+    printf 'synthetic fixture for the test-services smoke: %s\n' "$literal" >"$work/src.$req/notes.txt"
+    tar --format=pax -cf "$tmp" -C "$work/src.$req" notes.txt
+  else
+    : >"$tmp"
+  fi
+  chmod 0640 "$tmp"
+  sync "$tmp"
+  mv -- "$tmp" "$spool/$req"
+}
+waitgone() { # waitgone <path>: up to 60 s
+  for _ in $(seq 1 60); do
+    [ -e "$1" ] || return 0
+    sleep 1
+  done
+  return 1
+}
+hits() { # hits <zoekt url> <literal>: "<repository> <version>" per file found
+  curl -fsS -m 10 -X POST -H 'Content-Type: application/json' -d "{\"Q\":\"\\\"$2\\\"\",\"Opts\":{}}" "$1/api/search" |
+    jq -r '.Result.Files // [] | .[] | "\(.Repository) \(.Version)"'
+}
+indexer_round_trip() { # indexer_round_trip <suffix> <other suffix>
+  local s="$1" o="$2" spool url other_url name literal snapshot found
+  spool="$(value "$s" BRAIN_TEST_ZOEKT_SPOOL_DIR)"
+  url="$(value "$s" BRAIN_TEST_ZOEKT_URL)"
+  other_url="$(value "$o" BRAIN_TEST_ZOEKT_URL)"
+  [ "$(stat -c %a "$spool")" = 700 ] || {
+    fail "$s: the spool is not mode 0700"
+    return
+  }
+  name="brain-$(cat /proc/sys/kernel/random/uuid)-r1"
+  literal="synthetic-test-services-$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 16 || true)"
+  snapshot="$(printf '%s' "$name $literal" | sha256sum | cut -c1-64)"
+  request "$spool" "$name.$snapshot.tar" "$literal"
+  waitgone "$spool/$name.$snapshot.tar" || {
+    fail "$s: the indexer did not take the request within 60 s"
+    return
+  }
+  found=""
+  for _ in $(seq 1 30); do
+    found="$(hits "$url" "$literal")"
+    [ -n "$found" ] && break
+    sleep 1
+  done
+  [ "$found" = "$name $snapshot" ] || {
+    fail "$s: the indexed request is not found at its snapshot"
+    return
+  }
+  [ -z "$(hits "$other_url" "$literal")" ] || fail "$s: the other run's Zoekt finds this run's request"
+  request "$spool" "$name.delete"
+  waitgone "$spool/$name.delete" || {
+    fail "$s: the indexer did not take the removal request within 60 s"
+    return
+  }
+  for _ in $(seq 1 30); do
+    found="$(hits "$url" "$literal")"
+    [ -z "$found" ] && break
+    sleep 1
+  done
+  [ -z "$found" ] || fail "$s: the removed repository is still found"
+}
+indexer_round_trip "${suffixes[0]}" "${suffixes[1]}"
+indexer_round_trip "${suffixes[1]}" "${suffixes[0]}"
+
 dirs=()
 for s in "${suffixes[@]}"; do dirs+=("$(dirname "$(value "$s" BRAIN_TEST_ZOEKT_INDEX_DIR)")"); done
 
@@ -85,4 +170,4 @@ for d in "${dirs[@]}"; do
 done
 
 [ "$failed" -eq 0 ] || exit 1
-echo "smoke-test-services: two concurrent runs came up, answered, did not clash and were removed"
+echo "smoke-test-services: two concurrent runs came up, answered, indexed through their own spools, did not clash and were removed"
