@@ -642,9 +642,11 @@ title = "feat(search): hybrid keyword and vector query with permission filtering
 key = "M08-5"
 issue = 87
 lane = "search"
-depends = ["M08-2", "M04-9", "M04-12", "M05-7", "M02-16"]
+# M08-10: the Zoekt indexer that builds shards from the spool; migrations/ for the hit manifest
+# (docs/work/M08-5.md, decisions 3 and 4, M08-5 prepare).
+depends = ["M08-2", "M04-9", "M04-12", "M05-7", "M02-16", "M08-10"]
 security_critical = true
-shared = ["src/brain/config.py", "src/brain/worker/registry.py", "compose.yaml"]
+shared = ["src/brain/config.py", "src/brain/worker/registry.py", "compose.yaml", "migrations/"]
 title = "feat(search): Zoekt code search over Git mirrors at pinned SHAs, permission-filtered"
 
 [[item]]
@@ -675,6 +677,16 @@ issue = 133
 lane = "search"
 depends = ["M08-3"]
 title = "feat(search): full rebuild of the document index from the catalog"
+
+[[item]]
+key = "M08-10"
+issue = 238
+lane = "infra"
+# Added by the M08-5 prepare: the platform starts no process outside core/git_process.py, so a
+# separate indexer container builds Zoekt shards from archives the worker spools (M08-5 decision 3).
+depends = ["M04-9"]
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
+title = "build: Zoekt archive indexer over a spool directory in Compose, test services and CI"
 
 # ---- M09 -------------------------------------------------------------------------------
 
