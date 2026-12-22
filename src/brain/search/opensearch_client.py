@@ -1,4 +1,5 @@
-"""The calls the indexer makes to OpenSearch, over ``httpx`` (``docs/work/M08-3.md`` 9).
+"""The calls to OpenSearch, over ``httpx``: the indexer's (``docs/work/M08-3.md`` 9) and the
+document query's (``docs/work/M08-4.md`` 8).
 
 No redirect is followed, no proxy of the environment is used, and a response is read with a bound.
 Errors have fixed text and never hold anything of a response: ``IndexUnavailable`` for a
@@ -25,11 +26,17 @@ _MISSING_DOC: Final = "document_missing_exception"
 def _parse(content: bytes) -> dict[str, Any]:
     try:
         value = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):  # the error holds the content: dropped, never chained
         value = None
     if type(value) is not dict:
         raise IndexRejected
     return value
+
+
+def _meta(found: object) -> object:
+    """The ``_meta`` of one index's entry in a mapping answer."""
+    mapping = found.get("mappings") if isinstance(found, dict) else None
+    return mapping.get("_meta") if isinstance(mapping, dict) else None
 
 
 def _error_type(answer: dict[str, Any]) -> object:
@@ -129,9 +136,31 @@ class OpenSearchClient:
         status, content = await self._call("GET", f"/{index}/_mapping")
         if status != 200:
             raise IndexRejected
-        found = _parse(content).get(index)
-        mapping = found.get("mappings") if isinstance(found, dict) else None
-        return mapping.get("_meta") if isinstance(mapping, dict) else None
+        return _meta(_parse(content).get(index))
+
+    async def index_mapping(self, alias: str) -> dict[str, object] | None:
+        """The indexes ``alias`` names, each with its ``_meta``; ``None`` if it names none."""
+        status, content = await self._call("GET", f"/{alias}/_mapping")
+        if status == 404:
+            return None
+        if status != 200:
+            raise IndexRejected
+        return {name: _meta(found) for name, found in _parse(content).items()}
+
+    async def search(self, index: str, body: bytes) -> dict[str, Any]:
+        """The answer of one search of the physical ``index``; never a partial one by request."""
+        path = f"/{index}/_search?allow_partial_search_results=false"
+        return await self._query(path, body)
+
+    async def mget(self, index: str, body: bytes) -> dict[str, Any]:
+        """The answer of one multi-get on the physical ``index``."""
+        return await self._query(f"/{index}/_mget", body)
+
+    async def _query(self, path: str, body: bytes) -> dict[str, Any]:
+        status, content = await self._call("POST", path, body)
+        if status != 200:
+            raise IndexRejected
+        return _parse(content)
 
     async def bulk(self, index: str, actions: Iterable[bulk_calc.Action]) -> set[str]:
         """Send ``actions`` in bounded requests; the ids of updates with no document."""
