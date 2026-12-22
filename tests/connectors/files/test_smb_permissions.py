@@ -86,6 +86,7 @@ async def test_evidence_of_every_ref_equals_a_fresh_reading(area: NtArea) -> Non
     area.file("closed/open", EVERYONE)
     area.file("denied")
     area.grant("denied", EVERYONE, more=[deny(GROUP, FILE_READ)])
+    area.file("public")
     area.file("nobody")
     area.file("later", GROUP)
     src = area.source()
@@ -94,7 +95,8 @@ async def test_evidence_of_every_ref_equals_a_fresh_reading(area: NtArea) -> Non
         "group": frozenset({me, principal(GROUP)}),
         "closed/open": frozenset({me, principal(GROUP)}),
         "denied": None,
-        "nobody": frozenset({me, *(principal(sid) for sid in nt_calc.UNIVERSAL)}),
+        "public": area.everyone,
+        "nobody": area.everyone,
         "later": frozenset({me, principal(GROUP)}),
     }
     discovered = {str(i.ref.path): i.ref for i in (await support.discover(src)).items}

@@ -9,10 +9,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from brain.connectors.files import sd_calc
+from brain.connectors.files import nt_calc, sd_calc
 from brain.core.connector_api import Source
 from tests.connectors.files import nt_encode, smb_support, smb_writer, support
-from tests.connectors.files.nt_encode import EVERYONE, allow
+from tests.connectors.files.nt_encode import ALLOW, EVERYONE, allow
 from tests.connectors.files.smb_support import StandIn
 
 FILE_READ = 0x0012_0089
@@ -33,10 +33,17 @@ class NtArea:
     writer: smb_writer.SmbWriter
     account: str
     """The stand-in account's SID: it owns every node, and each DACL here grants it."""
+    share_sids: frozenset[str]
+    """The SIDs the share root's own DACL lets traverse it (the test does not write that one)."""
 
     @property
     def root(self) -> Path:
         return self.stand.share_dir / self.name
+
+    @property
+    def everyone(self) -> frozenset[str]:
+        """The evidence of a file every node below the share root grants to Everyone."""
+        return frozenset(principal(s) for s in {self.account, *nt_calc.UNIVERSAL, *self.share_sids})
 
     def source(self, share_access: list[str] | None = None, limit: int | None = None) -> Source:
         return smb_support.smb_source(self.stand, self.name, share_access=share_access, limit=limit)
@@ -64,11 +71,14 @@ def nt_area(stand: StandIn, name: str) -> Iterator[NtArea]:
     with smb_writer.writer(stand) as top:
         top.directory(name)
         parsed = sd_calc.parse(top.descriptor(name))
+        above = sd_calc.parse(top.descriptor(""))
     assert parsed is not None
     assert parsed.owner is not None
+    assert above is not None
+    share_sids = frozenset(a.sid for a in above.dacl if a.type == ALLOW and a.mask & 0x20)
     try:
         with smb_writer.writer(stand, name) as inner:
-            area = NtArea(stand, name, inner, parsed.owner)
+            area = NtArea(stand, name, inner, parsed.owner, share_sids)
             area.grant("", EVERYONE)
             yield area
     finally:
