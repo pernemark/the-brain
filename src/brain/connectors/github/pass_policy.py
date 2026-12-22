@@ -1,0 +1,129 @@
+"""The ``changes`` checkpoint grammar of the whole GitHub connector and its change keys
+(``docs/work/M05-4.md`` decision 8, shared with M05-8). Pure: no I/O.
+
+Written (decimals with no sign and no leading zero; SHAs 40 or 64 lower-case hex, ``-`` for None):
+
+- ``v3:start``: a new pass;
+- ``v3:repo:<id>``: the repository change of ``<id>`` is reported, its Git part and threads not;
+- ``v3:git:<id>:<old>:<new>:<n>``: the first ``<n>`` (at least 1) entries of ``<id>``'s Git list
+  for ``(old, new)`` are reported; both SHAs ``-`` is malformed;
+- ``v3:thread:<id>:<number>``: the Git part of ``<id>`` is done, and its threads up to
+  ``<number>`` are reported (0: none yet).
+
+Read: ``None``, ``v1:start`` and ``v2:start`` as ``v3:start``; M05-3's ``v1:after:<id>`` and
+M05-8's ``v2:after:<id>:<number>`` (every number, 0 included) as ``v3:repo:<id>``, so a
+repository's Git part and threads are never skipped. Every other value, a malformed one included,
+starts a pass. Nothing here raises.
+
+A file, commit or thread change key is ``gh1:`` and the SHA-256 hex digest of the canonical JSON
+(no whitespace, ASCII) of ``[kind, external_id, source_revision or null, new head or null]``: a
+replay of the same ``(old, new)`` gives the same keys, and a file deleted and re-added later gets a
+new one because the head differs.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+from brain.connectors.github.principal_ids_policy import valid_id
+
+START = "v3:start"
+KEY_PREFIX = "gh1:"
+Kind = Literal["start", "repo", "git", "thread"]
+_DECIMAL = r"(0|[1-9][0-9]{0,18})"
+_ID = r"([1-9][0-9]{0,18})"
+_SHA = r"([0-9a-f]{40}|[0-9a-f]{64}|-)"
+_STARTS = frozenset({START, "v1:start", "v2:start"})
+_V1_AFTER = re.compile(rf"v1:after:{_ID}")
+_V2_AFTER = re.compile(rf"v2:after:{_ID}:{_DECIMAL}")
+_REPO = re.compile(rf"v3:repo:{_ID}")
+_GIT = re.compile(rf"v3:git:{_ID}:{_SHA}:{_SHA}:{_ID}")
+_THREAD = re.compile(rf"v3:thread:{_ID}:{_DECIMAL}")
+MAX_DECIMAL = 2**63 - 1
+
+
+@dataclass(frozen=True, repr=False)
+class Position:
+    """Where a pass resumes. ``repository_id`` is 0 for ``start``; ``old``, ``new`` and
+    ``count`` belong to ``git``, ``number`` to ``thread``."""
+
+    kind: Kind
+    repository_id: int = 0
+    old: str | None = None
+    new: str | None = None
+    count: int = 0
+    number: int = 0
+
+    def __repr__(self) -> str:
+        return f"<Position {self.kind}>"
+
+
+STARTED = Position("start")
+
+
+def _sha(text: str) -> str | None:
+    return None if text == "-" else text
+
+
+def parse(value: object) -> Position:
+    """The position ``value`` names (module docstring); :data:`STARTED` for any other value."""
+    if value is None or type(value) is not str or value in _STARTS:
+        return STARTED
+    for pattern in (_V1_AFTER, _V2_AFTER, _REPO):
+        found = pattern.fullmatch(value)
+        if found is not None:
+            return _checked(Position("repo", int(found.group(1))))
+    found = _GIT.fullmatch(value)
+    if found is not None:
+        old, new = _sha(found.group(2)), _sha(found.group(3))
+        if old is None and new is None:
+            return STARTED
+        position = Position("git", int(found.group(1)), old, new, int(found.group(4)))
+        return _checked(position)
+    found = _THREAD.fullmatch(value)
+    if found is not None:
+        return _checked(Position("thread", int(found.group(1)), number=int(found.group(2))))
+    return STARTED
+
+
+def _checked(position: Position) -> Position:
+    if not valid_id(position.repository_id):
+        return STARTED
+    if position.count > MAX_DECIMAL or position.number > MAX_DECIMAL:
+        return STARTED
+    return position
+
+
+def repo_checkpoint(repository_id: int) -> str:
+    return f"v3:repo:{repository_id}"
+
+
+def git_checkpoint(repository_id: int, old: str | None, new: str | None, count: int) -> str:
+    if count < 1 or (old is None and new is None):
+        raise ValueError("a Git checkpoint names at least one entry and one head")
+    return f"v3:git:{repository_id}:{old or '-'}:{new or '-'}:{count}"
+
+
+def thread_checkpoint(repository_id: int, number: int) -> str:
+    return f"v3:thread:{repository_id}:{number}"
+
+
+def checkpoint_of(position: Position) -> str:
+    """The checkpoint text that resumes at ``position``."""
+    if position.kind == "repo":
+        return repo_checkpoint(position.repository_id)
+    if position.kind == "git":
+        return git_checkpoint(position.repository_id, position.old, position.new, position.count)
+    if position.kind == "thread":
+        return thread_checkpoint(position.repository_id, position.number)
+    return START
+
+
+def change_key(kind: str, external_id: str, revision: str | None, head: str | None) -> str:
+    """The change key of a file, commit or thread change (module docstring)."""
+    text = json.dumps([kind, external_id, revision, head], ensure_ascii=True, separators=(",", ":"))
+    return KEY_PREFIX + hashlib.sha256(text.encode("ascii")).hexdigest()

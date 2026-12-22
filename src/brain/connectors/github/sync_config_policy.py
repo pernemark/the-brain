@@ -14,7 +14,8 @@ The configuration is exactly a ``dict`` or ``MappingProxyType`` with these keys 
 The web host is derived, never configured: ``github.com`` for exactly ``https://api.github.com``,
 otherwise the API host, which must be a canonical host name (M05-1's rule) whose last label starts
 with a letter, so an IPv4 literal is refused. The web origin is ``https://github.com`` or the API
-origin (its port kept). Anything else is :class:`ConfigInvalid` with fixed text.
+origin (its port kept) (``api_config_policy.web``). Anything else is :class:`ConfigInvalid` with
+fixed text.
 """
 
 from __future__ import annotations
@@ -23,14 +24,15 @@ import re
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from brain.connectors.github.api_config_policy import ApiBase, api_base
+from brain.connectors.github.api_config_policy import (
+    ApiBase,
+    api_base,
+    web,
+)
 from brain.connectors.github.app_config_policy import auth_mode
-from brain.connectors.github.principal_ids_policy import valid_host, valid_id
+from brain.connectors.github.principal_ids_policy import valid_id
 from brain.connectors.github.rest_errors import ConfigInvalid
 
-GITHUB_API = "https://api.github.com"
-GITHUB_HOST = "github.com"
-GITHUB_WEB = "https://github.com"
 MAX_ORGANISATIONS = 100
 KEYS = frozenset(
     {
@@ -45,7 +47,6 @@ KEYS = frozenset(
 )
 ENTRY_KEYS = frozenset({"login", "id"})
 LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
-_LAST_LABEL_START = re.compile(r"[a-z]")
 
 
 @dataclass(frozen=True, repr=False)
@@ -119,16 +120,6 @@ def _organisations(value: object) -> tuple[Organisation, ...]:
     return found
 
 
-def _web(api: ApiBase) -> tuple[str, str]:
-    """The web host and web origin of ``api`` (module docstring)."""
-    if api.base == GITHUB_API:
-        return GITHUB_HOST, GITHUB_WEB
-    host = api.origin.removeprefix("https://").split(":", 1)[0]
-    if not valid_host(host) or _LAST_LABEL_START.match(host.rsplit(".", 1)[-1]) is None:
-        raise ConfigInvalid("host")
-    return host, api.origin
-
-
 def parse_settings(config: object) -> SyncSettings:
     """The checked settings of ``config`` (a ``Source.config``), else :class:`ConfigInvalid`."""
     if not _is_mapping(config):
@@ -138,7 +129,7 @@ def parse_settings(config: object) -> SyncSettings:
         raise ConfigInvalid("settings")
     auth_mode(config)
     api = api_base(config.get("api_url"))
-    host, web_origin = _web(api)
+    host, web_origin = web(api)
     if "anonymous_public" not in config or type(config["anonymous_public"]) is not bool:
         raise ConfigInvalid("anonymous_public")
     anonymous_public: bool = config["anonymous_public"]

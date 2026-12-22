@@ -40,6 +40,18 @@ def fixture(name: str) -> list[Exchange]:
     return load_exchanges(FIXTURES / name)
 
 
+def without_git(exchanges: list[Exchange]) -> list[Exchange]:
+    """``exchanges`` with every listed repository ``disabled``: no sync and an empty Git part
+    (M05-4), for the tests of the repository items alone."""
+    for exchange in exchanges:
+        if "/repos?" in exchange.url and isinstance(exchange.body, bytes):
+            listed = json.loads(exchange.body)
+            for value in listed:
+                value["disabled"] = True
+            exchange.body = json.dumps(listed).encode("utf-8")
+    return exchanges
+
+
 def config(
     api_url: str = API,
     orgs: tuple[tuple[str, int], ...] = ORGS,
@@ -265,8 +277,10 @@ def stub_connector(stub: StubClient) -> GitHubConnector:
     return GitHubConnector(now=Ticks(), client_factory=lambda _source: stub)
 
 
-def entries(start: int, count: int, owner_id: int = ORG_ID) -> tuple[dict[str, Any], ...]:
-    return tuple(record(start + n, owner_id=owner_id) for n in range(count))
+def entries(
+    start: int, count: int, owner_id: int = ORG_ID, **extra: Any
+) -> tuple[dict[str, Any], ...]:
+    return tuple(record(start + n, owner_id=owner_id, **extra) for n in range(count))
 
 
 def json_body(value: Any) -> bytes:

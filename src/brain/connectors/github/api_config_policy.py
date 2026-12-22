@@ -30,11 +30,15 @@ MAX_API_URL_LENGTH = 300
 MAX_NEXT_URL_LENGTH = 2048
 MAX_SEGMENT_INT = 2**63 - 1
 GHES_PATH = "/api/v3"
+GITHUB_API = "https://api.github.com"
+GITHUB_HOST = "github.com"
+GITHUB_WEB = "https://github.com"
 
 _API_URL = re.compile(r"https://([a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?(/api/v3)?")
 _OCTET = r"(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])"
 _IPV4 = re.compile(rf"{_OCTET}(?:\.{_OCTET}){{3}}")
 _LAST_LABEL = re.compile(r"[a-z][a-z0-9-]*")
+_LAST_LABEL_START = re.compile(r"[a-z]")
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _QUERY_NAME = re.compile(r"[a-z_]{1,40}")
 _QUERY_VALUE = re.compile(r"[A-Za-z0-9._,:-]{1,200}")
@@ -134,3 +138,17 @@ def next_url_ok(base: ApiBase, candidate: str) -> bool:
 def under_base(base: ApiBase, final_url: object) -> bool:
     """The response's final URL is on the API origin and under the API base path."""
     return type(final_url) is str and final_url.startswith(base.base + "/")
+
+
+def web(api: ApiBase) -> tuple[str, str]:
+    """The web host and web origin of ``api``: ``github.com`` and ``https://github.com`` for
+    exactly ``https://api.github.com``, otherwise the API host and the API origin (its port kept).
+    The host must be a canonical host name whose last label starts with a letter (an IPv4 literal
+    is refused): :class:`ConfigInvalid` (``host``) otherwise. Used by the source settings and by
+    the GitHub App token's Git credential (``docs/work/M05-4.md`` decision 7)."""
+    if api.base == GITHUB_API:
+        return GITHUB_HOST, GITHUB_WEB
+    host = api.origin.removeprefix("https://").split(":", 1)[0]
+    if not valid_host(host) or _LAST_LABEL_START.match(host.rsplit(".", 1)[-1]) is None:
+        raise ConfigInvalid("host")
+    return host, api.origin

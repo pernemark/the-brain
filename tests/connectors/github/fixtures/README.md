@@ -52,3 +52,15 @@ the tests generate RSA, EC and Ed25519 keys at run time (`tests/connectors/githu
 | --- | --- |
 | `mint_github.json` | a 201 from `https://api.github.com/app/installations/2002/access_tokens`: a token and an `expires_at` one hour after the tests' clock |
 | `mint_ghes.json` | the same 201 from GitHub Enterprise Server, under `https://ghes.example.test/api/v3` |
+
+## `files/` (M05-4)
+
+The files under `files/` are hand-written replay exchanges in the same format as `sync/`, written once by a short script
+from made-up values (organisation `synthetic-org` 500, repositories 1001 and 1002, users 7, 8, 70 and 80; every repository
+link is under `example.test`). Nothing is recorded from GitHub, from any real account or from any other server. The Git
+repositories of the M05-4 tests are not fixtures: each test builds its own synthetic repository with
+`brain.testing.fake_git.make_repository` (author `Synthetic Author`, fixed dates).
+
+| File | Shape of |
+| --- | --- |
+| `two_private_repositories.json` | `GET /repositories/{id}`, its collaborators and its teams for two private repositories with disjoint collaborators: 1001 (users 7 and 8) and 1002 (users 70 and 80), no teams |

@@ -1,4 +1,5 @@
-"""The errors of the GitHub repository inventory (``docs/work/M05-3.md`` decision 11).
+"""The errors of the GitHub repository inventory (``docs/work/M05-3.md`` decision 11) and of its
+Git mirrors (``docs/work/M05-4.md`` decision 12).
 
 Each is a ``ConnectorError`` with fixed text and no arguments ("Connector items" rule 7): no
 message, ``args`` or ``repr`` holds a login, a name, a description, a URL, an id, a header value,
@@ -53,3 +54,29 @@ class ScopeMismatch(_Fixed):
     """A login answers another organisation id, or an entry names another owner."""
 
     text = SCOPE_MISMATCH
+
+
+MIRROR_MOVED = "a GitHub repository no longer answers to the name its mirror was fetched from"
+MIRROR_NOT_READY = "the Git mirror of a GitHub repository is not there yet"
+REVISION_MISMATCH = "a GitHub file is not at the revision its listing gave"
+
+
+class MirrorMoved(_Fixed):
+    """The post-sync read of a repository answered another id, owner or name than the URL was
+    built from (``docs/work/M05-4.md`` decision 6): the mirror is removed and the call fails."""
+
+    text = MIRROR_MOVED
+
+
+class MirrorNotReady(_Fixed):
+    """``fetch`` found no mirror for the repository: the item is failed and retried, never gone."""
+
+    text = MIRROR_NOT_READY
+
+
+class RevisionMismatch(_Fixed):
+    """The content read is not the blob of the item's revision (or the revision is not a
+    ``git:`` object id): the item is failed, never gone, and the next listing brings the
+    current revision (``docs/work/M05-4.md`` decision 10)."""
+
+    text = REVISION_MISMATCH
