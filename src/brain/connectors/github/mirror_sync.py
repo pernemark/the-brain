@@ -3,8 +3,13 @@
 
 :func:`sync_checked`:
 
-1. ``old``: ``head(<default branch>)`` of the mirror ``open("r<id>")`` returns (None without a
-   mirror). A branch the store refuses is ``branch_unusable`` (the mirror is kept).
+1. ``old``, of the mirror ``open("r<id>")`` returns (``docs/work/M05-15.md`` decision 1):
+   ``synced()``, the head the last sync installed; when that is None (a mirror not synced since
+   M05-14, or whose branch was gone), ``head(<default branch>)``; None without a mirror. So after a
+   default-branch switch, in either direction, the list is from the last synced branch's head to
+   the new one's. Commit items of the former branch are not deleted by the switch: the commit
+   window runs to its bound and they age out at reconcile. A branch the store refuses is
+   ``branch_unusable`` (the mirror is kept).
 2. The Git credential (decision 7), obtained only now and only once per call.
 3. ``sync("r<id>", <web origin>/<login>/<name>.git, branches=[<default branch>], credential=...,
    require_related=True)``. Every sync of ``r<id>`` passes ``require_related=True``; there is no
@@ -97,10 +102,14 @@ async def remove_mirror(store: MirrorStore, key: str) -> None:
 
 
 async def head_before(store: MirrorStore, found: GitTarget) -> str | None:
-    """The mirror's head of the default branch before the sync, None without a mirror.
-    ``InvalidValue`` (a branch the store refuses) propagates."""
+    """``old`` (module docstring, step 1). The branch's head is read first in every case, so a
+    branch the store refuses propagates as ``InvalidValue`` before anything else runs."""
     mirror = await store.open(found.key)
-    return None if mirror is None else await mirror.head(found.branch)
+    if mirror is None:
+        return None
+    head = await mirror.head(found.branch)
+    synced = await mirror.synced()
+    return head if synced is None else synced
 
 
 async def check(client: RestApi, found: GitTarget) -> None:
