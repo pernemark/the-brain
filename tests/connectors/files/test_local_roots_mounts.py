@@ -21,7 +21,14 @@ from pathlib import Path
 
 import pytest
 
-from brain.connectors.files import FileShareConnector, local_volume, roots_policy
+from brain.connectors.files import (
+    FileShareConnector,
+    local_fs,
+    local_volume,
+    mount_calc,
+    roots_policy,
+)
+from brain.connectors.files.backend import BackendFailure
 from brain.core.connector_api import (
     ConnectorError,
     ItemRef,
@@ -31,7 +38,8 @@ from brain.core.connector_api import (
 )
 from brain.testing.local_roots import local_roots_for
 from tests.connectors.files import support
-from tests.connectors.files.support import file_id, is_root, write
+from tests.connectors.files.recorder import OsRecorder
+from tests.connectors.files.support import file_id, is_root, open_fds, write
 
 pytestmark = pytest.mark.anyio
 HOST = "mounts.test"
@@ -88,6 +96,39 @@ def test_the_policy_does_no_io() -> None:
     source = Path(roots_policy.__file__).read_text(encoding="utf-8")
     for banned in ("import os", "open(", "pathlib", "subprocess"):
         assert banned not in source
+
+
+@pytest.mark.parametrize(
+    ("chain", "expected"),
+    [
+        ([], False),  # nothing to compare
+        ([(1, None), (1, None), (1, None)], False),  # every mount id unknown
+        ([(1, None)], False),  # the covering root alone, its mount id unknown
+        ([(1, None), (1, 5)], False),  # the first unknown
+        ([(1, 5), (1, None)], False),  # a later one unknown
+        ([(1, 5), (2, 5), (1, 5)], False),  # another st_dev
+        ([(1, 5), (1, 6), (1, 5)], False),  # another mount id (a bind mount)
+        ([(1, 5), (1, 5), (1, 5)], True),  # one volume, one mount
+        ([(1, 5)], True),  # the configured root is the covering root
+    ],
+)
+def test_one_mount(chain: list[tuple[int, int | None]], expected: bool) -> None:
+    assert mount_calc.one_mount(chain) is expected
+
+
+def test_a_depth_outside_the_chain_checks_nothing(tmp_path: Path) -> None:
+    """``chain_from`` gives no descriptor for a depth that does not fit, so ``one_mount`` of the
+    empty chain refuses; never the root's descriptor alone."""
+    _, _, share = _tree(tmp_path)
+    root = local_fs.open_root(str(share))
+    try:
+        size = len(root.ancestors) + 1
+        for depth in (0, -1, size, size + 1, True):
+            assert local_volume.chain_from(root, depth) == ()
+            assert not local_volume.same_mount(root, depth)
+        assert local_volume.chain_from(root, size - 1) == (root.fd,)
+    finally:
+        local_fs.close_root(root)
 
 
 # --- helpers -----------------------------------------------------------------------------
@@ -152,17 +193,21 @@ class Seam:
         self.devices: set[int] = set()
         self.mounts: set[int] = set()
         self.unknown: set[int] = set()
+        self.all_unknown = False
+        self.failing: set[int] = set()  # inodes whose ``device`` read fails
         self.seen: list[int] = []
         real_device, real_mount = local_volume.device, local_volume.mount
 
         def device(fd: int) -> int:
             inode = os.fstat(fd).st_ino
             self.seen.append(inode)
+            if inode in self.failing:
+                raise BackendFailure
             return FAKE_DEVICE if inode in self.devices else real_device(fd)
 
         def mount(fd: int) -> int | None:
             inode = os.fstat(fd).st_ino
-            if inode in self.unknown:
+            if self.all_unknown or inode in self.unknown:
                 return None
             return FAKE_MOUNT if inode in self.mounts else real_mount(fd)
 
@@ -210,6 +255,36 @@ async def test_an_unknown_mount_id_is_refused(tmp_path: Path, seam: Seam) -> Non
     allowed, _, share = _tree(tmp_path)
     seam.unknown.add(_inode(allowed))
     await _unavailable(_src(share, local_roots_for(allowed)), _ref(share))
+
+
+async def test_every_mount_id_unknown_is_refused(tmp_path: Path, seam: Seam) -> None:
+    """``/proc/self/fdinfo`` unreadable for every descriptor: the check never falls back to
+    ``st_dev`` alone (which a bind mount of the same filesystem would pass)."""
+    allowed, _, share = _tree(tmp_path)
+    seam.all_unknown = True
+    await _unavailable(_src(share, local_roots_for(allowed)), _ref(share))
+
+
+@pytest.mark.parametrize("where", ["covering", "middle", "root"])
+async def test_a_failed_device_read_is_refused(tmp_path: Path, seam: Seam, where: str) -> None:
+    allowed, mid, share = _tree(tmp_path)
+    seam.failing.add(_inode({"covering": allowed, "middle": mid, "root": share}[where]))
+    await _unavailable(_src(share, local_roots_for(allowed)), _ref(share))
+
+
+async def test_a_refused_root_leaves_no_descriptor_open(
+    tmp_path: Path, seam: Seam, recorder: OsRecorder
+) -> None:
+    """Every descriptor of the chain is closed when the mount check refuses the root, on every
+    method (the recorder sees each open and close; the process's own count agrees)."""
+    allowed, mid, share = _tree(tmp_path)
+    seam.mounts.add(_inode(mid))
+    before = open_fds()
+    for _ in range(3):
+        await _unavailable(_src(share, local_roots_for(allowed)), _ref(share))
+    assert recorder.violations == []
+    assert recorder.opened == set()
+    assert open_fds() == before
 
 
 async def test_an_allowed_root_on_its_own_mount_works(tmp_path: Path, seam: Seam) -> None:
