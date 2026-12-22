@@ -88,6 +88,10 @@ class HoldRig:
         self.rig.backend.items[item].collection = collection
         self.edit(item, "moved")
 
+    def relist(self, item: str, collection: str | None) -> None:
+        """The source now lists ``item`` in ``collection``: no event, the same path and revision."""
+        self.rig.backend.items[item].collection = collection
+
     def quietly(self, *acts: Callable[[], object]) -> None:
         """Run ``acts`` and drop their events: only a reconcile sees them."""
         before = len(self.rig.backend.events)
