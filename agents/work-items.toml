@@ -665,8 +665,11 @@ title = "feat(permissions): index filter terms and per-hit verification for sear
 key = "M08-3"
 issue = 85
 lane = "search"
+# Prepare 2026-12-22 (docs/work/M08-3.md): no new dependency (the client uses httpx), so no
+# pyproject.toml or uv.lock. Settings in a core mixin (decision 2): authorised out-of-lane edits are
+# brain.core.search_config, CONFIG_CORE_MODULES, ADR 0003 paragraph 8 and the tests/search shard entry.
 depends = ["M07-2", "M08-1", "M08-2", "M04-11", "M04-12"]
-shared = ["migrations/", "src/brain/config.py", "pyproject.toml", "uv.lock", "src/brain/worker/registry.py"]
+shared = ["migrations/", "src/brain/config.py", "src/brain/worker/registry.py"]
 title = "feat(search): OpenSearch document index with keyword and vector fields, rebuildable"
 
 [[item]]
