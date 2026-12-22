@@ -411,8 +411,9 @@ async def test_unrelated_then_check(
     value = record(1001)
     check = _unrelated_check(case)
     recorder = SyncRecorder()
+    exchanges = [*org_exchanges([value]), *no_threads(value)]  # threads, were the check skipped
     if isinstance(check, BaseException):
-        transport: ReplayTransport = FailingCheck(org_exchanges([value]), check)
+        transport: ReplayTransport = FailingCheck(exchanges, check)
     elif check is None:  # cancelled during the fresh sync
 
         async def before(_store: MirrorStore, _key: str) -> None:
@@ -420,9 +421,9 @@ async def test_unrelated_then_check(
                 raise asyncio.CancelledError()
 
         recorder.before = before
-        transport = ReplayTransport(org_exchanges([value]))
+        transport = ReplayTransport(exchanges)
     else:
-        transport = ReplayTransport([*org_exchanges([value]), *check])
+        transport = ReplayTransport([*exchanges, *check])
     recorder.install(monkeypatch)
     built = git_run(tmp_path, transport, remotes_of(tmp_path, 1001), source_id=source_id)
     expected: type[BaseException] = asyncio.CancelledError if check is None else RAISED[case]
