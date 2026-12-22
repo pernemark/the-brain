@@ -77,3 +77,10 @@ any other server. The bodies carry `LEAK-CANARY-GH-*` strings for the no-leak te
 | `private_issue.json` | `GET /repositories/101`, `GET /repositories/101/issues/5` (two labels) and its three comments over two pages |
 | `private_pull.json` | `GET /repositories/101`, `GET /repositories/101/pulls/6` (merged) and its three comments over two pages |
 | `transferred_issue.json` | `GET /repositories/101` and `GET /repositories/101/issues/5` answering an issue whose `repository_url` names `beta`: an issue moved to another repository that kept the number |
+
+## The synthetic organisation (M05-6)
+
+`tests/connectors/github/org_fake.py` (the REST API, as a stateful model), `org_git.py` (the Git repositories, built at test
+time with `brain.testing.fake_git`) and `kit_scenario.py` (the contract-kit steps) are not fixture files. Everything in them is
+hand-written and synthetic, recorded from no account: organisations `synthetic-org` (500) and `synthetic-org-2` (600),
+repositories 1001 to 1006 and 2001, made-up users, teams, threads and tokens.
