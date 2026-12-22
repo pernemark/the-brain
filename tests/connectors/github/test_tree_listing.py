@@ -233,15 +233,15 @@ async def test_window_uses_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     path = tmp_path / "r.git"
     await repository(path, _numbered(60))
     calls = _log_spy(monkeypatch)
-    built = rig(tmp_path, times=3)
+    built = rig(tmp_path, times=5)  # discover, then two passes of two batches each (M05-11)
     found = items_of(await built.connector.discover(built.source), 1001)
     assert len([key for key in found if "/commit/" in key]) == 60
     assert calls == [("log", COMMIT_WINDOW)]
     await drain(built.connector, built.source)  # the first pass
     new = await add_commits(path, _numbered(3, 60))
     calls.clear()
-    (batch,) = await drain(built.connector, built.source)
-    commits = [c.external_id for c in batch.changes if "/commit/" in c.external_id]
+    changes = [c for batch in await drain(built.connector, built.source) for c in batch.changes]
+    commits = [c.external_id for c in changes if "/commit/" in c.external_id]
     assert commits == [f"repo/1001/commit/{sha}" for sha in new]
     assert calls == [("log", COMMIT_WINDOW)]
 
@@ -293,7 +293,7 @@ async def test_window_too_many_is_marker(tmp_path: Path, monkeypatch: pytest.Mon
     path = tmp_path / "r.git"
     long = b"synthetic commit\n\n" + b"synthetic body line\n" * 40
     await repository(path, _numbered(10, message=long))
-    built = rig(tmp_path, times=4)
+    built = rig(tmp_path, times=6)  # two passes of two batches each (M05-11), two discovers
     await drain(built.connector, built.source)
     await add_commits(path, _numbered(10, 10, message=long))
     monkeypatch.setattr(git_reads, "LISTING_BYTES", 8192)  # the tree fits, the commits do not
@@ -308,8 +308,8 @@ async def test_window_too_many_is_marker(tmp_path: Path, monkeypatch: pytest.Mon
             raise
 
     monkeypatch.setattr(Mirror, "log", logged)
-    (batch,) = await drain(built.connector, built.source)
-    assert [c.external_id for c in batch.changes] == ["repo/1001"]  # an empty Git list
+    changes = [c for batch in await drain(built.connector, built.source) for c in batch.changes]
+    assert [c.external_id for c in changes] == ["repo/1001"]  # an empty Git list
     assert failed == ["too_many"]
     found = items_of(await built.connector.discover(built.source), 1001)
     assert {key: item.reason for key, item in found.items()} == {"repo/1001/tree": "too_many"}
