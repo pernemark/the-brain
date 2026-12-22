@@ -1,0 +1,434 @@
+"""The writer ``brain.core.source_secrets`` (M13-2 criteria 5 to 9; decisions 6 to 10) on the real
+filesystem. Synthetic values only."""
+
+from __future__ import annotations
+
+import logging
+import os
+import stat
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from brain.config import Settings
+from brain.core.catalog.errors import InvalidInput
+from brain.core.secret_refs import MAX_SECRET_BYTES, Secret
+from brain.core.source_secret_names_policy import source_secret_name, temporary_name
+from brain.core.source_secrets import (
+    SourceSecretsUnavailable,
+    delete_all,
+    store,
+    stored_fields,
+)
+from tests.core.source_secret_support import (
+    SOURCE_A,
+    SOURCE_B,
+    entered,
+    temporaries,
+    two_directories,
+    value_of,
+)
+
+OLD = "synthetic-old-value"
+NEW = "synthetic-new-value-longer"
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    return two_directories(tmp_path)
+
+
+# --- criterion 5: store -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x",
+        "x" * MAX_SECRET_BYTES,
+        "é" * (MAX_SECRET_BYTES // 2),
+        "synthetic-pässwörd-密钥",
+        "-----BEGIN SYNTHETIC KEY-----\nAAAA\nBBBB\n-----END SYNTHETIC KEY-----",
+        "  spaces are kept  ",
+    ],
+    ids=["1 byte", "65536 bytes", "65536 bytes of 2", "multi-byte", "multi-line", "spaces"],
+)
+def test_a_stored_value_is_read_back(settings: Settings, value: str) -> None:
+    store(settings, SOURCE_A, "token", Secret(value))
+    assert value_of(settings, SOURCE_A, "token") == value
+    assert temporaries(settings) == []
+
+
+def test_one_trailing_newline_is_not_part_of_the_value_read(settings: Settings) -> None:
+    store(settings, SOURCE_A, "token", Secret("line\n\n"))
+    assert value_of(settings, SOURCE_A, "token") == "line\n"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x" * (MAX_SECRET_BYTES + 1),
+        "é" * (MAX_SECRET_BYTES // 2) + "x",
+        "",
+        " \t\n",
+        "a\0b",
+        "a\ud800b",
+    ],
+    ids=["65537 bytes", "65537 bytes of 2", "empty", "whitespace", "NUL", "surrogate"],
+)
+def test_a_refused_value_keeps_the_old_one(settings: Settings, value: str) -> None:
+    store(settings, SOURCE_A, "token", Secret(OLD))
+    with pytest.raises(InvalidInput):
+        store(settings, SOURCE_A, "token", Secret(value))
+    assert value_of(settings, SOURCE_A, "token") == OLD
+    assert temporaries(settings) == []
+
+
+@pytest.mark.parametrize(
+    ("source_id", "field", "value"),
+    [
+        (str(SOURCE_A), "token", Secret("x")),
+        (SOURCE_A, "../token", Secret("x")),
+        (SOURCE_A, "Token", Secret("x")),
+        (SOURCE_A, "token", "synthetic-plain-text"),
+        (SOURCE_A, "token", Secret(b"x")),  # type: ignore[arg-type]
+    ],
+)
+def test_a_wrong_argument_is_refused(
+    settings: Settings, source_id: Any, field: str, value: Any
+) -> None:
+    with pytest.raises(InvalidInput):
+        store(settings, source_id, field, value)
+    assert settings.source_secrets_dir is not None
+    assert os.listdir(settings.source_secrets_dir) == []
+
+
+@pytest.mark.parametrize("umask", [0o000, 0o077])
+def test_the_mode_is_0640_whatever_the_umask(settings: Settings, umask: int) -> None:
+    previous = os.umask(umask)
+    try:
+        store(settings, SOURCE_A, "token", Secret(OLD))
+        store(settings, SOURCE_A, "token", Secret(NEW))
+    finally:
+        os.umask(previous)
+    status = entered(settings, SOURCE_A, "token").stat()
+    assert stat.S_IMODE(status.st_mode) == 0o640
+
+
+def test_a_source_holds_64_fields_and_replacing_one_works(settings: Settings) -> None:
+    for number in range(64):
+        store(settings, SOURCE_A, f"f{number}", Secret(OLD))
+    with pytest.raises(InvalidInput):
+        store(settings, SOURCE_A, "f64", Secret(NEW))
+    assert len(stored_fields(settings, SOURCE_A)) == 64
+    store(settings, SOURCE_A, "f63", Secret(NEW))
+    assert value_of(settings, SOURCE_A, "f63") == NEW
+    store(settings, SOURCE_B, "f64", Secret(NEW))  # the limit is per source
+
+
+def test_stored_fields_lists_only_the_source_s_own_regular_files(settings: Settings) -> None:
+    assert stored_fields(settings, SOURCE_A) == frozenset()
+    store(settings, SOURCE_A, "token", Secret(OLD))
+    store(settings, SOURCE_A, "key", Secret(OLD))
+    store(settings, SOURCE_B, "other", Secret(OLD))
+    entered(settings, SOURCE_A, "folder").mkdir()
+    os.mkfifo(entered(settings, SOURCE_A, "pipe"))
+    assert stored_fields(settings, SOURCE_A) == {"token", "key"}
+    assert stored_fields(settings, SOURCE_B) == {"other"}
+
+
+# --- criterion 6: atomicity ---------------------------------------------------------------------
+
+
+def fail_create(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = os.open
+
+    def broken(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if flags & os.O_CREAT:
+            raise OSError("injected")
+        return real(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", broken)
+
+
+def fail_write_halfway(monkeypatch: pytest.MonkeyPatch) -> None:
+    real, calls = os.write, []
+
+    def broken(descriptor: int, data: Any) -> int:
+        calls.append(1)
+        if len(calls) > 1:
+            raise OSError("injected")
+        return real(descriptor, bytes(data)[:3])
+
+    monkeypatch.setattr(os, "write", broken)
+
+
+def fail(name: str) -> Callable[[pytest.MonkeyPatch], None]:
+    def patch(monkeypatch: pytest.MonkeyPatch) -> None:
+        def broken(*_: Any, **__: Any) -> None:
+            raise OSError("injected")
+
+        monkeypatch.setattr(os, name, broken)
+
+    return patch
+
+
+STEPS = {
+    "create": fail_create,
+    "mode": fail("fchmod"),
+    "write": fail_write_halfway,
+    "fsync": fail("fsync"),
+    "rename": fail("rename"),
+}
+
+
+@pytest.mark.parametrize("step", STEPS.values(), ids=STEPS.keys())
+@pytest.mark.parametrize("held", [True, False])
+def test_a_failure_at_any_step_keeps_the_old_value_and_no_temporary_file(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    step: Callable[[pytest.MonkeyPatch], None],
+    held: bool,
+) -> None:
+    if held:
+        store(settings, SOURCE_A, "token", Secret(OLD))
+    step(monkeypatch)
+    with pytest.raises(SourceSecretsUnavailable):
+        store(settings, SOURCE_A, "token", Secret(NEW))
+    monkeypatch.undo()
+    assert temporaries(settings) == []
+    assert stored_fields(settings, SOURCE_A) == ({"token"} if held else set())
+    if held:
+        assert value_of(settings, SOURCE_A, "token") == OLD
+
+
+def test_a_failing_flush_of_the_directory_raises_with_the_new_value_in_place(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one exception the docstring states: after the rename there is no way back."""
+    store(settings, SOURCE_A, "token", Secret(OLD))
+    real = os.fsync
+
+    def broken(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError("injected")
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", broken)
+    with pytest.raises(SourceSecretsUnavailable):
+        store(settings, SOURCE_A, "token", Secret(NEW))
+    monkeypatch.undo()
+    assert value_of(settings, SOURCE_A, "token") == NEW
+    assert temporaries(settings) == []
+
+
+def test_a_short_write_is_continued(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = os.write
+    monkeypatch.setattr(os, "write", lambda fd, data: real(fd, bytes(data)[:5]))
+    store(settings, SOURCE_A, "token", Secret(NEW))
+    assert value_of(settings, SOURCE_A, "token") == NEW
+
+
+def test_the_file_is_flushed_before_the_rename_and_the_directory_after(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps: list[str] = []
+    real_fsync, real_rename = os.fsync, os.rename
+
+    def fsync(descriptor: int) -> None:
+        is_directory = stat.S_ISDIR(os.fstat(descriptor).st_mode)
+        steps.append("directory" if is_directory else "file")
+        real_fsync(descriptor)
+
+    def rename(*args: Any, **kwargs: Any) -> None:
+        steps.append("rename")
+        real_rename(*args, **kwargs)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "rename", rename)
+    store(settings, SOURCE_A, "token", Secret(NEW))
+    assert steps == ["file", "rename", "directory"]
+
+
+def test_readers_beside_a_writer_see_only_whole_values(settings: Settings) -> None:
+    values = ("a" * 50_000, "b" * 9)
+    store(settings, SOURCE_A, "token", Secret(values[0]))
+    done = threading.Event()
+    seen: set[str] = set()
+    errors: list[Exception] = []
+
+    def read() -> None:
+        while not done.is_set():
+            try:
+                seen.add(value_of(settings, SOURCE_A, "token"))
+            except Exception as error:
+                errors.append(error)
+
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    for thread in readers:
+        thread.start()
+    try:
+        for number in range(200):
+            store(settings, SOURCE_A, "token", Secret(values[number % 2]))
+    finally:
+        done.set()
+        for thread in readers:
+            thread.join()
+    assert errors == []
+    assert seen <= set(values)
+    assert seen
+
+
+# --- criterion 7: symlinks at the target name ---------------------------------------------------
+
+
+@pytest.mark.parametrize("case", ["outside", "another source", "missing"])
+def test_store_replaces_a_symlink_and_never_writes_through_it(
+    settings: Settings, tmp_path: Path, case: str
+) -> None:
+    outside = tmp_path / "outside"
+    outside.write_text("synthetic-outside")
+    store(settings, SOURCE_B, "token", Secret("synthetic-b"))
+    target = entered(settings, SOURCE_A, "token")
+    target.symlink_to(
+        {
+            "outside": outside,
+            "another source": entered(settings, SOURCE_B, "token"),
+            "missing": tmp_path / "absent",
+        }[case]
+    )
+    assert stored_fields(settings, SOURCE_A) == frozenset()
+    store(settings, SOURCE_A, "token", Secret(NEW))
+    assert not target.is_symlink()
+    assert value_of(settings, SOURCE_A, "token") == NEW
+    assert stored_fields(settings, SOURCE_A) == {"token"}
+    assert outside.read_text() == "synthetic-outside"
+    assert value_of(settings, SOURCE_B, "token") == "synthetic-b"
+    assert not (tmp_path / "absent").exists()
+
+
+# --- criterion 8: delete ------------------------------------------------------------------------
+
+
+def test_delete_all_removes_only_the_source_s_files(settings: Settings, tmp_path: Path) -> None:
+    directory = settings.source_secrets_dir
+    assert directory is not None
+    outside = tmp_path / "outside"
+    outside.write_text("synthetic-outside")
+    for source_id in (SOURCE_A, SOURCE_B):
+        store(settings, source_id, "token", Secret(OLD))
+        store(settings, source_id, "key", Secret(OLD))
+        (directory / temporary_name(source_id, "0" * 32)).write_text("left by a crash")
+    entered(settings, SOURCE_A, "link").symlink_to(outside)
+    unrelated = {"unrelated", f"ui.{SOURCE_A.hex}", f"ui.{SOURCE_A.hex}.No", ".hidden.tmp"}
+    for name in unrelated:
+        (directory / name).write_text("x")
+    kept = {
+        *unrelated,
+        source_secret_name(SOURCE_B, "token"),
+        source_secret_name(SOURCE_B, "key"),
+        temporary_name(SOURCE_B, "0" * 32),
+    }
+    assert delete_all(settings, SOURCE_A) == 4
+    assert set(os.listdir(directory)) == kept
+    assert outside.read_text() == "synthetic-outside"
+    assert delete_all(settings, SOURCE_A) == 0
+    assert set(os.listdir(directory)) == kept
+
+
+def test_delete_all_tries_every_file_and_a_second_call_finishes(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whichever of the files fails, first or last in the listing, the others go."""
+    names = [source_secret_name(SOURCE_A, f"f{number}") for number in range(4)]
+    for stuck in names:
+        for number in range(4):
+            store(settings, SOURCE_A, f"f{number}", Secret(OLD))
+        real = os.unlink
+
+        def broken(
+            path: str, *, dir_fd: int | None = None, stuck: str = stuck, real: Any = real
+        ) -> None:
+            if path == stuck:
+                raise PermissionError("injected")
+            real(path, dir_fd=dir_fd)
+
+        monkeypatch.setattr(os, "unlink", broken)
+        with pytest.raises(SourceSecretsUnavailable):
+            delete_all(settings, SOURCE_A)
+        monkeypatch.undo()
+        assert settings.source_secrets_dir is not None
+        assert os.listdir(settings.source_secrets_dir) == [stuck]
+        assert delete_all(settings, SOURCE_A) == 1
+
+
+def test_a_deleted_credential_is_no_longer_read(settings: Settings) -> None:
+    from brain.core.connector_api import SecretUnavailable
+
+    store(settings, SOURCE_A, "token", Secret(OLD))
+    delete_all(settings, SOURCE_A)
+    assert stored_fields(settings, SOURCE_A) == frozenset()
+    with pytest.raises(SecretUnavailable):
+        value_of(settings, SOURCE_A, "token")
+
+
+# --- criterion 9: the directory at use ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("case", ["unset", "missing", "file", "loop", "overlap"])
+def test_without_a_usable_directory_every_function_raises(
+    settings: Settings, tmp_path: Path, case: str
+) -> None:
+    (tmp_path / "plain").write_text("x")
+    (tmp_path / "loop").symlink_to("loop")
+    (tmp_path / "overlap").symlink_to("secrets")
+    directory = None if case == "unset" else tmp_path / case.replace("file", "plain")
+    changed = settings.model_copy(update={"source_secrets_dir": directory})
+    calls: list[Callable[[], object]] = [
+        lambda: store(changed, SOURCE_A, "token", Secret(OLD)),
+        lambda: stored_fields(changed, SOURCE_A),
+        lambda: delete_all(changed, SOURCE_A),
+    ]
+    for call in calls:
+        with pytest.raises(SourceSecretsUnavailable):
+            call()
+    assert not (tmp_path / "missing").exists()
+    assert os.listdir(tmp_path / "secrets") == []
+
+
+def test_no_descriptor_is_left_open(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    def descriptors() -> int:
+        return len(os.listdir("/proc/self/fd"))
+
+    if not Path("/proc/self/fd").exists():
+        pytest.skip("no /proc")
+    before = descriptors()
+    store(settings, SOURCE_A, "token", Secret(OLD))
+    value_of(settings, SOURCE_A, "token")
+    stored_fields(settings, SOURCE_A)
+    fail("rename")(monkeypatch)
+    with pytest.raises(SourceSecretsUnavailable):
+        store(settings, SOURCE_A, "token", Secret(NEW))
+    delete_all(settings, SOURCE_A)
+    assert descriptors() == before
+
+
+def test_each_store_and_each_delete_is_logged_once_with_a_count(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Decision 11: the source id and a count, nothing else."""
+    with caplog.at_level(logging.DEBUG):
+        store(settings, SOURCE_A, "token", Secret(OLD))
+        store(settings, SOURCE_A, "key", Secret(OLD))
+        stored_fields(settings, SOURCE_A)
+        delete_all(settings, SOURCE_A)
+    said = [(record.getMessage(), getattr(record, "fields", None)) for record in caplog.records]
+    source = {"source_id": str(SOURCE_A)}
+    assert said == [
+        ("source credential stored", {**source, "stored": 1}),
+        ("source credential stored", {**source, "stored": 2}),
+        ("source credentials removed", {**source, "removed": 2, "left": 0}),
+    ]
