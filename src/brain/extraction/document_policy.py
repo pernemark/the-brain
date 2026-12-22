@@ -17,6 +17,15 @@ PART_FAILURE_REASONS = ("unreadable", "ocr_unreadable", "unsupported", "too_larg
 ADAPTER_REASONS = ("unsupported_media_type", "too_large", "encrypted", "corrupt")
 GUARD_REASONS = ("timeout", "extractor_error", "invalid_output", "output_too_large")
 FAILURE_REASONS = ADAPTER_REASONS + GUARD_REASONS
+
+
+def stops_fallback(reason: str | None, input_over_bound: bool) -> bool:
+    """Whether a failed candidate ends the fallback (M07-4 decision 5). No other extractor reads an
+    encrypted file, and the input bound (``max_item_bytes``) is the same for every candidate. An
+    adapter's own ``too_large`` does not stop it: another adapter may need less."""
+    return reason == "encrypted" or (reason == "too_large" and input_over_bound)
+
+
 FAMILIES = (
     "text",
     "markup",

@@ -335,6 +335,18 @@ its security plugin on, or outside a private network, OpenSearch is not supporte
 | `BRAIN_SEARCH_TIMEOUT_SECONDS` | `30` | Each request (more than 0, at most 300) |
 | `BRAIN_SEARCH_INDEX_REPLICAS` | `1` | Replicas of an index the service creates (0 to 5; 0 on a single node) |
 
+## Tika extraction (M07-4)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_TIKA_ENDPOINT` | unset | Base URL of the Apache Tika server (`http` or `https`, no credentials, query or fragment). Unset: there is no `tika` adapter. Compose sets `http://tika:9998` on the worker |
+
+The adapter is the last candidate for PDF, Word, PowerPoint, OpenDocument text and presentations, RTF, EPUB and e-mail. It reads
+`GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`. A Tika that is down, busy or of another version fails the
+`extract` job, which is retried; nothing is recorded. The settings of `scripts/dev/tika/tika-config.json` and of the `tika` service are
+part of the adapter's record key: after changing one, follow the rule at `TIKA_SETTINGS_DIGEST` in `src/brain/extraction/tika_policy.py`.
+The tests against the server need `BRAIN_TEST_TIKA_URL` (see the stand-ins below).
+
 ## API limits and the run hold bound
 
 The caller-facing API (`brain.api`) limits each client before the authenticator is called, and bounds how long a run may hold
@@ -560,7 +572,7 @@ built by hand from some other string is not checked, so take the URL from `servi
 | `BRAIN_TEST_SMB_USER` | The login account (`brain_test`) |
 | `BRAIN_TEST_SMB_PASSWORD_FILE` | Path of a file holding that account's password; the password itself is never in a variable |
 | `BRAIN_TEST_SMB_SHARE_DIR` | The share's root as a host directory (mode 0777), where the tests create files, links and FIFOs (from `test-services.sh` only) |
-| `BRAIN_TEST_TIKA_URL` | Base URL of the Tika server (`GET /version`, `PUT /tika`) |
+| `BRAIN_TEST_TIKA_URL` | Base URL of the Tika server (`GET /version`, `PUT /tika/xml`) |
 | `BRAIN_TEST_ZOEKT_URL` | Base URL of the Zoekt web server (`GET /healthz`, `POST /api/search`) |
 | `BRAIN_TEST_ZOEKT_INDEX_DIR` | A host directory the tests may write index shards into, which that Zoekt web server serves (from `test-services.sh` only) |
 | `BRAIN_TEST_ZOEKT_SPOOL_DIR` | The spool of that run's `zoekt-indexer` (mode 0700, yours): requests written into it by the M08-5 rule are indexed into `BRAIN_TEST_ZOEKT_INDEX_DIR` or removed from it (from `test-services.sh` only) |

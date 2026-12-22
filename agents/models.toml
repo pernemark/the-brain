@@ -6,7 +6,9 @@
 [scope]
 # Milestones agents may start work in. The owner widens this; agents never do.
 # Widened to M01 to M12 by the owner on 2026-12-21 (recorded by M02-13).
-milestones = ["M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10", "M11", "M12"]
+# M13 (operator console): the owner asked for this work on 2026-12-22 ("Plan and implement"), as
+# relayed by the orchestrating session (recorded by M13-1).
+milestones = ["M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10", "M11", "M12", "M13"]
 
 [roles.orchestrator]
 model = "opus"          # the main session; schedules, never writes product code

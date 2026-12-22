@@ -288,7 +288,7 @@ async def test_a_new_version_re_extracts_only_its_essence(world: World) -> None:
 async def test_the_first_document_wins_and_every_attempt_is_recorded(world: World) -> None:
     source = await world.source()
     _, revision = await world.add(source, "a")
-    primary, fallback = Adapter(fails="encrypted"), Adapter("second")
+    primary, fallback = Adapter(fails="corrupt"), Adapter("second")
     await world.run(source, primary, fallback)
 
     assert await world.links() == {revision: ("extracted", None, selection("fake@1,second@1"))}
@@ -320,9 +320,12 @@ async def test_a_winning_primary_stops_the_fallback(world: World) -> None:
 async def test_when_every_candidate_fails_the_primary_reason_is_kept(world: World) -> None:
     source = await world.source()
     _, revision = await world.add(source, "a")
-    await world.run(source, Adapter(fails="encrypted"), Adapter("second", fails="corrupt"))
+    await world.run(
+        source, Adapter(fails="unsupported_media_type"), Adapter("second", fails="corrupt")
+    )
 
-    assert await world.links() == {revision: ("failed", "encrypted", selection("fake@1,second@1"))}
+    expected = ("failed", "unsupported_media_type", selection("fake@1,second@1"))
+    assert await world.links() == {revision: expected}
     assert await world.rows("SELECT count(*) FROM extractions") == [(2,)]
 
 
