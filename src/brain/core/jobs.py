@@ -53,6 +53,7 @@ from brain.core.utc_times import to_utc
 
 __all__ = [
     "DEFAULT_MAX_ATTEMPTS",
+    "ENQUEUE_ATTEMPTS",
     "Clock",
     "InvalidJob",
     "Job",
@@ -68,6 +69,8 @@ __all__ = [
 ]
 
 EXHAUSTED_TEXT = "lease expired on the last attempt"
+# Inserts (each with a re-read after a conflict) that ``enqueue`` tries before it gives up.
+ENQUEUE_ATTEMPTS = 3
 
 _COLUMNS = (
     "id, kind, payload, idempotency_key, state, attempts, max_attempts, run_after, "
@@ -115,6 +118,10 @@ async def enqueue(
 
     The existing job is left as it is, whatever ``kind``, ``payload`` or ``run_after`` this call
     carries: the key names the work, and the first enqueue wins (D8). ``run_after`` defaults to now.
+
+    The insert and the re-read after a conflict are two statements, so this relies on READ COMMITTED
+    (each takes a new snapshot): if retention deletes the job between them, the key is free and the
+    insert is tried again, at most ``ENQUEUE_ATTEMPTS`` times in all, then :class:`JobError`.
     """
     check_text("kind", kind)
     check_text("idempotency_key", idempotency_key)
@@ -131,18 +138,24 @@ async def enqueue(
     params = (kind, document, idempotency_key, max_attempts, due, now, now)
     try:
         async with conn.transaction():
-            cursor = await conn.execute(
-                "INSERT INTO jobs (kind, payload, idempotency_key, max_attempts, run_after, "
-                "created_at, updated_at) VALUES (%s, %s::jsonb, %s, %s, %s, %s, %s) "
-                "ON CONFLICT (idempotency_key) DO NOTHING RETURNING id",
-                params,
-            )
-            row = await cursor.fetchone()
-            if row is None:  # the key exists (committed by now: ON CONFLICT waited for its writer)
+            for _ in range(ENQUEUE_ATTEMPTS):
+                cursor = await conn.execute(
+                    "INSERT INTO jobs (kind, payload, idempotency_key, max_attempts, run_after, "
+                    "created_at, updated_at) VALUES (%s, %s::jsonb, %s, %s, %s, %s, %s) "
+                    "ON CONFLICT (idempotency_key) DO NOTHING RETURNING id",
+                    params,
+                )
+                row = await cursor.fetchone()
+                if row is not None:
+                    break
+                # The key exists: ON CONFLICT waited for an uncommitted writer of it. A purge
+                # can still delete the job before this re-read; then the next attempt inserts.
                 cursor = await conn.execute(
                     "SELECT id FROM jobs WHERE idempotency_key = %s", (idempotency_key,)
                 )
                 row = await cursor.fetchone()
+                if row is not None:
+                    break
     except psycopg.errors.DataError:  # for example a NUL escape, which jsonb refuses
         raise InvalidJob("payload must be a JSON object") from None
     if row is None:
