@@ -29,6 +29,7 @@ from brain.core.connector_api import (
     Checkpoint,
     Credential,
     ItemRef,
+    PermissionUnknown,
     Secret,
     SecretUnavailable,
     Source,
@@ -263,7 +264,8 @@ async def test_app_no_mint_without_sync(tmp_path: Path, monkeypatch: pytest.Monk
         return connector
 
     built = app_run(tmp_path, exchanges, connector=same, reads=reads)
-    await built.connector.permissions(built.source, ItemRef("repo/1001/file/a.md"))
+    with pytest.raises(PermissionUnknown):  # M05-13: no mirror yet, and permissions never sync
+        await built.connector.permissions(built.source, ItemRef("repo/1001/file/a.md"))
     await built.connector.changes(built.source, None)  # disabled repositories only
     sha = "a" * 40
     await built.connector.changes(built.source, Checkpoint(f"v3:git:1001:{sha}:{sha}:1"))

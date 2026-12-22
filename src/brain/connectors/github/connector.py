@@ -24,7 +24,8 @@ secret.
   for a thread).
 - ``permissions``: for a thread, ``thread_reads.thread_permissions`` (bound to its repository
   first); for every other known form, :func:`repository_permissions` of the repository the id
-  names; any other id is unknown, before any request.
+  names, with the read-only mirror check of ``presence_reads`` for a ``file`` or ``file-sha256``
+  id (``docs/work/M05-13.md`` decision 2); any other id is unknown, before any request.
 
 The repository view and repository content are untrusted data: no URL in them is followed.
 """
@@ -47,6 +48,7 @@ from brain.connectors.github.git_target_policy import target
 from brain.connectors.github.inventory import RestApi, inventory
 from brain.connectors.github.item_fetch import GONE, fetch_item
 from brain.connectors.github.pass_policy import START
+from brain.connectors.github.presence_reads import Presence
 from brain.connectors.github.principal_ids_policy import CONNECTOR_TYPE, NAMESPACE
 from brain.connectors.github.sync_config_policy import parse_settings
 from brain.connectors.github.thread_listings import (
@@ -168,7 +170,12 @@ class GitHubConnector:
         thread = _thread(item)
         if thread is not None:
             return await thread_permissions(client, settings, thread, now=self._now)
-        return await repository_permissions(client, settings, item.repository_id, now=self._now)
+        presence: Presence | None = None
+        if item.form == "file" or item.form == "digest":
+            presence = Presence(source.mirrors, item, item_ref.external_id)
+        return await repository_permissions(
+            client, settings, item.repository_id, now=self._now, presence=presence
+        )
 
 
 def _thread(item: item_ids.ItemId) -> ThreadId | None:

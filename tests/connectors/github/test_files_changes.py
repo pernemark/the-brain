@@ -37,6 +37,7 @@ from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
     Credential,
+    ItemGone,
     MirrorFailed,
     MirrorStore,
     Registry,
@@ -949,3 +950,48 @@ def test_synced_checkpoint_forms() -> None:
     for count, old, new in ((-1, SHA, SHA), (0, None, None)):
         with pytest.raises(ValueError, match="a count and at least one head"):
             pass_policy.git_checkpoint(7, old, new, count)
+
+
+# ---- M05-13 criterion 3: no ``deleted`` for a ``file-sha256`` item the head still holds -------
+
+LONG_KEPT = b"long-kept-" + b"x" * 2100 + b".txt"  # over the id bound: ``file-sha256`` items
+LONG_GONE = b"long-gone-" + b"x" * 2100 + b".txt"
+
+
+async def test_digest_kept_when_present(tmp_path: Path) -> None:
+    path = tmp_path / "1001.git"
+    files = {LONG_KEPT: b"one\n", LONG_GONE: b"two\n", b"a.md": b"a\n"}
+    await repository(path, [files])
+    built = rig(tmp_path, [record(1001)], uuid4())
+    await drain(built.connector, built.source)
+    (head,) = await add_commits(path, [{LONG_KEPT: b"one changed\n", LONG_GONE: None}])
+    changes = flat(await drain(built.connector, built.source))
+    assert summary(changes) == [
+        ("added", "repo/1001"),
+        ("deleted", paths.digest_id(1001, LONG_GONE)),
+        ("added", f"repo/1001/commit/{head}"),
+    ]
+    found = await built.connector.discover(built.source)
+    kept = [
+        item for item in found.items if item.ref.external_id == paths.digest_id(1001, LONG_KEPT)
+    ]
+    assert [(item.status, item.reason) for item in kept] == [("skipped", "path_too_long")]
+
+
+async def test_symlink_turn_is_gone_everywhere(tmp_path: Path) -> None:
+    """A usable path that turns into a symlink is still ``deleted``, and ``fetch`` and
+    ``permissions`` both answer ``ItemGone`` for it."""
+    path = tmp_path / "1001.git"
+    await repository(path, [{b"x.md": b"x\n", b"a.md": b"a\n"}])
+    built = rig(tmp_path, [record(1001)], uuid4())
+    first = flat(await drain(built.connector, built.source))
+    (added,) = [change for change in first if change.external_id == fid(1001, b"x.md")]
+    await add_commits(path, [{b"x.md": Symlink(b"a.md")}])
+    changes = flat(await drain(built.connector, built.source))
+    (deleted,) = [change for change in changes if change.external_id == fid(1001, b"x.md")]
+    assert deleted.kind == "deleted"
+    for ref in (deleted.ref, added.ref):
+        with pytest.raises(ItemGone):
+            await built.connector.fetch(built.source, ref)
+        with pytest.raises(ItemGone):
+            await built.connector.permissions(built.source, ref)

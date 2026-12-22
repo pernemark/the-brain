@@ -33,6 +33,8 @@ UNREADABLE = "a GitHub record the permissions need could not be read"
 OUT_OF_SCOPE = "the GitHub repository is outside the configured organisations"
 ITEM_ID = "the GitHub item id is not one this connector serves"
 THREAD = "the GitHub issue or pull request could not be bound to its repository"
+FILES = "the GitHub repository's files are not listed"
+MIRROR = "the GitHub mirror cannot tell whether the file is at the head"
 
 MESSAGES: tuple[str, ...] = (
     HOST,
@@ -57,6 +59,8 @@ MESSAGES: tuple[str, ...] = (
     OUT_OF_SCOPE,
     ITEM_ID,
     THREAD,
+    FILES,
+    MIRROR,
 )
 
 

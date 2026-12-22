@@ -11,12 +11,16 @@ unknown form are ``ItemGone`` before any request or store call. Then:
    ``ResponseTooLarge`` is ``ItemTooLarge``. Before an ``ItemGone`` of this step the mirror
    ``r<id>`` is removed (``MirrorFailed("unavailable")`` from ``remove`` ignored).
 2. ``open("r<id>")``; None is :class:`MirrorNotReady`.
-3. A file: ``ItemRef.source_revision`` must be ``git:<object id>`` (else :class:`RevisionMismatch`);
-   ``head(default branch)`` (None or a refused branch: ``ItemGone``); ``read_path`` bounded by
-   ``max_item_bytes`` (None: ``ItemGone``; ``ResponseTooLarge`` and ``MirrorFailed("too_many")``:
-   ``ItemTooLarge``). The blob id of what was read must be the revision's object id, else
-   :class:`RevisionMismatch`; only then is the content returned, at that revision, linked at the
-   head.
+3. A file, presence first (the M05-13 amendment of decision 10): ``head(default branch)``
+   (None or a refused branch: ``ItemGone``); ``read_path`` bounded by ``max_item_bytes`` (None:
+   ``ItemGone``; ``ResponseTooLarge`` and ``MirrorFailed("too_many")``: ``ItemTooLarge``). Only
+   then must ``ItemRef.source_revision`` be ``git:<object id>`` (else :class:`RevisionMismatch`),
+   and the blob id of what was read must be that object id, else :class:`RevisionMismatch`; only
+   then is the content returned, at that revision, linked at the head. So a path the head does not
+   hold is ``ItemGone`` whatever the ref's revision (a ``deleted`` change carries none).
+   A branch missing from the mirror is ``ItemGone`` here but ``PermissionUnknown`` in
+   ``permissions`` (``presence_reads``): deleting the asset is safe, as the next pass lists it
+   again if it is back, while a permission answer must not claim more than it observed.
 4. A commit: ``has_commit`` false is ``ItemGone``; else the commit view, with the files changed
    from its first parent (left out on ``MirrorFailed("too_many")``).
 
@@ -120,9 +124,6 @@ async def _file(
     mirror: Mirror, found: GitTarget, item: ItemId, ref: ItemRef, limit: int, now: Clock
 ) -> FetchedItem:
     assert item.path is not None  # for the type checker: a file id has a path
-    wanted = paths.revision_sha(ref.source_revision)
-    if wanted is None:
-        raise RevisionMismatch()
     head: str | None = None
     refused = too_large = False
     try:
@@ -144,7 +145,8 @@ async def _file(
         raise ItemTooLarge(ITEM_TOO_LARGE)
     if content is None:
         raise ItemGone(ITEM_GONE)
-    if len(head) != len(wanted) or paths.blob_id(content, len(head)) != wanted:
+    wanted = paths.revision_sha(ref.source_revision)
+    if wanted is None or len(head) != len(wanted) or paths.blob_id(content, len(head)) != wanted:
         raise RevisionMismatch()
     path = paths.file_path(found.full, item.path)
     return FetchedItem(
