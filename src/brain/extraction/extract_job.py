@@ -3,13 +3,14 @@
 Level-triggered and idempotent (``brain.core.job_registry``): for the job's source it takes every
 current fetched revision of a live asset that has no link for its current extractor selection, never
 a run's change list. A revision's *selection* is the candidate list for its media type essence as
-``name@version`` entries, so adding, removing or re-versioning an adapter re-extracts exactly the
-revisions it concerns.
+``name@version`` entries followed by the limits that apply, so adding, removing or re-versioning an
+adapter, or changing a limit, makes exactly the revisions it concerns pending again.
 
 Candidates run in order and the first document wins; every attempt is recorded under (blob, essence,
 name, version) and reused from then on, so one blob is extracted once however many assets hold it.
-When all fail the revision carries the primary's failure. A record is never changed, so a failure
-that depends on a limit (``too_large``, ``timeout``) stays until the adapter's version changes.
+When all fail the revision carries the primary's failure. A record is never changed. A failure that
+depends on a limit (``too_large``, ``timeout``) is recorded with the limits that applied, so only
+those are tried again when a limit changes; every other record is reused without reading the blob.
 
 A failure of an adapter is a record, never a job failure. A store or database failure, or a missing
 source blob, fails the job, which is retried. Database transactions are short and hold nothing while
@@ -42,9 +43,13 @@ PAGE = 500
 EXTRACT_TIMEOUT = 300.0
 
 
-def selection_of(candidates: tuple[SelectedExtractor, ...]) -> str:
-    """``name@version`` entries joined by ``,``; empty with no candidate."""
-    return ",".join(f"{item.name}@{item.version}" for item in candidates)
+def selection_of(candidates: tuple[SelectedExtractor, ...], limits: store.Limits) -> str:
+    """``name@version`` entries joined by ``,``, then ``;limits=<bytes>/<milliseconds>``; empty
+    with no candidate, since ``no_extractor`` depends on no limit."""
+    if not candidates:
+        return ""
+    names = ",".join(f"{item.name}@{item.version}" for item in candidates)
+    return f"{names};limits={limits.max_item_bytes}/{limits.timeout_ms}"
 
 
 class _Blob:
@@ -72,21 +77,23 @@ async def _attempt(
     key: store.RecordKey,
     media_type: str,
     blob: _Blob,
+    limits: store.Limits,
 ) -> store.StoredRecord:
     """The record of one candidate for one blob: the one there is, or a new one."""
-    found = await store.find(conn, key)
+    found = await store.find(conn, key, limits)
     if found is not None:
         return found
     if await blob.too_large(conn):
-        return await store.insert(conn, key, reason="too_large", result_hash=None)
+        return await store.insert(conn, key, limits, reason="too_large", result_hash=None)
     request = ExtractionRequest(await blob.content(), media_type)
     result = await run(
         selected, request, max_bytes=env.settings.max_item_bytes, timeout=EXTRACT_TIMEOUT
     )
     if type(result.outcome) is ExtractionFailure:
-        return await store.insert(conn, key, reason=result.outcome.reason, result_hash=None)
+        reason = result.outcome.reason
+        return await store.insert(conn, key, limits, reason=reason, result_hash=None)
     stored = await env.store.put(encode(result), EXTRACTION_MEDIA_TYPE)
-    return await store.insert(conn, key, reason=None, result_hash=stored.content_hash)
+    return await store.insert(conn, key, limits, reason=None, result_hash=stored.content_hash)
 
 
 async def _extract_revision(
@@ -94,7 +101,7 @@ async def _extract_revision(
     conn: psycopg.AsyncConnection[Any],
     pending: store.Pending,
     candidates: tuple[SelectedExtractor, ...],
-    selection: str,
+    limits: store.Limits,
 ) -> None:
     primary: store.StoredRecord | None = None
     winner: store.StoredRecord | None = None
@@ -105,7 +112,7 @@ async def _extract_revision(
         blob = _Blob(env, pending.content_hash)
         for selected in candidates:
             key = store.RecordKey(pending.content_hash, essence, selected.name, selected.version)
-            record = await _attempt(env, conn, selected, key, media_type, blob)
+            record = await _attempt(env, conn, selected, key, media_type, blob, limits)
             primary = primary or record
             if record.status == "extracted":
                 winner = record
@@ -114,13 +121,14 @@ async def _extract_revision(
     await store.write_link(
         conn,
         pending,
-        selection=selection,
+        selection=selection_of(candidates, limits),
         outcome="no_extractor" if chosen is None else chosen.status,
         extraction_id=None if chosen is None else chosen.id,
     )
 
 
 async def _extract_source(env: Env, extractors: Extractors, source_id: UUID) -> None:
+    limits = store.Limits(env.settings.max_item_bytes, round(EXTRACT_TIMEOUT * 1000))
     async with env.connect() as conn:  # the batch connection; `put` opens the second one
         if not await store.source_enabled(conn, source_id):
             return
@@ -129,9 +137,8 @@ async def _extract_source(env: Env, extractors: Extractors, source_id: UUID) -> 
             for pending in page:
                 media_type = pending.media_type
                 candidates = () if media_type is None else extractors.candidates(media_type)
-                selection = selection_of(candidates)
-                if pending.selection != selection:
-                    await _extract_revision(env, conn, pending, candidates, selection)
+                if pending.selection != selection_of(candidates, limits):
+                    await _extract_revision(env, conn, pending, candidates, limits)
             after = page[-1].revision_id
 
 

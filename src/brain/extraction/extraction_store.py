@@ -1,7 +1,9 @@
 """The SQL of the extract job: pending revisions, extraction records and revision links.
 
 Every function takes an open connection and runs its statements in one short transaction of its own.
-``extractions`` rows are only inserted, never changed. A link is written only while its asset is
+``extractions`` rows are only inserted, never changed. A ``too_large`` or ``timeout`` failure
+depends on the deployment's limits, so its row holds the limits that applied; no other row does.
+A link is written only while its asset is
 live and the revision is still its current ``fetched`` revision (spec D2), checked by the writing
 statement itself. No function takes a content hash from outside the package's own catalog reads.
 """
@@ -37,6 +39,17 @@ class RecordKey:
 
 
 @dataclass(frozen=True, slots=True)
+class Limits:
+    """The deployment limits an attempt runs under."""
+
+    max_item_bytes: int
+    timeout_ms: int
+
+
+LIMIT_REASONS = ("too_large", "timeout")
+
+
+@dataclass(frozen=True, slots=True)
 class StoredRecord:
     id: UUID
     status: str
@@ -53,14 +66,18 @@ _PAGE = (
     "AND (%(after)s::uuid IS NULL OR r.id > %(after)s) "
     "ORDER BY r.id LIMIT %(limit)s"
 )
+# A record without limits holds under any limits; else only one made under these.
 _FIND = (
     "SELECT id, status, reason FROM extractions WHERE content_hash = %s AND media_type = %s "
-    "AND extractor = %s AND extractor_version = %s"
+    "AND extractor = %s AND extractor_version = %s "
+    "AND (max_item_bytes IS NULL OR (max_item_bytes = %s AND timeout_ms = %s)) "
+    "ORDER BY max_item_bytes NULLS FIRST LIMIT 1"
 )
 _INSERT = (
     "INSERT INTO extractions (content_hash, media_type, extractor, extractor_version, status, "
-    "reason, result_hash) VALUES (%s, %s, %s, %s, %s, %s, %s) "
-    "ON CONFLICT (content_hash, media_type, extractor, extractor_version) DO NOTHING"
+    "reason, result_hash, max_item_bytes, timeout_ms) "
+    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "ON CONFLICT ON CONSTRAINT extractions_key DO NOTHING"
 )
 _SIZE = "SELECT size FROM content_objects WHERE content_hash = %s"
 _LINK = (
@@ -92,16 +109,30 @@ async def revision_page(
     return [Pending(*row) for row in rows]
 
 
-async def find(conn: psycopg.AsyncConnection[Any], key: RecordKey) -> StoredRecord | None:
-    params = (key.content_hash, key.media_type, key.extractor, key.extractor_version)
+def _lookup(key: RecordKey, limits: Limits) -> tuple[object, ...]:
+    return (
+        key.content_hash,
+        key.media_type,
+        key.extractor,
+        key.extractor_version,
+        limits.max_item_bytes,
+        limits.timeout_ms,
+    )
+
+
+async def find(
+    conn: psycopg.AsyncConnection[Any], key: RecordKey, limits: Limits
+) -> StoredRecord | None:
+    """The record that answers for the key under ``limits``, if there is one."""
     async with conn.transaction():
-        row = await (await conn.execute(_FIND, params)).fetchone()
+        row = await (await conn.execute(_FIND, _lookup(key, limits))).fetchone()
     return None if row is None else StoredRecord(*row)
 
 
 async def insert(
     conn: psycopg.AsyncConnection[Any],
     key: RecordKey,
+    limits: Limits,
     *,
     reason: str | None,
     result_hash: str | None,
@@ -110,9 +141,12 @@ async def insert(
     key: the one already there if another worker was first."""
     params = (key.content_hash, key.media_type, key.extractor, key.extractor_version)
     status = "extracted" if reason is None else "failed"
+    applied: tuple[int | None, int | None] = (None, None)
+    if reason in LIMIT_REASONS:
+        applied = (limits.max_item_bytes, limits.timeout_ms)
     async with conn.transaction():
-        await conn.execute(_INSERT, (*params, status, reason, result_hash))
-        row = await (await conn.execute(_FIND, params)).fetchone()
+        await conn.execute(_INSERT, (*params, status, reason, result_hash, *applied))
+        row = await (await conn.execute(_FIND, _lookup(key, limits))).fetchone()
     assert row is not None  # inserted above, or committed by the other writer
     return StoredRecord(*row)
 
