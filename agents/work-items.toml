@@ -336,6 +336,18 @@ depends = ["M02-12", "M04-14"]
 shared = ["migrations/"]
 title = "feat(core): known items of a source for its connector, in the engine and the kit"
 
+# From the M04-8 prepare (PR #235) and docs/work/M12-8.md decision 10: the operator allow-list of
+# local roots, carried to the connector on Source. Before any configuration path less trusted than
+# the operator; M04-10 adopts it in the file-share connector.
+[[item]]
+key = "M04-16"
+issue = 239
+lane = "core"
+depends = ["M04-1", "M04-15"]
+security_critical = true
+shared = ["src/brain/config.py"]
+title = "feat(core): operator allow-list of local roots carried to the connector"
+
 [[item]]
 key = "M05-7"
 issue = 131
@@ -415,7 +427,8 @@ title = "build: Samba stand-in and the Tika and Zoekt services in Compose and CI
 key = "M04-10"
 issue = 61
 lane = "connector/files"
-depends = ["M04-8", "M04-9", "M02-7", "M02-12", "M02-15", "M04-1", "M02-16"]
+# M04-16: the local backend checks its root against source.local_roots (docs/work/M04-16.md).
+depends = ["M04-8", "M04-9", "M02-7", "M02-12", "M02-15", "M04-1", "M02-16", "M04-16"]
 security_critical = true
 shared = ["pyproject.toml", "uv.lock", "compose.yaml"]
 title = "feat(connector/files): SMB backend with SMB-style ACL mapping against Samba"
@@ -665,8 +678,11 @@ title = "feat(permissions): index filter terms and per-hit verification for sear
 key = "M08-3"
 issue = 85
 lane = "search"
+# Prepare 2026-12-22 (docs/work/M08-3.md): no new dependency (the client uses httpx), so no
+# pyproject.toml or uv.lock. Settings in a core mixin (decision 2): authorised out-of-lane edits are
+# brain.core.search_config, CONFIG_CORE_MODULES, ADR 0003 paragraph 8 and the tests/search shard entry.
 depends = ["M07-2", "M08-1", "M08-2", "M04-11", "M04-12"]
-shared = ["migrations/", "src/brain/config.py", "pyproject.toml", "uv.lock", "src/brain/worker/registry.py"]
+shared = ["migrations/", "src/brain/config.py", "src/brain/worker/registry.py"]
 title = "feat(search): OpenSearch document index with keyword and vector fields, rebuildable"
 
 [[item]]

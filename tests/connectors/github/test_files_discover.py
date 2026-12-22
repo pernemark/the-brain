@@ -1,5 +1,6 @@
-"""M05-4 criterion 4: ``discover`` of files and commits (decisions 6 and 9). Synthetic
-repositories through the real mirror store's local transport; the API replayed."""
+"""M05-4 criterion 4: ``discover`` of files and commits (decisions 6 and 9), and M05-10's
+recovery from an unrelated history in ``discover`` (criteria 1 and 2). Synthetic repositories
+through the real mirror store's local transport; the API replayed."""
 
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from brain.core.connector_api import (
 )
 from brain.core.fetch_adapters import Hop
 from brain.testing.fake_fetch import Exchange, Replayed, ReplayTransport
-from brain.testing.fake_git import AUTHOR, Commit
+from brain.testing.fake_git import AUTHOR, Commit, add_commits
 from tests.connectors.github.git_support import (
     SyncRecorder,
     git,  # noqa: F401
@@ -104,6 +105,7 @@ async def test_sync_request(
     assert (key, url, branches) == ("r1001", f"{web}/synthetic-org/{name_of(1001)}.git", ("trunk",))
     assert credential is not None
     assert credential.origin == web
+    assert recorder.related == [True]
     built.transport.assert_all_used()
 
 
@@ -239,7 +241,7 @@ async def test_listing_uses_own_heads(tmp_path: Path, monkeypatch: pytest.Monkey
 
     async def after(store: MirrorStore, key: str) -> None:
         recorder.after = None  # once
-        await store.sync(key, foreign_url, branches=["main"])
+        await store.sync(key, foreign_url, branches=["main"], require_related=False)
 
     recorder.after = after
     recorder.install(monkeypatch)
@@ -377,3 +379,97 @@ async def test_no_name_chooses_key(tmp_path: Path) -> None:
         head = await mirror.head("main")
         assert head is not None
         assert await mirror.read_path(head, path, max_bytes=1024) == content
+
+
+async def _unrelated(tmp_path: Path) -> tuple[Any, str]:
+    """``r1001`` synced from ``1001.git``, whose ``main`` then moves to an orphan history; the
+    source id and the new head."""
+    path = await one(tmp_path, name="1001")
+    source_id = uuid4()
+    first = git_run(
+        tmp_path, listing(record(1001)), remotes_of(tmp_path, 1001), source_id=source_id
+    )
+    await first.connector.discover(first.source)
+    (new,) = await add_commits(path, [Commit({b"other.md": b"unrelated\n"}, orphan=True)])
+    return source_id, new
+
+
+def _unrelated_check(case: str) -> Any:
+    """The post-sync check of each case, built afresh (a replayed exchange is used up)."""
+    if case == "name":
+        return [ok(repo_url(1001), record(1001, "synthetic-renamed"))]
+    if case == "404":
+        return [answer(repo_url(1001), 404)]
+    return FetchFailed("timeout") if case == "timeout" else None
+
+
+@pytest.mark.parametrize("case", ["name", "404", "timeout", "cancelled"])
+async def test_unrelated_then_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    source_id, _new = await _unrelated(tmp_path)
+    value = record(1001)
+    check = _unrelated_check(case)
+    recorder = SyncRecorder()
+    exchanges = [*org_exchanges([value]), *no_threads(value)]  # threads, were the check skipped
+    if isinstance(check, BaseException):
+        transport: ReplayTransport = FailingCheck(exchanges, check)
+    elif check is None:  # cancelled during the fresh sync
+
+        async def before(_store: MirrorStore, _key: str) -> None:
+            if len(recorder.calls) == 2:
+                raise asyncio.CancelledError()
+
+        recorder.before = before
+        transport = ReplayTransport(exchanges)
+    else:
+        transport = ReplayTransport([*exchanges, *check])
+    recorder.install(monkeypatch)
+    built = git_run(tmp_path, transport, remotes_of(tmp_path, 1001), source_id=source_id)
+    expected: type[BaseException] = asyncio.CancelledError if check is None else RAISED[case]
+    with pytest.raises(expected):
+        await built.connector.discover(built.source)
+    assert recorder.related == [True, True]  # the refused sync, then the fresh one
+    assert await built.mirror(1001) is None
+    asked = transport.urls_asked().count(repo_url(1001))
+    if check is None:
+        assert asked == 0  # cancelled before any check
+    else:
+        assert asked >= 1  # the check follows the fresh sync
+
+
+async def test_unrelated_discover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source_id, new = await _unrelated(tmp_path)
+    recorder = SyncRecorder()
+    recorder.install(monkeypatch)
+    built = git_run(
+        tmp_path, listing(record(1001)), remotes_of(tmp_path, 1001), source_id=source_id
+    )
+    found = items_of(await built.connector.discover(built.source), 1001)
+    assert {key: item.ref.source_revision for key, item in found.items()} == {
+        "repo/1001/file/other.md": "git:" + paths.blob_id(b"unrelated\n", 40),
+        f"repo/1001/commit/{new}": f"git:{new}",
+    }
+    assert recorder.related == [True, True]
+    built.transport.assert_all_used()
+
+
+async def test_unrelated_remove_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source_id, _new = await _unrelated(tmp_path)
+
+    async def remove(_store: MirrorStore, _key: str) -> None:
+        raise MirrorFailed("busy")
+
+    monkeypatch.setattr(MirrorStore, "remove", remove)
+    recorder = SyncRecorder()
+    recorder.install(monkeypatch)
+    value = record(1001)
+    built = git_run(
+        tmp_path, org_exchanges([value]), remotes_of(tmp_path, 1001), source_id=source_id
+    )
+    with pytest.raises(MirrorFailed) as raised:
+        await built.connector.discover(built.source)
+    assert raised.value.reason == "busy"
+    assert raised.value.__cause__ is None
+    assert len(recorder.calls) == 1  # no second sync
+    assert repo_url(1001) not in built.urls()
