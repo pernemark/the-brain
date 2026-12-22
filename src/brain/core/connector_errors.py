@@ -143,6 +143,7 @@ MIRROR_FAILED_REASONS: Mapping[str, str] = MappingProxyType(
         "storage": "the Git mirror storage is not usable",
         "too_many": "the Git result has too many entries",
         "bad_object": "the Git object is not of the expected type",
+        "unrelated": "the fetched Git history is unrelated to the mirror",
     }
 )
 

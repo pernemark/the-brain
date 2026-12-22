@@ -10,6 +10,10 @@ path and at the next sync of the key.
 The root holds the helper directories the ``git`` child uses: an empty ``HOME``, an empty
 read-only hooks directory, a directory for trace files and the CA bundle (``.ca``), built once
 per process from OpenSSL's default CA file and ``fetch_ca_file``.
+
+:meth:`Location.keys` (``docs/work/M05-9.md`` decision 3) lists the keys of the source's own
+directory: every name ``remove`` cleans (a mirror, a lock, a temporary). It never creates the
+directory, never follows a symlink and scans at most :data:`MAX_KEYS` entries.
 """
 
 from __future__ import annotations
@@ -31,8 +35,10 @@ from uuid import UUID
 
 from brain.core.connector_errors import MirrorFailed
 from brain.core.fetch_transport import default_ca_file
+from brain.core.git_ref_policy import key_ok
 
 LOCK_POLL_SECONDS = 0.05
+MAX_KEYS = 100_000
 _TEMP = re.compile(r"\.([nq])-([a-z0-9][a-z0-9_-]{0,63})-([0-9a-f]{16})\.git")
 
 
@@ -113,6 +119,25 @@ class Location:
             raise _storage()
         return True
 
+    def keys(self) -> tuple[str, ...]:
+        """The sorted keys of this source's mirrors, locks and temporaries; ``()`` when the
+        source directory does not exist (it is not created)."""
+        directory(self.root)
+        if not os.path.lexists(self.source_dir):
+            return ()
+        directory(self.source_dir)
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        try:
+            fd = os.open(self.source_dir, flags)
+        except FileNotFoundError:
+            return ()
+        except OSError:
+            raise _storage() from None
+        try:
+            return _scan(fd)
+        finally:
+            os.close(fd)
+
     def temporary(self, kind: str, key: str) -> Path:
         return self.source_dir / f".{kind}-{key}-{secrets.token_hex(8)}.git"
 
@@ -145,6 +170,32 @@ class Location:
             yield
         finally:
             os.close(fd)
+
+
+def _scan(fd: int) -> tuple[str, ...]:
+    found: set[str] = set()
+    with os.scandir(fd) as entries:
+        for count, entry in enumerate(entries, start=1):
+            if count > MAX_KEYS:
+                raise MirrorFailed("too_many")
+            key = _key_of(entry.name)
+            if key is None:
+                continue
+            if key + ".git" == entry.name and not entry.is_dir(follow_symlinks=False):
+                raise _storage()
+            found.add(key)
+    return tuple(sorted(found))
+
+
+def _key_of(name: str) -> str | None:
+    """The key a store file of this name belongs to, or None for any other name."""
+    temporary = _TEMP.fullmatch(name)
+    if temporary is not None:
+        return temporary.group(2)
+    for suffix in (".git", ".lock"):
+        if name.endswith(suffix) and key_ok(name[: -len(suffix)]):
+            return name[: -len(suffix)]
+    return None
 
 
 def _open_lock(path: Path) -> int:
