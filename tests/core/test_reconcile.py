@@ -383,14 +383,14 @@ async def test_the_writes_are_chunked_by_the_batch_size(
 
         monkeypatch.setattr(checkpoints, "lock", counting)
         await small.reconcile()
-        assert locks == 3  # five items in write transactions of two, two and one
+        assert locks == 4  # write transactions of two, two and one items, then the pass note
         assert await count_rows(small, "assets") == 5
         small.backend.delete("i0")
         small.backend.delete("i1")
         small.backend.delete("i2")
         locks = 0
         await small.reconcile()
-        assert locks == 3  # two listed items in one transaction, three missing items in two
+        assert locks == 4  # two listed items in one, three missing in two, then the pass note
         assert (await small.runs())[-1][2]["deleted"] == 3
 
 
