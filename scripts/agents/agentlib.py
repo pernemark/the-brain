@@ -15,6 +15,12 @@ BODY_KEY = re.compile(r"^Work item:[ \t]*(M\d{2}-\d+)[ \t\r]*$", re.I | re.M)
 # The Architect's `prepare` pull request: acceptance criteria only, for one or more items
 # (`m04-11-work-files`, `m12-1-m12-10-work-files`). It never implements the item it is named after.
 WORK_FILES_BRANCH = re.compile(r"^m\d{2}-\d+(?:-m\d{2}-\d+)*-work-files$")
+# A documentation pull request: it may name an item (branch key or `Work item:` line) but does not
+# implement it. Branch: an item key, any slug, then `-work-files` (`m04-4-memory-amendment-work-files`),
+# or `claude/work-`, `claude/docs-`, `claude/prep-`. Title: `docs(work)`, `docs(status)`,
+# `docs(adr)` or plain `docs`. Used only to decide whether a merged pull request merged its item.
+DOCS_BRANCH = re.compile(r"^(?:m\d{2}-\d+(?:-[a-z0-9]+)*-work-files|claude/(?:work|docs|prep)-.+)$")
+DOCS_TITLE = re.compile(r"^docs(?:\((?:work|status|adr)\))?!?:", re.I)
 
 
 @dataclass(frozen=True)
@@ -84,6 +90,18 @@ def key_from_branch(branch: str) -> str | None:
 def is_work_files_branch(branch: str) -> bool:
     """`m04-11-work-files` -> True; `m04-11-fetch` or `m02-11-amend-work-files` (an item) -> False."""
     return bool(WORK_FILES_BRANCH.match(branch.lower()))
+
+
+def is_docs_title(title: str | None) -> bool:
+    """`docs(work): ...`, `docs(status): ...`, `docs(adr): ...`, `docs: ...` -> True; `feat(...)` -> False."""
+    return bool(DOCS_TITLE.match((title or "").strip()))
+
+
+def is_docs_pull(branch: str, title: str | None) -> bool:
+    """A pull request that changes documentation for an item rather than implementing it: a docs
+    branch (`DOCS_BRANCH`) or a docs title (`DOCS_TITLE`). Wider than `is_work_files_branch`, which
+    stays exact because the gate and the running-branch scan rely on it."""
+    return bool(DOCS_BRANCH.match(branch.lower())) or is_docs_title(title)
 
 
 def key_for_pull(branch: str, body: str | None) -> str | None:

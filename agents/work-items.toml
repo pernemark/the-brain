@@ -239,6 +239,13 @@ lane = "agents"
 depends = []
 title = "fix(agents): merged work-file pull requests no longer mark their items merged"
 
+[[item]]
+key = "M02-18"
+issue = 218
+lane = "agents"
+depends = []
+title = "fix(agents): merged docs pull requests no longer mark their items merged"
+
 
 [[item]]
 key = "M02-13"
