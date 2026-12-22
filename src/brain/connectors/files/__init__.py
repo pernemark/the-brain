@@ -5,6 +5,16 @@ optional config ``name``). Its backend (``backend.ShareBackend``) is a local dir
 SMB share from M04-10 on; every name, link, size and byte in a share is chosen by whoever can write
 to it, so every access is contained under the root (``local_fs``, ``local_read``).
 
+Local roots (``docs/work/M04-10.md`` decisions 2 and 3): the configured ``root`` is checked with
+``source.local_roots.check`` (the operator's ``BRAIN_LOCAL_ROOTS``, M04-16) before any I/O on it,
+on every contract call. ``discover``, ``changes`` and ``fetch`` raise the core's
+``LocalRootRefused`` unchanged; ``permissions`` raises ``PermissionUnknown``. The covering allowed
+root is the root's shortest prefix the list allows (``roots_policy``); every directory from it down
+to the root must share its ``st_dev`` and mount id (``local_volume``), else the root is "root
+unavailable". So when the operator lists both ``/srv`` and ``/srv/share`` and ``/srv/share`` is a
+separate mount, a root under ``/srv/share`` is refused (its covering root is ``/srv``): the
+operator lists only the inner root. This refuses more, never less.
+
 Identity (decision 1): ``external_id`` is ``fid:<n>``, the backend's file id (local: ``st_ino``).
 A rename keeps the id (the engine logs it ``renamed``). Accepted consequences: an editor that saves
 by writing a new file and renaming it over the old one produces a new id (the old one is removed by

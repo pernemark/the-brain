@@ -9,7 +9,14 @@ from pathlib import Path
 import brain.connectors.files as package
 
 PACKAGE = Path(package.__file__).parent
-LOCAL = {"local_backend", "local_fs", "local_read", "local_access", "local_proc"}
+LOCAL = {
+    "local_backend",
+    "local_fs",
+    "local_read",
+    "local_access",
+    "local_proc",
+    "local_volume",
+}
 PREFIX = "brain.connectors.files."
 
 
