@@ -35,6 +35,7 @@ from brain.core.connector_api import (
 )
 from brain.testing.fake_fetch import Exchange, ReplayTransport, replay_fetcher
 from brain.testing.fake_git import Commit, Content, local_mirrors, make_repository
+from tests.connectors.github.app_support import KeyReads
 from tests.connectors.github.rest_support import Clock, Reads, ok
 from tests.connectors.github.sync_support import (
     API,
@@ -95,7 +96,7 @@ class GitRig:
     source: Source
     connector: GitHubConnector
     ticks: Ticks
-    reads: Reads
+    reads: Reads | KeyReads
     clock: Clock
     store: MirrorStore
     root: Path
@@ -115,7 +116,7 @@ def git_run(
     *,
     settings: dict[str, Any] | None = None,
     max_item_bytes: int | None = None,
-    reads: Reads | None = None,
+    reads: Reads | KeyReads | None = None,
     git_credentials: GitCredentialsFactory | None = None,
     connector: Callable[[Callable[[Source], GitHubClient], Ticks], GitHubConnector] | None = None,
     source_id: UUID | None = None,
@@ -129,7 +130,7 @@ def git_run(
     root.mkdir(exist_ok=True)
     served = dict(remotes or {})
     store = local_mirrors(chosen, root, served, **store_settings)
-    reads = reads or Reads()
+    reads = Reads() if reads is None else reads
     given = config() if settings is None else settings
     limits = SourceLimits() if max_item_bytes is None else SourceLimits(max_item_bytes)
     source = Source(chosen, "github", given, reads.reader(), limits, fetcher, store)

@@ -1,0 +1,77 @@
+{
+  "synthetic": true,
+  "exchanges": [
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1001",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "{\"id\": 1001, \"name\": \"synthetic-repo-1001\", \"owner\": {\"login\": \"synthetic-org\", \"id\": 500, \"type\": \"Organization\"}, \"private\": true, \"visibility\": \"private\", \"disabled\": false, \"archived\": false, \"description\": \"Synthetic repository 1001\", \"default_branch\": \"main\", \"updated_at\": \"2026-05-01T10:00:00Z\", \"pushed_at\": \"2026-05-01T10:00:00Z\", \"html_url\": \"https://example.test/synthetic-org/1001\"}"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1001/collaborators?affiliation=all&per_page=100",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "[{\"login\": \"synthetic-user-7\", \"id\": 7, \"type\": \"User\", \"role_name\": \"read\", \"permissions\": {\"pull\": true, \"push\": false, \"admin\": false}}, {\"login\": \"synthetic-user-8\", \"id\": 8, \"type\": \"User\", \"role_name\": \"read\", \"permissions\": {\"pull\": true, \"push\": false, \"admin\": false}}]"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1001/teams?per_page=100",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "[]"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1002",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "{\"id\": 1002, \"name\": \"synthetic-repo-1002\", \"owner\": {\"login\": \"synthetic-org\", \"id\": 500, \"type\": \"Organization\"}, \"private\": true, \"visibility\": \"private\", \"disabled\": false, \"archived\": false, \"description\": \"Synthetic repository 1002\", \"default_branch\": \"main\", \"updated_at\": \"2026-05-01T10:00:00Z\", \"pushed_at\": \"2026-05-01T10:00:00Z\", \"html_url\": \"https://example.test/synthetic-org/1002\"}"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1002/collaborators?affiliation=all&per_page=100",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "[{\"login\": \"synthetic-user-70\", \"id\": 70, \"type\": \"User\", \"role_name\": \"read\", \"permissions\": {\"pull\": true, \"push\": false, \"admin\": false}}, {\"login\": \"synthetic-user-80\", \"id\": 80, \"type\": \"User\", \"role_name\": \"read\", \"permissions\": {\"pull\": true, \"push\": false, \"admin\": false}}]"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/1002/teams?per_page=100",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "[]"
+    }
+  ]
+}
