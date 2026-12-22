@@ -651,9 +651,11 @@ title = "feat(extraction): Tika fallback extractor against the Tika service"
 key = "M07-5"
 issue = 80
 lane = "extraction"
-depends = ["M07-2"]
-shared = ["pyproject.toml", "uv.lock", "Dockerfile"]
-title = "feat(extraction): Docling extractor for PDF, Office and slides with anchors"
+# M07-3: the limits in the record key before any adapter writes (PR #260 ruling); M07-8: `section=0`.
+# PDF waits for the owner (layout models), so it is out (docs/work/M07-5.md, M07-5 prepare).
+depends = ["M07-2", "M07-3", "M07-8"]
+shared = ["pyproject.toml", "uv.lock", "Dockerfile", "compose.yaml", "docs/developer-commands.md"]
+title = "feat(extraction): Docling extractor for Office documents, slides and sheets with anchors"
 
 [[item]]
 key = "M07-6"
@@ -661,6 +663,7 @@ issue = 81
 lane = "extraction"
 depends = ["M07-5"]
 shared = ["Dockerfile", "src/brain/config.py"]
+owner_gate = "the Docling PDF and OCR models: whether the platform may take model weights from a hosted hub (or which source), their licences and the runtime (docs/status.md, Waiting for the owner)"
 title = "feat(extraction): OCR for scanned PDFs and images with page anchors"
 
 [[item]]
