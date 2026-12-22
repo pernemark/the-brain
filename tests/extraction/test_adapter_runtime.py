@@ -33,9 +33,10 @@ SHAPES = [(name, shape) for name in ADAPTERS for shape in shapes(name, KIB)]
 
 
 def long_input(name: str) -> bytes:
-    """8 MiB that stays inside every model bound."""
-    line = "<p>" + "x" * 1000 + "</p>\n" if name == "html" else "x" * 99 + "\n"
-    return (line * (8 * MIB // len(line) + 1))[: 8 * MIB].encode()
+    """8 MiB that stays inside every model bound and takes far longer than the time-out below on
+    any machine: its cost is in the number of lines."""
+    unit = "<p>" + "x\n" * 500 + "</p>\n" if name == "html" else "x\n"
+    return (unit * (8 * MIB // len(unit) + 1))[: 8 * MIB].encode()
 
 
 @pytest.mark.parametrize("name", list(ADAPTERS))
