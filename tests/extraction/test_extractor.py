@@ -114,6 +114,11 @@ def test_the_fake_is_selected_by_its_media_type() -> None:
     assert (info.name, info.family) == ("fake", "fake")
 
 
+def test_an_adapter_of_family_generic_is_accepted() -> None:
+    (info,) = Extractors([adapter(family="generic")]).candidates("text/plain")
+    assert info.family == "generic"
+
+
 def test_a_duplicate_name_is_refused() -> None:
     with pytest.raises(ExtractorSetupError):
         Extractors([adapter(name="same"), adapter(name="same")])

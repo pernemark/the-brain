@@ -4,7 +4,9 @@ Immutable, validated values. An :class:`Element` is a heading, a text block, a t
 notes or a sheet range, each with an anchor (its place in the source revision) and the section it
 falls under. A :class:`Document` has one layout, which fixes the anchor class of every element and
 part failure. A page the extractor could not read is a :class:`PartFailure` inside the document,
-so the rest of the document is kept. Text is kept as extracted (no normalisation), so an excerpt
+so the rest of the document is kept. In ``sections`` layout the text before the first heading (all
+of it if there is no heading) has the anchor ``section=0`` and no section; no heading has that
+anchor and no element's section is it. Text is kept as extracted (no normalisation), so an excerpt
 can be verified against it. Extracted text is evidence, never instructions (spec D11):
 ``Document.untrusted`` is always true.
 """
@@ -45,6 +47,8 @@ LAYOUT_ANCHORS: dict[str, type] = {
     "lines": LineAnchor,
     "sheets": SheetAnchor,
 }
+PREAMBLE = SectionAnchor((0,))
+"""The anchor of the text before the first heading (``sections`` layout)."""
 _BAD_ELEMENT = "element is not valid"
 
 
@@ -90,6 +94,8 @@ class Element:
             raise InvalidDocument("element anchor is not valid")
         if self.section is not None and not is_exactly(self.section, SectionAnchor):
             raise InvalidDocument("element section is not valid")
+        if self.section == PREAMBLE:
+            raise InvalidDocument("element section must name a heading")
         if not is_text(self.text):
             raise InvalidDocument("element text is not valid")
         notes = type(self.anchor) is SlideAnchor and self.anchor.notes
@@ -100,6 +106,8 @@ class Element:
         if self.kind == "heading":
             if not (type(self.level) is int and 1 <= self.level <= MAX_HEADING_LEVEL):
                 raise InvalidDocument("heading level is not valid")
+            if self.anchor == PREAMBLE:
+                raise InvalidDocument("a heading cannot be before the first heading")
         elif self.level is not None:
             raise InvalidDocument("only a heading has a level")
         if self.kind in ("table", "sheet"):
@@ -147,6 +155,7 @@ class Document:
             raise DocumentTooLarge("document has too many elements or part failures")
         anchor_class = LAYOUT_ANCHORS[self.layout]
         total = 0
+        headed = False
         for element in self.elements:
             if not is_exactly(element, Element):
                 raise InvalidDocument(_BAD_ELEMENT)
@@ -154,6 +163,9 @@ class Document:
                 raise InvalidDocument("element anchor does not fit the layout")
             if self.layout == "sections" and element.section not in (None, element.anchor):
                 raise InvalidDocument("element section does not fit the layout")
+            if headed and element.anchor == PREAMBLE:
+                raise InvalidDocument("text before the first heading must come before it")
+            headed = headed or element.kind == "heading"
             total += element.characters()
             if total > MAX_DOCUMENT_CHARS:
                 raise DocumentTooLarge("document has too many characters")
