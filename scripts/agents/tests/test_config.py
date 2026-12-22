@@ -92,10 +92,16 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # names become indexer command arguments, and the spool's mode and mounts decide shown text.
 # M10-11 was added flagged on 2026-12-22 (docs/work/M10-11.md): rule (a), it decides which
 # revision of an asset a caller may see.
+# On 2026-12-22 M04-10 was narrowed to its merged part A (local roots, still rule (c)) and its
+# parts B to E became M04-20 (docs/work/M04-20.md; rules (a), (b), (c)). Added flagged the same day:
+# M04-21 (rule (c), bind mounts inside the share root), M05-14 (rule (c), the Git mirror store's
+# `refs/brain/synced`) and M08-11 (rule (b), OpenSearch credentials). M05-15 and M08-12 are not
+# flagged (their work files say why).
 SECURITY_CRITICAL_FROM_M04 = {
-    "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M05-1", "M05-2", "M05-3",
-    "M05-4", "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M05-11", "M05-13", "M06-1", "M06-2", "M06-5",
-    "M06-6", "M08-2", "M08-4", "M08-5", "M08-7", "M08-10", "M09-10", "M09-11", "M10-1", "M10-4",
+    "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M04-20", "M04-21", "M05-1",
+    "M05-2", "M05-3", "M05-4", "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M05-11", "M05-13",
+    "M05-14", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7", "M08-10",
+    "M08-11", "M09-10", "M09-11", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M12-1", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
     "M12-14",
 }
@@ -274,8 +280,9 @@ def test_pr_body_is_populated_from_the_rest_payload():
 
 # M02-14: the items that add a Compose dependency for the M04-9 stand-ins hold compose.yaml while
 # they run (from the M04-9 Architect review); dropping it from one must turn this test red.
-# M08-10 adds the worker service and the Zoekt indexer (M08-5 prepare).
-COMPOSE_USERS = ("M04-10", "M07-4", "M08-5", "M08-10")
+# M08-10 adds the worker service and the Zoekt indexer (M08-5 prepare). M04-10's SMB part moved to
+# M04-20 on 2026-12-22; M08-11 (secured OpenSearch stand-in) and M08-12 (Git mirror volume) join.
+COMPOSE_USERS = ("M04-20", "M07-4", "M08-5", "M08-10", "M08-11", "M08-12")
 
 
 def test_items_using_the_stand_ins_declare_compose_yaml():
