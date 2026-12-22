@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import quote
 
 from brain.connectors.jira.access_model import SecurityLevel, Site
-from brain.connectors.jira.connector import JiraConnector, Undocumented, create
+from brain.connectors.jira.connector import JiraConnector, Undocumented, factory
 from brain.connectors.jira.instance import instance_key
 from brain.connectors.jira.principal_policy import (
     authenticated_principal,
@@ -307,9 +307,9 @@ def connector(
     return registry.get("jira")()
 
 
-def factory() -> CheckedConnector:
+def factory_connector() -> CheckedConnector:
     registry = Registry()
-    registry.register("jira", create)
+    registry.register("jira", factory)
     return registry.get("jira")()
 
 
