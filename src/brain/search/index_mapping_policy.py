@@ -7,6 +7,7 @@ update is rebuilt from it. A change to the mapping bumps :data:`MAPPING_VERSION`
 
 from __future__ import annotations
 
+import re
 from typing import Any, Final
 
 from brain.core.embeddings import EmbeddingSpace
@@ -15,12 +16,21 @@ from brain.permissions import index_terms_policy as terms
 MAPPING_VERSION: Final = 1
 KEYWORD_TAG: Final = "kw"
 _EXACT: Final = "brain_exact"
+_GENERATION: Final = "-g[0-9]{14}[0-9a-f]{6}"
 
 
 def index_name(alias: str, space: EmbeddingSpace | None) -> str:
     """The physical index: ``<alias>-m<version>-<space key or kw>``."""
     tag = KEYWORD_TAG if space is None else space.key
     return f"{alias}-m{MAPPING_VERSION}-{tag}"
+
+
+def is_current_index(alias: str, space_key: str | None, name: str) -> bool:
+    """Whether ``name`` is a generation of the index of ``alias`` with this mapping version and
+    space (``docs/work/M08-9.md`` 1): ``<alias>-m<version>-<space key or kw>-g<stamp><token>``."""
+    tag = KEYWORD_TAG if space_key is None else space_key
+    base = re.escape(f"{alias}-m{MAPPING_VERSION}-{tag}")
+    return re.fullmatch(base + _GENERATION, name) is not None
 
 
 def index_meta(space: EmbeddingSpace | None) -> dict[str, Any]:

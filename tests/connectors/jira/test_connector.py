@@ -9,14 +9,15 @@ import pytest
 
 import brain.connectors.jira.connector as module
 from brain.connectors.jira.access_model import Site
-from brain.connectors.jira.connector import UNDOCUMENTED, JiraConnector, Undocumented, create
-from brain.core.connector_api import ItemRef, PermissionUnknown, Registry
+from brain.connectors.jira.connector import UNDOCUMENTED, JiraConnector, Undocumented, factory
+from brain.core.connector_api import ItemRef, PermissionUnknown, Registry, Source
+from brain.core.secret_refs import SecretReader
 from brain.testing.fake_fetch import ReplayTransport
 
 from .server import (
     FakeSite,
     auth,
-    factory,
+    factory_connector,
     grant,
     issue,
     project,
@@ -27,23 +28,35 @@ from .server import (
 pytestmark = pytest.mark.anyio
 
 
-def test_factory_is_cheap() -> None:
-    """``create`` reads no config, no secret and sends nothing; it registers nothing."""
-    built = create()
+def _touched(*_: object) -> str:
+    raise AssertionError("the factory read something")
+
+
+class _NoFetcher:
+    def __getattribute__(self, name: str) -> object:
+        raise AssertionError("the factory touched a fetcher")
+
+
+def test_factory_is_cheap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``factory`` reads no config, no secret and sends nothing; it registers nothing itself."""
+    monkeypatch.setattr(SecretReader, "__call__", _touched, raising=False)
+    monkeypatch.setattr(Source, "secret", _touched)
+    monkeypatch.setattr(Source, "fetcher", _NoFetcher(), raising=False)
+    built = factory()
     assert type(built) is JiraConnector
-    assert built.connector_type == "jira"
-    assert built.principal_namespaces == frozenset({"jira"})
     tree = ast.parse(Path(module.__file__).read_text("utf-8"))
-    factory = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "create")
-    names = {n.id for n in ast.walk(factory) if isinstance(n, ast.Name)}
+    body = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "factory")
+    names = {n.id for n in ast.walk(body) if isinstance(n, ast.Name)}
     assert names == {"JiraConnector", "UNDOCUMENTED", "platform_clock", "Connector"}
     registry = Registry()
-    registry.register("jira", create)  # the registry's own checks of type and namespaces
-    assert registry.get("jira")().connector_type == "jira"
+    registry.register("jira", factory)  # the registry's own checks of type and namespaces
+    checked = registry.get("jira")()
+    assert checked.connector_type == "jira"
+    assert checked.principal_namespaces == frozenset({"jira"})
 
 
 def test_factory_reads_are_undocumented() -> None:
-    built = create()
+    built = factory()
     assert isinstance(built, JiraConnector)
     assert built._reads is UNDOCUMENTED
     assert type(UNDOCUMENTED) is Undocumented
@@ -69,5 +82,5 @@ async def test_factory_connector_never_public() -> None:
     )
     transport = serve(site)
     given = source(transport, "ALPHA")
-    evidence = await factory().permissions(given, ItemRef("20000", "ALPHA/ALPHA-1"))
+    evidence = await factory_connector().permissions(given, ItemRef("20000", "ALPHA/ALPHA-1"))
     assert {p.value for p in evidence.principals} == {auth()}
