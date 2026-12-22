@@ -18,6 +18,7 @@ from brain.core.secret_binding_policy import (
     effective_names,
     platform_secret_names,
 )
+from brain.core.source_secret_names_policy import source_secret_name
 
 CONFIG: dict[str, Any] = {
     "base_url": "https://source.invalid/api",
@@ -150,3 +151,19 @@ def test_a_binding_repr_shows_the_source_id_and_the_count_only() -> None:
     assert "2 names" in shown
     assert "canary_name" not in shown
     assert CURRENT not in shown
+
+
+def test_a_reserved_name_is_effective_only_for_the_binding_s_own_source() -> None:
+    """M13-2 criterion 3, the policy layer alone (decision 4): current, referenced and bound,
+    another source's name and a malformed ``ui.`` name are still left out: ``partial``."""
+    source_id = uuid4()
+    own, foreign = source_secret_name(source_id, "token"), source_secret_name(uuid4(), "token")
+    names = frozenset({own, foreign, "ui.x", "a_token"})
+    binding = Binding(source_id, names, "d")
+    effective = effective_names(names, binding, "d")
+    assert effective == {own, "a_token"}
+    assert binding_state(names, binding, "d", effective) == "partial"
+    only_foreign = frozenset({foreign})
+    assert effective_names(only_foreign, Binding(source_id, only_foreign, "d"), "d") == frozenset()
+    assert effective_names(names, binding, "other") == frozenset()
+    assert effective_names(names, binding, "d", own) == {"a_token"}

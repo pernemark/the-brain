@@ -7,6 +7,7 @@ secret, and no secret value is ever stored on :class:`Settings`.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Annotated, Literal
@@ -85,6 +86,10 @@ class Settings(
     http_port: int = Field(default=8000, ge=1, le=65535)
     log_level: LogLevel = "INFO"
     secrets_dir: Path = Path("/run/secrets")
+    # Where the console stores the credentials the operator enters and the worker reads them
+    # (M13-2, `brain.core.source_secrets`): absolute, apart from `secrets_dir`, never created by
+    # the platform. Unset: no entered credential can be stored or read.
+    source_secrets_dir: Path | None = Field(default=None, repr=False)
 
     # The API (M12-10, `brain.api.rate_limiter`): per-process limits checked before authentication,
     # the proxies whose X-Forwarded-For is read, and the bound on how long a run holds its snapshot.
@@ -155,6 +160,22 @@ class Settings(
             raise ValueError("tika_endpoint must be an http or https base URL without credentials")
         return value
 
+    @field_validator("source_secrets_dir")
+    @classmethod
+    def _source_secrets_absolute(cls, value: Path | None) -> Path | None:
+        if value is not None and not value.is_absolute():
+            raise ValueError("source_secrets_dir must be an absolute path")
+        return value
+
+    @model_validator(mode="after")
+    def _source_secrets_apart(self) -> Settings:
+        """On the normalised paths; ``brain.core.source_secret_dir`` checks the resolved ones."""
+        if self.source_secrets_dir is not None:
+            own, other = _normalised(self.source_secrets_dir), _normalised(self.secrets_dir)
+            if own.is_relative_to(other) or other.is_relative_to(own):
+                raise ValueError("source_secrets_dir and secrets_dir must be apart")
+        return self
+
     @model_validator(mode="after")
     def _pool_bounds(self) -> Settings:
         if self.database_pool_min > self.database_pool_max:
@@ -209,6 +230,11 @@ class Settings(
     @classmethod
     def _upper_log_level(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
+
+
+def _normalised(path: Path) -> Path:
+    # Without `..`, and with one leading slash: POSIX lets `//x` differ from `/x`, Linux does not.
+    return Path("/" + os.path.abspath(path).lstrip("/"))
 
 
 def _validate_secret_name(name: str) -> None:
