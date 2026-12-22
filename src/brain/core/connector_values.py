@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -103,10 +103,13 @@ class DiscoveredItem:
 @dataclass(frozen=True)
 class Discovery:
     """Collections and items; each item's ``collection_id`` names one of ``collections``, and no
-    two items share an external id."""
+    two items share an external id. ``partial`` is True when the connector knows that the pass did
+    not observe the whole source."""
 
     collections: Sequence[DiscoveredCollection]
     items: Sequence[DiscoveredItem]
+    _: KW_ONLY
+    partial: bool = False
 
     def __post_init__(self) -> None:
         collections = as_tuple(self.collections, DiscoveredCollection, "collections")
@@ -120,6 +123,8 @@ class Discovery:
             if item.ref.external_id in seen:
                 raise InvalidValue("an item is discovered twice")
             seen.add(item.ref.external_id)
+        if type(self.partial) is not bool:
+            raise InvalidValue("partial must be a bool")
         object.__setattr__(self, "collections", collections)
         object.__setattr__(self, "items", items)
 
@@ -177,11 +182,15 @@ class Change:
 @dataclass(frozen=True)
 class ChangeBatch:
     """Changes since a checkpoint. ``complete`` is False when more follow from
-    ``next_checkpoint`` in this same pass."""
+    ``next_checkpoint`` in this same pass. ``partial`` is True when the connector knows that the
+    pass this batch belongs to did not observe the whole source (a budget, a refused or failed
+    page); it deletes nothing and changes no catalog write."""
 
     changes: Sequence[Change]
     next_checkpoint: Checkpoint
     complete: bool
+    _: KW_ONLY
+    partial: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "changes", as_tuple(self.changes, Change, "changes"))
@@ -189,6 +198,8 @@ class ChangeBatch:
             raise InvalidValue("next_checkpoint must be a Checkpoint")
         if type(self.complete) is not bool:
             raise InvalidValue("complete must be a bool")
+        if type(self.partial) is not bool:
+            raise InvalidValue("partial must be a bool")
 
 
 @dataclass(frozen=True)
