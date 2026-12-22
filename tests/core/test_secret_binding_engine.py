@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -103,8 +104,11 @@ async def test_the_engine_source_has_no_default_bound(secrets_dir: Path) -> None
     """Mutation 5: a default for ``bound`` lets this call build a reader."""
     from brain.config import Settings
 
+    settings = Settings(secrets_dir=secrets_dir)
     with pytest.raises(TypeError):
-        secret_refs.file_secret_reader(Settings(secrets_dir=secrets_dir))  # type: ignore[call-arg]
+        secret_refs.file_secret_reader(settings, source_id=uuid4())  # type: ignore[call-arg]
+    with pytest.raises(TypeError):  # M13-2 decision 3: nor one that does not know its source
+        secret_refs.file_secret_reader(settings, bound=frozenset())  # type: ignore[call-arg]
 
 
 # --- criterion 5: fail closed -------------------------------------------------------------------
