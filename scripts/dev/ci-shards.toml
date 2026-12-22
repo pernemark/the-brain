@@ -37,7 +37,7 @@ ignore = ["tests/connectors/web/test_pass_memory.py"]
 # The core (about 240 s).
 [[shard]]
 slug = "core"
-paths = ["tests/core"]
+paths = ["tests/__init__.py"]
 
 # Everything else (about 180 s).
 [[shard]]
