@@ -8,9 +8,10 @@ writes are in :func:`test_missing_collection_row_reads_retired`, on a throwaway 
 
 from __future__ import annotations
 
+import logging
 import unicodedata
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -289,9 +290,7 @@ async def _visible(conn: AConn, corpus: Corpus, subject: Subject, ids: list[UUID
     return await evaluator.visible(conn, subject, scope, ids, freshness=FRESHNESS)
 
 
-async def test_sync_after_retire_keeps_state(
-    retired: Corpus, record_property: Callable[[str, object], None]
-) -> None:
+async def test_sync_after_retire_keeps_state(retired: Corpus) -> None:
     stored = await retired.retire()
     fresh = Item("an", 9, "retire", "A", ("readers", "admins", "public"))
     add_item(retired.rig, fresh)
@@ -307,7 +306,7 @@ async def test_sync_after_retire_keeps_state(
     )
     assert len(found) <= 1, found
     branch = "present" if found else "absent"
-    record_property("new_item_branch", branch)
+    logging.getLogger(__name__).info("new item after retire: %s", branch)
     new_ids = [row[0] for row in found]
     async with await _connect(retired.url) as conn:
         state = await collection_states.find(conn, "retire-src", "A")
