@@ -17,10 +17,16 @@ M05-8's ``v2:after:<id>:<number>`` (every number, 0 included) as ``v3:repo:<id>`
 repository's Git part and threads are never skipped. Every other value, a malformed one included,
 starts a pass. Nothing here raises.
 
-A file or commit change key is ``gh1:`` and the SHA-256 hex digest of the canonical JSON (no
-whitespace, ASCII) of ``[kind, external_id, source_revision or null, new head or null]``: a replay
-of the same ``(old, new)`` gives the same keys, and a file deleted and re-added later gets a new
-one because the head differs. A thread change key is ``<external id>:<revision>``
+A file or commit change key is chained (``docs/work/M05-12.md`` decision 1, amending M05-4
+decision 8). Its base is ``gh1:`` and the SHA-256 hex digest of the canonical JSON (no
+whitespace, ASCII) of ``[kind, external_id, source_revision or null, new head or null]``. The
+reported key is ``gh2:`` and the same digest of ``[base, previous]``, where ``previous`` is the
+item's last change key or null (``changes_pass.chain_keys``). So a replay of the same
+``(old, new)`` over the same catalog state gives the same keys, and a branch returning to an
+earlier head gives a new one, which the engine does not skip as a replay. ``previous`` is only
+hashed: it may be in any of the engine's key forms and up to the key bound.
+
+A thread change key is ``<external id>:<revision>``
 (``thread_policy``, ``docs/work/M05-8.md`` decision 1): threads are only ever ``added``.
 """
 
@@ -36,6 +42,7 @@ from brain.connectors.github.principal_ids_policy import valid_id
 
 START = "v3:start"
 KEY_PREFIX = "gh1:"
+CHAINED_PREFIX = "gh2:"
 Kind = Literal["start", "repo", "git", "thread"]
 _DECIMAL = r"(0|[1-9][0-9]{0,18})"
 _ID = r"([1-9][0-9]{0,18})"
@@ -135,7 +142,16 @@ def checkpoint_of(position: Position) -> str:
     return START
 
 
+def _digest(prefix: str, value: list[str | None]) -> str:
+    text = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+    return prefix + hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
 def change_key(kind: str, external_id: str, revision: str | None, head: str | None) -> str:
-    """The change key of a file or commit change (module docstring)."""
-    text = json.dumps([kind, external_id, revision, head], ensure_ascii=True, separators=(",", ":"))
-    return KEY_PREFIX + hashlib.sha256(text.encode("ascii")).hexdigest()
+    """The base key of a file or commit change (module docstring)."""
+    return _digest(KEY_PREFIX, [kind, external_id, revision, head])
+
+
+def chained_key(base: str, previous: str | None) -> str:
+    """The reported key: ``base`` chained to the item's ``previous`` key (module docstring)."""
+    return _digest(CHAINED_PREFIX, [base, previous])
