@@ -28,9 +28,16 @@ import contextlib
 
 from brain.core.engine_env import Env
 from brain.core.job_registry import JobHandler
+from brain.extraction import adapters, extract_job
 
 
 async def job_handlers(env: Env, resources: contextlib.AsyncExitStack) -> tuple[JobHandler, ...]:
     """The pipeline registrations, built from ``env``; ``resources`` closes what they open."""
-    del env, resources  # no pipeline item has registered yet (M07-2 adds the first)
-    return ()
+    del resources  # no registration opens anything yet
+    extractors = adapters.production_extractors(env.settings)
+    extract = JobHandler(
+        kind=extract_job.JOB_KIND,
+        handler=extract_job.build_handler(env, extractors),
+        after=extract_job.JOB_AFTER,
+    )
+    return (extract,)

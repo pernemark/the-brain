@@ -5,7 +5,7 @@ that lives for that call only. Log records hold fixed text, counts, reason codes
 codes only, never a title, key, name, id, URL, path, principal, token or content. A value that is
 never requested (empty, ``.`` or ``..``) ends the call with the method's own error.
 
-The factory :func:`create` builds the connector with :data:`UNDOCUMENTED` reads and the platform
+The factory :func:`factory` builds the connector with :data:`UNDOCUMENTED` reads and the platform
 clock: the public Data Center REST reference documents no source of space view grants or user
 states, so every item it maps gets ``unknown`` evidence and stays invisible, and no user principal
 is emitted, until the owner settles where they are read from (fail closed, spec D5).
@@ -40,6 +40,15 @@ from brain.core.connector_api import (
     PermissionUnknown,
     Source,
 )
+
+__all__ = [
+    "CONNECTOR_TYPE",
+    "UNDOCUMENTED",
+    "ConfluenceConnector",
+    "Undocumented",
+    "factory",
+    "platform_clock",
+]
 
 logger = logging.getLogger("brain.connectors.confluence")
 Clock = Callable[[], datetime]
@@ -176,6 +185,6 @@ def _config_or_unknown(source: Source) -> ConfluenceConfig:
     raise PermissionUnknown("the Confluence source config is not valid")
 
 
-def create() -> Connector:
+def factory() -> Connector:
     """The connector with the documented reads only. No I/O, no secret, no registration."""
     return ConfluenceConnector(UNDOCUMENTED, platform_clock)

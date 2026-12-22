@@ -1,4 +1,6 @@
-"""M05-4 criterion 5: ``changes`` with Git parts and the ``v3`` checkpoint grammar (decision 8).
+"""M05-4 criterion 5: ``changes`` with Git parts and the ``v3`` checkpoint grammar (decision 8),
+and M05-10 criteria 1 and 2: every sync requires a related history, and the recovery from an
+unrelated one.
 
 Synthetic repositories through the real mirror store's local transport; the API replayed.
 """
@@ -12,9 +14,30 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from brain.connectors.github import CHANGES_PER_BATCH, SYNCS_PER_BATCH, changes_pass
+from brain.connectors.github import (
+    CHANGES_PER_BATCH,
+    SYNCS_PER_BATCH,
+    changes_pass,
+    git_items,
+    mirror_sync,
+)
 from brain.connectors.github import git_path_policy as paths
-from brain.core.connector_api import Change, ChangeBatch, Checkpoint, Registry
+from brain.connectors.github.git_auth import (
+    GitCredentials,
+    GitCredentialsFactory,
+    TokenGitCredentials,
+)
+from brain.connectors.github.sync_config_policy import SyncSettings
+from brain.core.connector_api import (
+    Change,
+    ChangeBatch,
+    Checkpoint,
+    Credential,
+    MirrorFailed,
+    MirrorStore,
+    Registry,
+    Source,
+)
 from brain.testing import connector_contract_values as kit
 from brain.testing.fake_git import Commit, Executable, Symlink, add_commits
 from tests.connectors.github.git_support import (
@@ -139,26 +162,214 @@ async def test_diff(tmp_path: Path) -> None:
             assert (change.path, change.source_revision, change.title) == (None, None, None)
 
 
-async def test_force_push(tmp_path: Path) -> None:
+async def test_force_push_related(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "1001.git"
-    old = await repository(path, [{b"keep.md": b"k\n", b"gone.md": b"g\n"}])
-    source_id = uuid4()
-    built = rig(tmp_path, [record(1001)], source_id)
+    base, old = await repository(path, [{b"keep.md": b"k\n"}, {b"gone.md": b"g\n"}])
+    built = rig(tmp_path, [record(1001)], uuid4())
     await drain(built.connector, built.source)
-    (new,) = await add_commits(
-        path, [Commit({b"keep.md": b"k\n", b"fresh.md": b"f\n"}, orphan=True)]
-    )
+    _bare(path, "update-ref", "refs/heads/main", base)  # rewrite the last commit
+    (new,) = await add_commits(path, [{b"fresh.md": b"f\n"}])
+    recorder = SyncRecorder()
+    recorder.install(monkeypatch)
     (batch,) = await drain(built.connector, built.source)
     assert summary(list(batch.changes)) == [
         ("added", "repo/1001"),
         ("added", fid(1001, b"fresh.md")),
         ("deleted", fid(1001, b"gone.md")),
+        ("added", f"repo/1001/commit/{base}"),  # old is not on new's chain: the whole window
         ("added", f"repo/1001/commit/{new}"),
     ]
+    assert recorder.keys() == ["r1001"]
+    assert recorder.related == [True]
     mirror = await built.mirror(1001)
     assert mirror is not None
-    assert await mirror.has_commit(old[-1])
-    assert (await mirror.commit(old[-1])).sha == old[-1]
+    assert await mirror.has_commit(old)  # a related history is installed over the old one
+
+
+class CountingCredentials:
+    """Counts ``credential()`` calls of the token provider it wraps."""
+
+    def __init__(self, inner: GitCredentials) -> None:
+        self.inner = inner
+        self.calls = 0
+
+    async def credential(self) -> Credential:
+        self.calls += 1
+        return await self.inner.credential()
+
+
+def _counting(counted: list[CountingCredentials]) -> GitCredentialsFactory:
+    def build(source: Source, settings: SyncSettings) -> GitCredentials:
+        provider = CountingCredentials(TokenGitCredentials(source, settings.web_origin))
+        counted.append(provider)
+        return provider
+
+    return build
+
+
+def _events(monkeypatch: pytest.MonkeyPatch, recorder: SyncRecorder) -> list[str]:
+    """``sync`` and ``remove`` in the order they ran (the recorder installed)."""
+    events: list[str] = []
+    original = MirrorStore.remove
+
+    async def remove(store: MirrorStore, key: str) -> None:
+        events.append(f"remove {key}")
+        await original(store, key)
+
+    async def before(_store: MirrorStore, key: str) -> None:
+        events.append(f"sync {key}")
+
+    monkeypatch.setattr(MirrorStore, "remove", remove)
+    recorder.before = before
+    recorder.install(monkeypatch)
+    return events
+
+
+async def _orphaned(path: Path, files: dict[bytes, bytes]) -> str:
+    (new,) = await add_commits(path, [Commit(files, orphan=True)])
+    return new
+
+
+async def test_unrelated_history_resynced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "1001.git"
+    old = await repository(path, [{b"keep.md": b"k\n", b"gone.md": b"g\n"}])
+    source_id = uuid4()
+    built = rig(tmp_path, [record(1001)], source_id)
+    await drain(built.connector, built.source)
+    new = await _orphaned(path, {b"keep.md": b"k\n", b"fresh.md": b"f\n"})
+    counted: list[CountingCredentials] = []
+    remotes = {git_url(name_of(1001)): path}
+    again = git_run(
+        tmp_path,
+        served(record(1001)),
+        remotes,
+        source_id=source_id,
+        git_credentials=_counting(counted),
+    )
+    recorder = SyncRecorder()
+    events = _events(monkeypatch, recorder)
+    (batch,) = await drain(again.connector, again.source)
+    assert summary(list(batch.changes)) == [
+        ("added", "repo/1001"),
+        ("added", fid(1001, b"fresh.md")),
+        ("added", fid(1001, b"keep.md")),
+        ("added", f"repo/1001/commit/{new}"),
+    ]
+    assert fid(1001, b"gone.md") not in {change.external_id for change in batch.changes}
+    mirror = await again.mirror(1001)
+    assert mirror is not None
+    assert not await mirror.has_commit(old[-1])
+    assert await mirror.head("main") == new
+    assert events == ["sync r1001", "remove r1001", "sync r1001"]
+    assert recorder.related == [True, True]
+    assert [call[0] for call in recorder.calls] == ["r1001", "r1001"]
+    assert [provider.calls for provider in counted] == [1]
+    assert recorder.calls[0][3] is recorder.calls[1][3]  # the same credential, asked once
+
+
+async def test_unrelated_resume_in_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "1001.git"
+    await repository(path, [{b"keep.md": b"k\n", b"gone.md": b"g\n"}])
+    built = rig(tmp_path, [record(1001)], uuid4())
+    await drain(built.connector, built.source)
+    new = await _orphaned(path, {b"a.md": b"a\n", b"b.md": b"b\n", b"c.md": b"c\n"})
+    monkeypatch.setattr(changes_pass, "CHANGES_PER_BATCH", 3)
+    recorder = SyncRecorder()
+    recorder.install(monkeypatch)
+    first = await built.connector.changes(built.source, None)
+    assert not first.complete
+    assert first.next_checkpoint == Checkpoint(f"v3:git:1001:-:{new}:2")
+    assert len(recorder.calls) == 2  # the refused sync and the fresh one
+    rest = await drain(built.connector, built.source, first.next_checkpoint.value)
+    assert len(recorder.calls) == 2  # the resume reads the list again without a sync
+    assert summary([*first.changes, *flat(rest)]) == [
+        ("added", "repo/1001"),
+        ("added", fid(1001, b"a.md")),
+        ("added", fid(1001, b"b.md")),
+        ("added", fid(1001, b"c.md")),
+        ("added", f"repo/1001/commit/{new}"),
+    ]
+    assert rest[-1].complete
+
+
+async def test_unrelated_counts_one_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ids = (1001, 1002, 1003)
+    for n in ids:
+        await repository(tmp_path / f"{n}.git", [{f"{n}.md".encode(): b"synthetic\n"}])
+    built = rig(tmp_path, [record(n) for n in ids], uuid4())
+    await drain(built.connector, built.source)
+    new = await _orphaned(tmp_path / "1001.git", {b"fresh.md": b"f\n"})
+    monkeypatch.setattr(changes_pass, "SYNCS_PER_BATCH", 2)
+    checked: list[str] = []
+    original = mirror_sync.sync_checked
+
+    async def spy(*args: Any) -> Any:
+        checked.append(args[2].key)
+        return await original(*args)
+
+    monkeypatch.setattr(git_items, "sync_checked", spy)
+    recorder = SyncRecorder()
+    recorder.install(monkeypatch)
+    batch = await built.connector.changes(built.source, None)
+    assert not batch.complete
+    assert checked == ["r1001", "r1002"]
+    assert recorder.keys() == ["r1001", "r1001", "r1002"]
+    assert batch.next_checkpoint == Checkpoint("v3:repo:1003")
+    assert summary(list(batch.changes)) == [
+        ("added", "repo/1001"),
+        ("added", fid(1001, b"fresh.md")),
+        ("added", f"repo/1001/commit/{new}"),
+        ("added", "repo/1002"),
+        ("added", "repo/1003"),
+    ]
+
+
+async def test_second_unrelated_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "1001.git"
+    await repository(path, [{b"keep.md": b"k\n"}])
+    await repository(tmp_path / "third.git", [{b"third.md": b"third\n"}])
+    third_url = git_url("synthetic-third")
+    remotes = {git_url(name_of(1001)): path, third_url: tmp_path / "third.git"}
+    built = rig(tmp_path, [record(1001)], uuid4(), remotes)
+    await drain(built.connector, built.source)
+    await _orphaned(path, {b"fresh.md": b"f\n"})
+    recorder = SyncRecorder()
+    seen: list[str] = []
+
+    async def before(store: MirrorStore, key: str) -> None:
+        seen.append(key)
+        if len(seen) == 2:  # the fresh sync only: a concurrent sync installs a third history
+            recorder.before = None
+            await store.sync(key, third_url, branches=["main"], require_related=False)
+
+    recorder.before = before
+    recorder.install(monkeypatch)
+    with pytest.raises(MirrorFailed) as raised:
+        await built.connector.changes(built.source, None)
+    assert raised.value.reason == "unrelated"
+    assert await built.mirror(1001) is None
+    own = git_url(name_of(1001))
+    # the refused sync, the fresh sync (recorded before its hook runs), and the hook's own sync
+    assert [call[1] for call in recorder.calls] == [own, own, third_url]
+    assert recorder.related == [True, True, False]
+
+
+async def test_every_sync_requires_related(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for n in (1001, 1002, 1003):
+        await repository(tmp_path / f"{n}.git", [{b"a.md": f"{n}\n".encode()}])
+    source_id = uuid4()
+    first = rig(tmp_path, [record(1001), record(1002)], source_id)
+    await drain(first.connector, first.source)
+    await add_commits(tmp_path / "1001.git", [{b"b.md": b"changed\n"}])
+    built = rig(tmp_path, [record(n) for n in (1001, 1002, 1003)], source_id)
+    recorder = SyncRecorder()
+    recorder.install(monkeypatch)
+    await drain(built.connector, built.source)  # changed, unchanged, first sync
+    await built.connector.discover(built.source)
+    assert recorder.keys() == ["r1001", "r1002", "r1003"] * 2
+    assert recorder.related == [True] * 6
 
 
 async def test_branch_deleted_on_remote(tmp_path: Path) -> None:
