@@ -29,6 +29,25 @@ ALLOWED_BRAIN = (
     "brain.core.content_store.validate_hash",
 )
 ABSTRACT_MODULES = ("collections.abc", "typing", "numbers", "abc")
+# The modules that do I/O (M07-2), each with what it may import beyond the list above. Every other
+# module stays pure. None of these may import brain.permissions, brain.search or brain.connectors.
+IO_ALLOWED: dict[str, tuple[str, ...]] = {
+    "adapters.py": ("brain.config.Settings",),
+    "extract_job.py": (
+        "psycopg",
+        "brain.core.engine_env.Env",
+        "brain.core.job_registry.AFTER_RUN",
+        "brain.core.job_types.Job",
+        "brain.core.pipeline_trigger.trigger_payload",
+    ),
+    "extraction_store.py": ("psycopg",),
+    "records.py": (
+        "psycopg",
+        "brain.core.content_store.BlobNotFound",
+        "brain.core.content_store.ContentIntegrityError",
+        "brain.core.content_store.ContentStore",
+    ),
+}
 
 
 class Violation(NamedTuple):
@@ -78,6 +97,8 @@ def called(node: ast.Call) -> str:
 def import_problem(path: Path, name: str | None) -> str | None:
     if name is None:
         return "dynamic import without a literal name"
+    if any(under(name, ok) for ok in IO_ALLOWED.get(path.name, ())):
+        return None
     if under(name, "brain"):
         return None if any(under(name, ok) for ok in ALLOWED_BRAIN) else f"imports {name}"
     if under(name, "asyncio") and path.name in ASYNCIO_MODULES:
@@ -258,6 +279,33 @@ def test_each_forbidden_form_fails_with_file_and_line(name: str, tmp_path: Path)
 def test_the_failure_names_the_line(tmp_path: Path) -> None:
     found = synthetic(tmp_path, "x = 1\n\nimport logging\n")
     assert [(v.path, v.line) for v in found] == [("document.py", 3)]
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "passes"),
+    [
+        ("records.py", "import psycopg\n", True),
+        ("extraction_store.py", "import psycopg\n", True),
+        ("document.py", "import psycopg\n", False),
+        ("adapters.py", "from brain.config import Settings\n", True),
+        ("adapters.py", "import psycopg\n", False),
+        ("extract_job.py", "from brain.core.engine_env import Env\n", True),
+        ("extract_job.py", "from brain.permissions import evaluator\n", False),
+        ("extract_job.py", "from brain.search import x\n", False),
+        ("extract_job.py", "from brain.connectors import x\n", False),
+        ("records.py", "from brain.core.content_store import hash_bytes\n", True),
+        ("records.py", "from brain.core.engine_env import Env\n", False),
+        ("extraction_store.py", "import os\n", False),
+    ],
+)
+def test_each_io_module_has_its_own_allowance(
+    name: str, source: str, passes: bool, tmp_path: Path
+) -> None:
+    assert (synthetic(tmp_path, source, name) == []) is passes
+
+
+def test_the_io_allowances_name_real_modules() -> None:
+    assert {name for name in IO_ALLOWED if not (ROOT / name).is_file()} == set()
 
 
 def test_asyncio_is_allowed_only_in_the_guard_and_the_fake(tmp_path: Path) -> None:
