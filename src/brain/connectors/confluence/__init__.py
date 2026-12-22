@@ -3,7 +3,7 @@
 The mapping turns what the Data Center REST API reports (space view grants, the site-wide anonymous
 setting, view restrictions of an item and its ancestors, user states, group memberships) into
 ``PermissionEvidence`` with ``confluence:`` principals; it is pure. The REST client, the connector
-class and its cheap factory (``connector.create``) are M06-2; the registration is M06-3. Only
+class and its cheap factory (``connector.factory``) are M06-2; the registration is M06-3. Only
 ``connector`` and ``client`` log, and only they and the read modules do I/O, through
 ``source.fetcher``.
 """
