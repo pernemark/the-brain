@@ -205,13 +205,17 @@ async def test_the_fake_with_the_view_passes_the_kit(
     cls: type[FakeConnector], snapshot: bool
 ) -> None:
     backend = FakeBackend()
+    base = scenario(backend, snapshot=snapshot)
+    never = Step("never reported", lambda: None, unknown=frozenset({"z"}))
     report = await run_contract(
-        lambda: cls(backend, page_size=1, use_known=True), scenario(backend, snapshot=snapshot)
+        lambda: cls(backend, page_size=1, use_known=True),
+        dataclasses.replace(base, steps=[*base.steps, never]),
     )
     assert report.left_deleted == 2  # b and d
     assert {"added", "deleted"} <= report.kinds
     assert report.evidence > 0
-    assert report.permission_unknown > 0
+    # M04-19 amendment, criterion 5a: only the never-reported id is read bare and fails closed.
+    assert report.permission_unknown == 1
 
 
 async def test_the_sweep_is_the_only_way_the_removed_item_is_found() -> None:
