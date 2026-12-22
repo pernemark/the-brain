@@ -462,6 +462,16 @@ depends = ["M05-7"]
 security_critical = true
 title = "feat(core): Git mirror log, blob-mode rule, key listing and unrelated-history refusal"
 
+[[item]]
+key = "M05-10"
+issue = 220
+lane = "connector/github"
+# M05-4 adopts M05-9's Mirror.log and sync(require_related=True) (docs/work/M05-4.md, amendment
+# M05-9). Rule (a): it decides which repository's mirror content is listed under its evidence.
+depends = ["M05-4", "M05-9"]
+security_critical = true
+title = "feat(connector/github): adopt mirror log and unrelated-history refusal in file sync"
+
 # ---- M06 -------------------------------------------------------------------------------
 
 [[item]]
