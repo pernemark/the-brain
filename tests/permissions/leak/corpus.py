@@ -8,7 +8,7 @@ gives. Synthetic data only: no real names, hosts or content.
 
 For search hits (M08-2), each asset's hit payload carries ``SNIPPET-CANARY-<nnn>``, and a hit on
 an older revision carries ``OLDREV-CANARY``; :data:`Corpus.revisions` holds each asset's current
-revision as built.
+revision as built, and :data:`Corpus.names` the ``source_revision`` of it (M10-11).
 
 Subjects hold principals in the rig's own connector namespace: ``alice`` holds ``readers``, ``bob``
 holds ``editors``, the service ``indexer`` holds ``admins``. Nobody else's principal is granted.
@@ -135,6 +135,7 @@ class Corpus:
     collections: dict[str, UUID] = field(default_factory=dict)
     other_asset: UUID | None = None
     revisions: dict[str, UUID | None] = field(default_factory=dict)  # key: current revision
+    names: dict[str, str] = field(default_factory=dict)  # key: its ``source_revision``
 
     @property
     def source(self) -> UUID:
@@ -282,6 +283,12 @@ async def _populate(rig: Rig, other: Rig) -> Corpus:
         "SELECT external_id, current_revision_id FROM assets WHERE source_id = %s", rig.source_id
     ):
         corpus.revisions[row[0].split("-", 1)[0]] = row[1]
+    for row in await rig.rows(
+        "SELECT a.external_id, r.source_revision FROM assets a "
+        "JOIN asset_revisions r ON r.id = a.current_revision_id WHERE a.source_id = %s",
+        rig.source_id,
+    ):
+        corpus.names[row[0].split("-", 1)[0]] = row[1]
     for row in await rig.rows(
         "SELECT external_id, id FROM collections WHERE source_id = %s", rig.source_id
     ):
