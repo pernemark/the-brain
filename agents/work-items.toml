@@ -802,8 +802,10 @@ title = "feat(relationships): typed links from parsed references resolved across
 key = "M09-9"
 issue = 99
 lane = "relationships"
-depends = ["M09-2", "M08-1", "M04-11", "M04-12"]
-shared = ["src/brain/worker/registry.py"]
+# M07-2: inference reads its extraction records and runs after its `extract` kind; migrations/
+# for the vector and inference tables (docs/work/M09-9.md, M09-9 prepare).
+depends = ["M09-2", "M08-1", "M04-11", "M04-12", "M07-2"]
+shared = ["src/brain/worker/registry.py", "migrations/"]
 title = "feat(relationships): inferred candidate relationships with evidence"
 
 [[item]]
