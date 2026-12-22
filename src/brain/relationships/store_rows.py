@@ -145,6 +145,18 @@ async def insert_evidence(conn: AConn, asset_id: UUID, rows: Sequence[NewRow]) -
     return len(await cursor.fetchall())
 
 
+async def set_scores(conn: AConn, scores: dict[UUID, float]) -> None:
+    """Set the score of each kept evidence row id to the newly computed one (when it differs)."""
+    if not scores:
+        return
+    await conn.execute(
+        "UPDATE relationship_evidence e SET score = v.score "
+        "FROM unnest(%s::uuid[], %s::float8[]) AS v (id, score) "
+        "WHERE e.id = v.id AND e.score IS DISTINCT FROM v.score",
+        (list(scores), list(scores.values())),
+    )
+
+
 async def delete_evidence(conn: AConn, ids: Sequence[UUID]) -> list[UUID]:
     """Delete evidence rows; the relationship ids that lost one."""
     if not ids:
