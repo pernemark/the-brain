@@ -6,6 +6,12 @@ after ``--end-of-options``. A path is looked up literally (``GIT_LITERAL_PATHSPE
 match on the returned entry's bytes), and only a regular file gives content. Output is read with
 ``-z`` and bounded: a listing over its byte cap or entry bound is ``MirrorFailed("too_many")``,
 a blob over ``max_bytes`` is ``ResponseTooLarge`` before any content is read. Reads take no lock.
+
+``log(head_sha, *, limit)`` (``docs/work/M05-9.md`` decision 1) gives the first-parent chain from
+``head_sha``, newest first, at most ``limit`` commits, in three ``git`` processes whatever
+``limit`` is: ``cat-file -t``, ``rev-list --first-parent`` and one ``cat-file --batch`` fed only
+the checked ids of ``rev-list``. A broken or short chain is an error, never a shorter window.
+``read_path`` reads only the regular-file modes ``git_object_policy.REGULAR_FILE_MODES``.
 """
 
 from __future__ import annotations
@@ -15,7 +21,16 @@ from pathlib import Path
 
 from brain.core.connector_errors import InvalidValue, MirrorFailed, ResponseTooLarge
 from brain.core.git_context import Context, checked_binary, guarded
-from brain.core.git_object_policy import commit_of, entry_records, tree_changes, tree_entries
+from brain.core.git_object_policy import (
+    REGULAR_FILE_MODES,
+    batch_bodies,
+    commit_of,
+    entry_records,
+    first_parent_chain,
+    log_ids,
+    tree_changes,
+    tree_entries,
+)
 from brain.core.git_ref_policy import (
     branch_ok,
     check_max_bytes,
@@ -27,7 +42,7 @@ from brain.core.git_values import CommitInfo, TreeChange, TreeEntry
 
 LISTING_BYTES = 256 * 1024 * 1024
 COMMIT_BYTES = 16 * 1024 * 1024
-_FILE_MODES = (b"100644", b"100755")
+MAX_LOG_COMMITS = 1000
 
 
 class Mirror:
@@ -60,6 +75,12 @@ class Mirror:
     async def commit(self, sha: str) -> CommitInfo:
         checked = check_sha(sha)
         return await self._guard("commit", lambda: self._commit(checked))
+
+    async def log(self, head_sha: str, *, limit: int) -> tuple[CommitInfo, ...]:
+        checked = check_sha(head_sha)
+        if type(limit) is not int or not 1 <= limit <= MAX_LOG_COMMITS:
+            raise InvalidValue("limit must be an int from 1 to 1000")
+        return await self._guard("log", lambda: self._log(checked, limit))
 
     async def tree(self, sha: str) -> tuple[TreeEntry, ...]:
         checked = check_sha(sha)
@@ -113,6 +134,20 @@ class Mirror:
             raise MirrorFailed("bad_object")
         return commit_of(sha, result.stdout)
 
+    async def _log(self, sha: str, limit: int) -> tuple[CommitInfo, ...]:
+        await self._expect(sha, "commit")
+        args = ("rev-list", "--first-parent", f"--max-count={limit}", "--end-of-options", sha)
+        ids = log_ids(await self._listing(args), sha)
+        stdin = "".join(f"{item}\n" for item in ids).encode("ascii")
+        batch = await self._context.local(
+            self._path, ("cat-file", "--batch"), stdin=stdin, stdout_limit=LISTING_BYTES
+        )
+        if batch.stdout_over:
+            raise MirrorFailed("too_many")
+        bodies = batch_bodies(batch.stdout, ids, COMMIT_BYTES)
+        commits = tuple(commit_of(item, body) for item, body in zip(ids, bodies, strict=True))
+        return first_parent_chain(commits, sha, limit)
+
     async def _listing(self, args: tuple[str | bytes, ...]) -> bytes:
         result = await self._context.local(self._path, args, stdout_limit=LISTING_BYTES)
         if result.stdout_over:
@@ -165,7 +200,7 @@ class Mirror:
             raise MirrorFailed("too_many")
         for mode, kind, entry_sha, _size, entry_path in entry_records(result.stdout):
             if entry_path == path:
-                if kind == b"blob" and mode in _FILE_MODES:
+                if kind == b"blob" and mode in REGULAR_FILE_MODES:
                     return await self._blob(entry_sha, limit)
                 return None
         return None

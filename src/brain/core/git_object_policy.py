@@ -5,6 +5,15 @@
   E-mail addresses are dropped; names and the message are cut at 64 KiB.
 - :func:`tree_entries`: ``ls-tree -z -l`` output, with exact kinds by mode.
 - :func:`tree_changes`: ``diff-tree -r -z -M --raw --no-abbrev`` output.
+- :func:`log_ids` and :func:`batch_bodies`: the ``rev-list`` lines and ``cat-file --batch`` records
+  of ``Mirror.log`` (``docs/work/M05-9.md`` decision 1), checked before and after the batch.
+
+Blob modes (``docs/work/M05-9.md`` decision 2): :data:`REGULAR_FILE_MODES` is the one definition
+of a regular file, used by :func:`tree_entries` and ``Mirror.read_path``. Git canonicalises every
+regular-file mode of a tree object (``100664``, ``100600`` and the like) to ``100644``, or
+``100755`` when the owner execute bit is set, when it decodes the tree, so ``ls-tree`` and
+``diff-tree`` never print another one. A mode Git does not canonicalise to these is
+``MirrorFailed("bad_object")`` in :func:`tree_entries`.
 
 ``MAX_TREE_ENTRIES``, ``MAX_CHANGES`` and the path bound are read when a parser runs. Above any of
 them the parser raises ``MirrorFailed("too_many")``; malformed output is ``MirrorFailed("git")``.
@@ -12,11 +21,12 @@ them the parser raises ``MirrorFailed("too_many")``; malformed output is ``Mirro
 
 from __future__ import annotations
 
+import itertools
 import re
 from datetime import UTC, datetime, timedelta
 
 from brain.core.connector_errors import MirrorFailed
-from brain.core.git_ref_policy import MAX_PATH_BYTES
+from brain.core.git_ref_policy import MAX_PATH_BYTES, sha_ok
 from brain.core.git_values import MAX_TEXT_BYTES, CommitInfo, Kind, Status, TreeChange, TreeEntry
 
 MAX_TREE_ENTRIES = 1_000_000
@@ -34,7 +44,8 @@ _STATUS: dict[bytes, Status] = {
     b"R": "renamed",
     b"T": "type_changed",
 }
-_BLOB_MODES = (b"100644", b"100755", b"100664")
+REGULAR_FILE_MODES = (b"100644", b"100755")
+_BATCH_HEADER = re.compile(rb"([0-9a-f]{40}|[0-9a-f]{64}) ([a-z]{1,16}) ([0-9]{1,20})")
 
 
 def _person(value: bytes) -> tuple[bytes, datetime]:
@@ -93,7 +104,7 @@ def commit_of(sha: str, raw: bytes) -> CommitInfo:
 
 
 def _kind(mode: bytes, kind: bytes) -> Kind:
-    if kind == b"blob" and mode in _BLOB_MODES:
+    if kind == b"blob" and mode in REGULAR_FILE_MODES:
         return "blob"
     if kind == b"blob" and mode == b"120000":
         return "symlink"
@@ -175,3 +186,60 @@ def tree_changes(output: bytes) -> tuple[TreeChange, ...]:
         new_path = None if status == "deleted" else paths[-1]
         changes.append(TreeChange(status, old_path, new_path, _sha(old_sha), _sha(new_sha)))
     return tuple(changes)
+
+
+def log_ids(output: bytes, head: str) -> tuple[str, ...]:
+    """The ids of ``rev-list`` output: each line a full id as long as ``head``, none repeated.
+    Anything else is ``MirrorFailed("git")``: these lines become ``cat-file --batch`` stdin."""
+    if not output.endswith(b"\n"):
+        raise MirrorFailed("git")
+    ids: list[str] = []
+    for line in output[:-1].split(b"\n"):
+        text = line.decode("ascii", "replace")
+        if not sha_ok(text) or len(text) != len(head) or text in ids:
+            raise MirrorFailed("git")
+        ids.append(text)
+    return tuple(ids)
+
+
+def batch_bodies(output: bytes, ids: tuple[str, ...], max_size: int) -> tuple[bytes, ...]:
+    """The commit bodies of ``cat-file --batch`` output for ``ids``, in order. A header that
+    names another id, or a size that does not match its body, is ``MirrorFailed("git")``; a type
+    other than ``commit``, or a body over ``max_size``, is ``MirrorFailed("bad_object")``."""
+    bodies: list[bytes] = []
+    position = 0
+    for sha in ids:
+        end = output.find(b"\n", position)
+        match = _BATCH_HEADER.fullmatch(output[position:end]) if end >= 0 else None
+        if match is None or match.group(1).decode("ascii") != sha:
+            raise MirrorFailed("git")
+        if match.group(2) != b"commit":
+            raise MirrorFailed("bad_object")
+        size = int(match.group(3))
+        if size > max_size:
+            raise MirrorFailed("bad_object")
+        start = end + 1
+        if output[start + size : start + size + 1] != b"\n":
+            raise MirrorFailed("git")
+        bodies.append(output[start : start + size])
+        position = start + size + 1
+    if position != len(output):
+        raise MirrorFailed("git")
+    return tuple(bodies)
+
+
+def first_parent_chain(
+    commits: tuple[CommitInfo, ...], head: str, limit: int
+) -> tuple[CommitInfo, ...]:
+    """``commits`` if they are the first-parent chain from ``head``: element 0 is ``head``, each
+    next element is the previous one's first parent, and the chain ends at ``limit`` elements or
+    at a root. A broken link is ``MirrorFailed("git")``; a short chain that ends at a commit with
+    a parent is ``MirrorFailed("bad_object")``, never a shorter window."""
+    if not commits or len(commits) > limit or commits[0].sha != head:
+        raise MirrorFailed("git")
+    for before, after in itertools.pairwise(commits):
+        if not before.parents or before.parents[0] != after.sha:
+            raise MirrorFailed("git")
+    if len(commits) < limit and commits[-1].parents:
+        raise MirrorFailed("bad_object")
+    return commits

@@ -8,6 +8,9 @@
 - :func:`remote_heads`: ``ls-remote --heads`` output (``<sha>\\t<refname>`` lines), keeping only
   the requested branches matched on their full refname.
 - :func:`local_heads`: ``for-each-ref`` output of ``%(objectname) %(refname)`` lines.
+- :func:`previous_refs`: the same for ``refs/brain/previous/<index>`` only, the index in its
+  canonical decimal form (``docs/work/M05-9.md`` decision 5).
+- :func:`merge_base_related`: a ``merge-base`` answer as related, unrelated or a failure.
 - :func:`no_loose_objects`: ``count-objects -v`` reports ``count: 0``.
 
 Malformed output is :class:`MirrorFailed` (``git``); no error carries a byte of it.
@@ -28,7 +31,12 @@ _VERSION = re.compile(
 )
 _HEAD_LINE = re.compile(rb"([0-9a-f]{40}|[0-9a-f]{64})\t(refs/heads/[!-~]{1,255})")
 _LOCAL_LINE = re.compile(rb"([0-9a-f]{40}|[0-9a-f]{64}) (refs/heads/[!-~]{1,255})")
+_PREVIOUS_LINE = re.compile(
+    rb"([0-9a-f]{40}|[0-9a-f]{64}) refs/brain/previous/(0|[1-9][0-9]{0,200})"
+)
+_MERGE_BASE = re.compile(rb"([0-9a-f]{40}|[0-9a-f]{64})\n")
 HEADS_PREFIX = "refs/heads/"
+PREVIOUS_PREFIX = "refs/brain/previous/"
 
 
 def negotiated_v2(trace: bytes) -> bool:
@@ -112,6 +120,31 @@ def local_heads(output: bytes) -> dict[str, str]:
             raise MirrorFailed("git")
         found[name] = sha
     return found
+
+
+def previous_refs(output: bytes) -> dict[int, str]:
+    """``{index: sha}`` of ``for-each-ref --format='%(objectname) %(refname)'
+    refs/brain/previous/``; any other line, or a repeated index, is ``MirrorFailed("git")``."""
+    found: dict[int, str] = {}
+    for line in _lines(output):
+        match = _PREVIOUS_LINE.fullmatch(line)
+        if match is None:
+            raise MirrorFailed("git")
+        index = int(match.group(2))
+        if index in found:
+            raise MirrorFailed("git")
+        found[index] = match.group(1).decode("ascii")
+    return found
+
+
+def merge_base_related(status: int, output: bytes, over: bool) -> bool:
+    """True for exit 0 with exactly one full id, False for exit 1 with no output; anything else
+    (another status, other output, output over its bound) is ``MirrorFailed("git")``."""
+    if not over and status == 0 and _MERGE_BASE.fullmatch(output) is not None:
+        return True
+    if not over and status == 1 and output == b"":
+        return False
+    raise MirrorFailed("git")
 
 
 def no_loose_objects(output: bytes) -> bool:
