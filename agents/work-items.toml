@@ -459,7 +459,7 @@ title = "feat(connector/github): GitHub App authentication with installation tok
 key = "M05-6"
 issue = 67
 lane = "connector/github"
-depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12"]
+depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12", "M05-11"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/github): synthetic organisation fixtures and the contract kit"
 
@@ -492,14 +492,24 @@ security_critical = true
 title = "feat(connector/github): adopt mirror log and unrelated-history refusal in file sync"
 
 [[item]]
+key = "M05-11"
+issue = 248
+lane = "connector/github"
+# Split out of the M05-6 prepare (PR #232 Architect review): a changes batch ends after each
+# mirror sync and v3:git:...:0 is valid. Rules (a)/(c). After M05-10; M05-6 depends on it.
+depends = ["M05-4", "M05-10"]
+security_critical = true
+title = "fix(connector/github): end a changes batch after each mirror sync so pages replay"
+
+[[item]]
 key = "M05-12"
 issue = 257
 lane = "connector/github"
 # Issue #257: Git change keys repeat after a branch returns to an earlier head, so the engine
 # skips a real change as a replay. Chains each key to the item's last key through M04-15's view.
 # Not security-critical (docs/work/M05-12.md): no evidence, credential or trust boundary changes.
-# Runs after M05-11 (PR #249) in this lane: whichever of the two merges second adds "M05-11" here.
-depends = ["M05-4", "M05-10", "M04-15", "M02-7", "M02-12", "M02-15"]
+# Runs after M05-11 in this lane (both change changes_pass.py).
+depends = ["M05-4", "M05-10", "M04-15", "M02-7", "M02-12", "M02-15", "M05-11"]
 title = "fix(connector/github): chain Git change keys to the item's last key so cycles apply"
 
 # ---- M06 -------------------------------------------------------------------------------
