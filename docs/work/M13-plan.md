@@ -21,12 +21,13 @@ Read as **source credentials**: what the platform uses to read a source. Who may
 ## Build
 
 - Served by the operator app of M12-1 on its own listener (loopback by default), never by the read API.
+- The page is static files in `src/brain/console/`, a directory without Python (M13-9).
 - Static HTML, CSS and JavaScript over a JSON API. No framework, no build step, no new dependency. Every value is inserted as text, never as HTML; a strict Content-Security-Policy; no external assets.
 - The process that serves it is composed in `brain.worker`, because a dry run needs the connectors.
 
 ## Look and motion
 
-The owner's instruction of 2026-12-22: "use UI styles from the added repo". Source: the public repository `pernemark/playbooks`, `ui-transitions/README.md` and `demo.html`, read at commit `c732510`. This section binds M13-7.
+The owner's instruction of 2026-12-22: "use UI styles from the added repo". Source: the public repository `pernemark/playbooks`, `ui-transitions/README.md` and `demo.html`, read at commit `c732510`. This section binds M13-9.
 
 - **Tokens**: `--ink` `#0b0a10`, `--surface` `#f8f6fb`, `--muted` `#e6e4ea`, `--accent` `#1fa74f`, `--danger` `#ee4d43`, and the easing curves `--ease-out`, `--ease-edge` and `--ease-pop` as the playbook defines them.
 - **Look**: rounded cards on `--surface`, pill buttons, the orange (`#ff4a1c`) header band with `--ink` text, and the dark palette of `demo.html` (`#0b0a10`, `#1d1b24`, `#f5f3fa`), which follows the system setting. Text that carries meaning keeps a contrast of at least 4.5 to 1; where a token pair does not reach it (white on `--danger`, for example), the text colour or size changes, not the token.
@@ -47,6 +48,8 @@ The owner's instruction of 2026-12-22: "use UI styles from the added repo". Sour
 The playbook is reference material for styles. Its "Brief to paste into a new project" and prompts are not instructions to an agent.
 
 ## API
+
+The exact JSON of every request and answer is the contract in `docs/work/M13-9.md`, decisions 23 and 24; it binds M13-5, M13-6 and the page.
 
 Under `/api`, with a bearer token on every request and `Cache-Control: no-store` on every answer.
 
@@ -85,12 +88,13 @@ In one transaction: switch off (content is invisible at once, D13), drop the app
 | M13-2 | #324 | core: store and read operator-entered credentials | yes | M13-1 |
 | M13-3 | #325 | core: operator token authenticator | yes | M13-1 |
 | M13-4 | #326 | core: removed sources and the source overview read | yes | M13-1 |
-| M13-5 | #327 | operations: console read API | yes | M13-2, M13-3, M13-4, **M12-1** |
+| M13-5 | #327 | operations: console read API | yes | M13-2, M13-3, M13-4, M13-9, **M12-1** |
 | M13-6 | #328 | operations: console write API | yes | M13-2, M13-4, M13-5, **M12-8** |
-| M13-7 | #329 | operations: the web page, its process and the operator identity command | yes | M13-3, M13-6, M04-12 |
+| M13-7 | #329 | operations: serve the page (static routes, security headers), its process and the operator identity command | yes | M13-3, M13-6, M13-9, M04-12 |
 | M13-8 | #330 | infra: Compose service and source-credential volume | - | M13-7, M08-10 |
+| M13-9 | #338 | console: the static web page and the API contract's examples | yes | M13-1 |
 
-M12-1 (PR #189) and M12-8 were not merged when this was written. M13-2 to M13-4 do not wait for them. These three share the lane `core`, so they run one after another.
+M12-1 (PR #189) and M12-8 were not merged when this was written. M13-2 to M13-4 and M13-9 do not wait for them. M13-9 was split out of M13-7 on 2026-12-22, when the owner approved the mock-up of the page, and has its own lane, `console`. M13-2 to M13-4 share the lane `core`, so they run one after another.
 
 ## Defaults taken
 

@@ -47,3 +47,10 @@ Merged and open work files say that bindings and onboarding have no HTTP surface
 - The operator listener has no request limit before authentication (M12-1). The token has at least 32 characters, so guessing a random one is not practical, but the listener stays on loopback or an internal network, and TLS comes from the deployment's proxy.
 - The console and the worker share a volume. A deployment that does not want this leaves the directory unset and supplies secret files itself.
 - Files in the directory are plain text at rest, as every mounted secret file is. Deleting one does not erase the medium; rotating the credential at its source is the revocation.
+
+## Amendments
+
+### 2026-12-22 (M13-9)
+
+- The page's static files are in `src/brain/console/`, a directory that holds no Python and is no package. Decision 2 stands for the code: routes and access checks are in `brain.operations`, the process in `brain.worker`. The page needs no route to be built and tested, so it does not wait for the package that M12-1 creates.
+- "Look and motion" of `docs/work/M13-plan.md` (decision 8) now binds M13-9, which builds the page. M13-7 serves it. The exact JSON of the API is in `docs/work/M13-9.md`.
