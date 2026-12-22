@@ -453,7 +453,7 @@ lane = "core"
 # ruling there); M12-6's prepare decides whether its purge needs the key listing.
 depends = ["M05-7"]
 security_critical = true
-title = "feat(core): Git mirror first-parent log, one blob-mode rule and per-source key listing"
+title = "feat(core): Git mirror log, blob-mode rule, key listing and unrelated-history refusal"
 
 # ---- M06 -------------------------------------------------------------------------------
 
