@@ -19,8 +19,10 @@ entries of ``tree(new)`` are reported.
 - The Git list for ``(old, new)``: ``deleted`` for every entry of ``tree(old)`` when ``new`` is
   None; nothing when ``old == new``; ``added`` for every available file of ``tree(new)`` when
   ``old`` is None or not a commit of the mirror; otherwise every path ``changes(old, new)`` names
-  (both sides of a rename) is ``added`` when ``tree(new)`` has an available file there and
-  ``deleted`` otherwise. Files are sorted by raw path bytes, then ``added`` for each commit of
+  (both sides of a rename) is ``added`` when ``tree(new)`` has an available file there, not
+  reported when ``tree(new)`` holds an entry there under a ``file-sha256`` id (never fetched, so
+  never ``deleted`` while ``discover`` lists it: the M05-13 amendment), and ``deleted``
+  otherwise. Files are sorted by raw path bytes, then ``added`` for each commit of
   the window from ``new`` back to (not including) ``old``, oldest first.
 """
 
@@ -155,6 +157,8 @@ async def _files(mirror: Mirror, found: GitTarget, old: str | None, new: str) ->
         if available(found, entry):
             assert entry is not None  # for the type checker: available() checked it
             listed.append(_added(found, entry, new))
+        elif entry is not None and paths.file_item(found.repository_id, path)[1] is not None:
+            continue  # a file-sha256 item the head still holds (M05-13 decision 3)
         elif old is not None:
             listed.append(_deleted(found, path, new))
     return listed

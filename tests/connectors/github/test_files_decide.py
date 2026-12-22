@@ -1,12 +1,14 @@
 """M05-4 criterion 9: a file's evidence through the permission rule. Synthetic only.
 
 Tests (not ``src``) may import ``brain.permissions``: the decision is the core's, from the evidence
-``permissions()`` gives for a file item (its repository's, decision 11).
+``permissions()`` gives for a file item (its repository's, decision 11). Since M05-13 that needs
+the file at the head of the repository's mirror, so the mirrors here hold it.
 """
 
 from __future__ import annotations
 
 from datetime import timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -15,14 +17,15 @@ from brain.core.connector_api import ItemRef, PermissionEvidence, Principal
 from brain.core.principals import Subject
 from brain.permissions.permission_policy import AssetFacts, Decision, Freshness, decide
 from brain.permissions.scope_policy import EffectiveScope
+from tests.connectors.github.git_support import git  # noqa: F401
+from tests.connectors.github.presence_support import mirrored
 from tests.connectors.github.sync_support import (
     collaborator,
     permission_exchanges,
     record,
-    run,
 )
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 SOURCE = UUID("00000000-0000-4000-8000-000000000054")
 FRESHNESS = Freshness(default_seconds=60, overrides={"github": 6 * 3600})
 FILE_1001 = ItemRef("repo/1001/file/docs/guide.md")
@@ -52,14 +55,15 @@ def decision(evidence: PermissionEvidence, *held: str) -> Decision:
     )
 
 
-async def test_file_evidence_decides() -> None:
+async def test_file_evidence_decides(tmp_path: Path) -> None:
     value = record(1001)
     exchanges = [
         *permission_exchanges(1001, value, [collaborator(7), collaborator(8)], []),
         *permission_exchanges(1001, value, [collaborator(8)], []),
         *permission_exchanges(1002, record(1002), [collaborator(70)], []),
     ]
-    built = run(exchanges)
+    guide = {b"docs/guide.md": b"synthetic guide\n"}
+    built = await mirrored(tmp_path, exchanges, {1001: guide, 1002: guide})
     before = await built.connector.permissions(built.source, FILE_1001)
     assert decision(before, USER_7).visible
     after = await built.connector.permissions(built.source, FILE_1001)  # 7 removed upstream
