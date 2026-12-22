@@ -318,6 +318,16 @@ lane = "core"
 depends = ["M02-12"]
 title = "test(core): replay-present kit rule for snapshot sources"
 
+# From the M04-8 prepare (PR #235): a source that sees only its present state needs the source's
+# known items to report deletions, renames and `added` after the first pass. Before M04-8.
+[[item]]
+key = "M04-15"
+issue = 237
+lane = "core"
+depends = ["M02-12", "M04-14"]
+shared = ["migrations/"]
+title = "feat(core): known items of a source for its connector, in the engine and the kit"
+
 [[item]]
 key = "M05-7"
 issue = 131
@@ -380,7 +390,7 @@ title = "feat(connector/files): POSIX ACL and owner mapping to fs: principals"
 key = "M04-8"
 issue = 59
 lane = "connector/files"
-depends = ["M04-7", "M02-7", "M02-12", "M02-15", "M04-12", "M04-14"]
+depends = ["M04-7", "M02-7", "M02-12", "M02-15", "M04-12", "M04-14", "M04-15"]
 security_critical = true
 shared = ["src/brain/worker/connectors.py"]
 title = "feat(connector/files): renames, deletes and permission changes on scheduled sync"
