@@ -17,7 +17,18 @@ PART_FAILURE_REASONS = ("unreadable", "ocr_unreadable", "unsupported", "too_larg
 ADAPTER_REASONS = ("unsupported_media_type", "too_large", "encrypted", "corrupt")
 GUARD_REASONS = ("timeout", "extractor_error", "invalid_output", "output_too_large")
 FAILURE_REASONS = ADAPTER_REASONS + GUARD_REASONS
-FAMILIES = ("text", "markup", "code", "pdf", "office", "slides", "sheets", "image", "fake")
+FAMILIES = (
+    "text",
+    "markup",
+    "code",
+    "pdf",
+    "office",
+    "slides",
+    "sheets",
+    "image",
+    "generic",
+    "fake",
+)
 
 MAX_HEADING_LEVEL = 6
 MAX_ELEMENT_CHARS = 1_000_000

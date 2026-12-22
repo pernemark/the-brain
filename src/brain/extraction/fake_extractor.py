@@ -21,7 +21,9 @@ is, no normalisation):
 
 - ``at <anchor text>``: the anchor of the elements that follow (``page=3``, ``slide=2``,
   ``lines=10-24``, ``sheet=Sales!A1:C3``); not used in ``sections`` layout, where a heading's
-  section path (from ``anchor_calc.section_paths``) is the anchor of it and of what follows it;
+  section path (from ``anchor_calc.section_paths``) is the anchor of it and of what follows it.
+  The one exception is ``at section=0``, the text before the first heading: it holds up to the
+  next heading, and an element at it after a heading is refused by the model;
 - ``h1 <text>`` to ``h6 <text>``: a heading; ``text <text>``: a text block;
 - ``table <rows>`` and ``sheet <rows>``: rows separated by ``;``, cells by ``|`` (ragged rows are
   allowed); ``notes <text>``: the speaker notes of the current slide;
@@ -63,7 +65,8 @@ class _Corrupt(Exception):
 
 @dataclass(frozen=True, slots=True)
 class _Entry:
-    """One command, with the anchor in force when it was read (``None`` in ``sections``)."""
+    """One command, with the anchor in force when it was read (in ``sections``: ``section=0``
+    after ``at section=0``, else ``None``, meaning the current heading's)."""
 
     command: str
     text: str
@@ -79,9 +82,12 @@ def _entries(lines: list[str], layout: str) -> list[_Entry]:
     anchor: Anchor | None = None
     for line in lines:
         command, _, text = line.partition(" ")
-        if command == "at" and layout != "sections":
+        if command == "at" and (layout != "sections" or text == "section=0"):
             anchor = parse_anchor(text)
-        elif command in _HEADINGS or command in ("text", "table", "notes", "sheet", "lost"):
+            continue
+        if layout == "sections" and command in _HEADINGS:
+            anchor = None
+        if command in _HEADINGS or command in ("text", "table", "notes", "sheet", "lost"):
             entries.append(_Entry(command, text, anchor))
         else:
             raise _Corrupt
@@ -104,19 +110,24 @@ def _document(layout: str, entries: list[_Entry]) -> Document:
         command = entry.command
         if command in _HEADINGS:
             section = SectionAnchor(next(paths))
-        place = section if layout == "sections" else entry.anchor
+        place, under = entry.anchor, section
+        if layout == "sections":
+            if place is None:
+                place = section
+            else:  # section=0, which has no section
+                under = None
         if place is None:
             raise _Corrupt
         if command == "lost":
             failures.append(PartFailure(place, entry.text))
         elif command in _HEADINGS:
-            elements.append(Element("heading", place, section, entry.text, int(command[1])))
+            elements.append(Element("heading", place, under, entry.text, int(command[1])))
         elif command == "text":
-            elements.append(Element("text", place, section, entry.text))
+            elements.append(Element("text", place, under, entry.text))
         elif command == "notes":
-            elements.append(Element("notes", _notes_anchor(entry.anchor), section, entry.text))
+            elements.append(Element("notes", _notes_anchor(entry.anchor), under, entry.text))
         else:  # table or sheet
-            elements.append(Element(command, place, section, "", None, _rows(entry.text)))
+            elements.append(Element(command, place, under, "", None, _rows(entry.text)))
     return Document(layout, tuple(elements), tuple(failures))
 
 

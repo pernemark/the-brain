@@ -145,6 +145,59 @@ def test_sections_layout_element_section_must_equal_its_anchor() -> None:
         Document("sections", (Element("text", S1, SectionAnchor((2,)), "t"),))
 
 
+S0 = SectionAnchor((0,))
+
+
+def preamble_document() -> Document:
+    return Document(
+        "sections",
+        (
+            Element("text", S0, None, "first"),
+            Element("text", S0, None, "second"),
+            Element("heading", S1, S1, "One", 1),
+            Element("text", S1, S1, "under"),
+        ),
+    )
+
+
+def test_text_before_the_first_heading_has_section_zero() -> None:
+    keys = ("section=0#1", "section=0#2", "section=1#1", "section=1#2")
+    assert preamble_document().keys() == keys
+    only = Document("sections", (Element("text", S0, None, "no heading at all"),))
+    assert only.keys() == ("section=0#1",)
+    Document("sections", (), (PartFailure(S0, "unreadable"),))
+
+
+def test_appending_a_heading_after_the_preamble_keeps_the_keys() -> None:
+    before = preamble_document()
+    head = Element("heading", SectionAnchor((2,)), SectionAnchor((2,)), "Two", 1)
+    after = Document("sections", (*before.elements, head))
+    assert after.keys()[:-1] == before.keys()
+
+
+def test_section_zero_after_a_heading_is_refused() -> None:
+    late = Element("text", S0, None, "late")
+    elements = preamble_document().elements
+    for at in (3, 4):
+        with pytest.raises(InvalidDocument, match=r"^text before the first heading must come"):
+            Document("sections", (*elements[:at], late, *elements[at:]))
+
+
+def test_a_heading_is_never_at_section_zero() -> None:
+    with pytest.raises(InvalidDocument, match=r"^a heading cannot be before the first heading$"):
+        Element("heading", S0, None, "H", 1)
+
+
+@pytest.mark.parametrize(
+    "anchor",
+    [P1, SlideAnchor(1, False), S0, S1, LineAnchor(1, 1)],
+    ids=["paged", "slides", "preamble", "sections", "lines"],
+)
+def test_no_element_has_section_zero_as_its_section(anchor: Any) -> None:
+    with pytest.raises(InvalidDocument, match=r"^element section must name a heading$"):
+        Element("text", anchor, S0, "t")
+
+
 def test_document_field_rules() -> None:
     element = small_text()
     cases: list[Callable[[], object]] = [
