@@ -75,3 +75,7 @@ The operator's local roots (`docs/work/M04-16.md` decision 4). `local-roots-cons
 ### 2026-12-22 (M08-3)
 
 What `brain.config` imports (paragraph 8 of the M09-1 amendment). The search settings are the mixin `brain.core.search_config` (`SearchFields`), so `brain.config` also imports it. It imports from `brain` only `brain.core.fetch_config` (`no_bool_number`). The rule is unchanged.
+
+### 2026-12-22 (M07-4)
+
+What `brain.config` imports (paragraph 8 of the M09-1 amendment). The Git mirror store settings moved into the mixin `brain.core.git_mirror_config` (`GitMirrorFields`), so `brain.config` also imports it. It imports from `brain` only `brain.core.fetch_config` (`Seconds`, `no_bool_number`). The rule is unchanged.

@@ -18,6 +18,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from brain.core.embeddings_config import EmbeddingsFields
 from brain.core.fetch_config import FetchFields, Seconds, no_bool_number
+from brain.core.git_mirror_config import GitMirrorFields
 from brain.core.local_roots_config import LocalRootFields
 from brain.core.search_config import SearchFields
 from brain.core.trusted_proxy_policy import Network, trusted_network
@@ -58,12 +59,15 @@ class MissingSecret(Exception):
     """A secret file is absent or unusable. The message names the file, never a value."""
 
 
-class Settings(BaseSettings, FetchFields, EmbeddingsFields, LocalRootFields, SearchFields):
+class Settings(
+    BaseSettings, FetchFields, EmbeddingsFields, LocalRootFields, SearchFields, GitMirrorFields
+):
     """Non-secret service settings. Reads the environment only, never a ``.env`` file.
 
     The fetch layer's ``fetch_*`` fields are declared in :class:`FetchFields`, the embeddings
-    service's ``embeddings_*`` fields in :class:`EmbeddingsFields`, and the operator's
-    ``local_roots`` (``BRAIN_LOCAL_ROOTS``) in :class:`LocalRootFields`."""
+    service's ``embeddings_*`` fields in :class:`EmbeddingsFields`, the operator's ``local_roots``
+    (``BRAIN_LOCAL_ROOTS``) in :class:`LocalRootFields`, and the Git mirror store's ``git_*`` fields
+    in :class:`GitMirrorFields`."""
 
     # `hide_input_in_errors`: a rejected value (an endpoint with a password in it, say) is never
     # repeated in the validation error text.
@@ -138,24 +142,6 @@ class Settings(BaseSettings, FetchFields, EmbeddingsFields, LocalRootFields, Sea
     job_retention_dead_seconds: Count = Field(default=2_592_000, ge=86_400, le=315_360_000)
     sync_run_stale_grace_seconds: Count = Field(default=300, ge=0, le=86_400)
     maintenance_interval_seconds: Seconds = Field(default=300.0, ge=10, le=86_400)
-
-    # The Git mirror store (M05-7, `brain.core.git_mirror`): the mirror root (unset: no store),
-    # the absolute path of the `git` binary (never looked up in PATH), the wall-clock bound of one
-    # Git process, the wait for a mirror's lock, the size bound of a mirror, and how many Git
-    # processes run at once in a worker process.
-    git_mirror_dir: Path | None = None
-    git_binary: Path = Path("/usr/bin/git")
-    git_timeout_seconds: Seconds = Field(default=900.0, gt=0, le=7200)
-    git_lock_timeout_seconds: Seconds = Field(default=60.0, gt=0, le=600)
-    git_max_mirror_bytes: Count = Field(default=4 * 1024**3, ge=1024**2, le=1024**4)
-    git_max_processes: Count = Field(default=2, ge=1, le=16)
-
-    @field_validator("git_mirror_dir", "git_binary")
-    @classmethod
-    def _absolute(cls, value: Path | None) -> Path | None:
-        if value is not None and not value.is_absolute():
-            raise ValueError("a Git path setting must be an absolute path")
-        return value
 
     @model_validator(mode="after")
     def _pool_bounds(self) -> Settings:
