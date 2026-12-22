@@ -21,6 +21,7 @@ from tests.core.git_support import GIT, SOURCE, RecordingRunner, git, subcommand
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 URL = "https://git.test/org/repo.git"
 HEADS_ARGS = ("for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/")
+SYNCED_ARGS = ("for-each-ref", "--format=%(objectname) %(refname)", "refs/brain/synced")
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -60,7 +61,9 @@ class Keys:
         return dict(line.split(" ") for line in out.splitlines())
 
     def previous(self) -> dict[str, str]:
-        return self.refs("refs/brain/")
+        refs = self.refs("refs/brain/")
+        refs.pop("refs/brain/synced", None)
+        return refs
 
     def objects(self) -> list[str]:
         base = self.mirror / "objects"
@@ -69,6 +72,10 @@ class Keys:
     def temporaries(self) -> list[str]:
         folder = self.root / str(SOURCE)
         return [name for name in os.listdir(folder) if name.startswith((".q-", ".n-"))]
+
+    def listings(self) -> set[tuple[object, ...]]:
+        calls = [call for call in self.runner.calls if subcommand(call) == "for-each-ref"]
+        return {tuple(call.argv[call.argv.index("for-each-ref") :]) for call in calls}
 
     def merge_bases(self) -> list[GitCall]:
         return [call for call in self.runner.calls if subcommand(call) == "merge-base"]
@@ -87,10 +94,7 @@ async def test_default_unchanged(tmp_path: Path) -> None:
     assert await keys.store(b).sync("r1", URL, branches=["main"]) == {"main": b_ids[2]}
     assert keys.previous() == {}
     assert keys.merge_bases() == []
-    listed = [call for call in keys.runner.calls if subcommand(call) == "for-each-ref"]
-    assert listed
-    for call in listed:
-        assert tuple(call.argv[call.argv.index("for-each-ref") :]) == HEADS_ARGS
+    assert keys.listings() == {HEADS_ARGS, SYNCED_ARGS}
     # A previous ref left by a require_related emptying sync survives a default sync.
     await keys.store(empty).sync("r1", URL, branches=["main"], require_related=True)
     assert keys.previous() == {"refs/brain/previous/0": b_ids[2]}
@@ -98,9 +102,7 @@ async def test_default_unchanged(tmp_path: Path) -> None:
     assert await keys.store(a).sync("r1", URL, branches=["main"]) == {"main": a_ids[2]}
     assert keys.previous() == {"refs/brain/previous/0": b_ids[2]}
     assert keys.merge_bases() == []
-    for call in keys.runner.calls:
-        if subcommand(call) == "for-each-ref":
-            assert tuple(call.argv[call.argv.index("for-each-ref") :]) == HEADS_ARGS
+    assert keys.listings() == {HEADS_ARGS, SYNCED_ARGS}
     keys.runner.calls.clear()
     for bad in (1, "yes", None):
         store = keys.store(a)
