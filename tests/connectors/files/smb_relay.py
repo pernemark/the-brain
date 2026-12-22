@@ -50,6 +50,7 @@ def framed(frame: bytes) -> bytes:
 class Relay:
     def __init__(self, host: str, port: int) -> None:
         self.target = (host, port)
+        self.connect = socket.create_connection
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.port = int(self.listener.getsockname()[1])
         self.client: list[bytes] = []
@@ -101,7 +102,7 @@ class Relay:
                 accepted, _ = self.listener.accept()
             except OSError:
                 return
-            upstream = socket.create_connection(self.target)
+            upstream = self.connect(self.target)
             self._sockets += [accepted, upstream]
             for target in (self._upward, self._downward):
                 thread = threading.Thread(

@@ -12,9 +12,11 @@ when the call leaves the backend, also on error and cancellation:
 
 Any failure of step 1's environment or secret checks or of step 3 is the connector's "root
 unavailable" (fixed text; for the environment, ``EnvironmentRefused`` names the variable). Every
-contract method then runs its ``smb_ops`` step in a worker thread, one at a time. A cancelled call
-closes the socket, which ends the running step, and waits for the step and the library's receive
-thread to end before the cancellation propagates.
+contract method then runs its ``smb_ops`` step in a worker thread, one at a time. A call cancelled
+at any point, the connect of step 3 included, ends the socket, which ends the blocked request, tries
+no further address, and waits for the thread and the library's receive thread to end before the
+cancellation propagates. Only the opening of a TCP connection is not cut short: the call waits for
+its own limit (``smb_limits.CONNECT_TIMEOUT_S``).
 
 ``now_ns`` is the server's clock: the negotiate response's ``SystemTime`` plus the platform's
 monotonic time since. ``clock_margin_ns`` is :data:`CLOCK_MARGIN_NS` (5 seconds).
@@ -24,7 +26,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import threading
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -40,6 +41,7 @@ from brain.connectors.files.backend import (
 )
 from brain.connectors.files.errors import EnvironmentRefused, RootUnavailable
 from brain.connectors.files.smb_config_policy import SmbConfig
+from brain.connectors.files.smb_opening import Opening, settle
 from brain.core.connector_api import SecretUnavailable, Source
 
 CLOCK_MARGIN_NS = 5_000_000_000
@@ -53,7 +55,6 @@ class SmbBackend:
         self._server_ns = (system_time - EPOCH_FILETIME) * 100
         self._since = time.monotonic_ns()
         self._lock = asyncio.Lock()
-        self._running: asyncio.Future[Any] | None = None
 
     @property
     def clock_margin_ns(self) -> int:
@@ -64,12 +65,18 @@ class SmbBackend:
 
     async def _run[R](self, step: Callable[..., R], *args: object) -> R:
         async with self._lock:
-            running = asyncio.ensure_future(asyncio.to_thread(_guarded, step, *args))
-            running.add_done_callback(_retrieved)  # a cancelled caller never reads it
-            self._running = running
-            result = await asyncio.shield(running)
-            self._running = None
-            return result
+            return await self._thread(_guarded, step, *args)
+
+    async def _thread[R](self, call: Callable[..., R], *args: object) -> R:
+        """``call(*args)`` in a worker thread; a cancellation ends the socket and waits for it."""
+        running = asyncio.ensure_future(asyncio.to_thread(call, *args))
+        running.add_done_callback(_retrieved)  # a cancelled caller never reads it
+        try:
+            return await asyncio.shield(running)
+        except asyncio.CancelledError:
+            self._wire.abort()
+            await settle(running)
+            raise
 
     async def list_directory(self, path: tuple[str, ...]) -> tuple[Entry, ...]:
         return await self._run(smb_ops.list_directory, self._paths, tuple(path))
@@ -87,15 +94,14 @@ class SmbBackend:
         return await self._run(smb_ops.stat_path, self._paths, tuple(path))
 
     async def release(self) -> None:
-        """Close the socket (ending a running step), wait for that step, then release."""
-        running = self._running
-        if running is not None and not running.done():
-            self._wire.abort()
-            await asyncio.wait([running])
-        await asyncio.to_thread(self._wire.release)
+        """Log off, close the socket and wait for the library's receive thread."""
+        await self._thread(self._wire.release)
 
-    def release_blocking(self) -> None:
-        self._wire.release()
+    async def release_now(self) -> None:
+        """``release`` for a cancelled call: the socket is ended first, nothing is awaited from
+        the server."""
+        self._wire.abort()
+        await settle(asyncio.ensure_future(asyncio.to_thread(self._wire.release)))
 
 
 def _retrieved(finished: asyncio.Future[Any]) -> None:
@@ -126,13 +132,13 @@ def _secrets(source: Source, config: SmbConfig) -> tuple[str, str] | None:
 
 
 def _connect(
-    addresses: tuple[str, ...], config: SmbConfig, user: str, password: str
+    opening: Opening, addresses: tuple[str, ...], config: SmbConfig, user: str, password: str
 ) -> SmbBackend | None:
     from brain.connectors.files import smb_transport  # only now: decision 19's import order
 
     for address in addresses:
         opened = smb_transport.connect(
-            address, config.port, config.share, user, password, config.domain
+            opening, address, config.port, config.share, user, password, config.domain
         )
         if opened is None:
             continue
@@ -149,20 +155,20 @@ def _connect(
 async def _open(
     addresses: tuple[str, ...], config: SmbConfig, user: str, password: str
 ) -> SmbBackend | None:
-    opening = asyncio.ensure_future(asyncio.to_thread(_connect, addresses, config, user, password))
+    opening = Opening()
+    running = asyncio.ensure_future(
+        asyncio.to_thread(_connect, opening, addresses, config, user, password)
+    )
+    running.add_done_callback(_retrieved)
     try:
-        return await asyncio.shield(opening)
+        return await asyncio.shield(running)
     except asyncio.CancelledError:
-        opening.add_done_callback(_release_opened)
+        opening.stop()
+        await settle(running)
+        opened = None if running.cancelled() or running.exception() else running.result()
+        if opened is not None:  # the connect had just ended
+            await opened.release_now()
         raise
-
-
-def _release_opened(opening: asyncio.Future[SmbBackend | None]) -> None:
-    if opening.cancelled() or opening.exception() is not None:
-        return
-    backend = opening.result()
-    if backend is not None:
-        threading.Thread(target=backend.release_blocking, daemon=True).start()
 
 
 @asynccontextmanager
@@ -180,5 +186,10 @@ async def open_smb(source: Source, config: SmbConfig) -> AsyncIterator[SmbBacken
         raise RootUnavailable
     try:
         yield backend
-    finally:
-        await asyncio.shield(backend.release())
+    except asyncio.CancelledError:
+        await backend.release_now()
+        raise
+    except BaseException:
+        await backend.release()
+        raise
+    await backend.release()

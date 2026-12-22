@@ -1,6 +1,6 @@
 """The receive guard's checks (pure; ``docs/work/M04-20.md`` decisions 17, 18 and 20).
 
-``smb_transport.GuardedTcp`` reads bytes and calls these; it acts on no frame they refuse.
+``smb_guard.FrameGuard`` reads bytes and calls these; it acts on no frame they refuse.
 
 - :func:`frame_length`: the 4-byte Direct TCP header. The first byte must be 0 and the length at
   least 64 and at most :data:`FRAME_CAP` (1 MiB plus 64 KiB), checked before any buffer for the

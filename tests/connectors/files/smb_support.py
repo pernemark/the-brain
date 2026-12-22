@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import socket
 import stat
 import threading
 import uuid
@@ -173,6 +174,35 @@ def handles() -> int:
     """Descriptors (sockets included) plus threads other than the event loop's worker pool."""
     threads = [t for t in threading.enumerate() if not t.name.startswith("asyncio_")]
     return support.open_fds() + 1000 * len(threads)
+
+
+class Connects:
+    """Every ``(address, port)`` a connect was tried to (``tried``), those that a socket was
+    opened to (``calls``) and the sockets; ``before`` runs before each connect."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.calls: list[tuple[str, int]] = []
+        self.tried: list[tuple[str, int]] = []
+        self.sockets: list[socket.socket] = []
+        self.before: Callable[[], None] | None = None
+        self.original = socket.create_connection
+
+        def create_connection(address: tuple[str, int], *args: Any, **kwargs: Any) -> Any:
+            self.tried.append((str(address[0]), int(address[1])))
+            if self.before is not None:
+                self.before()
+            opened = self.original(address, *args, **kwargs)
+            self.calls.append((str(address[0]), int(address[1])))
+            self.sockets.append(opened)
+            return opened
+
+        monkeypatch.setattr(socket, "create_connection", create_connection)
+
+    def held(self) -> list[str]:
+        """What a finished call still holds, read at once: an open socket or a live thread of the
+        library."""
+        sockets = [str(s) for s in self.sockets if s.fileno() != -1]
+        return sockets + [t.name for t in threading.enumerate() if t.name.startswith("msg_worker")]
 
 
 Hook = Callable[[str, tuple[Any, ...]], None]

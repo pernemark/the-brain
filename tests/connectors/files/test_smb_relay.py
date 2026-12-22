@@ -96,16 +96,16 @@ class Lengths:
 def refusals(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The text of every refusal the guard raises, so a test shows that the guard refused the
     frame and not a later step of the library."""
-    from brain.connectors.files import smb_transport
+    from brain.connectors.files import smb_guard
 
     raised: list[str] = []
 
-    class Recorded(smb_transport.GuardRefused):
+    class Recorded(smb_guard.GuardRefused):
         def __init__(self, text: str) -> None:
             super().__init__(text)
             raised.append(text)
 
-    monkeypatch.setattr(smb_transport, "GuardRefused", Recorded)
+    monkeypatch.setattr(smb_guard, "GuardRefused", Recorded)
     return raised
 
 

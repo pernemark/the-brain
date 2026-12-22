@@ -7,9 +7,8 @@ after ``smb_env_policy`` has passed (decision 19's import order).
 - :class:`GuardedConnection` is the library's ``Connection`` with a ``transport`` property that
   turns the ``Tcp`` the library builds in ``connect`` into a :class:`GuardedTcp`, before any socket
   is opened; anything else assigned raises. No library global or class is patched.
-- :class:`GuardedTcp` reads every frame itself: the length header first (``smb_frame_policy``,
-  before any buffer exists), then the frame, then the phase under its lock, and refuses what the
-  phase does not allow (fixed text, no frame bytes).
+- :class:`GuardedTcp` is the library's ``Tcp`` behind ``smb_guard.FrameGuard``.
+- Both are bounded in time and can be ended from another thread (``smb_limits``).
 - :func:`check_final_setup` is decision 18's step 3.
 - :class:`Wire` sends the backend's requests. Every response is received with
   ``resolve_symlinks=False`` and the request time-out, so the library never re-sends a CREATE for
@@ -21,7 +20,6 @@ after ``smb_env_policy`` has passed (decision 19's import order).
 
 from __future__ import annotations
 
-import threading
 import uuid
 from typing import Any
 
@@ -40,13 +38,12 @@ from smbprotocol.transport import Tcp
 from smbprotocol.tree import SMB2TreeConnectRequest, SMB2TreeDisconnect, TreeConnect
 
 from brain.connectors.files import smb_frame_policy as frames
+from brain.connectors.files import smb_guard, smb_limits, smb_opening
 from brain.connectors.files import smb_info_calc as info
 from brain.connectors.files.smb_wire import QueryInfoRequest, WireFailure, WireStatus
 
 SMBPROTOCOL_VERSION = "1.17.0"
 PYSPNEGO_VERSION = "0.13.0"
-CONNECT_TIMEOUT_S = 10
-REQUEST_TIMEOUT_S = 60
 DIALECT_3_1_1 = 0x0311
 SHARE_ALL = 0x7  # FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
 FILE_OPEN = 1
@@ -56,50 +53,26 @@ ID_BOTH_DIRECTORY = 37
 RESTART_SCANS = 0x01
 
 
-class GuardRefused(Exception):
-    """A frame the receive guard refuses; the text is one of ``smb_frame_policy``'s."""
-
-
-class GuardedTcp(Tcp):  # type: ignore[misc]
+class GuardedTcp(smb_guard.FrameGuard, smb_limits.EndableSocket, Tcp):  # type: ignore[misc]
     def __init__(self, server: str, port: int, timeout: int | None) -> None:
-        super().__init__(server, port, timeout)
-        self._phase = threading.Lock()
-        self._strict: int | None = None
-        self.kept: list[bytes] = []
-        self.negotiate: bytes | None = None
+        Tcp.__init__(self, server, port, timeout)
+        smb_guard.FrameGuard.__init__(self)
+        smb_limits.EndableSocket.__init__(self)
 
-    def switch_strict(self, session_id: int) -> None:
-        with self._phase:
-            self._strict = session_id
+    def connect(self) -> None:
+        if not self.aborted:
+            super().connect()
+        if self.aborted:  # before, or while the socket was being opened
+            self.close()
+            raise WireFailure
 
-    def recv(self, timeout: int) -> bytes:
-        header, timeout = self._recv(4, timeout)
-        if not header:
-            return b""
-        length = frames.frame_length(header)
-        if length is None:
-            raise GuardRefused(frames.LENGTH)
-        frame = self._recv(length, timeout)[0]
-        if not frame:
-            return b""
-        with self._phase:
-            refusal = self._classify(frame)
-        if refusal is not None:
-            raise GuardRefused(refusal)
-        return bytes(frame)
-
-    def _classify(self, frame: bytes) -> str | None:
-        if self._strict is not None:
-            return frames.strict_refusal(frame, self._strict)
-        refusal = frames.setup_refusal(frame, len(self.kept), self.negotiate is not None)
-        if refusal is None and frames.command(frame) == frames.NEGOTIATE:
-            self.negotiate = frame
-        elif refusal is None and frames.status(frame) == frames.STATUS_SUCCESS:
-            self.kept.append(frame)
-        return refusal
+    def close(self) -> None:
+        self.abort()
+        with self._ending:
+            super().close()
 
 
-class GuardedConnection(Connection):  # type: ignore[misc]
+class GuardedConnection(Connection, smb_limits.BoundedReceive):  # type: ignore[misc]
     @property
     def transport(self) -> GuardedTcp | None:
         guarded: GuardedTcp | None = self.__dict__.get("_guarded")
@@ -110,18 +83,35 @@ class GuardedConnection(Connection):  # type: ignore[misc]
         if value is None:
             self.__dict__["_guarded"] = None
         elif type(value) is Tcp:
-            self.__dict__["_guarded"] = GuardedTcp(value.server, value.port, value.timeout)
+            guarded = GuardedTcp(value.server, value.port, value.timeout)
+            self.__dict__["_guarded"] = guarded
+            if self._aborted:
+                guarded.abort()
         else:
             raise TypeError("only the library's own Tcp transport is accepted")
+
+    def receive(
+        self,
+        request: Any,
+        wait: bool = True,
+        timeout: float | None = None,
+        resolve_symlinks: bool = False,
+    ) -> Any:
+        """In place of the library's (``smb_limits``); a symbolic link is never followed."""
+        response = self.final(request, timeout)
+        if response["status"].get_value() == 0x8000002D:
+            self.outstanding_requests[request.message["message_id"].get_value()] = request
+            return super().receive(request, timeout=5)
+        if response["status"].get_value() != frames.STATUS_SUCCESS:
+            raise SMBResponseException(response)
+        return response
 
     def release(self) -> None:
         """Close the socket and wait for the receive thread to end."""
         transport = self.transport
         if transport is not None:
             transport.close()
-        worker = self._t_worker
-        if worker is not None and worker is not threading.current_thread():
-            worker.join(timeout=REQUEST_TIMEOUT_S)
+        self.join()
 
 
 def check_final_setup(kept: list[bytes], connection: Any, session: Any) -> bool:
@@ -161,7 +151,7 @@ class Wire:  # smb_wire.Connected
             tid = self._tree.tree_connect_id if tree else None
             request = self._connection.send(message, sid=self._session.session_id, tid=tid)
             response = self._connection.receive(
-                request, timeout=REQUEST_TIMEOUT_S, resolve_symlinks=False
+                request, timeout=smb_limits.REQUEST_TIMEOUT_S, resolve_symlinks=False
             )
             body = bytes(response["data"].get_value())
         except SMBResponseException as error:
@@ -230,9 +220,7 @@ class Wire:  # smb_wire.Connected
         self._exchange(message, 1024)
 
     def abort(self) -> None:
-        transport = self._connection.transport
-        if transport is not None:
-            transport.close()
+        self._connection.abort()
 
     def release(self) -> None:
         """Disconnect the tree, log off and close the connection; never raises."""
@@ -245,11 +233,18 @@ class Wire:  # smb_wire.Connected
 
 
 def connect(
-    address: str, port: int, share: str, user: str, password: str, domain: str | None
+    opening: smb_opening.Opening,
+    address: str,
+    port: int,
+    share: str,
+    user: str,
+    password: str,
+    domain: str | None,
 ) -> tuple[Wire, int] | None:
     """Decision 18's steps on a new connection to ``address`` (a literal); the wire and the
     negotiate response's ``SystemTime``, or ``None`` (every connection released)."""
     connection = GuardedConnection(uuid.uuid4(), address, port, require_signing=True)
+    opening.attach(connection)
     wire: Wire | None = None
     try:
         wire = _establish(connection, share, user, password, domain)
@@ -270,13 +265,15 @@ def connect(
 def _establish(
     connection: GuardedConnection, share: str, user: str, password: str, domain: str | None
 ) -> Wire | None:
-    connection.connect(dialect=Dialects.SMB_3_1_1, timeout=CONNECT_TIMEOUT_S)
+    connection.limit(smb_limits.CONNECT_TIMEOUT_S)
+    connection.connect(dialect=Dialects.SMB_3_1_1, timeout=smb_limits.CONNECT_TIMEOUT_S)
     if connection.dialect != DIALECT_3_1_1 or not connection.supports_encryption:
         return None
     if not connection.cipher_id:
         return None
     username = user if domain is None else f"{domain}\\{user}"
     session = Session(connection, username, password, require_encryption=True, auth_protocol="ntlm")
+    connection.limit(smb_limits.REQUEST_TIMEOUT_S)
     session.connect()
     transport = connection.transport
     if transport is None or not check_final_setup(transport.kept, connection, session):
@@ -287,7 +284,8 @@ def _establish(
     request = SMB2TreeConnectRequest()
     request["buffer"] = tree.share_name.encode("utf-16-le")
     sent = connection.send(request, sid=session.session_id)
-    header = connection.receive(sent, timeout=REQUEST_TIMEOUT_S, resolve_symlinks=False)
+    header = connection.receive(sent, timeout=smb_limits.REQUEST_TIMEOUT_S, resolve_symlinks=False)
+    connection.limit(None)
     tree.tree_connect_id = header["tree_id"].get_value()
     tree.encrypt_data = True
     tree.is_dfs_share = False

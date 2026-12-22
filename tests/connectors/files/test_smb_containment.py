@@ -521,6 +521,77 @@ async def test_a_listing_of_dot_entries_without_end_is_too_large(
     assert len(pages) == 12  # two entries a page, over the limit of 20 and the two names
 
 
+# Each check on its own ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("call", ["access", "stat_path"])
+async def test_a_directory_swapped_after_the_file_was_opened(
+    area: Area, wires: Wires, call: str
+) -> None:
+    """The file is read through one directory and the path then names another: the directories
+    are checked again before the facts are returned."""
+    writer = HostWriter(area.root)
+    writer.directory("d")
+    writer.file("d/f", CONTENT)
+    file_id = smb_support.inode(area.root / "d" / "f")
+    opened: list[str] = []
+    swapped: list[str] = []
+
+    def swap(name: str, args: tuple[Any, ...]) -> None:
+        if name != "create":
+            return
+        path = _path_of(args)
+        if opened and opened[-1].endswith("\\d\\f") and path == "":  # the re-check begins
+            os.rename(area.root / "d", area.root / "old")
+            os.mkdir(area.root / "d")
+            swapped.append(path)
+        opened.append(path)
+
+    wires.hooks.append(swap)
+    async with _open(area) as backend:
+        if call == "access":
+            await _refused(backend.access(("d", "f"), file_id))
+        else:
+            await _refused(backend.stat_path(("d", "f")))
+    assert len(swapped) == 1
+
+
+@pytest.mark.parametrize("node", ["d", "d\\f"], ids=["directory", "file"])
+@pytest.mark.parametrize("call", ["access", "stat_path", "read_file", "list_directory"])
+async def test_a_handle_on_another_volume_is_refused(
+    area: Area, wires: Wires, call: str, node: str
+) -> None:
+    """A server that reports the name asked for, but another volume (a mount point it follows)."""
+    writer = HostWriter(area.root)
+    writer.directory("d")
+    writer.file("d/f", CONTENT)
+    file_id = smb_support.inode(area.root / "d" / "f")
+    handles: list[bytes] = []
+    altered: list[bytes] = []
+
+    def move(name: str, args: tuple[Any, ...], result: Any) -> Any:
+        if name == "create" and _path_of(args).endswith(f"{area.name}\\{node}"):
+            handles.append(result.file_id)
+        if name == "query_info" and args[0] in handles and args[1] == smb_wire.INFO_FILESYSTEM:
+            altered.append(result)
+            return result[:8] + bytes([result[8] ^ 0x01]) + result[9:]
+        return result
+
+    wires.afters.append(move)
+    async with _open(area) as backend:
+        if call == "access":
+            await _refused(backend.access(("d", "f"), file_id))
+        elif call == "stat_path":
+            await _refused(backend.stat_path(("d", "f")))
+        elif call == "read_file":
+            await _refused(backend.read_file(("d", "f"), file_id, 1000))
+        elif node == "d":
+            await _refused(backend.list_directory(("d",)))
+        else:
+            assert await backend.list_directory(("d",)) == ()  # the file alone is left out
+    assert altered
+
+
 # A FIFO swapped in for a listed file --------------------------------------------------------
 
 

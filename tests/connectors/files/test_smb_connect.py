@@ -1,15 +1,16 @@
 """SMB connection, pinning, credentials, release, the NTLM environment and the guard's placement
 (``docs/work/M04-20.md`` criteria 4, 18 and 19), against the stand-in.
 
-``Connects`` records every socket the library opens (``socket.create_connection``, which its
-``Tcp`` calls): decision 9's recorder. Every password and name is the stand-in's synthetic one.
+``smb_support.Connects`` records every socket the library opens (``socket.create_connection``,
+which its ``Tcp`` calls): decision 9's recorder. Every password and
+name is the stand-in's synthetic one.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
-import socket
 import subprocess
 import sys
 import uuid
@@ -32,7 +33,7 @@ from brain.core.connector_api import (
 )
 from brain.testing.fake_fetch import replay_fetcher
 from tests.connectors.files import smb_support, support
-from tests.connectors.files.smb_support import Area
+from tests.connectors.files.smb_support import Area, Connects
 
 pytestmark = pytest.mark.anyio
 
@@ -47,20 +48,6 @@ ENV_REFUSED = [
     ("PYSPNEGO_LOG_CFG", "/nonexistent/synthetic-logging.json"),
 ]
 ENV_NAMES = ("LM_COMPAT_LEVEL", "NTLM_ALLOW_WEAK_KEYS", "PYSPNEGO_LOG_CFG")
-
-
-class Connects:
-    """Every ``(address, port)`` a socket was opened to."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.calls: list[tuple[str, int]] = []
-        original = socket.create_connection
-
-        def create_connection(address: tuple[str, int], *args: Any, **kwargs: Any) -> Any:
-            self.calls.append((str(address[0]), int(address[1])))
-            return original(address, *args, **kwargs)
-
-        monkeypatch.setattr(socket, "create_connection", create_connection)
 
 
 @pytest.fixture
@@ -204,7 +191,7 @@ async def test_without_an_allow_list_entry_nothing_connects(area: Area, connects
         await FileShareConnector().discover(src)
     with pytest.raises(PermissionUnknown):
         await FileShareConnector().permissions(src, ItemRef("fid:1", "f"))
-    assert connects.calls == []
+    assert connects.tried == []
 
 
 # Credentials and release --------------------------------------------------------------------
@@ -227,19 +214,35 @@ async def test_the_password_is_read_on_every_call(area: Area) -> None:
     assert sorted(reads) == sorted([smb_support.USER_REF, smb_support.PASSWORD_REF] * 2)
 
 
-async def test_everything_is_released_after_cancellation(area: Area) -> None:
+@pytest.mark.parametrize("delay", [0, 0.001, 0.005, 0.01, 0.02, 0.05])
+@pytest.mark.parametrize("native", [True, False], ids=["task", "scope"])
+async def test_everything_is_released_when_a_cancelled_call_returns(
+    area: Area, connects: Connects, delay: float, native: bool
+) -> None:
+    """Read at once, with no wait: a cancelled call returns only when its socket is closed and the
+    library's thread has ended (decision 5), and nothing opens one afterwards."""
     smb_support.HostWriter(area.root).file("f", b"synthetic")
     src = smb_support.smb_source(area.stand, area.name)
-    await _lists(src)  # the event loop's worker threads exist from here on
-    before = smb_support.handles()
-    for delay in (0, 0.001, 0.005, 0.02, 0.05):
-        with anyio.move_on_after(delay):
-            async with open_backend(src) as backend:
+
+    async def call() -> None:
+        async with open_backend(src) as backend:
+            while True:
                 await backend.list_directory(())
                 await backend.root_access()
-    with anyio.fail_after(10):
-        while smb_support.handles() != before:
-            await anyio.sleep(0.01)
+
+    if native:
+        task = asyncio.create_task(call())
+        await asyncio.sleep(delay)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        with anyio.move_on_after(delay):
+            await call()
+    assert connects.held() == []
+    opened = len(connects.calls)
+    await asyncio.sleep(0.1)
+    assert len(connects.calls) == opened
 
 
 async def test_the_transport_after_connect_is_the_guard(
@@ -282,7 +285,7 @@ async def test_a_weakening_environment_is_refused(
         await FileShareConnector().discover(src)
     with pytest.raises(PermissionUnknown):
         await FileShareConnector().permissions(src, ItemRef("fid:1", "f"))
-    assert connects.calls == []
+    assert connects.tried == []
     assert dict(os.environ) == environment
 
 

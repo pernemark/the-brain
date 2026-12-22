@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import pytest
 
 from brain.connectors.files import smb_frame_policy as fp
+from brain.connectors.files import smb_guard
 from brain.connectors.files import smb_transport as transport
 from tests.connectors.files import smb_frames as f
 
@@ -54,7 +55,7 @@ def pair() -> Iterator[Pair]:
 
 
 def _refusal(tcp: transport.GuardedTcp) -> str:
-    with pytest.raises(transport.GuardRefused) as raised:
+    with pytest.raises(smb_guard.GuardRefused) as raised:
         tcp.recv(5)
     return str(raised.value)
 
@@ -69,7 +70,7 @@ def test_the_phase_is_read_per_frame_not_when_recv_is_entered(pair: Pair) -> Non
         entered.set()
         try:
             pair.tcp.recv(5)
-        except transport.GuardRefused as error:
+        except smb_guard.GuardRefused as error:
             outcome.append(str(error))
         else:
             outcome.append("accepted")

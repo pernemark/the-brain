@@ -84,7 +84,9 @@ The SMB backend (``docs/work/M04-20.md``; ``smb_backend``, ``smb_ops``, ``smb_pa
   NTLMv2, never a guest. After the session is set up, only encrypted frames of that session are
   acted on; no frame over ``smb_frame_policy.FRAME_CAP`` is read; the final setup response's
   signature, and so the whole negotiation, is checked. The password is read from its secret on
-  every call. Time-outs: 10 seconds to connect and 60 for each request.
+  every call. Time-outs: 10 seconds to connect and negotiate, 60 for the rest of the
+  session's setup and 60 for each later request, however often the server says it is still
+  working; past one, or when the call is cancelled, the socket is ended.
 - *Containment.* SMB opens by path, so every directory from the share root down is opened in turn
   without following a reparse point, and each handle's kind, own name, volume and id are checked,
   again after the use; the library's own symbolic-link redirect is off. A junction the
