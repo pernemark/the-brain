@@ -77,12 +77,18 @@ def write_map(tmp_path: Path, text: str) -> Path:
 def test_load_map_and_matrix(tmp_path: Path) -> None:
     path = write_map(
         tmp_path,
-        '[[shard]]\nslug = "a"\npaths = ["tests/a", "tests/b/c.py"]\nignore = ["tests/b/d.py"]\n',
+        '[[shard]]\nslug = "a"\npaths = ["tests/a", "tests/b/c.py"]\nignore = ["tests/b/d.py"]\n'
+        'deselect = ["tests/b/c.py::test_x"]\n',
     )
     loaded = ci_shards.load_map(path)
     assert json.loads(ci_shards.matrix(loaded)) == {
         "include": [
-            {"slug": "a", "name": "tests-a", "args": "tests/a tests/b/c.py --ignore=tests/b/d.py"}
+            {
+                "slug": "a",
+                "name": "tests-a",
+                "args": "tests/a tests/b/c.py --ignore=tests/b/d.py "
+                "--deselect=tests/b/c.py::test_x",
+            }
         ]
     }
 
@@ -97,6 +103,7 @@ def test_load_map_and_matrix(tmp_path: Path) -> None:
         '[[shard]]\nslug = "a"\npaths = ["src"]\n',
         '[[shard]]\nslug = "a"\npaths = ["tests/../x"]\n',
         '[[shard]]\nslug = "a"\npaths = ["tests/a"]\nignore = "tests/b"\n',
+        '[[shard]]\nslug = "a"\npaths = ["tests/a"]\ndeselect = ["tests/a::x y"]\n',
         '[[shard]]\nslug = "a"\npaths = ["tests/a"]\n[[shard]]\nslug = "a"\npaths = ["tests/b"]\n',
     ],
 )
@@ -165,3 +172,25 @@ def test_random_parameter_ids_do_not_matter_but_their_count_does() -> None:
     found = ci_shards.problems(shards(a="tests/a"), lambda selection: next(fewer))
     assert len(found) == 1
     assert "fewer parameter sets" in found[0]
+
+
+def test_deselect_splits_one_file_into_two_shards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "tests"
+    directory.mkdir()
+    (directory / "test_a.py").write_text(
+        "def test_slow():\n    pass\n\n\ndef test_fast():\n    pass\n", encoding="utf-8"
+    )
+    (tmp_path / "pytest.ini").write_text("[pytest]\ntestpaths = tests\n", encoding="utf-8")
+    monkeypatch.setattr(
+        ci_shards, "PYTEST", [sys.executable, "-m", "pytest", "-p", "no:cacheprovider"]
+    )
+    monkeypatch.chdir(tmp_path)
+    split = write_map(
+        tmp_path,
+        '[[shard]]\nslug = "slow"\npaths = ["tests/test_a.py::test_slow"]\n'
+        '[[shard]]\nslug = "fast"\npaths = ["tests/test_a.py"]\n'
+        'deselect = ["tests/test_a.py::test_slow"]\n',
+    )
+    assert ci_shards.main(["check", "--map", str(split)]) == 0

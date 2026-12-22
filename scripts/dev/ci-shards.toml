@@ -6,21 +6,30 @@
 # Add a test directory or file: put it in a shard's `paths` (a new top-level entry under tests/ is in
 # no shard until you do, and the check says which ids are missing). A path is `tests/...`, plain
 # characters only. A shard may take most of a directory and leave a file to another shard with
-# `ignore`; the ignored file then needs a shard of its own, or the check fails.
+# `ignore` (a file) or `deselect` (a test, `file::test`); what is left out then needs a shard of its
+# own, or the check fails.
 # Rebalance: `slug` is at most 6 characters (it names the stand-in project, `ci<run id>-<slug>`);
 # download the JUnit artifacts `junit-<slug>` of a run (each job uploads one) or run
 # `uv run pytest --durations=0` and move directories between shards so that the slowest shard job
 # stays well under its `timeout-minutes` in .github/workflows/ci.yml (at least twice the slowest
 # shard, at most 30) and under 15 minutes. Seconds of test time on the runner (full run, M01-10):
-# connectors/web/test_pass_memory.py 394, connectors/github 192, core 238, api 178 (see below).
+# connectors/web/test_pass_memory.py 394, connectors/github, jira, confluence, files and the rest of
+# web 241, core 238, everything else 178; a shard job adds about 140 s of set-up.
 #
 # Run one shard locally with the BRAIN_TEST_* services up (docs/developer-commands.md):
 #   uv run pytest <paths> <--ignore=...>
 
-# One slow file (5 tests, about 394 s) is the longest shard on its own.
+# One slow file (5 tests, 394 to 700 s) is split by test: the mixed worst case alone (243 to 462 s)
+# is the longest shard.
 [[shard]]
-slug = "webmem"
+slug = "memmix"
+paths = ["tests/connectors/web/test_pass_memory.py::test_the_mixed_worst_case"]
+
+# The other tests of that file (about 70 to 240 s).
+[[shard]]
+slug = "memurl"
 paths = ["tests/connectors/web/test_pass_memory.py"]
+deselect = ["tests/connectors/web/test_pass_memory.py::test_the_mixed_worst_case"]
 
 # The connectors (about 240 s): GitHub, the rest of web, Jira, Confluence and files.
 [[shard]]

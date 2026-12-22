@@ -24,7 +24,7 @@ DEFAULT_MAP = Path(__file__).resolve().parent / "ci-shards.toml"
 # `ci<run id>-<slug>` is the test-services project suffix: at most 20 characters, and a run id has
 # up to 11 digits, so a slug is at most 6.
 SLUG = re.compile(r"^[a-z0-9]{1,6}$")
-PATH = re.compile(r"^tests(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$")
+PATH = re.compile(r"^tests(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*(::[A-Za-z_][A-Za-z0-9_]*)*$")
 
 PYTEST: list[str] = ["uv", "run", "pytest"]
 
@@ -41,7 +41,8 @@ def load_map(path: Path) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     slugs: set[str] = set()
     for i, entry in enumerate(shards, start=1):
-        slug, paths, ignore = entry.get("slug"), entry.get("paths"), entry.get("ignore", [])
+        slug, paths = entry.get("slug"), entry.get("paths")
+        ignore, deselect = entry.get("ignore", []), entry.get("deselect", [])
         if not isinstance(slug, str) or not SLUG.match(slug):
             problems.append(f"shard {i}: slug must be 1 to 6 lower-case letters or digits")
             continue
@@ -51,14 +52,18 @@ def load_map(path: Path) -> list[dict[str, str]]:
         if not isinstance(paths, list) or not paths:
             problems.append(f"shard {slug}: paths must be a non-empty list")
             continue
-        if not isinstance(ignore, list):
-            problems.append(f"shard {slug}: ignore must be a list")
+        if not isinstance(ignore, list) or not isinstance(deselect, list):
+            problems.append(f"shard {slug}: ignore and deselect must be lists")
             continue
-        bad = [p for p in [*paths, *ignore] if not isinstance(p, str) or not PATH.match(p)]
+        bad = [
+            p for p in [*paths, *ignore, *deselect] if not isinstance(p, str) or not PATH.match(p)
+        ]
         if bad:
-            problems.append(f"shard {slug}: paths and ignore must be under tests/ and plain: {bad}")
+            problems.append(f"shard {slug}: entries must be plain test paths under tests/: {bad}")
             continue
-        args = " ".join([*paths, *(f"--ignore={p}" for p in ignore)])
+        args = " ".join(
+            [*paths, *(f"--ignore={p}" for p in ignore), *(f"--deselect={p}" for p in deselect)]
+        )
         out.append({"slug": slug, "name": f"tests-{slug}", "args": args})
     if problems:
         raise ValueError("; ".join(problems))

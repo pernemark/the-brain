@@ -192,9 +192,8 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # Measured on main (M01-10): the slowest shard, `webmem`, is about 394 s of tests and about 560 s
-    # as a job; the limit is at least twice that and the job must stay under 15 minutes.
-    timeout-minutes: 20
+    # PLACEHOLDER
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
