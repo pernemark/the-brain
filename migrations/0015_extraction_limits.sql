@@ -1,4 +1,4 @@
--- 0014_extraction_limits: the deployment limits in the key of an extraction record (M07-3; the
+-- 0015_extraction_limits: the deployment limits in the key of an extraction record (M07-3; the
 -- binding ruling of the M07-2 Architect review).
 --
 --   * A too_large or timeout failure depends on max_item_bytes and the extraction timeout, so its

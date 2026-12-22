@@ -1,4 +1,4 @@
-"""Migrations 0012 and 0014: each constraint refuses what breaks it (M07-2 criterion 1, M07-3
+"""Migrations 0012 and 0015: each constraint refuses what breaks it (M07-2 criterion 1, M07-3
 criterion 1)."""
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ def revisions(pg_conn: Conn) -> list[tuple[UUID, UUID]]:
 def test_it_is_the_next_migration() -> None:
     names = sorted(path.name for path in MIGRATIONS.glob("*.sql"))
     assert "0012_extraction_records.sql" in names
-    assert "0014_extraction_limits.sql" in names
+    assert "0015_extraction_limits.sql" in names
 
 
 @pytest.mark.parametrize(
@@ -220,7 +220,7 @@ def test_old_limit_failures_and_their_links_are_removed(tmp_path: Path) -> None:
     before = tmp_path / "before"
     before.mkdir()
     for path in MIGRATIONS.glob("*.sql"):
-        if path.name < "0014":
+        if path.name < "0015":
             shutil.copy(path, before)
     with temporary_database(services.database_url(), migrate=False) as url:
         upgrade(before, url)
