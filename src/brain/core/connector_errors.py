@@ -33,6 +33,18 @@ class PermissionUnknown(ConnectorError):
     access (spec D5): there is no fallback, default or ``public`` in its place."""
 
 
+class KnownItemsUnavailable(ConnectorError):
+    """The view of the source's known items cannot answer (no view, a database error, or a view
+    used after its connector call). A connector treats it as "no knowledge": no deletion and no
+    evidence from the view (``brain.core.connector_known``)."""
+
+    def __init__(self) -> None:
+        super().__init__("the known items are not available")
+
+    def __reduce__(self) -> str | tuple[object, ...]:
+        return (type(self), ())
+
+
 class SecretUnavailable(ConnectorError):
     """A secret reference is missing, not a valid secret name, unreadable or empty."""
 

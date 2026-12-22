@@ -26,6 +26,9 @@ the source id and the count only. A write that raises rolls its transaction back
 failure record raised, ``error`` evidence is written after the rollback on every attempt, so a
 poison item is hidden at once.
 
+The connector's known-items view reads, per read, on a connection of its own in a short read-only
+transaction, so no connection is held between reads (``brain.core.known_binding``).
+
 Like the sync, it never touches its own ``jobs`` row (see ``brain.core.ingest``).
 """
 
@@ -34,10 +37,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 
-from brain.core import engine_finish, engine_source
+from brain.core import engine_finish, engine_source, known_binding
 from brain.core.catalog import checkpoints, runs, snapshot, sources
 from brain.core.catalog.snapshot import AssetState
-from brain.core.connector_api import CheckedConnector, Discovery, Source
+from brain.core.connector_api import Discovery, Source
 from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
 from brain.core.engine_counts import Counts, log_refused
@@ -45,6 +48,7 @@ from brain.core.engine_env import Env, job_source
 from brain.core.item_reads import ERROR, GONE, Read, fetch_item, read_permissions
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
+from brain.core.known_binding import BoundConnector
 from brain.core.reconcile_calc import needs_ingest
 from brain.core.reconcile_write import Unit, Writer, write_unit
 
@@ -76,7 +80,10 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
             env,
             writer,
             totals,
-            engine_source.connector_for(loaded.row),
+            BoundConnector(
+                engine_source.connector_for(loaded.row),
+                known_binding.own_connection(env.connect),
+            ),
             engine_source.source_for(loaded, env.settings),
         )
     except Exception as error:
@@ -100,7 +107,7 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
 
 
 async def _run(
-    env: Env, w: Writer, totals: Counts, connector: CheckedConnector, source: Source
+    env: Env, w: Writer, totals: Counts, connector: BoundConnector, source: Source
 ) -> None:
     async with env.connect() as conn, conn.transaction():
         before = await snapshot.source_state(conn, w.source_id)
@@ -145,7 +152,7 @@ async def _collections(env: Env, w: Writer, discovery: Discovery) -> None:
 async def _unit(
     env: Env,
     w: Writer,
-    connector: CheckedConnector,
+    connector: BoundConnector,
     source: Source,
     before: dict[str, AssetState],
     item: DiscoveredItem,
