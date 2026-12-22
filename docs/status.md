@@ -79,7 +79,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M08-7 | #89 | `search` | M08-6 | yes | leak suite extended to titles, snippets, counts and cached results |
 | M08-8 | #90 | `search` | M08-6, M04-5, M05-6, M06-3, M06-7, M07-3, M07-7, M04-12, M04-8 | - | relevant evidence from every source type over recorded fixtures |
 | M08-9 | #133 | `search` | M08-3 | - | full rebuild of the document index from the catalog |
-| M08-10 | #238 | `infra` | M04-9 | - | Zoekt archive indexer over a spool directory in Compose, test services and CI (added by the M08-5 prepare) |
+| M08-10 | #238 | `infra` | M04-9, M04-12 | - | Compose worker service and the Zoekt archive indexer over a spool directory (added by the M08-5 prepare) |
 | M09-1 | #91 | `core` | M01-5 | - | ADR 0003 rules for the M04 to M12 packages |
 | M09-2 | #92 | `relationships` | M09-1 | - | relationship store with evidence, review status and conflicts |
 | M09-3 | #93 | `references` | M09-1 | - | explicit and document references parsed from text |

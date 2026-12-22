@@ -684,9 +684,10 @@ issue = 238
 lane = "infra"
 # Added by the M08-5 prepare: the platform starts no process outside core/git_process.py, so a
 # separate indexer container builds Zoekt shards from archives the worker spools (M08-5 decision 3).
-depends = ["M04-9"]
+# It also adds the `worker` service (the M04-12 follow-up), which alone mounts the spool.
+depends = ["M04-9", "M04-12"]
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
-title = "build: Zoekt archive indexer over a spool directory in Compose, test services and CI"
+title = "build: Compose worker service and the Zoekt archive indexer over a spool directory"
 
 # ---- M09 -------------------------------------------------------------------------------
 
