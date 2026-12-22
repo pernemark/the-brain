@@ -15,7 +15,9 @@ from brain.connectors.github import (
     ApiUnavailable,
     AppAuthFailed,
 )
+from brain.connectors.github.api_config_policy import GITHUB_WEB
 from brain.connectors.github.app_credentials import InstallationTokens
+from brain.connectors.github.token_policy import Minted
 from brain.core.connector_api import Credential, Secret
 from tests.connectors.github.app_support import (
     API,
@@ -195,14 +197,21 @@ async def test_cache_key(change: str) -> None:
     assert len(built.posts()) == 2
 
 
+def cached(credential: Credential, refresh_at: float) -> Minted:
+    """A cache entry (M05-4 decision 7: one entry holds the API and the Git credential)."""
+    return Minted(
+        credential, Credential.basic(GITHUB_WEB, "x-access-token", Secret(TOKEN)), refresh_at
+    )
+
+
 async def test_lru_bound() -> None:
     tokens = InstallationTokens()
     credential = Credential.bearer(API, Secret(TOKEN))
     keys = [(f"source-{n}", API, 1, n, "github_app_key") for n in range(MAX_CACHED_TOKENS + 1)]
     for key in keys[:MAX_CACHED_TOKENS]:
-        tokens.put(key, credential, NOW + 3300)
+        tokens.put(key, cached(credential, NOW + 3300))
     assert tokens.get(keys[0], NOW) is credential  # the first is now the most recently used
-    tokens.put(keys[MAX_CACHED_TOKENS], credential, NOW + 3300)
+    tokens.put(keys[MAX_CACHED_TOKENS], cached(credential, NOW + 3300))
     assert len(tokens) == MAX_CACHED_TOKENS
     assert tokens.get(keys[1], NOW) is None  # the least recently used was evicted
     assert tokens.get(keys[0], NOW) is credential
@@ -214,7 +223,7 @@ async def test_1025_keys_evict_the_oldest() -> None:
     credential = Credential.bearer(API, Secret(TOKEN))
     keys = [(f"source-{n}", API, 1, n, "github_app_key") for n in range(MAX_CACHED_TOKENS + 1)]
     for key in keys:
-        tokens.put(key, credential, NOW + 3300)
+        tokens.put(key, cached(credential, NOW + 3300))
     assert len(tokens) == MAX_CACHED_TOKENS
     assert tokens.get(keys[0], NOW) is None
     assert tokens.get(keys[-1], NOW) is credential
@@ -224,11 +233,13 @@ async def test_stale_entry_never_returned() -> None:
     tokens = InstallationTokens()
     credential = Credential.bearer(API, Secret(TOKEN))
     key = ("source", API, 1, 2, "github_app_key")
-    tokens.put(key, credential, NOW + 10)
+    entry = cached(credential, NOW + 10)
+    tokens.put(key, entry)
     assert tokens.get(key, NOW + 9) is credential
+    assert tokens.entry(key, NOW + 9) is entry  # one entry holds both credentials (M05-4)
     assert tokens.get(key, NOW + 10) is None
     assert len(tokens) == 0
-    tokens.put(key, credential, NOW + 10)
+    tokens.put(key, cached(credential, NOW + 10))
     assert tokens.get(key, NOW + 11) is None
 
 

@@ -18,6 +18,10 @@ and decode (``json_policy``) to an object (else ``ApiError("json")``). Its ``tok
 The token is kept until ``refresh_at = min(expires_at, minted_at + MAX_TOKEN_LIFETIME) -
 REFRESH_MARGIN``; an ``expires_at`` less than ``REFRESH_MARGIN + 60`` seconds after ``minted_at``
 is ``AppAuthFailed("expiry")``, so the provider never mints in a loop.
+
+The one ``Secret`` of the answer is wrapped twice (``docs/work/M05-4.md`` decision 7): as
+``Credential.bearer(<API origin>, ...)`` for the REST client and as ``Credential.basic(<web
+origin>, "x-access-token", ...)`` for Git over HTTPS. Nothing here reveals it.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from brain.connectors.github import json_policy
 from brain.connectors.github.rest_errors import ApiError, AppAuthFailed
 from brain.core.connector_api import Credential, Secret
 
+GIT_USERNAME = "x-access-token"
 MAX_TOKEN_LIFETIME = 3600
 REFRESH_MARGIN = 300
 MIN_LIFETIME = REFRESH_MARGIN + 60
@@ -48,9 +53,13 @@ MintOutcome = Literal["data", "jwt", "rate_limited", "installation", "transient"
 
 @dataclass(frozen=True, repr=False)
 class Minted:
-    """A minted installation token as a credential for the API origin, and when to refresh it."""
+    """A minted installation token as two credentials, and when to refresh it: ``credential``
+    (bearer, for the API origin: the REST client's) and ``git_credential`` (basic
+    ``x-access-token``, for the web origin of that API base: the Git mirror store's,
+    ``docs/work/M05-4.md`` decision 7). Both wrap the one ``Secret`` of the 201 answer."""
 
     credential: Credential
+    git_credential: Credential
     refresh_at: float
 
     def __repr__(self) -> str:
@@ -110,9 +119,11 @@ def minted(
     charset: str | None,
     content: bytes,
     origin: str,
+    web_origin: str,
     minted_at: float,
 ) -> Minted:
-    """The checked 201 answer: the token bound to ``origin`` and its ``refresh_at``."""
+    """The checked 201 answer: the token bound to ``origin`` (API) and to ``web_origin`` (Git),
+    and its ``refresh_at``."""
     if media_type != "application/json" or charset not in (None, "utf-8"):
         raise ApiError("content_type") from None
     data = json_policy.decode(content)
@@ -125,4 +136,9 @@ def minted(
     if expires_at is None:
         raise AppAuthFailed("expiry") from None
     assert type(token) is str  # for the type checker: token_ok checked the exact type
-    return Minted(Credential.bearer(origin, Secret(token)), refresh_at(expires_at, minted_at))
+    secret = Secret(token)
+    return Minted(
+        Credential.bearer(origin, secret),
+        Credential.basic(web_origin, GIT_USERNAME, secret),
+        refresh_at(expires_at, minted_at),
+    )

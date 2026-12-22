@@ -2,14 +2,18 @@
 
 :class:`InstallationTokens` is the token cache of one ``GitHubConnector`` instance (never module
 level, never shared between instances). An entry is keyed by ``(source id, API origin, app_id,
-installation_id, private_key_ref)`` and holds only the token's ``Credential`` and its
-``refresh_at``: never the key or a JWT. An entry at or past its ``refresh_at`` is dropped when
-seen; beyond :data:`MAX_CACHED_TOKENS` entries the least recently used one is evicted. The
-dictionary is touched only under a ``threading.Lock``, and nothing is awaited while it is held.
+installation_id, private_key_ref)`` and holds only one ``token_policy.Minted``: the token's two
+``Credential`` values (the API bearer and the Git ``x-access-token`` basic credential for the web
+origin, ``docs/work/M05-4.md`` decision 7) and its ``refresh_at``; never the key or a JWT. An
+entry at or past its ``refresh_at`` is dropped when seen; beyond :data:`MAX_CACHED_TOKENS` entries
+the least recently used one is evicted. The dictionary is touched only under a
+``threading.Lock``, and nothing is awaited while it is held.
 
 :class:`AppCredentials` (one per client, so one per contract call) implements M05-2's
 ``CredentialProvider``. ``credential()`` holds an ``asyncio.Lock`` across the cache check and the
-mint, so concurrent requests of one call share one ``POST``. It returns the cached credential
+mint, so concurrent requests of one call share one ``POST``. ``git_credential()`` takes the same
+lock and follows the same lookup, refresh rule and mint, and returns the entry's Git credential:
+a token minted for a REST call serves a sync, and the reverse. Each returns the cached credential
 while ``clock() < refresh_at``; from ``refresh_at`` on it mints a new token. A failed mint raises,
 removes the entry and caches nothing: the old token is never returned again, and the next call
 tries a new mint. The private key is read at most once per provider, on the first mint, never in
@@ -28,20 +32,13 @@ from brain.connectors.github.app_config_policy import AppSettings
 from brain.connectors.github.app_jwt import AppKey, load_key
 from brain.connectors.github.app_tokens import Clock, MintCall, Sleep, mint
 from brain.connectors.github.rest_errors import log_reason
+from brain.connectors.github.token_policy import Minted
 from brain.core.connector_api import ConnectorError, Credential, Source
 
 logger = logging.getLogger("brain.connectors.github")
 MAX_CACHED_TOKENS = 1024
 FAILED = "github app installation token mint failed"
 CacheKey = tuple[str, str, int, int, str]
-
-
-class _Entry:
-    __slots__ = ("credential", "refresh_at")
-
-    def __init__(self, credential: Credential, refresh_at: float) -> None:
-        self.credential = credential
-        self.refresh_at = refresh_at
 
 
 class InstallationTokens:
@@ -51,23 +48,28 @@ class InstallationTokens:
     __slots__ = ("_entries", "_lock")
 
     def __init__(self) -> None:
-        self._entries: dict[CacheKey, _Entry] = {}
+        self._entries: dict[CacheKey, Minted] = {}
         self._lock = threading.Lock()
 
-    def get(self, key: CacheKey, now: float) -> Credential | None:
-        """The cached credential of ``key`` while ``now`` is before its ``refresh_at``; an entry
-        at or past it is dropped and None returned."""
+    def entry(self, key: CacheKey, now: float) -> Minted | None:
+        """The cached entry of ``key`` while ``now`` is before its ``refresh_at``; an entry at or
+        past it is dropped and None returned."""
         with self._lock:
             entry = self._entries.pop(key, None)
             if entry is None or not now < entry.refresh_at:
                 return None
             self._entries[key] = entry  # the most recently used is last
-            return entry.credential
+            return entry
 
-    def put(self, key: CacheKey, credential: Credential, refresh_at: float) -> None:
+    def get(self, key: CacheKey, now: float) -> Credential | None:
+        """The cached API credential of ``key`` (:meth:`entry`'s rule), or None."""
+        entry = self.entry(key, now)
+        return None if entry is None else entry.credential
+
+    def put(self, key: CacheKey, minted: Minted) -> None:
         with self._lock:
             self._entries.pop(key, None)
-            self._entries[key] = _Entry(credential, refresh_at)
+            self._entries[key] = minted
             while len(self._entries) > MAX_CACHED_TOKENS:
                 del self._entries[next(iter(self._entries))]
 
@@ -124,9 +126,18 @@ class AppCredentials:
         )
 
     async def credential(self) -> Credential:
+        """The installation token as a bearer credential for the API origin."""
+        return (await self._minted()).credential
+
+    async def git_credential(self) -> Credential:
+        """The same installation token as the Git credential (basic ``x-access-token``) for the
+        web origin of the API base (``docs/work/M05-4.md`` decision 7)."""
+        return (await self._minted()).git_credential
+
+    async def _minted(self) -> Minted:
         async with self._lock:
             key = self._cache_key()
-            cached = self._tokens.get(key, self._clock())
+            cached = self._tokens.entry(key, self._clock())
             if cached is not None:
                 return cached
             call = MintCall()
@@ -146,8 +157,8 @@ class AppCredentials:
                 self._tokens.drop(key)
                 self._log(error, call)
                 raise
-            self._tokens.put(key, minted.credential, minted.refresh_at)
-            return minted.credential
+            self._tokens.put(key, minted)
+            return minted
 
     def _log(self, error: ConnectorError, call: MintCall) -> None:
         logger.warning(
