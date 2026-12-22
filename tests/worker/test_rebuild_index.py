@@ -204,7 +204,11 @@ async def test_no_text_reaches_output_logs_or_errors(
     raised: list[BaseException] = []
 
     class Faulty(httpx.AsyncBaseTransport):
-        inner = httpx.AsyncHTTPTransport()
+        def __init__(self) -> None:
+            self.inner = httpx.AsyncHTTPTransport()
+
+        async def aclose(self) -> None:
+            await self.inner.aclose()
 
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
             if failure == "rejected" and request.url.path == "/_bulk":
