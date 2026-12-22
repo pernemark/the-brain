@@ -20,8 +20,8 @@
 # security plugin off: acceptable only because nothing outside this machine can reach it.
 #
 # M04-9 adds three stand-ins for the file share, extraction and code search work: `samba`, `tika` and
-# `zoekt` (and the one-shot `zoekt-index` tool, profile `tools`, not started by `up`). Nothing in
-# `brain` uses them yet; the item that first uses each adds the dependency. Agents on a shared machine
+# `zoekt` (and the one-shot `zoekt-index` tool, profile `tools`, not started by `up`). The item that
+# first uses each adds the dependency (the worker uses `tika` since M07-4). Agents on a shared machine
 # start them with scripts/dev/test-services.sh (unique project name, ephemeral ports), not with the
 # default project. Image choices, as understood when this was written and not re-verified (re-check
 # the licence and maintenance statements before anyone relies on them, M12):
@@ -179,6 +179,7 @@ services:
     environment:
       BRAIN_DATABASE_HOST: postgres
       BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
+      BRAIN_TIKA_ENDPOINT: http://tika:9998
       BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
     secrets:
       - source: postgres_password
@@ -211,6 +212,8 @@ services:
         condition: service_completed_successfully
       spool-init:
         condition: service_completed_successfully
+      tika:
+        condition: service_healthy
       git-mirrors-init:
         condition: service_completed_successfully
 
@@ -369,7 +372,9 @@ services:
       retries: 12
       start_period: 5s
 
-  # Apache Tika server: the extraction fallback (spec section 4). The server has no authentication; it
+  # Apache Tika server: the extraction fallback (spec section 4, used by the worker's `tika`
+  # adapter). Its configuration and the settings below are part of that adapter's record key
+  # (brain.extraction.tika_policy.TIKA_SETTINGS_DIGEST). The server has no authentication; it
   # is reachable only from the Compose network and the loopback port. Configuration is the committed
   # scripts/dev/tika/tika-config.json: no fetchers, emitters or pipes (`allowPipes` false, so /pipes is
   # 404), no per-request configuration, and the forked parsing JVM has -Xmx512m. The server process

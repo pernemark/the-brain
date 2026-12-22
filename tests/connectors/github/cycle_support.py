@@ -63,7 +63,12 @@ class Cycle:
     rig: Rig
     spied: Spied
     remote: Path
+    transport: ReplayTransport
     heads: list[str] = field(default_factory=list)
+
+    def default_branch(self, branch: str) -> None:
+        """Switch the repository's default branch at the source's API."""
+        self.transport.exchanges[:] = exchanges(branch).exchanges
 
     def point(self, head: str | None) -> None:
         """Push (or force-push, or delete) ``main`` at the source."""
@@ -106,8 +111,8 @@ class Cycle:
         return revision[1] == "fetched" and stored == sha256(content).hexdigest()
 
 
-def exchanges() -> ReplayTransport:
-    value = record(REPO)
+def exchanges(default_branch: str = "main") -> ReplayTransport:
+    value = record(REPO, default_branch=default_branch)
     return ReplayTransport(
         [
             *served(value, times=MANY),
@@ -186,6 +191,6 @@ async def cycle(url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> As
             row.id,
             env,
         )
-        yield Cycle(rig, spied, remote)
+        yield Cycle(rig, spied, remote, transport)
     finally:
         await pool.close()

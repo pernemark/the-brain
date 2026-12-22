@@ -8,12 +8,15 @@ adapter, or changing a limit, makes exactly the revisions it concerns pending ag
 
 Candidates run in order and the first document wins; every attempt is recorded under (blob, essence,
 name, version) and reused from then on, so one blob is extracted once however many assets hold it.
-When all fail the revision carries the primary's failure. A record is never changed. A failure that
-depends on a limit (``too_large``, ``timeout``) is recorded with the limits that applied, so only
-those are tried again when a limit changes; every other record is reused without reading the blob.
+When all fail the revision carries the primary's failure. ``encrypted`` and an input over
+``max_item_bytes`` end the fallback instead and are the outcome (``stops_fallback``, M07-4). A
+record is never changed. A failure that depends on a limit (``too_large``, ``timeout``) is recorded
+with the limits that applied, so only those are tried again when a limit changes; every other record
+is reused without reading the blob.
 
-A failure of an adapter is a record, never a job failure. A store or database failure, or a missing
-source blob, fails the job, which is retried. Database transactions are short and hold nothing while
+A failure of an adapter is a record, never a job failure. A store or database failure, a missing
+source blob or ``ExtractorUnavailable`` (an adapter's service is out, M07-4) fails the job, which is
+retried. Database transactions are short and hold nothing while
 an adapter runs.
 """
 
@@ -31,7 +34,7 @@ from brain.core.job_types import Job
 from brain.core.pipeline_trigger import trigger_payload
 from brain.extraction import extraction_store as store
 from brain.extraction.document_codec import encode
-from brain.extraction.document_policy import essence_of
+from brain.extraction.document_policy import essence_of, stops_fallback
 from brain.extraction.extractor import ExtractionRequest, Extractors, SelectedExtractor
 from brain.extraction.extractor_guard import run
 from brain.extraction.records import EXTRACTION_MEDIA_TYPE
@@ -116,6 +119,10 @@ async def _extract_revision(
             primary = primary or record
             if record.status == "extracted":
                 winner = record
+                break
+            over = record.reason == "too_large" and await blob.too_large(conn)
+            if stops_fallback(record.reason, over):
+                winner = record  # the outcome is this failure, not the primary's
                 break
     chosen = winner or primary
     await store.write_link(

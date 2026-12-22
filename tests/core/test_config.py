@@ -266,3 +266,31 @@ def test_the_settings_are_read_from_the_environment(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("BRAIN_EMBEDDINGS_MAX_ATTEMPTS", "2")
     settings = Settings()
     assert (settings.embeddings_dimension, settings.embeddings_max_attempts) == (8, 2)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "ftp://tika:9998",
+        "http://user:pw@tika:9998",
+        "http://tika:9998?x=1",
+        "http://tika:9998#f",
+        "tika:9998",
+        "",
+    ],
+)
+def test_a_tika_endpoint_that_is_not_a_plain_base_url_is_refused(
+    value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BRAIN_TIKA_ENDPOINT", value)
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+    assert "pw@" not in str(caught.value)
+
+
+def test_the_tika_endpoint_is_read_and_not_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings().tika_endpoint is None
+    monkeypatch.setenv("BRAIN_TIKA_ENDPOINT", "http://tika-host:9998")
+    settings = Settings()
+    assert settings.tika_endpoint == "http://tika-host:9998"
+    assert "tika-host" not in repr(settings)
