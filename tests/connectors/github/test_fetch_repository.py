@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -16,6 +17,15 @@ from brain.core.connector_api import (
     ItemTooLarge,
     Source,
     SourceLimits,
+)
+from brain.testing.fake_fetch import Exchange
+from tests.connectors.github.git_support import (
+    GitRig,
+    git_run,
+    git_url,
+    name_of,
+    need_git,
+    repository,
 )
 from tests.connectors.github.rest_support import Reads
 from tests.connectors.github.sync_support import (
@@ -34,6 +44,17 @@ from tests.connectors.github.sync_support import (
 pytestmark = pytest.mark.anyio
 CANARY = "LEAK-CANARY-GH-DESC"
 DROPPED_LIMIT = (("X-RateLimit-Remaining", "0\x01"), ("Retry-After", "5\x01"))
+
+
+async def mirrored(tmp_path: Path, exchanges: list[Exchange]) -> GitRig:
+    """A source whose mirror ``r1001`` exists (M05-4 decision 10: ``ItemGone`` removes it)."""
+    need_git()
+    await repository(tmp_path / "1001.git", [{b"a.md": b"synthetic\n"}])
+    url = git_url(name_of(1001))
+    built = git_run(tmp_path, exchanges, {url: tmp_path / "1001.git"})
+    await built.store.sync("r1001", url, branches=["main"])
+    assert await built.mirror(1001) is not None
+    return built
 
 
 async def test_view() -> None:
@@ -70,30 +91,34 @@ async def test_view_leaves_out_values_of_other_types() -> None:
 
 
 @pytest.mark.parametrize("status", [404, 410])
-async def test_gone(status: int) -> None:
-    built = run([answer(repo_url(1001), status)])
+async def test_gone(tmp_path: Path, status: int) -> None:
+    built = await mirrored(tmp_path, [answer(repo_url(1001), status)])
     with pytest.raises(ItemGone):
         await built.connector.fetch(built.source, ref(1001))
+    assert await built.mirror(1001) is None
 
 
 @pytest.mark.parametrize("owner_id", [999, True, "500", None])
-async def test_transferred_out_is_gone(owner_id: Any) -> None:
-    built = run([ok(repo_url(1001), record(1001, owner_id=owner_id))])
+async def test_transferred_out_is_gone(tmp_path: Path, owner_id: Any) -> None:
+    built = await mirrored(tmp_path, [ok(repo_url(1001), record(1001, owner_id=owner_id))])
     with pytest.raises(ItemGone):
         await built.connector.fetch(built.source, ref(1001))
+    assert await built.mirror(1001) is None
 
 
 @pytest.mark.parametrize("record_id", [1002, True, "1001", None])
-async def test_other_id_is_gone(record_id: Any) -> None:
-    built = run([ok(repo_url(1001), record(1001) | {"id": record_id})])
+async def test_other_id_is_gone(tmp_path: Path, record_id: Any) -> None:
+    built = await mirrored(tmp_path, [ok(repo_url(1001), record(1001) | {"id": record_id})])
     with pytest.raises(ItemGone):
         await built.connector.fetch(built.source, ref(1001))
+    assert await built.mirror(1001) is None
 
 
-async def test_not_an_object_is_gone() -> None:
-    built = run([ok(repo_url(1001), [record(1001)])])
+async def test_not_an_object_is_gone(tmp_path: Path) -> None:
+    built = await mirrored(tmp_path, [ok(repo_url(1001), [record(1001)])])
     with pytest.raises(ItemGone):
         await built.connector.fetch(built.source, ref(1001))
+    assert await built.mirror(1001) is None
 
 
 @pytest.mark.parametrize("value", ["repo/07", "file/1", "repo/1001/x"])
@@ -105,11 +130,14 @@ async def test_unknown_id_is_gone_without_request(value: str) -> None:
 
 
 @pytest.mark.parametrize("headers", [(), DROPPED_LIMIT], ids=["plain", "limit-dropped"])
-async def test_403_is_denied_never_gone(headers: tuple[tuple[str, str], ...]) -> None:
-    built = run([answer(repo_url(1001), 403, headers)])
+async def test_403_is_denied_never_gone(
+    tmp_path: Path, headers: tuple[tuple[str, str], ...]
+) -> None:
+    built = await mirrored(tmp_path, [answer(repo_url(1001), 403, headers)])
     with pytest.raises(ItemDenied) as raised:
         await built.connector.fetch(built.source, ref(1001))
     assert not isinstance(raised.value, ItemGone)
+    assert await built.mirror(1001) is not None
 
 
 async def test_too_large() -> None:
