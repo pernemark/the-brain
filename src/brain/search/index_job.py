@@ -31,7 +31,7 @@ from brain.search import index_mapping_policy as mapping
 from brain.search.index_content import Content, asset_content
 from brain.search.index_writer import Writer
 from brain.search.opensearch_client import OpenSearchClient
-from brain.search.search_errors import IndexStale
+from brain.search.search_errors import IndexRejected, IndexStale
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,11 @@ async def _ensure_index(
                 name = new_generation(env, space)
                 body = mapping.index_body(space, env.settings.search_index_replicas)
                 await client.create_index(name, body, exists_ok=False)
-                await client.put_alias(name, alias)
+                try:
+                    await client.put_alias(name, alias)
+                except IndexRejected:  # refused, so nothing names it: none piles up per attempt
+                    await client.delete_index(name)
+                    raise
                 logger.warning("search_index_created", extra={"fields": {"index": name}})
                 targets = await client.alias_targets(alias)
     if not await is_usable(client, alias, targets, space):

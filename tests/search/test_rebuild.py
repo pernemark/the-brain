@@ -236,6 +236,7 @@ async def test_an_index_named_like_the_alias_is_left_alone(world: World) -> None
         await support.rebuild(world)
     answer = await world.call("GET", f"/{world.alias}/_mapping")
     assert list(answer.json()) == [world.alias]
+    assert await world.indexes() == [world.alias]  # none left by the rebuild or its catch-up
 
 
 # --- criteria 8 and 9: locks and the catch-up ---------------------------------------------------
@@ -389,17 +390,55 @@ async def test_a_failed_catch_up_is_counted_and_the_others_run(
 async def test_a_switch_whose_answer_is_lost_keeps_the_new_index(world: World) -> None:
     await _indexed(world)
     real = httpx.AsyncHTTPTransport()
+    named: list[str] = []
 
     async def lose(request: httpx.Request) -> None:
         if request.url.path == "/_aliases":
+            named.extend(a["add"]["index"] for a in json.loads(request.content)["actions"][1:])
             await (await real.handle_async_request(request)).aread()
             raise httpx.ReadTimeout("synthetic")
 
     with pytest.raises(IndexUnavailable):
         await support.rebuild(world, None, support.Hooked(lose))
     await real.aclose()
-    assert await world.index() in await world.indexes()
+    assert await world.index() == named[0]
     assert len(await world.documents()) == 2
+
+
+async def test_an_alias_that_reads_back_otherwise_is_refused(world: World) -> None:
+    await _indexed(world)
+    old = await world.index()
+    answered: list[str] = []
+
+    async def another_too(request: httpx.Request) -> httpx.Response | None:
+        switched = "POST /_aliases" in transport.requests
+        if request.url.path != f"/_alias/{world.alias}" or not switched or answered:
+            return None
+        answered.append(request.url.path)
+        return httpx.Response(200, json={await world.index(): {}, "another": {}})
+
+    transport = support.Hooked(another_too)
+    with pytest.raises(IndexRejected):
+        await support.rebuild(world, None, transport)
+    assert await world.index() != old
+    assert old in await world.indexes()  # nothing was deleted on an unconfirmed switch
+
+
+async def test_a_replaced_index_that_is_not_owned_is_kept(world: World) -> None:
+    await _indexed(world)
+    index, other = await world.index(), f"{world.alias}-other"
+    await world.call("PUT", f"/{other}", mapping.index_body(None, 0))
+    swap = [
+        {"remove": {"index": index, "alias": world.alias}},
+        {"add": {"index": other, "alias": world.alias}},
+    ]
+    await world.call("POST", "/_aliases", {"actions": swap})
+
+    report = await support.rebuild(world)
+
+    assert report.replaced == (other,)
+    assert await world.index() == report.index
+    assert other in await world.indexes()
 
 
 async def test_a_new_name_that_exists_is_refused(world: World) -> None:

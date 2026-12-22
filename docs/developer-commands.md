@@ -304,8 +304,10 @@ each source clears it) or `count` (the index and the ledger differ; a job writin
 them).
 
 Cost: every chunk is embedded again, and index jobs do nothing while the rebuild holds the index (they succeed and log
-`index_deferred`; the catch-up does their work). A failed rebuild leaves the alias and its index as they were; a stopped one
-leaves an unused index that the next `rebuild` deletes. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
+`index_deferred`; the catch-up does their work). A rebuild that fails before the alias switch leaves the alias and its index
+as they were. If the switch happened and the command then failed (its answer was lost, or a later step did), the alias names
+the new index, the command exits 1 and the old index stays; run `check`. A stopped or failed rebuild can leave an unused index
+that the next `rebuild` deletes. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
 running index jobs; `--grace-seconds` (0 to 3600, default four times `BRAIN_SEARCH_TIMEOUT_SECONDS`) keeps the replaced
 index for the searches in flight.
 

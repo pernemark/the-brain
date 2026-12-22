@@ -53,6 +53,17 @@ async def test_a_generation_name_that_exists_is_refused(
     assert await world.indexes() == [name]
 
 
+@pytest.mark.anyio
+async def test_a_refused_alias_leaves_no_index_behind(world: World) -> None:
+    await world.call("PUT", f"/{world.alias}", mapping.index_body(None, 0))
+    source = await world.source()
+    await world.add(source, "a")
+    for _ in range(3):
+        with pytest.raises(IndexRejected):
+            await world.run(source)
+    assert await world.indexes() == [world.alias]
+
+
 async def _locks_held(world: World) -> int:
     rows = await world.rows(
         "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database "
