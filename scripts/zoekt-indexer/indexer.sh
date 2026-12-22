@@ -172,11 +172,13 @@ one_pass() {
     done_bases="$done_bases$base "
     best="$req"
     for other in $valid; do
-      [ "$other" != "$best" ] && [ "$(base_of "$other")" = "$base" ] || continue
+      [ "$other" = "$best" ] && continue
+      [ "$(base_of "$other")" = "$base" ] || continue
       if wins "$other" "$best"; then best="$other"; fi
     done
     for other in $valid; do
-      [ "$other" != "$best" ] && [ "$(base_of "$other")" = "$base" ] || continue
+      [ "$other" = "$best" ] && continue
+      [ "$(base_of "$other")" = "$base" ] || continue
       drop "$SPOOL/$other"
       say "discarded $other"
     done

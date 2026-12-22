@@ -89,6 +89,7 @@ expect pass "pinned by digest" "$(mutate '.services.zoekt.image = "example/img@s
 expect fail "build from another context" "$(mutate '.services.brain.build.context = "/tmp/elsewhere"')" "brain: build is not exactly"
 expect fail "build with another Dockerfile" "$(mutate '.services.worker.build.dockerfile = "Other.Dockerfile"')" "worker: build is not exactly"
 expect fail "build with an extra field" "$(mutate '.services.migrate.build.args = {"X": "1"}')" "migrate: build is not exactly"
+# shellcheck disable=SC2016 # $root is a jq variable, not a shell one
 expect fail "build on a service that may not build" "$(mutate '.services.zoekt.build = {"context": $root, "dockerfile": "Dockerfile"}')" "zoekt: key build is not in its key set"
 
 # Published ports.
@@ -194,7 +195,9 @@ expect fail "a service not in the table" "$(mutate '.services.extra = .services.
 expect fail "a bind of the Docker socket on brain" "$(mutate '.services.brain.volumes = [{"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock", "bind": {}}]')" "brain: mount at /var/run/docker.sock"
 expect fail "a bind of the Docker data directory on brain" "$(mutate '.services.brain.volumes = [{"type": "bind", "source": "/var/lib/docker", "target": "/var/lib/docker", "read_only": true, "bind": {}}]')" "brain: mount at /var/lib/docker"
 expect fail "a bind from outside the repository at a listed target" "$(mutate '.services.tika.volumes[0].source = "/etc"')" "tika: mount at /etc/tika is not on its allowlist"
+# shellcheck disable=SC2016 # $root is a jq variable, not a shell one
 expect fail "a bind that climbs out of the repository" "$(mutate '.services.tika.volumes[0].source = ($root + "/scripts/dev/tika/../../../..")')" "tika: mount at /etc/tika"
+# shellcheck disable=SC2016 # $root is a jq variable, not a shell one
 expect fail "a bind of another repository directory" "$(mutate '.services.tika.volumes[0].source = ($root + "/secrets")')" "tika: mount at /etc/tika"
 
 # Top-level volumes.
@@ -209,7 +212,9 @@ expect fail "an undeclared top-level volume key" "$(mutate '.volumes.scratch = {
 expect fail "a top-level configs entry" "$(mutate '.configs = {"c": {"name": "brain_c", "file": "/etc/passwd"}}')" "configuration: top-level key configs is not allowed"
 expect fail "no project name" "$(mutate 'del(.name)')" "configuration: no project name"
 expect fail "a secret file outside secrets/" "$(mutate '.secrets.postgres_password.file = "/etc/shadow"')" "secret postgres_password: file is not directly under"
+# shellcheck disable=SC2016 # $root is a jq variable, not a shell one
 expect fail "a secret file climbing out of secrets/" "$(mutate '.secrets.postgres_password.file = ($root + "/secrets/../compose.yaml")')" "secret postgres_password: file is not directly under"
+# shellcheck disable=SC2016 # $root is a jq variable, not a shell one
 expect fail "a secret file in a subdirectory of secrets/" "$(mutate '.secrets.postgres_password.file = ($root + "/secrets/sub/x")')" "secret postgres_password"
 expect fail "a secret from the environment" "$(mutate '.secrets.postgres_password = {"name": "brain_postgres_password", "environment": "X"}')" "secret postgres_password"
 

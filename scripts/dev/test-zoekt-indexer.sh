@@ -218,8 +218,9 @@ new_case
 printf 'outside the spool\n' >"$c/outside"
 ln -s "$c/outside" "$spool/$name.$snap.tar"
 unprocessed "a symbolic link named like a valid request" "$name.$snap.tar"
-[ "$(cat "$c/outside" 2>/dev/null)" = "outside the spool" ] && ok "5.5 the link's target is untouched" ||
+if [ "$(cat "$c/outside" 2>/dev/null)" = "outside the spool" ]; then ok "5.5 the link's target is untouched"; else
   fail "5.5 the link's target was changed"
+fi
 
 new_case
 ln -s "$c/nowhere" "$spool/$name.delete"
@@ -256,15 +257,17 @@ new_case
 subst="$name.\$(touch subst-marker).tar"
 printf 'synthetic archive\n' >"$spool/$subst"
 unprocessed "a name with \$(...)" "$subst"
-[ ! -e "$c/subst-marker" ] && [ ! -e "$spool/subst-marker" ] && ok "5.5 no command substitution ran for \$(...)" ||
+if [ ! -e "$c/subst-marker" ] && [ ! -e "$spool/subst-marker" ]; then ok "5.5 no command substitution ran for \$(...)"; else
   fail "5.5 a command substitution ran for \$(...)"
+fi
 
 new_case
 tick="$name.\`touch tick-marker\`.tar"
 printf 'synthetic archive\n' >"$spool/$tick"
 unprocessed "a name with a backtick" "$tick"
-[ ! -e "$c/tick-marker" ] && [ ! -e "$spool/tick-marker" ] && ok "5.5 no command substitution ran for a backtick" ||
+if [ ! -e "$c/tick-marker" ] && [ ! -e "$spool/tick-marker" ]; then ok "5.5 no command substitution ran for a backtick"; else
   fail "5.5 a command substitution ran for a backtick"
+fi
 
 new_case
 printf 'synthetic archive\n' >"$spool/--help"
@@ -341,8 +344,9 @@ closed "the spool does not exist" "$c/absent"
 new_case
 chmod 2770 "$spool"
 run --once "$spool" "$index"
-[ "$rc" -eq 0 ] && [ -f "$c/alive" ] && ok "6 a 2770 spool passes the check and the alive file is touched" ||
+if [ "$rc" -eq 0 ] && [ -f "$c/alive" ]; then ok "6 a 2770 spool passes the check and the alive file is touched"; else
   fail "6 a 2770 spool (rc=$rc)"
+fi
 
 new_case
 run --init "$spool"
@@ -353,8 +357,9 @@ else
 fi
 ln -s "$spool" "$c/spool-link"
 run --init "$c/spool-link"
-[ "$rc" -eq 1 ] && has_log "the spool is not a directory" && ok "6 --init on a symbolic link exits 1" ||
+if [ "$rc" -eq 1 ] && has_log "the spool is not a directory"; then ok "6 --init on a symbolic link exits 1"; else
   fail "6 --init on a symbolic link (rc=$rc)"
+fi
 
 new_case
 for args in "" "--once" "--once $spool" "--init" "$spool $index extra" "--bogus $spool $index"; do
