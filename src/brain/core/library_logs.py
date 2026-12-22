@@ -1,4 +1,5 @@
-"""Silence the loggers of the fetch transport's libraries (M04-1 criterion 13).
+"""Silence the loggers of the fetch transport's and the SMB backend's libraries (M04-1 criterion
+13, ``docs/work/M04-20.md`` decision 9).
 
 ``httpcore`` traces every request and response header to its loggers at ``DEBUG``, and
 ``anyio.streams.tls`` logs a TLS shutdown error with its traceback. :func:`quiet_library_logs`
@@ -23,6 +24,21 @@ QUIET_LOGGERS = (
     "httpcore.socks",
     "h11",
     "anyio.streams.tls",
+    # The SMB library and its authentication package (``docs/work/M04-20.md`` decision 9): they
+    # log message structures, names and NTLM tokens at ``DEBUG`` (``spnego._ntlm`` logs every
+    # NTLM step). ``tests/connectors/files/test_smb_logs.py`` checks the installed packages.
+    "smbprotocol.change_notify",
+    "smbprotocol.connection",
+    "smbprotocol.open",
+    "smbprotocol.session",
+    "smbprotocol.transport",
+    "smbprotocol.tree",
+    "spnego",
+    "spnego._credssp",
+    "spnego._gss",
+    "spnego._negotiate",
+    "spnego._ntlm",
+    "spnego._sspi",
 )
 
 

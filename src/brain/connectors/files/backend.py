@@ -2,9 +2,9 @@
 
 A backend lists directories and reads regular files of one share, addressed from the share's root
 by the raw names it listed. The connector depends only on what is defined here; the local
-directory backend (``local_backend``) is the first implementation and the SMB backend (M04-10) the
-second. ``tests/connectors/files/backend_conformance.py`` holds the properties every backend
-keeps:
+directory backend (``local_backend``) is the first implementation and the SMB backend
+(``smb_backend``, ``docs/work/M04-20.md``) the second.
+``tests/connectors/files/backend_conformance.py`` holds the properties every backend keeps:
 
 - it never follows a symbolic link or reparse point and never resolves a name outside the root;
 - it never opens anything but a regular file for reading;
@@ -13,7 +13,8 @@ keeps:
 - it releases every handle before a call returns, also on error and cancellation;
 - ``access`` reports the owner, group, mode, ACL and mount of every node from ``/`` to the file
   as observed on that node's own handle, under the same containment (``docs/work/M04-7.md``);
-  ``root_access`` the same for ``/`` down to the root;
+  ``root_access`` the same for ``/`` down to the root. The SMB backend reports each node's NT
+  security descriptor instead (:class:`NtItemAccess`, from the share root down);
 - ``stat_path`` reports the entry at a path as a listing would (never followed), under the same
   containment, without opening it (``docs/work/M04-8.md`` decision 3).
 
@@ -118,6 +119,28 @@ class ItemAccess:
     nodes: tuple[NodeAccess, ...]
 
 
+@dataclass(frozen=True)
+class NtNodeAccess:
+    """One node of an SMB path as observed on its own checked handle (``docs/work/M04-20.md``
+    decision 8): ``attributes`` are its ``FileAttributes``; ``descriptor`` is the raw
+    self-relative security descriptor (owner, group, DACL), at most 65536 bytes, or ``None`` when
+    the server returned none."""
+
+    kind: Literal["directory", "file"]
+    file_id: int
+    ctime_ns: int
+    attributes: int
+    descriptor: bytes | None
+
+
+@dataclass(frozen=True)
+class NtItemAccess:
+    """The share root first, each directory of ``share_path``, each directory of the item's path
+    and the file last (``root_access``: down to the configured root)."""
+
+    nodes: tuple[NtNodeAccess, ...]
+
+
 class ShareBackend(Protocol):
     @property
     def clock_margin_ns(self) -> int:
@@ -136,13 +159,13 @@ class ShareBackend(Protocol):
         """The content of the regular file at ``path`` whose id is ``file_id``."""
         ...
 
-    async def access(self, path: tuple[str, ...], file_id: int) -> ItemAccess:
+    async def access(self, path: tuple[str, ...], file_id: int) -> ItemAccess | NtItemAccess:
         """The access facts of the regular file at ``path`` whose id is ``file_id`` and of every
         directory from ``/`` to its parent, under the same containment as ``read_file``; the
         file is never opened for reading."""
         ...
 
-    async def root_access(self) -> ItemAccess:
+    async def root_access(self) -> ItemAccess | NtItemAccess:
         """The access facts of ``/``, every directory above the root and the root itself (the
         root last), as ``access`` reads them; every node is a directory."""
         ...
@@ -163,8 +186,16 @@ async def open_backend(source: Source) -> AsyncIterator[ShareBackend]:
     For the local backend the configured root is checked against the operator's local roots
     (``source.local_roots.check``, ``docs/work/M04-10.md`` decision 2) with exactly the string that
     will be opened, before any I/O on it: a root outside the list raises the core's
-    ``LocalRootRefused``, unchanged."""
+    ``LocalRootRefused``, unchanged. For ``backend = "smb"`` it opens one SMB connection, session
+    and tree for the call (``smb_backend.open_smb``)."""
     config = config_policy.parse(source.config)
+    if config.smb is not None:
+        # The SMB backend opens no local path and makes no ``check`` call (M04-10 decision 2).
+        from brain.connectors.files import smb_backend
+
+        async with smb_backend.open_smb(source, config.smb) as smb:
+            yield smb
+        return
     source.local_roots.check(config.root)
     covering = roots_policy.covering(config.root, source.local_roots.allows)
     if covering is None:  # never once ``check`` passed: the root itself is allowed
