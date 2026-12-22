@@ -1,4 +1,5 @@
-"""Extraction: the document model with anchors, the extractor adapter and its guard (M07-1).
+"""Extraction: the document model with anchors, the extractor adapter and its guard (M07-1), and
+the stored records of revisions (M07-2, ``records``; ``extract_job`` is imported by name).
 
 ``FakeExtractor`` is imported from ``brain.extraction.fake_extractor``, not from here.
 """
@@ -49,11 +50,18 @@ from brain.extraction.extractor import (
     SelectedExtractor,
 )
 from brain.extraction.extractor_guard import run
+from brain.extraction.records import (
+    EXTRACTION_MEDIA_TYPE,
+    RevisionExtraction,
+    extraction_for,
+    load_document,
+)
 from brain.extraction.result import ExtractionFailure, ExtractionResult
 
 __all__ = [
     "ADAPTER_REASONS",
     "ELEMENT_KINDS",
+    "EXTRACTION_MEDIA_TYPE",
     "FAILURE_REASONS",
     "FAMILIES",
     "GUARD_REASONS",
@@ -85,6 +93,7 @@ __all__ = [
     "LineAnchor",
     "PageAnchor",
     "PartFailure",
+    "RevisionExtraction",
     "SectionAnchor",
     "SelectedExtractor",
     "SheetAnchor",
@@ -92,6 +101,8 @@ __all__ = [
     "anchor_text",
     "decode",
     "encode",
+    "extraction_for",
+    "load_document",
     "parse_anchor",
     "run",
     "section_paths",
