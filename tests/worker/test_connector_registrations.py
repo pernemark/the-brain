@@ -6,6 +6,7 @@ trees in ``tmp_path`` show each rule turning red. Synthetic data only.
 
 from __future__ import annotations
 
+import ast
 import importlib
 import os
 import subprocess
@@ -20,7 +21,12 @@ from brain.core import connector_api
 from brain.core.connector_api import RegistryError
 from brain.testing.fake_connector import FakeBackend, FakeConnector
 from brain.worker import composition
-from tests.worker.registration_scan import connector_entries, connector_problems
+from tests.worker.registration_scan import (
+    connector_entries,
+    connector_modules,
+    connector_problems,
+    module_bindings,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 SRC_BRAIN = REPO / "src" / "brain"
@@ -38,6 +44,15 @@ def test_every_connector_factory_is_registered() -> None:
     for (connector_type, factory), name in zip(CONNECTORS, modules, strict=True):
         module = importlib.import_module(name)
         assert (connector_type, factory) == (module.CONNECTOR_TYPE, module.factory)
+
+
+def test_web_connector_is_registered() -> None:
+    """M04-5 criterion 2: the entry is exactly the web connector's type and factory."""
+    from brain.connectors.web import connector as web
+    from brain.worker.connectors import CONNECTORS
+
+    assert (("web", web.factory),) == CONNECTORS
+    assert connector_modules(SRC_BRAIN)["brain.connectors.web.connector"].has_factory
 
 
 def test_scanner_never_imports() -> None:
@@ -91,6 +106,22 @@ TYPE_ONLY = 'CONNECTOR_TYPE = "alpha"\n\nclass AlphaConnector:\n    pass\n'
 IMPORTED_TYPE = "from brain.connectors.alpha import CONNECTOR_TYPE\n\ndef factory():\n    pass\n"
 FACTORY_ONLY = "def factory():\n    return None\n"
 NESTED = 'CONNECTOR_TYPE = "alpha"\n\nclass A:\n    def factory(self):\n        pass\n'
+HEAD = 'CONNECTOR_TYPE = "alpha"\n\ndef create():\n    return None\n\n'
+ASSIGNED = HEAD + "factory = create\n"
+FROM_ALIAS = 'CONNECTOR_TYPE = "alpha"\nfrom .impl import create as factory\n'
+IMPORT_ALIAS = 'CONNECTOR_TYPE = "alpha"\nimport pkg.impl as factory\n'
+ANNOTATED = HEAD + "factory: ConnectorFactory = create\n"
+TRY_BLOCK = (
+    'CONNECTOR_TYPE = "alpha"\n'
+    "try:\n    factory = make_a\nexcept ImportError:\n    factory = make_b\n"
+)
+ASSIGNED_NO_TYPE = "def create():\n    return None\n\nfactory = create\n"
+TYPE_IN_IF = 'if True:\n    CONNECTOR_TYPE = "alpha"\n\ndef factory():\n    return None\n'
+USES_ONLY = (
+    'CONNECTOR_TYPE = "alpha"\nprint(factory)\nfactory()\nx.factory = 1\nf(factory=1)\n'
+    "del factory\n"
+)
+STAR_IMPORT = "from .impl import *\n"
 REGISTERED = (
     "from brain.connectors.alpha import connector as alpha\n"
     "CONNECTORS = ((alpha.CONNECTOR_TYPE, alpha.factory),)\n"
@@ -109,11 +140,83 @@ REGISTERED = (
         pytest.param(BOTH, REGISTERED, False, id="both-registered"),
         pytest.param(ASYNC, REGISTERED, False, id="async-factory-registered"),
         pytest.param(TYPE_ONLY, REGISTERED, True, id="entry-names-module-without-factory"),
+        pytest.param(ASSIGNED, "CONNECTORS = ()\n", True, id="assigned-unregistered"),
+        pytest.param(ASSIGNED, REGISTERED, False, id="assigned-registered"),
+        pytest.param(FROM_ALIAS, "CONNECTORS = ()\n", True, id="from-import-alias"),
+        pytest.param(IMPORT_ALIAS, "CONNECTORS = ()\n", True, id="import-alias"),
+        pytest.param(ANNOTATED, "CONNECTORS = ()\n", True, id="annotated"),
+        pytest.param(TRY_BLOCK, "CONNECTORS = ()\n", True, id="try-block"),
+        pytest.param(ASSIGNED_NO_TYPE, "CONNECTORS = ()\n", True, id="assigned-no-type"),
+        pytest.param(TYPE_IN_IF, "CONNECTORS = ()\n", True, id="type-in-if"),
+        pytest.param(USES_ONLY, "CONNECTORS = ()\n", False, id="uses-only"),
+        pytest.param(STAR_IMPORT, "CONNECTORS = ()\n", True, id="star-import"),
     ],
 )
 def test_the_scan_on_synthetic_trees(tmp_path: Path, source: str, entries: str, red: bool) -> None:
     root = tree(tmp_path, {"alpha": source}, entries)
     assert bool(connector_problems(root)) is red
+
+
+def test_the_reasons_of_the_new_cases(tmp_path: Path) -> None:
+    def reasons(source: str) -> list[str]:
+        return connector_problems(
+            tree(tmp_path / uuid4().hex, {"alpha": source}, "CONNECTORS = ()\n")
+        )
+
+    assert "not registered" in reasons(ASSIGNED)[0]
+    assert "but not CONNECTOR_TYPE" in reasons(ASSIGNED_NO_TYPE)[0]
+    assert "star import" in reasons(STAR_IMPORT)[0]
+
+
+BINDINGS = [
+    "{n} = 1",
+    "{n}: int = 1",
+    "{n} += 1",
+    "a, {n} = 1, 2",
+    "[a, ({n}, b)] = x",
+    "a, *{n} = x",
+    "def {n}(): pass",
+    "async def {n}(): pass",
+    "class {n}: pass",
+    "import pkg as {n}",
+    "import {n}",
+    "from m import {n}",
+    "from m import create as {n}",
+    "(y := 1) and ({n} := 2)",
+    "if (({n} := 3)): pass",
+    "for {n} in x: pass",
+    "with open('f') as {n}: pass",
+    "try:\n    pass\nexcept E as {n}:\n    pass",
+    "if c:\n    pass\nelse:\n    {n} = 1",
+    "try:\n    pass\nfinally:\n    {n} = 1",
+    "while c:\n    {n} = 1\n    break",
+    "match x:\n    case [{n}]:\n        pass",
+]
+NOT_BINDINGS = [
+    "print({n})",
+    "{n}()",
+    "x.{n} = 1",
+    "x[{n}] = 1",
+    "f({n}=1)",
+    "{n}: int",
+    "del {n}",
+    "def f():\n    {n} = 1",
+    "class C:\n    {n} = 1",
+    "class C:\n    def {n}(self): pass",
+    "g = lambda: ({n} := 1)",
+    "import {n}.sub as other",
+]
+
+
+@pytest.mark.parametrize("name", ["factory", "CONNECTOR_TYPE"])
+def test_binding_rule_is_shared_by_both_names(name: str) -> None:
+    """One helper decides both names: the same statements bind each of them."""
+    for form in BINDINGS:
+        assert name in module_bindings(ast.parse(form.format(n=name)).body).names, form
+    for form in NOT_BINDINGS:
+        assert name not in module_bindings(ast.parse(form.format(n=name)).body).names, form
+    assert module_bindings(ast.parse("from m import *").body).star
+    assert not module_bindings(ast.parse("from m import a").body).star
 
 
 @pytest.mark.parametrize(

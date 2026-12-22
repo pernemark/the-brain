@@ -19,6 +19,9 @@ with both is missing here, or an entry here names a module without both.
 
 from __future__ import annotations
 
+from brain.connectors.web import connector as web
 from brain.core import connector_api
 
-CONNECTORS: tuple[tuple[str, connector_api.ConnectorFactory], ...] = ()
+CONNECTORS: tuple[tuple[str, connector_api.ConnectorFactory], ...] = (
+    (web.CONNECTOR_TYPE, web.factory),
+)

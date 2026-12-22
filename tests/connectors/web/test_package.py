@@ -1,13 +1,19 @@
 """Criterion 1: the package holds only pure modules, imports little and registers nothing."""
 
 import ast
+import builtins
+import os
+import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
 import brain.connectors.web as web_package
+from brain.connectors.web import connector as connector_module
 
 PACKAGE_DIR = Path(web_package.__file__ or "").parent
 MODULES = sorted(p for p in PACKAGE_DIR.glob("*.py") if p.name != "__init__.py")
@@ -168,7 +174,7 @@ def test_xml_and_gzip_come_only_from_the_safe_modules() -> None:
                 assert name in {"defusedxml", "defusedxml.ElementTree"}, name
 
 
-def test_no_factory() -> None:
+def test_importing_registers_nothing() -> None:
     """Importing every module in a fresh interpreter registers nothing and prints nothing."""
     code = (
         "import importlib, sys\n"
@@ -188,4 +194,31 @@ def test_no_factory() -> None:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             name = getattr(node, "attr", None) or getattr(node, "id", None) or ""
             assert name != "register", path.name
-            assert not (isinstance(node, ast.FunctionDef) and node.name.endswith("factory"))
+            if isinstance(node, ast.FunctionDef) and node.name.endswith("factory"):
+                assert (path.name, node.name) == ("connector.py", "factory")
+
+
+def test_connector_type_constant() -> None:
+    assert connector_module.CONNECTOR_TYPE == "web"
+    assert type(connector_module.CONNECTOR_TYPE) is str
+    assert connector_module.factory().connector_type == connector_module.CONNECTOR_TYPE
+
+
+def test_factory_returns_a_new_connector_per_call() -> None:
+    first, second = connector_module.factory(), connector_module.factory()
+    assert type(first) is connector_module.WebConnector
+    assert type(second) is connector_module.WebConnector
+    assert first is not second
+
+
+def test_factory_does_no_io(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Calling the factory opens no socket, file or thread."""
+
+    def refuse(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("the factory did I/O")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    monkeypatch.setattr(builtins, "open", refuse)
+    monkeypatch.setattr(os, "open", refuse)
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    assert connector_module.factory().connector_type == "web"

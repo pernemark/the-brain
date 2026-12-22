@@ -337,6 +337,7 @@ async def test_a_refused_start_changes_no_job(
     await enqueue(own_database_url, "wkextract", f"wkextract:{uuid4()}")
     before = await job_rows(own_database_url)
     options.setdefault("job_handlers", no_handlers)
+    options.setdefault("connectors", ())  # the default CONNECTORS register once per process
     with pytest.raises(StartupRefused) as refused:
         await asyncio.wait_for(
             composition.run(
