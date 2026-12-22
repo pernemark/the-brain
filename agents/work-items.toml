@@ -176,6 +176,14 @@ shared = [".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "ci: shard the backend tests into parallel jobs behind one `ci` gate job"
 
 [[item]]
+key = "M01-11"
+issue = 255
+lane = "core"
+# Added 2026-12-22: the M12-9 concurrency test turned CI red on unrelated pull requests (issue #255).
+depends = ["M12-9"]
+title = "fix(core): enqueue inserts again when the conflicting job is purged before the re-read"
+
+[[item]]
 key = "M02-7"
 issue = 34
 lane = "core"
@@ -459,7 +467,7 @@ title = "feat(connector/github): GitHub App authentication with installation tok
 key = "M05-6"
 issue = 67
 lane = "connector/github"
-depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12"]
+depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12", "M05-11"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/github): synthetic organisation fixtures and the contract kit"
 
@@ -490,6 +498,27 @@ lane = "connector/github"
 depends = ["M05-4", "M05-9"]
 security_critical = true
 title = "feat(connector/github): adopt mirror log and unrelated-history refusal in file sync"
+
+[[item]]
+key = "M05-11"
+issue = 248
+lane = "connector/github"
+# Split out of the M05-6 prepare (PR #232 Architect review): a changes batch ends after each
+# mirror sync and v3:git:...:0 is valid. Rules (a)/(c). After M05-10; M05-6 depends on it.
+depends = ["M05-4", "M05-10"]
+security_critical = true
+title = "fix(connector/github): end a changes batch after each mirror sync so pages replay"
+
+[[item]]
+key = "M05-12"
+issue = 257
+lane = "connector/github"
+# Issue #257: Git change keys repeat after a branch returns to an earlier head, so the engine
+# skips a real change as a replay. Chains each key to the item's last key through M04-15's view.
+# Not security-critical (docs/work/M05-12.md): no evidence, credential or trust boundary changes.
+# Runs after M05-11 in this lane (both change changes_pass.py).
+depends = ["M05-4", "M05-10", "M04-15", "M02-7", "M02-12", "M02-15", "M05-11"]
+title = "fix(connector/github): chain Git change keys to the item's last key so cycles apply"
 
 # ---- M06 -------------------------------------------------------------------------------
 
@@ -695,7 +724,10 @@ lane = "infra"
 # Added by the M08-5 prepare: the platform starts no process outside core/git_process.py, so a
 # separate indexer container builds Zoekt shards from archives the worker spools (M08-5 decision 3).
 # It also adds the `worker` service (the M04-12 follow-up), which alone mounts the spool.
+# Prepare 2026-12-22 (docs/work/M08-10.md): security-critical, rule (c): spool file names become
+# command arguments, and the spool's mode and mounts decide who can change the line text M08-5 shows.
 depends = ["M04-9", "M04-12"]
+security_critical = true
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "build: Compose worker service and the Zoekt archive indexer over a spool directory"
 
