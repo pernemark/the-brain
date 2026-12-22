@@ -1,5 +1,8 @@
 """HTML tokens become blocks, headings and tables (M07-3 decision 9; pure: no I/O).
 
+A skipped or raw-text element with no end tag loses the rest of the file, and a part failure
+names its lines.
+
 Skipped with their content: ``head``, the raw-text elements other than ``textarea``, and
 ``template``, ``noscript``, ``object``, ``svg`` and ``math``. Nothing is fetched or run, no
 attribute is read, and the ``hidden`` attribute and CSS are not interpreted, so text a browser
@@ -16,7 +19,17 @@ from brain.extraction.document import Document
 from brain.extraction.document_policy import MAX_ELEMENT_CHARS
 from brain.extraction.html_table_calc import Table
 from brain.extraction.html_text_calc import Text
-from brain.extraction.html_tokens_calc import DATA, END, RAW, SKIP, START, Token, Tokens, unescape
+from brain.extraction.html_tokens_calc import (
+    DATA,
+    END,
+    RAW,
+    SKIP,
+    START,
+    UNCLOSED,
+    Token,
+    Tokens,
+    unescape,
+)
 from brain.extraction.line_blocks_calc import Builder, line_count
 
 MAX_TAGS = 1_000_000
@@ -70,6 +83,8 @@ class HtmlPage:
         self._skip = ""  # the name of the skipped element the page is in
         self._skip_depth = 0
         self._skip_line = 0
+        self._tag_line = 0  # where the last start tag began
+        self._unclosed = 0  # where a raw-text element without an end tag began
 
     def feed(self, token: Token) -> bool:
         """False once the document is full."""
@@ -82,8 +97,14 @@ class HtmlPage:
                 self._close_all()
                 self.builder.stop(self._line)
                 return False
-            (self._start if kind == START else self._end)(token)
+            if kind == START:
+                self._tag_line = self._line
+                self._start(token)
+            else:
+                self._end(token)
             self._tokens.foreign = self._skip in _FOREIGN
+        elif kind == UNCLOSED:
+            self._unclosed = self._tag_line
         elif kind not in (RAW, SKIP):
             raise AssertionError("unknown token")
         self._line += self._text.count("\n", token.start, token.end)
@@ -92,8 +113,9 @@ class HtmlPage:
     def finish(self) -> Document:
         if self.builder.stopped is None:
             self._close_all()
-            if self._skip:
-                self.builder.unreadable(self._skip_line)
+            lost = self._skip_line if self._skip else self._unclosed  # a skip began first
+            if lost:
+                self.builder.unreadable(lost)
         return self.builder.document()
 
     def _close_all(self) -> None:

@@ -13,6 +13,11 @@ _SPACE = re.compile(r"[ \t\n\f\r]++")
 _COLLAPSED, _KEPT, _BREAK = 0, 1, 2
 
 
+def _blank(part: tuple[int, str]) -> bool:
+    """A break or a single collapsed space, which a block never begins or ends with."""
+    return part[0] == _BREAK or part == (_COLLAPSED, " ")
+
+
 class Text:
     """The segments of one block or cell, the source lines its data stands on, and the level of
     the heading it began in."""
@@ -56,10 +61,12 @@ class Text:
         parts = [
             (kind, _SPACE.sub(" ", text) if kind == _COLLAPSED else text) for kind, text in groups
         ]
-        while parts and (parts[0][0] == _BREAK or parts[0] == (_COLLAPSED, " ")):
-            del parts[0]
-        while parts and (parts[-1][0] == _BREAK or parts[-1] == (_COLLAPSED, " ")):
-            del parts[-1]
+        start, stop = 0, len(parts)  # one slice: deleting from the front would be quadratic
+        while start < stop and _blank(parts[start]):
+            start += 1
+        while stop > start and _blank(parts[stop - 1]):
+            stop -= 1
+        parts = parts[start:stop]
         out: list[str] = []
         for index, (kind, text) in enumerate(parts):
             if kind == _COLLAPSED:

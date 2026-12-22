@@ -45,7 +45,7 @@ async def full(source: str) -> list[Row]:
         "<p>ok</p><template>CANARY",
         "<!-- CANARY --><p>ok</p>",
         "<p>ok</p><!-- CANARY",
-        "<p>ok</p><!CANARY><?CANARY?></ CANARY></3 CANARY>",
+        "<p>ok</p><!CANARY><?CANARY?>",
         "<p>ok</p><iframe>CANARY</iframe><noembed>CANARY</noembed><noframes>CANARY</noframes>",
         "<p>ok</p><xmp><p>CANARY</p></xmp><title>CANARY</title>",
         "<p>ok</p><noscript><p>CANARY</noscript><object>CANARY</object>",
@@ -229,3 +229,58 @@ async def test_very_deep_nesting_is_a_document() -> None:
 
 async def test_stray_end_tags_are_boundaries() -> None:
     assert await of("a</p>b</div>c</h1>d</span>e") == ["a", "b", "c", "de"]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("a </ no close\nmore text\n", ["a </ no close more text"]),
+        ("x </ y\n<p>kept</p>", ["x </ y", "kept"]),
+        ("a</3>b</>c</", ["a</3>b</>c</"]),
+    ],
+)
+async def test_a_slash_without_a_letter_after_it_is_data(source: str, expected: list[str]) -> None:
+    assert await of(source) == expected
+
+
+async def test_breaks_and_spaces_at_the_ends_of_a_block_are_trimmed() -> None:
+    assert await of("<br> <br>\n x <br> y <br> <br>") == ["x\ny"]
+    assert await of("<br> " * 50 + "<pre> z </pre>") == [" z "]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["script-loader", "style-guide", "title-bar", "svg-icon", "object-fit", "head-nav",
+     "textarea.x", "template_1", "plaintext:a"],
+)  # fmt: skip
+async def test_only_an_exact_name_is_skipped(name: str) -> None:
+    for source in (f"<{name}>kept</{name}><p>after</p>", f"<{name}>kept<p>after</p>"):
+        document = await document_of(HtmlExtractor(), source.encode(), HTML)
+        assert (texts(document)[-1], lost(document)) == ("after", [])
+        assert "kept" in texts(document)[0]
+
+
+@pytest.mark.parametrize(
+    "name", ["script", "style", "title", "xmp", "iframe", "noembed", "noframes"]
+)
+async def test_a_raw_text_element_without_an_end_tag_is_a_part_failure(name: str) -> None:
+    for head in ("", "<head>"):
+        source = f"<p>x</p>\n{head}<{name}\n>\ny\nz\n"
+        document = await document_of(HtmlExtractor(), source.encode(), HTML)
+        assert lost(document) == [("lines=2-5", "unreadable")]
+        assert texts(document) == ["x"]
+    empty = await document_of(HtmlExtractor(), f"<{name}>".encode(), HTML)
+    assert lost(empty) == [("lines=1", "unreadable")]
+    closed = await document_of(HtmlExtractor(), f"<{name}>y</{name}>".encode(), HTML)
+    assert lost(closed) == []
+
+
+async def test_textarea_and_plaintext_without_an_end_tag_are_no_part_failure() -> None:
+    for name in ("textarea", "plaintext"):
+        document = await document_of(HtmlExtractor(), f"<{name}>y".encode(), HTML)
+        assert lost(document) == []
+
+
+async def test_one_part_failure_from_the_outermost_unterminated_element() -> None:
+    document = await document_of(HtmlExtractor(), b"<template>\n<script>\ny", HTML)
+    assert lost(document) == [("lines=1-3", "unreadable")]

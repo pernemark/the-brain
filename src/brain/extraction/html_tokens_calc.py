@@ -26,6 +26,7 @@ RAW = 1  # the content of a raw-text element
 START = 2
 END = 3
 SKIP = 4  # a comment or a declaration
+UNCLOSED = 5  # the raw-text element just opened has no end tag, so its content is lost
 
 RAW_TEXT = (
     "script",
@@ -38,11 +39,15 @@ RAW_TEXT = (
     "noframes",
     "plaintext",
 )
+_KEPT_UNCLOSED = ("textarea", "plaintext")  # no end tag: kept, or meant to run to the end
 _RAW_END = {
     name: re.compile(rf"</{name}(?=[>\t\n\f\r /])", re.IGNORECASE | re.ASCII) for name in RAW_TEXT
 }
-_MARKUP = re.compile(r"<(?=[A-Za-z!?/])")
-_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*+")
+# Where markup begins: ``<`` or ``</`` before a letter, ``<!`` or ``<?``. Any other ``<`` is data.
+_MARKUP = re.compile(r"<(?=[A-Za-z!?]|/[A-Za-z])")
+# A name runs to white space, ``/`` or ``>``, as in the HTML standard, so ``script-x`` is not
+# ``script``.
+_NAME = re.compile(r"[A-Za-z][^\t\n\f\r />]*+")
 # The rest of a tag, from the end of its name. A quote opens a value only where a value begins,
 # directly after ``=`` and white space; an unquoted value takes every ``=`` and quote with it.
 _TAG_REST = re.compile(
@@ -128,11 +133,15 @@ class Tokens:
             if rest is None:
                 return
             position = rest.end()
-            tag = name.group().lower()
+            tag = name.group()
+            if tag.isascii():  # only ASCII letters are folded
+                tag = tag.lower()
             self_closing = text[position - 2] == "/"
             yield Token(END if closing else START, stop, position, tag, self_closing)
             if not closing and tag in RAW_TEXT and not (self.foreign and self_closing):
                 end = None if tag == "plaintext" else _RAW_END[tag].search(text, position)
                 after = len(text) if end is None else end.start()
+                if end is None and tag not in _KEPT_UNCLOSED:
+                    yield Token(UNCLOSED, position, position, tag)
                 yield from self._pieces(RAW, position, after)
                 position = after

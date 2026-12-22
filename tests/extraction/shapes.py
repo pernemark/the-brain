@@ -40,6 +40,9 @@ def _html(size: int) -> dict[str, bytes]:
         "paragraphs": _repeated("<p>a</p>\n", size),
         "ampersands": _repeated("&", size),
         "references": _repeated("&amp;", size),
+        "leading breaks": _repeated("<br> ", size - 1) + b"x",
+        "trailing breaks": _repeated("<br> ", size, "x"),
+        "bogus closers": _repeated("</ ", size),
     }
 
 
