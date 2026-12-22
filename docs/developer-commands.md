@@ -170,6 +170,9 @@ module with a factory or a `JOB_KIND` is not registered, or a registration names
 `BRAIN_PERMISSION_FRESHNESS__confluence` (seconds, `permission_freshness` of the type) must not exceed the reconcile interval of
 any `confluence` source: restriction, space-permission and move changes make no new version, so only reconcile observes them.
 
+`BRAIN_PERMISSION_FRESHNESS__github` must not exceed the reconcile interval of any `github` source: a permission-only change
+is observed by the `permissions()` reads of reconcile, not by `changes`.
+
 ## Fetch layer (outbound HTTP)
 
 Connectors reach the network only through `Source.fetcher` (M04-1, `brain.core.connector_api.Fetcher`): every hop's URL, port and
