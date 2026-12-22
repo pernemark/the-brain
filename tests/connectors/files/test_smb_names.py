@@ -24,7 +24,9 @@ from tests.connectors.files.test_names import RULE_16
 
 pytestmark = pytest.mark.anyio
 OFFLINE = 0x1000
-NOT_UTF8 = b"bad-\xff.txt"  # the stand-in may leave it out of its listing
+# Neither is valid UTF-8, so the stand-in may leave them out of its listing (Samba 4.19 lists the
+# second under an alias, 4.24 lists neither); a listed surrogate is the seam test's case below.
+NOT_UTF8 = (b"bad-\xff.txt", b"surrogate-\xed\xa0\x80")
 
 
 @pytest.fixture
@@ -48,7 +50,7 @@ async def test_rule_16_names_on_the_stand_in(area: Area) -> None:
 
 @pytest.mark.parametrize(
     "raw",
-    [b"b:ads", b"back\\slash", NOT_UTF8, b"surrogate-\xed\xa0\x80", b"CON", b"NUL.txt"],
+    [b"b:ads", b"back\\slash", *NOT_UTF8, b"CON", b"NUL.txt"],
     ids=["colon", "backslash", "not utf-8", "surrogate", "device", "device with extension"],
 )
 async def test_a_name_smb_cannot_carry_is_skipped(area: Area, raw: bytes) -> None:
@@ -60,7 +62,7 @@ async def test_a_name_smb_cannot_carry_is_skipped(area: Area, raw: bytes) -> Non
     items = {i.ref.external_id: i for i in (await support.discover(src)).items}
     plain = items.pop(support.file_id(area.root / "plain"))
     assert (await support.fetch(src, plain.ref)).content == b"synthetic plain"
-    assert len(items) == 1 or (raw == NOT_UTF8 and not items)
+    assert len(items) == 1 or (raw in NOT_UTF8 and not items)
     for odd in items.values():
         assert odd.status == "skipped"
         with pytest.raises(ConnectorError):
