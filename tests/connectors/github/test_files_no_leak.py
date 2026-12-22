@@ -325,3 +325,39 @@ async def test_app_mode_leaks_nothing(tmp_path: Path, captured: io.StringIO) -> 
     for text in error_texts(raised.value):
         assert "LEAK-CANARY-GH-MINTBODY" not in text
     check_shared(failing, captured)
+
+
+DELETED_CASES = ["fetch-none", "fetch-last", "permissions", "no-mirror", "branch-missing"]
+
+
+@pytest.mark.parametrize("case", DELETED_CASES)
+async def test_deleted_path_leaks_nothing(tmp_path: Path, captured: io.StringIO, case: str) -> None:
+    """M05-13 criterion 5: the canary in a deleted path. No error, ``args``, ``repr``, log
+    record or chain from ``fetch`` and ``permissions`` of it holds it."""
+    path = tmp_path / "canary.git"
+    await canary_repository(path)
+    source_id = uuid4()
+    first = leak_run(tmp_path, api(value()), source_id=source_id)
+    last = items_of(await first.connector.discover(first.source), REPOSITORY)
+    last_ref = last[paths.file_id(REPOSITORY, PATH)].ref
+    await add_commits(path, [{PATH: None}], branch=BRANCH)
+    await first.connector.discover(first.source)  # the checked sync brings the deletion
+    records = api(value(default_branch="main")) if case == "branch-missing" else api(value())
+    chosen = uuid4() if case == "no-mirror" else source_id
+    built = leak_run(tmp_path, records, source_id=chosen)
+    bare = ItemRef(last_ref.external_id)
+    calls: dict[str, Callable[[], Awaitable[object]]] = {
+        "fetch-none": lambda: built.connector.fetch(built.source, bare),
+        "fetch-last": lambda: built.connector.fetch(built.source, last_ref),
+        "permissions": lambda: built.connector.permissions(built.source, bare),
+        "no-mirror": lambda: built.connector.permissions(built.source, bare),
+        "branch-missing": lambda: built.connector.permissions(built.source, last_ref),
+    }
+    with pytest.raises(Exception) as raised:  # noqa: PT011 - the class is checked below
+        await calls[case]()
+    unknown = case in ("no-mirror", "branch-missing")
+    assert type(raised.value) is (PermissionUnknown if unknown else ItemGone)
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+    check_error(raised.value)
+    check_shared(built, captured, repr(raised.value.args))

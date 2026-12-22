@@ -72,6 +72,7 @@ GIT_MODULES = frozenset(
         "git_items.py",
         "item_fetch.py",
         "mirror_sync.py",
+        "presence_reads.py",
         "tree_listing.py",
     }
 )

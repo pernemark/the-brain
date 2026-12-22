@@ -345,3 +345,40 @@ async def test_revision_mismatch_not_gone(tmp_path: Path, revision: str | None) 
     assert raised.value.__context__ is None
     current = await built.connector.fetch(built.source, file_ref(await listed(built), b"a.md"))
     assert current.content == b"two\n"
+
+
+# ---- M05-13 criterion 1: presence before the revision (decision 1) ---------------------------
+
+
+@pytest.mark.parametrize("revision", ["none", "last", "malformed"])
+async def test_deleted_ref_is_gone(tmp_path: Path, revision: str) -> None:
+    """A file deleted at the head is ``ItemGone`` with no revision (the ref a ``deleted`` change
+    gives), with its last ``git:`` revision, and with a malformed one."""
+    path = tmp_path / "1001.git"
+    await repository(path, [{b"x.md": b"x\n", b"keep.md": b"k\n"}])
+    built = rig(tmp_path)
+    last = file_ref(await listed(built), b"x.md")
+    await add_commits(path, [{b"x.md": None}])
+    await listed(built)  # the checked sync brings the deletion
+    given = {"none": None, "last": last.source_revision, "malformed": "git:XYZ"}[revision]
+    with pytest.raises(ItemGone) as raised:
+        await built.connector.fetch(built.source, ItemRef(last.external_id, None, given))
+    assert type(raised.value) is ItemGone
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+
+
+async def test_present_without_revision_mismatch(tmp_path: Path) -> None:
+    """A file the head holds: no revision or a malformed one is ``RevisionMismatch``, so is
+    another blob's revision; its own gives the content."""
+    await repository(tmp_path / "1001.git", [{b"a.md": b"a\n", b"b.md": b"b\n"}])
+    built = rig(tmp_path)
+    found = await listed(built)
+    own = file_ref(found, b"a.md")
+    other = file_ref(found, b"b.md").source_revision
+    for given in (None, "git:XYZ", "state:x", other):
+        with pytest.raises(RevisionMismatch) as raised:
+            await built.connector.fetch(built.source, ItemRef(own.external_id, None, given))
+        assert not isinstance(raised.value, ItemGone)
+    item = await built.connector.fetch(built.source, own)
+    assert item.content == b"a\n"
