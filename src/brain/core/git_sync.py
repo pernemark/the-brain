@@ -10,6 +10,11 @@ Under the mirror's lock:
 3. The mirror's refs move in one ``update-ref --stdin`` transaction, each with the old value read
    under the lock. A branch the remote no longer has is deleted.
 
+With ``require_related`` (``docs/work/M05-9.md`` decision 5) a changed branch must share history
+with the key's previous heads, checked in the quarantine before ``install``
+(``git_ancestry``), and the transaction keeps ``refs/brain/previous/*``. Without it nothing of
+that runs.
+
 A first sync builds the mirror in a temporary sibling (``.n-``) renamed into place at the end.
 Every temporary repository is removed on every exit path. The URL is given to ``git`` on the
 command line only (after ``--end-of-options``), never written to a config.
@@ -20,6 +25,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from brain.core import git_ancestry
 from brain.core.connector_errors import MirrorFailed, ResponseTooLarge
 from brain.core.git_calls import RemoteSpec
 from brain.core.git_context import Context, checked_binary, failure
@@ -43,7 +49,12 @@ FETCH_OPTIONS = (
 
 
 async def sync(
-    context: Context, key: object, url: object, branches: object, credential: object
+    context: Context,
+    key: object,
+    url: object,
+    branches: object,
+    credential: object,
+    require_related: bool = False,
 ) -> dict[str, str | None]:
     checked_key = check_key(key)
     names = check_branches(branches)
@@ -58,7 +69,9 @@ async def sync(
             if fresh:
                 args = ("init", "--quiet", "--bare", "--template=", str(target))
                 await context.local(None, args)
-            result = await _into(context, location, checked_key, target, spec, names)
+            result = await _into(
+                context, location, checked_key, target, spec, names, require_related
+            )
             mirror = location.mirror(checked_key)
             if fresh:
                 os.rename(target, mirror)
@@ -82,6 +95,7 @@ async def _into(
     target: Path,
     spec: RemoteSpec,
     names: tuple[str, ...],
+    require_related: bool,
 ) -> dict[str, str | None]:
     setup = context.setup()
     refs = tuple(f"refs/heads/{name}" for name in names)
@@ -93,6 +107,10 @@ async def _into(
         raise MirrorFailed("integrity")
     found = remote_heads(listed.stdout, names)
     old = await heads(context, target)
+    previous: dict[int, str] = {}
+    if require_related:
+        previous = await git_ancestry.read_previous(context, target)
+        known = git_ancestry.previous_heads(old, previous)
     new: dict[str, str] = {}
     if found:
         quarantine = location.temporary("q", key)
@@ -114,17 +132,22 @@ async def _into(
             raise MirrorFailed("integrity")
         packs = await verify_packs(context, quarantine, target)
         await check_complete(context, quarantine, tuple(new.values()), tuple(old.values()))
+        if require_related:
+            await git_ancestry.check_related(context, quarantine, old, new, names, known)
         if over():
             raise ResponseTooLarge()
         install(quarantine, target, packs)
         remove_tree(quarantine)
-    transaction = _transaction(old, new, names)
+    extra = git_ancestry.previous_lines(old, new, names, previous) if require_related else []
+    transaction = _transaction(old, new, names, extra)
     if transaction:
         await context.local(target, ("update-ref", "--stdin"), stdin=transaction)
     return {name: new.get(name) for name in names}
 
 
-def _transaction(old: dict[str, str], new: dict[str, str], names: tuple[str, ...]) -> bytes:
+def _transaction(
+    old: dict[str, str], new: dict[str, str], names: tuple[str, ...], extra: list[str]
+) -> bytes:
     lines: list[str] = []
     for name in names:
         ref = f"refs/heads/{name}"
@@ -135,6 +158,7 @@ def _transaction(old: dict[str, str], new: dict[str, str], names: tuple[str, ...
             lines.append(f"create {ref} {after}")
         elif after is not None and before is not None and after != before:
             lines.append(f"update {ref} {after} {before}")
+    lines.extend(extra)
     if not lines:
         return b""
     return "\n".join(["start", *lines, "prepare", "commit", ""]).encode("ascii")
