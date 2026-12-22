@@ -1,0 +1,55 @@
+# The shard map for the backend tests in CI (M01-10). The `ci` workflow runs one `tests-<slug>` job
+# per [[shard]] below, each `uv run pytest <paths> <--ignore=...>` with its own service containers,
+# and `scripts/dev/ci_shards.py check` (the `static` job) fails unless every collected test id of the
+# whole suite is in exactly one shard and no shard is empty.
+#
+# Add a test directory or file: put it in a shard's `paths` (a new top-level entry under tests/ is in
+# no shard until you do, and the check says which ids are missing). A path is `tests/...`, plain
+# characters only. A shard may take most of a directory and leave a file to another shard with
+# `ignore`; the ignored file then needs a shard of its own, or the check fails.
+# Rebalance: `slug` is at most 6 characters (it names the stand-in project, `ci<run id>-<slug>`);
+# download the JUnit artifacts `junit-<slug>` of a run (each job uploads one) or run
+# `uv run pytest --durations=0` and move directories between shards so that the slowest shard job
+# stays well under its `timeout-minutes` in .github/workflows/ci.yml (at least twice the slowest
+# shard, at most 30) and under 15 minutes. Seconds of test time on the runner (full run, M01-10):
+# connectors/web/test_pass_memory.py 394, connectors/github 192, core 238, api 178 (see below).
+#
+# Run one shard locally with the BRAIN_TEST_* services up (docs/developer-commands.md):
+#   uv run pytest <paths> <--ignore=...>
+
+# One slow file (5 tests, about 394 s) is the longest shard on its own.
+[[shard]]
+slug = "webmem"
+paths = ["tests/connectors/web/test_pass_memory.py"]
+
+# The connectors (about 240 s): GitHub, the rest of web, Jira, Confluence and files.
+[[shard]]
+slug = "conn"
+paths = [
+  "tests/connectors/confluence",
+  "tests/connectors/files",
+  "tests/connectors/github",
+  "tests/connectors/jira",
+  "tests/connectors/web",
+]
+ignore = ["tests/connectors/web/test_pass_memory.py"]
+
+# The core (about 240 s).
+[[shard]]
+slug = "core"
+paths = ["tests/core"]
+
+# Everything else (about 180 s).
+[[shard]]
+slug = "rest"
+paths = [
+  "tests/api",
+  "tests/evaluation",
+  "tests/extraction",
+  "tests/permissions",
+  "tests/references",
+  "tests/relationships",
+  "tests/test_architecture.py",
+  "tests/test_audit_allowlist.py",
+  "tests/test_package.py",
+]

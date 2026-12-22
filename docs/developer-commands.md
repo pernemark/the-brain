@@ -334,6 +334,18 @@ Tika's version and text extraction, no `/pipes`, no fetch header, the heap limit
 `check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, the `tools` profile included; reports found or not found, never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs) and `smoke-test-services.sh` (two
 `test-services.sh` runs at once: different ports and passwords, both answer, both leave nothing behind) are the `compose-smoke` steps for these services.
 
+## Backend test shards in CI (M01-10)
+
+CI runs the backend tests as parallel shard jobs (`tests-<slug>`), each with its own service containers, and a final job named `ci` that is green only when every shard, `static` and
+`compose-smoke` succeeded. The shards are written in one place, `scripts/dev/ci-shards.toml`, whose header says how to add a test directory and how to rebalance. Locally:
+
+```bash
+python3 scripts/dev/ci_shards.py matrix              # the shard matrix the workflow reads (JSON)
+uv run python scripts/dev/ci_shards.py check         # every test id is in exactly one shard (collection only, no services)
+uv run pytest tests/connectors/github tests/api      # run one shard: its `paths` from the map (with the BRAIN_TEST_* services below)
+uv run python -m pytest scripts/dev/test_ci_shards.py -q   # tests of the check
+```
+
 ## Backend tests against real services
 
 ```bash
