@@ -19,10 +19,12 @@ from brain.extraction.extractor import ExtractionRequest, Extractors
 from brain.extraction.extractor_guard import run
 from brain.extraction.result import ExtractionFailure, ExtractionResult
 from brain.extraction.tika_xhtml import read_xhtml
-from tests.extraction.tika_inputs import PDF
+from tests.extraction.tika_inputs import DOCX, PDF, PPTX, inputs
 from tests.extraction.tika_support import RECORDED, FakeTika, recorded, xhtml
 
 pytestmark = pytest.mark.anyio
+
+PPT = "application/vnd.ms-powerpoint"
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,8 +37,8 @@ def lost(document: Document) -> list[tuple[str, str]]:
     return [(anchor_text(f.anchor), f.reason) for f in document.part_failures]
 
 
-async def read(body: str, head: str = "") -> Document:
-    return await read_xhtml(xhtml(body, head))
+async def read(body: str, head: str = "", essence: str = DOCX) -> Document:
+    return await read_xhtml(xhtml(body, head), essence)
 
 
 # --- refused XML --------------------------------------------------------------------------------
@@ -99,7 +101,8 @@ async def test_three_pages_and_text_between_them() -> None:
         "<p>between canary</p><p>more canary</p>"
         '<div class="page"><p>two</p></div>'
         '<div class="page"><div class="annotation">three</div></div>'
-        "<ul><li>after canary</li></ul>"
+        "<ul><li>after canary</li></ul>",
+        essence=PDF,
     )
     assert document.layout == "paged"
     assert seen(document) == [
@@ -115,7 +118,9 @@ async def test_three_pages_and_text_between_them() -> None:
 
 
 async def test_a_run_outside_pages_is_one_failure_per_place() -> None:
-    document = await read('<div class="page"><p>one</p></div><p>x</p><div class="page"/><p>y</p>')
+    document = await read(
+        '<div class="page"><p>one</p></div><p>x</p><div class="page"/><p>y</p>', essence=PDF
+    )
     assert lost(document) == [("page=1", "unsupported"), ("page=2", "unsupported")]
 
 
@@ -126,7 +131,7 @@ async def test_a_deck_with_marked_notes() -> None:
         '<div class="notes"><div class="notes-content"><p>N{n}</p></div></div></div>'
     )
     deck = "".join(slide.format(n=n) for n in (1, 2, 3))
-    document = await read(f'<div class="slideShow">{deck}</div>')
+    document = await read(f'<div class="slideShow">{deck}</div>', essence=PPTX)
     assert document.layout == "slides"
     assert seen(document) == [
         item
@@ -139,7 +144,8 @@ async def test_a_deck_with_marked_notes() -> None:
 async def test_notes_after_a_slide_and_a_table_in_notes() -> None:
     document = await read(
         '<div class="slide-content"><p>T</p></div>'
-        '<div class="slide-notes"><h1>H</h1><table><tr><td>a</td><td>b</td></tr></table></div>'
+        '<div class="slide-notes"><h1>H</h1><table><tr><td>a</td><td>b</td></tr></table></div>',
+        essence=PPTX,
     )
     assert seen(document) == [
         ("text", "slide=1", "T"),
@@ -188,6 +194,44 @@ async def test_deep_nesting_is_a_document() -> None:
     assert seen(document) == [("text", "section=0", "deep"), ("text", "section=0", "after")]
 
 
+# --- embedded documents -------------------------------------------------------------------------
+
+PAGE = '<div class="page"><p>{}</p></div>'
+SLIDE = '<div class="slide-content"><p>{}</p></div>'
+
+
+@pytest.mark.parametrize("essence", ["message/rfc822", DOCX, "application/rtf"])
+async def test_only_a_pdf_or_a_presentation_has_pages_or_slides(essence: str) -> None:
+    body = "<p>body</p>" + PAGE.format("attached page") + SLIDE.format("attached slide")
+    document = await read(body, essence=essence)
+    assert document.layout == "sections"
+    assert [e.text for e in document.elements] == ["body", "attached page", "attached slide"]
+    assert lost(document) == []
+
+
+async def test_a_pdfs_own_pages_only() -> None:
+    body = (
+        '<div class="page"><p>one</p>' + PAGE.format("annotated") + "</div>"
+        '<div source="attachment" class="embedded" id="in.pdf"/>' + PAGE.format("attached")
+    )
+    document = await read(body, essence=PDF)
+    assert seen(document) == [("text", "page=1", "one"), ("text", "page=1", "annotated")]
+    assert lost(document) == [("page=1", "unsupported")]
+
+
+async def test_a_decks_own_slides_only() -> None:
+    body = (
+        SLIDE.format("one")
+        + '<div class="package-entry"><h1>in.pptx</h1>'
+        + SLIDE.format("attached")
+        + "</div>"
+        + SLIDE.format("two")
+    )
+    document = await read(body, essence=PPTX)
+    assert seen(document) == [("text", "slide=1", "one"), ("text", "slide=2", "two")]
+    assert lost(document) == [("slide=1", "unsupported")]
+
+
 # --- bounds -------------------------------------------------------------------------------------
 
 
@@ -204,7 +248,7 @@ async def test_the_rest_is_one_failure_at_the_first_block_not_extracted(
 async def test_too_many_part_failures_end_the_document(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tika_xhtml, "MAX_PART_FAILURES", 2)
     page = '<div class="page"><p>x</p></div><p>out</p>'
-    document = await read(page * 3)
+    document = await read(page * 3, essence=PDF)
     assert lost(document) == [("page=1", "unsupported"), ("page=2", "too_large")]
 
 
@@ -221,7 +265,7 @@ async def test_a_block_over_the_element_bound_is_a_part_failure(
 
 async def test_a_page_past_the_limit_starts_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tika_xhtml, "MAX_PAGE", 2)
-    document = await read('<div class="page"><p>x</p></div>' * 4)
+    document = await read('<div class="page"><p>x</p></div>' * 4, essence=PDF)
     assert [anchor_text(e.anchor) for e in document.elements] == ["page=1", "page=2"]
     assert lost(document) == [("page=2", "too_large")]
 
@@ -237,7 +281,7 @@ class Reading:
         self.body = body
 
     async def extract(self, request: ExtractionRequest) -> Document:
-        return await read_xhtml(self.body)
+        return await read_xhtml(self.body, PDF)
 
 
 LARGE = xhtml(("<p>" + "word " * 200 + "</p>") * 9_000)
@@ -254,7 +298,7 @@ async def test_the_loop_is_not_blocked() -> None:
             turns += 1
 
     ticker = asyncio.create_task(tick())
-    await read_xhtml(LARGE)
+    await read_xhtml(LARGE, PDF)
     ticker.cancel()
     assert turns >= 100
 
@@ -281,7 +325,7 @@ async def test_the_time_is_linear(shape: str) -> None:
         times = []
         for _ in range(3):
             started = time.perf_counter()
-            await read_xhtml(body)
+            await read_xhtml(body, PDF)
             times.append(time.perf_counter() - started)
         return min(times)
 
@@ -297,7 +341,9 @@ from brain.extraction.document_codec import encode
 from brain.extraction.result import ExtractionResult
 from brain.extraction.tika_xhtml import read_xhtml
 for path in sorted(pathlib.Path(sys.argv[1]).glob("*.xhtml")):
-    document = asyncio.run(read_xhtml(path.read_bytes()))
+    essence = {"pdf": "application/pdf", "ppt": "application/vnd.ms-powerpoint"}.get(path.stem)
+    essence = essence or "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    document = asyncio.run(read_xhtml(path.read_bytes(), essence))
     result = ExtractionResult("0" * 64, "application/pdf", "tika", "1", document)
     print(path.name, hashlib.sha256(encode(result)).hexdigest())
 """
@@ -320,7 +366,7 @@ def test_recorded_answers_are_read_the_same_under_three_hash_seeds() -> None:
 
 @pytest.mark.parametrize("name", ["pptx", "ppt", "odp"])
 async def test_what_the_recorded_decks_give(name: str) -> None:
-    document = await read_xhtml(recorded(name))
+    document = await read_xhtml(recorded(name), inputs()[name][0] if name != "ppt" else PPT)
     if name == "pptx":  # Tika 4.3.0 marks no .pptx notes: they are outside the slides
         assert document.layout == "slides"
         assert lost(document) == [("slide=1", "unsupported"), ("slide=3", "unsupported")]

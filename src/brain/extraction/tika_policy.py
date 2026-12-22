@@ -48,6 +48,23 @@ MEDIA_TYPES = frozenset(
 # An OOXML package is a zip; one that starts like a compound file is an encrypted package.
 COMPOUND_FILE_SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
 
+_PRESENTATIONS = frozenset(
+    {
+        f"{_OOXML}presentationml.presentation",
+        "application/vnd.ms-powerpoint",
+        "application/vnd.oasis.opendocument.presentation",
+    }
+)
+
+
+def numbered_layout(essence: str) -> str | None:
+    """``paged`` for a PDF, ``slides`` for a presentation, else ``None``: only the document itself
+    can give page or slide numbers, never one embedded in it (a mail's attachment)."""
+    if essence == "application/pdf":
+        return "paged"
+    return "slides" if essence in _PRESENTATIONS else None
+
+
 _REFUSED = {415: "unsupported_media_type", 413: "too_large", 422: "corrupt"}
 
 

@@ -12,6 +12,7 @@ import io
 import struct
 import zipfile
 from collections.abc import Sequence
+from email.message import EmailMessage
 
 PDF = "application/pdf"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -49,8 +50,9 @@ def _encryption(password: bytes, file_id: bytes) -> tuple[bytes, bytes, bytes]:
     return owner, _rc4(key, _PAD), key
 
 
-def pdf(pages: Sequence[str], *, password: str | None = None) -> bytes:
-    """A PDF of one line of Helvetica text per page; with ``password``, encrypted."""
+def pdf(pages: Sequence[str], *, password: str | None = None, attach: bytes | None = None) -> bytes:
+    """A PDF of one line of Helvetica text per page; with ``password``, encrypted; with
+    ``attach``, that PDF as an embedded file."""
     file_id = bytes(range(16))
     objects: list[bytes] = []
     kids = " ".join(f"{4 + 2 * n} 0 R" for n in range(len(pages)))
@@ -71,6 +73,13 @@ def pdf(pages: Sequence[str], *, password: str | None = None) -> bytes:
             stream = _rc4(object_key, stream)
         objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
     trailer = ""
+    if attach is not None:
+        spec = len(objects) + 1
+        objects.append(f"<< /Type /Filespec /F (in.pdf) /EF << /F {spec + 1} 0 R >> >>".encode())
+        head = f"<< /Type /EmbeddedFile /Length {len(attach)} >>\nstream\n".encode()
+        objects.append(head + attach + b"\nendstream")
+        names = f"<< /EmbeddedFiles << /Names [(in.pdf) {spec} 0 R] >> >>".encode()
+        objects[0] = b"<< /Type /Catalog /Pages 2 0 R /Names " + names + b" >>"
     if encryption is not None:
         owner, user, _ = encryption
         objects.append(
@@ -96,13 +105,16 @@ def corrupt_pdf() -> bytes:
     return b"%PDF-1.4\nthis is not a PDF body\n"
 
 
-def _package(parts: dict[str, str]) -> bytes:
+def _package(parts: dict[str, str], *, attached: bytes | None = None) -> bytes:
     """A zip with fixed entry times, so the bytes are the same on every call."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         for name, text in parts.items():
             entry = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
             archive.writestr(entry, text)
+        if attached is not None:
+            entry = zipfile.ZipInfo("ppt/embeddings/in.pptx", date_time=(2020, 1, 1, 0, 0, 0))
+            archive.writestr(entry, attached)
     return buffer.getvalue()
 
 
@@ -196,8 +208,9 @@ def _shape(number: int, text: str) -> str:
     )
 
 
-def pptx() -> bytes:
-    """Three slides of two text boxes each; slides 1 and 3 have speaker notes."""
+def pptx(attach: bytes | None = None) -> bytes:
+    """Three slides of two text boxes each; slides 1 and 3 have speaker notes. With ``attach``,
+    that deck is embedded in slide 2."""
     parts: dict[str, str] = {}
     overrides = {"ppt/presentation.xml": "presentationml.presentation.main"}
     slide_ids = ""
@@ -222,6 +235,10 @@ def pptx() -> bytes:
             parts[f"ppt/slides/_rels/slide{n}.xml.rels"] = _relations(
                 [("notesSlide", f"../notesSlides/notesSlide{n}.xml")]
             )
+    if attach is not None:
+        parts["ppt/slides/_rels/slide2.xml.rels"] = _relations(
+            [("package", "../embeddings/in.pptx")]
+        )
     parts["ppt/presentation.xml"] = (
         f"{_XML}<p:presentation {_NS}><p:sldIdLst>{slide_ids}</p:sldIdLst>"
         '<p:sldSz cx="9144000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/>'
@@ -229,7 +246,11 @@ def pptx() -> bytes:
     )
     parts["ppt/_rels/presentation.xml.rels"] = _relations(presentation_rels)
     parts["_rels/.rels"] = _relations([("officeDocument", "ppt/presentation.xml")])
-    return _package({"[Content_Types].xml": _types(overrides), **parts})
+    types = _types(overrides)
+    if attach is not None:
+        default = f'<Default Extension="pptx" ContentType="{PPTX}"/></Types>'
+        types = types.replace("</Types>", default)
+    return _package({"[Content_Types].xml": types, **parts}, attached=attach)
 
 
 _ODF = (
@@ -297,6 +318,22 @@ def email() -> bytes:
         b'Content-Type: text/plain; charset="utf-8"\r\n\r\n'
         b"The invented meeting moves to the orchard.\r\n"
     )
+
+
+MAIL_BODY = "The main body of the invented mail."
+
+
+def mail_with(media_type: str, attached: bytes) -> bytes:
+    """An e-mail with a text body and one attachment."""
+    message = EmailMessage()
+    message["From"] = "sender@example.org"
+    message["To"] = "reader@example.org"
+    message["Subject"] = "Invented attachment"
+    message.set_content(MAIL_BODY)
+    main, sub = media_type.split("/")
+    message.add_attachment(attached, maintype=main, subtype=sub, filename="attached")
+    message.set_boundary("invented-boundary")
+    return message.as_bytes()
 
 
 THREE_PAGES = ("Alpha page text", "Beta page text", "Gamma page text")

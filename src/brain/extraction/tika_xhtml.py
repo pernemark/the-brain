@@ -4,12 +4,14 @@ The text is untrusted. It goes through ``defusedxml`` only, with every DTD, enti
 reference refused, fed in slices with a turn of the event loop between them; no tree is built.
 ``head``, ``script``, ``style`` and ``object`` are dropped, so no metadata enters the document.
 
-Layout, from what the body holds: ``paged`` with a ``div`` of class ``page`` (PDF; page *n* is the
-*n*-th of them), else ``slides`` with a slide container (``div`` of class ``slide``, as for
+Layout: ``paged`` for a PDF whose body has a ``div`` of class ``page`` (page *n* is the *n*-th of
+them), ``slides`` for a presentation with a slide container (``div`` of class ``slide``, as for
 ``.ppt``, or ``slide-content``, as for ``.pptx``; notes are a ``div`` of class ``notes`` or
-``slide-notes``), else ``sections``. Tika 4.3.0 marks no notes of a ``.pptx`` and no slide of an
-``.odp``. In the paged and slides layouts, text outside every page or slide is not extracted: each
-run of it is one ``unsupported`` part failure at the page or slide before it.
+``slide-notes``), else ``sections``. A mail, a text document or any other type is ``sections``
+whatever its attachments hold, and an embedded document inside a PDF or a presentation gives no
+page or slide of its own. Tika 4.3.0 marks no notes of a ``.pptx`` and no slide of an ``.odp``.
+In the paged and slides layouts, text outside every page or slide is not extracted: each run of it
+is one ``unsupported`` part failure at the page or slide before it.
 
 The blocks are collected first, since the layout is known only at the end. The bounds count every
 block, so before the first one that would pass them the reader stops and records the rest as one
@@ -35,6 +37,7 @@ from brain.extraction.document_policy import (
 from brain.extraction.line_blocks_calc import SLICE_BYTES
 from brain.extraction.slices import breathe
 from brain.extraction.tika_blocks_calc import Block, Reader
+from brain.extraction.tika_policy import numbered_layout
 
 _YIELD_BLOCKS = 500
 
@@ -112,11 +115,11 @@ def _element(
     return Element("text", anchor, section, block.text)
 
 
-async def read_xhtml(body: bytes) -> Document:
-    """The document of one XHTML answer. Raises for anything that is not plain, well-formed XML
-    (the guard records ``extractor_error``)."""
+async def read_xhtml(body: bytes, essence: str) -> Document:
+    """The document of one XHTML answer about content of type ``essence``. Raises for anything that
+    is not plain, well-formed XML (the guard records ``extractor_error``)."""
     text = body.decode("utf-8")
-    reader = Reader()
+    reader = Reader(numbered_layout(essence))
     parser = DefusedXMLParser(
         target=reader, forbid_dtd=True, forbid_entities=True, forbid_external=True
     )

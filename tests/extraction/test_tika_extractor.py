@@ -228,6 +228,32 @@ async def test_a_broken_answer_with_a_healthy_tika_is_the_content(truncated: boo
     assert [r.method for r in tika.requests] == ["GET", "PUT", "GET"]
 
 
+async def test_an_upload_that_breaks_is_an_outage_even_if_tika_answers_again() -> None:
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        if head.startswith(b"GET /version "):
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\nApache Tika 4.3.0")
+            await writer.drain()
+            writer.close()
+        else:
+            writer.transport.abort()  # the body is still being sent
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        adapter = TikaExtractor(f"http://127.0.0.1:{port}")
+        with pytest.raises(ExtractorUnavailable):
+            await adapter.extract(ExtractionRequest(b"a" * 32_000_000, PDF))
+
+
+@pytest.mark.parametrize("error", [httpx.WriteError, httpx.WriteTimeout])
+async def test_a_write_failure_is_an_outage(error: type[httpx.TransportError]) -> None:
+    tika = FakeTika()
+    tika.fails = error("broken")
+    with pytest.raises(ExtractorUnavailable):
+        await guarded(tika)
+
+
 async def test_three_runs_of_500_record_nothing_and_the_fourth_extracts(world: World) -> None:
     source = await world.source()
     _, revision = await world.add(source, "a", CONTENT, media_type=PDF)

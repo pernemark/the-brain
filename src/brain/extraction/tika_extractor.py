@@ -33,7 +33,13 @@ _CONNECT_TIMEOUT_SECONDS = 10.0
 # Longer than the guard's time-out (300 s), which therefore decides.
 _EXCHANGE_TIMEOUT_SECONDS = 360.0
 _HEADERS = {"Accept-Encoding": "identity", "User-Agent": "brain-extraction"}
-_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+_NOT_SENT = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+    httpx.WriteError,
+    httpx.WriteTimeout,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -100,7 +106,7 @@ class TikaExtractor:
         if answer.status == 200:
             if answer.over_bound:
                 return ExtractionFailure("too_large")
-            return await read_xhtml(answer.body)
+            return await read_xhtml(answer.body, request.essence)
         return await self._failed(answer)
 
     async def _failed(self, answer: _Answer) -> ExtractionFailure:
@@ -152,6 +158,14 @@ class TikaExtractor:
     ) -> _Answer:
         """One request. A client of its own, so nothing is left open between jobs."""
         timeout = httpx.Timeout(_EXCHANGE_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)
+        upload_failed = False
+
+        async def trace(event: str, info: object) -> None:
+            # ``httpcore`` swallows a failed upload and fails later, reading the answer.
+            nonlocal upload_failed
+            if event.endswith((".send_request_headers.failed", ".send_request_body.failed")):
+                upload_failed = True
+
         try:
             async with (
                 httpx.AsyncClient(
@@ -165,13 +179,14 @@ class TikaExtractor:
                     self._base + path,
                     content=content,
                     headers={**_HEADERS, **(headers or {})},
+                    extensions={"trace": trace},
                 ) as response,
             ):
                 return await self._read(response, limit)
         except _NOT_SENT:
             return _Answer(None, not_sent=True)
         except httpx.HTTPError:
-            return _Answer(None)
+            return _Answer(None, not_sent=upload_failed)
 
     async def _read(self, response: httpx.Response, limit: int) -> _Answer:
         status = response.status_code

@@ -18,7 +18,18 @@ from brain.extraction.text_extractors import TextExtractor
 from brain.extraction.tika_extractor import TikaExtractor
 from brain.testing import services
 from tests.extraction.job_support import PLAIN, World, job
-from tests.extraction.tika_inputs import PDF, THREE_PAGES, corrupt_pdf, inputs, pdf
+from tests.extraction.tika_inputs import (
+    EMAIL,
+    MAIL_BODY,
+    PDF,
+    PPTX,
+    THREE_PAGES,
+    corrupt_pdf,
+    inputs,
+    mail_with,
+    pdf,
+    pptx,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -109,6 +120,42 @@ async def test_each_input_gives_its_layout_anchors_and_texts(name: str) -> None:
 )
 async def test_an_encrypted_or_corrupt_pdf_is_corrupt(content: bytes) -> None:
     assert (await extract(PDF, content)).outcome == ExtractionFailure("corrupt")
+
+
+@pytest.mark.parametrize(
+    ("media_type", "attached", "words"),
+    [(PDF, pdf(THREE_PAGES), "Alpha page text"), (PPTX, pptx(), "Title of slide 1")],
+    ids=["pdf", "pptx"],
+)
+async def test_a_mail_keeps_its_body_and_an_attachment_gives_it_no_pages(
+    media_type: str, attached: bytes, words: str
+) -> None:
+    document = (await extract(EMAIL, mail_with(media_type, attached))).outcome
+    assert not isinstance(document, ExtractionFailure)
+    assert document.layout == "sections"
+    assert {anchor_text(e.anchor) for e in document.elements} == {"section=0"}
+    texts = [e.text for e in document.elements]
+    assert MAIL_BODY in texts
+    assert words in texts
+    assert document.part_failures == ()
+
+
+@pytest.mark.parametrize(
+    ("media_type", "content", "anchors"),
+    [
+        (PDF, pdf(("Outer page",), attach=pdf(THREE_PAGES)), {"page=1"}),
+        (PPTX, pptx(attach=pptx()), {"slide=1", "slide=2", "slide=3"}),
+    ],
+    ids=["pdf", "pptx"],
+)
+async def test_an_embedded_document_adds_no_page_or_slide(
+    media_type: str, content: bytes, anchors: set[str]
+) -> None:
+    document = (await extract(media_type, content)).outcome
+    assert not isinstance(document, ExtractionFailure)
+    assert {anchor_text(e.anchor) for e in document.elements} == anchors
+    own = "Outer page" if media_type == PDF else "Title of slide 1"
+    assert [e.text for e in document.elements].count(own) == 1
 
 
 async def test_the_job_extracts_with_the_production_adapters(world: World) -> None:

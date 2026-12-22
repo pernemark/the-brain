@@ -145,7 +145,12 @@ class _Table:
 class Reader:
     """The parser target: it collects the blocks of the body."""
 
-    def __init__(self) -> None:
+    def __init__(self, numbered: str | None) -> None:
+        """``numbered`` is ``paged`` or ``slides`` when the document has pages or slides of its
+        own (``tika_policy.numbered_layout``); otherwise no ``div`` is read as one."""
+        self._numbered = numbered
+        self._embedded = 0  # open ``package-entry`` wrappers
+        self._attached = False  # an attachment began: what follows is not the document's
         self.blocks: list[Block] = []
         self.cut: Block | None = None
         self.pages = 0
@@ -173,35 +178,53 @@ class Reader:
             self._table.start(name)
             self._frames.append((name, "table"))
             return
-        self._frames.append((name, self._open(name, attrib.get("class", ""))))
+        self._frames.append((name, self._open(name, attrib)))
 
-    def _open(self, name: str, classes: str) -> object:
+    def _open(self, name: str, attrib: Mapping[str, str]) -> object:
         """What closing this element has to undo."""
         if name == "table":
             self._flush()
             self._table = _Table()
             return "table"
         if name == "div":
-            names = set(classes.split())
-            if "page" in names:
-                self._flush()
-                self.pages += 1
-                outer, self._page = self._page, self.pages
-                return ("page", outer)
-            if names & _SLIDE_CLASSES and self._slide is None:
-                self._flush()
-                self.slides += 1
-                self._slide = self.slides
-                return ("slide",)
-            if names & _NOTES_CLASSES and self.slides and not self._notes:
-                self._flush()
-                outer_slide, self._slide = self._slide, self._slide or self.slides
-                self._notes = True
-                return ("notes", outer_slide)
+            role = self._open_container(set(attrib.get("class", "").split()), attrib)
+            if role is not None:
+                return role
         if name in _BLOCKS:
             self._flush()
             self._kinds.append(_HEADINGS.get(name))
             return "block"
+        return None
+
+    def _open_container(self, classes: set[str], attrib: Mapping[str, str]) -> object:
+        """A page, slide or notes ``div`` of the document itself. One inside a page or slide, or
+        of an embedded document, is not one: its text is handled as the text around it."""
+        outside = self._page is None and self._slide is None
+        if "package-entry" in classes:
+            self._flush()
+            self._kinds.append(None)
+            self._embedded += 1
+            return "embedded"
+        if "embedded" in classes and attrib.get("source") == "attachment" and outside:
+            self._attached = True
+        own = not self._embedded and not self._attached
+        if self._numbered == "paged" and "page" in classes and own and self._page is None:
+            self._flush()
+            self.pages += 1
+            self._page = self.pages
+            return "page"
+        if self._numbered != "slides":
+            return None
+        if classes & _SLIDE_CLASSES and own and self._slide is None:
+            self._flush()
+            self.slides += 1
+            self._slide = self.slides
+            return "slide"
+        if classes & _NOTES_CLASSES and own and self.slides and not self._notes:
+            self._flush()
+            outer, self._slide = self._slide, self._slide or self.slides
+            self._notes = True
+            return ("notes", outer)
         return None
 
     def end(self, tag: str) -> None:
@@ -222,9 +245,12 @@ class Reader:
         self._flush()
         if role == "block":
             self._kinds.pop()
-        elif type(role) is tuple and role[0] == "page":
-            self._page = role[1]
-        elif type(role) is tuple and role[0] == "slide":
+        elif role == "embedded":
+            self._kinds.pop()
+            self._embedded -= 1
+        elif role == "page":
+            self._page = None
+        elif role == "slide":
             self._slide = None
         elif type(role) is tuple:
             self._slide, self._notes = role[1], False
