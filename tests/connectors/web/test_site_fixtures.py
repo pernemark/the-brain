@@ -119,7 +119,7 @@ async def test_ids_do_not_depend_on_crawl_order() -> None:
     assert available(first) != available(second)  # the crawl orders differ
     home = f"{SITE}/"  # its body (the link list) follows the link order; its id does not
 
-    def by_id(d: connector_api.Discovery) -> dict[str, tuple[str, str | None]]:
+    def by_id(d: connector_api.Discovery) -> dict[str, tuple[str | None, str | None]]:
         return {
             i.ref.external_id: (i.ref.path, i.ref.source_revision)
             for i in d.items
