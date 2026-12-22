@@ -21,6 +21,9 @@ Rules:
   value a connector returns passes the core's one predicate with the core's bounds
   (``brain.core.text_policy``), and no ``change_key`` starts with ``refused:``; the message names
   the field and the scenario's id, never the text.
+- ``scenario``: besides a malformed scenario, its source must carry no known-items view of its own:
+  the kit gives every connector call a view built from the changes reported so far, with the
+  catalog's kind rules, applied after a page and its replay (``connector_contract_known``).
 - ``changes``: ``changes`` raises nothing.
 - ``namespaces-declared``: ``principal_namespaces`` is a frozenset of valid names, none reserved.
 - ``replay-changes`` / ``replay-keys``: a checkpoint replayed gives the same changes, with the
@@ -73,11 +76,12 @@ Rules:
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from brain.core.connector_api import Change, Checkpoint, Connector, Source
+from brain.core.connector_api import Change, Checkpoint, Connector, KnownItems, Source
 from brain.testing import connector_contract_discovery as discovery_rules
 from brain.testing.connector_contract_checks import Checks, ContractFailure, declared
+from brain.testing.connector_contract_known import KitView
 from brain.testing.connector_contract_replay import (
     MAX_PAGES,
     changes_page,
@@ -142,6 +146,7 @@ async def _drain(
     source: Source,
     checkpoint: Checkpoint | None,
     named: frozenset[str],
+    view: KitView,
 ) -> tuple[list[Change], Checkpoint | None]:
     """Every change since ``checkpoint``, each page replayed on a fresh connector."""
     found: list[Change] = []
@@ -155,6 +160,7 @@ async def _drain(
         if [c.change_key for c in changes] != [c.change_key for c in replay]:
             raise ContractFailure("replay-keys", "a replayed checkpoint gave other change keys")
         found.extend(changes)
+        view.apply(changes)  # after the page and its replay, as the engine commits a batch
         if complete:
             return found, next_checkpoint
         if checkpoint is not None and next_checkpoint.value == checkpoint.value:
@@ -194,8 +200,12 @@ async def run_contract(
         raise ContractFailure("scenario", "a scenario needs at least one step")
     if type(scenario.snapshot) is not bool:
         raise ContractFailure("scenario", "a scenario's snapshot flag must be a bool")
+    if scenario.source.known.available:
+        raise ContractFailure("scenario", "a scenario's source may not carry its own known items")
+    view = KitView()
+    source = replace(scenario.source, known=KnownItems(scenario.source.id, view))
     namespaces = declared(make_connector())
-    checks = Checks(scenario.source, namespaces, _named(scenario))
+    checks = Checks(source, namespaces, _named(scenario))
     checkpoint: Checkpoint | None = None
     total = 0
     kinds: set[str] = set()
@@ -203,9 +213,7 @@ async def run_contract(
     for step in scenario.steps:
         await _maybe_await(step.apply())
         start = checkpoint
-        changes, checkpoint = await _drain(
-            make_connector, scenario.source, checkpoint, checks.named
-        )
+        changes, checkpoint = await _drain(make_connector, source, checkpoint, checks.named, view)
         history.append((start, changes))
         total += len(changes)
         kinds.update(c.kind for c in changes)
@@ -221,7 +229,7 @@ async def run_contract(
     final = scenario.steps[-1]
     discovered = await discovery_rules.discovery(checks, make_connector(), final)
     replay = check_replay_present if scenario.snapshot else check_replay_earlier
-    await replay(make_connector, scenario.source, history, checks.named)
+    await replay(make_connector, source, history, checks.named)
     if total and (checks.fetched == 0 or checks.evidence == 0):
         raise ContractFailure(
             "vacuous", "changes were reported but no item was fetched or no evidence checked"
