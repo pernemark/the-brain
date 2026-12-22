@@ -211,7 +211,12 @@ jobs:
       - name: Mypy (strict)
         run: uv run mypy
       - name: Pytest
-        run: uv run pytest
+        run: uv run pytest --durations=0 --durations-min=0 -rs --junitxml=junit-full.xml 2>&1 | tee pytest-full.log; exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-full
+          path: junit-full.xml
       - name: Agent framework tests
         run: uv run python -m pytest scripts/agents/tests -q
       # Fails on any advisory not in audit-allowlist.toml, on a malformed allowlist entry, and on
