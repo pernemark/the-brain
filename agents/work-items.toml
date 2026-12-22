@@ -612,6 +612,16 @@ lane = "connector/github"
 depends = ["M05-14", "M05-4", "M05-10", "M05-11", "M05-12", "M05-13"]
 title = "fix(connector/github): list from the last synced head after a default-branch switch"
 
+# From the PR #317 Architect review, ruling 1 (docs/work/M05-16.md): rule (a), the repository key
+# decides whether permissions() is read after a visibility change.
+[[item]]
+key = "M05-16"
+issue = 333
+lane = "connector/github"
+depends = ["M05-12", "M05-15"]
+security_critical = true
+title = "fix(connector/github): chain the repository change key so a returning state applies"
+
 # ---- M06 -------------------------------------------------------------------------------
 
 [[item]]
@@ -957,6 +967,16 @@ lane = "relationships"
 depends = ["M09-8", "M09-9", "M09-11"]
 title = "test(relationships): related follows links across sources with conflicting evidence"
 
+# Two confirmed M09-9 defects (PR #313 Architect review; PR #322): candidates lost when content
+# goes A, B, A, and reviews lost at the next revision (docs/work/M09-13.md).
+[[item]]
+key = "M09-13"
+issue = 331
+lane = "relationships"
+depends = ["M09-8", "M09-9"]
+shared = ["migrations/"]
+title = "fix(relationships): inference keeps candidates and reviews across revisions"
+
 # ---- M10 -------------------------------------------------------------------------------
 
 [[item]]
@@ -978,7 +998,8 @@ title = "feat(api): result envelope with citations, anchors and D4 warnings"
 key = "M10-3"
 issue = 105
 lane = "api"
-depends = ["M10-2", "M08-6", "M12-10", "M10-10", "M10-11"]
+# M08-9: `search_documents` answers `IndexStale` until the generation names exist (PR #314).
+depends = ["M10-2", "M08-6", "M08-9", "M12-10", "M10-10", "M10-11"]
 title = "feat(api): search operation with filters and limit over permission-filtered search"
 
 [[item]]
@@ -1212,6 +1233,16 @@ lane = "permissions"
 depends = ["M12-12"]
 security_critical = true
 title = "test(permissions): retired-collection sync test accepts an absent or invisible new item"
+
+# From the PR #320 Agent and Security reviews (docs/work/M12-15.md): rule (a), the stored
+# collection decides whether an item is retired and invisible.
+[[item]]
+key = "M12-15"
+issue = 332
+lane = "core"
+depends = ["M12-13"]
+security_critical = true
+title = "fix(core): reconcile applies a change of collection alone"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
