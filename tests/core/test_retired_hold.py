@@ -350,6 +350,23 @@ async def test_retire_during_write_reconcile_checks_again(hold: HoldRig) -> None
     assert (await hold.counts())["retired"] == 3
 
 
+async def test_retire_during_write_gone_item_is_deleted(hold: HoldRig) -> None:
+    """Reconcile's own fetch found the item gone before the retire: an observed deletion (D13)."""
+    collection = await hold.collection_id("A")
+    hold.quietly(lambda: hold.edit(A1))
+
+    async def gone_then_retired() -> None:
+        hold.quietly(lambda: hold.rig.backend.delete(A1))
+        await hold.retire()
+
+    await reconcile_between(hold.rig, "fetch", gone_then_retired)
+    assert await hold.deleted(A1)
+    assert await hold.stored_in(A1) == collection
+    assert not await hold.deleted(A2_PUBLIC)
+    counts = await hold.counts()
+    assert (counts["deleted"], counts["retired"]) == (1, 1)
+
+
 async def test_retire_during_write_reinstated_before_the_write(hold: HoldRig) -> None:
     """(e) Held at ``_unit``, live once locked: nothing was read, so no older grant stays."""
     await hold.retire()
