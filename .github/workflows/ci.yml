@@ -136,11 +136,69 @@ jobs:
         if: always()
         run: docker compose --profile tools down -v
 
-  ci:
-    name: ci
-    needs: compose-smoke
+  # The shard matrix, read from the one shard map (scripts/dev/ci-shards.toml). Plain Python, no
+  # dependencies.
+  plan:
+    name: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shard matrix from scripts/dev/ci-shards.toml
+        id: matrix
+        run: |
+          set -euo pipefail
+          echo "matrix=$(python3 scripts/dev/ci_shards.py matrix)" >>"$GITHUB_OUTPUT"
+
+  # Lint, types, the agent framework tests, the dependency audit and the shard coverage check. No
+  # service containers.
+  static:
+    name: static
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: python -m pip install "uv==0.11.32"
+      - name: Sync locked dependencies
+        run: uv sync --locked
+      - name: Ruff lint
+        run: uv run ruff check .
+      - name: Ruff format check
+        run: uv run ruff format --check .
+      - name: Mypy (strict)
+        run: uv run mypy
+      # scripts/dev is outside `testpaths`, so its test is named here.
+      - name: Shard map tests
+        run: uv run python -m pytest scripts/dev/test_ci_shards.py -q
+      # Every test id of the whole suite is in exactly one shard of the map (M01-10).
+      - name: Every test is in exactly one shard
+        run: uv run python scripts/dev/ci_shards.py check
+      - name: Agent framework tests
+        run: uv run python -m pytest scripts/agents/tests -q
+      # Fails on any advisory not in audit-allowlist.toml, on a malformed allowlist entry, and on
+      # any audit error (for example the advisory service being unreachable): it fails closed.
+      - name: Dependency audit
+        run: uv run python scripts/dev/audit.py
+
+  # One job per shard of the matrix, each on its own runner with its own service containers and
+  # stand-ins. The job names are `tests-<slug>`; none is named `ci`.
+  tests:
+    name: ${{ matrix.name }}
+    needs: plan
+    runs-on: ubuntu-latest
+    # Measured (M01-10, docs/status.md): the slowest shard job, `memmix`, took 385 s and at worst about
+    # 560 s (its test alone was 462 s on a slow runner). 25 minutes is more than twice that, and a
+    # shard over 15 minutes means the map needs rebalancing (scripts/dev/ci-shards.toml).
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     # Throwaway service containers for the backend tests (spec section 9). Every credential below is
     # a fixed, synthetic value for these containers only. They are not secrets, are never used by
     # the service settings or the dev Compose stack, and protect nothing.
@@ -189,12 +247,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # The Samba, Tika and Zoekt stand-ins for the backend tests (M04-9): from compose.yaml, under a
-      # project of their own with ephemeral loopback ports and a password file in a temporary
-      # directory. Their BRAIN_TEST_* variables go to the environment of the later steps.
+      # project of this run and shard with ephemeral loopback ports and a password file in a
+      # temporary directory. Their BRAIN_TEST_* variables go to the environment of the later steps.
       - name: Start the Samba, Tika and Zoekt stand-ins
         run: |
           set -euo pipefail
-          scripts/dev/test-services.sh up "ci${GITHUB_RUN_ID}" | sed -n 's/^export \(BRAIN_TEST_[A-Z_]*\)=\(.*\)$/\1=\2/p' >>"$GITHUB_ENV"
+          scripts/dev/test-services.sh up "ci${GITHUB_RUN_ID}-${{ matrix.slug }}" | sed -n 's/^export \(BRAIN_TEST_[A-Z_]*\)=\(.*\)$/\1=\2/p' >>"$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -204,20 +262,40 @@ jobs:
         run: uv sync --locked
       - name: Stand-ins answer
         run: scripts/dev/check-test-env.sh
-      - name: Ruff lint
-        run: uv run ruff check .
-      - name: Ruff format check
-        run: uv run ruff format --check .
-      - name: Mypy (strict)
-        run: uv run mypy
+      # No `|| true`: pytest exits 5 when it collects nothing, and then the job
+      # fails.
       - name: Pytest
-        run: uv run pytest
-      - name: Agent framework tests
-        run: uv run python -m pytest scripts/agents/tests -q
-      # Fails on any advisory not in audit-allowlist.toml, on a malformed allowlist entry, and on
-      # any audit error (for example the advisory service being unreachable): it fails closed.
-      - name: Dependency audit
-        run: uv run python scripts/dev/audit.py
+        env:
+          SHARD_ARGS: ${{ matrix.args }}
+        run: |
+          set -euo pipefail
+          : "${SHARD_ARGS:?the shard has no pytest selection}"
+          uv run pytest $SHARD_ARGS -rs --durations=30 \
+            --junitxml="$RUNNER_TEMP/junit-${{ matrix.slug }}.xml"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-${{ matrix.slug }}
+          path: ${{ runner.temp }}/junit-${{ matrix.slug }}.xml
+          retention-days: 14
       - name: Remove the stand-ins
         if: always()
-        run: scripts/dev/test-services.sh down "ci${GITHUB_RUN_ID}"
+        run: scripts/dev/test-services.sh down "ci${GITHUB_RUN_ID}-${{ matrix.slug }}"
+
+  # The gate: the one check named `ci` that branch protection and the merge gate read. It runs even
+  # when a needed job failed, was cancelled or was skipped, and is green only if every one of them
+  # succeeded (a skipped `ci` would pass for a required check).
+  ci:
+    name: ci
+    if: always()
+    needs: [plan, static, tests, compose-smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every needed job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'length == 4 and all(.[]; .result == "success")' >/dev/null
