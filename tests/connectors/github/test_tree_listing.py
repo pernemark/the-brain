@@ -10,7 +10,6 @@ that names ``https://other.test/x.git`` (never reached).
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -158,9 +157,7 @@ def _raw_mode_expected() -> set[str]:
     return {"available"} if (git_version() or ())[:2] == (2, 43) else {"available", "refused"}
 
 
-async def test_mode_100664_available(
-    tmp_path: Path, record_property: Callable[[str, object], None]
-) -> None:
+async def test_mode_100664_available(tmp_path: Path) -> None:
     _head, blob = await kinds_repository(tmp_path / "r.git")
     built = rig(tmp_path, checks=1)
     found = items_of(await built.connector.discover(built.source), 1001)
@@ -184,7 +181,6 @@ async def test_mode_100664_available(
         assert fetched.source_revision == f"git:{blob}"
         assert fetched.content == b"group writable\n"
     version = ".".join(map(str, git_version() or ()))
-    record_property("raw_mode_100664", f"{outcome} on git {version}")
     print(f"raw mode 100664: {outcome} on git {version}")
     assert outcome in _raw_mode_expected(), f"raw mode 100664: {outcome} on git {version}"
 
