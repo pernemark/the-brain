@@ -39,13 +39,31 @@ async def lock(conn: psycopg.AsyncConnection[Any], source_id: UUID, now: datetim
 
 
 async def save(
-    conn: psycopg.AsyncConnection[Any], source_id: UUID, value: str, now: datetime
+    conn: psycopg.AsyncConnection[Any],
+    source_id: UUID,
+    value: str,
+    now: datetime,
+    *,
+    pass_partial: bool | None = None,
 ) -> None:
-    """Move the checkpoint. The caller holds the lock and commits it with the items it covers."""
+    """Move the checkpoint. The caller holds the lock and commits it with the items it covers.
+    ``pass_partial`` (migration 0018) is written with it; None leaves it as it is."""
     await conn.execute(
-        "UPDATE sync_checkpoints SET checkpoint = %s, updated_at = %s WHERE source_id = %s",
-        (Jsonb(value), now, source_id),
+        "UPDATE sync_checkpoints SET checkpoint = %s, updated_at = %s, "
+        "pass_partial = COALESCE(%s, pass_partial) WHERE source_id = %s",
+        (Jsonb(value), now, pass_partial, source_id),
     )
+
+
+async def pass_partial(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> bool:
+    """Whether a committed batch of the sync pass in progress was partial. The caller holds the
+    lock, so the row exists."""
+    cursor = await conn.execute(
+        "SELECT pass_partial FROM sync_checkpoints WHERE source_id = %s", (source_id,)
+    )
+    row = await cursor.fetchone()
+    assert row is not None  # the caller locked it
+    return bool(row[0])
 
 
 async def peek(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> str | None:
