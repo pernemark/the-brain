@@ -20,7 +20,7 @@ AConn = psycopg.AsyncConnection[Any]
 _KEYS = (
     'WITH k AS (SELECT DISTINCT c.external_id COLLATE "C" AS key FROM collections c '
     "JOIN sources s ON s.id = c.source_id AND s.enabled AND s.connector_type = 'jira' "
-    "WHERE c.retired_at IS NULL AND c.external_id COLLATE \"C\" ~ '^[A-Z][A-Z0-9_]{1,9}$') "
+    "WHERE c.external_id COLLATE \"C\" ~ '^[A-Z][A-Z0-9_]{1,9}$') "
     "SELECT coalesce(array_agg(key ORDER BY key), '{}'), "
     "encode(sha256(convert_to(coalesce(string_agg(key, E'\\n' ORDER BY key), ''), 'UTF8')), "
     "'hex') FROM k"

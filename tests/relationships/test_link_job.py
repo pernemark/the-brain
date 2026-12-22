@@ -17,8 +17,9 @@ import pytest
 
 from brain.config import Settings
 from brain.core.engine_env import Env
+from brain.permissions import collection_states
 from brain.references import MAX_SQL_BYTES, Parsed
-from brain.relationships import link_job, link_parse, store, vocabulary_policy
+from brain.relationships import link_job, link_parse, link_store, store, vocabulary_policy
 from brain.relationships.claims import RevisionRef
 from brain.testing import services
 from brain.testing.fake_content_store import FakeContentStore
@@ -361,6 +362,36 @@ async def test_what_makes_a_revision_pending(
     assert await world.keys(one) == set()
     monkeypatch.setattr(link_job, "METHOD_VERSION", 2)
     assert await pending() == {one_rev, two_rev}
+
+
+async def test_retired_tracker_collection_changes_nothing(world: LinkWorld) -> None:
+    jira = await world.connector("jira")
+    collection = await world.collection(jira, "ABC")
+    issue, _ = await world.page(jira, "ABC/ABC-12", "i\n", collection=collection)
+    repo = await world.connector()
+    page, _ = await world.page(repo, "org/repo/a.md", "see ABC-12\n", media_type=MARKDOWN)
+    await world.sync(jira, repo)
+    assert await world.target(page, "issue:ABC-12") == issue
+
+    async def keys() -> tuple[frozenset[str], str]:
+        async with world.connect() as conn:
+            return await link_store.tracker_keys(conn)
+
+    before, keys_before = await world.snapshot(), await keys()
+    async with world.connect() as conn:
+        assert await collection_states.retire(conn, collection) is not None
+    assert await keys() == keys_before
+    assert keys_before[0] == {"ABC"}
+    async with world.connect() as conn:
+        pending = await link_store.pending_page(
+            conn, repo, None, keys_digest=keys_before[1], method_version=1, limit=5
+        )
+    assert pending == []
+    await world.link(repo)
+    assert await world.snapshot() == before
+    newer, _ = await world.page(repo, "org/repo/b.md", "see ABC-13\n", media_type=MARKDOWN)
+    await world.sync(repo)
+    assert await world.keys(newer) == {"issue:ABC-13"}
 
 
 async def test_a_stale_revision_writes_no_row(
