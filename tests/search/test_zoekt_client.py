@@ -1,0 +1,282 @@
+"""The Zoekt client, the reading of its answers and the settings (M08-5 criteria 9 and 11)."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import copy
+import json
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from brain.config import Settings
+from brain.search import zoekt_answer_calc as answers
+from brain.search import zoekt_client
+from brain.search.search_errors import CodeIndexRejected, CodeIndexUnavailable, SearchError
+from brain.search.zoekt_client import ZoektClient
+from tests.search import code_support as c
+
+pytestmark = pytest.mark.anyio
+
+SETTINGS = Settings(zoekt_url="http://127.0.0.1:1")
+SOURCE = UUID(int=9)
+NAME = c.repository_name(SOURCE, 1)
+SNAPSHOT = "a" * 64
+CANARY = "LEAK-CANARY-001"
+
+
+# --- settings ------------------------------------------------------------------------------------
+
+
+def test_the_settings_are_unset_by_default() -> None:
+    settings = Settings()
+    assert settings.zoekt_url is None
+    assert settings.zoekt_spool_dir is None
+    assert not ZoektClient(settings).configured
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"zoekt_url": "http://user:s3cr3t-pw@127.0.0.1"},
+        {"zoekt_url": "http://s3cr3t-pw@127.0.0.1"},
+        {"zoekt_url": "http://127.0.0.1?s3cr3t-pw"},
+        {"zoekt_url": "http://127.0.0.1#s3cr3t-pw"},
+        {"zoekt_url": "ftp://127.0.0.1"},
+        {"zoekt_url": "file:///data/index"},
+        {"zoekt_url": ""},
+        {"zoekt_spool_dir": "spool"},
+        {"zoekt_spool_dir": "../spool"},
+    ],
+)
+def test_refused_settings(values: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError) as caught:
+        Settings(**values)
+    assert "s3cr3t-pw" not in str(caught.value)
+
+
+def test_accepted_settings() -> None:
+    url = "https://zoekt.example.test:6070"
+    settings = Settings(zoekt_url=url, zoekt_spool_dir=Path("/data/spool"))
+    assert "zoekt.example" not in repr(settings)
+    client = ZoektClient(settings)
+    assert client.configured
+    assert repr(client) == "<ZoektClient>"
+
+
+# --- answers -------------------------------------------------------------------------------------
+
+
+def one(*chunks: Any) -> answers.FileMatch | None:
+    found = answers.file_matches(c.answer(c.file_match(NAME, SNAPSHOT, "a", *chunks)), 10)
+    return found[0] if found else None
+
+
+def lines(*chunks: Any) -> list[tuple[int, int, str]]:
+    found = one(*chunks)
+    assert found is not None
+    return [(line.start, line.end, line.text) for line in found.lines]
+
+
+def test_the_lines_of_a_file() -> None:
+    assert lines(c.chunk(b"needle\r\n", 3), c.chunk(b"a\nneedle", 7, 2)) == [
+        (3, 3, "needle\r"),
+        (7, 8, "a\nneedle"),
+    ]
+    assert lines(c.chunk(b"\xff needle\n")) == [(1, 1, "\ufffd needle")]
+
+
+def test_at_most_five_chunks() -> None:
+    assert len(lines(*(c.chunk(b"needle\n", number) for number in range(1, 9)))) == 5
+
+
+def test_a_long_line_is_cut_around_its_match() -> None:
+    text = "å" * 3000 + "needle" + "z" * 3000
+    ((start, end, cut),) = lines(c.chunk(text.encode(), 4, 6000))
+    assert (start, end, len(cut)) == (4, 4, answers.MAX_SNIPPET_CHARS)
+    assert "needle" in cut
+    assert cut in text
+    ((start, end, cut),) = lines(c.chunk(b"a\n" * 1500 + b"needle\n", 1, 3000))
+    assert cut.endswith("needle")
+    assert end == 1501
+    assert end - start == cut.count("\n")
+
+
+def test_a_match_in_the_path_has_no_lines() -> None:
+    assert lines(c.chunk(b"src/needle.txt", by_name=True)) == []
+
+
+def test_the_text_zoekt_keeps_for_an_unindexed_file_is_no_match() -> None:
+    held = b"NOT-INDEXED: contains binary content"
+    assert one(c.chunk(held)) is None
+    assert lines(c.chunk(held), c.chunk(b"a", by_name=True)) == []
+
+
+def test_no_repr_shows_what_was_found() -> None:
+    found = one(c.chunk(CANARY.encode()))
+    assert found is not None
+    assert CANARY not in repr(found) + repr(found.lines)
+
+
+def test_the_budget_bounds_the_candidates() -> None:
+    files = [c.file_match(NAME, SNAPSHOT, str(number)) for number in range(5)]
+    assert [match.name for match in answers.file_matches(c.answer(*files), 2)] == ["0", "1"]
+
+
+def test_a_repository_in_two_shards_has_both_versions() -> None:
+    entry = c.listing({NAME: "a"})["List"]["Repos"] + c.listing({NAME: "b"})["List"]["Repos"]
+    assert answers.versions({"List": {"Repos": entry}}) == {NAME: {"a", "b"}}
+    assert answers.versions({"List": {"Repos": None}}) == {}
+
+
+def _set(*path: Any, value: Any) -> Callable[[dict[str, Any]], Any]:
+    def change(found: dict[str, Any]) -> Any:
+        place: Any = found
+        for key in path[:-1]:
+            place = place[key]
+        place[path[-1]] = value
+        return found
+
+    return change
+
+
+FILE = ("Result", "Files", 0)
+CHUNK = (*FILE, "ChunkMatches", 0)
+BROKEN: dict[str, Callable[[dict[str, Any]], Any]] = {
+    "not an object": lambda _: [],
+    "null": lambda _: None,
+    "no result": lambda _: {},
+    "result list": _set("Result", value=[]),
+    "files object": _set("Result", "Files", value={}),
+    "file string": _set(*FILE, value=CANARY),
+    "name number": _set(*FILE, "FileName", value=1),
+    "repository missing": _set(*FILE, "Repository", value=None),
+    "version number": _set(*FILE, "Version", value=1),
+    "chunks object": _set(*FILE, "ChunkMatches", value={"a": 1}),
+    "chunk string": _set(*CHUNK, value="x"),
+    "content not base64": _set(*CHUNK, "Content", value=CANARY + "!"),
+    "content list": _set(*CHUNK, "Content", value=[]),
+    "by name not a bool": _set(*CHUNK, "FileName", value=0),
+    "line zero": _set(*CHUNK, "ContentStart", "LineNumber", value=0),
+    "line bool": _set(*CHUNK, "ContentStart", "LineNumber", value=True),
+    "line float": _set(*CHUNK, "ContentStart", "LineNumber", value=1.0),
+    "line too large": _set(*CHUNK, "ContentStart", "LineNumber", value=10**8),
+    "offset negative": _set(*CHUNK, "ContentStart", "ByteOffset", value=-1),
+    "no place": _set(*CHUNK, "ContentStart", value=None),
+    "match before the chunk": _set(*CHUNK, "Ranges", 0, "Start", "ByteOffset", value=1),
+    "match after the chunk": _set(*CHUNK, "Ranges", 0, "Start", "ByteOffset", value=999),
+}
+
+
+@pytest.mark.parametrize("case", BROKEN)
+def test_another_form_is_refused_as_a_whole(case: str) -> None:
+    whole = c.answer(c.file_match(NAME, SNAPSHOT, CANARY), c.file_match(NAME, SNAPSHOT, "b"))
+    with pytest.raises(CodeIndexRejected) as caught:
+        answers.file_matches(BROKEN[case](copy.deepcopy(whole)), 10)
+    assert str(caught.value) == CodeIndexRejected.text
+    assert caught.value.__context__ is None
+
+
+# --- requests ------------------------------------------------------------------------------------
+
+
+async def search(transport: httpx.AsyncBaseTransport) -> list[answers.FileMatch]:
+    client = ZoektClient(SETTINGS, transport)
+    try:
+        return await client.search("needle")
+    finally:
+        await client.aclose()
+
+
+async def test_the_request() -> None:
+    tapped = c.scripted(c.answer(c.file_match(NAME, SNAPSHOT, "a")))
+    assert [match.name for match in await search(tapped)] == ["a"]
+    (sent,) = tapped.exchanges
+    assert (sent.method, sent.path) == ("POST", "/api/search")
+    assert sent.request == {
+        "Q": "needle",
+        "Opts": {"MaxDocDisplayCount": 500, "ChunkMatches": True, "MaxWallTime": 10_000_000_000},
+    }
+
+
+async def test_only_the_repositories_of_the_source_are_listed() -> None:
+    other = c.repository_name(UUID(int=8), 1)
+    tapped = c.scripted(listed={NAME: SNAPSHOT, other: SNAPSHOT, "github.com/x/y": "HEAD"})
+    client = ZoektClient(SETTINGS, tapped)
+    assert await client.snapshots(SOURCE) == {"r1": {SNAPSHOT}}
+    await client.aclose()
+    assert tapped.exchanges[0].request == {"Q": f"r:^brain-({SOURCE})-r[0-9]+$"}
+
+
+async def test_an_unset_url_makes_no_request() -> None:
+    client = ZoektClient(Settings())
+    with pytest.raises(CodeIndexUnavailable):
+        await client.search("needle")
+    await client.aclose()
+
+
+def raising(error: Exception) -> httpx.MockTransport:
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise error
+
+    return httpx.MockTransport(handle)
+
+
+def answering(status: int, content: bytes, **headers: str) -> httpx.MockTransport:
+    return httpx.MockTransport(lambda _: httpx.Response(status, content=content, headers=headers))
+
+
+GOOD = json.dumps(c.answer(c.file_match(NAME, SNAPSHOT, CANARY))).encode()
+FAILURES: dict[str, tuple[httpx.MockTransport, type[SearchError]]] = {
+    "connect": (raising(httpx.ConnectError(CANARY)), CodeIndexUnavailable),
+    "time-out": (raising(httpx.ReadTimeout(CANARY)), CodeIndexUnavailable),
+    "500": (answering(500, GOOD), CodeIndexUnavailable),
+    "418": (answering(418, GOOD), CodeIndexRejected),
+    "400": (answering(400, b'{"Error":"' + CANARY.encode() + b'"}'), CodeIndexRejected),
+    "redirect": (answering(302, GOOD, Location="http://127.0.0.1:2/"), CodeIndexRejected),
+    "malformed": (answering(200, GOOD[:-1]), CodeIndexRejected),
+    "not UTF-8": (answering(200, b'"\xff' + CANARY.encode()), CodeIndexRejected),
+    "nested": (answering(200, b"[" * 100_000 + CANARY.encode()), CodeIndexRejected),
+    "nested object": (answering(200, b'{"a":' * 100_000), CodeIndexRejected),
+}
+
+
+@pytest.mark.parametrize("case", FAILURES)
+async def test_each_failure_is_one_fixed_error(case: str) -> None:
+    transport, expected = FAILURES[case]
+    with pytest.raises(expected) as caught:
+        await search(transport)
+    assert str(caught.value) == expected.text
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
+async def test_an_oversized_answer_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(zoekt_client, "MAX_RESPONSE_BYTES", len(GOOD))
+    assert await search(answering(200, GOOD))
+    monkeypatch.setattr(zoekt_client, "MAX_RESPONSE_BYTES", len(GOOD) - 1)
+    with pytest.raises(CodeIndexRejected):
+        await search(answering(200, GOOD))
+
+
+async def test_a_slow_answer_ends_in_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def drip() -> AsyncIterator[bytes]:
+        while True:
+            yield b" "
+            await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(zoekt_client, "QUERY_TIMEOUT", 0.1)
+    monkeypatch.setattr(zoekt_client, "_TRANSFER_TIMEOUT", 0.1)
+    async with asyncio.timeout(5):
+        with pytest.raises(CodeIndexUnavailable):
+            await search(httpx.MockTransport(lambda _: httpx.Response(200, content=drip())))
+
+
+def test_the_recorded_form_is_base64() -> None:
+    assert base64.b64decode(c.chunk(b"needle\n")["Content"]) == b"needle\n"

@@ -332,6 +332,22 @@ Exit codes: `0` success (`check`: ok); `1` a failure (the error's class name on 
 the switch; `2` usage or settings; `3` another rebuild or check runs, or index jobs kept the index too long; `4` `check`
 found the index not ok.
 
+## Code search (M08-5)
+
+The `code_index` job gives each repository's current files (the catalog's live, fetched revisions, read from the Git mirror by
+blob id) to the Zoekt indexer as a tar archive in the spool, and `brain.search.code_search.search_code` searches them. Zoekt has
+no authentication and returns every file to any caller: keep it on the internal network, and give the spool and index to the
+worker and the indexer only.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_ZOEKT_URL` | unset | Base URL of the Zoekt web server (`http` or `https`, no credentials, query or fragment). Unset: no code is indexed and a code search is empty. Compose sets `http://zoekt:6070` on `brain` and `worker` |
+| `BRAIN_ZOEKT_SPOOL_DIR` | unset | Absolute path of the indexer's spool, on the worker only. Unset: no code is indexed. Compose sets `/data/spool` on `worker` |
+
+Left out of the index: a file over 1 MiB or `BRAIN_MAX_ITEM_BYTES`, a path that is not UTF-8, a file whose blob the mirror lacks, and
+what would take an archive over 1 GiB. Zoekt itself indexes only the path of a file with a NUL byte, of fewer than 3 bytes or of more
+than 20 000 distinct trigrams. The tests need `BRAIN_TEST_ZOEKT_URL` and `BRAIN_TEST_ZOEKT_SPOOL_DIR` (see the stand-ins below).
+
 ## Tika extraction (M07-4)
 
 | Variable | Default | Meaning |
@@ -420,7 +436,7 @@ docker compose down -v                           # stop and delete the stack's d
   content store bucket and exits 0; `brain` starts after it. `migrate` is a one-shot that runs `python -m brain.core.migrate upgrade`
   from the image (idempotent) and exits 0.
 - `worker` (M08-10) is `python -m brain.worker` from the same image, user, read-only root and secrets as `brain`, with no published
-  port and only `BRAIN_DATABASE_HOST`, `BRAIN_CONTENT_STORE_ENDPOINT`, `BRAIN_TIKA_ENDPOINT` and `BRAIN_GIT_MIRROR_DIR` set. It starts
+  port and only `BRAIN_DATABASE_HOST`, `BRAIN_CONTENT_STORE_ENDPOINT`, `BRAIN_TIKA_ENDPOINT`, `BRAIN_GIT_MIRROR_DIR`, `BRAIN_ZOEKT_URL` and `BRAIN_ZOEKT_SPOOL_DIR` set. It starts
   after `postgres`, `s3` and `tika` are healthy and `s3-init`, `migrate`, `spool-init` and `git-mirrors-init` exited 0. Its healthcheck checks that PID 1 is `python -m brain.worker` (it has no HTTP
   endpoint; readiness through the job heartbeat is M12's); a worker that refuses to start exits 2, so `up --wait` fails.
 - **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker` only, at `/data/git-mirrors`, and

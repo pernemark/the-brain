@@ -1,0 +1,130 @@
+"""What a Zoekt answer says, by exact types (``docs/work/M08-5.md`` decisions 6 and 7). Pure.
+
+An answer that does not have the expected form is ``CodeIndexRejected`` as a whole. Counts, scores
+and statistics cover files nobody has verified, so they are not read. No ``repr`` here holds a
+path, a name or text.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from dataclasses import dataclass
+from typing import Any, Final
+
+from brain.extraction.anchors import MAX_LINE
+from brain.search.code_results import CodeLines
+from brain.search.search_errors import CodeIndexRejected
+
+MAX_SNIPPET_CHARS: Final = 2000
+MAX_CHUNKS_PER_FILE: Final = 5
+SNIPPET_LEAD: Final = 200
+# Zoekt keeps one of these as the content of a file it does not index. It is not the file's text.
+_NOT_INDEXED: Final = frozenset(
+    f"NOT-INDEXED: {reason}".encode()
+    for reason in (
+        "exceeds the maximum size limit",
+        "contains too few trigrams",
+        "contains binary content",
+        "contains too many trigrams",
+        "unknown skip reason",
+    )
+)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FileMatch:
+    """One file Zoekt offers. It is unverified: nothing of it may be shown, logged or counted.
+    ``lines`` is empty when only the path matched."""
+
+    repository: str
+    version: str
+    name: str
+    lines: tuple[CodeLines, ...]
+
+    def __repr__(self) -> str:
+        return "<FileMatch>"
+
+
+def _field[T](found: object, name: str, kind: type[T]) -> T:
+    value = found.get(name) if isinstance(found, dict) else None
+    if type(value) is not kind:
+        raise CodeIndexRejected
+    return value
+
+
+def _items(found: object, name: str) -> list[Any]:
+    """The list ``name``; Zoekt writes an empty one as ``null``."""
+    if isinstance(found, dict) and found.get(name) is None:
+        return []
+    return _field(found, name, list)
+
+
+def _content(chunk: object) -> bytes:
+    try:
+        return base64.b64decode(_field(chunk, "Content", str), validate=True)
+    except (binascii.Error, ValueError):  # the error may hold the content: not chained
+        pass
+    raise CodeIndexRejected
+
+
+def _place(found: object, name: str) -> tuple[int, int]:
+    """The line and byte offset of the location ``name``."""
+    location = _field(found, name, dict)
+    line, offset = _field(location, "LineNumber", int), _field(location, "ByteOffset", int)
+    if not 1 <= line <= MAX_LINE or offset < 0:
+        raise CodeIndexRejected
+    return line, offset
+
+
+def _lines(chunk: object, content: bytes) -> CodeLines:
+    """The lines of a chunk, cut to the snippet bound around its first match."""
+    line, offset = _place(chunk, "ContentStart")
+    ranges = _items(chunk, "Ranges")
+    matched = _place(ranges[0], "Start")[1] - offset if ranges else 0
+    if not 0 <= matched <= len(content):
+        raise CodeIndexRejected
+    text = content.removesuffix(b"\n").decode("utf-8", "replace")
+    if len(text) > MAX_SNIPPET_CHARS:
+        before = len(content[:matched].decode("utf-8", "replace"))
+        start = max(min(before - SNIPPET_LEAD, len(text) - MAX_SNIPPET_CHARS), 0)
+        line += text.count("\n", 0, start)
+        text = text[start : start + MAX_SNIPPET_CHARS]
+    last = line + text.count("\n")
+    if last > MAX_LINE:
+        raise CodeIndexRejected
+    return CodeLines(line, last, text)
+
+
+def _match(found: object) -> FileMatch | None:
+    """One file, or ``None`` when only Zoekt's own text for an unindexed file matched."""
+    named = [_field(found, key, str) for key in ("Repository", "Version", "FileName")]
+    lines: list[CodeLines] = []
+    by_name = False
+    for chunk in _items(found, "ChunkMatches"):
+        content = _content(chunk)
+        if _field(chunk, "FileName", bool):
+            by_name = True
+        elif content not in _NOT_INDEXED and len(lines) < MAX_CHUNKS_PER_FILE:
+            lines.append(_lines(chunk, content))
+    if not lines and not by_name:
+        return None
+    return FileMatch(named[0], named[1], named[2], tuple(lines))
+
+
+def file_matches(answer: object, budget: int) -> list[FileMatch]:
+    """The first ``budget`` files of a search answer, in Zoekt's order."""
+    found = _items(_field(answer, "Result", dict), "Files")[:budget]
+    return [match for match in map(_match, found) if match is not None]
+
+
+def versions(answer: object) -> dict[str, frozenset[str]]:
+    """Of a list answer: each repository's branch versions."""
+    found: dict[str, frozenset[str]] = {}
+    for entry in _items(_field(answer, "List", dict), "Repos"):
+        repository = _field(entry, "Repository", dict)
+        name = _field(repository, "Name", str)
+        branches = _items(repository, "Branches")
+        held = frozenset(_field(branch, "Version", str) for branch in branches)
+        found[name] = found.get(name, frozenset()) | held
+    return found
