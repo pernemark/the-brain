@@ -829,7 +829,8 @@ issue = 133
 lane = "search"
 # Prepare 2026-12-22 (docs/work/M08-9.md): generation names for physical indexes, an index lock the
 # rebuild holds exclusively, and `python -m brain.worker.rebuild_index` (authorised out of lane:
-# src/brain/worker/rebuild_index.py and its test). No migration, setting or shared file.
+# src/brain/worker/rebuild_index.py, its test, and an optional behaviour-neutral helper in
+# src/brain/worker/composition.py). No migration, setting or shared file.
 depends = ["M08-3"]
 title = "feat(search): full rebuild of the document index from the catalog"
 
