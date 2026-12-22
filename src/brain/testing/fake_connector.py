@@ -11,11 +11,8 @@ and passes ``brain.testing.connector_contract``.
 
 from __future__ import annotations
 
-import hashlib
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Literal
 from uuid import UUID, uuid4
 
 from brain.core.connector_api import (
@@ -41,98 +38,21 @@ from brain.core.connector_api import (
 from brain.core.fetch_client import no_network
 from brain.core.git_mirror import no_mirrors
 from brain.core.secret_refs import no_secrets
+from brain.testing.fake_backend import FakeBackend, FakeEvent, FakeItem, revision_of
+
+__all__ = [
+    "FAKE_NAMESPACE",
+    "FAKE_TYPE",
+    "FakeBackend",
+    "FakeConnector",
+    "FakeEvent",
+    "FakeItem",
+    "make_source",
+    "revision_of",
+]
 
 FAKE_TYPE = "fake"
 FAKE_NAMESPACE = "fake"
-
-
-def revision_of(content: bytes) -> str:
-    return "sha256-" + hashlib.sha256(content).hexdigest()
-
-
-@dataclass
-class FakeItem:
-    path: str
-    content: bytes
-    principals: tuple[str, ...]
-    collection: str | None
-    deleted: bool = False
-
-
-Kind = Literal["added", "changed", "renamed", "deleted"]
-
-
-@dataclass(frozen=True)
-class FakeEvent:
-    seq: int
-    kind: Kind
-    external_id: str
-    path: str
-    revision: str | None
-    collection: str | None
-
-
-class FakeBackend:
-    """An in-memory source. Principals are given explicitly on every add: there is no default."""
-
-    def __init__(self) -> None:
-        self.items: dict[str, FakeItem] = {}
-        self.events: list[FakeEvent] = []
-        self.collections: dict[str, str] = {}
-        self.denied: set[str] = set()
-        self.failing: set[str] = set()
-        self.unknown: set[str] = set()
-        self.skipped: dict[str, str] = {}
-
-    def _log(self, kind: Kind, external_id: str, item: FakeItem) -> None:
-        revision = None if kind == "deleted" else revision_of(item.content)
-        seq = len(self.events) + 1
-        self.events.append(FakeEvent(seq, kind, external_id, item.path, revision, item.collection))
-
-    def _live(self, external_id: str) -> FakeItem:
-        item = self.items.get(external_id)
-        if item is None or item.deleted:
-            raise KeyError("no live item with this id in the fake backend")
-        return item
-
-    def collection(self, external_id: str, name: str) -> None:
-        self.collections[external_id] = name
-
-    def add(
-        self,
-        external_id: str,
-        path: str,
-        content: bytes,
-        *,
-        principals: Sequence[str],
-        collection: str | None = None,
-    ) -> None:
-        """Add an item, or re-create a deleted one (reported as ``added``)."""
-        known = self.items.get(external_id)
-        if known is not None and not known.deleted:
-            raise ValueError("the item exists; use change")
-        item = FakeItem(path, content, tuple(principals), collection)
-        self.items[external_id] = item
-        self._log("added", external_id, item)
-
-    def change(self, external_id: str, content: bytes) -> None:
-        item = self._live(external_id)
-        item.content = content
-        self._log("changed", external_id, item)
-
-    def rename(self, external_id: str, path: str) -> None:
-        item = self._live(external_id)
-        item.path = path
-        self._log("renamed", external_id, item)
-
-    def delete(self, external_id: str) -> None:
-        item = self._live(external_id)
-        item.deleted = True
-        self._log("deleted", external_id, item)
-
-    def set_permissions(self, external_id: str, principals: Sequence[str]) -> None:
-        """A permission change: no change event, read through ``permissions``."""
-        self._live(external_id).principals = tuple(principals)
 
 
 class FakeConnector:
