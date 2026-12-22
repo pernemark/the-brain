@@ -26,7 +26,15 @@ class IndexStale(SearchError):
 
 
 class IndexBusy(SearchError):
-    text = "another index job of this source is running"
+    text = "another index job or a rebuild holds the index"
+
+
+class RebuildIncomplete(SearchError):
+    text = "the rebuilt index does not hold what the ledger describes; it was not switched to"
+
+
+class RebuildBusy(SearchError):
+    text = "another rebuild or check of the index is running"
 
 
 class EmbeddingsUnavailable(SearchError):

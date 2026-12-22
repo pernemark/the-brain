@@ -13,7 +13,15 @@ from tests.worker.registration_scan import import_aliases, module_name
 
 SRC_BRAIN = Path(__file__).resolve().parents[2] / "src" / "brain"
 WORKER = SRC_BRAIN / "worker"
-FILES = ("__init__.py", "__main__.py", "main.py", "composition.py", "connectors.py", "registry.py")
+FILES = (
+    "__init__.py",
+    "__main__.py",
+    "main.py",
+    "composition.py",
+    "connectors.py",
+    "registry.py",
+    "rebuild_index.py",
+)
 
 
 def parse(path: Path) -> ast.Module:

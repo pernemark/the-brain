@@ -1,0 +1,172 @@
+"""The operator's command for the document index (``docs/work/M08-9.md`` 9).
+
+``python -m brain.worker.rebuild_index rebuild [--lock-wait-seconds N] [--grace-seconds N]`` and
+``... check``. It reads ``Settings()``, builds what the worker builds and calls
+``brain.search.index_rebuild``; it serves no port. Log events go to stdout as the worker's do,
+then one report line.
+
+Exit codes: ``0`` success (``check``: the index is ok); ``1`` a failure (the error's class name
+on stderr, never its text); ``2`` usage or settings; ``3`` another rebuild or check runs, or
+index jobs kept the index for too long; ``4`` ``check`` found the index not ok.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import sys
+from collections.abc import Callable, Sequence
+
+from pydantic import ValidationError
+
+from brain.config import Settings
+from brain.core import db, job_types
+from brain.core import log as core_log
+from brain.core.engine_env import Env
+from brain.core.http_embedder import HttpEmbedder
+from brain.core.s3_content_store import S3ContentStore
+from brain.search import index_rebuild
+from brain.search.opensearch_client import OpenSearchClient
+from brain.search.search_errors import IndexBusy, RebuildBusy
+
+OK, FAILED, USAGE, BUSY, NOT_OK = 0, 1, 2, 3, 4
+# The command's own connection, an index job's and the content store's.
+POOL_NEEDED = 3
+DEFAULT_LOCK_WAIT = 600
+MAX_LOCK_WAIT = 86_400
+MAX_GRACE = 3_600
+# The requests a search makes, each bounded by the time-out: the grace by default.
+SEARCH_REQUESTS = 4
+
+
+def _say(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
+def _bounded(low: int, high: int) -> Callable[[str], int]:
+    def parse(text: str) -> int:
+        value = int(text)
+        if not low <= value <= high:
+            raise argparse.ArgumentTypeError(f"must be from {low} to {high}")
+        return value
+
+    parse.__name__ = "integer"
+    return parse
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m brain.worker.rebuild_index",
+        description="Rebuild or check the document index. Settings come from BRAIN_* variables.",
+        allow_abbrev=False,
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    rebuild = commands.add_parser(
+        "rebuild", help="build a new index from the catalog and switch to it", allow_abbrev=False
+    )
+    rebuild.add_argument(
+        "--lock-wait-seconds",
+        type=_bounded(1, MAX_LOCK_WAIT),
+        default=DEFAULT_LOCK_WAIT,
+        help="how long to wait for running index jobs",
+    )
+    rebuild.add_argument(
+        "--grace-seconds",
+        type=_bounded(0, MAX_GRACE),
+        help="how long the replaced index is kept (default: four search time-outs)",
+    )
+    commands.add_parser(
+        "check", help="compare the index with the catalog, changing nothing", allow_abbrev=False
+    )
+    return parser
+
+
+def _rebuilt_line(report: index_rebuild.RebuildReport) -> str:
+    return (
+        f"rebuilt {report.index} (replaced: {', '.join(report.replaced) or 'none'}): "
+        f"{report.sources} sources, {report.items} items, {report.documents} documents"
+    )
+
+
+def _checked_line(report: index_rebuild.CheckReport) -> str:
+    if report.state == index_rebuild.OK:
+        return f"ok {report.index} {report.documents} documents"
+    detail = {
+        index_rebuild.NO_INDEX: "no index behind the alias; run rebuild",
+        index_rebuild.STALE: "the alias does not name a current index; run rebuild",
+        index_rebuild.PENDING: f"{report.pending} assets; the next index job of each source "
+        "clears this",
+        index_rebuild.COUNT: f"{report.indexed} documents in the index, {report.documents} in "
+        "the ledger; run rebuild",
+    }[report.state]
+    return f"not ok {report.state}: {detail}"
+
+
+async def _run(settings: Settings, arguments: argparse.Namespace) -> int:
+    pool = max(settings.database_pool_max, POOL_NEEDED)
+    async with contextlib.AsyncExitStack() as resources:
+        database = db.Database(settings.model_copy(update={"database_pool_max": pool}))
+        await database.open()
+        resources.push_async_callback(database.close)
+        env = Env(
+            settings,
+            database.connection,
+            S3ContentStore(settings, database.connection),
+            job_types.utc_now,
+        )
+        embedder = None
+        if settings.embeddings_endpoint is not None:
+            embedder = HttpEmbedder(settings)
+            resources.push_async_callback(embedder.aclose)
+        client = OpenSearchClient(settings)
+        resources.push_async_callback(client.aclose)
+        if arguments.command == "check":
+            checked = await index_rebuild.check(env, embedder, client)
+            print(_checked_line(checked))
+            return OK if checked.state == index_rebuild.OK else NOT_OK
+        grace = arguments.grace_seconds
+        report = await index_rebuild.rebuild(
+            env,
+            embedder,
+            client,
+            lock_wait=arguments.lock_wait_seconds,
+            grace=SEARCH_REQUESTS * settings.search_timeout_seconds if grace is None else grace,
+        )
+        print(_rebuilt_line(report))
+        if report.catch_up_failed:
+            _say(f"rebuild_index: the catch-up failed for {report.catch_up_failed} sources")
+            return FAILED
+        return OK
+
+
+def _settings_error(error: ValidationError) -> str:
+    """The keys and fixed messages of a settings error, never a value (as the worker's)."""
+    lines = [
+        f"  {'.'.join(str(part) for part in entry['loc']) or '(settings)'}: {entry['msg']}"
+        for entry in error.errors(include_url=False, include_input=False, include_context=False)
+    ]
+    return "\n".join(["rebuild_index: invalid settings", *lines])
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """The process entry; the exit code."""
+    arguments = _parser().parse_args(argv)  # exits 2 on a usage error
+    try:
+        settings = Settings()
+    except ValidationError as error:
+        _say(_settings_error(error))
+        return USAGE
+    core_log.configure(settings)
+    try:
+        return asyncio.run(_run(settings, arguments))
+    except (RebuildBusy, IndexBusy) as error:
+        _say(f"rebuild_index: {type(error).__name__}")
+        return BUSY
+    except Exception as error:
+        _say(f"rebuild_index: {type(error).__name__}")
+        return FAILED
+
+
+if __name__ == "__main__":
+    sys.exit(main())
