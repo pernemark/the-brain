@@ -440,7 +440,6 @@ services:
   # The healthcheck needs the alive file touched within the last minute (find prints it only then).
   zoekt-indexer:
     image: ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963
-    group_add: ["0"]
     command: ["/bin/sh", "/etc/zoekt-indexer/indexer.sh", "/data/spool", "/data/index"]
     read_only: true
     tmpfs:
