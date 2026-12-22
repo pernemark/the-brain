@@ -82,6 +82,23 @@ class Lengths:
         monkeypatch.setattr(smb_transport.GuardedTcp, "_recv", recv)
 
 
+@pytest.fixture(autouse=True)
+def refusals(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The text of every refusal the guard raises, so a test shows that the guard refused the
+    frame and not a later step of the library."""
+    from brain.connectors.files import smb_transport
+
+    raised: list[str] = []
+
+    class Recorded(smb_transport.GuardRefused):
+        def __init__(self, text: str) -> None:
+            super().__init__(text)
+            raised.append(text)
+
+    monkeypatch.setattr(smb_transport, "GuardRefused", Recorded)
+    return raised
+
+
 @pytest.fixture
 def area() -> Iterator[Area]:
     yield from smb_support.area_fixture()
@@ -213,53 +230,67 @@ async def _listing_refused(
 
 
 async def test_a_plaintext_listing_is_refused(
-    area: Area, relay: Relay, wires: Wires, sent: Sent
+    area: Area, relay: Relay, wires: Wires, sent: Sent, refusals: list[str]
 ) -> None:
     def forge(frame: bytes) -> bytes:
         _, message_id, session_id = sent.last(smb_frames.QUERY_DIRECTORY)
         return _listing(message_id, session_id)
 
     await _listing_refused(area, relay, wires, forge)
+    assert refusals == [smb_frame_policy.STRICT]
 
 
 async def test_a_signed_plaintext_listing_is_refused(
-    area: Area, relay: Relay, wires: Wires, sent: Sent
+    area: Area, relay: Relay, wires: Wires, sent: Sent, refusals: list[str]
 ) -> None:
     def forge(frame: bytes) -> bytes:
         _, message_id, session_id = sent.last(smb_frames.QUERY_DIRECTORY)
         return _listing(message_id, session_id, signed=True)
 
     await _listing_refused(area, relay, wires, forge)
+    assert refusals == [smb_frame_policy.STRICT]
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("change", "refusal"),
     [
-        lambda frame: _flipped(frame, 100),  # one ciphertext byte
-        lambda frame: _flipped(frame, TRANSFORM_SESSION_OFFSET),  # another SessionId
-        lambda frame: _flipped(frame, TRANSFORM_SIZE_OFFSET),  # OriginalMessageSize
-        lambda frame: framed(smb_frames.COMPRESSED + frame[4:]),
-        lambda frame: b"\x01" + framed(frame)[1:],  # the length header's first byte
+        (lambda frame: _flipped(frame, 100), None),  # one ciphertext byte: the AEAD refuses it
+        (lambda frame: _flipped(frame, TRANSFORM_SESSION_OFFSET), smb_frame_policy.STRICT),
+        (lambda frame: _flipped(frame, TRANSFORM_SIZE_OFFSET), smb_frame_policy.STRICT),
+        (lambda frame: framed(smb_frames.COMPRESSED + frame[4:]), smb_frame_policy.STRICT),
+        (lambda frame: b"\x01" + framed(frame)[1:], smb_frame_policy.LENGTH),
     ],
     ids=["ciphertext", "session id", "original size", "compressed", "length byte"],
 )
 async def test_an_altered_encrypted_listing_is_refused(
-    area: Area, relay: Relay, wires: Wires, change: Callable[[bytes], bytes]
+    area: Area,
+    relay: Relay,
+    wires: Wires,
+    change: Callable[[bytes], bytes],
+    refusal: str | None,
+    refusals: list[str],
 ) -> None:
     await _listing_refused(area, relay, wires, change)
+    assert refusals == ([] if refusal is None else [refusal])
 
 
 @pytest.mark.parametrize("length", [smb_frame_policy.FRAME_CAP + 1, 2**32 - 1])
 async def test_an_oversized_length_is_never_read(
-    area: Area, relay: Relay, wires: Wires, monkeypatch: pytest.MonkeyPatch, length: int
+    area: Area,
+    relay: Relay,
+    wires: Wires,
+    monkeypatch: pytest.MonkeyPatch,
+    length: int,
+    refusals: list[str],
 ) -> None:
     lengths = Lengths(monkeypatch)
     await _listing_refused(area, relay, wires, lambda frame: length.to_bytes(4, "big"))
+    assert refusals == [smb_frame_policy.LENGTH]
     assert max(lengths.asked) <= smb_frame_policy.FRAME_CAP
 
 
 async def test_a_plaintext_tree_connect_answer_is_refused(
-    area: Area, relay: Relay, sent: Sent
+    area: Area, relay: Relay, sent: Sent, refusals: list[str]
 ) -> None:
     def forge(frame: bytes) -> bytes:
         _, message_id, session_id = sent.last(smb_frames.TREE_CONNECT)
@@ -271,6 +302,7 @@ async def test_a_plaintext_tree_connect_answer_is_refused(
 
     relay.edit = _at(TREE_AT, forge)
     await _connect_fails(area, relay)
+    assert refusals == [smb_frame_policy.STRICT]
 
 
 @pytest.mark.parametrize(
@@ -282,14 +314,17 @@ async def test_a_plaintext_tree_connect_answer_is_refused(
     ids=["another command", "transform frame"],
 )
 async def test_a_setup_frame_out_of_place_is_refused(
-    area: Area, relay: Relay, change: Callable[[bytes], bytes]
+    area: Area, relay: Relay, change: Callable[[bytes], bytes], refusals: list[str]
 ) -> None:
     relay.edit = _at(CHALLENGE_AT, change)
     await _connect_fails(area, relay)
+    assert refusals == [smb_frame_policy.SETUP]
     assert _encrypted_sent(relay) == 0
 
 
-async def test_the_switch_race_is_refused(area: Area, relay: Relay, sent: Sent) -> None:
+async def test_the_switch_race_is_refused(
+    area: Area, relay: Relay, sent: Sent, refusals: list[str]
+) -> None:
     """A plaintext SESSION_SETUP-shaped frame with the TREE_CONNECT's message id, injected right
     after TREE_CONNECT is sent and ahead of the server's encrypted answer."""
     injected: list[bool] = []
@@ -313,6 +348,7 @@ async def test_the_switch_race_is_refused(area: Area, relay: Relay, sent: Sent) 
     relay.before_server = inject
     await _connect_fails(area, relay)
     assert injected
+    assert refusals == [smb_frame_policy.STRICT]
 
 
 # Criterion 17: the final setup response and the pre-authentication binding ------------------

@@ -29,7 +29,7 @@ from typing import Any
 import pytest
 
 from brain.connectors.files import smb_paths
-from brain.core.connector_api import SecretReader, Source
+from brain.core.connector_api import SecretReader, Source, SourceLimits
 from brain.testing import services
 from brain.testing.fake_fetch import replay_fetcher
 from tests.connectors.files import support
@@ -127,6 +127,7 @@ def smb_source(
     port: int | None = None,
     allow: bool = True,
     share_access: list[str] | None = None,
+    limit: int | None = None,
     **extra: object,
 ) -> Source:
     """A source of the stand-in's share under ``share_path``, whose fetcher allows exactly the
@@ -162,6 +163,7 @@ def smb_source(
         "files",
         config,
         SecretReader(lambda name: values[name]),
+        SourceLimits() if limit is None else SourceLimits(max_item_bytes=limit),
         fetcher=fetcher,
         known=support.new_view(source_id),
     )

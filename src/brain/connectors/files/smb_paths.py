@@ -39,6 +39,11 @@ LIST = w.FILE_READ_ATTRIBUTES | w.FILE_READ_DATA
 READ = w.FILE_READ_ATTRIBUTES | w.FILE_READ_DATA
 
 
+class Aliased(Vanished):
+    """The handle reports another name than the one asked for: a server's alias for a name it
+    does not show as it is (Samba's mangled names), or something traversed on the way."""
+
+
 def call[R](step: Callable[..., R], *args: object) -> R:
     """``step(*args)`` with wire errors turned into backend errors, unchained."""
     status: int | None = None
@@ -142,7 +147,7 @@ class Paths:
         if reported is None or not names.name_matches(
             reported, root.name, full[:split], full[split:]
         ):
-            raise Vanished()
+            raise Aliased()
         if _serial(wire, handle) != root.serial:
             raise Vanished()
         index = info.internal(_query(wire, handle, w.INFO_FILE, w.FILE_INTERNAL, w.SMALL_LIMIT))

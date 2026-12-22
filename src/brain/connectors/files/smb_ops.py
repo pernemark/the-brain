@@ -5,6 +5,8 @@ and 8); each blocks the calling thread and closes every handle it opened.
   ``STATUS_NO_MORE_FILES`` (``.`` and ``..`` skipped, :class:`TooLarge` past
   ``MAX_DIRECTORY_ENTRIES``), takes each regular file's links and volume from a checked
   read-attributes open of it, then re-checks the chain; the page is discarded on any failure.
+  A file listed under an alias (Samba mangles a name SMB cannot carry, so its handle reports
+  another name) is ``special``.
   The listing handle is the one open that also asks for ``FILE_LIST_DIRECTORY``: a server
   refuses ``QUERY_DIRECTORY`` without it.
 - ``read_file`` opens the file for attributes and checks it, then opens it again for
@@ -41,6 +43,7 @@ from brain.connectors.files.smb_paths import (
     DESCRIBE,
     LIST,
     READ,
+    Aliased,
     Handle,
     NodeKind,
     Paths,
@@ -88,6 +91,8 @@ def _entry(paths: Paths, below: tuple[str, ...], listed: info.Listed) -> Entry |
     if kind == "file":
         try:
             handle = paths.open((*below, name), "file", ATTRIBUTES, listed.file_id, True)
+        except Aliased:
+            handle = None  # listed under a name that is not its own: never opened for reading
         except Vanished:
             return None  # gone or changed since the listing: the next pass sees it
         except Unreadable:
