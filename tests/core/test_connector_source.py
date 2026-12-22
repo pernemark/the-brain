@@ -64,7 +64,8 @@ BOUND = frozenset(
 
 
 def bound_reader(secrets_dir: Path, bound: frozenset[str] = BOUND) -> SecretReader:
-    return file_secret_reader(Settings(secrets_dir=secrets_dir), bound=bound)
+    settings = Settings(secrets_dir=secrets_dir)
+    return file_secret_reader(settings, source_id=uuid4(), bound=bound)
 
 
 @pytest.fixture
@@ -369,7 +370,7 @@ def test_the_settings_named_credential_is_a_platform_secret(secrets_dir: Path) -
     from brain.core.secret_refs import settings_secret
 
     settings = Settings(secrets_dir=secrets_dir, embeddings_credential_ref="fake_token")
-    reader = file_secret_reader(settings, bound=frozenset({"fake_token"}))
+    reader = file_secret_reader(settings, source_id=uuid4(), bound=frozenset({"fake_token"}))
     with pytest.raises(SecretUnavailable):
         reader._read("fake_token")
     assert settings_secret(settings, "fake_token").reveal() == SENTINEL

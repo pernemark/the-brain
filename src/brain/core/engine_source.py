@@ -3,7 +3,8 @@
 The engine obtains every connector through ``connector_api.get(type)()`` (a ``CheckedConnector``)
 and never calls a factory or a connector directly. A ``Source`` carries the core's file secret
 reader for the source's effective secret names (``docs/work/M12-7.md``: those referenced under its
-``*_ref`` keys, and bound by the operator to the current configuration, less the platform's own;
+``*_ref`` keys, and bound by the operator to the current configuration, less the platform's own and
+another source's entered credentials (``docs/work/M13-2.md``);
 the source row and its binding are read in one ``REPEATABLE READ`` transaction at job start, and
 references that are not effective are logged once, by count), the configured item limit, never
 the default one (``docs/work/M02-5.md``, amendments M02-8 2 and 13), and the source's
@@ -122,7 +123,7 @@ def source_for(loaded: Loaded, settings: config.Settings) -> connector_api.Sourc
         row.id,
         row.connector_type,
         row.config,
-        file_secret_reader(settings, bound=bound_names(loaded, settings)),
+        file_secret_reader(settings, source_id=row.id, bound=bound_names(loaded, settings)),
         connector_api.SourceLimits(max_item_bytes=settings.max_item_bytes),
         fetcher,
         mirrors_factory(settings, row.id, fetcher),

@@ -1144,6 +1144,12 @@ READER_FUNCTIONS = {
     "file_secret_reader": ("brain.core.secret_refs", "brain.core.engine_source"),
     "read_secret_file": ("brain.core.secret_refs", "brain.core.engine_source"),
     "settings_secret": ("brain.core.secret_refs", "brain.core.http_embedder"),
+    "read_source_secret_file": ("brain.core.secret_refs",),  # M13-2
+    "open_source_secrets": (  # the directory both the reader and the writer work in
+        "brain.core.source_secret_dir",
+        "brain.core.secret_refs",
+        "brain.core.source_secrets",
+    ),
 }
 READ_SECRET = "brain.config.read_secret"
 
@@ -1199,6 +1205,45 @@ def check_secret_bindings(root: Path) -> list[Violation]:
                 and BINDINGS_STRING.fullmatch(node.value)
             ):
                 add(node.lineno, "a string naming secret_bindings")
+    return found
+
+
+# M13-2 decision 12: only the operator's path stores, lists or deletes entered credentials.
+SOURCE_SECRETS_MODULE = "brain.core.source_secrets"
+SOURCE_SECRETS_WRITERS = ("brain.operations", "brain.testing")
+SOURCE_SECRETS_STRING = re.compile(r"([\w.]*\.)?source_secrets(\.[\w.]*)?")
+
+
+def check_source_secrets(root: Path) -> list[Violation]:
+    """``brain.core.source_secrets`` is reached only by ``brain.operations``, ``brain.testing`` and
+    itself: nobody else imports it or a name in it, reaches it through ``brain.core`` (a ``*``
+    import, the ``source_secrets`` attribute or a string naming it), or has a dynamic import
+    without a literal name."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if any(under(module, ok) for ok in (SOURCE_SECRETS_MODULE, *SOURCE_SECRETS_WRITERS)):
+            continue
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "source-secrets-write", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif ref.name == "brain.core.*" or under(ref.name, SOURCE_SECRETS_MODULE):
+                add(ref.line, f"imports {ref.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "source_secrets":
+                add(node.lineno, "attribute source_secrets")
+            elif isinstance(node, ast.Name) and node.id == "source_secrets":
+                add(node.lineno, "name source_secrets")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and SOURCE_SECRETS_STRING.fullmatch(node.value)
+            ):
+                add(node.lineno, "a string naming source_secrets")
     return found
 
 
@@ -1737,6 +1782,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "exact-type": check_exact_type,
     "embeddings-wire": check_embeddings_wire,
     "secret-bindings-write": check_secret_bindings,
+    "source-secrets-write": check_source_secrets,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
     "packages": check_packages,
@@ -2311,6 +2357,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "search/index.py": "from brain.core import http_embedder\n",
             "core/ingest.py": "from brain.core.catalog.secret_bindings import bind\n",
             "core/other.py": "from brain.core.secret_refs import file_secret_reader\n",
+            "worker/s.py": "from brain.core.source_secrets import store\n",
             "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
             "config.py": "from brain.core.engine import Engine\n",
             "mcp/f.py": "from brain.testing import fake_fetch\n",
@@ -3368,6 +3415,11 @@ READER_BAD = {
     "passed": "from brain.core import secret_refs\nf = secret_refs.file_secret_reader\n",
     "getattr": 'from brain.core import secret_refs\nf = getattr(secret_refs, "read_secret_file")\n',
     "settings secret": "from brain.core.secret_refs import settings_secret\n",
+    "source secret file": "from brain.core.secret_refs import read_source_secret_file\n",
+    "source secret file attribute": (
+        "from brain.core import secret_refs\nf = secret_refs.read_source_secret_file\n"
+    ),
+    "source secret directory": "from brain.core.source_secret_dir import open_source_secrets\n",
 }
 
 
@@ -3382,7 +3434,12 @@ def test_file_secret_reader_rule_allows_its_modules(tmp_path: Path) -> None:
     files = {
         "core/secret_refs.py": (
             "def read_secret_file(d, n): ...\ndef file_secret_reader(s, *, bound): ...\n"
-            "def settings_secret(s, n): ...\n"
+            "def settings_secret(s, n): ...\ndef read_source_secret_file(s, i, n): ...\n"
+            "from brain.core.source_secret_dir import open_source_secrets\n"
+        ),
+        "core/source_secret_dir.py": "def open_source_secrets(s): ...\n",
+        "core/source_secrets.py": (
+            "from brain.core.source_secret_dir import open_source_secrets\n"
         ),
         "core/engine_source.py": (
             "from brain.core.secret_refs import file_secret_reader\n"
@@ -3396,10 +3453,82 @@ def test_file_secret_reader_rule_allows_its_modules(tmp_path: Path) -> None:
     swapped = {
         "core/engine_source.py": "from brain.core.secret_refs import settings_secret\n",
         "core/http_embedder.py": "from brain.core.secret_refs import file_secret_reader\n",
+        "core/source_secrets.py": "from brain.core.secret_refs import read_source_secret_file\n",
+        "operations/o.py": "from brain.core.source_secret_dir import open_source_secrets\n",
     }
     (tmp_path / "b").mkdir()
     shown = {v.path for v in check_file_secret_reader(build_tree(tmp_path / "b", swapped))}
-    assert shown == {"brain/core/engine_source.py", "brain/core/http_embedder.py"}
+    assert shown == {
+        "brain/core/engine_source.py",
+        "brain/core/http_embedder.py",
+        "brain/core/source_secrets.py",
+        "brain/operations/o.py",
+    }
+
+
+# --- M13-2 criterion 11: only the operator's path stores entered credentials -------------------
+
+SOURCE_SECRETS_BAD = {
+    "import store": "from brain.core.source_secrets import store\n",
+    "import as": "from brain.core.source_secrets import delete_all as d\n",
+    "import the error": "from brain.core.source_secrets import SourceSecretsUnavailable\n",
+    "import the module": "from brain.core import source_secrets\n",
+    "import the module as": "from brain.core import source_secrets as s\n",
+    "import the dotted module": "import brain.core.source_secrets\n",
+    "import the dotted module as": "import brain.core.source_secrets as s\n",
+    "star": "from brain.core.source_secrets import *\n",
+    "package star": "from brain.core import *\n",
+    "through the package": "from brain import core\nx = core.source_secrets.store\n",
+    "through brain": "import brain\nx = brain.core.source_secrets\n",
+    "getattr": 'from brain import core\nx = getattr(core, "source_secrets")\n',
+    "sys.modules": 'import sys\nx = sys.modules["brain.core.source_secrets"]\n',
+    "dynamic literal": 'import importlib\nimportlib.import_module("brain.core.source_secrets")\n',
+    "dynamic relative": (
+        'import importlib\nimportlib.import_module(".source_secrets", "brain.core")\n'
+    ),
+    "dynamic name": "import importlib\nm = importlib.import_module(name)\n",
+    "__import__ name": "m = __import__(name)\n",
+    "in a function": "def f():\n    from brain.core.source_secrets import store\n",
+    "TYPE_CHECKING": (
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+        "    from brain.core import source_secrets\n"
+    ),
+    "relative": "from ..core.source_secrets import store\n",
+}
+
+
+@pytest.mark.parametrize("source", SOURCE_SECRETS_BAD.values(), ids=SOURCE_SECRETS_BAD.keys())
+@pytest.mark.parametrize("module", ["core/ingest.py", "api/app.py", "worker/engine.py"])
+def test_source_secrets_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
+    root = build_tree(tmp_path, {module: source})
+    found = check_source_secrets(root)
+    assert found
+    assert {v.rule for v in found} == {"source-secrets-write"}
+
+
+def test_source_secrets_rule_allows_the_module_the_operator_and_testing(tmp_path: Path) -> None:
+    writes = (
+        "from brain.core import source_secrets\n"
+        "from brain.core.source_secrets import store, stored_fields, delete_all\n"
+        "x = source_secrets.store\n"
+    )
+    files = {
+        "core/source_secrets.py": "source_secrets = 1\n",
+        "operations/console.py": writes,
+        "operations/sub/more.py": writes,
+        "testing/credentials.py": writes,
+        "core/note.py": '"""The console stores source_secrets there."""\n',
+        "core/reader.py": "from brain.core.source_secret_names_policy import is_reserved\n",
+        "config.py": 'F = "source_secrets_dir"\n',
+    }
+    assert check_source_secrets(build_tree(tmp_path, files)) == []
+
+
+def test_source_secrets_rule_does_not_allow_lookalike_paths(tmp_path: Path) -> None:
+    source = "from brain.core.source_secrets import store\n"
+    root = build_tree(tmp_path, {"operations_x/a.py": source, "core/source_secrets2.py": source})
+    shown = {v.path for v in check_source_secrets(root)}
+    assert shown == {"brain/operations_x/a.py", "brain/core/source_secrets2.py"}
 
 
 PLATFORM_BAD = {

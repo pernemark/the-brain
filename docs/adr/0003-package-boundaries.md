@@ -79,3 +79,7 @@ What `brain.config` imports (paragraph 8 of the M09-1 amendment). The search set
 ### 2026-12-22 (M07-4)
 
 What `brain.config` imports (paragraph 8 of the M09-1 amendment). The Git mirror store settings moved into the mixin `brain.core.git_mirror_config` (`GitMirrorFields`), so `brain.config` also imports it. It imports from `brain` only `brain.core.fetch_config` (`Seconds`, `no_bool_number`). `brain.config` also imports the pure `brain.core.embeddings_endpoint` (`endpoint_ok`, the rule of `BRAIN_TIKA_ENDPOINT`). The rule is unchanged.
+
+### 2026-12-22 (M13-2)
+
+The credentials the operator enters in the console (`docs/work/M13-2.md` decision 12). `source-secrets-write`: only `brain.operations`, `brain.testing` and the module itself import `brain.core.source_secrets` (store, list, delete), or reach it through `brain.core` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. The rule `file-secret-reader` also covers `read_source_secret_file`, the reader of such a credential, named in `brain.core.secret_refs` only, and `open_source_secrets`, which opens the directory, named in `brain.core.source_secret_dir`, `brain.core.secret_refs` and `brain.core.source_secrets` only.

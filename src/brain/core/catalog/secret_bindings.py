@@ -10,10 +10,11 @@ configuration alone never decides which secret files its connector may read. Onl
 path writes here (:func:`bind`, :func:`unbind`: ``brain.operations``, and ``brain.testing``; an
 architecture rule enforces it); the engine only reads (:func:`get`). A binding pins the
 configuration: any change of it voids the binding until the operator binds again. What a connector
-may read is referenced & bound - platform names (``secret_binding_policy.effective_names``). The
-engine reads the binding at the start of each job, so an unbind or a configuration change takes
-effect at the next job; a value already read stays read, and rotating the credential at its source
-is the real revocation. This is no defence against hostile code in the worker process.
+may read is referenced & bound - platform names (``secret_binding_policy.effective_names``), and
+never a credential entered for another source (``docs/work/M13-2.md``). The engine reads the
+binding at the start of each job, so an unbind or a configuration change takes effect at the next
+job; a value already read stays read, and rotating the credential at its source is the real
+revocation. This is no defence against hostile code in the worker process.
 
 Errors are :class:`~brain.core.catalog.errors.InvalidInput` with fixed text: no secret name, no
 digest.
@@ -36,6 +37,7 @@ from brain.core.secret_binding_policy import (
     platform_secret_names,
 )
 from brain.core.secret_names_policy import is_secret_name
+from brain.core.source_secret_names_policy import is_foreign
 
 __all__ = ["Binding", "bind", "get", "unbind"]
 
@@ -60,7 +62,7 @@ async def get(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> Binding | 
     return Binding(source_id, frozenset(str(name) for name in row[1]), str(row[0]))
 
 
-def _checked_names(names: object, settings_named: str | None) -> list[str]:
+def _checked_names(names: object, source_id: UUID, settings_named: str | None) -> list[str]:
     if type(names) not in _NAME_KINDS:
         raise InvalidInput("secret names must be a list of names")
     assert isinstance(names, Collection)  # for the type checker: exact already
@@ -75,6 +77,8 @@ def _checked_names(names: object, settings_named: str | None) -> list[str]:
     refused = platform_secret_names(settings_named)
     if any(name in refused for name in checked):
         raise InvalidInput("a platform secret cannot be bound to a source")
+    if any(is_foreign(name, source_id) for name in checked):
+        raise InvalidInput("a reserved name can be bound only to the source it belongs to")
     return checked
 
 
@@ -94,9 +98,10 @@ async def bind(
     exist, ``expected_config_digest`` is not the current configuration's digest, ``names`` is empty,
     over 64, holds a duplicate, a non-name or a platform secret name (``settings_named``, the
     setting ``BRAIN_EMBEDDINGS_CREDENTIAL_REF``, is one too; it has no default, so a caller
-    states it), or a name the current configuration does not reference under a ``*_ref`` key.
+    states it) or a reserved name (``ui.``) that is not this source's, or a name the current
+    configuration does not reference under a ``*_ref`` key.
     """
-    checked = _checked_names(names, settings_named)
+    checked = _checked_names(names, source_id, settings_named)
     if type(expected_config_digest) is not str:
         raise InvalidInput("the expected configuration digest must be text")
     async with conn.transaction():

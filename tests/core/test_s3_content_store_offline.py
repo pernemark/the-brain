@@ -103,7 +103,8 @@ def test_no_credential_is_a_setting() -> None:
     assert not [
         name
         for name in Settings.model_fields
-        if name != "secrets_dir" and ("key" in name or "secret" in name)
+        if name not in ("secrets_dir", "source_secrets_dir")  # directories, not credentials
+        and ("key" in name or "secret" in name)
     ]
 
 

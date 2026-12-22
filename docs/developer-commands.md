@@ -22,6 +22,23 @@ curl -s localhost:8000/healthz                     # {"status":"ok"}
 Defaults: `BRAIN_HTTP_HOST=127.0.0.1` (set `0.0.0.0` in a container), `BRAIN_HTTP_PORT=8000`, `BRAIN_LOG_LEVEL=INFO`,
 `BRAIN_SECRETS_DIR=/run/secrets`. Logs are one JSON object per line on stdout.
 
+## Entered source credentials (M13-2)
+
+A credential the operator enters in the console is one file, `ui.<source id>.<field>`, in the directory
+`BRAIN_SOURCE_SECRETS_DIR` (`brain.core.source_secrets` writes it, mode 0640). Unset by default: nothing can be stored or read
+there, and the secrets in `BRAIN_SECRETS_DIR` still work.
+
+- The path must be absolute, and must not be `BRAIN_SECRETS_DIR`, inside it or around it: checked at start-up as configured,
+  and at each use with symlinks resolved. The platform never creates the directory.
+- The console and the worker share it. The worker mounts it read-only and reads the files through their group; the read API
+  and the MCP server never mount it. The directory must be neither world-readable nor world-writable (for example mode 2770,
+  owned by the console's user, with a group both are in).
+- Every name that starts with `ui.` is reserved: it is never read from `BRAIN_SECRETS_DIR`, and no other name is read from
+  `BRAIN_SOURCE_SECRETS_DIR`. A source reads only names that hold its own id, and only while the operator's binding of the
+  current configuration holds them. No symlink in the directory is followed.
+- The files are not encrypted by the platform; the volume's encryption is the deployment's. Deleting one does not erase the
+  medium: revoke a credential by rotating it at its source.
+
 ## Database and migrations
 
 The service reads PostgreSQL settings from `BRAIN_DATABASE_HOST` (default `127.0.0.1`), `BRAIN_DATABASE_PORT` (5432),
