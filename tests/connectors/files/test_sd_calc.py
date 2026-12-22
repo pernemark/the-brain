@@ -101,6 +101,7 @@ def _refusals() -> dict[str, object]:
         "ACE size 12": _with(GOOD, ACE_AT + 2, "<H", 12),
         "ACE size not a multiple of 4": _with(GOOD, ACE_AT + 2, "<H", 22),
         "ACE size past the ACL": _with(GOOD, ACE_AT + 2, "<H", 24),
+        "AclSize inside its last ACE": _with(GOOD, DACL_AT + 2, "<H", 8 + 16),
         "ACE size larger than its SID": _with(
             nt.descriptor(OWNER, GROUP, [allow(nt.EVERYONE, 1), allow(nt.EVERYONE, 1)]),
             ACE_AT + 2,

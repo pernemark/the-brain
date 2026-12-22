@@ -10,6 +10,7 @@ server answering ``STATUS_STOPPED_ON_SYMLINK`` would. Every tree is synthetic.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import struct
 from collections.abc import Iterator
@@ -202,6 +203,83 @@ async def test_a_directory_moved_out_after_the_read(area: Area, wires: Wires) ->
         await _refused(backend.read_file(("d", "f"), file_id, 1000))
 
 
+async def test_a_directory_replaced_around_the_file_after_the_read(
+    area: Area, wires: Wires
+) -> None:
+    """Another directory takes the name and the same file is moved into it: the file's own checks
+    pass, and only the ids of the directories on the path tell."""
+    writer = HostWriter(area.root)
+    writer.directory("d")
+    writer.file("d/f", CONTENT)
+    file_id = (await _listing(area, ("d",)))["f"].file_id
+    reads: list[bool] = []
+
+    def replace(name: str, args: tuple[Any, ...]) -> None:
+        if name == "read":
+            reads.append(True)
+        elif name == "close" and reads and not (area.outside / "d").exists():
+            os.rename(area.root / "d", area.outside / "d")
+            writer.directory("d")
+            os.rename(area.outside / "d" / "f", area.root / "d" / "f")
+
+    wires.hooks.append(replace)
+    async with _open(area) as backend:
+        await _refused(backend.read_file(("d", "f"), file_id, 1000))
+    assert reads
+    assert (area.outside / "d").exists()
+
+
+async def test_every_open_asks_not_to_follow_a_reparse_point(area: Area, wires: Wires) -> None:
+    """``FILE_OPEN_REPARSE_POINT`` (0x00200000) on every ``CREATE``. The stand-in follows nothing
+    either way, so the flag is checked on the requests."""
+    writer = HostWriter(area.root)
+    writer.directory("d")
+    writer.file("d/f", CONTENT)
+    file_id = (await _listing(area, ("d",)))["f"].file_id
+    async with _open(area) as backend:
+        await backend.read_file(("d", "f"), file_id, 1000)
+        await backend.access(("d", "f"), file_id)
+        await backend.root_access()
+        await backend.stat_path(("d", "f"))
+    options = [args[2] for name, args in wires.log() if name == "create"]
+    assert options
+    assert all(option & 0x0020_0000 for option in options)
+
+
+async def test_a_directory_with_the_reparse_attribute_is_refused(area: Area, wires: Wires) -> None:
+    """A server that opens a junction itself: the handle has the name asked for, and only the
+    attributes (``FILE_ATTRIBUTE_REPARSE_POINT``, 0x400) show it."""
+    writer = HostWriter(area.root)
+    writer.directory("d")
+    writer.file("d/f", CONTENT)
+    file_id = (await _listing(area, ("d",)))["f"].file_id
+
+    def junction(name: str, args: tuple[Any, ...], result: Any) -> Any:
+        if name == "create" and _path_of(args).endswith("\\d"):
+            return dataclasses.replace(result, attributes=result.attributes | 0x400)
+        return result
+
+    wires.afters.append(junction)
+    async with _open(area) as backend:
+        await _refused(backend.list_directory(("d",)))
+        await _refused(backend.read_file(("d", "f"), file_id, 1000))
+        await _refused(backend.access(("d", "f"), file_id))
+        await _refused(backend.stat_path(("d", "f")))
+
+
+@pytest.mark.parametrize("limit", [1, len(CONTENT) - 1, len(CONTENT)])
+async def test_no_more_than_one_byte_past_the_limit_is_asked_for(
+    area: Area, wires: Wires, limit: int
+) -> None:
+    HostWriter(area.root).file("f", CONTENT[:limit])
+    file_id = (await _listing(area))["f"].file_id
+    async with _open(area) as backend:
+        read = await backend.read_file(("f",), file_id, limit)
+    assert read.content == CONTENT[:limit]
+    ends = [args[1] + args[2] for name, args in wires.log() if name == "read"]
+    assert max(ends) == limit + 1
+
+
 async def test_a_directory_swapped_before_the_re_check_discards_the_page(
     area: Area, wires: Wires
 ) -> None:
@@ -383,10 +461,15 @@ async def test_the_library_never_follows_a_symlink_redirect(
     sent: list[int] = []
     original_decrypt = smb_transport.GuardedConnection._decrypt
     original_send = smb_transport.GuardedConnection.send
+    original_compound = smb_transport.GuardedConnection.send_compound
 
     def send(self: Any, message: Any, *args: Any, **kwargs: Any) -> Any:
         sent.append(int(message.COMMAND))
         return original_send(self, message, *args, **kwargs)
+
+    def send_compound(self: Any, messages: Any, *args: Any, **kwargs: Any) -> Any:
+        sent.extend(int(message.COMMAND) for message in messages)  # how the library redirects
+        return original_compound(self, messages, *args, **kwargs)
 
     def decrypt(self: Any, message: Any) -> bytes:
         plain: bytes = original_decrypt(self, message)
@@ -400,6 +483,7 @@ async def test_the_library_never_follows_a_symlink_redirect(
 
     monkeypatch.setattr(smb_transport.GuardedConnection, "_decrypt", decrypt)
     monkeypatch.setattr(smb_transport.GuardedConnection, "send", send)
+    monkeypatch.setattr(smb_transport.GuardedConnection, "send_compound", send_compound)
 
     def arm(name: str, args: tuple[Any, ...]) -> None:
         if name == "create" and _path_of(args).endswith("\\d\\f") and not armed:

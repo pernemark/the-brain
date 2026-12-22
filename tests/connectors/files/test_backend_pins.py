@@ -1,5 +1,6 @@
 """Two branches of the walk and the sweep that no earlier test reached (``docs/work/M04-20.md``
-criterion 11, from the PR #274 reviews), on both backends."""
+criterion 11, from the PR #274 reviews), on both backends, and ``stat_path``'s re-check of the
+local directories (criterion 6)."""
 
 from __future__ import annotations
 
@@ -10,8 +11,15 @@ from typing import Any
 
 import pytest
 
-from brain.connectors.files import FileShareConnector, local_backend, smb_backend
-from brain.connectors.files.backend import BackendError, BackendFailure, Entry, TooLarge
+from brain.connectors.files import FileShareConnector, local_backend, local_read, smb_backend
+from brain.connectors.files.backend import (
+    BackendError,
+    BackendFailure,
+    Entry,
+    TooLarge,
+    Vanished,
+    open_backend,
+)
 from brain.core.connector_api import ItemRef, PermissionUnknown, Source
 from tests.connectors.files import smb_support, support
 from tests.connectors.files.smb_support import HostWriter
@@ -74,3 +82,21 @@ async def test_a_known_path_on_another_volume_is_deleted(
     monkeypatch.setattr(backend, "stat_path", stat_path)
     (change,) = (await support.full_pass(src))[0]
     assert (change.kind, change.external_id) == ("deleted", by_path["f"].external_id)
+
+
+async def test_local_stat_path_checks_the_directories_again(
+    open_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The directory is replaced by a link right after the last name was looked up in it."""
+    support.write(open_root, "d/f")
+    checked = local_read.recheck
+
+    def replaced(*args: Any) -> None:
+        (open_root / "d").rename(open_root / "aside")
+        (open_root / "d").symlink_to(tmp_path)
+        checked(*args)
+
+    monkeypatch.setattr(local_read, "recheck", replaced)
+    async with open_backend(support.source(open_root)) as backend:
+        with pytest.raises(Vanished):
+            await backend.stat_path(("d", "f"))

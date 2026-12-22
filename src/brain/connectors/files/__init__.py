@@ -1,9 +1,10 @@
 """The file-share connector (spec section 3, ``docs/work/M04-6.md``; security-critical).
 
 A share is one directory tree under one configured root, one collection (``share``, named by the
-optional config ``name``). Its backend (``backend.ShareBackend``) is a local directory here and an
-SMB share from M04-10 on; every name, link, size and byte in a share is chosen by whoever can write
-to it, so every access is contained under the root (``local_fs``, ``local_read``).
+optional config ``name``). Its backend (``backend.ShareBackend``) is a local directory or, with
+``backend = "smb"``, an SMB share (``docs/work/M04-20.md``, below); every name, link, size and
+byte in a share is chosen by whoever can write to it, so every access is contained under the root
+(``local_fs``, ``local_read``; ``smb_paths``).
 
 Local roots (``docs/work/M04-10.md`` decisions 2 and 3): the configured ``root`` is checked with
 ``source.local_roots.check`` (the operator's ``BRAIN_LOCAL_ROOTS``, M04-16) before any I/O on it,
@@ -71,7 +72,45 @@ Not reflected: root and ``CAP_DAC_*`` bypass, and MAC policies (SELinux, AppArmo
 Samba's ``vfs_acl_tdb`` (NT ACLs in a database, not on the file) and an ``acl_xattr`` configured
 with another attribute name; an operator who serves a directory over SMB with either must not also
 configure it as a local share. ``FetchedItem``
-``owner`` stays ``None``. This package exports no ``ConnectorFactory`` and calls no ``register``
+``owner`` stays ``None``.
+
+The SMB backend (``docs/work/M04-20.md``; ``smb_backend``, ``smb_ops``, ``smb_paths``,
+``smb_transport``):
+
+- *Library.* Only ``smb_transport`` imports ``smbprotocol`` (its low-level API) and only when a
+  source is opened; the high-level ``smbclient`` is never used. Both versions are pinned.
+- *Session.* One connection for each contract call, to the addresses ``source.fetcher.pin`` gives
+  for ``host`` (an operator's ``BRAIN_FETCH_ALLOW`` entry is needed), SMB 3.1.1 with encryption,
+  NTLMv2, never a guest. After the session is set up, only encrypted frames of that session are
+  acted on; no frame over ``smb_frame_policy.FRAME_CAP`` is read; the final setup response's
+  signature, and so the whole negotiation, is checked. The password is read from its secret on
+  every call. Time-outs: 10 seconds to connect and 60 for each request.
+- *Containment.* SMB opens by path, so every directory from the share root down is opened in turn
+  without following a reparse point, and each handle's kind, own name, volume and id are checked,
+  again after the use; the library's own symbolic-link redirect is off. A junction a server
+  follows, a swap or a link is ``Vanished``. A file the server lists under another name than its
+  own (Samba's alias for ``CON`` or ``a:b``) is ``skipped``.
+- *Evidence.* The DACL of every node (``sd_calc``, ``nt_calc``): read on the file and traverse on
+  every directory from the share root down, together with ``share_access``. A principal is
+  ``fs:sid/<principal_host>/<SID>``. A deny entry for the right asked for, a generic bit in an
+  entry, a SID whose members depend on the request or the way of logging on, a missing or refused
+  descriptor: unknown, so no access. Everyone, Network and Authenticated Users stand for each
+  other and never become ``public``. A mapping provider gives a subject the ``fs:sid`` of its
+  account, of every group it is in (nested ones included) and of those three.
+- *What the client cannot see is the operator's part.* ``share_access`` (without it nothing in the
+  share is visible) lists the SIDs the share admits, at most as wide as everything the server
+  enforces that is not in a descriptor: the share-level permission; on Samba ``valid users``,
+  ``invalid users``, ``read list``, ``hosts allow`` and ``hosts deny``; and, with ``acl_xattr``
+  without ``ignore system acls``, the POSIX modes and ACLs. The share uses no ``force user`` or
+  ``force group``; a Samba share has ``follow symlinks = no`` and ``wide links = no``; one
+  ``principal_host`` names one identity domain. Privileges on the server (backup, take ownership,
+  ``admin users``) are not reflected.
+- *Environment.* A process environment that weakens NTLM or loads a logging configuration
+  (``LM_COMPAT_LEVEL`` other than 3 to 5, ``NTLM_ALLOW_WEAK_KEYS`` other than 0,
+  ``PYSPNEGO_LOG_CFG``; ``smb_env_policy``) is refused before the library is imported; the error
+  names the variable.
+
+This package exports no ``ConnectorFactory`` and calls no ``register``
 (M04-8 does), and it logs nothing.
 """
 

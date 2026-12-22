@@ -222,6 +222,52 @@ the root is "root unavailable". **Nested roots:** when the list holds both `/srv
 separate mount, a root under `/srv/share` is refused, because its covering root is `/srv`. List only the inner root
 (`/srv/share`) for a share on its own mount; a root that is itself a mount point works when it is listed itself.
 
+## SMB file shares
+
+A file-share source reads an SMB share with `backend` `smb` (M04-20; the package docstring of `brain.connectors.files` has the
+rules). A synthetic example:
+
+```json
+{
+  "backend": "smb",
+  "base_url": "https://files.example.test/share/",
+  "host": "smb.share.test",
+  "port": 445,
+  "share": "projects",
+  "share_path": "team/documents",
+  "username_ref": "smb_user",
+  "password_ref": "smb_password",
+  "domain": "EXAMPLE",
+  "principal_host": "share.test",
+  "share_access": ["S-1-5-21-1111111111-2222222222-3333333333-5001"]
+}
+```
+
+`port`, `share_path` and `domain` are optional. The two `_ref` values name secret files, bound to the source like every
+other source secret. The host needs an entry in `BRAIN_FETCH_ALLOW`, because port 445 and internal networks are refused without one:
+
+```json
+[{"sources": ["<source id>"], "host": "smb.share.test", "ports": [445], "networks": ["192.0.2.0/28"]}]
+```
+
+Before anything in the share is visible the operator declares two things. `principal_host` names the one identity domain
+whose SIDs the descriptors use. `share_access` lists the SIDs the share itself admits, because a client cannot read that:
+
+- It is at most as wide as everything the server enforces outside the files' descriptors: the share-level permission; on
+  Samba also `valid users`, `invalid users`, `read list`, `hosts allow` and `hosts deny`; and, with `acl_xattr` without
+  `ignore system acls`, the POSIX mode and ACL of every file and directory. A host-side `chmod` that narrows them is the
+  operator's to avoid or to reflect in `share_access`.
+- `S-1-1-0` (Everyone) means every account of the domain.
+- The share uses no `force user` or `force group`, and a Samba share has `follow symlinks = no` and `wide links = no`.
+- Privileges on the server (backup, take ownership, Samba `admin users`) are not reflected in the evidence.
+
+The server must offer SMB 3.1.1 with encryption and accept NTLMv2. The worker's environment must not set `LM_COMPAT_LEVEL`
+to anything but `3`, `4` or `5`, `NTLM_ALLOW_WEAK_KEYS` to anything but `0`, nor `PYSPNEGO_LOG_CFG` at all: the SMB backend refuses to connect and
+the error names the variable.
+
+`uv run pytest -s tests/connectors/files/test_cost.py` prints the requests (SMB) or system calls (local) per file and the wall
+time of a pass over 200 files, on both backends.
+
 ## Git mirror store
 
 Git-backed connectors keep one bare mirror per repository through `Source.mirrors` (M05-7, `brain.core.connector_api.MirrorStore`).
@@ -497,6 +543,7 @@ built by hand from some other string is not checked, so take the URL from `servi
 | `BRAIN_TEST_SMB_SHARE` | Name of the share (`brain-test`; empty at start) |
 | `BRAIN_TEST_SMB_USER` | The login account (`brain_test`) |
 | `BRAIN_TEST_SMB_PASSWORD_FILE` | Path of a file holding that account's password; the password itself is never in a variable |
+| `BRAIN_TEST_SMB_SHARE_DIR` | The share's root as a host directory (mode 0777), where the tests create files, links and FIFOs (from `test-services.sh` only) |
 | `BRAIN_TEST_TIKA_URL` | Base URL of the Tika server (`GET /version`, `PUT /tika`) |
 | `BRAIN_TEST_ZOEKT_URL` | Base URL of the Zoekt web server (`GET /healthz`, `POST /api/search`) |
 | `BRAIN_TEST_ZOEKT_INDEX_DIR` | A host directory the tests may write index shards into, which that Zoekt web server serves (from `test-services.sh` only) |
