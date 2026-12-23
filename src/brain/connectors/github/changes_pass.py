@@ -50,10 +50,12 @@ history, which reconcile corrects. A batch the engine does not commit after its 
 mirror loses that sync's Git diff until the next reconcile (M05-11 decision 4).
 
 Limits: at most :data:`CHANGES_PER_BATCH` changes of every kind (repository, file, commit and
-thread), and at most :data:`SYNCS_PER_BATCH` syncs (a bound; the batch ends after the first). A
-sync starts only while the batch has room for one more change and for one more sync; otherwise the
-batch ends at the last reported position (``complete=False``). A pass that reaches its end is
-``complete=True`` at ``v3:start``.
+thread), of these at most :data:`GIT_CHANGES_PER_BATCH` from Git lists (``docs/work/M05-21.md``
+decision 7: after a rate limit they are read again, so what they cost must fit one budget; an
+applied repository or thread is a replay), and at most :data:`SYNCS_PER_BATCH` syncs (a bound; the
+batch ends after the first). A sync starts only while the batch has room for one more change and for
+one more sync; otherwise the batch ends at the last reported position (``complete=False``). A pass
+that reaches its end is ``complete=True`` at ``v3:start``.
 
 **Chained keys** (``docs/work/M05-12.md``): before a batch is returned, the keys of its changes
 from Git lists are chained to each item's last key, and the key of its repository and thread changes
@@ -100,6 +102,7 @@ from brain.core.connector_api import (
 )
 
 CHANGES_PER_BATCH = 500
+GIT_CHANGES_PER_BATCH = 100
 SYNCS_PER_BATCH = 50
 if CHANGES_PER_BATCH > MAX_KNOWN_LOOKUP:  # one lookup holds every id of a batch
     raise RuntimeError("a batch may not hold more ids than one lookup takes")
@@ -223,7 +226,7 @@ class _Pass:
     def git_list(batch: _Batch, repository_id: int, git: GitList, done: int) -> bool:
         """Report ``git`` after its first ``done`` entries; True when the batch is full."""
         for index, change in enumerate(git.changes[done:], start=done + 1):
-            if not batch.room():
+            if not batch.room() or len(batch.git) >= GIT_CHANGES_PER_BATCH:
                 return True
             reached = checkpoints.git_checkpoint(
                 repository_id, git.old, git.new, index, full=git.full

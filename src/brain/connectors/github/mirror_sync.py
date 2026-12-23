@@ -31,7 +31,8 @@
 :class:`RepositoryGone`. That is the read of step 5, or, after a sync that failed with
 ``MirrorFailed`` ``not_found`` or ``denied``, one read of the record: GitHub answers Git so too
 when the record is 404. Git's answer alone is never evidence: when that read gives anything else, an
-error included, the sync's own error is raised. The mirror is removed before either.
+error included, the sync's own error is raised. Only a rate limit takes its place
+(``docs/work/M05-21.md`` decision 6). The mirror is removed before any of them.
 
 **A denied repository** (M05-23 decision 1) is :class:`RepositoryDenied`: the record of either read
 answered 403, and ``denied_repository.raise_unreadable`` then found the organisation readable and

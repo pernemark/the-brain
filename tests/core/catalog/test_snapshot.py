@@ -137,6 +137,7 @@ def state(**changes: Any) -> AssetState:
         "path": "docs/doc.txt",
         "collection": None,
         "coverage": "indexed",
+        "evidence": uuid4(),
     }
     return AssetState(**(base | changes))
 

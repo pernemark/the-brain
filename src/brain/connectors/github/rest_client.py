@@ -37,7 +37,6 @@ from brain.connectors.github.rest_auth import CredentialProvider, TokenCredentia
 from brain.connectors.github.rest_errors import (
     ApiError,
     ConfigInvalid,
-    RateLimited,
     failure,
     log_reason,
 )
@@ -49,6 +48,7 @@ from brain.core.connector_api import (
     FetchFailed,
     HttpResponse,
     InvalidValue,
+    RateLimited,
     Source,
 )
 

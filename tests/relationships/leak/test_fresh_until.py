@@ -8,8 +8,7 @@ for ``EMPTY``. SYNTHETIC graphs.
 
 from __future__ import annotations
 
-import ast
-import re
+import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -17,8 +16,16 @@ import pytest
 
 import brain.relationships
 from brain.relationships.related_types import EMPTY, Related
+from tests.relationships.leak import log_guard
 from tests.relationships.leak.cases import EVIDENCE_ROLES, build_case
 from tests.relationships.leak.graph_corpus import OTHERS, WINDOW, Graph, link, url
+from tests.relationships.leak.log_guard import (
+    LOGGERS,
+    NAMERS,
+    WALK_IMPORTERS,
+    modules,
+    refusals,
+)
 from tests.relationships.support import AConn, new_enabled_source
 
 PACKAGE = Path(brain.relationships.__file__).parent
@@ -75,83 +82,16 @@ def test_none_for_empty() -> None:
     assert repr(EMPTY) == "<Related>"
 
 
-NAMERS = {"related_types.py", "traversal.py"}
-# M09-14 and M09-15, Architect rulings: the modules with a logger. A further one needs a ruling.
-LOGGERS = {"link_job.py", "infer_job.py"}
-WALK = {"related_types", "traversal", "graph_calc"}
-WALK_IMPORTERS = {"traversal.py", "graph_calc.py"}
-_LOG_ROOTS = ("logging", "brain.core.log")
-
-_WORD = re.compile(r"\bfresh_until\b")
-_LOG_PARTS = frozenset(
-    {"log", "logger", "logging", "warn", "warning", "warnings", "print"}
-    | {"debug", "info", "error", "exception", "critical"}
-)
-
-
-def _imported(node: ast.AST) -> list[str]:
-    """The absolute dotted names an import statement brings in: the modules and, for ``from``,
-    each name under them."""
-    if isinstance(node, ast.Import):
-        return [alias.name for alias in node.names]
-    if not isinstance(node, ast.ImportFrom):
-        return []
-    base = node.module or ""
-    if node.level:
-        parents = ["brain", "relationships"][: 3 - node.level]
-        base = ".".join([*parents, base]).rstrip(".")
-    return [base, *(f"{base}.{alias.name}".lstrip(".") for alias in node.names)]
-
-
-def _is_logger(dotted: str) -> bool:
-    return any(dotted == root or dotted.startswith(f"{root}.") for root in _LOG_ROOTS)
-
-
-def _is_walk(dotted: str) -> bool:
-    parts = dotted.split(".")
-    if parts[:2] == ["brain", "relationships"]:
-        parts = parts[2:]
-    return bool(parts) and parts[0] in WALK
-
-
-def _names(node: ast.AST) -> bool:
-    return _WORD.search(ast.unparse(node)) is not None
-
-
-def _is_logging_call(node: ast.Call) -> bool:
-    parts = re.findall(r"\w+", ast.unparse(node.func))
-    return any(part.lstrip("_") in _LOG_PARTS for part in parts)
-
-
-def refusals(name: str, source: str) -> set[str]:
-    """What the guard refuses in the module ``name`` of the package with this ``source``."""
-    found: set[str] = set()
-    if (_WORD.search(source) is not None) != (name in NAMERS):
-        found.add("names")
-    gets_logger = imports_walk = False
-    for node in ast.walk(ast.parse(source)):
-        imported = _imported(node)
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            gets_logger |= _is_logger(node.value)
-            imports_walk |= node.value.startswith("brain.relationships.") and _is_walk(node.value)
-        gets_logger |= any(_is_logger(dotted) for dotted in imported)
-        imports_walk |= any(_is_walk(dotted) for dotted in imported)
-        if isinstance(node, ast.FunctionDef) and node.name == "__repr__" and _names(node):
-            found.add("repr")
-        if isinstance(node, ast.Call) and _is_logging_call(node) and _names(node):
-            found.add("logged")
-    if gets_logger != (name in LOGGERS):
-        found.add("logger")
-    if imports_walk != (name in WALK_IMPORTERS):
-        found.add("walk")
-    return found
+def refused(package: Path) -> dict[str, set[str]]:
+    found = {
+        name: refusals(name, source, package.parent) for name, source in modules(package).items()
+    }
+    return {name: reasons for name, reasons in found.items() if reasons}
 
 
 def test_fresh_until_is_named_only_where_it_is_made() -> None:
-    modules = {path.name: path.read_text() for path in PACKAGE.rglob("*.py")}
-    assert modules.keys() >= NAMERS | LOGGERS | WALK_IMPORTERS
-    refused = {name: refusals(name, source) for name, source in modules.items()}
-    assert {name: found for name, found in refused.items() if found} == {}
+    assert modules(PACKAGE).keys() >= NAMERS | LOGGERS | WALK_IMPORTERS
+    assert refused(PACKAGE) == {}
 
 
 @pytest.mark.parametrize(
@@ -175,3 +115,136 @@ def test_fresh_until_is_named_only_where_it_is_made() -> None:
 )
 def test_the_guard_refuses(name: str, source: str, refusal: str) -> None:
     assert refusal in refusals(name, source)
+
+
+def test_three_modules_need_the_exception_for_constants(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M09-16 criterion 1: who imports a module with a logger, each to read constants only."""
+    monkeypatch.setattr(log_guard, "_only_constants", lambda tree, bound: False)
+    three = ("infer_job.py", "link_job.py", "link_parse.py")
+    assert refused(PACKAGE) == {name: {"borrowed"} for name in three}
+
+
+# M09-16: each addition to a real, accepted module, and the one refusal it gives.
+JOB = "brain.relationships.link_job"
+EXTRACT = "brain.extraction.extract_job"
+BORROWED = [
+    ("traversal.py", f"from {JOB} import _log"),
+    ("traversal.py", f"from {EXTRACT} import _log as say"),
+    ("traversal.py", f"from {JOB} import JOB_KIND"),
+    ("traversal.py", "from .link_job import JOB_KIND"),
+    ("traversal.py", "from brain.relationships import link_job"),
+    ("traversal.py", "from brain.relationships import link_job as j\nj.handler(j.JOB_KIND)"),
+    ("traversal.py", "from brain.core import worker"),
+    ("traversal.py", "from brain.no_such_module import thing"),
+    ("infer_job.py", "link_job._log.info(x)"),
+    ("infer_job.py", "job = link_job"),
+    ("infer_job.py", "link_job.JOB_KIND = x"),
+    ("infer_job.py", "from brain.core import log"),
+    ("link_parse.py", "extract_job.build_handler"),
+    ("link_parse.py", "extract_job.LOG.info(x)"),
+    ("link_parse.py", "extract_job.__LOGGER.info(x)"),
+    # The module it comes from has no logger of its own.
+    ("traversal.py", "from brain.relationships.store import logger"),
+    ("traversal.py", "from brain.relationships.store import _LOG as say"),
+    ("traversal.py", "store_reads._log.info(x)"),
+    ("traversal.py", "from brain.relationships import link_parse\nlink_parse.extract_job._log"),
+]
+PACKAGES = [
+    ("link_job.py", "from brain import relationships"),
+    ("link_job.py", "from brain.relationships import *"),
+    ("link_job.py", "from . import *"),
+    ("link_job.py", "from brain import core"),
+    ("link_job.py", "import brain.relationships.claims"),
+    ("link_job.py", "import brain.relationships as r"),
+    ("link_job.py", "import brain.core"),
+    ("link_job.py", "import brain"),
+    ("link_job.py", "from .. import relationships"),
+    ("link_job.py", "from ... import brain"),
+    ("link_job.py", "from brain.relationships.link_parse import *"),
+]
+DYNAMIC = [
+    ("link_job.py", 'import_module(".traversal", "brain.relationships")'),
+    ("link_job.py", "importlib.import_module(name)"),
+    ("link_job.py", "__import__(name)"),
+    ("link_job.py", "from importlib import import_module as load"),
+    ("link_job.py", "import importlib.util as u"),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "addition", "refusal"),
+    [
+        *((*case, "borrowed") for case in BORROWED),
+        *((*case, "package") for case in PACKAGES),
+        *((*case, "dynamic") for case in DYNAMIC),
+        ("traversal.py", "_logger.handle(r.fresh_until)", "logged"),
+    ],
+)
+def test_an_addition_gives_one_refusal(name: str, addition: str, refusal: str) -> None:
+    source = (PACKAGE / name).read_text()
+    assert refusals(name, source) == set()
+    assert refusals(name, f"{source}\n{addition}\n") == {refusal}
+
+
+@pytest.mark.parametrize(
+    ("name", "addition"),
+    [
+        ("infer_job.py", "link_job.JOB_KIND"),
+        ("link_job.py", "extract_job.JOB_KIND"),
+        ("link_parse.py", "extract_job.EXTRACT_TIMEOUT"),
+        ("co_reference.py", "math.log(x)"),
+        ("traversal.py", "from .store_rows import AConn"),
+    ],
+)
+def test_an_addition_is_accepted(name: str, addition: str) -> None:
+    assert refusals(name, f"{(PACKAGE / name).read_text()}\n{addition}\n") == set()
+
+
+def synthetic(tmp_path: Path, files: dict[str, str]) -> Path:
+    """A copy of ``brain`` with these files added to, or appended to, its relationships package."""
+    shutil.copytree(log_guard.BRAIN, tmp_path / "brain", ignore=shutil.ignore_patterns("*.pyc"))
+    package = tmp_path / "brain" / "relationships"
+    (package / "sub").mkdir()
+    for name, source in files.items():
+        with (package / name).open("a") as file:
+            file.write(f"\n{source}\n")
+    return package
+
+
+@pytest.mark.parametrize("place", ["", "sub/"])
+@pytest.mark.parametrize("file", ["traversal.py", "__init__.py"])
+def test_a_subpackage_hides_nothing(tmp_path: Path, place: str, file: str) -> None:
+    """M09-16 criterion 3: of the two modules of one file name, one has a logger."""
+    files = {"sub/traversal.py": "", "sub/__init__.py": "", place + file: "import logging"}
+    assert refused(synthetic(tmp_path, files)) == {place + file: {"logger"}}
+
+
+def test_a_logger_is_found_in_the_source_of_a_subpackage(tmp_path: Path) -> None:
+    files = {
+        "sub/__init__.py": "import logging",
+        "sub/quiet.py": "from ...core import log as x",
+        "sub/plain.py": "",
+        "claims.py": "from .sub import quiet\nquiet.run(x)",
+        "errors.py": "from .sub.plain import run",
+        "store.py": "from .sub import run",
+    }
+    assert refused(synthetic(tmp_path, files)) == {
+        "sub/__init__.py": {"logger"},
+        "sub/quiet.py": {"logger", "borrowed"},
+        "claims.py": {"borrowed"},
+        "store.py": {"borrowed"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("source", "refusal"),
+    [
+        ("from ..traversal import related", {"walk"}),
+        ("from .. import related_types", {"walk"}),
+        ("from ... import relationships", {"package"}),
+        ("from ..link_job import JOB_KIND", {"borrowed"}),
+        ("from ..claims import Claim", set()),
+    ],
+)
+def test_a_relative_import_is_resolved_from_its_module(source: str, refusal: set[str]) -> None:
+    assert refusals("sub/x.py", source) == refusal

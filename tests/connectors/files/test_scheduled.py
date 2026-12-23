@@ -23,7 +23,7 @@ import os
 import shutil
 import time
 from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -314,6 +314,10 @@ def _changes(state: dict[str, AssetState]) -> dict[str, int]:
     return {ext: found.changes for ext, found in state.items()}
 
 
+def _without_evidence(state: dict[str, AssetState]) -> dict[str, AssetState]:
+    return {ext: replace(found, evidence=None) for ext, found in state.items()}
+
+
 async def _pass_one(world: World, root: Path, ids: dict[str, str]) -> None:
     async def both() -> bool:
         return (
@@ -359,7 +363,8 @@ async def _moves(world: World, root: Path, ids: dict[str, str]) -> None:
     assert {"open.txt", "closed/c.txt"} <= seen_by_owner  # narrowed, not lost
     assert not {"a.txt", "d1/b.txt", "gone.txt"} & (seen_by_other | seen_by_owner)
     await world.step("reconcile")
-    assert await world.state() == state  # reconcile deletes and changes nothing further
+    # reconcile deletes and changes nothing further; each read is a new evidence row (M05-21)
+    assert _without_evidence(await world.state()) == _without_evidence(state)
 
 
 async def _failed_fetch(world: World, root: Path, ext: str) -> None:

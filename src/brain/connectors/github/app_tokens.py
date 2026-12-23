@@ -30,10 +30,16 @@ from brain.connectors.github.rest_errors import (
     ApiError,
     ApiUnavailable,
     AppAuthFailed,
-    RateLimited,
 )
 from brain.connectors.github.token_policy import Minted
-from brain.core.connector_api import ConnectorError, Credential, FetchFailed, HttpResponse, Source
+from brain.core.connector_api import (
+    ConnectorError,
+    Credential,
+    FetchFailed,
+    HttpResponse,
+    RateLimited,
+    Source,
+)
 
 MAX_TOKEN_RESPONSE_BYTES = 64 * 1024
 API_VERSION = "2022-11-28"

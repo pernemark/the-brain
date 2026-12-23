@@ -119,6 +119,88 @@ async def test_only_a_due_sync_of_this_source_counts_as_waiting(
     assert len(await queue(bench)) == 3 + queued
 
 
+LATER, FAILED_AT = NOW + timedelta(hours=3), NOW - timedelta(minutes=5)
+
+
+async def limited(bench: Bench, on: bool = True, **changes: Any) -> dict[str, Any]:
+    """A source, last changed an hour before its sync failed at a rate limit until ``LATER``."""
+    source: dict[str, Any] = await bench.ready("wiki", on=on)
+    await stamp(bench, "sources", "updated_at", FAILED_AT - timedelta(hours=1))
+    await stamp(bench, "source_secret_bindings", "bound_at", FAILED_AT - timedelta(hours=1))
+    payload = {"source_id": source["id"]}
+    given: dict[str, Any] = {"kind": "sync", "last_error": "RateLimited", "payload": payload}
+    given |= changes
+    kind = given.pop("kind")
+    await job(bench.conn, kind, "failed", LATER, key="mine", created_at=FAILED_AT, **given)
+    return source
+
+
+async def stamp(bench: Bench, table: str, column: str, at: datetime) -> None:
+    await bench.rows(f"UPDATE {table} SET {column} = %s", at)
+
+
+async def test_a_sync_that_waits_for_the_end_of_a_rate_limit_is_waiting(bench: Bench) -> None:
+    """M05-21 criterion 3. Mutation: count only a due job."""
+    source = await limited(bench)
+    before = await bench.everything()
+    answers = await asyncio.gather(*(bench.post(source, "sync") for _ in range(10)))
+    assert [each["queued"] for each in answers] == [False] * 10
+    assert await bench.everything() == before
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"payload": {"source_id": str(uuid4())}},
+        {"kind": "reconcile"},
+        {"last_error": "ConnectorError"},
+        {"last_error": None},
+    ],
+    ids=["another source's", "a reconcile", "another error", "no error"],
+)
+async def test_no_other_waiting_job_counts(bench: Bench, changes: dict[str, Any]) -> None:
+    """Mutation: count a later retry after any error."""
+    source = await limited(bench, **changes)
+    assert (await bench.post(source, "sync"))["queued"] is True
+
+
+@pytest.mark.parametrize("act", ["edit", "approve"])
+@pytest.mark.parametrize("later", [True, False])
+async def test_a_change_of_the_source_after_the_limit_queues_a_sync(
+    bench: Bench, act: str, later: bool
+) -> None:
+    """The act of the operator moves its time; then the times are set, so that no clock of the host
+    decides. Mutations: ignore ``updated_at``; ignore ``bound_at``; take an earlier change."""
+    source = await limited(bench)
+    table, column = {
+        "edit": ("sources", "updated_at"),
+        "approve": ("source_secret_bindings", "bound_at"),
+    }[act]
+    [(before,)] = await bench.rows(f"SELECT {column} FROM {table}")
+    if act == "edit":
+        await bench.edited(source, ENTERED, schedule="0 4 * * *")
+    else:
+        await bench.approve(source)
+    [(after,)] = await bench.rows(f"SELECT {column} FROM {table}")
+    assert after > before
+    await stamp(bench, table, column, FAILED_AT + timedelta(minutes=1 if later else -1))
+    assert (await bench.post(source, "sync"))["queued"] is later
+    if later:  # the new one waits now
+        assert (await bench.post(source, "sync"))["queued"] is False
+    assert len(await queue(bench)) == 1 + later
+
+
+async def test_the_worker_s_own_failure_at_a_rate_limit_is_waiting(bench: Bench) -> None:
+    source = await bench.ready("wiki", on=True)
+    await bench.post(source, "sync")
+    leased = await jobs.lease(bench.conn, "worker", ["sync"], 60, clock=lambda: NOW)
+    assert leased is not None
+    await jobs.fail(bench.conn, leased, "RateLimited", clock=lambda: NOW, retry_after=3600)
+    await stamp(bench, "sources", "updated_at", FAILED_AT)
+    await stamp(bench, "source_secret_bindings", "bound_at", FAILED_AT)
+    assert (await bench.post(source, "sync"))["queued"] is False
+
+
 async def test_a_due_sync_of_the_scheduler_counts_as_waiting(bench: Bench) -> None:
     source = await bench.add("wiki", {}, schedule="* * * * *")
     await bench.post(source, "enable")

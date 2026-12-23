@@ -31,12 +31,15 @@ from brain.testing.connector_contract import (
     Step,
     run_contract,
 )
-from brain.testing.fake_connector import FakeBackend, FakeConnector
+from brain.testing.connector_contract_checks import Checks
+from brain.testing.connector_contract_limit import check_limit
+from brain.testing.fake_connector import FakeBackend, FakeConnector, make_source
 from brain.testing.fake_scenario import standard_scenario
 
 pytestmark = pytest.mark.anyio
 
 CANARY = "LEAK-CANARY-LIMIT"
+GROUP = "fake:group/r"
 
 
 async def run(cls: type[FakeConnector], **changes: Any) -> ContractReport:
@@ -219,4 +222,164 @@ class ForgetsItems(FakeConnector):
 
 
 async def test_a_shorter_listing_after_the_limit_fails() -> None:
-    await fails(ForgetsItems, "discover lists other items")
+    await fails(ForgetsItems, "discover gives other collections")
+
+
+# --- the answers after the limit are those before it (M05-21 criterion 4) -------------------------
+
+
+def _altered(value: Any, **changed: Any) -> Any:
+    """``value`` with fields set past its own checks."""
+    copy = replace(value)
+    for name, given in changed.items():
+        object.__setattr__(copy, name, given)
+    return copy
+
+
+def _entry(batch: ChangeBatch, **changed: Any) -> ChangeBatch:
+    return replace(batch, changes=[_altered(batch.changes[0], **changed), *batch.changes[1:]])
+
+
+def _item(found: Discovery, **changed: Any) -> Discovery:
+    return replace(found, items=[_altered(found.items[0], **changed), *found.items[1:]])
+
+
+def _ref(found: Any, **changed: Any) -> Any:
+    return _altered(found.ref, **changed)
+
+
+def _other(principals: list[str]) -> Any:
+    return lambda found: PermissionEvidence(principals, found.read_at)
+
+
+EVENTS = Checkpoint("0")  # from here the fake has entries to give
+DIFFERENCES: dict[str, tuple[str, Any, str]] = {
+    "content": ("fetch", lambda f: replace(f, content=b"other"), "content"),
+    "content hash": ("fetch", lambda f: _altered(f, content_hash="0" * 64), "content_hash"),
+    "title": ("fetch", lambda f: replace(f, title="other"), "title"),
+    "link": (
+        "fetch",
+        lambda f: replace(f, canonical_url="https://example.invalid/other"),
+        "canonical_url",
+    ),
+    "revision": ("fetch", lambda f: replace(f, source_revision="other"), "source_revision"),
+    "media type": ("fetch", lambda f: replace(f, media_type="text/other"), "media_type"),
+    "path": ("fetch", lambda f: replace(f, path="docs/other.md"), "path"),
+    "owner": ("fetch", lambda f: replace(f, owner="other"), "owner"),
+    "the ref of a fetched item": ("fetch", lambda f: replace(f, ref=ItemRef("other")), "ref"),
+    "other principals": ("permissions", _other(["fake:group/other"]), "principals"),
+    "fewer principals": ("permissions", _other([]), "principals"),
+    "a listed revision": (
+        "discover",
+        lambda d: _item(d, ref=_ref(d.items[0], source_revision="other")),
+        "items",
+    ),
+    "a listed path": (
+        "discover",
+        lambda d: _item(d, ref=_ref(d.items[0], path="docs/other.md")),
+        "items",
+    ),
+    "a listed item": (
+        "discover",
+        lambda d: _item(d, ref=_ref(d.items[0], external_id="other")),
+        "items",
+    ),
+    "a listed collection": ("discover", lambda d: _item(d, collection_id=None), "items"),
+    "a listed status": ("discover", lambda d: _item(d, status="skipped"), "items"),
+    "a listed reason": ("discover", lambda d: _item(d, reason="other"), "items"),
+    "a collection": ("discover", lambda d: replace(d, collections=[], items=[]), "collections"),
+    "a missing entry": ("changes", lambda b: replace(b, changes=b.changes[1:]), "entries"),
+    "a key": ("changes", lambda b: _entry(b, change_key="other"), "entries"),
+    "a kind": ("changes", lambda b: _entry(b, kind="renamed"), "entries"),
+    "an entry's title": ("changes", lambda b: _entry(b, title="other"), "entries"),
+    "an entry's revision": ("changes", lambda b: _entry(b, source_revision="other"), "entries"),
+    "an entry's collection": ("changes", lambda b: _entry(b, collection_id="other"), "entries"),
+    "an entry's path": ("changes", lambda b: _entry(b, path="docs/other.md"), "entries"),
+    "the order": ("changes", lambda b: replace(b, changes=b.changes[::-1]), "entries"),
+    "a checkpoint": (
+        "changes",
+        lambda b: replace(b, next_checkpoint=Checkpoint("other")),
+        "checkpoint",
+    ),
+    "the complete flag": ("changes", lambda b: replace(b, complete=not b.complete), "complete"),
+    "the partial flag": ("changes", lambda b: replace(b, partial=not b.partial), "partial"),
+}
+
+
+def differing(method: str, edit: Any) -> type[FakeConnector]:
+    """A connector whose ``method`` gives ``edit(answer)`` once it met the limit."""
+
+    class Differing(FakeConnector):
+        met = False
+
+    async def call(self: Differing, *args: Any) -> Any:
+        try:
+            found = await getattr(FakeConnector, method)(self, *args)
+        except RateLimited:
+            self.met = True
+            raise
+        return edit(found) if self.met else found
+
+    setattr(Differing, method, call)
+    return Differing
+
+
+async def check(cls: type[FakeConnector]) -> int:
+    """The rule alone, from a checkpoint with entries after it."""
+    backend = FakeBackend()
+    backend.collection("c", "Docs")
+    for item in ("a", "b"):
+        backend.add(item, f"docs/{item}.md", item.encode(), principals=[GROUP], collection="c")
+    source = make_source()
+    checks = Checks(source, frozenset({"fake"}))
+    checks.keys((await FakeConnector(backend).changes(source, None)).changes)
+    switch = LimitSwitch(lambda: backend.limit(60), backend.unlimit)
+    return await check_limit(checks, lambda: cls(backend), switch, EVENTS)
+
+
+@pytest.mark.parametrize("what", list(DIFFERENCES))
+async def test_another_answer_after_the_limit_fails(what: str) -> None:
+    """Mutation: drop one compared part of the rule."""
+    method, edit, part = DIFFERENCES[what]
+    assert await check(FakeConnector) == 4
+    with pytest.raises(ContractFailure) as info:
+        await check(differing(method, edit))
+    assert info.value.rule == "rate-limited", str(info.value)
+    assert f"{method} gives other {part}" in str(info.value)
+    assert info.value.__context__ is None
+
+
+class UnknownAfter(FakeConnector):
+    met = False
+
+    async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+        try:
+            found = await super().permissions(source, item_ref)
+        except RateLimited:
+            self.met = True
+            raise
+        if self.met:
+            raise PermissionUnknown(CANARY)
+        return found
+
+
+async def test_unknown_evidence_after_the_limit_fails() -> None:
+    await fails(UnknownAfter, "permissions did not answer again")
+
+
+class AnotherOrder(FakeConnector):
+    """The listing after the limit is in another order, and the times differ: the same answers."""
+
+    met = False
+
+    async def discover(self, source: Source) -> Discovery:
+        try:
+            found = await super().discover(source)
+        except RateLimited:
+            self.met = True
+            raise
+        return replace(found, items=found.items[::-1]) if self.met else found
+
+
+async def test_the_order_of_a_listing_and_the_times_are_not_compared() -> None:
+    assert (await run(AnotherOrder)).rate_limited == 4

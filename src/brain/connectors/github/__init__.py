@@ -102,7 +102,6 @@ from brain.connectors.github.rest_errors import (
     AppAuthFailed,
     AuthFailed,
     ConfigInvalid,
-    RateLimited,
 )
 from brain.connectors.github.rest_values import ApiObject, NotModified
 from brain.connectors.github.sync_errors import (
@@ -118,6 +117,7 @@ from brain.connectors.github.thread_listings import MAX_THREADS
 from brain.connectors.github.token_policy import MAX_TOKEN_LIFETIME, REFRESH_MARGIN
 from brain.connectors.github.tree_listing import COMMIT_WINDOW
 from brain.connectors.github.unknown_policy import MESSAGES
+from brain.core.connector_api import RateLimited
 
 __all__ = [
     "CHANGES_PER_BATCH",

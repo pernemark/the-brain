@@ -124,6 +124,16 @@ async def _write(
     return RecordedEvidence(evidence_id, is_current)
 
 
+async def is_error(conn: psycopg.AsyncConnection[Any], evidence_id: UUID) -> bool:
+    """Whether the row ``evidence_id`` has the status ``error``. Rows never change, so the answer
+    for an asset's current evidence holds as long as the caller's lock on the asset does."""
+    cursor = await conn.execute(
+        "SELECT status = 'error' FROM permission_evidence WHERE id = %s", (evidence_id,)
+    )
+    row = await cursor.fetchone()
+    return row is not None and row[0] is True
+
+
 async def record(
     conn: psycopg.AsyncConnection[Any],
     asset_id: UUID,

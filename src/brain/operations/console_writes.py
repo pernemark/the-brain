@@ -18,13 +18,14 @@ from dataclasses import replace
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Final
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from brain.core import jobs
 from brain.core.catalog import secret_bindings, source_removal
 from brain.core.catalog.errors import InvalidInput
 from brain.core.catalog.source_overview import REMOVED as IS_REMOVED
 from brain.core.catalog.sources import Source
+from brain.core.connector_errors import RateLimited
 from brain.core.connector_source import referenced_secrets
 from brain.core.scheduler import SYNC as SYNC_JOB
 from brain.core.secret_binding_policy import binding_state, config_digest, effective_names
@@ -50,8 +51,9 @@ from brain.operations.read_snapshot import Connection
 ADDED: Final = 201
 QUEUED: Final = 202
 _WAITING: Final = (
-    "SELECT EXISTS (SELECT 1 FROM jobs WHERE kind = %s AND payload->>'source_id' = %s"
-    " AND state IN ('queued', 'failed') AND run_after <= %s)"
+    "SELECT EXISTS (SELECT 1 FROM jobs WHERE kind = %(kind)s AND payload->>'source_id' = %(id)s"
+    " AND state IN ('queued', 'failed') AND (run_after <= %(now)s"
+    " OR (state = 'failed' AND last_error = %(limited)s AND updated_at >= %(changed)s)))"
 )
 _NOT_READY_TEXTS: Final[Mapping[str, str]] = MappingProxyType(
     {
@@ -190,7 +192,7 @@ class ConsoleWrites(Actions):
             if not row.enabled:
                 raise Refused(NOT_ON, NOT_ON)
             now = self.clock()
-            waiting = await self._waits(conn, row.id, now)
+            waiting = await self._waits(conn, row, now)
             if not waiting:
                 payload = {"source_id": str(row.id)}  # the scheduler's own form
                 key = f"{SYNC_JOB}:{row.id}:console:{uuid4()}"
@@ -201,10 +203,28 @@ class ConsoleWrites(Actions):
         return QUEUED, {"now": shown_time(done.now), "queued": done.changed}
 
     @staticmethod
-    async def _waits(conn: Connection, source_id: UUID, now: datetime) -> bool:
-        """True when a sync of the source will start as soon as a worker is free. One that runs,
-        or that waits for a later retry, does not count."""
-        cursor = await conn.execute(_WAITING, (SYNC_JOB, str(source_id), now))
+    async def _waits(conn: Connection, source: Source, now: datetime) -> bool:
+        """True when a sync of the locked source will start as soon as a worker is free, or waits
+        for the end of the source's rate limit (``docs/work/M05-21.md`` decision 3). One that runs,
+        or that waits for a later retry after another error, does not count.
+
+        A wait after a limit does not count either once the operator has changed the source, or
+        approved it again, after that failure: a new setting or credential may have a budget of its
+        own. That compares two clocks: the change is stamped by the database, the failure by the
+        worker. With the worker's clock ahead, a change made within the skew after the failure is
+        not seen, and approving once more after that time helps. With it behind, a change made just
+        before the failure counts as later, and one sync too many is queued, which meets the same
+        limit. Neither shows anything to anyone.
+        """
+        bound = await secret_bindings.bound_at(conn, source.id)
+        given = {
+            "kind": SYNC_JOB,
+            "id": str(source.id),
+            "now": now,
+            "limited": RateLimited.__name__,
+            "changed": source.updated_at if bound is None else max(source.updated_at, bound),
+        }
+        cursor = await conn.execute(_WAITING, given)
         row = await cursor.fetchone()
         return row is not None and row[0] is True
 
