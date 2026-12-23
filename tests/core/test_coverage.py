@@ -160,19 +160,16 @@ async def test_a_new_version_a_rename_and_a_recovery_keep_exactly_one_state(rig:
     assert (await check(rig))["total"] == 2
 
 
-async def test_a_denied_item_stays_denied_at_the_same_revision_and_recovers_on_a_new_one(
+async def test_a_denied_item_recovers_at_the_same_revision_once_the_source_allows_it(
     rig: Rig,
 ) -> None:
-    """The source allows it now, but reconcile does not fetch a denied item again until its source
-    revision changes (liveness only: only the evidence is refreshed, ``docs/work/M02-5.md``)."""
+    """Each reconcile fetches a denied item again (``docs/work/M12-26.md``)."""
     rig.add("a", b"one", "g")
     rig.backend.denied.add("a")
     await rig.sync()
-    assert await state_of(rig, "a") == ("denied", "denied")
-    rig.backend.denied.discard("a")
     await rig.reconcile()
     assert await state_of(rig, "a") == ("denied", "denied")
-    rig.backend.change("a", b"two")
+    rig.backend.denied.discard("a")
     await rig.reconcile()
     assert await state_of(rig, "a") == INDEXED
 

@@ -234,7 +234,7 @@ async def test_a_latest_failed_change_makes_reconcile_fetch_the_item_again(rig: 
     assert len(rig.connector.fetched) == fetches + 1  # the latest change is not failed any more
 
 
-async def test_a_denied_item_is_recorded_and_not_fetched_again_at_the_same_revision(
+async def test_a_denied_item_is_recorded_once_and_fetched_again_by_each_reconcile(
     rig: Rig,
 ) -> None:
     rig.add("a", b"one", "g")
@@ -242,8 +242,11 @@ async def test_a_denied_item_is_recorded_and_not_fetched_again_at_the_same_revis
     await rig.reconcile()
     assert [r[1:] for r in await rig.revisions("a")] == [("denied", "denied")]
     assert (await rig.current_evidence("a"))[0] == "known"  # its permissions are still read
+    logged = await rig.changes("a")
     await rig.reconcile()
-    assert rig.connector.fetched == ["a"]  # the source denied it: only the evidence is refreshed
+    assert rig.connector.fetched == ["a", "a"]  # M12-26: the source may answer now
+    assert [r[1:] for r in await rig.revisions("a")] == [("denied", "denied")]
+    assert await rig.changes("a") == logged
 
 
 async def test_item_gone_from_reconcile_own_fetch_is_a_missing_item(rig: Rig) -> None:

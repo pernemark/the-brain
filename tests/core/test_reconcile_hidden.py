@@ -29,10 +29,12 @@ from tests.core.limit_support import (
     run_sync,
 )
 from tests.core.retired_support import NEW, HoldRig, hold_rig
+from tests.core.test_reconcile_denied import make_denied
 from tests.core.test_reconcile_unconfirmed import INDEXED, STATES, kept_part
 
 pytestmark = pytest.mark.anyio
 
+CHECKED = {**STATES, "denied": make_denied}  # the states a reconcile fetches an item again in
 ITEM, MET = "item-LIVE-CANARY-1", "met-LIVE-CANARY-2"
 # where the reconcile waits: before and after its listing, and after it read the item's evidence
 HOOKS = ("discover", "discovered", "permissions_read")
@@ -178,13 +180,13 @@ async def test_a_reconcile_that_starts_after_the_hide_shows_a_listed_item(hold: 
     assert await hold.seen_by(ITEM) == ALL
 
 
-@pytest.mark.parametrize("name", list(STATES))
+@pytest.mark.parametrize("name", list(CHECKED))
 @pytest.mark.parametrize("confirmed", [True, False])
-async def test_an_item_checked_again_for_its_coverage_stays_hidden(
+async def test_an_item_checked_again_stays_hidden(
     hold: HoldRig, name: str, confirmed: bool
 ) -> None:
     """Mutation: record the read on an item kept as ``unconfirmed``."""
-    await STATES[name](hold, ITEM)
+    await CHECKED[name](hold, ITEM)
     before, coverage = await kept_part(hold, ITEM), await state_of(hold.rig, ITEM)
 
     async def between() -> None:
