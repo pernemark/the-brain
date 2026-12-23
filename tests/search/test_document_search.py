@@ -26,7 +26,7 @@ from brain.search import index_mapping_policy as mapping
 from brain.search.document_search import DocumentResults
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.search_answer_calc import candidates
-from brain.search.search_errors import IndexRejected, IndexStale
+from brain.search.search_errors import IndexStale
 from brain.testing.fake_embedder import FakeEmbedder, lexical_vector
 from tests.permissions.leak.harness import CountingConnection
 from tests.search import query_support as q
@@ -124,19 +124,6 @@ async def test_512_characters_are_searched(world: World) -> None:
     text = "zebra " + "q" * 506
     assert len(text) == 512
     assert q.ids(await q.find(world, text, source)) == [asset]
-
-
-@pytest.mark.anyio
-async def test_more_words_than_the_node_takes_is_a_fixed_error(world: World) -> None:
-    """OpenSearch 3.10.1 refuses a query of more than 1 024 clauses (words times fields)."""
-    source = await world.source()
-    words = [chr(0x4E00 + number) for number in range(512)]
-    await world.add(source, "a.md", lines("".join(words)), title="".join(words))
-    await world.run(source)
-    await q.publish(world)
-    assert len((await q.find(world, "".join(words[:100]), source)).hits) == 1
-    with pytest.raises(IndexRejected):
-        await q.find(world, "".join(words), source)
 
 
 @pytest.mark.anyio

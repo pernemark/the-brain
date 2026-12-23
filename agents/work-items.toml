@@ -1152,11 +1152,13 @@ shared = ["migrations/"]
 title = "fix(relationships): inference keeps candidates and reviews across revisions"
 
 # From the M07-10 prepare: the same stall in link_relationships. M09-13 is in the same lane.
+# Also links lost when an extraction result cannot be read; no migration (docs/work/M09-14.md).
 [[item]]
 key = "M09-14"
 issue = 387
 lane = "relationships"
 depends = ["M09-8", "M07-10", "M09-13"]
+shared = ["docs/developer-commands.md"]
 title = "fix(relationships): one revision with a missing source blob does not hold up link parsing"
 
 # ---- M10 -------------------------------------------------------------------------------
