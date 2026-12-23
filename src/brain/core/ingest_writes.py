@@ -21,6 +21,7 @@ from brain.core.catalog import assets, evidence, known, retired_reads, snapshot
 from brain.core.connector_api import Change, CheckedConnector, RateLimited, Source
 from brain.core.content_store import ContentStore
 from brain.core.engine_counts import Counts
+from brain.core.item_reads import FetchMeter
 from brain.core.item_writes import record_outcome
 from brain.core.job_types import Clock, read_clock
 
@@ -36,6 +37,7 @@ class Context:
     identified: str | None = None
     limit: RateLimited | None = None  # what ended the reads of this batch
     left_out: set[str] = field(default_factory=set)  # items with an entry left out because of it
+    meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt, over its batches
 
     def leave_out(self, external_id: str) -> None:
         self.left_out.add(external_id)

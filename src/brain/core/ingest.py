@@ -35,7 +35,8 @@ before it.
 
 The run row (``sync_runs``) is written in its own short transactions with the batch connection
 released: started before the first batch, its counts after each commit, finished at the end. A
-batch that rolls back still leaves a finished run with status ``failed`` and the error class.
+batch that rolls back still leaves a finished run with status ``failed`` and the error class. Each
+of these writes adds the bytes fetched since the last one, rolled back batches included (M12-21).
 After the rollback of a failing deletion or failure record for an identified item, ``error``
 evidence is written for that item (every attempt), then the original exception is raised again for
 the worker to retry (M02-4). Cancellation is never caught. A run that ends ``succeeded`` enqueues
@@ -64,6 +65,7 @@ from brain.core.engine_env import Env, job_source
 from brain.core.engine_errors import BatchTooLarge, NoProgress
 from brain.core.ingest_item import handle, handle_refused
 from brain.core.ingest_writes import Context
+from brain.core.item_reads import FetchMeter
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 
@@ -100,7 +102,7 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
             ctx.counts = Counts()
             more, stood_still = await _batch(env, ctx)
             totals.merge(ctx.counts)  # after the commit
-            await _record(env, run_id, totals, job.attempts)
+            await _record(env, run_id, totals, job.attempts, ctx.meter)
             if ctx.limit is not None:  # outside the batch transaction: what was read is kept
                 raise ctx.limit
             if not more:
@@ -111,10 +113,18 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
     except Exception as error:
         if ctx.identified is not None:
             await hide_item(env.connect, env.clock, source_id, ctx.identified)
-        await engine_finish.fail(env, run_id, totals.with_error(error), job_attempt=job.attempts)
+        await engine_finish.fail(
+            env, run_id, totals.with_error(error), job_attempt=job.attempts, meter=ctx.meter
+        )
         raise
     await engine_finish.succeed(
-        env, source_id, run_id, totals.as_dict(), after_run, job_attempt=job.attempts
+        env,
+        source_id,
+        run_id,
+        totals.as_dict(),
+        after_run,
+        job_attempt=job.attempts,
+        meter=ctx.meter,
     )
 
 
@@ -149,6 +159,12 @@ async def _batch(env: Env, ctx: Context) -> tuple[bool, bool]:
     return more, more and following == saved
 
 
-async def _record(env: Env, run_id: UUID, counts: Counts, job_attempt: int) -> None:
+async def _record(
+    env: Env, run_id: UUID, counts: Counts, job_attempt: int, meter: FetchMeter
+) -> None:
+    fetched = meter.pending
     async with env.connect() as conn:
-        await runs.set_counts(conn, run_id, counts.as_dict(), job_attempt=job_attempt)
+        if await runs.set_counts(
+            conn, run_id, counts.as_dict(), job_attempt=job_attempt, fetched_bytes=fetched
+        ):
+            meter.wrote(fetched)
