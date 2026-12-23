@@ -493,12 +493,14 @@ title = "feat(connector/web): web passes that miss part of the site are reported
 
 # Recorded on 2026-12-23 from merged reviews (docs/status.md, "Follow-ups"). M04-24: which evidence
 # a file keeps, rule (a). M04-25: cached directory facts are part of the evidence, rule (a).
+# M04-23: flagged by its prepare (docs/work/M04-23.md), its cause is in the evidence read, rule (a).
 [[item]]
 key = "M04-23"
 issue = 363
 lane = "connector/files"
 depends = ["M04-8"]
-title = "test(connector/files): file-share tests no longer fail with ListingFailed now and then"
+security_critical = true
+title = "fix(connector/files): file-share tests no longer fail with ListingFailed now and then"
 
 [[item]]
 key = "M04-24"
