@@ -6,6 +6,7 @@ Synthetic: every name, key, space key, content id and base-URL path holds a uniq
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import logging
 from collections.abc import Iterator
@@ -274,7 +275,8 @@ async def test_canaries_never_appear_in_sync(caplog: pytest.LogCaptureFixture) -
             raised += 1
     assert raised == 5
     config = parse_config(given.config)
-    for value in (checked, config, Client(given, config, "fetch"), reads.spaces[SPACE]):
+    client = Client(given, config, "fetch", clock=lambda: NOW_, sleep=asyncio.sleep)
+    for value in (checked, config, client, reads.spaces[SPACE]):
         assert_repr_clean(value, leaks)
     # every failure of every method, with canaries in the body and headers
     for target in test_errors.TARGETS:
