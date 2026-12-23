@@ -135,6 +135,7 @@ def state(**changes: Any) -> AssetState:
         "revision_source": "r1",
         "last_change": "changed",
         "path": "docs/doc.txt",
+        "collection": None,
     }
     return AssetState(**(base | changes))
 
