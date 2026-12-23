@@ -1149,7 +1149,7 @@ docker compose down -v                           # stop and delete the stack's d
     ```
 
     This deletes only the index. The `index` job after each source's next sync writes that source again from the catalog and the content
-    store; `docker compose exec worker python -m brain.worker.reindex --source NAME` does it at once. (`rebuild_index rebuild` ends with `IndexRejected` on a secured node for now: see the follow-up in `docs/status.md`.) Never use
+    store; `docker compose exec worker python -m brain.worker.reindex --source NAME` does it at once. Never use
     `docker compose down -v` for this: it deletes every volume.
   - An `index` job that fails with `IndexRejected` on a disk that is over 90 % full: OpenSearch then blocks new indexes. Free some space.
 - The dev stack is for local work only. Its credentials are generated on your machine, and the CI service containers
