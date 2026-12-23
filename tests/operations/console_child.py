@@ -39,6 +39,7 @@ def main() -> None:
     )
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
+    listener.listen()  # before the port is told, so that an early request waits, not fails
     print(json.dumps([listener.getsockname()[1], console.token()]), flush=True)
     config = uvicorn.Config(console.app, log_config=None, access_log=False)
     uvicorn.Server(config).run(sockets=[listener])

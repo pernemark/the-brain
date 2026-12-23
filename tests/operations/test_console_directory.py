@@ -216,6 +216,13 @@ async def test_a_thread_that_cannot_start_is_an_unreadable_directory(
     assert (await console.list())["credential_entry"] is True  # the slot was given back
 
 
+async def line_of(child: subprocess.Popen[str]) -> str:
+    """The child's next line. Bounded: the test fails, and kills the child, when none comes."""
+    assert child.stdout is not None
+    async with asyncio.timeout(30):
+        return await asyncio.to_thread(child.stdout.readline)
+
+
 async def test_a_hung_read_does_not_hold_the_shutdown(
     db_url: str, aconn: AConn, tmp_path: Path
 ) -> None:
@@ -232,17 +239,16 @@ async def test_a_hung_read_does_not_hold_the_shutdown(
     )
     try:
         assert child.stdin is not None
-        assert child.stdout is not None
         child.stdin.write(json.dumps({"url": db_url, **changes}) + "\n")
         child.stdin.flush()
-        port, token = json.loads(await asyncio.to_thread(child.stdout.readline))
+        port, token = json.loads(await line_of(child))
         async with httpx.AsyncClient(timeout=20) as client:
             request = asyncio.create_task(
                 client.get(
                     f"http://127.0.0.1:{port}{LIST}", headers={"Authorization": f"Bearer {token}"}
                 )
             )
-            assert await asyncio.to_thread(child.stdout.readline) == "blocked\n"
+            assert await line_of(child) == "blocked\n"
             child.send_signal(signal.SIGTERM)
             started = time.monotonic()
             response = await request
