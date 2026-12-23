@@ -233,10 +233,10 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # Measured (M13-10, successful `main` runs of 2026-12-23): the slowest shard jobs were `rest`,
-    # 12.8 to 22.1 minutes with the console tests (about 10 to 19 without them), and `conn`, 8.7 to
-    # 15.5. 25 minutes is less than twice that, and a shard over 15 minutes means the map needs
-    # rebalancing (scripts/dev/ci-shards.toml), not a longer limit.
+    # Measured (M13-10, runs of 2026-12-23): the slowest shard jobs were `conn`, 8.7 to 18.4
+    # minutes, and `rest`, 12.3 to 22.1 with the console tests and 9.6 to 15.2 without them. 25
+    # minutes is less than twice that, and a shard over 15 minutes means the map needs rebalancing
+    # (scripts/dev/ci-shards.toml), not a longer limit.
     timeout-minutes: 25
     strategy:
       fail-fast: false
