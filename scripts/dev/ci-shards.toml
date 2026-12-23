@@ -15,8 +15,8 @@
 # to 170 s of set-up to its test time, and runners vary by up to a factor of two.
 # Seconds of test time per shard on the runner, summed from the JUnit artifacts of three `main` runs
 # and two runs of M13-14 on 2026-12-23: the slowest are `conn`, `ghcyc` and `search` (up to about
-# 530), `search` being the largest of them in a typical run, then `rest` (515). Single parts that
-# cannot be split: the mixed worst case of connectors/web/test_pass_memory.py (up to about 475),
+# 530), then `rest` (515). The first run of these twelve shards took at most 10.9 minutes for a
+# shard job (`conn`). Single parts that cannot be split: the mixed worst case of connectors/web/test_pass_memory.py (up to about 475),
 # connectors/github/test_shared_evidence.py (130 to 260) and extraction/test_adapter_runtime.py (up
 # to about 180). Twelve shards: with eleven the average shard was about 460 s of tests, so a slow
 # runner took a job past 12 minutes however the files were laid out.
