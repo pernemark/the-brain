@@ -7,6 +7,7 @@ import pytest
 from brain.testing import services
 from brain.testing.postgres import temporary_database
 from tests.search.code_support import CodeWorld, real_world
+from tests.search.combined_support import Both
 from tests.search.support import World
 
 
@@ -40,3 +41,10 @@ async def zoekt() -> AsyncIterator[CodeWorld]:
     ):
         async with real_world(url, Path(name)) as found:
             yield found
+
+
+@pytest.fixture
+async def both(world: World, zoekt: CodeWorld) -> Both:
+    """One catalog for documents and code, on the real OpenSearch and Zoekt."""
+    zoekt.connect = world.connect
+    return Both(world, zoekt)
