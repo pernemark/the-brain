@@ -49,10 +49,17 @@ def accepts(text: object) -> bool:
     return all(unicodedata.category(char) not in ("Cc", "Cs") for char in text)
 
 
+def _escaped(text: str) -> str:
+    return _SPECIAL.sub(r"\\\g<0>", text)
+
+
+def _quoted(pattern: str) -> str:
+    return '"' + pattern.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def literal(text: str) -> str:
     """The Zoekt atom that matches ``text`` itself."""
-    pattern = _SPECIAL.sub(r"\\\g<0>", text)
-    return '"' + pattern.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return _quoted(_escaped(text))
 
 
 def restriction(sources: Iterable[str]) -> str:
@@ -63,6 +70,19 @@ def restriction(sources: Iterable[str]) -> str:
     return f"r:^brain-({'|'.join(names)})-r[0-9]+$"
 
 
-def search_query(text: str, sources: Iterable[str]) -> str:
-    """The query for ``text``, which :func:`accepts`, in the repositories of ``sources``."""
-    return f"{literal(text)} case:auto {restriction(sources)}"
+def names_query(text: str, sources: Iterable[str]) -> str:
+    """The query for the files that hold ``text``, which :func:`accepts`, in the repositories of
+    ``sources``. ``type:filename`` makes Zoekt give their names and nothing of their content."""
+    return f"type:filename {literal(text)} case:auto {restriction(sources)}"
+
+
+def lines_query(text: str, repository: str, path: str) -> str:
+    """The query for the matches of ``text`` in the one file ``path`` of ``repository``.
+
+    ``\\A`` and ``\\z``, because Zoekt reads ``^`` and ``$`` as the ends of a line and a path may
+    hold a newline. The file has its own group, so that ``case:yes`` keeps the path exact without
+    changing how ``text`` matches."""
+    if NAME.fullmatch(repository) is None:
+        raise ValueError("a repository name is not valid")
+    exact = _quoted(rf"\A{_escaped(path)}\z")
+    return f"{literal(text)} case:auto (file:{exact} case:yes) r:^{repository}$"

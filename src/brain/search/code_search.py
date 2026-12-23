@@ -1,11 +1,13 @@
 """Code search over the Git mirrors' current files (spec D4, D5; ``docs/work/M08-5.md`` 4, 6, 7).
 
 Zoekt offers, the catalog decides. A query is narrowed to the caller's sources, but Zoekt knows no
-permissions, so every file it offers is first mapped, through the manifest of the exact snapshot it
-came from, to one asset revision, and then passes ``verify_hits``. A file that cannot be mapped, is
-not current or may not be seen is dropped, and nothing of it, not even that it was there, is in the
-answer. The path, title and link of a result are the catalog's; only the text of the matching lines
-is Zoekt's, and it is that of the revision named.
+permissions. It is first asked only which files match, so that nothing of its answer, not even its
+size, depends on content nobody has verified. Every file is then mapped, through the manifest of
+the exact snapshot it came from, to one asset revision, and passes ``verify_hits``. A file that
+cannot be mapped, is not current or may not be seen is dropped, and nothing of it, not even that it
+was there, is in the answer. Only for a verified file is Zoekt asked for the matching lines. The
+path, title and link of a result are the catalog's; only the text of those lines is Zoekt's, and it
+is that of the revision named.
 
 Nothing here logs. Errors are ``ValueError`` for a bad limit, the fixed-text errors of
 ``search_errors``, and what the reads of the catalog raise.
@@ -37,7 +39,6 @@ __all__ = ["CodeHit", "CodeLines", "CodeResults", "search_code"]
 
 Conn = psycopg.AsyncConnection[Any]
 Clock = Callable[[], datetime]
-Lines = tuple[CodeLines, ...]
 
 MAX_LIMIT: Final = 50
 # Candidates verified at once, at most ``hit_verification.MAX_HITS``.
@@ -64,14 +65,14 @@ def _key(match: FileMatch, sources: frozenset[str]) -> FileKey | None:
 
 async def _mapped(
     conn: Conn, found: Sequence[FileMatch], sources: frozenset[str]
-) -> list[Hit[Lines]]:
+) -> list[Hit[FileMatch]]:
     """The asset revision of each file of ``found`` that has one, each revision once."""
     keyed = [(key, match) for match in found if (key := _key(match, sources)) is not None]
     ids = await manifest.mapped(conn, [key for key, _ in keyed])
-    hits: dict[tuple[UUID, UUID], Hit[Lines]] = {}
+    hits: dict[tuple[UUID, UUID], Hit[FileMatch]] = {}
     for (_, match), mapped in zip(keyed, ids, strict=True):
         if mapped is not None:
-            hits.setdefault(mapped, Hit(*mapped, match.lines))
+            hits.setdefault(mapped, Hit(*mapped, match))
     return list(hits.values())
 
 
@@ -98,17 +99,21 @@ async def search_code(
     allowed = query_filter(subject, scope, clock())
     if allowed is None:
         return _EMPTY
-    found = await client.search(query.search_query(text, allowed.sources))
+    found = await client.candidates(text, allowed.sources)
     candidates = await _mapped(conn, found, frozenset(allowed.sources))
     kept: list[CodeHit] = []
     ends: list[datetime] = []
     for first in range(0, len(candidates), PIECE):
         piece = candidates[first : first + PIECE]
         verified = await verify_hits(conn, subject, scope, piece, freshness=freshness, clock=clock)
+        deadline = client.deadline()
         # From here on only verified hits exist: every count is taken from these.
         for hit in verified.hits:
-            if hit.asset.current_revision_id is not None:
-                kept.append(CodeHit(hit.asset, hit.asset.current_revision_id, hit.payload))
+            if hit.asset.current_revision_id is None or len(kept) > limit:
+                continue
+            lines = await client.lines(text, hit.payload, deadline)
+            if lines is not None:
+                kept.append(CodeHit(hit.asset, hit.asset.current_revision_id, lines))
         if verified.fresh_until is not None:
             ends.append(verified.fresh_until)
         if len(kept) > limit:

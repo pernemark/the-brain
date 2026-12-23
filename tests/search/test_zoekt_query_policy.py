@@ -94,6 +94,16 @@ def test_the_restriction_is_built_from_canonical_ids_only() -> None:
             query.restriction(bad)
 
 
-def test_the_query() -> None:
-    found = query.search_query("r:.*", [str(SOURCE)])
-    assert found == rf'"r:\\.\\*" case:auto r:^brain-({SOURCE})-r[0-9]+$'
+def test_the_query_for_names() -> None:
+    found = query.names_query("r:.*", [str(SOURCE)])
+    assert found == rf'type:filename "r:\\.\\*" case:auto r:^brain-({SOURCE})-r[0-9]+$'
+
+
+def test_the_query_for_the_lines_of_one_file() -> None:
+    name = query.repository_name(SOURCE, "r1")
+    found = query.lines_query("a.b", name, 'x) "or" r:.*')
+    exact = r'''"\\Ax\\) \"or\" r:\\.\\*\\z"'''
+    assert found == (rf'"a\\.b" case:auto (file:{exact} case:yes) r:^{name}$')
+    for refused in (name + "\n", ".*", name + "|.*"):
+        with pytest.raises(ValueError, match="repository name"):
+            query.lines_query("a", refused, "a")

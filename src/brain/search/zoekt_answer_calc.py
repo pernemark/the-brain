@@ -34,13 +34,11 @@ _NOT_INDEXED: Final = frozenset(
 
 @dataclass(frozen=True, slots=True, repr=False)
 class FileMatch:
-    """One file Zoekt offers. It is unverified: nothing of it may be shown, logged or counted.
-    ``lines`` is empty when only the path matched."""
+    """One file Zoekt offers. It is unverified: nothing of it may be shown, logged or counted."""
 
     repository: str
     version: str
     name: str
-    lines: tuple[CodeLines, ...]
 
     def __repr__(self) -> str:
         return "<FileMatch>"
@@ -96,26 +94,34 @@ def _lines(chunk: object, content: bytes) -> CodeLines:
     return CodeLines(line, last, text)
 
 
-def _match(found: object) -> FileMatch | None:
-    """One file, or ``None`` when only Zoekt's own text for an unindexed file matched."""
-    named = [_field(found, key, str) for key in ("Repository", "Version", "FileName")]
-    lines: list[CodeLines] = []
-    by_name = False
-    for chunk in _items(found, "ChunkMatches"):
-        content = _content(chunk)
-        if _field(chunk, "FileName", bool):
-            by_name = True
-        elif content not in _NOT_INDEXED and len(lines) < MAX_CHUNKS_PER_FILE:
-            lines.append(_lines(chunk, content))
-    if not lines and not by_name:
-        return None
-    return FileMatch(named[0], named[1], named[2], tuple(lines))
+def _files(answer: object) -> list[tuple[FileMatch, object]]:
+    found = _items(_field(answer, "Result", dict), "Files")
+    keys = ("Repository", "Version", "FileName")
+    return [(FileMatch(*(_field(file, key, str) for key in keys)), file) for file in found]
 
 
 def file_matches(answer: object, budget: int) -> list[FileMatch]:
     """The first ``budget`` files of a search answer, in Zoekt's order."""
-    found = _items(_field(answer, "Result", dict), "Files")[:budget]
-    return [match for match in map(_match, found) if match is not None]
+    return [match for match, _ in _files(answer)[:budget]]
+
+
+def matching_lines(answer: object, wanted: FileMatch) -> tuple[CodeLines, ...] | None:
+    """The matching lines of ``wanted``: empty when only its path matched. ``None`` when the
+    answer does not hold exactly that file at that version, or when only Zoekt's own text for an
+    unindexed file matched."""
+    for match, file in _files(answer):
+        if match != wanted:
+            continue
+        lines: list[CodeLines] = []
+        by_name = False
+        for chunk in _items(file, "ChunkMatches"):
+            content = _content(chunk)
+            if _field(chunk, "FileName", bool):
+                by_name = True
+            elif content not in _NOT_INDEXED and len(lines) < MAX_CHUNKS_PER_FILE:
+                lines.append(_lines(chunk, content))
+        return tuple(lines) if lines or by_name else None
+    return None
 
 
 def versions(answer: object) -> dict[str, frozenset[str]]:

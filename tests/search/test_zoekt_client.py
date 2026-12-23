@@ -18,6 +18,8 @@ from pydantic import ValidationError
 from brain.config import Settings
 from brain.search import zoekt_answer_calc as answers
 from brain.search import zoekt_client
+from brain.search import zoekt_query_policy as query
+from brain.search.code_results import CodeLines
 from brain.search.search_errors import CodeIndexRejected, CodeIndexUnavailable, SearchError
 from brain.search.zoekt_client import ZoektClient
 from tests.search import code_support as c
@@ -73,15 +75,17 @@ def test_accepted_settings() -> None:
 # --- answers -------------------------------------------------------------------------------------
 
 
-def one(*chunks: Any) -> answers.FileMatch | None:
-    found = answers.file_matches(c.answer(c.file_match(NAME, SNAPSHOT, "a", *chunks)), 10)
-    return found[0] if found else None
+WANTED = answers.FileMatch(NAME, SNAPSHOT, "a")
+
+
+def one(*chunks: Any) -> tuple[CodeLines, ...] | None:
+    return answers.matching_lines(c.answer(c.file_match(NAME, SNAPSHOT, "a", *chunks)), WANTED)
 
 
 def lines(*chunks: Any) -> list[tuple[int, int, str]]:
     found = one(*chunks)
     assert found is not None
-    return [(line.start, line.end, line.text) for line in found.lines]
+    return [(line.start, line.end, line.text) for line in found]
 
 
 def test_the_lines_of_a_file() -> None:
@@ -121,7 +125,21 @@ def test_the_text_zoekt_keeps_for_an_unindexed_file_is_no_match() -> None:
 def test_no_repr_shows_what_was_found() -> None:
     found = one(c.chunk(CANARY.encode()))
     assert found is not None
-    assert CANARY not in repr(found) + repr(found.lines)
+    file = answers.FileMatch(CANARY, CANARY, CANARY)
+    assert CANARY not in repr(found) + repr(file)
+
+
+def test_the_lines_are_those_of_the_wanted_file_and_version() -> None:
+    others = [
+        c.file_match(NAME, "b" * 64, "a"),
+        c.file_match(NAME, SNAPSHOT, "A"),
+        c.file_match(NAME + "2", SNAPSHOT, "a"),
+    ]
+    assert answers.matching_lines(c.answer(*others), WANTED) is None
+    mine = c.file_match(NAME, SNAPSHOT, "a", c.chunk(b"mine\n"))
+    found = answers.matching_lines(c.answer(*others, mine), WANTED)
+    assert found is not None
+    assert [line.text for line in found] == ["mine"]
 
 
 def test_the_budget_bounds_the_candidates() -> None:
@@ -172,15 +190,22 @@ BROKEN: dict[str, Callable[[dict[str, Any]], Any]] = {
     "match before the chunk": _set(*CHUNK, "Ranges", 0, "Start", "ByteOffset", value=1),
     "match after the chunk": _set(*CHUNK, "Ranges", 0, "Start", "ByteOffset", value=999),
 }
+CONTENT = list(BROKEN)[list(BROKEN).index("chunks object") :]
 
 
 @pytest.mark.parametrize("case", BROKEN)
 def test_another_form_is_refused_as_a_whole(case: str) -> None:
     whole = c.answer(c.file_match(NAME, SNAPSHOT, CANARY), c.file_match(NAME, SNAPSHOT, "b"))
+    broken = BROKEN[case](copy.deepcopy(whole))
     with pytest.raises(CodeIndexRejected) as caught:
-        answers.file_matches(BROKEN[case](copy.deepcopy(whole)), 10)
+        answers.matching_lines(broken, answers.FileMatch(NAME, SNAPSHOT, CANARY))
     assert str(caught.value) == CodeIndexRejected.text
     assert caught.value.__context__ is None
+    if case in CONTENT:  # the reading of the candidates does not look at it
+        assert len(answers.file_matches(broken, 10)) == 2
+    else:
+        with pytest.raises(CodeIndexRejected):
+            answers.file_matches(broken, 10)
 
 
 # --- requests ------------------------------------------------------------------------------------
@@ -189,9 +214,17 @@ def test_another_form_is_refused_as_a_whole(case: str) -> None:
 async def search(transport: httpx.AsyncBaseTransport) -> list[answers.FileMatch]:
     client = ZoektClient(SETTINGS, transport)
     try:
-        return await client.search("needle")
+        return await client.candidates("needle", [str(SOURCE)])
     finally:
         await client.aclose()
+
+
+# Fixed, so that Zoekt derives none from the size of the corpus.
+LIMITS = {
+    "MaxWallTime": 10_000_000_000,
+    "ShardMaxMatchCount": 10_000_000,
+    "TotalMaxMatchCount": 10_000_000,
+}
 
 
 async def test_the_request() -> None:
@@ -200,8 +233,27 @@ async def test_the_request() -> None:
     (sent,) = tapped.exchanges
     assert (sent.method, sent.path) == ("POST", "/api/search")
     assert sent.request == {
-        "Q": "needle",
-        "Opts": {"MaxDocDisplayCount": 500, "ChunkMatches": True, "MaxWallTime": 10_000_000_000},
+        "Q": query.names_query("needle", [str(SOURCE)]),
+        "Opts": {"MaxDocDisplayCount": 500, **LIMITS},
+    }
+
+
+async def test_the_request_for_lines() -> None:
+    tapped = c.scripted(c.answer(c.file_match(NAME, SNAPSHOT, "a")))
+    client = ZoektClient(SETTINGS, tapped)
+    found = await client.lines("needle", WANTED, client.deadline())
+    await client.aclose()
+    assert found is not None
+    assert [line.text for line in found] == ["needle"]
+    (sent,) = tapped.exchanges
+    assert sent.request == {
+        "Q": query.lines_query("needle", NAME, "a"),
+        "Opts": {
+            "MaxDocDisplayCount": 1,
+            "ChunkMatches": True,
+            "MaxMatchDisplayCount": 1000,
+            **LIMITS,
+        },
     }
 
 
@@ -217,7 +269,7 @@ async def test_only_the_repositories_of_the_source_are_listed() -> None:
 async def test_an_unset_url_makes_no_request() -> None:
     client = ZoektClient(Settings())
     with pytest.raises(CodeIndexUnavailable):
-        await client.search("needle")
+        await client.candidates("needle", [str(SOURCE)])
     await client.aclose()
 
 

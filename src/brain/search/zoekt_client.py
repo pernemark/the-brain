@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Iterable
 from typing import Any, Final
 from uuid import UUID
 
@@ -18,13 +19,31 @@ import httpx
 from brain.config import Settings
 from brain.search import zoekt_answer_calc as answers
 from brain.search import zoekt_query_policy as query
+from brain.search.code_results import CodeLines
 from brain.search.search_errors import CodeIndexRejected, CodeIndexUnavailable, SearchError
 
 CANDIDATE_BUDGET: Final = 500
 QUERY_TIMEOUT: Final = 10.0
 # Zoekt ends a search at QUERY_TIMEOUT; the whole exchange may take this much longer.
 _TRANSFER_TIMEOUT: Final = 5.0
+# No search reaches this, so it never depends on what was found: ``CANDIDATE_BUDGET`` names of at
+# most ``MAX_KEY_BYTES`` escaped are under 5 MB, one file of at most ``MAX_INDEXED_FILE_BYTES`` with
+# ``MATCHES_PER_FILE`` matches is under 3 MB.
 MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
+# Matches of one file that Zoekt lists. Five chunks are shown.
+MATCHES_PER_FILE: Final = 1000
+# Above the files of any shard. Without it, Zoekt derives a limit from the size of the corpus, so
+# files nobody sees would decide which others are looked at.
+_NO_MATCH_LIMIT: Final = 10_000_000
+
+
+def _options(files: int) -> dict[str, Any]:
+    return {
+        "MaxDocDisplayCount": files,
+        "MaxWallTime": int(QUERY_TIMEOUT * 1_000_000_000),
+        "ShardMaxMatchCount": _NO_MATCH_LIMIT,
+        "TotalMaxMatchCount": _NO_MATCH_LIMIT,
+    }
 
 
 def _parse(content: bytes) -> object:
@@ -65,14 +84,14 @@ class ZoektClient:
         if self._client is not None:
             await self._client.aclose()
 
-    async def _call(self, path: str, body: dict[str, Any]) -> object:
+    async def _call(self, path: str, body: dict[str, Any], deadline: float | None = None) -> object:
         if self._client is None:
             raise CodeIndexUnavailable
         failure: type[SearchError] | None = None
         received = bytearray()
         try:
             async with (
-                asyncio.timeout(QUERY_TIMEOUT + _TRANSFER_TIMEOUT),
+                asyncio.timeout_at(self.deadline() if deadline is None else deadline),
                 self._client.stream("POST", path, json=body) as response,
             ):
                 if response.status_code != 200:
@@ -90,16 +109,25 @@ class ZoektClient:
             raise failure  # outside the handler: the cause, with its URL, is not chained
         return _parse(bytes(received))
 
-    async def search(self, text: str) -> list[answers.FileMatch]:
-        """The files that match the query ``text`` (``zoekt_query_policy.search_query``), in
-        Zoekt's order, at most ``CANDIDATE_BUDGET``. They are unverified."""
-        options = {
-            "MaxDocDisplayCount": CANDIDATE_BUDGET,
-            "ChunkMatches": True,
-            "MaxWallTime": int(QUERY_TIMEOUT * 1_000_000_000),
-        }
-        answer = await self._call("/api/search", {"Q": text, "Opts": options})
-        return answers.file_matches(answer, CANDIDATE_BUDGET)
+    def deadline(self) -> float:
+        """The time by which an exchange begun now must be over, in the event loop's clock."""
+        return asyncio.get_running_loop().time() + QUERY_TIMEOUT + _TRANSFER_TIMEOUT
+
+    async def candidates(self, text: str, sources: Iterable[str]) -> list[answers.FileMatch]:
+        """The files that hold ``text`` in the repositories of ``sources``, in Zoekt's order, at
+        most ``CANDIDATE_BUDGET``. They are unverified, and the answer holds no content."""
+        body = {"Q": query.names_query(text, sources), "Opts": _options(CANDIDATE_BUDGET)}
+        return answers.file_matches(await self._call("/api/search", body), CANDIDATE_BUDGET)
+
+    async def lines(
+        self, text: str, file: answers.FileMatch, deadline: float
+    ) -> tuple[CodeLines, ...] | None:
+        """The lines of ``file`` that match ``text``, empty when only its path does; ``None`` when
+        Zoekt no longer serves that version or has no text of it. **Only for a verified file**:
+        whether and how this fails depends on the content."""
+        options = {**_options(1), "ChunkMatches": True, "MaxMatchDisplayCount": MATCHES_PER_FILE}
+        asked = {"Q": query.lines_query(text, file.repository, file.name), "Opts": options}
+        return answers.matching_lines(await self._call("/api/search", asked, deadline), file)
 
     async def snapshots(self, source_id: UUID) -> dict[str, frozenset[str]]:
         """The repositories Zoekt holds for a source, by mirror key, each with the snapshots it

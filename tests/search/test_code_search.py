@@ -126,7 +126,8 @@ async def test_a_path_match_and_an_unindexed_file(zoekt: CodeWorld) -> None:
         made[b"\n\"'\\ ?.txt"]: [1],
         made["å/日本語.txt".encode()]: [2],
     }
-    assert await zoekt.find("NOT-INDEXED", source) == EMPTY
+    unindexed = await zoekt.find("NOT-INDEXED", source)
+    assert (unindexed.hits, unindexed.more) == ((), False)
 
 
 async def test_a_changed_file_is_found_at_its_new_revision_only(
@@ -299,9 +300,10 @@ async def test_a_text_never_changes_the_restriction(code: CodeWorld, text: str) 
     await code.find(text, source, transport=tapped)
     (sent,) = tapped.exchanges
     query = sent.request["Q"]
-    tail = f" case:auto r:^brain-({source})-r[0-9]+$"
+    head, tail = "type:filename ", f" case:auto r:^brain-({source})-r[0-9]+$"
+    assert query.startswith(head)
     assert query.endswith(tail)
-    atom = query.removesuffix(tail)
+    atom = query.removeprefix(head).removesuffix(tail)
     # The atom is one quoted string: no quote inside it is unescaped.
     assert atom[0] == atom[-1] == '"'
     inside = atom[1:-1]

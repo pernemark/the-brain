@@ -151,7 +151,7 @@ async def test_failures_of_zoekt_leak_nothing(code: CodeWorld, records: Callable
             lambda _: httpx.Response(200, content=mark),
             lambda _: httpx.Response(200, content=b"[" * 100_000 + mark),
             lambda _: httpx.Response(200, content=mark * 1_600_000),
-            lambda _: httpx.Response(200, json=c.answer(c.file_match(CANARY, CANARY, CANARY, 1))),
+            lambda _: httpx.Response(200, json=c.answer({"FileName": CANARY})),
         ],
     }
     for expected, given in handlers.items():
