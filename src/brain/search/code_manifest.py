@@ -8,7 +8,7 @@ one short transaction of its own.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
@@ -39,6 +39,14 @@ _FILES = (
 _NEWEST = (
     "SELECT snapshot FROM code_index_snapshots WHERE source_id = %s AND repo_key = %s "
     "ORDER BY created_at DESC, snapshot LIMIT 1"
+)
+_NEWEST_EACH = (
+    "SELECT DISTINCT ON (repo_key) repo_key, snapshot, files FROM code_index_snapshots "
+    "WHERE source_id = %s ORDER BY repo_key, created_at DESC, snapshot"
+)
+_INDEXED = (
+    "SELECT DISTINCT source_id, repo_key FROM code_index_snapshots "
+    "WHERE source_id = ANY(%s::uuid[])"
 )
 _ROWS = (
     "SELECT path, asset_id, revision_id FROM code_index_files "
@@ -111,6 +119,19 @@ async def repositories(conn: Conn, source_id: UUID) -> set[str]:
     async with conn.transaction():
         cursor = await conn.execute(_REPOSITORIES.encode(), {"source": source_id})
         return {str(row[0]) for row in await cursor.fetchall()}
+
+
+async def newest(conn: Conn, source_id: UUID) -> dict[str, tuple[str, int]]:
+    """By repository of the source, its newest manifest: the snapshot and the number of files."""
+    async with conn.transaction():
+        cursor = await conn.execute(_NEWEST_EACH.encode(), (source_id,))
+        return {str(row[0]): (str(row[1]), int(row[2])) for row in await cursor.fetchall()}
+
+
+async def indexed(conn: Conn, sources: Collection[str]) -> list[tuple[UUID, str]]:
+    """The repositories of ``sources`` that have a manifest. Reads on the given connection only."""
+    cursor = await conn.execute(_INDEXED.encode(), (list(sources),))
+    return [(UUID(str(row[0])), str(row[1])) for row in await cursor.fetchall()]
 
 
 async def live_files(conn: Conn, source_id: UUID, repo_key: str) -> list[CodeFile]:

@@ -88,6 +88,28 @@ def _branches(snapshots: Iterable[str]) -> str:
     return " or ".join(f"branch:{snapshot}" for snapshot in found)
 
 
+def list_query(names: Iterable[str]) -> str:
+    """The query that lists the shards of exactly the repositories ``names``."""
+    return _repositories(names)
+
+
+def snapshot_list_query(asked: Mapping[str, str]) -> str:
+    """The query that lists, of each repository ``asked`` by name, only the shards of its own
+    snapshot. The pairs are kept: two repositories with the same files have the same snapshot."""
+    pairs = " or ".join(
+        f"({_repositories([name])} {_branches([snapshot])})"
+        for name, snapshot in sorted(asked.items())
+    )
+    return f"{_repositories(asked)} ({pairs})"
+
+
+def unknown_query(source: str, known: Iterable[str]) -> str:
+    """The query that lists the shards of ``source`` beside the repositories ``known``."""
+    names = list(known)
+    beside = f" -{_repositories(names)}" if names else ""
+    return f"{restriction([source])}{beside}"
+
+
 def names_query(text: str, asked: Mapping[str, str]) -> str:
     """The query for the files that hold ``text``, which :func:`accepts`, in the repositories
     ``asked``, by name, each at its snapshot. ``type:filename`` makes Zoekt give their names and

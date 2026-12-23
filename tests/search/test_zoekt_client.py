@@ -259,13 +259,28 @@ async def test_the_request_for_lines() -> None:
     }
 
 
-async def test_only_the_repositories_of_the_source_are_listed() -> None:
+async def test_the_lists_name_the_repositories_they_are_about() -> None:
     other = c.repository_name(UUID(int=8), 1)
-    tapped = c.scripted(listed={NAME: SNAPSHOT, other: SNAPSHOT, "github.com/x/y": "HEAD"})
+    second = c.repository_name(SOURCE, 2)
+    listed = {NAME: SNAPSHOT, second: SNAPSHOT, other: SNAPSHOT, "github.com/x/y": "HEAD"}
+    tapped = c.scripted(listed=listed)
     client = ZoektClient(SETTINGS, tapped)
-    assert await client.snapshots(SOURCE) == {"r1": {SNAPSHOT}}
+    assert await client.served([NAME]) == {NAME: {SNAPSHOT}}
+    held = await client.shards([NAME])
+    assert [(one.versions, one.documents) for one in held.values()] == [(frozenset({SNAPSHOT}), 2)]
+    assert "documents" not in repr(held[NAME])
+    assert await client.documents_at(ASKED) == {NAME: 2}
+    assert await client.unknown(SOURCE, {NAME}) == {"r2"}
+    assert await client.unknown(SOURCE, set()) == {"r1", "r2"}
     await client.aclose()
-    assert tapped.exchanges[0].request == {"Q": f"r:^brain-({SOURCE})-r[0-9]+$"}
+    restriction = f"r:^brain-({SOURCE})-r[0-9]+$"
+    assert [done.request for done in tapped.exchanges] == [
+        {"Q": f"r:^({NAME})$"},
+        {"Q": f"r:^({NAME})$"},
+        {"Q": f"r:^({NAME})$ ((r:^({NAME})$ branch:{SNAPSHOT}))"},
+        {"Q": f"{restriction} -r:^({NAME})$"},
+        {"Q": restriction},
+    ]
 
 
 async def test_an_unset_url_makes_no_request() -> None:
@@ -321,8 +336,10 @@ async def test_an_answer_that_was_cut_short_is_an_error(counter: str) -> None:
     calls: list[tuple[dict[str, Any], Callable[[ZoektClient], Any]]] = [
         (found, lambda client: client.candidates("needle", ASKED)),
         (found, lambda client: client.lines("needle", WANTED, client.deadline())),
-        (listed, lambda client: client.served([str(SOURCE)])),
-        (listed, lambda client: client.snapshots(SOURCE)),
+        (listed, lambda client: client.served([NAME])),
+        (listed, lambda client: client.shards([NAME])),
+        (listed, lambda client: client.documents_at(ASKED)),
+        (listed, lambda client: client.unknown(SOURCE, [])),
     ]
     cases = [(1, CodeIndexUnavailable), ("0", CodeIndexRejected), (True, CodeIndexRejected)]
     for part, call in calls:
@@ -338,7 +355,7 @@ async def test_a_shard_with_another_branch_is_not_served() -> None:
     before = c.listing({NAME: SNAPSHOT})
     before["List"]["Repos"][0]["Repository"]["Branches"][0]["Name"] = "brain"
     client = ZoektClient(SETTINGS, q.Tapped(lambda _: httpx.Response(200, json=before)))
-    assert await client.served([str(SOURCE)]) == {NAME: frozenset()}
+    assert await client.served([NAME]) == {NAME: frozenset()}
 
 
 async def test_an_oversized_answer_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:

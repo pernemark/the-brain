@@ -100,6 +100,42 @@ wins() {
   [ "$(printf '%s\n%s\n' "$1" "$2" | sort | tail -n 1)" = "$1" ] && [ "$1" != "$2" ]
 }
 
+# The index must be a directory, not a link, before anything in it is renamed or removed.
+require_index() {
+  if [ -L "$INDEX" ] || [ ! -d "$INDEX" ]; then
+    echo "zoekt-indexer: the index is not a directory" >&2
+    exit 1
+  fi
+}
+
+# remove_others <name> <kept>: delete every file <name>_v* of the index (shards, also behind a gap in
+# their numbers, .meta and .tmp) but those named in <kept>, which is a blank-separated list.
+remove_others() {
+  left=0
+  for file in "$INDEX/$1"_v*; do
+    if [ ! -e "$file" ] && [ ! -L "$file" ]; then continue; fi
+    case "$2" in *" ${file##*/} "*) continue ;; esac
+    rm -f -- "$file" || left=1
+  done
+  return "$left"
+}
+
+# publish <name>: rename the new shards from the staging directory into the index, then delete
+# everything else of the name. With no new shard the index stays as it is.
+publish() {
+  new=" "
+  for shard in "$STAGING/$1"_v*.zoekt; do
+    if [ -L "$shard" ] || [ ! -f "$shard" ]; then continue; fi
+    file="${shard##*/}"
+    # mv would move the shard into a directory of that name instead of failing.
+    [ ! -d "$INDEX/$file" ] || return 1
+    mv -f -- "$shard" "$INDEX/$file" || return 1
+    new="$new$file "
+  done
+  [ "$new" != " " ] || return 1
+  remove_others "$1" "$new"
+}
+
 # process <valid request name>: index the archive or remove the shards, then delete the request.
 process() {
   req="$1"
@@ -111,28 +147,37 @@ process() {
     return
   fi
   base="$(base_of "$req")"
+  require_index
   case "$req" in
     *.delete)
-      if [ -L "$INDEX" ] || [ ! -d "$INDEX" ]; then
-        echo "zoekt-indexer: the index is not a directory" >&2
-        exit 1
+      if remove_others "$base" " "; then
+        say "removed $req"
+      else
+        say "index_failed $req status=remove"
       fi
-      for shard in "$INDEX/${base}"_v*.zoekt "$INDEX/${base}"_v*.zoekt.meta; do
-        if [ -e "$shard" ] || [ -L "$shard" ]; then rm -f -- "$shard"; fi
-      done
       drop "$path"
-      say "removed $req"
       ;;
     *)
       snapshot="${req%.tar}"
       snapshot="${snapshot##*.}"
+      # The tool writes into an empty directory of the index, which the web server does not read;
+      # a link of that name is removed, never followed.
+      STAGING="$INDEX/.staging"
+      if ! rm -rf -- "$STAGING" || ! mkdir -- "$STAGING"; then
+        drop "$path"
+        say "index_failed $req status=staging"
+        return
+      fi
       # The branch is the snapshot too, so that a search can name the snapshot (M08-5): shards of an
       # older one, left by an interrupted replacement, are then never read.
       timeout 600 zoekt-archive-index -incremental=false -disable_ctags -name "$base" -branch "$snapshot" \
-        -commit "$snapshot" -index "$INDEX" "$path" >/dev/null 2>&1
+        -commit "$snapshot" -index "$STAGING" "$path" >/dev/null 2>&1
       status=$?
+      if [ "$status" -eq 0 ] && ! publish "$base"; then status=publish; fi
+      rm -rf -- "$STAGING"
+      # Only now: whoever waits for the request to go finds the shards in place.
       drop "$path"
-      if [ "$status" -eq 0 ]; then
+      if [ "$status" = 0 ]; then
         say "indexed $req"
       else
         say "index_failed $req status=$status"

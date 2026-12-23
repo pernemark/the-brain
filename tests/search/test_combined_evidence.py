@@ -73,6 +73,42 @@ async def test_what_changed_after_verification_is_not_returned(
     assert not any("q0" in asked for asked in line_requests(tapped))
 
 
+async def test_facts_read_in_pieces_give_the_same_answer(
+    both: Both, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More verified assets than one read of the facts takes (M08-14, amendment)."""
+    repo, _ = await four(both, documents=True)
+    limits = (1, 3, 4, 50)
+    whole = [await both.search("needle", repo, limit=limit) for limit in limits]
+    assert [found.more for found in whole] == [True, True, False, False]
+    monkeypatch.setattr(revision_facts, "MAX_ASSETS", 3)
+    for limit, expected in zip(limits, whole, strict=True):
+        found = await both.search("needle", repo, limit=limit)
+        assert (found.hits, found.more) == (expected.hits, expected.more)
+
+
+async def test_what_changed_in_a_later_piece_of_the_facts_is_not_returned(
+    both: Both, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = await four(both, documents=True)
+    target = ids(await both.search("needle", repo))[-1]  # in the second piece of two
+    read, asked = revision_facts.current, []
+
+    async def changed(*args: Any, **kwargs: Any) -> Any:
+        asked.append(list(args[3]))
+        if len(asked) == 1:
+            await revise(both, target)
+        return await read(*args, **kwargs)
+
+    monkeypatch.setattr(revision_facts, "current", changed)
+    monkeypatch.setattr(revision_facts, "MAX_ASSETS", 2)
+    found = await both.search("needle", repo)
+    assert [len(piece) for piece in asked] == [2, 2]
+    assert target in asked[1]
+    assert target not in ids(found)
+    assert len(found.hits) == 3
+
+
 async def test_two_revisions_of_one_asset_drop_it(
     both: Both, monkeypatch: pytest.MonkeyPatch
 ) -> None:
