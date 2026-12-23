@@ -24,7 +24,12 @@ from brain.core.content_store import (
 from brain.core.health import default_checks, run_checks
 from brain.core.s3_content_store import S3ContentStore, content_store_check
 from brain.core.s3_content_store import main as s3_main
-from tests.core.content_store_support import no_database, settings_for, write_secrets
+from tests.core.content_store_support import (
+    no_database,
+    settings_for,
+    silent_database,
+    write_secrets,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -165,7 +170,7 @@ async def test_unreachable_store_raises_fixed_text_without_credentials(
     store = S3ContentStore(offline, no_database)
     caplog.set_level(logging.DEBUG)
     for call in (
-        store.put(b"data", "text/plain"),
+        S3ContentStore(offline, silent_database).put(b"data", "text/plain"),
         store.get("a" * 64),
         store.exists("a" * 64),
         store.delete("a" * 64),
