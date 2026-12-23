@@ -31,7 +31,7 @@ class Unit:
     ingest: bool = False
     delete: bool = False
     refused: RefusedItem | None = None
-    held: bool = False  # ``_unit`` neither fetched nor read it: its collection was retired
+    held: bool = False  # reconcile neither fetched nor read it: its collection was retired
 
 
 @dataclass

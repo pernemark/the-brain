@@ -168,6 +168,7 @@ class CheckedConnector:
             replacement = ConnectorError("the connector failed")
         if limit is not None:  # read outside the ``except`` block, so nothing is the context
             replacement = RateLimited(_retry_after(limit))
+            limit = None  # the raised error's traceback keeps this frame, not the connector's error
         raise replacement from None
 
     def _check_source(self, source: Source) -> None:

@@ -1,5 +1,6 @@
 """What a sync writes for one entry of a batch without a read of the source for it: a deletion,
-and what a retired collection holds back (``brain.core.ingest_item`` decides which entry gets what).
+what a retired collection holds back, and an item hidden until the retry of a batch that met a rate
+limit (``brain.core.ingest_item`` decides which entry gets what).
 
 Every function runs in the batch transaction, under the source's checkpoint lock.
 ``Context.identified`` names the item whose write is running: if it raises, the batch rolls back
@@ -10,14 +11,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
 from brain.core.catalog import assets, evidence, known, retired_reads, snapshot
-from brain.core.connector_api import Change, CheckedConnector, Source
+from brain.core.connector_api import Change, CheckedConnector, RateLimited, Source
 from brain.core.content_store import ContentStore
 from brain.core.engine_counts import Counts
 from brain.core.item_writes import record_outcome
@@ -33,6 +34,12 @@ class Context:
     clock: Clock
     counts: Counts
     identified: str | None = None
+    limit: RateLimited | None = None  # what ended the reads of this batch
+    left_out: set[str] = field(default_factory=set)  # items with an entry left out because of it
+
+    def leave_out(self, external_id: str) -> None:
+        self.left_out.add(external_id)
+        self.counts.add("left_out")
 
 
 async def retired(
@@ -52,6 +59,18 @@ async def retired(
         ctx.identified = None
     ctx.counts.add("retired")
     return True
+
+
+async def hide(ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str) -> None:
+    """The entry comes after one of the same item that was left out: applied now, it would be out of
+    order. ``error`` evidence on the stored item if it is live, with no key, so the item is
+    invisible at once (D13) and the retry still applies its entries in their order."""
+    ctx.identified = external_id
+    state = await snapshot.lock_asset(conn, ctx.source_id, external_id)
+    if state is not None and state.live:
+        await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))
+    ctx.identified = None
+    ctx.leave_out(external_id)
 
 
 async def gone_key(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> str:

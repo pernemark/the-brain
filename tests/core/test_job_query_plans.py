@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from brain.config import Settings
-from brain.core import job_retention, jobs, run_sweep
+from brain.core import job_retention, jobs, run_sweep, scheduled_holds
 from brain.core.maintenance_policy import unowned_started_before
 from tests.core.maintenance_support import NOW, Db
 
@@ -143,6 +143,13 @@ async def test_the_sweep_read_uses_the_running_index(big: Db) -> None:
     found = await plan(big, run_sweep._CANDIDATES, params)
     assert_no_seq_scan(found)
     print("PLAN sweep", tops(found))
+
+
+async def test_the_scheduler_s_holds_read_the_live_jobs_through_an_index(big: Db) -> None:
+    params = {"kinds": ["sync", "reconcile"], "now": NOW, "limited": "RateLimited"}
+    found = await plan(big, scheduled_holds.HOLDERS, params)
+    assert_no_seq_scan(found)
+    print("PLAN holds", tops(found))
 
 
 async def test_one_lease_call_at_this_size_is_fast(big: Db) -> None:

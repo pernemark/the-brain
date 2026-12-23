@@ -15,6 +15,11 @@ earlier write.
   a replay never skips it. It is not recorded for a deleted asset, for an item that went through
   the failure record (whose ``error`` evidence is then the item's evidence), or when reconcile
   made no read.
+* A write whose key is a **replay** (an earlier attempt of the run wrote the item, perhaps hours
+  ago) changes nothing in the catalog, so the read is recorded only if the item already is what the
+  write would have made it (``catalog.replays``); otherwise ``error`` evidence takes its place, and
+  the next reconcile, whose keys are new, repairs the item. New principals never get to see the
+  content, path, title, link or collection they were not given (``docs/work/M12-20.md`` 5).
 * ``UnknownAsset`` is caught before any other ``CatalogError``: the item is counted
   ``skipped_concurrent`` and never goes to the failure record, which would create the asset again.
 * A deletion that raises is not sent to a failure record: it propagates, the write transaction
@@ -26,7 +31,7 @@ earlier write.
 * A missing-item ``deleted`` replayed on an asset a sync restored in between leaves it live: it
   gets ``error`` evidence and is counted ``replayed_live``.
 * A listed item of a retired collection (``retired_reads``, asked under the lock; M12-13) is
-  counted ``retired``. Held: nothing is written. Hidden, or held only when ``_unit`` asked (so it
+  counted ``retired``. Held: nothing is written. Hidden, or held only when ``_held`` asked (so it
   was not read; a reinstate committed since): ``error`` evidence if live and nothing else. A
   deletion the source reported is applied all the same (D13).
 * Coverage (M02-6): the events of a write go to ``brain.core.coverage`` in the item's savepoint,
@@ -42,13 +47,13 @@ from typing import Any
 
 import psycopg
 
-from brain.core.catalog import assets, evidence, retired_reads, snapshot
+from brain.core.catalog import assets, evidence, replays, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError, UnknownAsset
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_refusals import RefusedItem
 from brain.core.engine_counts import Counts
 from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
-from brain.core.item_reads import Read
+from brain.core.item_reads import ERROR, Read
 from brain.core.item_writes import (
     behind_source,
     record_failure,
@@ -164,14 +169,14 @@ async def _refused(
 async def _write(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> None:
     assert unit.item is not None
     assert unit.read is not None
-    item = Counts()
+    item, read = Counts(), unit.read
     try:
         async with conn.transaction():
-            if unit.ingest:
-                await _apply(w, conn, unit, item)
+            if unit.ingest and not await _apply(w, conn, unit, item):
+                read = Read(ERROR, read.now)
             after = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
             if after is not None and after.live:
-                await record_read(conn, after.id, unit.read, item)
+                await record_read(conn, after.id, read, item)
     except UnknownAsset:
         w.counts.add("skipped_concurrent")
         return
@@ -181,7 +186,9 @@ async def _write(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> N
     w.counts.merge(item)
 
 
-async def _apply(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, counts: Counts) -> None:
+async def _apply(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, counts: Counts) -> bool:
+    """Write the item; whether the asset now is what the write makes it (no: a replayed key left it
+    as an earlier attempt wrote it, and the source has changed since)."""
     item, fetch = unit.item, unit.fetch
     assert item is not None
     change = change_of(w, unit)
@@ -202,6 +209,7 @@ async def _apply(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, coun
             read_clock(w.env.clock),
             behind=behind,
         )
+    return applied.applied or await replays.holds(conn, change)
 
 
 async def _failed(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, reason: str) -> None:

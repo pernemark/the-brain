@@ -37,6 +37,13 @@ read nor written, refused or not, and is counted ``retired``; only its deletion 
 item of another collection that the source now names under a retired one gets ``error`` evidence
 and nothing else, so no older grant stays current.
 
+A rate limit in ``fetch`` or ``permissions()`` (``docs/work/M12-20.md`` decisions 3 and 4) is kept
+in ``ctx.limit``: the batch reads no more, and nothing is recorded for the item that met it. From
+there on a change that needs a read is left out, and every other entry gets what it gets above
+(a replay, a deletion, a failure record, a retired collection's hold), except that a deletion or a
+refused change of an item with an entry left out before it only hides the item
+(``ingest_writes.hide``). ``brain.core.ingest`` commits the batch without its checkpoint.
+
 Reason codes are class names or fixed codes, never exception text.
 """
 
@@ -48,11 +55,11 @@ import psycopg
 
 from brain.core.catalog import assets, snapshot
 from brain.core.catalog.errors import CatalogError
-from brain.core.connector_api import Change
+from brain.core.connector_api import Change, RateLimited
 from brain.core.connector_refusals import RefusedChange
 from brain.core.engine_counts import Counts
 from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
-from brain.core.ingest_writes import Context, delete, gone_key, retired
+from brain.core.ingest_writes import Context, delete, gone_key, hide, retired
 from brain.core.item_reads import GONE, Fetch, Read, fetch_item, read_permissions
 from brain.core.item_writes import (
     behind_source,
@@ -71,10 +78,24 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
         ctx.counts.add("replayed")
         return
     if change.kind == "deleted":
+        if change.external_id in ctx.left_out:
+            await hide(ctx, conn, change.external_id)
+            return
         await delete(ctx, conn, change.external_id, change.path, change.change_key)
         return
     if await retired(ctx, conn, change.external_id, change.collection_id):
         return
+    if ctx.limit is not None:
+        ctx.leave_out(change.external_id)
+        return
+    try:
+        await _read_and_apply(ctx, conn, change)
+    except RateLimited as error:  # only a read raises it, so nothing of the item is written
+        ctx.limit = error
+        ctx.leave_out(change.external_id)
+
+
+async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> None:
     connector = BoundConnector(ctx.connector, in_batch(conn))
     fetch = await fetch_item(connector, ctx.source, change.ref, ctx.store)
     if fetch.status == GONE:
@@ -105,7 +126,8 @@ async def handle_refused(
     read and goes to the failure record with ``contract_violation``, no title, the change's path
     if it passed or else the stored asset's (no stored asset: no asset, counted ``refused``), and
     its collection only if its id passed. The record's ``error`` evidence hides a stored asset.
-    An item of a retired collection gets no failure record (see ``retired``).
+    An item of a retired collection gets no failure record (see ``retired``), and one with an entry
+    left out before this one is only hidden (see ``hide``).
     """
     external_id, key = entry.external_id, entry.key
     if external_id is None or key is None:
@@ -114,10 +136,14 @@ async def handle_refused(
     if await snapshot.key_logged(conn, ctx.source_id, external_id, key):
         ctx.counts.add("replayed")
         return
-    if entry.kind == "deleted":
+    left_out = external_id in ctx.left_out
+    if entry.kind == "deleted" and not left_out:
         await delete(ctx, conn, external_id, entry.path, key)
         return
-    if await retired(ctx, conn, external_id, entry.collection_id):
+    if entry.kind != "deleted" and await retired(ctx, conn, external_id, entry.collection_id):
+        return
+    if left_out:
+        await hide(ctx, conn, external_id)
         return
     path = entry.path
     if path is None:

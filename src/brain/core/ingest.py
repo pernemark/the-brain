@@ -20,6 +20,14 @@ ends it with ``NoProgress``, raised after that batch committed: what was read is
 allowed, since a connector may have done work the checkpoint does not show. A batch that moves the
 checkpoint, or completes the pass, starts the count again.
 
+A **rate limit** of the source (``RateLimited``, ``docs/work/M12-20.md`` decision 4) in ``fetch`` or
+``permissions()`` ends the reads of the batch, not the batch: what was read, and what needs no
+read, is committed (``brain.core.ingest_item``), without the checkpoint, the partial flag or the
+pass note, and only then is the error raised. The run ends ``failed`` with ``RateLimited``, never
+with ``NoProgress``. The next attempt reads the same checkpoint and finds the logged keys, so
+attempts advance through the batch. In ``changes`` it fails the run as any error does: nothing is
+written.
+
 A partial batch (``ChangeBatch.partial``) is remembered with the checkpoint until the pass ends;
 the batch that completes the pass writes the source's pass note (``brain.core.coverage``) in the
 same transaction, so a pass resumed by a later attempt keeps the flag of the batches committed
@@ -93,6 +101,8 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
             more, stood_still = await _batch(env, ctx)
             totals.merge(ctx.counts)  # after the commit
             await _record(env, run_id, totals, job.attempts)
+            if ctx.limit is not None:  # outside the batch transaction: what was read is kept
+                raise ctx.limit
             if not more:
                 break
             standstills = standstills + 1 if stood_still else 0
@@ -126,6 +136,8 @@ async def _batch(env: Env, ctx: Context) -> tuple[bool, bool]:
         following = batch.next_checkpoint.value
         if batch.refused:
             log_refused(ctx.source_id, len(batch.refused), batch.refused_fields())
+        if ctx.limit is not None:  # the batch is not done: its checkpoint and note stay unwritten
+            return True, False
         partial = batch.partial or await checkpoints.pass_partial(conn, ctx.source_id)
         now = read_clock(env.clock)
         await checkpoints.save(
