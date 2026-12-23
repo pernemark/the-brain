@@ -94,7 +94,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M07-2 | #77 | `extraction` | M07-1, M04-11, M04-12 | - | extraction records, failure records and the extract job |
 | M07-3 | #78 | `extraction` | M07-2 | - | text, Markdown, HTML and source-code extraction with anchors |
 | M07-4 | #79 | `extraction` | M07-2, M04-9, M02-16, M07-3, M07-8 | - | Tika fallback extractor against the Tika service |
-| M07-5 | #80 | `extraction` | M07-2, M07-3, M07-8 | - | Docling extractor for Office documents, slides and sheets with anchors |
+| M07-5 | #80 | `extraction` | M07-2, M07-3, M07-8 | yes | Docling extractor for Office documents, slides and sheets with anchors |
 | M07-6 | #81 | `extraction` | M07-5 | - | OCR for scanned PDFs and images with page anchors |
 | M07-7 | #82 | `extraction` | M07-4, M07-6 | - | verifiable excerpts at an anchor for scanned PDFs and slide decks |
 | M07-8 | #275 | `extraction` | M07-1 | - | section anchor for the text before the first heading |
