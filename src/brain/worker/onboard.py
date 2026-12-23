@@ -36,6 +36,7 @@ from brain.operations.onboard_commands import Context, Result
 from brain.operations.onboard_output_calc import text_lines
 from brain.operations.onboard_source import Refused
 from brain.operations.retire_calc import as_json, escape
+from brain.worker.command_output import settings_error
 from brain.worker.composition import Entries, register_connectors
 from brain.worker.connectors import CONNECTORS
 
@@ -142,20 +143,11 @@ async def _execute(args: argparse.Namespace, settings: Settings) -> Result:
     return await COMMANDS[args.command](_context(settings), args)
 
 
-def _settings_error(error: ValidationError) -> str:
-    """The keys and fixed messages of a settings error, never a value (as the worker's)."""
-    lines = [
-        f"  {'.'.join(str(part) for part in entry['loc']) or '(settings)'}: {entry['msg']}"
-        for entry in error.errors(include_url=False, include_input=False, include_context=False)
-    ]
-    return "\n".join(["onboard: invalid settings", *lines])
-
-
 def _run(args: argparse.Namespace, connectors: Entries, out: TextIO) -> int:
     try:
         settings = Settings()
     except ValidationError as error:
-        print(_settings_error(error), file=sys.stderr)
+        print(settings_error("onboard", error), file=sys.stderr)
         return FAILED
     try:
         configure(settings)

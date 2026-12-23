@@ -292,20 +292,51 @@ ALLOWED: dict[str, frozenset[str]] = {
         }
     ),
     "related_query_policy": frozenset({"brain.relationships.vocabulary_policy"}),
+    "cited_calc": frozenset(
+        {
+            "brain.api.citation_policy",
+            "brain.api.envelope",
+            "brain.extraction.anchors",
+            "brain.permissions.revision_facts",
+        }
+    ),
     "related_calc": frozenset(
         {
+            "brain.api.cited_calc",
             "brain.api.envelope",
             "brain.api.citation_policy",
             "brain.api.warning_policy",
-            "brain.extraction.anchors",
             "brain.permissions.revision_facts",
             "brain.relationships.graph_calc",
             "brain.relationships.related_types",
             "brain.relationships.vocabulary_policy",
         }
     ),
+    "search_query_policy": frozenset({"brain.search.document_query_policy"}),
+    "search_engines": frozenset(
+        {
+            "brain.config",
+            "brain.core.embeddings",
+            "brain.core.http_embedder",
+            "brain.core.library_logs",
+            "brain.search.opensearch_client",
+            "brain.search.zoekt_client",
+        }
+    ),
+    "search_route": frozenset(
+        {
+            "brain.api.cited_calc",
+            "brain.api.envelope",
+            "brain.api.refusals",
+            "brain.api.run_reads",
+            "brain.api.search_engines",
+            "brain.api.search_query_policy",
+            "brain.search.combined_search",
+        }
+    ),
     "related_route": frozenset(
         {
+            "brain.api.cited_calc",
             "brain.api.envelope",
             "brain.api.related_calc",
             "brain.api.related_query_policy",

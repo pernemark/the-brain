@@ -805,9 +805,10 @@ def test_the_only_new_importer_of_the_http_embedder_is_the_registry() -> None:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.ImportFrom) and node.module == "brain.core.http_embedder"
     }
-    # The others are M08-1's (the readiness check), M11-5's (the evaluation entry point) and
-    # M08-9's (the rebuild command).
+    # The others are M08-1's (the readiness check), M11-5's (the evaluation entry point),
+    # M08-9's (the rebuild command) and M10-3's (the read API's query embedder).
     assert importers == {
+        "api/search_engines.py",
         "worker/registry.py",
         "core/health.py",
         "evaluation/embedding_main.py",

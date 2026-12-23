@@ -6,6 +6,12 @@ again for all of them, and a hit is kept only when every revision it was verifie
 asset's current one: where the two searches verified different revisions, neither is used. Lines
 are asked of Zoekt last, only while results are wanted.
 
+A caller that can show only some hits says which with ``usable``, so that ``limit`` is not used up
+by hits it would drop. It sees only facts the subject may see and can only remove. **Limit:** the
+document search has taken its first :data:`MAX_LIMIT` documents before ``usable`` runs. With more
+matching documents than that, ``more`` can be true although no further usable hit exists, and a
+usable document after them is not found. All of them are the subject's to see.
+
 Nothing here logs. Errors are ``ValueError`` for a bad limit, the fixed-text errors of
 ``search_errors``, and what the reads of the catalog raise. A failure of either search fails the
 whole search: there is no partial answer.
@@ -96,9 +102,11 @@ async def search(
     code: ZoektClient,
     cache: DecisionCache | None = None,
     clock: Clock = _utc_now,
+    usable: Callable[[revision_facts.RevisionFacts], bool] | None = None,
 ) -> SearchResults:
     """The documents and code files that match ``text`` and that ``subject`` may see within
-    ``scope``, one result per asset, best first, at most ``limit``.
+    ``scope``, one result per asset, best first, at most ``limit``. With ``usable``, only hits
+    whose facts it accepts are results and counted.
 
     The limit is checked first (``ValueError``). A refused text gives the empty answer before any
     request."""
@@ -136,6 +144,8 @@ async def search(
     facts = await revision_facts.current(
         conn, subject, scope, order, freshness=freshness, cache=cache
     )
+    if usable is not None:
+        facts = {asset: known for asset, known in facts.items() if usable(known)}
     partial = bool(await source_notes.partial_sources(conn, subject, scope, scope.sources))
     kept: list[SearchHit] = []
     deadline = code.deadline()
