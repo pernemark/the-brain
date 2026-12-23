@@ -201,7 +201,7 @@ The owner asked on 2026-12-22 for a user interface to add sources, check the las
 | M13-11 | #389 | `infra` | M13-10 | - | split `tests-conn` and move the extraction tests out of `tests-rest` (added 2026-12-23 from recorded follow-ups; prepared the same day, `tests/search` moves too, `docs/work/M13-11.md`) |
 | M13-12 | #444 | `console` | M13-9 | yes | page fixes from the reviews, the credential hint, longer waits for writes (split out of M13-7 on 2026-12-23, prepared the same day, `docs/work/M13-12.md`) |
 | M13-13 | #463 | `infra` | M13-8 | yes | the console end to end in the running stack, the evidence for M13's "done when" (added 2026-12-23 by the M13-8 prepare; `docs/work/M13-plan.md`, "Evidence for the milestone") |
-| M13-14 | #465 | `infra` | M13-8, M13-11 | - | rebalance the test shards: `tests-rest` and `tests-github` took about 16 of their 25 minutes (added and prepared 2026-12-23, `docs/work/M13-14.md`; starts after M13-8, which holds `ci.yml`) |
+| M13-14 | #465 | `infra` | M13-8, M13-11 | - | rebalance the test shards: `tests-rest` and `tests-github` took about 16 of their 25 minutes (added and prepared 2026-12-23, `docs/work/M13-14.md`; starts after M13-8, which holds `ci.yml`; it also mends the two `compose-smoke` log checks that can fail through `grep -q` under `pipefail`) |
 
 ## Evidence
 
