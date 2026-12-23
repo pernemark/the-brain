@@ -4,10 +4,10 @@ import { Dropped, signIn } from "./api.js";
 import { identify, isWaiting, make, setWaiting, within } from "./dom.js";
 import { FieldError } from "./field_error.js";
 
-/** `{element, input, close}`; `accepted` runs when the server took the token. `text` says why the
- *  card is there. */
+/** `{element, input, clear}`; `accepted` runs when the server took the token. `text` says why the
+ *  card is there. `clear` drops what was typed and the attempt under way; the card stays usable. */
 export function signInCard(text, accepted) {
-  const owner = { closed: false };
+  let owner = { closed: false }; // of the last attempt
   const input = make("input");
   input.type = "password";
   input.setAttribute("autocomplete", "off");
@@ -27,11 +27,11 @@ export function signInCard(text, accepted) {
     if (isWaiting(submit)) return;
     error.clear();
     setWaiting(submit, true);
+    owner = { closed: false };
     const attempt = signIn(input.value, owner);
     input.value = "";
     try {
       await attempt;
-      owner.closed = true;
       accepted();
     } catch (failure) {
       if (failure instanceof Dropped) return;
@@ -41,5 +41,5 @@ export function signInCard(text, accepted) {
       setWaiting(submit, false);
     }
   });
-  return { element, input, close() { owner.closed = true; input.value = ""; } };
+  return { element, input, clear() { owner.closed = true; input.value = ""; } };
 }
