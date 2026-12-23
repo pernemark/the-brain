@@ -1733,6 +1733,16 @@ depends = ["M13-10"]
 shared = [".github/workflows/ci.yml"]
 title = "ci: split the connector shard and move the extraction tests out of the rest shard"
 
+# From PR #457: `tests-rest` took 16.1 of its 25 minutes, and `tests-github` as long. M13-8 changes
+# ci.yml first.
+[[item]]
+key = "M13-14"
+issue = 465
+lane = "infra"
+depends = ["M13-8", "M13-11"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: rebalance the test shards after the console's process tests"
+
 # Split out of M13-7 by its prepare on 2026-12-23: the page fixes from the PR #347, #413 and #432
 # reviews need no server code, so they run beside it in the lane `console`.
 [[item]]
