@@ -19,7 +19,8 @@ errors propagate unchanged. Nothing is kept between calls.
 
 A listing that answers gone or denied is followed by a read of the repository's record
 (``denied_repository.raise_unreadable``): when that says so too, the repository is gone
-(:class:`RepositoryGone`) or denied (``RepositoryDenied``), and no thread of it is returned.
+(:class:`RepositoryGone`) or denied (``RepositoryDenied``), and no thread of it is returned. A rate
+limit there is raised in the place of :class:`ListingUnavailable`.
 """
 
 from __future__ import annotations

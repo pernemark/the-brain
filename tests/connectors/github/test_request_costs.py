@@ -12,14 +12,23 @@ import pytest
 
 from brain.connectors.github import GitHubConnector
 from brain.connectors.github import git_path_policy as paths
-from brain.core.connector_api import ItemRef
+from brain.core.connector_api import ItemRef, RateLimited
 from brain.testing import services
 from brain.testing.postgres import temporary_database
 from tests.connectors.github.app_support import KeyReads, sync_app_config
+from tests.connectors.github.budget_support import ItemReads
 from tests.connectors.github.git_support import git  # noqa: F401
 from tests.connectors.github.kit_scenario import source, token_settings
 from tests.connectors.github.org_engine_support import OrgRig, org_rig
-from tests.connectors.github.org_fake import ALPHA, GitHubModel, OrgTransport
+from tests.connectors.github.org_fake import (
+    ALPHA,
+    BETA,
+    EPSILON,
+    FETCHING,
+    GitHubModel,
+    OrgTransport,
+    Thread,
+)
 from tests.connectors.github.org_git import build
 from tests.connectors.github.rest_support import Reads
 
@@ -122,3 +131,48 @@ async def test_the_cost_of_an_idle_pass_and_a_reconcile(rig: OrgRig, app: bool) 
     evidence = sum(rates[int(item.split("/")[1])] for item in items) + 2 * len(threads)
     assert split(rig.transport, before) == (inventory + 6 + listings + evidence, token)
     assert inventory + 6 + listings + evidence == 127
+
+
+@pytest.mark.parametrize("access", list(PERMISSIONS))
+async def test_the_cost_of_a_new_attempt(
+    engine_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, access: str
+) -> None:
+    """The table of ``docs/work/M05-21.md`` decision 7: what a batch that stopped at a rate limit
+    asks again for each entry that was applied before it."""
+    only = (ALPHA, EPSILON, BETA)
+    async with org_rig(engine_url, tmp_path, monkeypatch, only=only) as rig:
+        rig.transport.page = 100
+        repo = rig.model.repos[ALPHA]
+        repo.visibility = access.split()[0]
+        repo.teams = [10] if access == "private with teams" else []
+        # after ALPHA in a pass: a disabled repository, which is not synced, and one more
+        rig.model.repos[BETA].disabled = True
+        repo.threads[3] = Thread("issue", "Synthetic, goes")
+        await rig.sync()
+        reads = ItemReads()
+        reads.install(rig, monkeypatch)
+        rig.remotes.push(ALPHA, rig.remotes.alpha["edit"])
+        rig.model.touch()
+        rig.model.thread_404.add((ALPHA, 3))
+        met = f"/repositories/{EPSILON}"
+        rig.transport.limited = lambda url: FETCHING.get() and url.endswith(met)
+
+        with pytest.raises(RateLimited):
+            await rig.sync()
+        files = [paths.file_id(ALPHA, name) for name in (b"README.md", b"added.md", b"moved.md")]
+        again = [*files, paths.commit_id(ALPHA, rig.remotes.alpha["edit"])]
+        states = [f"repo/{ALPHA}/issue/1", f"repo/{ALPHA}/pull/2", f"repo/{BETA}"]
+        gone = f"repo/{ALPHA}/issue/3"
+        deleted = [paths.file_id(ALPHA, name) for name in (b"move.md", b"gone.md")]
+        for name in (*again, *states, gone):
+            assert reads.requests[name] > 0, name
+        for name in (gone, *deleted):
+            assert (await rig.asset(name))[2]
+
+        reads.clear()
+        rig.transport.limited = None
+        await rig.sync()
+        cost = {"public": 2, "private": 4, "private with teams": 6}[access]
+        assert {name: reads.requests[name] for name in again} == dict.fromkeys(again, cost)
+        assert 0 < reads.requests[gone] <= 2
+        assert not set(states + deleted) & {name for _, name in reads.asked}

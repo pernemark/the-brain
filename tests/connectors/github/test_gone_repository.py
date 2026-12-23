@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 from brain.connectors.github import ListingUnavailable
-from brain.core.connector_api import Change, Checkpoint, MirrorFailed, MirrorStore
+from brain.core.connector_api import Change, Checkpoint, MirrorFailed, MirrorStore, RateLimited
 from brain.testing.fake_fetch import Exchange
 from tests.connectors.github.git_support import (
     GitRig,
@@ -75,7 +75,6 @@ OTHER_ANSWERS: dict[str, Callable[[], list[Exchange]]] = {
     # denied, and the organisation too (M05-23): nothing says which of the two it is
     "403": lambda: [answer(repo_url(REPO), 403), answer(org_url(), 403)],
     "500": lambda: [answer(repo_url(REPO), 500, times=3)],
-    "rate-limit": lambda: [answer(repo_url(REPO), 403, RESET)],
 }
 
 
@@ -98,6 +97,37 @@ async def test_git_alone_never_says_gone(
     assert raised.value.reason == reason
     assert repo_url(REPO) in built.urls()
     assert built.urls()[-1] == last_url(case)  # nothing is asked after it
+
+
+@pytest.mark.parametrize("found_by", ["check", "not_found", "denied", "issues-404", "pulls-404"])
+@pytest.mark.parametrize("method", ["changes", "discover"])
+async def test_a_rate_limit_of_the_record_is_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, found_by: str
+) -> None:
+    """``docs/work/M05-21.md`` decision 6: the first read of the record meets the limit. It is
+    raised in the place of the first error, with its time, and after the clean-up."""
+    threads = found_by.endswith("404")
+    exchanges = org_exchanges([record(REPO), record(NEXT)])
+    if threads and method == "discover":
+        exchanges.append(ok(repo_url(REPO), record(REPO)))  # the check after the sync
+    if threads:
+        exchanges += gone_listing(found_by.split("-")[0], 404)
+    exchanges.append(answer(repo_url(REPO), 403, RESET))
+    built = git_run(tmp_path, exchanges, await remotes(tmp_path))
+    if not threads:
+        await built.store.sync(f"r{REPO}", git_url(name_of(REPO)), branches=["main"])
+        assert await built.mirror(REPO) is not None
+        if found_by != "check":
+            fails(monkeypatch, found_by)
+    with pytest.raises(RateLimited) as raised:
+        await call(built, method, AT_THREADS if threads else None)
+    assert type(raised.value) is RateLimited
+    assert raised.value.retry_after == 3601  # RESET, and the client's own second
+    assert raised.value.__cause__ is None
+    assert built.urls()[-1] == repo_url(REPO)  # nothing is asked after it
+    built.transport.assert_all_used()
+    # a mirror goes where it goes for the first error, and none was synced at the threads
+    assert (await built.mirror(REPO) is None) == (not threads or method == "changes")
 
 
 @pytest.mark.parametrize("reason", ["git", "busy", "storage"])

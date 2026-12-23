@@ -80,6 +80,7 @@ class HookedConnector(FakeConnector):
             await hook(*args)
 
     async def discover(self, source: Source) -> Any:
+        await self._hook("discover")
         result = await super().discover(source)
         if self.without_revision:
             items = [

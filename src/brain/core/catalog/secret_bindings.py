@@ -24,6 +24,7 @@ digest.
 from __future__ import annotations
 
 from collections.abc import Collection
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -40,7 +41,7 @@ from brain.core.secret_binding_policy import (
 from brain.core.secret_names_policy import is_secret_name
 from brain.core.source_secret_names_policy import is_foreign
 
-__all__ = ["Binding", "bind", "get", "list_all", "unbind"]
+__all__ = ["Binding", "bind", "bound_at", "get", "list_all", "unbind"]
 
 _SELECT = "SELECT config_digest, secret_names FROM source_secret_bindings WHERE source_id = %s"
 _SELECT_ALL = "SELECT source_id, config_digest, secret_names FROM source_secret_bindings"
@@ -68,6 +69,15 @@ async def get(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> Binding | 
     if row is None:
         return None
     return Binding(source_id, frozenset(str(name) for name in row[1]), str(row[0]))
+
+
+async def bound_at(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> datetime | None:
+    """When the operator last bound the source, by the database's clock; None without a binding."""
+    cursor = await conn.execute(
+        "SELECT bound_at FROM source_secret_bindings WHERE source_id = %s", (source_id,)
+    )
+    row = await cursor.fetchone()
+    return None if row is None else row[0]
 
 
 async def list_all(conn: psycopg.AsyncConnection[Any]) -> dict[UUID, Binding]:

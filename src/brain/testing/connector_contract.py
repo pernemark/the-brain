@@ -78,8 +78,9 @@ Rules:
 - ``rate-limited``: only for a scenario with ``rate_limit``, the pair of calls that turns a limit of
   the whole source on and off (``brain.testing.connector_contract_limit``). After the last step,
   with the limit on, each of ``changes``, ``discover``, and ``fetch`` and ``permissions`` of a live
-  item raises ``RateLimited``; with it off, the same connector instance answers all four again. A
-  connector whose source has such a limit must give the pair.
+  item raises ``RateLimited``; with it off, the same connector instance answers all four again, as
+  another connector did just before the limit. A connector whose source has such a limit must give
+  the pair.
 - ``vacuous``: a run that reported changes fetched at least one item and checked at least one
   piece of evidence.
 """
@@ -254,7 +255,7 @@ async def run_contract(
     limited = 0
     if scenario.rate_limit is not None:
         limited = await limit_rules.check_limit(
-            checks, make_connector, scenario.rate_limit, checkpoint, discovered
+            checks, make_connector, scenario.rate_limit, checkpoint
         )
     return ContractReport(
         steps=len(scenario.steps),

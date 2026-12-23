@@ -443,12 +443,10 @@ async def test_resume_in_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     recorder.install(monkeypatch)
     built = rig(tmp_path, [record(1001)], uuid4())
     batches = await drain(built.connector, built.source)
-    assert [len(batch.changes) for batch in batches] == [1, 500, 500, 202]
-    assert [batch.complete for batch in batches] == [False, False, False, True]
+    assert [len(batch.changes) for batch in batches] == [1, *[100] * 12, 2]
+    assert [batch.complete for batch in batches] == [False] * 13 + [True]
     assert [batch.next_checkpoint.value for batch in batches] == [
-        f"v3:git:1001:-:{head}:0",
-        f"v3:git:1001:-:{head}:500",
-        f"v3:git:1001:-:{head}:1000",
+        *(f"v3:git:1001:-:{head}:{done}" for done in range(0, 1201, 100)),
         "v3:start",
     ]
     assert recorder.keys() == ["r1001"]
@@ -467,8 +465,7 @@ async def test_resume_deleted_branch(tmp_path: Path) -> None:
     _bare(path, "update-ref", "-d", "refs/heads/main")
     batches = await drain(built.connector, built.source)
     assert [batch.next_checkpoint.value for batch in batches] == [
-        f"v3:git:1001:{old}:-:0",
-        f"v3:git:1001:{old}:-:500",
+        *(f"v3:git:1001:{old}:-:{done}" for done in range(0, 700, 100)),
         "v3:start",
     ]
     deleted = [c.external_id for c in flat(batches) if c.kind == "deleted"]
