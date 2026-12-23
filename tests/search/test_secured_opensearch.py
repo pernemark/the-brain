@@ -94,6 +94,15 @@ def _forms(username: str, *passwords: str) -> list[str]:
     ]
 
 
+def _log_everything(caplog: pytest.LogCaptureFixture) -> None:
+    """``DEBUG`` for every logger, the HTTP libraries' too: ``HttpEmbedder``, once built in this
+    process by another test, holds each of those at ``WARNING``."""
+    caplog.set_level(logging.DEBUG)
+    for name in list(logging.root.manager.loggerDict):
+        if name.split(".")[0] in ("httpx", "httpcore"):
+            caplog.set_level(logging.DEBUG, logger=name)
+
+
 def _shown(records: Iterable[logging.LogRecord], errors: Iterable[BaseException]) -> str:
     logged = [f"{r.getMessage()} {r.exc_text} {r.__dict__}" for r in records]
     raised = []
@@ -114,7 +123,7 @@ async def test_the_stand_in_refuses_anonymous_requests(secured: Secured) -> None
 async def test_index_creation_bulk_write_and_mapping(
     world: World, secured: Secured, caplog: pytest.LogCaptureFixture
 ) -> None:
-    caplog.set_level(logging.DEBUG)
+    _log_everything(caplog)
     source = await world.source()
     asset = await world.add(source, "a", lines("words"))
     await world.run(source)
@@ -246,7 +255,7 @@ async def test_a_broken_connection_writes_nothing_and_tells_nothing(
         assert "CERTIFICATE_VERIFY_FAILED" in text
         assert ("Hostname mismatch" in text) is (case == "another-name")
 
-    caplog.set_level(logging.DEBUG)
+    _log_everything(caplog)
     stored = ""
     error: BaseException
     if CASES[case] is MissingSecret:
@@ -258,6 +267,7 @@ async def test_a_broken_connection_writes_nothing_and_tells_nothing(
         error, stored = await _run_job(world, settings)
         assert isinstance(error, SearchError)
         assert str(error) == type(error).text
+        assert any(record.name.startswith("httpcore") for record in caplog.records)
     assert type(error) is CASES[case]
     assert set(await world.entries()) == {first}
     assert await secured.count(world.alias) == 1
