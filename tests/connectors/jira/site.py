@@ -10,22 +10,41 @@ from datetime import datetime
 from brain.connectors.jira.access_model import Grants, Holder, SecurityLevel, Site, UserRef
 from brain.core.connector_api import Source
 from brain.core.fetch_adapters import Hop
-from brain.testing.fake_fetch import Replayed, ReplayTransport
+from brain.testing.fake_fetch import Exchange, Replayed, ReplayTransport
 
 from .model import LEVEL, ROLE_NAME, Model, Space
-from .server import status
+from .server import limited, status
 
 Hook = Callable[[str], Awaitable[None]]
 
 
 @dataclass
+class SourceLimit:
+    """A rate limit of the whole source, met at the first URL that holds ``at`` and then by every
+    later request (``late``); each is answered 429 with ``Retry-After: wait``."""
+
+    at: str = ""
+    wait: str = "3600"
+    met: str | None = None
+    late: list[str] = field(default_factory=list)
+
+    def answer(self, url: str) -> Exchange | None:
+        if self.met is not None:
+            self.late.append(url)
+        elif self.at in url:
+            self.met = url
+        return None if self.met is None else limited(url, ("Retry-After", self.wait))
+
+
+@dataclass
 class LiveTransport(ReplayTransport):
     """Serves ``model``'s present state. ``fail`` answers a URL holding the text with that status;
-    ``hook`` is awaited with each URL before it is answered."""
+    ``hook`` is awaited with each URL before it is answered; ``limit`` comes before every answer."""
 
     model: Model = field(default_factory=Model)
     fail: dict[str, int] = field(default_factory=dict)
     hook: Hook | None = None
+    limit: SourceLimit | None = None
 
     def __post_init__(self) -> None:
         self.exchanges = self.model.exchanges()  # the resolver learns its hosts from these
@@ -35,6 +54,9 @@ class LiveTransport(ReplayTransport):
         if self.hook is not None:
             await self.hook(url)
         failing = [status(url, code) for text, code in self.fail.items() if text in url]
+        limit = None if self.limit is None else self.limit.answer(url)
+        if limit is not None:
+            failing.insert(0, limit)
         self.exchanges = [*failing, *self.model.exchanges(url)]
         return await super().send(hop)
 

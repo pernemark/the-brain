@@ -95,3 +95,7 @@ Removed sources and the operator's overview (`docs/work/M13-4.md` decision 9). `
 ### 2026-12-23 (M10-3)
 
 The embeddings rule gets one more path (`docs/work/M10-3.md` decision 7). `embeddings-wire`: `api/search_engines.py` may import `brain.core.http_embedder`, because the read API's process builds its own query embedder there (one attempt, a time-out within the run's hold bound). No other module of `brain.api` names the adapter, and the wire format stays where it was.
+
+### 2026-12-23 (M12-3)
+
+The operator's gap report (`docs/work/M12-3.md` decision 4). `source-overview` gets a third module: only `brain.operations` and `brain.testing` reach `brain.core.catalog.gap_counts` (the unfiltered counts and reason codes of a source per collection, items nobody may see included), in every form the rule knows, and the three modules do not import each other. `coverage-counts` does not change: the raw counts stay in `brain.core`, and `gap_counts` holds no name with that word. Callers get the filtered counts of `brain.permissions.views` (rule 2).

@@ -22,6 +22,8 @@ BARRED_TABLES = (
     "content_objects",
     "source_secret_bindings",
 )
+# M12-3 decision 7: the one module that may name these two, by its exact file name.
+ALLOWED_TABLES = {"gap_reads.py": frozenset({"assets", "asset_revisions"})}
 WRITES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "CREATE", "DROP", "GRANT")
 _WRITE = re.compile(r"\b(" + "|".join(WRITES) + r")\b", re.IGNORECASE)
 
@@ -36,11 +38,14 @@ def literals(source: str) -> list[tuple[int, str]]:
     return found
 
 
-def problems(source: str) -> list[str]:
+def problems(source: str, path: str = "synthetic.py") -> list[str]:
+    """What is wrong in ``source``, the module at ``path`` within the package."""
+    allowed = ALLOWED_TABLES.get(path, frozenset())
+    barred = [table for table in BARRED_TABLES if table not in allowed]
     found: list[str] = []
     for line, text in literals(source):
         lowered = text.lower()
-        found.extend(f"{line}: {table}" for table in BARRED_TABLES if table in lowered)
+        found.extend(f"{line}: {table}" for table in barred if table in lowered)
         found.extend(f"{line}: {match.group(1).upper()}" for match in _WRITE.finditer(text))
     return found
 
@@ -54,7 +59,7 @@ def test_the_package_exists_and_has_sql() -> None:
 
 @pytest.mark.parametrize("path", sorted(PACKAGE.rglob("*.py")), ids=lambda p: p.name)
 def test_no_literal_reaches_a_barred_table_or_writes(path: Path) -> None:
-    assert problems(path.read_text(encoding="utf-8")) == []
+    assert problems(path.read_text(encoding="utf-8"), str(path.relative_to(PACKAGE))) == []
 
 
 @pytest.mark.parametrize("table", BARRED_TABLES)
@@ -71,3 +76,22 @@ def test_a_synthetic_module_holding_a_write_fails(keyword: str) -> None:
 
 def test_column_names_holding_a_keyword_pass() -> None:
     assert problems('Q = "SELECT created_at, updated_at FROM jobs"\n') == []
+
+
+def test_only_the_gap_reads_name_the_two_tables() -> None:
+    query = 'Q = "SELECT count(*) FROM assets a JOIN asset_revisions r ON true"\n'
+    assert problems(query, "gap_reads.py") == []
+    for path in ("gaps.py", "gap_calc.py", "gap_reads2.py", "sub/gap_reads.py"):
+        assert problems(query, path), path
+
+
+@pytest.mark.parametrize(
+    "table", [t for t in BARRED_TABLES if t not in ALLOWED_TABLES["gap_reads.py"]]
+)
+def test_the_gap_reads_name_no_other_barred_table(table: str) -> None:
+    assert problems(f'Q = "SELECT count(*) FROM {table}"\n', "gap_reads.py")
+
+
+@pytest.mark.parametrize("keyword", WRITES)
+def test_the_gap_reads_write_nothing(keyword: str) -> None:
+    assert problems(f'Q = "{keyword} assets SET path = 1"\n', "gap_reads.py")
