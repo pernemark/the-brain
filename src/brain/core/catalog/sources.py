@@ -104,7 +104,8 @@ def _looks_secret(key: str) -> bool:
     )
 
 
-def _check_key(key: object, value: object) -> None:
+def check_config_key(key: object, value: object) -> None:
+    """:class:`InvalidInput` for a key, with its value, that no source's ``config`` may hold."""
     if type(key) is not str:
         raise InvalidInput("config keys must be strings")
     if _KEY_CHARS.fullmatch(key) is None:
@@ -122,7 +123,7 @@ def _check_key(key: object, value: object) -> None:
 def _check_config(value: object) -> None:
     if isinstance(value, dict):
         for key, inner in value.items():
-            _check_key(key, inner)
+            check_config_key(key, inner)
             _check_config(inner)
     elif isinstance(value, list):
         for inner in value:
@@ -211,6 +212,18 @@ async def lock_live(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> Sour
     if source.removed_at is not None:
         raise SourceRemoved("the source was removed")
     return source
+
+
+async def disable(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> bool:
+    """Switch a live source off; True when it was on. The stored settings are neither read nor
+    checked, so a source whose row the writer would refuse can be switched off too. False, writing
+    nothing, for a source that is off or removed and for an unknown id."""
+    cursor = await conn.execute(
+        "UPDATE sources SET enabled = false, updated_at = now() "
+        "WHERE id = %s AND enabled AND removed_at IS NULL",
+        (source_id,),
+    )
+    return cursor.rowcount == 1
 
 
 async def list_enabled(conn: psycopg.AsyncConnection[Any]) -> list[Source]:
