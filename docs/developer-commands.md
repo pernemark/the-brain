@@ -787,6 +787,44 @@ uv run python -m brain.operations.retire reinstate SOURCE COLLECTION
 - **Logs** go to stderr as JSON, so stdout holds the result alone. Each change writes one record (`collection retired` or
   `collection reinstated`, with the source and collection ids only).
 
+## Finding gaps
+
+`python -m brain.operations.gaps` (M12-3) shows, per source and collection, how many items are in each state, why, and what
+extraction and indexing left out.
+
+```sh
+uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeout-seconds N]   # N: 1 to 120, default 60
+```
+
+- **For operators only.** The numbers are not filtered by permission: a denied or failed item is a gap that nobody may see. It
+  needs the deployment's settings and the database password, as `brain.operations.retire` does, and has no login and no
+  listener. Do not pass its output on to users. It names no item: to look at one, use the source itself.
+- **`SOURCE`** is the exact name of a source (no case folding or pattern). Without it, every source that is not removed is
+  shown; a removed one only when named (`state: removed`).
+- **Per source**: `name` (`source` in the lines), `state` (`on`, `off`, `draft`, `removed`), `last_pass` (when the latest sync or
+  reconcile finished) and `partial` (that pass did not observe the whole source). Both are `-` (`null`) if none has finished.
+- **Per collection** that has a live item: its external id and name (`-` for the items without one), `retired`, the items in the
+  states `discovered`, `indexed` (fetched and stored), `stale`, `denied`, `skipped` and `failed`, `total` (the live items) and
+  `without_state` (live items in none of the six; it should be 0). Deleted items count nowhere.
+- **`reason` lines** say why items are `stale`, `denied`, `skipped` or `failed`. A reason is shown only when it is a code (letters,
+  digits and `_`, at most 100). `other` counts every other text a connector gave, and the reasons after the 50 most frequent
+  of a collection and state. No answer to a user holds a reason.
+- **`gap` lines** count live items whose current revision was fetched. An item can be in several:
+
+| `gap` | Meaning |
+|---|---|
+| `not_extracted` | The extract job has made nothing of the revision yet, or set it aside ("Extraction stalls") |
+| `no_extractor` | No extractor takes the media type |
+| `extraction_failed` | The extraction failed; `code` says how |
+| `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
+| `index_incomplete` | Vectors or chunks are missing; `code` says why |
+
+- **`--only-gaps`** leaves out the collections whose every item is `indexed` and that have no `gap` line.
+- **Output.** Lines on stdout, fields separated by TAB, one block per source; `--json` prints one object, `{"sources": [...]}`.
+  Names are escaped in the lines as for `retire`; `--json` gives them back unchanged.
+- **Snapshot.** All numbers of a run are from one read-only snapshot. `--timeout-seconds` bounds each statement, not the run.
+- **Exit codes.** 0 success, with or without gaps; 2 usage; 3 `refused: unknown source`; 1 any other failure. Logs go to stderr.
+
 ## Container image
 
 ```bash
