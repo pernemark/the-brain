@@ -212,14 +212,29 @@ async def test_no_text_of_the_connectors_error_reaches_a_log_or_a_row(
     job_id = await enqueue(rig, kind, f"{kind}:limited", max_attempts=1)
     async with working(rig):
         job = await wait_for(rig, job_id, ("dead", "succeeded"))
-    if place in ("changes", "discover"):
-        assert (job.state, job.last_error) == ("dead", "RateLimited")
-        assert [run[1] for run in await rig.runs()] == ["failed"]
-    elif place == "permissions":  # until the engine reads the error: as any other, no access
-        assert not await rig.sees("a")
-    else:
-        assert (await rig.revisions("a"))[-1][1:] == ("failed", "RateLimited")
+    assert (job.state, job.last_error) == ("dead", "RateLimited")
+    [(_, status, counts)] = await rig.runs()
+    assert (status, counts["error_class"]) == ("failed", "RateLimited")
+    assert await rig.rows("SELECT 1 FROM assets") == []  # the item that met it is not recorded
     await no_canary_in_any_row(rig)
     logged = [repr(vars(record)) + record.getMessage() for record in caplog.records]
     assert logged
     assert not any(CANARY in text for text in logged)
+
+
+@pytest.mark.parametrize("method", METHODS)
+async def test_the_raised_limit_keeps_no_reference_to_the_connector_s_own_error(
+    method: str,
+) -> None:
+    """Its traceback holds the guard's frame; the connector's error, with whatever that carries,
+    must not live on in it."""
+    own = Own(60)
+    with pytest.raises(RateLimited) as caught:
+        await checked(own)[method]()
+    frames = [
+        frame
+        for frame, _ in traceback.walk_tb(caught.value.__traceback__)
+        if frame.f_globals["__name__"] == "brain.core.connector_registry"
+    ]
+    assert frames
+    assert not any(value is own for frame in frames for value in frame.f_locals.values())

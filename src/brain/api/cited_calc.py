@@ -22,6 +22,7 @@ def citation(facts: RevisionFacts, anchor: Anchor | None) -> Citation | None:
         revision_id=facts.revision_id,
         captured_at=facts.captured_at,
         anchor=anchor,
+        current=facts.revision_id == facts.asset.current_revision_id,
     )
 
 
