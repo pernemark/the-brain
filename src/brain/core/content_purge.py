@@ -18,12 +18,12 @@ blob, and so can a ``put`` that waited while the purge lost its process, its dat
 the answer of the store in the middle of the request, since that request can still land later. The
 revision then shows as a ``blob_missing`` stall (M07-10).
 
-It logs a count only. It decides nothing about who may see content (ADR 0003).
+It logs nothing (its caller reports the count) and decides nothing about who may see content
+(ADR 0003).
 """
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -33,8 +33,6 @@ from psycopg.pq import TransactionStatus
 from brain.core.content_store import ContentStore
 
 __all__ = ["BLOB_GRACE", "BLOB_PAGE", "blob_cutoff", "purge_blobs"]
-
-logger = logging.getLogger(__name__)
 
 BLOB_GRACE = timedelta(hours=24)
 BLOB_PAGE = 1000
@@ -80,7 +78,6 @@ async def purge_blobs(
         if len(rows) < BLOB_PAGE:
             break
         after = rows[-1][0]
-    logger.info("blobs purged", extra={"fields": {"count": total}})
     return total
 
 

@@ -10,12 +10,12 @@ A record goes only when its source blob has no ledger row, or one last put at or
 until then a revision that names the blob may be on its way. A revision that names it later is
 pending, and the extract job makes its record again.
 
-It logs a count only. It decides nothing about who may see content (ADR 0003).
+It logs nothing (its caller reports the count) and decides nothing about who may see content
+(ADR 0003).
 """
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from typing import Any
 
@@ -23,8 +23,6 @@ import psycopg
 from psycopg.pq import TransactionStatus
 
 __all__ = ["RECORD_BATCH", "purge_records"]
-
-logger = logging.getLogger(__name__)
 
 RECORD_BATCH = 1000
 
@@ -59,5 +57,4 @@ async def purge_records(conn: psycopg.AsyncConnection[Any], before: datetime) ->
         total += deleted
         if len(rows) < RECORD_BATCH:
             break
-    logger.info("extraction records purged", extra={"fields": {"count": total}})
     return total
