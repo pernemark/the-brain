@@ -5,9 +5,10 @@ segment by segment (one the encoder would not produce, or one decoding to a name
 ``.``, ``..``, or a name with ``/`` or NUL, is refused before any backend call) and the backend
 opens exactly the raw names that were listed. Backend errors map to ``ItemTooLarge``
 (too large), ``ItemDenied`` (unreadable), "item unavailable" (vanished, moved, swapped, a hard
-link, not a regular file) and "read failed" (anything else). ``ItemGone`` is never raised: a path
-that no longer resolves may be a rename the next pass reports. ``fetched_at`` is the platform's
-UTC clock after the read, never a time the share reports.
+link, not a regular file) and "read failed" (anything else). ``ItemGone`` is never raised here: a
+path that no longer resolves may be a rename the next pass reports (``FileShareConnector.fetch``
+raises it only for a ref without a path whose known item is deleted, ``docs/work/M04-8.md``).
+``fetched_at`` is the platform's UTC clock after the read, never a time the share reports.
 """
 
 from __future__ import annotations

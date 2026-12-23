@@ -17,7 +17,9 @@ so the per-run change keys ``reconcile:<run>:<kind>`` replay as no-ops):
    ``external_id`` was refused writes nothing and is counted ``refused``; a refused collection is
    not written, and the guard refuses every item that names it;
 5. the items the source no longer lists (live in the snapshot), in write transactions of the same
-   size. ``ItemGone`` from reconcile's own fetch is treated like a missing item.
+   size. ``ItemGone`` from reconcile's own fetch is treated like a missing item;
+6. the source's pass note (``brain.core.coverage``: ``Discovery.partial``), in a transaction that
+   holds the checkpoint lock. The flag changes no other write.
 
 Everything reconcile writes comes from the snapshot's comparison under the lock: an item a sync
 changed since is left to that sync, counted ``skipped_concurrent`` and logged once per run with
@@ -25,6 +27,14 @@ the source id and the count only. A write that raises rolls its transaction back
 (status ``failed``, the error class in ``counts``); for an identified item whose deletion or
 failure record raised, ``error`` evidence is written after the rollback on every attempt, so a
 poison item is hidden at once.
+
+A listed item of a retired collection (``brain.core.catalog.retired_reads``, M12-13) counts as
+listed and is neither fetched, read nor written: ``_unit`` asks without a lock, only to save the
+fetch, and ``write_unit`` decides under the lock. They are counted ``retired``, and logged once per
+run with the source id and the count only.
+
+The connector's known-items view reads, per read, on a connection of its own in a short read-only
+transaction, so no connection is held between reads (``brain.core.known_binding``).
 
 Like the sync, it never touches its own ``jobs`` row (see ``brain.core.ingest``).
 """
@@ -34,10 +44,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 
-from brain.core import engine_finish, engine_source
-from brain.core.catalog import checkpoints, runs, snapshot, sources
+from brain.core import coverage, engine_finish, engine_source, known_binding
+from brain.core.catalog import checkpoints, retired_reads, runs, snapshot, sources
 from brain.core.catalog.snapshot import AssetState
-from brain.core.connector_api import CheckedConnector, Discovery, Source
+from brain.core.connector_api import Discovery, Source
 from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
 from brain.core.engine_counts import Counts, log_refused
@@ -45,6 +55,7 @@ from brain.core.engine_env import Env, job_source
 from brain.core.item_reads import ERROR, GONE, Read, fetch_item, read_permissions
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
+from brain.core.known_binding import BoundConnector
 from brain.core.reconcile_calc import needs_ingest
 from brain.core.reconcile_write import Unit, Writer, write_unit
 
@@ -62,22 +73,30 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
         return
     async with env.connect() as conn:
         run_id = await runs.start(
-            conn, source_id, "reconcile", read_clock(env.clock), job_key=job.idempotency_key
+            conn,
+            source_id,
+            "reconcile",
+            read_clock(env.clock),
+            job_key=job.idempotency_key,
+            job_attempt=job.attempts,
         )
-    writer = Writer(env, source_id, run_id)
+    writer = Writer(env, source_id, run_id, job.attempts)
     totals = Counts()
     try:
         await _run(
             env,
             writer,
             totals,
-            engine_source.connector_for(loaded.row),
+            BoundConnector(
+                engine_source.connector_for(loaded.row),
+                known_binding.own_connection(env.connect),
+            ),
             engine_source.source_for(loaded, env.settings),
         )
     except Exception as error:
         if writer.identified is not None:
             await hide_item(env.connect, env.clock, source_id, writer.identified)
-        await engine_finish.fail(env, run_id, totals.with_error(error))
+        await engine_finish.fail(env, run_id, totals.with_error(error), job_attempt=job.attempts)
         raise
     if totals.get("skipped_concurrent"):
         logger.warning(
@@ -89,11 +108,18 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
                 }
             },
         )
-    await engine_finish.succeed(env, source_id, run_id, totals.as_dict(), after_run)
+    if totals.get("retired"):
+        logger.info(
+            "reconcile left items of retired collections",
+            extra={"fields": {"source_id": str(source_id), "count": totals.get("retired")}},
+        )
+    await engine_finish.succeed(
+        env, source_id, run_id, totals.as_dict(), after_run, job_attempt=job.attempts
+    )
 
 
 async def _run(
-    env: Env, w: Writer, totals: Counts, connector: CheckedConnector, source: Source
+    env: Env, w: Writer, totals: Counts, connector: BoundConnector, source: Source
 ) -> None:
     async with env.connect() as conn, conn.transaction():
         before = await snapshot.source_state(conn, w.source_id)
@@ -121,6 +147,15 @@ async def _run(
     missing = sorted(ext for ext, state in before.items() if state.live and ext not in names)
     for gone in _slices(missing, size):
         await _write(env, w, totals, [Unit(ext, before[ext], delete=True) for ext in gone])
+    await _pass_note(env, w, checked.partial)
+
+
+async def _pass_note(env: Env, w: Writer, partial: bool) -> None:
+    """The source's pass note, after the last write: a run that failed before writes none."""
+    async with env.connect() as conn, conn.transaction():
+        now = read_clock(env.clock)
+        await checkpoints.lock(conn, w.source_id, now)
+        await coverage.finish_pass(conn, w.source_id, partial, now)
 
 
 async def _collections(env: Env, w: Writer, discovery: Discovery) -> None:
@@ -138,13 +173,17 @@ async def _collections(env: Env, w: Writer, discovery: Discovery) -> None:
 async def _unit(
     env: Env,
     w: Writer,
-    connector: CheckedConnector,
+    connector: BoundConnector,
     source: Source,
     before: dict[str, AssetState],
     item: DiscoveredItem,
 ) -> Unit:
     ext = item.ref.external_id
     old = before.get(ext)
+    async with env.connect() as conn:
+        hold = await retired_reads.hold_of(conn, w.source_id, ext, item.collection_id, lock=False)
+    if hold is not None:
+        return Unit(ext, old, item, held=True)
     ingest = needs_ingest(old, item)
     fetch = None
     if ingest and item.status == "available":
@@ -171,4 +210,4 @@ async def _write(env: Env, w: Writer, totals: Counts, units: Sequence[Unit]) -> 
             await write_unit(w, conn, unit)
     totals.merge(w.counts)  # after the commit
     async with env.connect() as conn:
-        await runs.set_counts(conn, w.run_id, totals.as_dict())
+        await runs.set_counts(conn, w.run_id, totals.as_dict(), job_attempt=w.job_attempt)

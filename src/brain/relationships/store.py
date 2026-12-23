@@ -62,7 +62,8 @@ async def record(
 
     Returns ``stale`` (nothing written) unless the asset is live and ``revision`` is its current,
     fetched revision. Evidence of these methods that is not in ``claims`` (on this or an older
-    revision) is removed, and a relationship left without evidence is deleted.
+    revision) is removed, and a relationship left without evidence is deleted. A claim that is
+    already stored keeps its row and review, and takes the new score.
     """
     revision, methods, plan = _validated(revision, methods, claims)
     for _ in range(MAX_ATTEMPTS):
@@ -108,6 +109,8 @@ async def _record_once(
         )
     fresh = [row for key, row in desired.items() if key not in have]
     added = await rows.insert_evidence(conn, revision.asset_id, fresh)
+    scored = {e.id: desired[e.key].score for e in existing if e.key in desired}
+    await rows.set_scores(conn, {i: score for i, score in scored.items() if score is not None})
     stale = [e.id for e in existing if e.key not in desired]
     touched = await rows.delete_evidence(conn, stale)
     await rows.delete_empty(conn, sorted(set(touched), key=str))

@@ -3,9 +3,9 @@
 The mapping maps what the Data Center REST API reports for a project, an issue or a comment
 (``BROWSE_PROJECTS`` grants, project role actors, the issue security level, comment visibility,
 group memberships, user states, the site anonymous setting) to ``PermissionEvidence`` with
-``jira:`` principals and ``public``. The connector class and its factory ``create`` are in
-:mod:`brain.connectors.jira.connector`; registration is a later item (M06-7), and nothing here
-registers.
+``jira:`` principals and ``public``. The connector class and its factory ``factory`` are in
+:mod:`brain.connectors.jira.connector`; the worker registers it in
+``brain.worker.connectors``, and nothing here registers.
 """
 
 from __future__ import annotations

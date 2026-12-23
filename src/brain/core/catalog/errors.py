@@ -19,5 +19,9 @@ class SourceConflict(CatalogError):
     """A source with this name exists with a different connector type."""
 
 
+class SourceRemoved(SourceConflict):
+    """The operator removed the source with this name or id; it is never revived."""
+
+
 class RevisionConflict(CatalogError):
     """A fetched revision was seen again with a different content hash."""

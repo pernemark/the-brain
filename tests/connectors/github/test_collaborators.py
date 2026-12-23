@@ -5,6 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+
+from brain.connectors.github import MESSAGES
+from brain.connectors.github.unknown_policy import ACCESS, ACCOUNT_TYPE
+from brain.core.connector_api import PermissionUnknown
 from tests.connectors.github.support import (
     FIXTURE_USERS,
     collaborator,
@@ -16,10 +20,6 @@ from tests.connectors.github.support import (
     user,
     user_inputs,
 )
-
-from brain.connectors.github import MESSAGES
-from brain.connectors.github.unknown_policy import ACCESS, ACCOUNT_TYPE
-from brain.core.connector_api import PermissionUnknown
 
 BUILTIN = ["read", "triage", "write", "maintain", "admin", "pull", "push"]
 

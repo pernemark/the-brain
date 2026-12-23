@@ -1,0 +1,57 @@
+{
+  "synthetic": true,
+  "exchanges": [
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/101",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "{\"id\":101,\"name\":\"alpha\",\"owner\":{\"login\":\"synthetic-org\",\"id\":500,\"type\":\"Organization\"},\"private\":true,\"visibility\":\"private\",\"disabled\":false,\"archived\":false,\"description\":\"Synthetic repository alpha\",\"default_branch\":\"main\",\"updated_at\":\"2026-05-01T10:00:00Z\",\"pushed_at\":\"2026-05-01T10:00:00Z\",\"html_url\":\"https://example.test/synthetic-org/alpha\"}"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/101/issues/5",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "{\"id\":900005,\"number\":5,\"title\":\"Synthetic issue LEAK-CANARY-GH-TITLE\",\"state\":\"open\",\"locked\":false,\"updated_at\":\"2026-05-02T10:00:00Z\",\"closed_at\":null,\"body\":\"Issue body LEAK-CANARY-GH-ISSUE-BODY\\nsecond line\",\"user\":{\"login\":\"synthetic-user-1\",\"id\":1},\"labels\":[{\"name\":\"synthetic-bug\"},{\"name\":\"synthetic-docs\"}],\"comments\":3,\"repository_url\":\"https://api.github.com/repos/synthetic-org/alpha\",\"url\":\"https://api.github.com/repos/synthetic-org/alpha/issues/5\",\"html_url\":\"https://example.test/synthetic-org/alpha/issues/5\"}"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/101/issues/5/comments?per_page=100",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ],
+        [
+          "Link",
+          "<https://api.github.com/repositories/101/issues/5/comments?per_page=100&page=2>; rel=\"next\""
+        ]
+      ],
+      "body": "[{\"id\":11,\"issue_url\":\"https://api.github.com/repos/synthetic-org/alpha/issues/5\",\"body\":\"First comment\",\"user\":{\"login\":\"synthetic-user-3\",\"id\":3},\"created_at\":\"2026-05-03T08:00:00Z\"},{\"id\":12,\"issue_url\":\"https://api.github.com/repos/synthetic-org/alpha/issues/5\",\"body\":\"Second comment\",\"user\":{\"login\":\"synthetic-user-4\",\"id\":3},\"created_at\":\"2026-05-03T09:00:00Z\"}]"
+    },
+    {
+      "method": "GET",
+      "url": "https://api.github.com/repositories/101/issues/5/comments?per_page=100&page=2",
+      "status": 200,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "[{\"id\":13,\"issue_url\":\"https://api.github.com/repos/synthetic-org/alpha/issues/5\",\"body\":\"Third LEAK-CANARY-GH-COMMENT\",\"user\":{\"login\":\"synthetic-user-5\",\"id\":3},\"created_at\":\"2026-05-03T10:00:00Z\"}]"
+    }
+  ]
+}

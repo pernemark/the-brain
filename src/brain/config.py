@@ -7,6 +7,7 @@ secret, and no secret value is ever stored on :class:`Settings`.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Annotated, Literal
@@ -16,12 +17,12 @@ from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_v
 from pydantic.functional_validators import PlainValidator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from brain import __version__
-from brain.core import embeddings_endpoint, fetch_header_policy
-from brain.core.embeddings_errors import InvalidEmbeddingSpace
-from brain.core.embeddings_space import EmbeddingSpace
-from brain.core.fetch_config import FetchAllow, Port, Seconds, no_bool_items, no_bool_number
-from brain.core.secret_names_policy import is_secret_name
+from brain.core.embeddings_config import EmbeddingsFields
+from brain.core.embeddings_endpoint import endpoint_ok
+from brain.core.fetch_config import FetchFields, Seconds, no_bool_number
+from brain.core.git_mirror_config import GitMirrorFields
+from brain.core.local_roots_config import LocalRootFields
+from brain.core.search_config import SearchFields
 from brain.core.trusted_proxy_policy import Network, trusted_network
 
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
@@ -60,8 +61,15 @@ class MissingSecret(Exception):
     """A secret file is absent or unusable. The message names the file, never a value."""
 
 
-class Settings(BaseSettings):
-    """Non-secret service settings. Reads the environment only, never a ``.env`` file."""
+class Settings(
+    BaseSettings, FetchFields, EmbeddingsFields, LocalRootFields, SearchFields, GitMirrorFields
+):
+    """Non-secret service settings. Reads the environment only, never a ``.env`` file.
+
+    The fetch layer's ``fetch_*`` fields are declared in :class:`FetchFields`, the embeddings
+    service's ``embeddings_*`` fields in :class:`EmbeddingsFields`, the operator's ``local_roots``
+    (``BRAIN_LOCAL_ROOTS``) in :class:`LocalRootFields`, and the Git mirror store's ``git_*`` fields
+    in :class:`GitMirrorFields`."""
 
     # `hide_input_in_errors`: a rejected value (an endpoint with a password in it, say) is never
     # repeated in the validation error text.
@@ -78,6 +86,10 @@ class Settings(BaseSettings):
     http_port: int = Field(default=8000, ge=1, le=65535)
     log_level: LogLevel = "INFO"
     secrets_dir: Path = Path("/run/secrets")
+    # Where the console stores the credentials the operator enters and the worker reads them
+    # (M13-2, `brain.core.source_secrets`): absolute, apart from `secrets_dir`, never created by
+    # the platform. Unset: no entered credential can be stored or read.
+    source_secrets_dir: Path | None = Field(default=None, repr=False)
 
     # The API (M12-10, `brain.api.rate_limiter`): per-process limits checked before authentication,
     # the proxies whose X-Forwarded-For is read, and the bound on how long a run holds its snapshot.
@@ -138,85 +150,60 @@ class Settings(BaseSettings):
     max_item_bytes: int = Field(default=DEFAULT_MAX_ITEM_BYTES, ge=1, le=MAX_MAX_ITEM_BYTES)
     worker_concurrency: int = Field(default=1, ge=1, le=50)
 
-    # The fetch layer (M04-1, `brain.core.fetch_settings`): the operator allow-list for internal
-    # hosts, the ports reachable without it, time-outs, the redirect limit, extra trusted CA
-    # certificates (PEM, never a secret) and the User-Agent.
-    fetch_allow: list[FetchAllow] = Field(default_factory=list)
-    fetch_ports: Annotated[list[Port], BeforeValidator(no_bool_items)] = Field(
-        default_factory=lambda: [80, 443], min_length=1
-    )
-    fetch_connect_timeout_seconds: Seconds = Field(default=10.0, gt=0, le=60)
-    fetch_read_timeout_seconds: Seconds = Field(default=30.0, gt=0, le=300)
-    fetch_total_timeout_seconds: Seconds = Field(default=120.0, gt=0, le=900)
-    fetch_dns_timeout_seconds: Seconds = Field(default=5.0, gt=0, le=30)
-    fetch_max_redirects: Annotated[int, BeforeValidator(no_bool_number)] = Field(
-        default=5, ge=0, le=10
-    )
-    fetch_ca_file: Path | None = None
-    fetch_user_agent: str = Field(default=f"brain/{__version__}", min_length=1, max_length=200)
+    # Queue maintenance (M12-9, `brain.core.maintenance`): whole seconds, no bool. Finished jobs
+    # are deleted after their retention window (one day to 3650); a running run whose job lost its
+    # lease is swept after the grace; the loop ticks every `maintenance_interval_seconds`.
+    job_retention_succeeded_seconds: Count = Field(default=604_800, ge=86_400, le=315_360_000)
+    job_retention_dead_seconds: Count = Field(default=2_592_000, ge=86_400, le=315_360_000)
+    sync_run_stale_grace_seconds: Count = Field(default=300, ge=0, le=86_400)
+    maintenance_interval_seconds: Seconds = Field(default=300.0, ge=10, le=86_400)
 
-    # Embeddings (M08-1, spec D7): one operator-configured HTTP service. No default names a model,
-    # a vendor or a host. The credential is the secret file named by `embeddings_credential_ref`.
-    # Fields that may hold text of the deployment are left out of `repr`.
-    embeddings_endpoint: str | None = Field(default=None, repr=False)
-    embeddings_model: str | None = None
-    embeddings_model_version: str | None = None
-    embeddings_dimension: Annotated[int | None, BeforeValidator(no_bool_number)] = None
-    embeddings_query_prefix: str = Field(default="", repr=False)
-    embeddings_document_prefix: str = Field(default="", repr=False)
-    embeddings_batch_size: Annotated[int, BeforeValidator(no_bool_number)] = Field(
-        default=32, ge=1, le=256
-    )
-    embeddings_max_text_chars: Annotated[int, BeforeValidator(no_bool_number)] = Field(
-        default=8192, ge=1, le=100_000
-    )
-    embeddings_timeout_seconds: Seconds = Field(default=30.0, gt=0, le=300)
-    embeddings_max_attempts: Annotated[int, BeforeValidator(no_bool_number)] = Field(
-        default=3, ge=1, le=5
-    )
-    embeddings_credential_ref: str | None = Field(default=None, repr=False)
+    # The Apache Tika server of the extraction fallback (M07-4, `BRAIN_TIKA_ENDPOINT`): a base URL
+    # without credentials, query or fragment. Unset: there is no Tika adapter.
+    tika_endpoint: str | None = Field(default=None, repr=False)
 
-    @field_validator("embeddings_endpoint")
+    # Code search (M08-5): the base URL of the Zoekt web server (internal network only: it has no
+    # authentication) and the spool directory of its indexer, which only the worker has. Unset: no
+    # code is indexed, and a code search has no result.
+    zoekt_url: str | None = Field(default=None, repr=False)
+    zoekt_spool_dir: Path | None = None
+
+    @field_validator("zoekt_url")
     @classmethod
-    def _embeddings_endpoint(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if not embeddings_endpoint.endpoint_ok(value):
-            raise ValueError("embeddings_endpoint is not a valid http or https base URL")
-        return value.rstrip("/") if urlsplit(value).path == "/" else value
+    def _zoekt_url(cls, value: str | None) -> str | None:
+        if value is not None and not endpoint_ok(value):
+            raise ValueError("zoekt_url must be an http or https base URL without credentials")
+        return value
 
-    @field_validator("embeddings_credential_ref")
+    @field_validator("zoekt_spool_dir")
     @classmethod
-    def _embeddings_credential_ref(cls, value: str | None) -> str | None:
-        if value is not None and not is_secret_name(value):
-            raise ValueError("embeddings_credential_ref is not a valid secret name")
+    def _zoekt_spool_dir(cls, value: Path | None) -> Path | None:
+        if value is not None and not value.is_absolute():
+            raise ValueError("zoekt_spool_dir must be an absolute path")
+        return value
+
+    @field_validator("tika_endpoint")
+    @classmethod
+    def _tika_endpoint(cls, value: str | None) -> str | None:
+        if value is not None and not endpoint_ok(value):
+            raise ValueError("tika_endpoint must be an http or https base URL without credentials")
+        return value
+
+    @field_validator("source_secrets_dir")
+    @classmethod
+    def _source_secrets_absolute(cls, value: Path | None) -> Path | None:
+        if value is not None and not value.is_absolute():
+            raise ValueError("source_secrets_dir must be an absolute path")
         return value
 
     @model_validator(mode="after")
-    def _embeddings_space(self) -> Settings:
-        named = (self.embeddings_model, self.embeddings_model_version, self.embeddings_dimension)
-        if any(item is None for item in named):
-            if self.embeddings_endpoint is not None:
-                raise ValueError("an embeddings endpoint needs a model, a version and a dimension")
-            return self
-        try:
-            EmbeddingSpace(
-                self.embeddings_model or "",
-                self.embeddings_model_version or "",
-                self.embeddings_dimension or 0,
-                self.embeddings_query_prefix,
-                self.embeddings_document_prefix,
-            )
-        except InvalidEmbeddingSpace:
-            raise ValueError("the embeddings model settings are not valid") from None
+    def _source_secrets_apart(self) -> Settings:
+        """On the normalised paths; ``brain.core.source_secret_dir`` checks the resolved ones."""
+        if self.source_secrets_dir is not None:
+            own, other = _normalised(self.source_secrets_dir), _normalised(self.secrets_dir)
+            if own.is_relative_to(other) or other.is_relative_to(own):
+                raise ValueError("source_secrets_dir and secrets_dir must be apart")
         return self
-
-    @field_validator("fetch_user_agent")
-    @classmethod
-    def _user_agent(cls, value: str) -> str:
-        if not fetch_header_policy.value_ok(value):
-            raise ValueError("fetch_user_agent must be visible ASCII, spaces or tabs")
-        return value
 
     @model_validator(mode="after")
     def _cross_field_bounds(self) -> Settings:
@@ -269,6 +256,11 @@ class Settings(BaseSettings):
     @classmethod
     def _upper_log_level(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
+
+
+def _normalised(path: Path) -> Path:
+    # Without `..`, and with one leading slash: POSIX lets `//x` differ from `/x`, Linux does not.
+    return Path("/" + os.path.abspath(path).lstrip("/"))
 
 
 def _validate_secret_name(name: str) -> None:

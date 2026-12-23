@@ -14,11 +14,14 @@
 - :func:`fdinfo_mount_id`: the single ``mnt_id:`` line of ``/proc/self/fdinfo/<n>``.
 - :func:`decimal_line`: ``/proc/sys/fs/overflowuid``/``overflowgid``, a decimal number with one
   trailing newline.
+- :func:`one_mount`: whether a chain of directories lies on one volume and one mount
+  (``docs/work/M04-10.md`` decision 3).
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 # Decision 8: the only filesystem types whose modes and ACLs are what the kernel enforces here.
@@ -117,3 +120,14 @@ def decimal_line(text: str | None) -> int | None:
     if text is None or not text.endswith("\n"):
         return None
     return _number(text[:-1])
+
+
+def one_mount(chain: Sequence[tuple[int, int | None]]) -> bool:
+    """True when ``chain`` (``(st_dev, mount id)`` of each directory, the covering allowed root
+    first) is not empty, every mount id is known, and every pair equals the first: the same
+    volume and the same mount, so neither a mount nor a bind mount of the same filesystem lies
+    between the covering root and the configured root."""
+    if not chain:
+        return False
+    first = chain[0]
+    return first[1] is not None and all(pair == first for pair in chain)

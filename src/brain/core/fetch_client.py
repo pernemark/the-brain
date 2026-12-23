@@ -19,8 +19,15 @@ import asyncio
 import logging
 from collections.abc import Coroutine
 from typing import Any, NoReturn
+from uuid import UUID
 
-from brain.core import fetch_exchange, fetch_header_policy, fetch_hosts, guard_exceptions
+from brain.core import (
+    address_policy,
+    fetch_exchange,
+    fetch_header_policy,
+    fetch_hosts,
+    guard_exceptions,
+)
 from brain.core.connector_errors import FetchFailed, FetchRefused, InvalidValue
 from brain.core.fetch_adapters import Address, Hop, HopResponse, Resolver, Transport
 from brain.core.fetch_call import Call, check_call
@@ -47,6 +54,25 @@ class Fetcher:
     @property
     def user_agent(self) -> str:
         return self._policy.user_agent
+
+    @property
+    def source_id(self) -> UUID | None:
+        """The source this fetcher was built for (None for ``no_network()``)."""
+        return self._policy.source_id
+
+    def http_allowed(self, host: str, port: int) -> bool:
+        """An allow-list entry for this source lists ``host`` (normal form) and ``port``: the
+        Git mirror store's condition for a plain ``http`` remote (``docs/work/M05-7.md`` 4)."""
+        source = self._policy.source_id
+        return (
+            self._policy.network
+            and source is not None
+            and bool(address_policy.entries_for(self._policy.entries, source, host, port))
+        )
+
+    def plain_http_credentials(self, host: str, port: int) -> bool:
+        """A credential may go over plain ``http`` to ``host`` and ``port`` for this source."""
+        return self._policy.network and self._policy.plain_http_credentials(host, port)
 
     def __repr__(self) -> str:
         return "<Fetcher>"

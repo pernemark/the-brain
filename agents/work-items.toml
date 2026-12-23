@@ -167,6 +167,23 @@ depends = ["M01-0"]
 title = "docs(work): amend work files after M01 verification and the M02-1 reviews"
 
 [[item]]
+key = "M01-10"
+issue = 224
+lane = "infra"
+# Added 2026-12-22: the backend Pytest step grew to 27 minutes against a 30-minute job limit.
+depends = ["M01-7", "M04-9"]
+shared = [".github/workflows/ci.yml", "docs/developer-commands.md"]
+title = "ci: shard the backend tests into parallel jobs behind one `ci` gate job"
+
+[[item]]
+key = "M01-11"
+issue = 255
+lane = "core"
+# Added 2026-12-22: the M12-9 concurrency test turned CI red on unrelated pull requests (issue #255).
+depends = ["M12-9"]
+title = "fix(core): enqueue inserts again when the conflicting job is purged before the re-read"
+
+[[item]]
 key = "M02-7"
 issue = 34
 lane = "core"
@@ -239,6 +256,13 @@ lane = "agents"
 depends = []
 title = "fix(agents): merged work-file pull requests no longer mark their items merged"
 
+[[item]]
+key = "M02-18"
+issue = 218
+lane = "agents"
+depends = []
+title = "fix(agents): merged docs pull requests no longer mark their items merged"
+
 
 [[item]]
 key = "M02-13"
@@ -302,6 +326,55 @@ lane = "core"
 depends = ["M02-12"]
 title = "test(core): replay-present kit rule for snapshot sources"
 
+# From the M04-8 prepare (PR #235): a source that sees only its present state needs the source's
+# known items to report deletions, renames and `added` after the first pass. Before M04-8.
+[[item]]
+key = "M04-15"
+issue = 237
+lane = "core"
+depends = ["M02-12", "M04-14"]
+shared = ["migrations/"]
+title = "feat(core): known items of a source for its connector, in the engine and the kit"
+
+# From the M04-8 prepare (PR #235) and docs/work/M12-8.md decision 10: the operator allow-list of
+# local roots, carried to the connector on Source. Before any configuration path less trusted than
+# the operator; M04-10 adopts it in the file-share connector.
+[[item]]
+key = "M04-16"
+issue = 239
+lane = "core"
+depends = ["M04-1", "M04-15"]
+security_critical = true
+shared = ["src/brain/config.py"]
+title = "feat(core): operator allow-list of local roots carried to the connector"
+
+# From M04-5's stop (criterion 9, PR #256): the kit's `deleted-not-present` accepts only
+# `ItemGone`; a page deleted because access was lost raises `ItemDenied`. Docs: M04-5 amendment.
+[[item]]
+key = "M04-17"
+issue = 261
+lane = "core"
+depends = ["M04-14", "M04-5"]
+title = "test(core): kit accepts ItemDenied for a deleted id the step lists as denied"
+
+# From two CI time-outs of tests-conn (PR #274's and #277's heads): the scheduled web sync tests'
+# cron lines could share a due time across a minute boundary, so no job was enqueued. Test only.
+[[item]]
+key = "M04-18"
+issue = 285
+lane = "connector/web"
+depends = ["M04-5"]
+title = "test(connector/web): a due time of its own for each scheduled sync test cron line"
+
+# From M06-7's stop (criterion 2): the kit reads evidence with a bare id, the engine with the
+# reported ref and its path. Docs: M06-7 amendment of 2026-12-22. Before M06-7.
+[[item]]
+key = "M04-19"
+issue = 287
+lane = "core"
+depends = ["M02-12", "M04-17"]
+title = "test(core): kit reads evidence with the reported ref and path, as the engine does"
+
 [[item]]
 key = "M05-7"
 issue = 131
@@ -364,7 +437,7 @@ title = "feat(connector/files): POSIX ACL and owner mapping to fs: principals"
 key = "M04-8"
 issue = 59
 lane = "connector/files"
-depends = ["M04-7", "M02-7", "M02-12", "M02-15", "M04-12", "M04-14"]
+depends = ["M04-7", "M02-7", "M02-12", "M02-15", "M04-12", "M04-14", "M04-15"]
 security_critical = true
 shared = ["src/brain/worker/connectors.py"]
 title = "feat(connector/files): renames, deletes and permission changes on scheduled sync"
@@ -381,10 +454,69 @@ title = "build: Samba stand-in and the Tika and Zoekt services in Compose and CI
 key = "M04-10"
 issue = 61
 lane = "connector/files"
-depends = ["M04-8", "M04-9", "M02-7", "M02-12", "M02-15", "M04-1", "M02-16"]
+# M04-16: the local backend checks its root against source.local_roots (docs/work/M04-16.md).
+# Narrowed on 2026-12-22 to its part A (local roots), merged as PR #291: an item merges once, so
+# parts B to E (the SMB backend) became M04-20 with their decisions and criteria.
+depends = ["M04-8", "M04-9", "M02-7", "M02-12", "M02-15", "M04-1", "M02-16", "M04-16"]
+security_critical = true
+title = "feat(connector/files): check local roots and mounts below the covering root"
+
+# Parts B to E of M04-10 (docs/work/M04-20.md): the SMB backend, its receive guard (the M04-10
+# amendment of PR #295, folded in with that PR's review notes), NT evidence, the stand-in.
+# Rules (a), (b) and (c): NT evidence, the share's credential, what an SMB server sends.
+[[item]]
+key = "M04-20"
+issue = 298
+lane = "connector/files"
+depends = ["M04-10", "M04-8", "M04-9", "M02-7", "M02-12", "M02-15", "M04-1", "M02-16", "M04-16"]
 security_critical = true
 shared = ["pyproject.toml", "uv.lock", "compose.yaml"]
 title = "feat(connector/files): SMB backend with SMB-style ACL mapping against Samba"
+
+# From the PR #291 Security review, note 2: a same-filesystem bind mount inside the share root is
+# walked and read (only st_dev is compared below the root). Rule (c): path containment.
+[[item]]
+key = "M04-21"
+issue = 299
+lane = "connector/files"
+depends = ["M04-10"]
+security_critical = true
+title = "fix(connector/files): refuse same-filesystem bind mounts inside the share root"
+
+# The connector side of M10-10 (docs/work/M04-22.md): the web connector sets `partial`.
+[[item]]
+key = "M04-22"
+issue = 343
+lane = "connector/web"
+depends = ["M04-5", "M10-10"]
+title = "feat(connector/web): web passes that miss part of the site are reported partial"
+
+# Recorded on 2026-12-23 from merged reviews (docs/status.md, "Follow-ups"). M04-24: which evidence
+# a file keeps, rule (a). M04-25: cached directory facts are part of the evidence, rule (a).
+# M04-23: flagged by its prepare (docs/work/M04-23.md), its cause is in the evidence read, rule (a).
+[[item]]
+key = "M04-23"
+issue = 363
+lane = "connector/files"
+depends = ["M04-8"]
+security_critical = true
+title = "fix(connector/files): file-share tests no longer fail with ListingFailed now and then"
+
+[[item]]
+key = "M04-24"
+issue = 364
+lane = "connector/files"
+depends = ["M04-8"]
+security_critical = true
+title = "fix(connector/files): items under a refused directory do not keep earlier evidence"
+
+[[item]]
+key = "M04-25"
+issue = 365
+lane = "connector/files"
+depends = ["M04-20"]
+security_critical = true
+title = "perf(connector/files): cache directory facts within one SMB pass"
 
 # ---- M05 -------------------------------------------------------------------------------
 
@@ -417,13 +549,14 @@ key = "M05-4"
 issue = 65
 lane = "connector/github"
 depends = ["M05-3", "M02-7", "M02-12", "M02-15", "M05-7"]
+security_critical = true
 title = "feat(connector/github): default-branch commits and files with SHA-pinned reads"
 
 [[item]]
 key = "M05-5"
 issue = 66
 lane = "connector/github"
-depends = ["M05-2", "M02-7", "M02-12", "M02-15"]
+depends = ["M05-3", "M05-2", "M02-7", "M02-12", "M02-15"]
 security_critical = true
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(connector/github): GitHub App authentication with installation tokens"
@@ -432,7 +565,7 @@ title = "feat(connector/github): GitHub App authentication with installation tok
 key = "M05-6"
 issue = 67
 lane = "connector/github"
-depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12"]
+depends = ["M05-4", "M05-5", "M02-7", "M02-12", "M02-15", "M05-8", "M04-12", "M05-11", "M05-13"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/github): synthetic organisation fixtures and the contract kit"
 
@@ -443,6 +576,152 @@ lane = "connector/github"
 depends = ["M05-3", "M02-7", "M02-12", "M02-15"]
 security_critical = true
 title = "feat(connector/github): pull request and issue text with their permissions"
+
+[[item]]
+key = "M05-9"
+issue = 214
+lane = "core"
+# Store gaps from the M05-4 work-file reviews (PR #212). M05-4 does not wait for it (Architect
+# ruling there); M12-6's prepare decides whether its purge needs the key listing.
+depends = ["M05-7"]
+security_critical = true
+title = "feat(core): Git mirror log, blob-mode rule, key listing and unrelated-history refusal"
+
+[[item]]
+key = "M05-10"
+issue = 220
+lane = "connector/github"
+# M05-4 adopts M05-9's Mirror.log and sync(require_related=True) (docs/work/M05-4.md, amendment
+# M05-9). Rule (a): it decides which repository's mirror content is listed under its evidence.
+depends = ["M05-4", "M05-9"]
+security_critical = true
+title = "feat(connector/github): adopt mirror log and unrelated-history refusal in file sync"
+
+[[item]]
+key = "M05-11"
+issue = 248
+lane = "connector/github"
+# Split out of the M05-6 prepare (PR #232 Architect review): a changes batch ends after each
+# mirror sync and v3:git:...:0 is valid. Rules (a)/(c). After M05-10; M05-6 depends on it.
+depends = ["M05-4", "M05-10"]
+security_critical = true
+title = "fix(connector/github): end a changes batch after each mirror sync so pages replay"
+
+[[item]]
+key = "M05-12"
+issue = 257
+lane = "connector/github"
+# Issue #257: Git change keys repeat after a branch returns to an earlier head, so the engine
+# skips a real change as a replay. Chains each key to the item's last key through M04-15's view.
+# Not security-critical (docs/work/M05-12.md): no evidence, credential or trust boundary changes.
+# Runs after M05-11 in this lane (both change changes_pass.py).
+depends = ["M05-4", "M05-10", "M04-15", "M02-7", "M02-12", "M02-15", "M05-11"]
+title = "fix(connector/github): chain Git change keys to the item's last key so cycles apply"
+
+[[item]]
+key = "M05-13"
+issue = 282
+lane = "connector/github"
+# From the M05-6 Developer's stop (issue #67): a file `changes` reports deleted, fetched with
+# change.ref, is RevisionMismatch and its permissions return evidence (kit deleted-not-present).
+# Rule (a): permissions() gains a read-only mirror presence check. Amends M05-4 decisions 8, 10, 11.
+depends = ["M05-4", "M05-10", "M05-11", "M05-12"]
+security_critical = true
+title = "fix(connector/github): a deleted file is ItemGone to fetch and permissions"
+
+# Issue #257's remaining case (PR #259 Agent review; docs/work/M05-12.md "Out of scope"): after a
+# default-branch switch and back, `old` is a stale ref. Contract first (M05-14, the Git mirror
+# store, rule (c)), then the connector (M05-15, not flagged: it changes which changes are listed).
+[[item]]
+key = "M05-14"
+issue = 300
+lane = "core"
+depends = ["M05-7", "M05-9"]
+security_critical = true
+title = "feat(core): Git mirror records the head its last sync installed"
+
+[[item]]
+key = "M05-15"
+issue = 301
+lane = "connector/github"
+depends = ["M05-14", "M05-4", "M05-10", "M05-11", "M05-12", "M05-13"]
+title = "fix(connector/github): list from the last synced head after a default-branch switch"
+
+# From the PR #317 Architect review, ruling 1 (docs/work/M05-16.md): rule (a), the repository key
+# decides whether permissions() is read after a visibility change.
+[[item]]
+key = "M05-16"
+issue = 333
+lane = "connector/github"
+depends = ["M05-12", "M05-15"]
+security_critical = true
+title = "fix(connector/github): chain the repository change key so a returning state applies"
+
+# From the PR #342 reviews. M05-17 (Architect): the key decides whether permissions() is read for a
+# returned item. M05-18 (Security): evidence and revision come from two reads. Both rule (a).
+[[item]]
+key = "M05-17"
+issue = 345
+lane = "connector/github"
+depends = ["M05-16"]
+security_critical = true
+title = "fix(connector/github): threads and files of a returning item come back in the next pass"
+
+[[item]]
+key = "M05-18"
+issue = 346
+lane = "connector/github"
+depends = ["M05-16"]
+security_critical = true
+title = "fix(connector/github): repository evidence is bound to the revision it was read at"
+
+# From the PR #352 Architect review. Rule (a): how a repository is observed as gone, and a stalled
+# source applies no deletion or permission change.
+[[item]]
+key = "M05-19"
+issue = 361
+lane = "connector/github"
+depends = ["M05-17", "M05-18"]
+security_critical = true
+title = "fix(connector/github): a listed repository whose record is 404 no longer stalls the source"
+
+# The M05-11 cost follow-up, before any integration gate over about 300 repositories. Rule (a), as
+# M05-11.
+[[item]]
+key = "M05-20"
+issue = 362
+lane = "connector/github"
+depends = ["M05-11", "M05-6"]
+security_critical = true
+title = "fix(connector/github): a pass over many repositories stays within the hourly request budget"
+
+# From the PR #378 Architect review: GitHub adopts M12-20's rate-limit error. Rule (a).
+[[item]]
+key = "M05-21"
+issue = 381
+lane = "connector/github"
+depends = ["M12-20", "M05-19", "M05-20"]
+security_critical = true
+title = "feat(connector/github): a rate limit ends the run, and a batch fits one request budget"
+
+# From the PR #378 Architect review: collaborators and teams are read again for every item. Rule (a).
+[[item]]
+key = "M05-22"
+issue = 382
+lane = "connector/github"
+depends = ["M05-20", "M05-21"]
+security_critical = true
+title = "fix(connector/github): the evidence reads of a private repository stay within the budget"
+
+# From the PR #378 Architect review: M05-19 leaves 403 out. M12-20 first, since a 403 can be a rate
+# limit without its headers. Rule (a).
+[[item]]
+key = "M05-23"
+issue = 383
+lane = "connector/github"
+depends = ["M05-19", "M12-20"]
+security_critical = true
+title = "fix(connector/github): a listed repository whose record is 403 no longer stalls the source"
 
 # ---- M06 -------------------------------------------------------------------------------
 
@@ -499,7 +778,8 @@ title = "feat(connector/jira): Data Center REST client and project, issue, comme
 key = "M06-7"
 issue = 74
 lane = "connector/jira"
-depends = ["M06-6", "M02-7", "M02-12", "M02-15", "M04-12"]
+# M04-19: the kit reads evidence with the reported ref and path (docs/work/M06-7.md amendment).
+depends = ["M06-6", "M02-7", "M02-12", "M02-15", "M04-12", "M04-19"]
 shared = ["src/brain/worker/connectors.py"]
 title = "test(connector/jira): synthetic fixtures, contract kit, moves and security changes"
 
@@ -533,24 +813,31 @@ title = "feat(extraction): extraction records, failure records and the extract j
 key = "M07-3"
 issue = 78
 lane = "extraction"
+# Prepare 2026-12-22 (docs/work/M07-3.md): migrations/ for the limits in the extraction record's key,
+# the binding ruling of the M07-2 Architect review (PR #260).
 depends = ["M07-2"]
+shared = ["migrations/"]
 title = "feat(extraction): text, Markdown, HTML and source-code extraction with anchors"
 
 [[item]]
 key = "M07-4"
 issue = 79
 lane = "extraction"
-depends = ["M07-2", "M04-9", "M02-16"]
-shared = ["src/brain/config.py", "compose.yaml"]
+# M07-3: the limits in the record key, required before any adapter writes a record (PR #260 ruling);
+# M07-8: `section=0` and the family `generic` (docs/work/M07-4.md, M07-4 prepare).
+depends = ["M07-2", "M04-9", "M02-16", "M07-3", "M07-8"]
+shared = ["src/brain/config.py", "compose.yaml", "docs/developer-commands.md"]
 title = "feat(extraction): Tika fallback extractor against the Tika service"
 
 [[item]]
 key = "M07-5"
 issue = 80
 lane = "extraction"
-depends = ["M07-2"]
-shared = ["pyproject.toml", "uv.lock", "Dockerfile"]
-title = "feat(extraction): Docling extractor for PDF, Office and slides with anchors"
+# M07-3: the limits in the record key before any adapter writes (PR #260 ruling); M07-8: `section=0`.
+# PDF waits for the owner (layout models), so it is out (docs/work/M07-5.md, M07-5 prepare).
+depends = ["M07-2", "M07-3", "M07-8"]
+shared = ["pyproject.toml", "uv.lock", "Dockerfile", "compose.yaml", "docs/developer-commands.md"]
+title = "feat(extraction): Docling extractor for Office documents, slides and sheets with anchors"
 
 [[item]]
 key = "M07-6"
@@ -558,6 +845,7 @@ issue = 81
 lane = "extraction"
 depends = ["M07-5"]
 shared = ["Dockerfile", "src/brain/config.py"]
+owner_gate = "the Docling PDF and OCR models: whether the platform may take model weights from a hosted hub (or which source), their licences and the runtime (docs/status.md, Waiting for the owner)"
 title = "feat(extraction): OCR for scanned PDFs and images with page anchors"
 
 [[item]]
@@ -566,6 +854,32 @@ issue = 82
 lane = "extraction"
 depends = ["M07-4", "M07-6"]
 title = "feat(extraction): verifiable excerpts at an anchor for scanned PDFs and slide decks"
+
+[[item]]
+key = "M07-8"
+issue = 275
+lane = "extraction"
+# Contract change to the M07-1 document model, first and on its own (docs/work/M07-8.md): M07-4
+# (Tika) and M07-5 (Docling) anchor the text before a document's first heading with it.
+depends = ["M07-1"]
+title = "feat(extraction): section anchor for the text before the first heading"
+
+# From the PR #280 and PR #319 Architect reviews. Before M07 is done.
+[[item]]
+key = "M07-9"
+issue = 366
+lane = "extraction"
+depends = ["M07-3", "M07-4"]
+title = "fix(extraction): the guard encodes off the event loop, with deterministic timing tests"
+
+# From the PR #260 Agent review and M07-4 (PR #319).
+[[item]]
+key = "M07-10"
+issue = 367
+lane = "extraction"
+depends = ["M07-4"]
+shared = ["migrations/", "docs/developer-commands.md"]
+title = "fix(extraction): one revision that fails every attempt does not hold up its source"
 
 # ---- M08 -------------------------------------------------------------------------------
 
@@ -589,8 +903,11 @@ title = "feat(permissions): index filter terms and per-hit verification for sear
 key = "M08-3"
 issue = 85
 lane = "search"
+# Prepare 2026-12-22 (docs/work/M08-3.md): no new dependency (the client uses httpx), so no
+# pyproject.toml or uv.lock. Settings in a core mixin (decision 2): authorised out-of-lane edits are
+# brain.core.search_config, CONFIG_CORE_MODULES, ADR 0003 paragraph 8 and the tests/search shard entry.
 depends = ["M07-2", "M08-1", "M08-2", "M04-11", "M04-12"]
-shared = ["migrations/", "src/brain/config.py", "pyproject.toml", "uv.lock", "src/brain/worker/registry.py"]
+shared = ["migrations/", "src/brain/config.py", "src/brain/worker/registry.py"]
 title = "feat(search): OpenSearch document index with keyword and vector fields, rebuildable"
 
 [[item]]
@@ -605,9 +922,11 @@ title = "feat(search): hybrid keyword and vector query with permission filtering
 key = "M08-5"
 issue = 87
 lane = "search"
-depends = ["M08-2", "M04-9", "M04-12", "M05-7", "M02-16"]
+# M08-10: the Zoekt indexer that builds shards from the spool; migrations/ for the hit manifest
+# (docs/work/M08-5.md, decisions 3 and 4, M08-5 prepare).
+depends = ["M08-2", "M04-9", "M04-12", "M05-7", "M02-16", "M08-10"]
 security_critical = true
-shared = ["src/brain/config.py", "src/brain/worker/registry.py", "compose.yaml"]
+shared = ["src/brain/config.py", "src/brain/worker/registry.py", "compose.yaml", "migrations/"]
 title = "feat(search): Zoekt code search over Git mirrors at pinned SHAs, permission-filtered"
 
 [[item]]
@@ -636,8 +955,81 @@ title = "test(search): relevant evidence from every source type over recorded fi
 key = "M08-9"
 issue = 133
 lane = "search"
+# Prepare 2026-12-22 (docs/work/M08-9.md): generation names for physical indexes, an index lock the
+# rebuild holds exclusively, and `python -m brain.worker.rebuild_index` (authorised out of lane:
+# src/brain/worker/rebuild_index.py, its test, and an optional behaviour-neutral helper in
+# src/brain/worker/composition.py). No migration, setting or shared file.
 depends = ["M08-3"]
 title = "feat(search): full rebuild of the document index from the catalog"
+
+[[item]]
+key = "M08-10"
+issue = 238
+lane = "infra"
+# Added by the M08-5 prepare: the platform starts no process outside core/git_process.py, so a
+# separate indexer container builds Zoekt shards from archives the worker spools (M08-5 decision 3).
+# It also adds the `worker` service (the M04-12 follow-up), which alone mounts the spool.
+# Prepare 2026-12-22 (docs/work/M08-10.md): security-critical, rule (c): spool file names become
+# command arguments, and the spool's mode and mounts decide who can change the line text M08-5 shows.
+depends = ["M04-9", "M04-12"]
+security_critical = true
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
+title = "build: Compose worker service and the Zoekt archive indexer over a spool directory"
+
+# From the M08-10 follow-ups (docs/work/M08-10.md "Out of scope"; PR #271 reviews): the worker's
+# Git mirror volume and the three Compose checker gaps. Not flagged: Compose wiring and a dev check.
+[[item]]
+key = "M08-12"
+issue = 303
+lane = "infra"
+depends = ["M08-10", "M05-7"]
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
+title = "build: Compose Git mirror volume for the worker and the Compose checker gaps"
+
+# From the M08-3 prepare (docs/work/M08-3.md decision 2): credentials and TLS for OpenSearch and a
+# stand-in with the security plugin on, before production. Rule (b): credential handling.
+[[item]]
+key = "M08-11"
+issue = 302
+lane = "search"
+depends = ["M08-3", "M08-12"]
+security_critical = true
+shared = ["compose.yaml", "docs/developer-commands.md"]
+title = "feat(search): OpenSearch credential file, CA file and required https with a secured stand-in"
+
+# From the PR #28 and PR #321 reviews.
+[[item]]
+key = "M08-13"
+issue = 368
+lane = "infra"
+depends = ["M08-12"]
+shared = [".github/workflows/ci.yml", "docs/developer-commands.md"]
+title = "build: close the recorded gaps of the container and secret-leak checks"
+
+# From the PR #348 reviews (M08-5). M12-4 adds the forced spooling that a repair can use.
+[[item]]
+key = "M08-14"
+issue = 384
+lane = "search"
+depends = ["M08-5", "M08-10", "M12-4"]
+title = "fix(search): an interrupted Zoekt shard replacement is repaired and the list call bounded"
+
+# From the PR #348 reviews (M08-5): the job's cost and two untested manifest conditions.
+[[item]]
+key = "M08-15"
+issue = 385
+lane = "search"
+depends = ["M08-5", "M08-14"]
+title = "perf(search): the code index job reads a source's files once and skips unchanged archives"
+
+# From the PR #348 reviews (M08-5). M08-7: the leak suite is there before the read changes. Rule (a).
+[[item]]
+key = "M08-16"
+issue = 386
+lane = "permissions"
+depends = ["M08-5", "M08-7"]
+security_critical = true
+title = "perf(permissions): set-based visibility read for the code search selection"
 
 # ---- M09 -------------------------------------------------------------------------------
 
@@ -689,16 +1081,19 @@ title = "feat(references): SCIP definitions and references for Java/Maven reposi
 key = "M09-8"
 issue = 98
 lane = "relationships"
+# migrations/ for the parse record `relationship_links` (docs/work/M09-8.md, M09-8 prepare).
 depends = ["M09-2", "M09-3", "M09-4", "M09-5", "M09-6", "M09-7", "M07-3", "M04-11", "M04-12"]
-shared = ["src/brain/worker/registry.py"]
+shared = ["src/brain/worker/registry.py", "migrations/"]
 title = "feat(relationships): typed links from parsed references resolved across sources"
 
 [[item]]
 key = "M09-9"
 issue = 99
 lane = "relationships"
-depends = ["M09-2", "M08-1", "M04-11", "M04-12"]
-shared = ["src/brain/worker/registry.py"]
+# M07-2: inference reads its extraction records and runs after its `extract` kind; migrations/
+# for the vector and inference tables (docs/work/M09-9.md, M09-9 prepare).
+depends = ["M09-2", "M08-1", "M04-11", "M04-12", "M07-2"]
+shared = ["src/brain/worker/registry.py", "migrations/"]
 title = "feat(relationships): inferred candidate relationships with evidence"
 
 [[item]]
@@ -724,6 +1119,24 @@ lane = "relationships"
 depends = ["M09-8", "M09-9", "M09-11"]
 title = "test(relationships): related follows links across sources with conflicting evidence"
 
+# Two confirmed M09-9 defects (PR #313 Architect review; PR #322): candidates lost when content
+# goes A, B, A, and reviews lost at the next revision (docs/work/M09-13.md).
+[[item]]
+key = "M09-13"
+issue = 331
+lane = "relationships"
+depends = ["M09-8", "M09-9"]
+shared = ["migrations/"]
+title = "fix(relationships): inference keeps candidates and reviews across revisions"
+
+# From the M07-10 prepare: the same stall in link_relationships. M09-13 is in the same lane.
+[[item]]
+key = "M09-14"
+issue = 387
+lane = "relationships"
+depends = ["M09-8", "M07-10", "M09-13"]
+title = "fix(relationships): one revision with a missing source blob does not hold up link parsing"
+
 # ---- M10 -------------------------------------------------------------------------------
 
 [[item]]
@@ -745,14 +1158,15 @@ title = "feat(api): result envelope with citations, anchors and D4 warnings"
 key = "M10-3"
 issue = 105
 lane = "api"
-depends = ["M10-2", "M08-6", "M12-10"]
+# M08-9: `search_documents` answers `IndexStale` until the generation names exist (PR #314).
+depends = ["M10-2", "M08-6", "M08-9", "M12-10", "M10-10", "M10-11"]
 title = "feat(api): search operation with filters and limit over permission-filtered search"
 
 [[item]]
 key = "M10-4"
 issue = 106
 lane = "api"
-depends = ["M10-2", "M07-7", "M05-7", "M05-4"]
+depends = ["M10-2", "M07-7", "M05-7", "M05-4", "M10-10", "M10-11"]
 security_critical = true
 title = "feat(api): read operation by ref and range, pinned or labelled unavailable"
 
@@ -760,7 +1174,7 @@ title = "feat(api): read operation by ref and range, pinned or labelled unavaila
 key = "M10-5"
 issue = 107
 lane = "api"
-depends = ["M10-2", "M09-10"]
+depends = ["M10-2", "M09-10", "M10-10", "M10-11"]
 title = "feat(api): related operation over the permission-filtered relationship graph"
 
 [[item]]
@@ -794,6 +1208,26 @@ issue = 111
 lane = "mcp"
 depends = ["M10-7", "M11-2"]
 title = "test(mcp): an MCP client plans against the public corpus with resolving citations"
+
+[[item]]
+key = "M10-10"
+issue = 293
+lane = "core"
+# Added 2026-12-22 from the M04-4 prepare follow-up (docs/work/M10-10.md): a contract field and
+# the per-source pass note behind scope_incomplete. M10-3, M10-4 and M10-5 depend on it.
+depends = ["M02-7", "M02-12", "M02-15"]
+shared = ["migrations/"]
+title = "feat(core): partial pass flag on Discovery and ChangeBatch, kept as a per-source note"
+
+[[item]]
+key = "M10-11"
+issue = 294
+lane = "permissions"
+# Added 2026-12-22 from the M10-2 prepare follow-up (docs/work/M10-11.md): the permissions read of
+# revision facts (current or pinned) and partial sources. M10-3, M10-4 and M10-5 depend on it.
+depends = ["M10-10", "M03-4", "M08-2", "M12-12", "M10-2"]
+security_critical = true
+title = "feat(permissions): revision facts for citations, current or pinned, and partial sources"
 
 # ---- M11 -------------------------------------------------------------------------------
 
@@ -863,7 +1297,9 @@ title = "feat(operations): coverage-gap report per source and collection"
 [[item]]
 key = "M12-4"
 issue = 120
-lane = "operations"
+# Lane `search` since its prepare (docs/work/M12-4.md, decision 1): a job in brain.search, and the
+# command in brain.worker, authorised out of lane.
+lane = "search"
 depends = ["M09-1", "M08-3", "M08-5", "M04-11", "M04-12", "M08-9"]
 shared = ["src/brain/worker/registry.py"]
 title = "feat(operations): reindex a source from the catalog and content store"
@@ -872,16 +1308,18 @@ title = "feat(operations): reindex a source from the catalog and content store"
 key = "M12-5"
 issue = 121
 lane = "operations"
-depends = ["M09-1", "M02-6", "M08-2", "M09-10"]
-security_critical = true
-shared = ["migrations/"]
+# M12-12 holds the retired state and the evaluator change; this item is the operator's command
+# over it and decides no access (docs/work/M12-5.md, "Why the item is split").
+depends = ["M09-1", "M12-12"]
 title = "feat(operations): retire a collection, invisible at once with coverage kept"
 
 [[item]]
 key = "M12-6"
 issue = 122
 lane = "operations"
-depends = ["M12-5", "M08-3", "M05-7", "M08-5"]
+# M12-13: a purge never races a sync of a retired collection (docs/work/M12-5.md).
+# Its prepare adds M05-9 to depends if the purge needs the mirror key listing (docs/work/M05-9.md).
+depends = ["M12-5", "M12-13", "M08-3", "M05-7", "M08-5"]
 shared = ["src/brain/config.py"]
 title = "feat(operations): purge of deleted and retired content under a retention policy"
 
@@ -898,9 +1336,9 @@ title = "feat(core): per-source secret allow-list bound by the operator"
 key = "M12-8"
 issue = 124
 lane = "operations"
-depends = ["M09-1", "M12-7"]
+# M04-12: the dry run's entry point is in the composition root (docs/work/M12-8.md, decision 1).
+depends = ["M09-1", "M12-7", "M04-12"]
 security_critical = true
-shared = ["migrations/"]
 title = "feat(operations): source onboarding with validation, secret binding and dry run"
 
 [[item]]
@@ -927,3 +1365,191 @@ lane = "operations"
 depends = ["M09-1", "M04-12", "M10-7"]
 shared = ["pyproject.toml", "uv.lock"]
 title = "feat(operations): Kubernetes and OpenShift manifests with a separate migration job"
+
+[[item]]
+key = "M12-12"
+issue = 206
+lane = "permissions"
+# Split out of M12-5 by its prepare: the retired state is a fact of the permission decision.
+depends = ["M09-1", "M02-6", "M08-2", "M09-10"]
+security_critical = true
+shared = ["migrations/"]
+title = "feat(permissions): retired collections invisible in every decision, coverage kept"
+
+[[item]]
+key = "M12-13"
+issue = 207
+lane = "core"
+# Prepare 2026-12-22 (docs/work/M12-13.md): security-critical (the hold keeps a retired item from
+# moving to a live collection, and hides a live item named under one); no migration, so no shared
+# file. M12-14 changes the one M12-12 test the hold breaks (decision 8).
+depends = ["M12-12", "M02-6", "M12-14"]
+security_critical = true
+title = "feat(core): sync skips a retired collection, and raw counts show it retired"
+
+[[item]]
+key = "M12-14"
+issue = 246
+lane = "permissions"
+# Split out of M12-13 by its prepare (docs/work/M12-13.md, decision 8): M12-13 stays in `core`.
+depends = ["M12-12"]
+security_critical = true
+title = "test(permissions): retired-collection sync test accepts an absent or invisible new item"
+
+# From the PR #320 Agent and Security reviews (docs/work/M12-15.md): rule (a), the stored
+# collection decides whether an item is retired and invisible.
+[[item]]
+key = "M12-15"
+issue = 332
+lane = "core"
+depends = ["M12-13"]
+security_critical = true
+title = "fix(core): reconcile applies a change of collection alone"
+
+# Issue #270, core option. Rule (a): a skipped deletion leaves an item visible that the source has
+# removed.
+[[item]]
+key = "M12-16"
+issue = 270
+lane = "core"
+depends = ["M02-5", "M04-15"]
+security_critical = true
+title = "fix(core): a deletion found by fetch after a restore is applied, not skipped as a replay"
+
+# From the PR #50, #272 and #316 reviews: liveness, a warning and tests.
+[[item]]
+key = "M12-17"
+issue = 369
+lane = "core"
+depends = ["M02-5", "M01-11", "M05-14"]
+title = "fix(core): a batch that repeats its checkpoint ends the run, and other engine gaps"
+
+# Architecture rules that reviews asked for and no item held. `cross`: parts 3 and 4 delete two files of
+# lane `permissions` and add their checks to `tests/test_architecture.py` (docs/work/M12-18.md).
+[[item]]
+key = "M12-18"
+issue = 370
+lane = "cross"
+depends = ["M08-2", "M12-13", "M04-16"]
+title = "test(core): architecture rules for connector file access, test databases and moved scans"
+
+# From M08-3: /readyz does not check OpenSearch.
+[[item]]
+key = "M12-19"
+issue = 371
+lane = "core"
+depends = ["M08-11"]
+title = "feat(core): readiness reports an unreachable OpenSearch"
+
+# From the PR #378 Architect review. Contract first; M05-21 adopts it for GitHub. Rule (a): it decides
+# when a failed read replaces permission evidence.
+[[item]]
+key = "M12-20"
+issue = 388
+lane = "core"
+depends = ["M12-17"]
+security_critical = true
+title = "feat(core): a rate limit in the connector contract ends the run instead of failing items"
+
+# ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
+
+[[item]]
+key = "M13-1"
+issue = 323
+lane = "cross"
+depends = []
+shared = ["docs/adr/README.md"]
+title = "docs: operator console milestone M13 with spec amendment, ADR 0004 and work items"
+
+[[item]]
+key = "M13-2"
+issue = 324
+lane = "core"
+depends = ["M13-1"]
+security_critical = true
+shared = ["src/brain/config.py"]
+title = "feat(core): store and read source credentials the operator enters in the console"
+
+[[item]]
+key = "M13-3"
+issue = 325
+lane = "core"
+depends = ["M13-1"]
+security_critical = true
+title = "feat(core): operator token authenticator for the operator listener"
+
+[[item]]
+key = "M13-4"
+issue = 326
+lane = "core"
+depends = ["M13-1"]
+security_critical = true
+shared = ["migrations/"]
+title = "feat(core): removed sources and the source overview read"
+
+[[item]]
+key = "M13-5"
+issue = 327
+lane = "operations"
+# M12-1: the operator app and its check. M13-2: the credential state needs the stored fields.
+# M13-9: the contract check its answers must pass.
+depends = ["M13-2", "M13-3", "M13-4", "M13-9", "M12-1"]
+security_critical = true
+title = "feat(operations): console read API for sources, credential state and runs"
+
+[[item]]
+key = "M13-6"
+issue = 328
+lane = "operations"
+# M12-8: add, bind, dry run and enable are its functions.
+depends = ["M13-2", "M13-4", "M13-5", "M12-8"]
+security_critical = true
+title = "feat(operations): console write API to add, approve, test, switch and remove sources"
+
+[[item]]
+key = "M13-7"
+issue = 329
+lane = "operations"
+# The process is an entry point in brain.worker, beside M12-8's (docs/work/M04-12.md, "For M12-8").
+# M13-9: the page this item serves.
+depends = ["M13-3", "M13-6", "M13-9", "M04-12"]
+security_critical = true
+title = "feat(operations): serve the console page, its process and the operator identity command"
+
+[[item]]
+key = "M13-8"
+issue = 330
+lane = "infra"
+# M08-10: the Compose worker service, which mounts the source-credential volume read-only.
+depends = ["M13-7", "M08-10"]
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
+title = "build: Compose console service and the source-credential volume"
+
+# Split out of M13-7 on 2026-12-22, when the owner approved the mock-up: the page needs no server
+# route, so it does not wait for M12-1 and M12-8. Its work file holds the console API's contract.
+[[item]]
+key = "M13-9"
+issue = 338
+lane = "console"
+depends = ["M13-1"]
+security_critical = true
+title = "feat(console): static operator console page with sign-in, sources, form and detail"
+
+# From the PR #347 Architect review: the CI job `tests-rest` took up to 22.1 of its 25 minutes.
+[[item]]
+key = "M13-10"
+issue = 359
+lane = "infra"
+# M01-10: the shard map and its check. M13-9: the tests that move.
+depends = ["M01-10", "M13-9"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: run the console page tests in a shard of their own"
+
+# From the PR #347 Architect review and M13-10: `tests-conn` takes 11 to 18 minutes.
+[[item]]
+key = "M13-11"
+issue = 389
+lane = "infra"
+depends = ["M13-10"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: split the connector shard and move the extraction tests out of the rest shard"

@@ -567,31 +567,38 @@ def network_calls(tree: ast.AST) -> Iterator[tuple[int, str]]:
     never a use), as a name imported from any module (an alias included), or through
     ``getattr`` with a literal name; and each attribute chain that reaches a banned module
     (``urllib.request.urlopen`` after ``import urllib``)."""
+    return banned_uses(tree, NETWORK_CALLS, DOTTED_MODULES)
+
+
+def banned_uses(
+    tree: ast.AST, names: tuple[str, ...], dotted_modules: tuple[str, ...]
+) -> Iterator[tuple[int, str]]:
+    """:func:`network_calls` for any tuple of banned names and dotted banned modules."""
     called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             chain = attribute_chain(node)
-            if chain is not None and any(under(chain, m) for m in DOTTED_MODULES):
+            if chain is not None and any(under(chain, m) for m in dotted_modules):
                 yield node.lineno, chain
-            elif node.attr in NETWORK_CALLS:
+            elif node.attr in names:
                 yield node.lineno, node.attr
         elif (
             isinstance(node, ast.Name)
             and isinstance(node.ctx, ast.Load)
-            and node.id in NETWORK_CALLS
+            and node.id in names
             and (node.id not in WORD_NAMES or id(node) in called)
         ):
             yield node.lineno, node.id
         elif isinstance(node, ast.ImportFrom):
             for alias in node.names:
-                if alias.name in NETWORK_CALLS:
+                if alias.name in names:
                     yield node.lineno, alias.name
         elif (
             isinstance(node, ast.Call)
             and called_name(node) in NAMED_ATTRIBUTE_CALLS
             and len(node.args) >= 2
             and isinstance(node.args[1], ast.Constant)
-            and node.args[1].value in NETWORK_CALLS
+            and node.args[1].value in names
         ):
             yield node.lineno, str(node.args[1].value)
 
@@ -626,6 +633,225 @@ def check_network(root: Path) -> list[Violation]:
             for line, name in network_calls(tree):
                 found.append(Violation(shown, line, "network", f"uses {name}"))
     return found
+
+
+# M05-7 decision 1: one core module starts processes (the `git` adapter).
+GIT_PROCESS_PATH = ("core", "git_process.py")
+PROCESS_MODULES = (
+    "subprocess",
+    "_posixsubprocess",
+    "asyncio.subprocess",
+    "multiprocessing",
+    "concurrent.futures.process",
+    "pty",
+)
+PROCESS_CALLS = tuple(
+    dict.fromkeys(
+        (
+            "create_subprocess_exec",
+            "create_subprocess_shell",
+            "subprocess_exec",
+            "subprocess_shell",
+            "run_process",
+            "open_process",
+            "system",
+            "popen",
+            "ProcessPoolExecutor",
+            *OS_PROCESS_CALLS,
+        )
+    )
+)
+DOTTED_PROCESS_MODULES = tuple(m for m in PROCESS_MODULES if "." in m)
+
+
+def check_git_process(root: Path) -> list[Violation]:
+    """Under ``src/brain`` only ``core/git_process.py`` imports a process module or uses a
+    process call (M05-7 decision 1): the ``git`` argument list, environment and process start
+    live there alone. The ``network`` rule for connectors is unchanged."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if path.relative_to(root).parts == GIT_PROCESS_PATH:
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is not None and any(under(ref.name, m) for m in PROCESS_MODULES):
+                found.append(Violation(shown, ref.line, "git", f"imports {ref.name}"))
+        for line, name in banned_uses(tree, PROCESS_CALLS, DOTTED_PROCESS_MODULES):
+            found.append(Violation(shown, line, "git", f"uses {name}"))
+    return found
+
+
+# M05-7 decision 11: a connector uses `source.mirrors` and never builds a store or a mirror.
+MIRROR_CLASSES = ("MirrorStore", "Mirror")
+
+
+def names_a_mirror_class(node: ast.expr, bound: dict[str, str]) -> bool:
+    name = dotted(node, bound)
+    return name is not None and name.rpartition(".")[2] in MIRROR_CLASSES
+
+
+def allowed_mirror_references(tree: ast.AST) -> set[int]:
+    """Ids of the nodes inside an annotation or an ``isinstance``/``issubclass`` class argument."""
+    roots: list[ast.AST] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg) and node.annotation is not None:
+            roots.append(node.annotation)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.returns:
+            roots.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            roots.append(node.annotation)
+        elif isinstance(node, ast.Call) and called_name(node) in TYPE_CHECK_CALLS:
+            roots.extend(node.args[1:2])
+    return {id(inner) for root in roots for inner in ast.walk(root)}
+
+
+def check_mirror_construct(root: Path) -> list[Violation]:
+    """A connector module names ``MirrorStore`` or ``Mirror`` (by name, alias or attribute) only
+    in an annotation or as an ``isinstance``/``issubclass`` class: never called, never reached
+    for a class method or another attribute, never re-bound, never through ``getattr``."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        if not (len(parts) >= 3 and parts[1] == "connectors"):
+            continue
+        bound = import_bindings(tree)
+        allowed = allowed_mirror_references(tree)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Name | ast.Attribute)
+                and isinstance(node.ctx, ast.Load)
+                and id(node) not in allowed
+                and names_a_mirror_class(node, bound)
+            ):
+                found.append(Violation(shown, node.lineno, "mirror-construct", "uses the class"))
+            elif (
+                isinstance(node, ast.Call)
+                and called_name(node) in NAMED_ATTRIBUTE_CALLS
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in MIRROR_CLASSES
+            ):
+                found.append(Violation(shown, node.lineno, "mirror-construct", "getattr"))
+    return found
+
+
+# M04-15: a connector reads `source.known`; it never builds the view or reaches the engine binding.
+KNOWN_NAMES = ("KnownItems", "no_known_items", "known_binding")
+KNOWN_BINDING_MODULES = ("brain.core.known_binding", "brain.core.catalog.known")
+
+
+def names_the_known_binding(node: ast.expr, bound: dict[str, str]) -> bool:
+    name = dotted(node, bound)
+    if name is None:
+        return False
+    return name.rpartition(".")[2] in KNOWN_NAMES or any(
+        under(name, module) for module in KNOWN_BINDING_MODULES
+    )
+
+
+def check_known_construct(root: Path) -> list[Violation]:
+    """A connector module names ``KnownItems`` only in an annotation or as an ``isinstance`` class,
+    and never imports or reaches the engine binding (``known_binding``, ``catalog.known``), by
+    name, alias, attribute chain or ``getattr``."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        if not (len(parts) >= 3 and parts[1] == "connectors"):
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is not None and any(under(ref.name, m) for m in KNOWN_BINDING_MODULES):
+                found.append(Violation(shown, ref.line, "known-construct", "imports the binding"))
+        bound = import_bindings(tree)
+        allowed = allowed_mirror_references(tree)  # annotations and isinstance classes
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Name | ast.Attribute)
+                and isinstance(node.ctx, ast.Load)
+                and id(node) not in allowed
+                and names_the_known_binding(node, bound)
+            ):
+                found.append(Violation(shown, node.lineno, "known-construct", "uses the class"))
+            elif (
+                isinstance(node, ast.Call)
+                and called_name(node) in NAMED_ATTRIBUTE_CALLS
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in KNOWN_NAMES
+            ):
+                found.append(Violation(shown, node.lineno, "known-construct", "getattr"))
+    return found
+
+
+# M04-16 decision 4: a connector reads `source.local_roots`; only the core and `brain.testing`
+# construct the operator's local roots, so a connector cannot widen them.
+LOCAL_ROOTS_NAMES = ("LocalRoots", "no_local_roots", "allowed_local_roots", "local_roots_for")
+LOCAL_ROOTS_MODULES = (
+    "brain.core.local_roots",
+    "brain.core.local_roots_config",
+    "brain.core.local_roots_policy",
+    "brain.testing.local_roots",
+)
+
+
+def names_the_local_roots(node: ast.expr, bound: dict[str, str]) -> bool:
+    name = dotted(node, bound)
+    if name is None:
+        return False
+    return name.rpartition(".")[2] in LOCAL_ROOTS_NAMES or any(
+        under(name, module) for module in LOCAL_ROOTS_MODULES
+    )
+
+
+def check_local_roots_construct(root: Path) -> list[Violation]:
+    """A connector module names ``LocalRoots`` only in an annotation or as an ``isinstance`` class:
+    never called, re-bound or reached for an attribute, by name, alias, attribute chain or
+    ``getattr``; it never names ``no_local_roots`` or the constructor helpers, and never imports
+    the modules that build the view (``source.local_roots`` is the core's)."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        if not (len(parts) >= 3 and parts[1] == "connectors"):
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is not None and any(under(ref.name, m) for m in LOCAL_ROOTS_MODULES):
+                found.append(
+                    Violation(shown, ref.line, "local-roots-construct", "imports the builder")
+                )
+        bound = import_bindings(tree)
+        allowed = allowed_mirror_references(tree)  # annotations and isinstance classes
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Name | ast.Attribute)
+                and isinstance(node.ctx, ast.Load)
+                and id(node) not in allowed
+                and names_the_local_roots(node, bound)
+            ):
+                found.append(
+                    Violation(shown, node.lineno, "local-roots-construct", "uses the class")
+                )
+            elif (
+                isinstance(node, ast.Call)
+                and called_name(node) in NAMED_ATTRIBUTE_CALLS
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in LOCAL_ROOTS_NAMES
+            ):
+                found.append(Violation(shown, node.lineno, "local-roots-construct", "getattr"))
+            elif isinstance(node, ast.Call | ast.Attribute) and reaches_the_view_class(node, bound):
+                found.append(
+                    Violation(shown, node.lineno, "local-roots-construct", "the view's class")
+                )
+    return found
+
+
+def reaches_the_view_class(node: ast.AST, bound: dict[str, str]) -> bool:
+    """``type(x.local_roots)`` or ``x.local_roots.__class__``: the class reached from a view."""
+    if isinstance(node, ast.Call) and called_name(node) == "type" and len(node.args) == 1:
+        name = dotted(node.args[0], bound)
+        return name is not None and name.rpartition(".")[2] == "local_roots"
+    if isinstance(node, ast.Attribute) and node.attr == "__class__":
+        name = dotted(node.value, bound)
+        return name is not None and name.rpartition(".")[2] == "local_roots"
+    return False
 
 
 # M08-1 criterion 14: the embeddings wire format lives in one module and the HTTP adapter is built
@@ -911,6 +1137,7 @@ BINDINGS_TABLE = "source_secret_bindings"
 BINDINGS_PATH = ("core", "catalog", "secret_bindings.py")
 BINDINGS_WRITERS = ("brain.operations", "brain.testing")  # M12-8's package, ahead of it
 BINDINGS_READER = "brain.core.engine_source"  # may import `get` only
+BINDINGS_REMOVER = "brain.core.catalog.source_removal"  # of the writers, `unbind` only (M13-4)
 BINDINGS_BARRED = ("brain.api", "brain.permissions", "brain.extraction", "brain.connectors")
 BINDINGS_WRITES = ("bind", "unbind")
 BINDINGS_STRING = re.compile(r"[\w.]*secret_bindings[\w.]*")
@@ -918,6 +1145,12 @@ READER_FUNCTIONS = {
     "file_secret_reader": ("brain.core.secret_refs", "brain.core.engine_source"),
     "read_secret_file": ("brain.core.secret_refs", "brain.core.engine_source"),
     "settings_secret": ("brain.core.secret_refs", "brain.core.http_embedder"),
+    "read_source_secret_file": ("brain.core.secret_refs",),  # M13-2
+    "open_source_secrets": (  # the directory both the reader and the writer work in
+        "brain.core.source_secret_dir",
+        "brain.core.secret_refs",
+        "brain.core.source_secrets",
+    ),
 }
 READ_SECRET = "brain.config.read_secret"
 
@@ -928,6 +1161,8 @@ def binding_import_problem(module: str, ref: str) -> str | None:
         return f"imports {ref}"
     if module == BINDINGS_READER:
         return None if ref == f"{BINDINGS_MODULE}.get" else f"imports {ref} (only get)"
+    if module == BINDINGS_REMOVER and ref == f"{BINDINGS_MODULE}.unbind":
+        return None
     if ref == BINDINGS_MODULE or ref.rpartition(".")[2] in (*BINDINGS_WRITES, "*"):
         return f"imports {ref}"
     return None
@@ -935,7 +1170,8 @@ def binding_import_problem(module: str, ref: str) -> str | None:
 
 def check_secret_bindings(root: Path) -> list[Violation]:
     """``bind`` and ``unbind`` are reached only by the module itself, ``brain.operations`` and
-    ``brain.testing``; the engine imports ``get`` alone; ``api``, ``permissions``, ``extraction``
+    ``brain.testing``, and ``unbind`` by the removal of a source; the engine imports ``get`` alone;
+    ``api``, ``permissions``, ``extraction``
     and the connectors import nothing of it; nobody reaches it through ``brain.core.catalog``
     (a ``*`` import, the ``secret_bindings`` attribute or a string naming it) or by a dynamic
     import without a literal name; only the module itself names its table."""
@@ -973,6 +1209,145 @@ def check_secret_bindings(root: Path) -> list[Violation]:
                 and BINDINGS_STRING.fullmatch(node.value)
             ):
                 add(node.lineno, "a string naming secret_bindings")
+    return found
+
+
+# M13-2 decision 12: only the operator's path stores, lists or deletes entered credentials.
+SOURCE_SECRETS_MODULE = "brain.core.source_secrets"
+SOURCE_SECRETS_WRITERS = ("brain.operations", "brain.testing")
+SOURCE_SECRETS_STRING = re.compile(r"([\w.]*\.)?source_secrets(\.[\w.]*)?")
+
+
+def check_source_secrets(root: Path) -> list[Violation]:
+    """``brain.core.source_secrets`` is reached only by ``brain.operations``, ``brain.testing`` and
+    itself: nobody else imports it or a name in it, reaches it through ``brain.core`` (a ``*``
+    import, the ``source_secrets`` attribute or a string naming it), or has a dynamic import
+    without a literal name."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if any(under(module, ok) for ok in (SOURCE_SECRETS_MODULE, *SOURCE_SECRETS_WRITERS)):
+            continue
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "source-secrets-write", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif ref.name == "brain.core.*" or under(ref.name, SOURCE_SECRETS_MODULE):
+                add(ref.line, f"imports {ref.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "source_secrets":
+                add(node.lineno, "attribute source_secrets")
+            elif isinstance(node, ast.Name) and node.id == "source_secrets":
+                add(node.lineno, "name source_secrets")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and SOURCE_SECRETS_STRING.fullmatch(node.value)
+            ):
+                add(node.lineno, "a string naming source_secrets")
+    return found
+
+
+# M13-3 decision 9: only the composition root builds the operator token authenticator.
+OPERATOR_TOKEN_MODULE = "brain.core.operator_token"
+OPERATOR_TOKEN_USER = "brain.worker"
+OPERATOR_TOKEN_STRING = re.compile(r"([\w.]*\.)?operator_token(\.[\w.]*)?")
+PLATFORM_NAMES_MODULE = "brain.core.secret_binding_policy"
+
+
+def platform_name_strings(tree: ast.Module) -> set[int]:
+    """The string nodes inside the value of ``PLATFORM_SECRET_NAMES`` (by ``id``)."""
+    return {
+        id(node)
+        for statement in tree.body
+        if isinstance(statement, ast.AnnAssign)
+        and isinstance(statement.target, ast.Name)
+        and statement.target.id == "PLATFORM_SECRET_NAMES"
+        and statement.value is not None
+        for node in ast.walk(statement.value)
+        if isinstance(node, ast.Constant)
+    }
+
+
+def check_operator_token(root: Path) -> list[Violation]:
+    """``brain.core.operator_token`` is reached only by ``brain.worker`` and itself: nobody else
+    imports it or a name in it, reaches it through ``brain.core`` (a ``*`` import, the
+    ``operator_token`` attribute or a string naming it), or has a dynamic import without a literal
+    name. The secret's name in ``PLATFORM_SECRET_NAMES`` is the one such string allowed."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if any(under(module, ok) for ok in (OPERATOR_TOKEN_MODULE, OPERATOR_TOKEN_USER)):
+            continue
+        allowed = platform_name_strings(tree) if module == PLATFORM_NAMES_MODULE else set()
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "operator-token", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif ref.name == "brain.core.*" or under(ref.name, OPERATOR_TOKEN_MODULE):
+                add(ref.line, f"imports {ref.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "operator_token":
+                add(node.lineno, "attribute operator_token")
+            elif isinstance(node, ast.Name) and node.id == "operator_token":
+                add(node.lineno, "name operator_token")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in allowed
+                and OPERATOR_TOKEN_STRING.fullmatch(node.value)
+            ):
+                add(node.lineno, "a string naming operator_token")
+    return found
+
+
+# M13-4 decision 9: only the operator's path sees every source or removes one.
+SOURCE_OVERVIEW_MODULES = (
+    "brain.core.catalog.source_overview",
+    "brain.core.catalog.source_removal",
+)
+SOURCE_OVERVIEW_USERS = ("brain.operations", "brain.testing")
+SOURCE_OVERVIEW_NAMES = ("source_overview", "source_removal")
+SOURCE_OVERVIEW_STRING = re.compile(r"([\w.]*\.)?source_(overview|removal)(\.[\w.]*)?")
+
+
+def check_source_overview(root: Path) -> list[Violation]:
+    """``source_overview`` and ``source_removal`` are reached only by ``brain.operations``,
+    ``brain.testing`` and, each, itself: nobody else imports one or a name in it, reaches it through
+    ``brain.core.catalog`` (a ``*`` import, the attribute or a string naming it), or has a dynamic
+    import without a literal name."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if any(under(module, user) for user in SOURCE_OVERVIEW_USERS):
+            continue
+        barred = [name for name in SOURCE_OVERVIEW_MODULES if name != module]
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "source-overview", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif ref.name == "brain.core.catalog.*" or any(under(ref.name, b) for b in barred):
+                add(ref.line, f"imports {ref.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in SOURCE_OVERVIEW_NAMES:
+                add(node.lineno, f"attribute {node.attr}")
+            elif isinstance(node, ast.Name) and node.id in SOURCE_OVERVIEW_NAMES:
+                add(node.lineno, f"name {node.id}")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and SOURCE_OVERVIEW_STRING.fullmatch(node.value)
+            ):
+                add(node.lineno, "a string naming a source-overview module")
     return found
 
 
@@ -1165,12 +1540,12 @@ XML_SAFETY_KEYWORDS = ("forbid_dtd", "forbid_entities", "forbid_external")
 # embeddings adapter validate); no module they reach may import `brain.config`.
 CONFIG_CORE_MODULES = frozenset(
     {
+        "brain.core.embeddings_config",
         "brain.core.embeddings_endpoint",
-        "brain.core.embeddings_errors",
-        "brain.core.embeddings_space",
         "brain.core.fetch_config",
-        "brain.core.fetch_header_policy",
-        "brain.core.secret_names_policy",
+        "brain.core.git_mirror_config",
+        "brain.core.local_roots_config",
+        "brain.core.search_config",
         "brain.core.trusted_proxy_policy",
     }
 )
@@ -1503,10 +1878,17 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "line-cap": check_line_cap,
     "s3-client": check_s3_client,
     "network": check_network,
+    "git": check_git_process,
+    "mirror-construct": check_mirror_construct,
+    "known-construct": check_known_construct,
+    "local-roots-construct": check_local_roots_construct,
     "coverage-counts": check_coverage_counts,
     "exact-type": check_exact_type,
     "embeddings-wire": check_embeddings_wire,
     "secret-bindings-write": check_secret_bindings,
+    "source-secrets-write": check_source_secrets,
+    "operator-token": check_operator_token,
+    "source-overview": check_source_overview,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
     "packages": check_packages,
@@ -2081,6 +2463,9 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "search/index.py": "from brain.core import http_embedder\n",
             "core/ingest.py": "from brain.core.catalog.secret_bindings import bind\n",
             "core/other.py": "from brain.core.secret_refs import file_secret_reader\n",
+            "worker/s.py": "from brain.core.source_secrets import store\n",
+            "api/ov.py": "from brain.core.catalog.source_overview import overview\n",
+            "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
             "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
             "config.py": "from brain.core.engine import Engine\n",
             "mcp/f.py": "from brain.testing import fake_fetch\n",
@@ -2088,6 +2473,12 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "references/m.py": "import os\n",
             "core/x.py": "import xml.etree.ElementTree\n",
             "connectors/github/r.py": "from brain.core.connector_api import get\n",
+            "connectors/github/m.py": "from brain.core.connector_api import MirrorStore\n"
+            "store = MirrorStore(None, None)\n",
+            "connectors/github/k.py": "from brain.core.connector_api import KnownItems\n"
+            "v = KnownItems()\n",
+            "connectors/github/l.py": "from brain.core.connector_api import LocalRoots\n"
+            "v = LocalRoots(['/srv'])\n",
             **{
                 f"connectors/github/net_{i}.py": source
                 for i, source in enumerate(ASYNC_NETWORK_FORMS.values())
@@ -2653,6 +3044,286 @@ def test_transport_libraries_only_in_the_transport(tmp_path: Path, library: str)
     }
 
 
+# --- M05-7 decision 1: one core module starts processes ---------------------------------------
+
+GIT_BAD = {
+    "import subprocess": "import subprocess\n",
+    "from subprocess import run": "from subprocess import run\n",
+    "import subprocess as sp": "import subprocess as sp\n",
+    "inside a function": "def f() -> None:\n    import subprocess\n",
+    "dynamic literal": 'import importlib\nimportlib.import_module("subprocess")\n',
+    "import asyncio.subprocess": "import asyncio.subprocess\n",
+    "from asyncio import subprocess": "from asyncio import subprocess\n",
+    "asyncio.subprocess attribute": "import asyncio\n\nPIPE = asyncio.subprocess.PIPE\n",
+    "asyncio.create_subprocess_exec": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.create_subprocess_exec('git', 'fetch')\n",
+    "asyncio.create_subprocess_shell": "import asyncio\n\n\nasync def f():\n"
+    "    await asyncio.create_subprocess_shell('git fetch')\n",
+    "from asyncio import create_subprocess_exec as run": "from asyncio import "
+    "create_subprocess_exec as run\n",
+    "loop.subprocess_exec": "async def f(loop, p):\n    await loop.subprocess_exec(p, 'git')\n",
+    "getattr create_subprocess_exec": "import asyncio\n\n"
+    "run = getattr(asyncio, 'create_subprocess_exec')\n",
+    "os.system": "import os\n\n\ndef f():\n    os.system('git')\n",
+    "os.popen": "import os\n\n\ndef f():\n    return os.popen('git')\n",
+    "os.execv": "import os\n\n\ndef f():\n    os.execv('/usr/bin/git', ['git'])\n",
+    "os.posix_spawn": "import os\n\n\ndef f():\n    os.posix_spawn('/usr/bin/git', [], {})\n",
+    "os.fork": "import os\n\npid = os.fork()\n",
+    "multiprocessing": "import multiprocessing\n",
+    "process pool": "from concurrent.futures import ProcessPoolExecutor\n",
+    "pty": "import pty\n",
+    "anyio.run_process": "import anyio\n\n\nasync def f():\n    await anyio.run_process(['git'])\n",
+}
+GIT_PLACES = ("core/git_mirror.py", "core/git_sync.py", "testing/fake_git.py", "api/app.py")
+
+
+@pytest.mark.parametrize("place", GIT_PLACES)
+@pytest.mark.parametrize("source", GIT_BAD.values(), ids=GIT_BAD.keys())
+def test_git_rule_fails_on(tmp_path: Path, source: str, place: str) -> None:
+    root = build_tree(tmp_path, {place: source})
+    assert [v.path for v in check_git_process(root)] != []
+    assert {v.rule for v in check_git_process(root)} == {"git"}
+
+
+@pytest.mark.parametrize("source", GIT_BAD.values(), ids=GIT_BAD.keys())
+def test_git_rule_allows_the_adapter(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"core/git_process.py": source})
+    assert check_git_process(root) == []
+
+
+GIT_GOOD = {
+    "the adapter's API": "from brain.core.git_process import ProcessRunner\n",
+    "asyncio without processes": "import asyncio\n\n\nasync def f():\n    await asyncio.sleep(0)\n",
+    "a word as a local name": "def f(systems):\n    for system in systems:\n"
+    "        return system\n",
+    "os without processes": "import os\n\nX = os.environ.get('X')\n",
+}
+
+
+@pytest.mark.parametrize("source", GIT_GOOD.values(), ids=GIT_GOOD.keys())
+def test_git_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"core/git_sync.py": source})
+    assert check_git_process(root) == []
+
+
+def test_git_rule_reports_file_and_line(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"core/git_reads.py": "import json\nimport subprocess\n"})
+    assert check_git_process(root) == [
+        Violation("brain/core/git_reads.py", 2, "git", "imports subprocess")
+    ]
+
+
+def test_git_rule_names_only_the_adapter() -> None:
+    assert GIT_PROCESS_PATH == ("core", "git_process.py")
+    assert (SRC_ROOT / "core" / "git_process.py").is_file()
+
+
+# --- M05-7 decision 11: connectors never build a mirror store or a mirror ----------------------
+
+MIRROR_BAD = {
+    "MirrorStore(...)": "from brain.core.connector_api import MirrorStore\n\n"
+    "store = MirrorStore(None, None)\n",
+    "connector_api.MirrorStore(...)": "from brain.core import connector_api\n\n"
+    "store = connector_api.MirrorStore(None, None)\n",
+    "module alias": "import brain.core.connector_api as api\n\nstore = api.MirrorStore(1, 2)\n",
+    "name alias": "from brain.core.connector_api import MirrorStore as Store\n\n"
+    "store = Store(None, None)\n",
+    "Mirror(...)": "from brain.core.connector_api import Mirror\n\nm = Mirror(None, None)\n",
+    "Mirror alias": "from brain.core.connector_api import Mirror as M\n\n\ndef f(c, p):\n"
+    "    return M(c, p)\n",
+    "re-bound then called": "from brain.core.connector_api import MirrorStore\n\n"
+    "make = MirrorStore\nstore = make(None, None)\n",
+    "class method": "from brain.core.connector_api import MirrorStore\n\n"
+    "store = MirrorStore.__new__(MirrorStore)\n",
+    "__init__": "from brain.core.connector_api import Mirror\n\n\ndef f(m, c, p):\n"
+    "    Mirror.__init__(m, c, p)\n",
+    "getattr": "from brain.core import connector_api\n\n"
+    "cls = getattr(connector_api, 'MirrorStore')\n",
+    "attribute of the store": "from brain.core.connector_api import MirrorStore\n\n"
+    "x = MirrorStore.sync\n",
+    "in a default value": "from brain.core.connector_api import Mirror\n\n\n"
+    "def f(cls=Mirror):\n    return cls\n",
+}
+
+
+@pytest.mark.parametrize("source", MIRROR_BAD.values(), ids=MIRROR_BAD.keys())
+def test_mirror_construct_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/github/sync.py": source})
+    found = check_mirror_construct(root)
+    assert found
+    assert {v.rule for v in found} == {"mirror-construct"}
+
+
+MIRROR_GOOD = {
+    "import": "from brain.core.connector_api import Mirror, MirrorStore\n",
+    "annotations": "from brain.core.connector_api import Mirror, MirrorStore, Source\n\n\n"
+    "async def f(source: Source, store: MirrorStore) -> Mirror | None:\n"
+    "    m: Mirror | None = await source.mirrors.open('k')\n    return m\n",
+    "isinstance": "from brain.core.connector_api import Mirror, MirrorStore\n\n\n"
+    "def f(x: object, y: object) -> bool:\n"
+    "    return isinstance(x, Mirror) and isinstance(y, (MirrorStore, int))\n",
+    "aliased isinstance": "from brain.core import connector_api as api\n\n\n"
+    "def f(x: object) -> bool:\n    return isinstance(x, api.MirrorStore)\n",
+    "the source's store": "async def f(source):\n"
+    "    await source.mirrors.sync('k', 'https://g.test/r.git', branches=('main',))\n"
+    "    return await source.mirrors.open('k')\n",
+    "a lower-case word": "def f(mirror, mirrors):\n    return mirror, mirrors\n",
+}
+
+
+@pytest.mark.parametrize("source", MIRROR_GOOD.values(), ids=MIRROR_GOOD.keys())
+def test_mirror_construct_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/github/sync.py": source})
+    assert check_mirror_construct(root) == []
+
+
+def test_mirror_construct_rule_is_for_connectors_only(tmp_path: Path) -> None:
+    source = "from brain.core.git_mirror import MirrorStore\n\nstore = MirrorStore(None, None)\n"
+    root = build_tree(tmp_path, {"core/git_mirror_x.py": source, "testing/fake_git.py": source})
+    assert check_mirror_construct(root) == []
+
+
+def test_mirror_construct_rule_reports_file_and_line(tmp_path: Path) -> None:
+    source = "from brain.core.connector_api import MirrorStore as S\n\n\nstore = S(1, 2)\n"
+    root = build_tree(tmp_path, {"connectors/web/m.py": source})
+    assert check_mirror_construct(root) == [
+        Violation("brain/connectors/web/m.py", 4, "mirror-construct", "uses the class")
+    ]
+
+
+# --- M04-15 criterion 11: connectors never build the known-items view or reach its binding ------
+
+KNOWN_BAD = {
+    "KnownItems(...)": "from brain.core.connector_api import KnownItems\n\nv = KnownItems()\n",
+    "connector_api.KnownItems(...)": "from brain.core import connector_api\n\n"
+    "v = connector_api.KnownItems()\n",
+    "module alias": "import brain.core.connector_api as api\n\nv = api.KnownItems()\n",
+    "name alias": "from brain.core.connector_api import KnownItems as K\n\nv = K()\n",
+    "re-bound then called": "from brain.core.connector_api import KnownItems\n\n"
+    "make = KnownItems\nv = make()\n",
+    "getattr": "from brain.core import connector_api\n\nv = getattr(connector_api, 'KnownItems')\n",
+    "attribute chain": "from brain.core import connector_api\n\n"
+    "v = connector_api.connector_known.no_known_items()\n",
+    "import the binding": "from brain.core import known_binding\n",
+    "import from the binding": "from brain.core.known_binding import viewing\n",
+    "import the binding module": "import brain.core.known_binding as b\n\nx = b.viewing\n",
+    "binding by chain": "import brain.core\n\nx = brain.core.known_binding.viewing\n",
+    "the catalog read": "from brain.core.catalog import known\n",
+    "catalog read by chain": "import brain.core\n\nx = brain.core.catalog.known.lookup\n",
+    "no_known_items": "from brain.core.connector_known import no_known_items\n\n"
+    "v = no_known_items()\n",
+}
+
+
+@pytest.mark.parametrize("source", KNOWN_BAD.values(), ids=KNOWN_BAD.keys())
+def test_known_construct_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/walk.py": source})
+    found = check_known_construct(root)
+    assert found
+    assert {v.rule for v in found} == {"known-construct"}
+
+
+KNOWN_GOOD = {
+    "annotations": "from brain.core.connector_api import KnownItem, KnownItems, Source\n\n\n"
+    "async def f(source: Source, view: KnownItems) -> dict[str, KnownItem]:\n"
+    "    found: KnownItems = source.known\n    return dict(await found.lookup(['a']))\n",
+    "isinstance": "from brain.core.connector_api import KnownItems\n\n\n"
+    "def f(x: object) -> bool:\n    return isinstance(x, KnownItems)\n",
+    "the source's view": "async def f(source):\n"
+    "    return await source.known.live_after(None, 10)\n",
+}
+
+
+@pytest.mark.parametrize("source", KNOWN_GOOD.values(), ids=KNOWN_GOOD.keys())
+def test_known_construct_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/walk.py": source})
+    assert check_known_construct(root) == []
+
+
+def test_known_construct_rule_is_for_connectors_only(tmp_path: Path) -> None:
+    source = "from brain.core.connector_known import KnownItems\n\nv = KnownItems()\n"
+    root = build_tree(tmp_path, {"core/x.py": source, "testing/y.py": source})
+    assert check_known_construct(root) == []
+
+
+# --- M04-16 criterion 5: connectors never construct the operator's local roots ---------------
+
+LOCAL_ROOTS_BAD = {
+    "LocalRoots(...)": "from brain.core.connector_api import LocalRoots\n\nv = LocalRoots(['/'])\n",
+    "connector_api.LocalRoots(...)": "from brain.core import connector_api\n\n"
+    "v = connector_api.LocalRoots(['/srv'])\n",
+    "module alias": "import brain.core.connector_api as api\n\nv = api.LocalRoots(['/srv'])\n",
+    "name alias": "from brain.core.connector_api import LocalRoots as L\n\nv = L(['/srv'])\n",
+    "re-bound then called": "from brain.core.connector_api import LocalRoots\n\n"
+    "make = LocalRoots\nv = make(['/srv'])\n",
+    "class method": "from brain.core.connector_api import LocalRoots\n\n"
+    "v = LocalRoots.__new__(LocalRoots)\n",
+    "__init__": "from brain.core.connector_api import LocalRoots\n\n\ndef f(v):\n"
+    "    LocalRoots.__init__(v, ['/srv'])\n",
+    "in a default value": "from brain.core.connector_api import LocalRoots\n\n\n"
+    "def f(cls=LocalRoots):\n    return cls(['/srv'])\n",
+    "getattr": "from brain.core import connector_api\n\n"
+    "cls = getattr(connector_api, 'LocalRoots')\n",
+    "getattr of the default": "from brain.core import connector_api\n\n"
+    "f = getattr(connector_api, 'no_local_roots')\n",
+    "no_local_roots": "from brain.core.connector_api import no_local_roots\n\n"
+    "v = no_local_roots()\n",
+    "attribute chain": "from brain.core import connector_api\n\n"
+    "v = connector_api.local_roots.allowed_local_roots(['/srv'])\n",
+    "import the module": "from brain.core import local_roots\n",
+    "import from the module": "from brain.core.local_roots import allowed_local_roots\n",
+    "module by chain": "import brain.core\n\nx = brain.core.local_roots.LocalRoots\n",
+    "the settings mixin": "from brain.core.local_roots_config import LocalRootFields\n",
+    "the testing helper": "from brain.testing.local_roots import local_roots_for\n",
+    "type of the view": "def f(source):\n    return type(source.local_roots)(['/srv'])\n",
+    "__class__ of the view": "def f(source):\n    return source.local_roots.__class__(['/srv'])\n",
+}
+
+
+@pytest.mark.parametrize("source", LOCAL_ROOTS_BAD.values(), ids=LOCAL_ROOTS_BAD.keys())
+def test_local_roots_construct_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/local.py": source})
+    found = check_local_roots_construct(root)
+    assert found
+    assert {v.rule for v in found} == {"local-roots-construct"}
+
+
+LOCAL_ROOTS_GOOD = {
+    "annotations": "from brain.core.connector_api import LocalRoots, Source\n\n\n"
+    "def f(source: Source, view: LocalRoots) -> LocalRoots:\n"
+    "    found: LocalRoots = source.local_roots\n    return found\n",
+    "isinstance": "from brain.core.connector_api import LocalRoots\n\n\n"
+    "def f(x: object) -> bool:\n    return isinstance(x, LocalRoots)\n",
+    "the source's view": "def f(source, root):\n"
+    "    source.local_roots.check(root)\n    return source.local_roots.allows(root)\n",
+    "the refusal": "from brain.core.connector_api import LocalRootRefused\n\n\n"
+    "def f(source, root):\n    try:\n        source.local_roots.check(root)\n"
+    "    except LocalRootRefused:\n        raise\n",
+    "a local variable": "def f(source):\n    local_roots = source.local_roots\n"
+    "    return local_roots\n",
+}
+
+
+@pytest.mark.parametrize("source", LOCAL_ROOTS_GOOD.values(), ids=LOCAL_ROOTS_GOOD.keys())
+def test_local_roots_construct_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"connectors/files/local.py": source})
+    assert check_local_roots_construct(root) == []
+
+
+def test_local_roots_construct_rule_is_for_connectors_only(tmp_path: Path) -> None:
+    source = "from brain.core.local_roots import LocalRoots\n\nv = LocalRoots(['/srv'])\n"
+    root = build_tree(tmp_path, {"core/x.py": source, "testing/y.py": source})
+    assert check_local_roots_construct(root) == []
+
+
+def test_local_roots_construct_rule_reports_file_and_line(tmp_path: Path) -> None:
+    source = "from brain.core.connector_api import LocalRoots as L\n\n\nv = L(['/srv'])\n"
+    root = build_tree(tmp_path, {"connectors/web/m.py": source})
+    assert check_local_roots_construct(root) == [
+        Violation("brain/connectors/web/m.py", 4, "local-roots-construct", "uses the class")
+    ]
+
+
 # --- M08-1 criterion 14: one embeddings adapter, no wire format elsewhere ---------------------
 
 WIRE_IMPORT_BAD = {
@@ -2843,6 +3514,32 @@ def test_secret_bindings_rule_does_not_allow_lookalike_paths(tmp_path: Path) -> 
     }
 
 
+REMOVAL_FILE = "core/catalog/source_removal.py"
+
+
+def test_secret_bindings_rule_lets_the_removal_import_unbind_only(tmp_path: Path) -> None:
+    """M13-4 criterion 11."""
+    good = "from brain.core.catalog.secret_bindings import unbind\n"
+    (tmp_path / "good").mkdir()
+    assert check_secret_bindings(build_tree(tmp_path / "good", {REMOVAL_FILE: good})) == []
+    for i, bad in enumerate(
+        (
+            "from brain.core.catalog.secret_bindings import bind\n",
+            "from brain.core.catalog.secret_bindings import bind, unbind\n",
+            "from brain.core.catalog.secret_bindings import *\n",
+            "from brain.core.catalog import secret_bindings\n",
+            "import brain.core.catalog.secret_bindings\n",
+            "from .secret_bindings import bind\n",
+        )
+    ):
+        (tmp_path / str(i)).mkdir()
+        assert check_secret_bindings(build_tree(tmp_path / str(i), {REMOVAL_FILE: bad})), bad
+    (tmp_path / "other").mkdir()
+    others = {"core/catalog/sources.py": good, "core/catalog/source_removal2.py": good}
+    shown = {v.path for v in check_secret_bindings(build_tree(tmp_path / "other", others))}
+    assert shown == {f"brain/{path}" for path in others}
+
+
 READER_BAD = {
     "call": (
         "from brain.core.secret_refs import file_secret_reader\nfile_secret_reader(s, bound=b)\n"
@@ -2852,6 +3549,11 @@ READER_BAD = {
     "passed": "from brain.core import secret_refs\nf = secret_refs.file_secret_reader\n",
     "getattr": 'from brain.core import secret_refs\nf = getattr(secret_refs, "read_secret_file")\n',
     "settings secret": "from brain.core.secret_refs import settings_secret\n",
+    "source secret file": "from brain.core.secret_refs import read_source_secret_file\n",
+    "source secret file attribute": (
+        "from brain.core import secret_refs\nf = secret_refs.read_source_secret_file\n"
+    ),
+    "source secret directory": "from brain.core.source_secret_dir import open_source_secrets\n",
 }
 
 
@@ -2866,7 +3568,12 @@ def test_file_secret_reader_rule_allows_its_modules(tmp_path: Path) -> None:
     files = {
         "core/secret_refs.py": (
             "def read_secret_file(d, n): ...\ndef file_secret_reader(s, *, bound): ...\n"
-            "def settings_secret(s, n): ...\n"
+            "def settings_secret(s, n): ...\ndef read_source_secret_file(s, i, n): ...\n"
+            "from brain.core.source_secret_dir import open_source_secrets\n"
+        ),
+        "core/source_secret_dir.py": "def open_source_secrets(s): ...\n",
+        "core/source_secrets.py": (
+            "from brain.core.source_secret_dir import open_source_secrets\n"
         ),
         "core/engine_source.py": (
             "from brain.core.secret_refs import file_secret_reader\n"
@@ -2880,10 +3587,214 @@ def test_file_secret_reader_rule_allows_its_modules(tmp_path: Path) -> None:
     swapped = {
         "core/engine_source.py": "from brain.core.secret_refs import settings_secret\n",
         "core/http_embedder.py": "from brain.core.secret_refs import file_secret_reader\n",
+        "core/source_secrets.py": "from brain.core.secret_refs import read_source_secret_file\n",
+        "operations/o.py": "from brain.core.source_secret_dir import open_source_secrets\n",
     }
     (tmp_path / "b").mkdir()
     shown = {v.path for v in check_file_secret_reader(build_tree(tmp_path / "b", swapped))}
-    assert shown == {"brain/core/engine_source.py", "brain/core/http_embedder.py"}
+    assert shown == {
+        "brain/core/engine_source.py",
+        "brain/core/http_embedder.py",
+        "brain/core/source_secrets.py",
+        "brain/operations/o.py",
+    }
+
+
+# --- M13-2 criterion 11: only the operator's path stores entered credentials -------------------
+
+SOURCE_SECRETS_BAD = {
+    "import store": "from brain.core.source_secrets import store\n",
+    "import as": "from brain.core.source_secrets import delete_all as d\n",
+    "import the error": "from brain.core.source_secrets import SourceSecretsUnavailable\n",
+    "import the module": "from brain.core import source_secrets\n",
+    "import the module as": "from brain.core import source_secrets as s\n",
+    "import the dotted module": "import brain.core.source_secrets\n",
+    "import the dotted module as": "import brain.core.source_secrets as s\n",
+    "star": "from brain.core.source_secrets import *\n",
+    "package star": "from brain.core import *\n",
+    "through the package": "from brain import core\nx = core.source_secrets.store\n",
+    "through brain": "import brain\nx = brain.core.source_secrets\n",
+    "getattr": 'from brain import core\nx = getattr(core, "source_secrets")\n',
+    "sys.modules": 'import sys\nx = sys.modules["brain.core.source_secrets"]\n',
+    "dynamic literal": 'import importlib\nimportlib.import_module("brain.core.source_secrets")\n',
+    "dynamic relative": (
+        'import importlib\nimportlib.import_module(".source_secrets", "brain.core")\n'
+    ),
+    "dynamic name": "import importlib\nm = importlib.import_module(name)\n",
+    "__import__ name": "m = __import__(name)\n",
+    "in a function": "def f():\n    from brain.core.source_secrets import store\n",
+    "TYPE_CHECKING": (
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+        "    from brain.core import source_secrets\n"
+    ),
+    "relative": "from ..core.source_secrets import store\n",
+}
+
+
+@pytest.mark.parametrize("source", SOURCE_SECRETS_BAD.values(), ids=SOURCE_SECRETS_BAD.keys())
+@pytest.mark.parametrize("module", ["core/ingest.py", "api/app.py", "worker/engine.py"])
+def test_source_secrets_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
+    root = build_tree(tmp_path, {module: source})
+    found = check_source_secrets(root)
+    assert found
+    assert {v.rule for v in found} == {"source-secrets-write"}
+
+
+def test_source_secrets_rule_allows_the_module_the_operator_and_testing(tmp_path: Path) -> None:
+    writes = (
+        "from brain.core import source_secrets\n"
+        "from brain.core.source_secrets import store, stored_fields, delete_all\n"
+        "x = source_secrets.store\n"
+    )
+    files = {
+        "core/source_secrets.py": "source_secrets = 1\n",
+        "operations/console.py": writes,
+        "operations/sub/more.py": writes,
+        "testing/credentials.py": writes,
+        "core/note.py": '"""The console stores source_secrets there."""\n',
+        "core/reader.py": "from brain.core.source_secret_names_policy import is_reserved\n",
+        "config.py": 'F = "source_secrets_dir"\n',
+    }
+    assert check_source_secrets(build_tree(tmp_path, files)) == []
+
+
+def test_source_secrets_rule_does_not_allow_lookalike_paths(tmp_path: Path) -> None:
+    source = "from brain.core.source_secrets import store\n"
+    root = build_tree(tmp_path, {"operations_x/a.py": source, "core/source_secrets2.py": source})
+    shown = {v.path for v in check_source_secrets(root)}
+    assert shown == {"brain/operations_x/a.py", "brain/core/source_secrets2.py"}
+
+
+# --- M13-4 criterion 11: only the operator's path sees every source or removes one --------------
+
+SOURCE_OVERVIEW_BAD = {
+    f"{name}: {form}": source.replace("from brain import core", "from brain.core import catalog")
+    .replace("core.source_secrets.store", "catalog.source_secrets.store")
+    .replace("getattr(core,", "getattr(catalog,")
+    .replace("..core.source_secrets", "..core.catalog.source_secrets")
+    .replace("brain.core.source_secrets", "brain.core.catalog.source_secrets")
+    .replace(
+        "from brain.core import source_secrets", "from brain.core.catalog import source_secrets"
+    )
+    .replace("from brain.core import *", "from brain.core.catalog import *")
+    .replace('"brain.core")', '"brain.core.catalog")')
+    .replace("source_secrets", name)
+    .replace("import store", f"import {function}")
+    .replace("import delete_all", f"import {function}")
+    .replace("import SourceSecretsUnavailable", f"import {other}")
+    for name, function, other in (
+        ("source_overview", "overview", "SourceOverview"),
+        ("source_removal", "remove", "remove, _LOCK"),
+    )
+    for form, source in SOURCE_SECRETS_BAD.items()
+}
+
+
+@pytest.mark.parametrize("source", SOURCE_OVERVIEW_BAD.values(), ids=SOURCE_OVERVIEW_BAD.keys())
+@pytest.mark.parametrize(
+    "module",
+    [
+        "api/app.py",
+        "mcp/app.py",
+        "search/app.py",
+        "worker/app.py",
+        "permissions/app.py",
+        "connectors/app.py",
+        "core/app.py",
+    ],
+)
+def test_source_overview_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
+    found = check_source_overview(build_tree(tmp_path, {module: source}))
+    assert found
+    assert {v.rule for v in found} == {"source-overview"}
+
+
+def test_source_overview_rule_fails_on_a_connector_and_a_sibling(tmp_path: Path) -> None:
+    files = {
+        "connectors/github/x.py": "from ...core.catalog.source_overview import overview\n",
+        "core/catalog/sources.py": "from .source_removal import remove\n",
+        "core/catalog/runs.py": "from . import source_overview\n",
+        "core/catalog/source_overview.py": "from .source_removal import remove\n",
+        "core/catalog/source_removal.py": "from .source_overview import overview\n",
+        "core/catalog/source_overview2.py": "from .source_overview import overview\n",
+        "operations_x/a.py": "from brain.core.catalog.source_removal import remove\n",
+    }
+    shown = {v.path for v in check_source_overview(build_tree(tmp_path, files))}
+    assert shown == {f"brain/{path}" for path in files}
+
+
+def test_source_overview_rule_allows_the_modules_the_operator_and_testing(tmp_path: Path) -> None:
+    uses = (
+        "from brain.core.catalog import source_overview, source_removal\n"
+        "from brain.core.catalog.source_overview import overview, recent_runs\n"
+        "from brain.core.catalog.source_removal import remove\n"
+        "x = source_removal.remove\n"
+    )
+    files = {
+        "core/catalog/source_overview.py": '"""Named source_overview here."""\n',
+        "core/catalog/source_removal.py": "x = 1\n",
+        "operations/console.py": uses,
+        "operations/sub/more.py": uses,
+        "testing/console.py": uses,
+        "core/note.py": '"""The console uses source_overview for this."""\n',
+        "core/other.py": "from brain.core.catalog.sources import get\n",
+    }
+    assert check_source_overview(build_tree(tmp_path, files)) == []
+
+
+# --- M13-3 criterion 9: only the composition root reaches the operator token authenticator ------
+
+OPERATOR_TOKEN_BAD = {
+    form: source.replace("source_secrets", "operator_token")
+    .replace("import store", "import OperatorTokenAuthenticator")
+    .replace("import delete_all", "import OPERATOR_NAME")
+    .replace("import SourceSecretsUnavailable", "import OPERATOR_TOKEN_SECRET")
+    for form, source in SOURCE_SECRETS_BAD.items()
+}
+
+
+@pytest.mark.parametrize("source", OPERATOR_TOKEN_BAD.values(), ids=OPERATOR_TOKEN_BAD.keys())
+@pytest.mark.parametrize("package", ["api", "mcp", "operations", "testing", "core", "evaluation"])
+def test_operator_token_rule_fails_on(tmp_path: Path, package: str, source: str) -> None:
+    root = build_tree(tmp_path, {f"{package}/app.py": source})
+    found = check_operator_token(root)
+    assert found
+    assert {v.rule for v in found} == {"operator-token"}
+
+
+@pytest.mark.parametrize("source", OPERATOR_TOKEN_BAD.values(), ids=OPERATOR_TOKEN_BAD.keys())
+def test_operator_token_rule_allows_the_composition_root(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"worker/console.py": source, "worker/sub/more.py": source})
+    assert check_operator_token(root) == []
+
+
+def test_operator_token_rule_allows_the_module_and_the_secret_name_only(tmp_path: Path) -> None:
+    names = 'PLATFORM_SECRET_NAMES: frozenset[str] = frozenset({"operator_token"})\n'
+    files = {
+        "core/operator_token.py": 'OPERATOR_TOKEN_SECRET = "operator_token"\n',
+        "core/secret_binding_policy.py": names,
+        "operations/app.py": '"""The operator_token file is read by the caller."""\n',
+    }
+    good = tmp_path / "good"
+    good.mkdir()
+    assert check_operator_token(build_tree(good, files)) == []
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    root = build_tree(
+        bad,
+        {
+            "core/secret_binding_policy.py": names + 'x = getattr(core, "operator_token")\n',
+            "core/other_policy.py": names,
+            "core/operator_token2.py": "from brain.core.operator_token import OPERATOR_NAME\n",
+            "worker_x/a.py": "from brain.core.operator_token import OPERATOR_NAME\n",
+        },
+    )
+    assert {(v.path, v.line) for v in check_operator_token(root)} == {
+        ("brain/core/secret_binding_policy.py", 2),
+        ("brain/core/other_policy.py", 1),
+        ("brain/core/operator_token2.py", 1),
+        ("brain/worker_x/a.py", 1),
+    }
 
 
 PLATFORM_BAD = {
@@ -3512,9 +4423,9 @@ def test_config_rule_fails_on(tmp_path: Path, source: str) -> None:
 
 CONFIG_GOOD = (
     "from brain import __version__\n"
-    "from brain.core import fetch_header_policy\n"
+    "from brain.core import trusted_proxy_policy\n"
     "from brain.core.fetch_config import FetchAllow\n"
-    "import brain.core.embeddings_space\n"
+    "import brain.core.embeddings_config\n"
     "from . import __version__ as v\n"
 )
 
@@ -3707,3 +4618,101 @@ def test_connector_registry_rule_reports_file_and_line(tmp_path: Path) -> None:
             "imports brain.core.connector_api.get",
         )
     ]
+
+
+# M04-13: one import name per test module. A test directory without `__init__.py` makes pytest
+# (prepend import mode) import its modules as a top-level package named after the directory.
+TESTS_ROOT = Path(__file__).resolve().parent
+TEST_MODULE_GLOBS = ("test_*.py", "*_test.py")
+
+
+def _holds_test_module(directory: Path) -> bool:
+    return any(path.is_file() for glob in TEST_MODULE_GLOBS for path in directory.glob(glob))
+
+
+def check_test_package_parents(
+    root: Path, *, leaves: bool = True, parents: bool = True
+) -> list[str]:
+    """Paths of the missing `__init__.py` files of a test tree, sorted.
+
+    Every directory with a test module (a leaf), and every directory between it and `root`
+    (inclusive), needs one. A `__pycache__` or `fixtures` directory with no test module needs
+    none. `leaves` and `parents` switch each half off, for the mutation checks.
+    """
+    needed: set[Path] = set()
+    for directory in [root, *(p for p in root.rglob("*") if p.is_dir())]:
+        if "__pycache__" in directory.relative_to(root).parts or not _holds_test_module(directory):
+            continue
+        if leaves:
+            needed.add(directory)
+        if parents:
+            needed.update(p for p in directory.parents if p == root or root in p.parents)
+            needed.add(root)
+    return sorted(
+        str((d / "__init__.py").relative_to(root.parent))
+        for d in needed
+        if not (d / "__init__.py").is_file()
+    )
+
+
+def test_test_packages_have_parents() -> None:
+    assert check_test_package_parents(TESTS_ROOT) == []
+
+
+def _make_tests_tree(base: Path, files: tuple[str, ...]) -> Path:
+    root = base / "tests"
+    for rel in files:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    return root
+
+
+def test_test_package_check_accepts_a_complete_tree(tmp_path: Path) -> None:
+    root = _make_tests_tree(
+        tmp_path,
+        (
+            "__init__.py",
+            "connectors/__init__.py",
+            "connectors/web/__init__.py",
+            "connectors/web/test_a.py",
+            "connectors/web/fixtures/data.json",
+            "connectors/web/__pycache__/x.pyc",
+        ),
+    )
+    assert check_test_package_parents(root) == []
+
+
+def test_test_package_check_flags_a_missing_parent_two_levels_up(tmp_path: Path) -> None:
+    root = _make_tests_tree(
+        tmp_path,
+        ("__init__.py", "connectors/web/__init__.py", "connectors/web/test_a.py"),
+    )
+    assert check_test_package_parents(root) == ["tests/connectors/__init__.py"]
+    assert check_test_package_parents(root, parents=False) == []
+
+
+def test_test_package_check_flags_a_missing_leaf_init(tmp_path: Path) -> None:
+    root = _make_tests_tree(
+        tmp_path,
+        ("__init__.py", "connectors/__init__.py", "connectors/web/test_a.py"),
+    )
+    assert check_test_package_parents(root) == ["tests/connectors/web/__init__.py"]
+    assert check_test_package_parents(root, leaves=False) == []
+
+
+def test_test_package_check_flags_the_root_and_every_missing_file(tmp_path: Path) -> None:
+    root = _make_tests_tree(tmp_path, ("a/b/c_test.py", "x/test_y.py"))
+    assert check_test_package_parents(root) == [
+        "tests/__init__.py",
+        "tests/a/__init__.py",
+        "tests/a/b/__init__.py",
+        "tests/x/__init__.py",
+    ]
+
+
+def test_test_package_check_skips_directories_without_test_modules(tmp_path: Path) -> None:
+    root = _make_tests_tree(
+        tmp_path, ("__init__.py", "data/sample.txt", "fixtures/case.json", "helpers/h.py")
+    )
+    assert check_test_package_parents(root) == []

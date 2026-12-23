@@ -1,8 +1,9 @@
 """The cost of a scrape (M12-1 criterion 9, decision 7). Real PostgreSQL.
 
 200 sources and 200 000 ``sync_runs`` rows outside the window, seeded with ``generate_series``:
-the plan of each run query reads ``sync_runs`` through its index, never by a sequential scan, and a
-scrape under the default settings takes less than the operator timeout (the time is printed).
+the plan of each run query reads ``sync_runs`` through its own index, never by a sequential scan,
+and a scrape under the default settings takes less than the operator timeout (the time is
+printed).
 """
 
 from __future__ import annotations
@@ -18,6 +19,9 @@ from brain.operations import catalog_metrics as cm
 from tests.operations.support import NOW, AConn, build, operator
 
 pytestmark = pytest.mark.anyio
+
+# The index each query of ``cm.RUN_QUERIES`` reads: the window, then the last success of a kind.
+INDEXES = ("sync_runs_source_idx", "sync_runs_source_kind_idx")
 
 
 async def seed(conn: AConn) -> None:
@@ -55,8 +59,7 @@ async def test_run_queries_never_scan_sync_runs_sequentially(db_url: str, aconn:
         "abandoned": cm.ABANDONED,
         "kinds": list(cm.RUN_KINDS),
     }
-    assert len(cm.RUN_QUERIES) == 2
-    for query in cm.RUN_QUERIES:
+    for query, index in zip(cm.RUN_QUERIES, INDEXES, strict=True):
         cursor = await aconn.execute("EXPLAIN (FORMAT JSON) " + query, params)
         row = await cursor.fetchone()
         assert row is not None
@@ -65,7 +68,7 @@ async def test_run_queries_never_scan_sync_runs_sequentially(db_url: str, aconn:
         on_runs = [n for n in scans if n.get("Relation Name") == "sync_runs"]
         assert on_runs, query  # the control: the query reads sync_runs
         assert not [n for n in on_runs if n["Node Type"] == "Seq Scan"], query
-        assert {n.get("Index Name") for n in on_runs} == {"sync_runs_source_idx"}
+        assert {n.get("Index Name") for n in on_runs} == {index}
 
 
 async def test_a_scrape_takes_less_than_the_operator_timeout(

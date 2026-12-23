@@ -11,18 +11,28 @@ reaches is listed, each with collection ``share``, a path and a revision:
 
 Each external id is listed once: a hard link under the first path in walk order (decision 2), and
 for ids that collide across volumes an ``available`` entry wins over a ``skipped`` one.
+
+Before the walk the root guard runs (``root_guard``, ``docs/work/M04-8.md`` decision 6): an empty or
+untrusted root while the source's known items hold a live item fails the call, so reconcile
+deletes nothing; a view that cannot answer fails it too.
 """
 
 from __future__ import annotations
 
 from contextlib import aclosing
 
-from brain.connectors.files import links_policy, names_policy, scan_calc
+from brain.connectors.files import links_policy, names_policy, root_guard, scan_calc
 from brain.connectors.files.backend import ShareBackend
 from brain.connectors.files.config_policy import ShareConfig
 from brain.connectors.files.scan import assess
 from brain.connectors.files.walk import Visit, WalkStats, walk
-from brain.core.connector_api import DiscoveredCollection, DiscoveredItem, Discovery, ItemRef
+from brain.core.connector_api import (
+    DiscoveredCollection,
+    DiscoveredItem,
+    Discovery,
+    ItemRef,
+    KnownItems,
+)
 
 COLLECTION_ID = "share"
 
@@ -54,7 +64,10 @@ async def _discovered(
     return _item(visit, path, assessed.revision, None)
 
 
-async def discover(backend: ShareBackend, config: ShareConfig, max_bytes: int) -> Discovery:
+async def discover(
+    backend: ShareBackend, config: ShareConfig, max_bytes: int, known: KnownItems
+) -> Discovery:
+    await root_guard.check(backend, known)
     items: dict[str, DiscoveredItem] = {}
     async with aclosing(walk(backend, (), WalkStats())) as visits:
         async for visit in visits:

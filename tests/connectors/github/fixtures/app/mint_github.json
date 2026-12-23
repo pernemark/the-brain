@@ -1,0 +1,17 @@
+{
+  "synthetic": true,
+  "exchanges": [
+    {
+      "method": "POST",
+      "url": "https://api.github.com/app/installations/2002/access_tokens",
+      "status": 201,
+      "headers": [
+        [
+          "Content-Type",
+          "application/json; charset=utf-8"
+        ]
+      ],
+      "body": "{\"token\": \"synthetic-installation-token-0001\", \"expires_at\": \"2027-01-15T09:00:00Z\", \"permissions\": {\"metadata\": \"read\", \"contents\": \"read\"}, \"repository_selection\": \"all\"}"
+    }
+  ]
+}

@@ -18,7 +18,7 @@ from tests.test_architecture import IO_MODULES, under
 
 PACKAGE = "brain.extraction"
 ROOT = Path(__file__).resolve().parents[2] / "src" / "brain" / "extraction"
-ASYNCIO_MODULES = ("extractor_guard.py", "fake_extractor.py")
+ASYNCIO_MODULES = ("extractor_guard.py", "fake_extractor.py", "slices.py")
 FORBIDDEN_CALLS = ("open", "print", "input", "eval", "exec", "compile")
 DYNAMIC_IMPORTS = ("__import__", "import_module")
 ALLOWED_BRAIN = (
@@ -29,6 +29,27 @@ ALLOWED_BRAIN = (
     "brain.core.content_store.validate_hash",
 )
 ABSTRACT_MODULES = ("collections.abc", "typing", "numbers", "abc")
+# The modules that do I/O (M07-2), each with what it may import beyond the list above. Every other
+# module stays pure. None of these may import brain.permissions, brain.search or brain.connectors.
+IO_ALLOWED: dict[str, tuple[str, ...]] = {
+    "adapters.py": ("brain.config.Settings",),
+    "extract_job.py": (
+        "psycopg",
+        "brain.core.engine_env.Env",
+        "brain.core.job_registry.AFTER_RUN",
+        "brain.core.job_types.Job",
+        "brain.core.pipeline_trigger.trigger_payload",
+    ),
+    "extraction_store.py": ("psycopg",),
+    # M07-4: the one module that talks to the Tika service.
+    "tika_extractor.py": ("httpx", "logging", "brain.core.library_logs.quiet_library_logs"),
+    "records.py": (
+        "psycopg",
+        "brain.core.content_store.BlobNotFound",
+        "brain.core.content_store.ContentIntegrityError",
+        "brain.core.content_store.ContentStore",
+    ),
+}
 
 
 class Violation(NamedTuple):
@@ -78,6 +99,8 @@ def called(node: ast.Call) -> str:
 def import_problem(path: Path, name: str | None) -> str | None:
     if name is None:
         return "dynamic import without a literal name"
+    if any(under(name, ok) for ok in IO_ALLOWED.get(path.name, ())):
+        return None
     if under(name, "brain"):
         return None if any(under(name, ok) for ok in ALLOWED_BRAIN) else f"imports {name}"
     if under(name, "asyncio") and path.name in ASYNCIO_MODULES:
@@ -260,6 +283,33 @@ def test_the_failure_names_the_line(tmp_path: Path) -> None:
     assert [(v.path, v.line) for v in found] == [("document.py", 3)]
 
 
+@pytest.mark.parametrize(
+    ("name", "source", "passes"),
+    [
+        ("records.py", "import psycopg\n", True),
+        ("extraction_store.py", "import psycopg\n", True),
+        ("document.py", "import psycopg\n", False),
+        ("adapters.py", "from brain.config import Settings\n", True),
+        ("adapters.py", "import psycopg\n", False),
+        ("extract_job.py", "from brain.core.engine_env import Env\n", True),
+        ("extract_job.py", "from brain.permissions import evaluator\n", False),
+        ("extract_job.py", "from brain.search import x\n", False),
+        ("extract_job.py", "from brain.connectors import x\n", False),
+        ("records.py", "from brain.core.content_store import hash_bytes\n", True),
+        ("records.py", "from brain.core.engine_env import Env\n", False),
+        ("extraction_store.py", "import os\n", False),
+    ],
+)
+def test_each_io_module_has_its_own_allowance(
+    name: str, source: str, passes: bool, tmp_path: Path
+) -> None:
+    assert (synthetic(tmp_path, source, name) == []) is passes
+
+
+def test_the_io_allowances_name_real_modules() -> None:
+    assert {name for name in IO_ALLOWED if not (ROOT / name).is_file()} == set()
+
+
 def test_asyncio_is_allowed_only_in_the_guard_and_the_fake(tmp_path: Path) -> None:
     assert synthetic(tmp_path, "import asyncio\n", "extractor_guard.py") == []
     assert synthetic(tmp_path, "import asyncio\n", "fake_extractor.py") == []
@@ -273,3 +323,30 @@ def test_asyncio_is_imported_by_no_other_real_module() -> None:
         names = [name for name, _ in imported_names(tree) if name and under(name, "asyncio")]
         if names:
             assert path.name in ASYNCIO_MODULES, path.name
+
+
+# M07-4 decision 1: the only module that may import each of these.
+PARSER_OR_NETWORK_OWNERS = {"tika_xhtml.py": "defusedxml", "tika_extractor.py": "httpx"}
+
+
+def test_no_module_imports_an_html_or_xml_parser_or_the_network() -> None:
+    banned = (
+        "html.parser",
+        "xml",
+        "xmlrpc",
+        "defusedxml",
+        "lxml",
+        "socket",
+        "urllib",
+        "http",
+        "httpx",
+    )
+    found = [
+        (path.name, name)
+        for path in ROOT.rglob("*.py")
+        for name, _ in imported_names(ast.parse(path.read_text(encoding="utf-8")))
+        if name
+        and any(under(name, parser) for parser in banned)
+        and not under(name, PARSER_OR_NETWORK_OWNERS.get(path.name, "-"))
+    ]
+    assert found == []

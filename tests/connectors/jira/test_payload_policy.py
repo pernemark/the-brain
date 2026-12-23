@@ -17,20 +17,6 @@ import json
 from pathlib import Path
 
 import pytest
-from tests.connectors.jira.builders import (
-    G,
-    actors,
-    at,
-    comment,
-    group,
-    lookup,
-    membership,
-    principals,
-    project,
-    request,
-    role_vis,
-)
-from tests.connectors.jira.cases import payloads
 
 from brain.connectors.jira import (
     NO_VISIBILITY,
@@ -47,6 +33,20 @@ from brain.connectors.jira import (
     with_users,
 )
 from brain.core.connector_api import PermissionUnknown
+from tests.connectors.jira.builders import (
+    G,
+    actors,
+    at,
+    comment,
+    group,
+    lookup,
+    membership,
+    principals,
+    project,
+    request,
+    role_vis,
+)
+from tests.connectors.jira.cases import payloads
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PARSERS = {

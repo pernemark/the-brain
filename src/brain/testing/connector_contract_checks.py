@@ -68,6 +68,7 @@ class Checks:
         self.revisions: dict[tuple[str, str], str] = {}
         self.collections_named: dict[str, str] = {}  # collection id -> an item that named it
         self.collection_of: dict[str, str | None] = {}  # item -> its last non-deleted collection
+        self.ref_of: dict[str, ItemRef] = {}  # item -> its last non-deleted ref
         self.fetched = 0
         self.evidence = 0
         self.permission_unknown = 0
@@ -113,6 +114,7 @@ class Checks:
             self.last_kind[external_id] = change.kind
             if change.kind != "deleted":
                 self.collection_of[external_id] = change.collection_id
+                self.ref_of[external_id] = change.ref
                 if change.collection_id is not None:
                     self.collections_named.setdefault(change.collection_id, external_id)
 
@@ -125,22 +127,34 @@ class Checks:
 
     async def item(self, connector: Connector, step: Step, change: Change) -> None:
         if change.kind == "deleted":
-            await self._deleted(connector, change.ref)
-            await self.permissions(connector, step, change.external_id, deleted=True)
+            await self._deleted(connector, step, change.ref)
+            await self.permissions(connector, step, change.ref, deleted=True)
             return
         await self.fetch(connector, step, change.ref)
-        await self.permissions(connector, step, change.external_id, deleted=False)
+        await self.permissions(connector, step, change.ref, deleted=False)
 
-    async def _deleted(self, connector: Connector, ref: ItemRef) -> None:
+    async def stated(self, connector: Connector, step: Step, external_id: str) -> None:
+        """Evidence the step states for an item it does not report: read with the item's last
+        reported ref, as the engine holds it, or the bare id if it was never reported."""
+        ref = self.ref_of.get(external_id) or ItemRef(external_id)
+        await self.permissions(connector, step, ref, deleted=False)
+
+    async def _deleted(self, connector: Connector, step: Step, ref: ItemRef) -> None:
+        """Rule ``deleted-not-present``: ``fetch`` raises ``ItemGone``, or ``ItemDenied`` where
+        this step lists the id in ``denied``."""
         label = self.label(ref.external_id)
+        accepted: tuple[type[ConnectorError], ...] = (ItemGone,)
+        names = "ItemGone"
+        if ref.external_id in step.denied:
+            accepted, names = (ItemGone, ItemDenied), "ItemGone or ItemDenied"
         try:
             await connector.fetch(self.source, ref)
-        except ItemGone:
+        except accepted:
             return
         except Exception:
             raise ContractFailure(
                 "deleted-not-present",
-                f"fetch of deleted {label} raised an exception other than ItemGone",
+                f"fetch of deleted {label} raised an exception other than {names}",
             ) from None
         raise ContractFailure("deleted-not-present", f"deleted {label} was fetched as present")
 
@@ -222,11 +236,12 @@ class Checks:
         self.fetched += 1
 
     async def permissions(
-        self, connector: Connector, step: Step, external_id: str, *, deleted: bool
+        self, connector: Connector, step: Step, ref: ItemRef, *, deleted: bool
     ) -> None:
+        external_id = ref.external_id
         label = self.label(external_id)
         try:
-            evidence = await connector.permissions(self.source, ItemRef(external_id))
+            evidence = await connector.permissions(self.source, ref)
         except PermissionUnknown:
             if external_id in step.principals and external_id not in step.unknown:
                 # The step states this item's principals: unknown is no way to skip them.

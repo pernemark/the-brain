@@ -17,6 +17,9 @@ or a tombstone is counted in no state. The asset's collection is copied from the
 moment of writing, and ``updated_at`` moves only when the state or the reason changes. The time is
 the engine's injected clock, never the database's.
 
+``finish_pass`` keeps a second, per-source record: whether the latest finished pass of the source
+observed all of it (``coverage_sources``).
+
 ``counts`` is **operator-only and unfiltered**: it counts every live asset of a source whatever
 its permission evidence says, so it must never be served to a caller. Counts for callers are
 filtered per asset by ``brain.permissions`` (M03-4, ADR 0003 rule 2) and never read this module or
@@ -86,6 +89,28 @@ async def record(
     return final
 
 
+async def finish_pass(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, partial: bool, now: datetime
+) -> None:
+    """Keep the outcome of the source's latest finished pass (sync or reconcile): whether it was
+    partial. A source with no row has finished no pass, and reads as partial.
+
+    Only inside the transaction that finishes the pass, which holds the source's
+    ``sync_checkpoints`` row lock; this is the one writer of the note.
+    """
+    if conn.info.transaction_status != TransactionStatus.INTRANS:
+        raise CoverageError("coverage is written inside the transaction of the catalog change")
+    stamp = to_utc(now)
+    if stamp is None:
+        raise CoverageError("the time of a coverage change must be timezone-aware")
+    await conn.execute(
+        "INSERT INTO coverage_sources (source_id, partial, finished_at) VALUES (%s, %s, %s) "
+        "ON CONFLICT (source_id) DO UPDATE SET partial = EXCLUDED.partial, "
+        "finished_at = EXCLUDED.finished_at",
+        (source_id, partial, stamp),
+    )
+
+
 async def _current(conn: psycopg.AsyncConnection[Any], asset_id: UUID) -> Coverage | None:
     cursor = await conn.execute(
         "SELECT state, reason FROM coverage_items WHERE asset_id = %s", (asset_id,)
@@ -98,7 +123,8 @@ async def _current(conn: psycopg.AsyncConnection[Any], asset_id: UUID) -> Covera
 class CollectionCounts:
     """The live assets of one collection of a source (``collection_id`` None: no collection) by
     state. ``total`` counts live assets, not rows: ``states_sum`` is less when an asset has no
-    row."""
+    row. ``retired`` says that the collection is retired, or that its row is missing (unknown, D5):
+    its items are still counted (D9), as they were at the retire."""
 
     collection_id: UUID | None
     discovered: int
@@ -108,6 +134,7 @@ class CollectionCounts:
     skipped: int
     failed: int
     total: int
+    retired: bool
 
     @property
     def states_sum(self) -> int:
@@ -121,11 +148,14 @@ async def counts(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> list[Co
     live asset is counted whatever its permission evidence says. It is never a caller's answer;
     caller-facing counts are filtered per asset by ``brain.permissions`` (M03-4)."""
     cursor = await conn.execute(
-        "SELECT collection_id, discovered, indexed, stale, denied, skipped, failed, total "
-        "FROM coverage_counts WHERE source_id = %s ORDER BY collection_id NULLS FIRST",
+        "SELECT v.collection_id, v.discovered, v.indexed, v.stale, v.denied, v.skipped, v.failed, "
+        "v.total, v.collection_id IS NOT NULL AND (c.id IS NULL OR c.retired_at IS NOT NULL) "
+        "FROM coverage_counts v LEFT JOIN collections c "
+        "ON c.id = v.collection_id AND c.source_id = v.source_id "
+        "WHERE v.source_id = %s ORDER BY v.collection_id NULLS FIRST",
         (source_id,),
     )
     return [
-        CollectionCounts(None if row[0] is None else UUID(str(row[0])), *(int(n) for n in row[1:]))
+        CollectionCounts(None if row[0] is None else UUID(str(row[0])), *row[1:])
         for row in await cursor.fetchall()
     ]

@@ -45,7 +45,12 @@ def columns(conn: Conn, table: str) -> list[str]:
 
 
 def test_the_sync_tables_have_the_specified_columns(pg_conn: Conn) -> None:
-    assert columns(pg_conn, "sync_checkpoints") == ["source_id", "checkpoint", "updated_at"]
+    assert columns(pg_conn, "sync_checkpoints") == [
+        "source_id",
+        "checkpoint",
+        "updated_at",
+        "pass_partial",  # migration 0018 (M10-10)
+    ]
     assert columns(pg_conn, "sync_runs") == [
         "id",
         "source_id",
@@ -55,6 +60,7 @@ def test_the_sync_tables_have_the_specified_columns(pg_conn: Conn) -> None:
         "finished_at",
         "status",
         "counts",
+        "job_attempt",  # migration 0010 (M12-9)
     ]
 
 

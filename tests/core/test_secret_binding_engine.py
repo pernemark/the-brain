@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -44,6 +45,7 @@ def secrets_dir(tmp_path: Path) -> Path:
     (directory / "a_token").write_text(A_VALUE + "\n")
     (directory / "b_token").write_text(B_VALUE + "\n")
     (directory / "database_password").write_text("synthetic-platform-value\n")
+    (directory / "operator_token").write_text("synthetic-operator-token-" + "0" * 32 + "\n")
     return directory
 
 
@@ -103,8 +105,11 @@ async def test_the_engine_source_has_no_default_bound(secrets_dir: Path) -> None
     """Mutation 5: a default for ``bound`` lets this call build a reader."""
     from brain.config import Settings
 
+    settings = Settings(secrets_dir=secrets_dir)
     with pytest.raises(TypeError):
-        secret_refs.file_secret_reader(Settings(secrets_dir=secrets_dir))  # type: ignore[call-arg]
+        secret_refs.file_secret_reader(settings, source_id=uuid4())  # type: ignore[call-arg]
+    with pytest.raises(TypeError):  # M13-2 decision 3: nor one that does not know its source
+        secret_refs.file_secret_reader(settings, bound=frozenset())  # type: ignore[call-arg]
 
 
 # --- criterion 5: fail closed -------------------------------------------------------------------
@@ -137,21 +142,22 @@ async def test_a_configuration_change_voids_the_binding_until_bound_again(
         assert probe(rig).outcomes == [REFUSED, "read:" + A_VALUE]
 
 
+@pytest.mark.parametrize("platform_name", ["database_password", "operator_token"])
 async def test_a_bound_platform_name_is_never_read(
-    engine_url: str, secrets_dir: Path, file_reads: list[str]
+    engine_url: str, secrets_dir: Path, file_reads: list[str], platform_name: str
 ) -> None:
-    """(c) A row bypassing ``bind`` names ``database_password``, which the configuration
+    """(c) A row bypassing ``bind`` names a platform secret, which the configuration
     references: refused, and ``read_secret_file`` is never called for it."""
     async with probe_rig(engine_url, secrets_dir) as rig:
-        digest = await configure(rig, {**CONFIG, "credential_ref": "database_password"})
-        await force_binding(rig, digest, "database_password", "b_token")
+        digest = await configure(rig, {**CONFIG, "credential_ref": platform_name})
+        await force_binding(rig, digest, platform_name, "b_token")
         await rig.sync()
         assert probe(rig).outcomes == [REFUSED]
         source = probe(rig).sources[0]
         with pytest.raises(SecretUnavailable):
-            source.secrets._read("database_password")
+            source.secrets._read(platform_name)
         assert source.secrets.read("b_token").reveal() == B_VALUE
-        assert "database_password" not in file_reads
+        assert platform_name not in file_reads
 
 
 async def test_the_settings_named_platform_secret_is_never_a_source_secret(

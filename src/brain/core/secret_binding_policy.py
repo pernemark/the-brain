@@ -16,6 +16,14 @@ under its ``*_ref`` keys that are also in a *current* binding, less the platform
 (referenced & bound - platform). No binding, an outdated binding or a binding that cannot be read
 gives nothing (spec D5: fail closed).
 
+Two directories (``docs/work/M13-2.md``). A name is a file the operator placed in
+``BRAIN_SECRETS_DIR``, or a credential the operator entered in the console, stored in
+``BRAIN_SOURCE_SECRETS_DIR`` under the reserved name ``ui.<source id>.<field>``. The rule above is
+the same for both, with one addition: a reserved name that is not the binding's own source's is
+never effective, so neither a configuration nor a binding row gives a source another source's
+entered credential. Storing a new value under a bound name changes no name and no configuration,
+so the binding stays current and the next job reads the new value.
+
 Timing. The engine reads the binding at the start of each job, with the source row. An unbind or a
 configuration change takes effect at the next job; a job already running keeps its reader, and a
 connector may hold a value it already read. Rotating the credential at its source is the
@@ -31,10 +39,18 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from brain.core.source_secret_names_policy import is_foreign
+
 # Every name the platform reads with `brain.config.read_secret` (an architecture rule keeps this
-# complete): the database password and the content store's two keys. Never a source's secret.
+# complete): the database password, the content store's two keys and the operator listener's token
+# (`brain.core.operator_token`). Never a source's secret.
 PLATFORM_SECRET_NAMES: frozenset[str] = frozenset(
-    {"database_password", "content_store_access_key", "content_store_secret_key"}
+    {
+        "database_password",
+        "content_store_access_key",
+        "content_store_secret_key",
+        "operator_token",
+    }
 )
 MAX_BOUND_NAMES = 64
 
@@ -95,10 +111,12 @@ def effective_names(
     settings_named: str | None = None,
 ) -> frozenset[str]:
     """Referenced & bound - platform names (:func:`platform_secret_names`, the settings-named
-    credential included); empty when there is no binding or it is outdated."""
+    credential included) - reserved names that are not the binding's own source's; empty when there
+    is no binding or it is outdated."""
     if binding is None or not is_current(binding, current_digest):
         return frozenset()
-    return (referenced & binding.names) - platform_secret_names(settings_named)
+    usable = (referenced & binding.names) - platform_secret_names(settings_named)
+    return frozenset(name for name in usable if not is_foreign(name, binding.source_id))
 
 
 def binding_state(

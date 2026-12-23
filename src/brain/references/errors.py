@@ -3,9 +3,27 @@ a target or a candidate (spec D11)."""
 
 from __future__ import annotations
 
-# The reasons a whole document is refused. Empty in M09-3, which never refuses a document;
-# M09-4 adds the first.
-REFUSAL_REASONS: frozenset[str] = frozenset()
+# The reasons a whole document is refused. M09-3 never refuses a document; M09-4 (POM files)
+# adds the first, M09-5 (OpenAPI documents) the YAML and OpenAPI ones, M09-7 (SCIP) `not_protobuf`.
+REFUSAL_REASONS: frozenset[str] = frozenset(
+    {
+        "too_large",
+        "not_xml",
+        "dtd",
+        "not_a_pom",
+        "too_deep",
+        "too_many_elements",
+        "not_yaml",
+        "alias",
+        "not_openapi",
+        "duplicate_key",
+        "not_text",
+        "not_sql",
+        "too_many_tokens",
+        "too_many_statements",
+        "not_protobuf",
+    }
+)
 
 
 class InvalidReference(ValueError):

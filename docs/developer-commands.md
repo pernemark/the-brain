@@ -22,6 +22,45 @@ curl -s localhost:8000/healthz                     # {"status":"ok"}
 Defaults: `BRAIN_HTTP_HOST=127.0.0.1` (set `0.0.0.0` in a container), `BRAIN_HTTP_PORT=8000`, `BRAIN_LOG_LEVEL=INFO`,
 `BRAIN_SECRETS_DIR=/run/secrets`. Logs are one JSON object per line on stdout.
 
+## Entered source credentials (M13-2)
+
+A credential the operator enters in the console is one file, `ui.<source id>.<field>`, in the directory
+`BRAIN_SOURCE_SECRETS_DIR` (`brain.core.source_secrets` writes it, mode 0640). Unset by default: nothing can be stored or read
+there, and the secrets in `BRAIN_SECRETS_DIR` still work.
+
+- The path must be absolute, and must not be `BRAIN_SECRETS_DIR`, inside it or around it: checked at start-up as configured,
+  and at each use with symlinks resolved. The platform never creates the directory.
+- The console and the worker share it. The worker mounts it read-only and reads the files through their group; the read API
+  and the MCP server never mount it. The directory must be neither world-readable nor world-writable (for example mode 2770,
+  owned by the console's user, with a group both are in).
+- Every name that starts with `ui.` is reserved: it is never read from `BRAIN_SECRETS_DIR`, and no other name is read from
+  `BRAIN_SOURCE_SECRETS_DIR`. A source reads only names that hold its own id, and only while the operator's binding of the
+  current configuration holds them. No symlink in the directory is followed.
+- The files are not encrypted by the platform; the volume's encryption is the deployment's. Deleting one does not erase the
+  medium: revoke a credential by rotating it at its source.
+
+## Operator token (M13-3)
+
+The operator listener accepts one bearer token, the content of the file `operator_token` in `BRAIN_SECRETS_DIR`
+(`brain.core.operator_token`; M13-7 wires it into the operator process, and nothing else accepts it).
+
+```bash
+(umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_token")            # create
+(umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_token.new") &&
+  mv "$BRAIN_SECRETS_DIR/operator_token.new" "$BRAIN_SECRETS_DIR/operator_token"     # rotate
+```
+
+- 32 to 4096 characters of `A-Z a-z 0-9 . _ ~ + / -`, then optional `=`; one trailing newline is removed. Always use a random
+  value: the length check does not prove that a token is hard to guess. The process's user must be able to read the file.
+- The file is read on every request, so a new token works, and the old one stops, at the next request, without a restart.
+  Deleting the file locks everyone out. Where the file is mounted alone (not its directory), a rename outside is not seen until
+  the mount is renewed.
+- A missing, empty, unreadable, short, long or malformed file refuses every request. The log then has one warning, `operator token
+  not usable`, with `reason` `unavailable` (missing, unreadable, not UTF-8 or empty) or `malformed` (length or characters).
+- The token alone gives no access. `BRAIN_OPERATOR_IDENTITIES` must list `operator`, and the service identity `operator` must exist,
+  enabled and empty: no principals and no sources (M13-7 adds the command that creates it).
+- The name is a platform secret: no source can bind or read it.
+
 ## Database and migrations
 
 The service reads PostgreSQL settings from `BRAIN_DATABASE_HOST` (default `127.0.0.1`), `BRAIN_DATABASE_PORT` (5432),
@@ -117,6 +156,65 @@ it with `pipeline_trigger.trigger_payload(job)`. Rules every registered handler 
 The worker records a failure by class name only if it is an ASCII identifier of at most 100 characters (the rule of the guards), else
 `Exception`. A `BaseExceptionGroup` holding `KeyboardInterrupt` or `SystemExit` records nothing and leaves `worker.run` as the same object.
 
+## Worker (M04-12)
+
+`python -m brain.worker` is the second process of the image (the first is `python -m brain.api`). It runs `brain.core.engine.serve`
+(the scheduler, the worker and the queue maintenance) with every connector type of `src/brain/worker/connectors.py` and every
+pipeline job handler of `src/brain/worker/registry.py`. It takes no arguments; settings come from `BRAIN_*` variables and secrets
+from files in `BRAIN_SECRETS_DIR`, as for the API. In the dev stack it is the Compose `worker` service (M08-10, below); run it by
+hand against the dev stack or your own test services, with the migrations applied:
+
+```bash
+# DIR holds database_password, content_store_access_key and content_store_secret_key (copies of the dev stack's
+# secrets/postgres_password, s3_access_key and s3_secret_key; mode 0600, outside the repository)
+BRAIN_SECRETS_DIR=DIR BRAIN_DATABASE_PORT=5432 BRAIN_CONTENT_STORE_ENDPOINT=http://127.0.0.1:8333 \
+  uv run python -m brain.worker                  # logs worker_started; Ctrl-C (SIGINT) or SIGTERM stops it
+```
+
+The worker's tests (`tests/worker/`) need `BRAIN_TEST_DATABASE_URL` (with a password) and the `BRAIN_TEST_S3_*` variables; they
+run `python -m brain.worker` in subprocesses against a database of their own.
+
+Start-up (`brain.worker.composition.run`) takes these steps in order: configure logging; `engine.check_pool`; build and cache the
+fetch layer's TLS context from `BRAIN_FETCH_CA_FILE` (`fetch_transport.tls_context`); register the connectors; open the database;
+build the content store and the `Env`; build the job handlers (`registry.job_handlers`) and check them with the core's registry; run
+`engine.serve`. One `AsyncExitStack` owns the database and every resource a registration puts on it, and closes them in reverse
+order on any return or error. A failure in the pool, CA bundle, connector or job handler step stops the start before any job is
+leased, as `StartupRefused` with a fixed message and no chained exception (the original's type name only, at `DEBUG`).
+
+| Exit | When | Log (`msg`, with its fields) |
+|---|---|---|
+| 0 | a clean stop: the first SIGTERM or SIGINT stops leasing and lets running jobs finish | `worker_stopping` (`signal`), then `worker_stopped` |
+| 1 | a second signal cancels the running jobs (they stay `running` until their lease expires, then run again) | `worker_cancelled` |
+| 1 | any other error | `worker_crashed` (`error_type`: the exception's type name only) |
+| 2 | a start-up refusal | `worker_startup_refused` (`code`: `pool_too_small`, `fetch_ca_file`, `connector_registration` or `job_registration`) |
+| 2 | invalid settings (stderr names the keys and fixed messages, never a value) or any argument (a usage line on stderr) | none |
+
+The `pool_too_small` message names `BRAIN_DATABASE_POOL_MAX` or `BRAIN_WORKER_CONCURRENCY`; the `fetch_ca_file` message names
+`BRAIN_FETCH_CA_FILE` only, never the path, the file's content or the TLS library's text.
+
+Registering (two shared files, one line per item; each item declares the file it changes as `shared`):
+
+- **A connector** (M04-5, M04-8, M05-6, M06-3, M06-7): the package's module `brain.connectors.<name>.connector` defines
+  `CONNECTOR_TYPE: str` and a module-level `def factory()` (a `connector_api.ConnectorFactory`); the item imports that module in
+  `src/brain/worker/connectors.py` and adds `(<module>.CONNECTOR_TYPE, <module>.factory)` to `CONNECTORS`, in alphabetical order of
+  the type. A module with `CONNECTOR_TYPE` and no `factory` is not ready and is not registered.
+- **A pipeline job handler** (M07-2, M08-3, M08-5, M09-8, M09-9, M12-4): the module defines `JOB_KIND: str` and `JOB_AFTER`; the
+  item imports it in `src/brain/worker/registry.py` and adds one block to `job_handlers(env, resources)` that builds the handler's
+  dependencies from `env.settings`, puts every closable resource on `resources`, opens no connection while building, and returns
+  `JobHandler(kind=module.JOB_KIND, handler=..., after=module.JOB_AFTER)`.
+
+`tests/worker/test_connector_registrations.py` and `tests/worker/test_job_registrations.py` scan the tree with `ast` and fail when a
+module with a factory or a `JOB_KIND` is not registered, or a registration names a module without one.
+
+`BRAIN_PERMISSION_FRESHNESS__confluence` (seconds, `permission_freshness` of the type) must not exceed the reconcile interval of
+any `confluence` source: restriction, space-permission and move changes make no new version, so only reconcile observes them.
+
+`BRAIN_PERMISSION_FRESHNESS__github` must not exceed the reconcile interval of any `github` source: a permission-only change
+is observed by the `permissions()` reads of reconcile, not by `changes`.
+
+`BRAIN_PERMISSION_FRESHNESS__jira` must not exceed the reconcile interval of any `jira` source: deletions, moves out and
+permission-only changes are observed by reconcile only.
+
 ## Fetch layer (outbound HTTP)
 
 Connectors reach the network only through `Source.fetcher` (M04-1, `brain.core.connector_api.Fetcher`): every hop's URL, port and
@@ -142,6 +240,51 @@ link-local IPv4 address. List exact, narrow networks only.
 The layer ignores every proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `.netrc`. Tests use
 `brain.testing.fake_fetch` (`replay_fetcher`, `ReplayTransport`, `FakeResolver`): recorded exchanges, synthetic names, no network.
 
+## Local roots
+
+`BRAIN_LOCAL_ROOTS` (M04-16) is the operator's list of local directories a connector may open: a JSON list of at most 64
+absolute paths, for example `["/srv/share","/data/files"]`. Unset or `[]` (the default) allows no local root, so a
+file-share source with a local root cannot run until the operator sets the list (the file-share connector checks it, M04-10). Every
+`Source` carries the list (`source.local_roots`), whatever its type; a connector that opens a local path from its
+configuration calls `source.local_roots.check(path)` first. A path is allowed only if it equals an entry or lies under it,
+segment by segment (`/srv/share` allows `/srv/share/a`, not `/srv/shared`). The comparison is byte-exact and case-sensitive,
+with no Unicode normalisation and no symbolic link resolved, so write each entry exactly as the configured roots spell it.
+
+Each entry must be the real path of a directory: no symbolic link anywhere along it (the connector refuses to open a root
+reached through one), no trailing `/`, no empty, `.` or `..` segment, not `/`. An invalid entry stops the service at
+start-up, and the error names the entry's position, never its value. The list is one list for every source: it does not
+keep one source out of another source's directory, so only the operator writes source configurations.
+
+The file-share connector checks its `root` with exactly the configured string before any I/O on it, on every call: a
+root outside the list fails `discover`, `changes` and `fetch` with `LocalRootRefused` (the run records the class) and
+gives no permission evidence. It also refuses a mount point below the allowed root (M04-10 decision 3): the *covering*
+allowed root of a configured root is its shortest prefix the list allows, and every directory from it down to the root
+must be on the covering root's device and mount (a bind mount of the same filesystem counts as another mount); otherwise
+the root is "root unavailable". **Nested roots:** when the list holds both `/srv` and `/srv/share` and `/srv/share` is a
+separate mount, a root under `/srv/share` is refused, because its covering root is `/srv`. List only the inner root
+(`/srv/share`) for a share on its own mount; a root that is itself a mount point works when it is listed itself.
+
+## Git mirror store
+
+Git-backed connectors keep one bare mirror per repository through `Source.mirrors` (M05-7, `brain.core.connector_api.MirrorStore`).
+Only `brain/core/git_process.py` starts `git`: an explicit argument list and environment, no shell, no hooks, no system or
+global configuration, credentials only in the child's environment, and connections only to the addresses `Fetcher.pin`
+checked (`http.curloptResolve`). Settings:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_GIT_MIRROR_DIR` | none | Absolute mirror root (a volume). Unset: no store, and a sync is refused |
+| `BRAIN_GIT_BINARY` | `/usr/bin/git` | Absolute path of `git` 2.37 or later (never looked up in `PATH`) |
+| `BRAIN_GIT_TIMEOUT_SECONDS` | `900` | Wall-clock bound of one Git process (at most 7200); its process group is killed after it |
+| `BRAIN_GIT_LOCK_TIMEOUT_SECONDS` | `60` | Wait for a mirror's lock (at most 600) |
+| `BRAIN_GIT_MAX_MIRROR_BYTES` | `4294967296` | Size bound of one mirror, received pack included (1 MiB to 1 TiB) |
+| `BRAIN_GIT_MAX_PROCESSES` | `2` | Git processes at once in one worker process (1 to 16) |
+
+Remote HTTP(S) hosts follow `BRAIN_FETCH_ALLOW`, `BRAIN_FETCH_PORTS` and `BRAIN_FETCH_CA_FILE`. The Git tests
+(`tests/core/test_git_*.py`) need `git` 2.37 or later at `/usr/bin/git`: without it they skip locally and fail with `CI=true`.
+They serve repositories from `127.0.0.1` (`git http-backend` behind TLS from `trustme`) and never reach the network;
+`brain.testing.fake_git` builds synthetic repositories and a local transport.
+
 ## Embeddings
 
 Vectors come from one operator-configured HTTP service (`brain.core.embeddings` is the port and its guard `embed`,
@@ -159,6 +302,90 @@ endpoint; with the optional `BRAIN_EMBEDDINGS_QUERY_PREFIX` and `BRAIN_EMBEDDING
 
 Tests need no service: `brain.testing.embeddings_stand_in.EmbeddingsStandIn` serves the same interface on `127.0.0.1` with
 scripted faults, and `tests/core/test_embedder_contract.py` runs one contract against the fake and the adapter over it.
+
+## Search index (M08-3)
+
+The `index` job writes each source's documents to OpenSearch (`brain.search`). There is no credential or TLS setting yet: with
+its security plugin on, or outside a private network, OpenSearch is not supported.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_SEARCH_URL` | `http://127.0.0.1:9200` | `http` or `https` base URL; no user, path, query or fragment |
+| `BRAIN_SEARCH_INDEX` | `brain-documents` | Alias of the document index (`[a-z][a-z0-9-]{0,62}`); each physical index is `<alias>-m1-<space key or kw>-g<UTC time><6 hex>`, never reused |
+| `BRAIN_SEARCH_TIMEOUT_SECONDS` | `30` | Each request (more than 0, at most 300) |
+| `BRAIN_SEARCH_INDEX_REPLICAS` | `1` | Replicas of an index the service creates (0 to 5; 0 on a single node) |
+
+### Rebuilding the document index (M08-9)
+
+```bash
+python -m brain.worker.rebuild_index check
+python -m brain.worker.rebuild_index rebuild [--lock-wait-seconds N] [--grace-seconds N]
+```
+
+Both read the worker's settings (`BRAIN_*`, the database password, the OpenSearch endpoint) and serve no port. `rebuild`
+builds a new index from the catalog, the extraction records and the content store, switches the alias to it in one request
+when it holds as many documents as the ledger describes, runs every source's index job once (the catch-up) and deletes the
+replaced index after the grace period. No source needs a resync.
+
+Run it:
+
+- after an `index` job fails with `IndexStale`, or a search does (another mapping, embeddings space or terms version, or an
+  index named by an older version without a generation);
+- after a `search_index_created` warning (an index job made an empty index because there was none: it fills only as each
+  source's next job runs);
+- after changing the embeddings model;
+- when `check` reports `no_index`, `stale` or `count`.
+
+`check` changes nothing and reads no content. It prints `ok <index> <documents> documents`, or `not ok` with the first
+problem: `no_index` (nothing behind the alias; run `rebuild`), `stale` (run `rebuild`), `pending <n>` (the next index job of
+each source clears it) or `count` (the index and the ledger differ; a job writing at that moment can cause it, so run
+`check` again, then `rebuild`). It does not report documents of a disabled source (no search returns them; `rebuild` removes
+them).
+
+Cost: every chunk is embedded again, and index jobs do nothing while the rebuild holds the index (they succeed and log
+`index_deferred`; the catch-up does their work). A rebuild that fails before the alias switch leaves the alias and its index
+as they were. If the switch happened and the command then failed (its answer was lost, or a later step did), the alias names
+the new index, the command exits 1 and the old index stays; run `check`. A stopped or failed rebuild can leave an unused index
+that the next `rebuild` deletes. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
+running index jobs; `--grace-seconds` (0 to 3600, default four times `BRAIN_SEARCH_TIMEOUT_SECONDS`) keeps the replaced
+index for the searches in flight.
+
+Exit codes: `0` success (`check`: ok); `1` a failure (the error's class name on stderr), including a failed catch-up after
+the switch; `2` usage or settings; `3` another rebuild or check runs, or index jobs kept the index too long; `4` `check`
+found the index not ok.
+
+## Code search (M08-5)
+
+The `code_index` job gives each repository's current files (the catalog's live, fetched revisions, read from the Git mirror by
+blob id) to the Zoekt indexer as a tar archive in the spool, and `brain.search.code_search.search_code` searches them. Zoekt has
+no authentication and returns every file to any caller: keep it on the internal network, and give the spool and index to the
+worker and the indexer only.
+
+A caller's search covers only repositories of which they may read **every** indexed file. One file that is hidden from them, deleted
+since the last index run or of unknown permission evidence keeps its whole repository out of their results. A shard whose branch is
+not its snapshot (made before the indexer set it) is not searched until the next `code_index` job of its source has replaced it. A
+search that Zoekt could not finish in 10 s is an error, never a partial answer.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_ZOEKT_URL` | unset | Base URL of the Zoekt web server (`http` or `https`, no credentials, query or fragment). Unset: no code is indexed and a code search is empty. Compose sets `http://zoekt:6070` on `brain` and `worker` |
+| `BRAIN_ZOEKT_SPOOL_DIR` | unset | Absolute path of the indexer's spool, on the worker only. Unset: no code is indexed. Compose sets `/data/spool` on `worker` |
+
+Left out of the index: a file over 1 MiB or `BRAIN_MAX_ITEM_BYTES`, a path that is not UTF-8, a file whose blob the mirror lacks, and
+what would take an archive over 1 GiB. Zoekt itself indexes only the path of a file with a NUL byte, of fewer than 3 bytes or of more
+than 20 000 distinct trigrams. The tests need `BRAIN_TEST_ZOEKT_URL` and `BRAIN_TEST_ZOEKT_SPOOL_DIR` (see the stand-ins below).
+
+## Tika extraction (M07-4)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_TIKA_ENDPOINT` | unset | Base URL of the Apache Tika server (`http` or `https`, no credentials, query or fragment). Unset: there is no `tika` adapter. Compose sets `http://tika:9998` on the worker |
+
+The adapter is the last candidate for PDF, Word, PowerPoint, OpenDocument text and presentations, RTF, EPUB and e-mail. It reads
+`GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`. A Tika that is down, busy or of another version fails the
+`extract` job, which is retried; nothing is recorded. The settings of `scripts/dev/tika/tika-config.json` and of the `tika` service are
+part of the adapter's record key: after changing one, follow the rule at `TIKA_SETTINGS_DIGEST` in `src/brain/extraction/tika_policy.py`.
+The tests against the server need `BRAIN_TEST_TIKA_URL` (see the stand-ins below).
 
 ## API limits and the run hold bound
 
@@ -240,7 +467,7 @@ docker run --rm --read-only --tmpfs /tmp --user 12345:0 -p 127.0.0.1:8000:8000 b
 curl -fsS localhost:8000/healthz               # {"status":"ok"}
 ```
 
-The runtime stage has no compiler, no `uv` and no `pip`. It holds only `/app/.venv` and `/app/migrations`. It runs as user `10001` with group 0, and the default command
+The runtime stage has no compiler, no `uv` and no `pip`. It holds only `/app/.venv`, `/app/migrations` and the Debian `git` and `ca-certificates` packages (M05-7). It runs as user `10001` with group 0, and the default command
 is `python -m brain.api`. The image sets `BRAIN_HTTP_HOST=0.0.0.0` (the code default is `127.0.0.1`, which a published
 port cannot reach); `BRAIN_HTTP_PORT` stays `8000`. The service writes nothing to disk. Secrets are read only from
 files under `BRAIN_SECRETS_DIR` (default `/run/secrets`), never from environment variables.
@@ -249,7 +476,7 @@ files under `BRAIN_SECRETS_DIR` (default `/run/secrets`), never from environment
 
 ```bash
 scripts/dev/make-dev-secrets.sh                  # random dev secrets in secrets/ (git-ignored); safe to run again
-BRAIN_UID=$(id -u) docker compose up -d --wait   # brain, postgres, opensearch, s3; returns when all are healthy
+BRAIN_UID=$(id -u) docker compose up -d --wait   # every service; returns when all are healthy and the one-shots exited 0
 docker compose down -v                           # stop and delete the stack's data
 ```
 
@@ -265,7 +492,45 @@ docker compose down -v                           # stop and delete the stack's d
   property the image is built for. It is acceptable only for this local dev stack. The recommended way is a non-root user who owns
   `secrets/`; only that user's ID needs to read the 0600 files.
 - Services (all pinned to a version tag; ports are published on `127.0.0.1` only): `s3-init` is a one-shot service that creates the
-  content store bucket and exits 0; `brain` starts after it.
+  content store bucket and exits 0; `brain` starts after it. `migrate` is a one-shot that runs `python -m brain.core.migrate upgrade`
+  from the image (idempotent) and exits 0.
+- `worker` (M08-10) is `python -m brain.worker` from the same image, user, read-only root and secrets as `brain`, with no published
+  port and only `BRAIN_DATABASE_HOST`, `BRAIN_CONTENT_STORE_ENDPOINT`, `BRAIN_TIKA_ENDPOINT`, `BRAIN_GIT_MIRROR_DIR`, `BRAIN_ZOEKT_URL` and `BRAIN_ZOEKT_SPOOL_DIR` set. It starts
+  after `postgres`, `s3` and `tika` are healthy and `s3-init`, `migrate`, `spool-init` and `git-mirrors-init` exited 0. Its healthcheck checks that PID 1 is `python -m brain.worker` (it has no HTTP
+  endpoint; readiness through the job heartbeat is M12's); a worker that refuses to start exits 2, so `up --wait` fails.
+- **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker` only, at `/data/git-mirrors`, and
+  `BRAIN_GIT_MIRROR_DIR=/data/git-mirrors` points the mirror store there (the GitHub connector and the code index job use it). The
+  one-shot `git-mirrors-init` (the worker's image, root with only `CHOWN` and `FOWNER`) gives the mount point to
+  `${BRAIN_UID}:0` with mode 0700 and exits 1 if it is a link or not a directory, and then the worker does not start. It puts
+  nothing into the volume. No other service mounts it, the indexer included. The volume has no size bound of its own
+  (`BRAIN_GIT_MAX_MIRROR_BYTES` bounds each mirror; a quota is the deployment's). `scripts/dev/smoke-git-mirrors.sh` checks all of
+  this on the running stack and syncs a synthetic repository in the worker.
+- **A changed `BRAIN_UID`** leaves the mirrors already in the volume owned by the old user, so the worker cannot read them: the
+  init sets the owner of the mount point only. To recover, stop and remove `worker` and `git-mirrors-init`, remove the volume
+  `<project>_git-mirrors` (`brain_git-mirrors` unless you chose another project name), then `up` with the new `BRAIN_UID`. The new
+  user must be able to read the files in `secrets/`:
+
+  ```bash
+  docker compose rm --stop --force worker git-mirrors-init
+  docker volume rm brain_git-mirrors
+  BRAIN_UID=<new user id> docker compose up -d --wait
+  ```
+
+  This deletes only the mirrors (never use `docker compose down -v` for this: it deletes every volume). The next sync clones them
+  again, and file changes of that sync may appear only after the next reconcile (M05-11 decision 4).
+- **The Zoekt archive indexer** (M08-10; the spool contract is `docs/work/M08-5.md` decision 3). The worker writes index requests
+  `<name>.<snapshot>.tar` and removal requests `<name>.delete` (`<name>` is `brain-<source UUID>-r<id>`) into the `zoekt-spool`
+  volume at `/data/spool`, each as a dot file renamed into place. `zoekt-indexer` runs `scripts/zoekt-indexer/indexer.sh /data/spool
+  /data/index` in the pinned Zoekt image: every 2 s it deletes every entry that is a link, not a regular file or not a valid name,
+  takes the newest request per name (on a tie a `.delete` beats a `.tar`), runs `zoekt-archive-index -incremental=false -disable_ctags
+  -name <name> -branch <snapshot> -commit <snapshot> -index /data/index <file>` (timeout 600 s, output discarded) or deletes
+  `<name>_v*.zoekt` and their `.meta`, and deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
+  with a validated name. Before every pass it checks the spool (a directory, not a link, writable, no sticky bit, nothing for
+  others) and exits 1 otherwise. `spool-init` (one-shot, root with no capability) runs `indexer.sh --init /data/spool`: `chmod 2770`,
+  then it requires owner 0, group 0, mode 2770, else exits 1, and neither the worker nor the indexer starts. The indexer runs as the
+  image's user plus group 0 (`group_add`), so it reads and deletes the worker's group-0 files. Only `spool-init`, `worker` and
+  `zoekt-indexer` mount the spool; only `zoekt-indexer` and the `zoekt-index` tool write the index (`zoekt` mounts it read-only).
+  `docker compose logs zoekt-indexer` shows what it did.
   `brain` 8000; `postgres` 16 on 5432 (user `brain`, database `brain`); `opensearch` 3.x single node on 9200 with the
   security plugin off (acceptable only because it is loopback-only); `s3` (SeaweedFS) on 8333. Each has a
   healthcheck and `brain` starts only when the other three are healthy. `samba`, `tika` and `zoekt` (below) start with the
@@ -280,23 +545,30 @@ docker compose down -v                           # stop and delete the stack's d
   is refused. Another `up`, or `down` then `up`, recovers.
 
 Checks that `compose-smoke` runs (all plain bash with `jq`, under `scripts/dev/`; each has a `test-*.sh` that you can run
-without Docker):
+without Docker; `test-compose-config.sh` needs the `docker compose` plugin, but no daemon):
 
 ```bash
 scripts/dev/test-check-pinned-images.sh && scripts/dev/test-check-containers.sh && scripts/dev/test-make-dev-secrets.sh
+scripts/dev/test-check-secret-leaks.sh                                    # the secret check, with stub docker and git
 scripts/dev/test-check-compose-services.sh                                # the configuration check, on synthetic JSON
+scripts/dev/test-compose-config.sh                                        # every profile is rendered and checked
 scripts/dev/test-check-jvm-heaps.sh                                       # Tika's forked-JVM heap check, on a fake /proc tree
-docker compose --profile tools config --images | scripts/dev/check-pinned-images.sh   # every image has a tag other than latest, or a digest
-docker compose --profile tools config --format json | scripts/dev/check-compose-services.sh   # see below
+scripts/dev/test-zoekt-indexer.sh                                         # the indexer with a stub zoekt-archive-index (non-root; dash or sh)
+scripts/dev/compose-config.sh --images | scripts/dev/check-pinned-images.sh           # every image has a tag other than latest, or a digest
+scripts/dev/compose-config.sh --format json | scripts/dev/check-compose-services.sh           # see below
 docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh  # the stack: ports on 127.0.0.1 only; no PASSWORD/SECRET/TOKEN/... variable
 docker inspect <container> | scripts/dev/check-containers.sh --read-only # also: HostConfig.ReadonlyRootfs is true
 docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh --limits   # also: a memory and a CPU limit (Memory, NanoCpus above 0)
 scripts/dev/check-build-context.sh                                       # the build context holds no secrets/ or .env* file
+scripts/dev/smoke-zoekt-indexer.sh                                       # the running stack: a synthetic request indexed, found, removed
+scripts/dev/smoke-git-mirrors.sh                                         # the running stack: the mirror volume, a synthetic sync, the init's refusals
 ```
 
-`check-pinned-images.sh` treats a registry port as a port, not a tag: `localhost:5000/img` is unpinned, `registry.example:5000/team/img:1.2`
+`compose-config.sh` is `docker compose --profile '*' config` of the repository (set `COMPOSE_FILE` for other files): every
+profile, so a service under any of them is checked. `check-pinned-images.sh` treats a registry port as a port, not a tag: `localhost:5000/img` is unpinned, `registry.example:5000/team/img:1.2`
 and `name@sha256:<digest>` are pinned. `check-containers.sh` allows a `*_FILE` variable that points under `/run/secrets` and nothing else
-that matches the pattern; its message names the variable and never prints the value. `check-build-context.sh` plants sentinel files in
+that matches the pattern; its message names the variable and never prints the value. It also fails on input with no JSON value and
+on an entry that is not a container. `check-build-context.sh` plants sentinel files in
 `secrets/` and as `.env.<random>`, builds `scripts/dev/context-probe.Dockerfile` (it copies the whole context) with the repository's
 `.dockerignore`, and fails if a sentinel or any top-level entry outside the allow-list is in it.
 
@@ -321,29 +593,42 @@ HTTP request) and `ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963` 
 tags, this tag is one build's timestamp and commit and does not move). Docker Hub is anonymous and rate-limited per address: a `429` on a pull means wait, not that the image is gone.
 
 **Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 384 MiB, `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
-`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB; the default stack adds up to 4992 MiB; no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
+`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 6400 MiB (the one-shots: `s3-init` 128 MiB, `migrate` 256 MiB, `spool-init` and `git-mirrors-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
 `docker stats --no-stream` after a run shows the peak against each limit. `check-compose-services.sh` (needs `jq`; `test-check-compose-services.sh` runs it on synthetic JSON without Docker) fails, naming the service and the rule
 and never a value, when any service has an image without an exact version tag or digest (`latest`, `main`, `3` and `3.2` are floating; `postgres`, `chrislusf/seaweedfs` and `quay.io/samba.org/samba-server` are exact at two numbers,
-listed in the script), a published port not on `127.0.0.1`, `privileged`, `network_mode: host`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
-`/run/secrets` is allowed), a `-full` image tag (Tika's OCR and GIS extras), a capability added outside the list in the script (only `samba` adds any: `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`), or, for the
-hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, a writable root file system (the services that are read-only in `compose.yaml`) or a configuration directory or the Zoekt index of
-`zoekt` that is not mounted read-only; or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit. No input fails.
+listed in the script), a published port not on `127.0.0.1`, `privileged`, `volumes_from`, `devices`, a `host`, `service:` or `container:` value of `pid`, `ipc`, `network_mode`, `userns_mode`, `uts` or `cgroup`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
+`/run/secrets` is allowed), a `-full` image tag (Tika's OCR and GIS extras), a capability added outside the list in the script (only `samba` adds `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`, and `git-mirrors-init` adds `CHOWN` and `FOWNER`), or, for the
+hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, or a writable root file system (the services that are read-only in `compose.yaml`); or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit.
+It also holds three **allowlists** (M08-10 decision 6), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`. A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). The mount table and the key sets name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every secret file is directly under `secrets/`. **A new service, mount or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
 
-**Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika` and `zoekt` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
-fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600) and the Zoekt index directory, and prints the `BRAIN_TEST_*` variables below. On a shared machine, agents use it
+**Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika`, `zoekt` and `zoekt-indexer` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
+fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600), the Zoekt index directory and the indexer's spool (mode 0700), and prints the `BRAIN_TEST_*` variables below. `zoekt` and
+`zoekt-indexer` run as your own user and group there, so what your tests write into the spool and the index is readable and removable by both; the indexer needs no `spool-init` and no image build. On a shared machine, agents use it
 with a suffix of their own instead of `docker compose up` with the default project (which clashes on fixed ports and names), and run `down` when done:
 
 ```bash
 eval "$(scripts/dev/test-services.sh up mytask)"   # project brain-mytask; or without a suffix for a random one (printed on a # line)
-scripts/dev/check-test-env.sh                      # every variable is set, Tika, Zoekt and an SMB login (password file) answer
+scripts/dev/check-test-env.sh                      # every variable is set (the spool a 0700 directory of yours), Tika, Zoekt and an SMB login answer
 uv run pytest
 scripts/dev/test-services.sh down mytask           # removes the containers, volumes, network and the temporary directory
 ```
 
 `smoke-stand-ins.sh` (the behaviour of the three services on the running dev stack: login, write, wrong password, anonymous, guest and SMB1 refused, an NT ACL for a synthetic group set and read back;
 Tika's version and text extraction, no `/pipes`, no fetch header, the heap limits (`scripts/dev/tika/check-jvm-heaps.sh` in the container: every forked JVM, found by its first argument ending in `/java`, has exactly `-Xmx512m`, and at least one exists; the server has `-Xmx256m`); a synthetic Git repository indexed with `zoekt-index` and found through the published port, and an absent identifier not found),
-`check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, the `tools` profile included; reports found or not found, never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs) and `smoke-test-services.sh` (two
-`test-services.sh` runs at once: different ports and passwords, both answer, both leave nothing behind) are the `compose-smoke` steps for these services.
+`check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, every profile included; reports found, not found or check failed per place (a failed command is never "not found"), never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs), `smoke-zoekt-indexer.sh` (the spool is 2770 group 0 in the worker; a synthetic request written in the worker by the M08-5 rule, with group 0, is indexed within 60 s and found in `brain-<uuid>-r<id>` at its snapshot through Zoekt's port, and a `.delete` removes it; `brain` has no `/data/spool`; `zoekt` cannot write `/data/index`) and `smoke-test-services.sh` (two
+`test-services.sh` runs at once: different ports, passwords and spools, both answer, each indexer indexes and removes a request the host user writes into its spool, `check-test-env.sh` fails without the spool variable, both leave nothing behind) are the `compose-smoke` steps for these services.
+
+## Backend test shards in CI (M01-10)
+
+CI runs the backend tests as parallel shard jobs (`tests-<slug>`), each with its own service containers, and a final job named `ci` that is green only when every shard, `static` and
+`compose-smoke` succeeded. The shards are written in one place, `scripts/dev/ci-shards.toml`, whose header says how to add a test directory and how to rebalance. Locally:
+
+```bash
+python3 scripts/dev/ci_shards.py matrix              # the shard matrix the workflow reads (JSON)
+uv run python scripts/dev/ci_shards.py check         # every test id is in exactly one shard (collection only, no services)
+uv run pytest tests/connectors/github tests/api      # run one shard: its `paths` from the map (with the BRAIN_TEST_* services below)
+uv run python -m pytest scripts/dev/test_ci_shards.py -q   # tests of the check
+```
 
 ## Backend tests against real services
 
@@ -353,7 +638,7 @@ eval "$(scripts/dev/test-env.sh)" && uv run pytest
 ```
 
 `scripts/dev/test-env.sh` prints `export` lines built from `secrets/` for the running dev stack (including the Samba and Tika variables; the Zoekt
-variables come only from `scripts/dev/test-services.sh`, because the dev stack's index is a named volume); the output contains
+variables come only from `scripts/dev/test-services.sh`, because the dev stack's index and spool are named volumes); the output contains
 secrets, so use it only with `eval`. The CI `ci` job sets the same variables for its throwaway service containers, using
 fixed synthetic values (commented in `.github/workflows/ci.yml`). Backend tests skip when a variable is unset locally and
 fail in CI (`brain.testing.services` reads them: a missing variable skips the test locally and fails it when `CI=true`).
@@ -382,9 +667,10 @@ built by hand from some other string is not checked, so take the URL from `servi
 | `BRAIN_TEST_SMB_SHARE` | Name of the share (`brain-test`; empty at start) |
 | `BRAIN_TEST_SMB_USER` | The login account (`brain_test`) |
 | `BRAIN_TEST_SMB_PASSWORD_FILE` | Path of a file holding that account's password; the password itself is never in a variable |
-| `BRAIN_TEST_TIKA_URL` | Base URL of the Tika server (`GET /version`, `PUT /tika`) |
+| `BRAIN_TEST_TIKA_URL` | Base URL of the Tika server (`GET /version`, `PUT /tika/xml`) |
 | `BRAIN_TEST_ZOEKT_URL` | Base URL of the Zoekt web server (`GET /healthz`, `POST /api/search`) |
 | `BRAIN_TEST_ZOEKT_INDEX_DIR` | A host directory the tests may write index shards into, which that Zoekt web server serves (from `test-services.sh` only) |
+| `BRAIN_TEST_ZOEKT_SPOOL_DIR` | The spool of that run's `zoekt-indexer` (mode 0700, yours): requests written into it by the M08-5 rule are indexed into `BRAIN_TEST_ZOEKT_INDEX_DIR` or removed from it (from `test-services.sh` only) |
 
 Agent framework:
 
@@ -401,3 +687,30 @@ skipped when the variable is unset. Keep the list in your own environment, never
 ```bash
 BRAIN_FORBIDDEN_TERMS="term1,term2" python3 -m pytest scripts/agents/tests -q
 ```
+
+## Console page (M13-9)
+
+The operator console's page is static files in `src/brain/console/` (no Python, no build step). Its tests in `tests/console/` drive the Chrome of
+the machine through `--remote-debugging-pipe` with the standard library only, against a stub of the API on `127.0.0.1`. They need no service.
+
+```bash
+uv run pytest tests/console                  # about 2.5 minutes; skipped without Chrome locally, failed in CI
+BRAIN_TEST_CHROME=/path/to/chrome uv run pytest tests/console   # a Chrome or Chromium that is not on PATH
+uv run python -m tests.console.serve         # open the page against the stub: prints its address and a synthetic token
+```
+
+`tests/console/contract/` holds one example per answer of the console API (`docs/work/M13-9.md`, decisions 23 and 24), and
+`tests.console.contract_check.problems(request, status, body)` checks an answer against that contract. M13-5 and M13-6 run it on their real answers.
+
+## Queue maintenance (M12-9)
+
+The worker process (`engine.serve`) runs a maintenance loop: it marks `sync_runs` rows that no live job attempt owns as `failed` (`counts.error_class` `RunAbandoned`), and deletes finished jobs (`succeeded`, `dead`) past their window, in batches of 1000. The newest job of each scheduler key (sync and reconcile, per source) and the jobs of a still-open pipeline run are kept. `sync_runs` rows are never deleted. Settings:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_JOB_RETENTION_SUCCEEDED_SECONDS` | `604800` (7 days) | Age (from `updated_at`) at which a `succeeded` job is deleted (1 day to 10 years) |
+| `BRAIN_JOB_RETENTION_DEAD_SECONDS` | `2592000` (30 days) | The same for a `dead` job (1 day to 10 years) |
+| `BRAIN_SYNC_RUN_STALE_GRACE_SECONDS` | `300` | Time after a lease expired before its run is swept (0 to 86400) |
+| `BRAIN_MAINTENANCE_INTERVAL_SECONDS` | `300` | Pause between maintenance ticks (10 to 86400) |
+
+Lease, retry, sweep and retention times come from each process's own clock, so a deployment on several hosts needs synchronised clocks.

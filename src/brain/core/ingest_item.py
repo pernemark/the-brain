@@ -32,6 +32,11 @@ refused ``deleted`` is still applied and any other refused kind goes to the fail
 the change's key or the core's ``refused:`` replacement key, so no refused change leaves an older
 grant current; a refused ``external_id`` writes nothing.
 
+An item of a retired collection (``brain.core.catalog.retired_reads``, M12-13) is neither fetched,
+read nor written, refused or not, and is counted ``retired``; only its deletion is applied. A live
+item of another collection that the source now names under a retired one gets ``error`` evidence
+and nothing else, so no older grant stays current.
+
 Reason codes are class names or fixed codes, never exception text.
 """
 
@@ -43,7 +48,7 @@ from uuid import UUID
 
 import psycopg
 
-from brain.core.catalog import assets, snapshot
+from brain.core.catalog import assets, evidence, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError
 from brain.core.connector_api import Change, CheckedConnector, Source
 from brain.core.connector_refusals import RefusedChange
@@ -60,6 +65,7 @@ from brain.core.item_writes import (
     revision_for,
 )
 from brain.core.job_types import Clock, read_clock
+from brain.core.known_binding import BoundConnector, in_batch
 
 
 @dataclass
@@ -80,12 +86,15 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
     if change.kind == "deleted":
         await _delete(ctx, conn, change.external_id, change.path, change.change_key)
         return
-    fetch = await fetch_item(ctx.connector, ctx.source, change.ref, ctx.store)
+    if await _retired(ctx, conn, change.external_id, change.collection_id):
+        return
+    connector = BoundConnector(ctx.connector, in_batch(conn))
+    fetch = await fetch_item(connector, ctx.source, change.ref, ctx.store)
     if fetch.status == GONE:
         ctx.counts.add("gone")
         await _delete(ctx, conn, change.external_id, change.path, f"gone:{change.change_key}")
         return
-    read = await read_permissions(ctx.connector, ctx.source, change.ref, ctx.clock)
+    read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
     item = Counts()  # merged only when the item's savepoint committed
     try:
         async with conn.transaction():
@@ -107,6 +116,7 @@ async def handle_refused(
     read and goes to the failure record with ``contract_violation``, no title, the change's path
     if it passed or else the stored asset's (no stored asset: no asset, counted ``refused``), and
     its collection only if its id passed. The record's ``error`` evidence hides a stored asset.
+    An item of a retired collection gets no failure record (see ``_retired``).
     """
     external_id, key = entry.external_id, entry.key
     if external_id is None or key is None:
@@ -117,6 +127,8 @@ async def handle_refused(
         return
     if entry.kind == "deleted":
         await _delete(ctx, conn, external_id, entry.path, key)
+        return
+    if await _retired(ctx, conn, external_id, entry.collection_id):
         return
     path = entry.path
     if path is None:
@@ -140,6 +152,25 @@ async def handle_refused(
     )
     ctx.identified = None
     ctx.counts.add("failed")
+
+
+async def _retired(
+    ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str, named: str | None
+) -> bool:
+    """Whether the item is left alone because a collection is retired: held, or hidden with
+    ``error`` evidence (M12-13 decisions 1 and 2). The collection rows stay locked until the batch
+    commits."""
+    hold = await retired_reads.hold_of(conn, ctx.source_id, external_id, named, lock=True)
+    if hold is None:
+        return False
+    if hold == retired_reads.HIDDEN:
+        ctx.identified = external_id
+        state = await snapshot.lock_asset(conn, ctx.source_id, external_id)
+        assert state is not None  # live under the checkpoint lock
+        await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))
+        ctx.identified = None
+    ctx.counts.add("retired")
+    return True
 
 
 async def _delete(

@@ -67,6 +67,32 @@ expect fail "--limits with --read-only on a writable root" \
 
 # Fail closed on empty or invalid input and on a bad argument.
 expect fail "no containers" "[]"
+# No JSON value at all, and entries that describe no container, with and without the options.
+refused() { # refused <description> <stdin, byte for byte> <message> [check args...]
+  local what="$1" input="$2" message="$3" out status=0
+  shift 3
+  out="$(printf '%s' "$input" | "$check" "$@" 2>&1)" || status=$?
+  if [ "$status" -ne 1 ] || [[ "$out" != *"$message"* ]]; then
+    echo "FAIL: $what $*: should exit 1 with '$message', got $status: $out" >&2
+    failures=$((failures + 1))
+  fi
+}
+for args in "" "--limits --read-only"; do
+  # shellcheck disable=SC2086
+  {
+    refused "no bytes" "" "no containers to check" $args
+    refused "blank lines" $'\n\n  \n' "no containers to check" $args
+    refused "[null]" "[null]" "not a container" $args
+    refused "[{}]" "[{}]" "not a container" $args
+  }
+done
+for entry in '"x"' '{"Config":{},"HostConfig":{}}' '{"Name":"/x","HostConfig":{}}' '{"Name":"/x","Config":{}}'; do
+  refused "entry $entry" "[$entry]" "not a container"
+done
+# Several arrays one after the other are each checked.
+expect pass "two good arrays" "$good$good"
+expect fail "a bad second array" "$good[{}]"
+expect fail "an empty second array" "$good[]"
 expect fail "not JSON" "not json"
 expect fail "unknown argument" "$good" --bogus
 

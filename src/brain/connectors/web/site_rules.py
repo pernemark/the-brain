@@ -2,9 +2,12 @@
 
 ``load(url)`` fetches ``<origin>/robots.txt`` through the polite fetcher once per origin (again
 after ``ROBOTS_TTL``) and keeps the rules for the crawler's product token; ``check(url)`` is the
-frontier's admission callback. Every failure to learn the rules is complete disallow (D5): the
-table of the work file maps each status and error, and only a 404 (or another 4xx that is not 401,
-403 or 429) means that nothing is disallowed. No robots text leaves this module: a reason code
+frontier's admission callback. At most ``MAX_ORIGINS`` origins and ``ROBOTS_PASS_BYTES`` of
+robots.txt bodies are parsed per pass (M04-4 decision 9): an origin past either bound is
+``origin_limit``, and a body that would pass the remainder is dropped before parsing. Every
+failure to learn the rules is complete disallow (D5): the table of the work file maps each status
+and error, and only a 404 (or another 4xx that is not 401, 403 or 429) means that nothing is
+disallowed. No robots text leaves this module: a reason code
 or a ``Sitemap`` line (text, normalised by the caller) is all it gives out.
 """
 
@@ -25,6 +28,7 @@ from brain.core import connector_api
 
 ROBOTS_TTL = timedelta(hours=24)
 MAX_ORIGINS = 200
+ROBOTS_PASS_BYTES = 4 * 1024 * 1024
 ROBOTS_REDIRECTS = 5
 DISALLOWED = "robots_disallowed"
 UNREACHABLE = "robots_unreachable"
@@ -69,6 +73,7 @@ class SiteRules:
         self._entries: dict[_Origin, _Entry] = {}
         self._over: set[_Origin] = set()
         self._locks: dict[_Origin, asyncio.Lock] = {}
+        self._parsed_bytes = 0
 
     async def load(self, url: WebUrl, *, origin_only: bool = False) -> None:
         """Make sure the rules of the URL's origin are known (see the module docstring).
@@ -110,6 +115,10 @@ class SiteRules:
             return self._entry(UNREACHABLE)
         status = response.status
         if 200 <= status < 300:
+            size = len(response.content)
+            if self._parsed_bytes + size > ROBOTS_PASS_BYTES:
+                return self._entry(OVER_BUDGET)
+            self._parsed_bytes += size
             parsed = robots_policy.parse(response.content)
             if parsed.unusable:
                 return self._entry(UNREACHABLE)

@@ -1,4 +1,5 @@
-"""FastAPI application factory: liveness and readiness, the run identity and the read settings.
+"""FastAPI application factory: liveness and readiness, the run identity, the read settings and the
+read routes (``brain.api.related_route``).
 
 Without an injected ``connections`` factory, runs borrow from the service's connection pool
 (``brain.core.db.Database``). The pool is built, opened and closed in the app's lifespan, never in
@@ -20,6 +21,7 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from brain.api import related_route
 from brain.api.rate_limiter import RateLimiter
 from brain.api.refusals import invalid_request
 from brain.api.request_metrics import UNMATCHED, RequestMetrics
@@ -110,7 +112,7 @@ def create_app(
     ``authenticator`` and ``mapping_provider`` are the identity adapters of the run identity
     (``brain.api.run_identity``); the mechanism is a deployment decision, and without an
     authenticator every run is refused (401). ``connections`` defaults to the service's pool,
-    opened in the lifespan. No route here returns content (M10).
+    opened in the lifespan. The routes that return data run as a caller.
 
     Every run is rate limited before authentication by a limiter built from ``settings``; there is
     no switch that turns it off. ``metrics`` is the request recorder (a new one by default): a
@@ -202,4 +204,5 @@ def create_app(
         }
         return JSONResponse(body, status_code=200 if ready else 503)
 
+    related_route.mount(app)
     return app

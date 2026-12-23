@@ -29,6 +29,7 @@ import stat
 from brain.connectors.files.backend import (
     BackendError,
     BackendFailure,
+    Entry,
     FileRead,
     TooLarge,
     Unreadable,
@@ -127,6 +128,26 @@ def _unchanged(before: os.stat_result, after: os.stat_result) -> bool:
         after.st_mtime_ns,
         after.st_ctime_ns,
     )
+
+
+def stat_entry(root: Root, names: tuple[str, ...]) -> Entry:
+    """Step 1, an ``lstat`` of the last name in its directory, and the re-lookup of step 5 for the
+    directories (``ShareBackend.stat_path``); nothing is opened but those directories."""
+    if not names:
+        raise Vanished
+    scope = Descriptors()
+    try:
+        root_fd, dev = enter_root(scope, root)
+        path: list[tuple[str, int, os.stat_result]] = []
+        parent = root_fd
+        for name in names[:-1]:
+            parent, status = open_dir(scope, parent, name, dev)
+            path.append((name, parent, status))
+        found = syscall(os.stat, component(names[-1]), dir_fd=parent, follow_symlinks=False)
+        recheck(root_fd, path)
+        return entry_of(found, names[-1], dev)
+    finally:
+        scope.close_all()
 
 
 def read_file(root: Root, names: tuple[str, ...], file_id: int, max_bytes: int) -> FileRead:

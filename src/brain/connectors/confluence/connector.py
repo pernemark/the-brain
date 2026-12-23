@@ -1,0 +1,190 @@
+"""The Confluence Data Center connector class and its factory (M06-2 decisions 2, 12 and 13).
+
+Each contract method checks the source config first, then works through one :class:`Client`
+that lives for that call only. Log records hold fixed text, counts, reason codes and HTTP status
+codes only, never a title, key, name, id, URL, path, principal, token or content. A value that is
+never requested (empty, ``.`` or ``..``) ends the call with the method's own error.
+
+The factory :func:`factory` builds the connector with :data:`UNDOCUMENTED` reads and the platform
+clock: the public Data Center REST reference documents no source of space view grants or user
+states, so every item it maps gets ``unknown`` evidence and stays invisible, and no user principal
+is emitted, until the owner settles where they are read from (fail closed, spec D5).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+
+from brain.connectors.confluence import CONNECTOR_TYPE, access_reads, content, sync
+from brain.connectors.confluence import changes as change_listing
+from brain.connectors.confluence.access_model import UserState
+from brain.connectors.confluence.access_policy import AccessResult
+from brain.connectors.confluence.access_reads import BUDGET, PermissionReads, SpaceGrants
+from brain.connectors.confluence.checkpoint_policy import CheckpointRefused, first_pass, parse
+from brain.connectors.confluence.client import Client, Unrequestable
+from brain.connectors.confluence.config import ConfluenceConfig, parse_config
+from brain.connectors.confluence.errors import ConfluenceError
+from brain.connectors.confluence.principal_policy import NAMESPACE
+from brain.core.connector_api import (
+    ChangeBatch,
+    Checkpoint,
+    Connector,
+    Discovery,
+    FetchedItem,
+    ItemDenied,
+    ItemGone,
+    ItemRef,
+    PermissionEvidence,
+    PermissionUnknown,
+    Source,
+)
+
+__all__ = [
+    "CONNECTOR_TYPE",
+    "UNDOCUMENTED",
+    "ConfluenceConnector",
+    "Undocumented",
+    "factory",
+    "platform_clock",
+]
+
+logger = logging.getLogger("brain.connectors.confluence")
+Clock = Callable[[], datetime]
+
+
+def platform_clock() -> datetime:
+    return datetime.now(UTC)
+
+
+class Undocumented:
+    """The factory's reads: neither has a documented resource (decision 2)."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "<Undocumented>"
+
+    async def space_grants(self, source: Source, space_key: str) -> SpaceGrants:
+        raise PermissionUnknown("Confluence space view grants have no documented source")
+
+    async def user_states(self, source: Source, user_keys: Sequence[str]) -> Sequence[UserState]:
+        return ()
+
+
+UNDOCUMENTED = Undocumented()
+
+
+class ConfluenceConnector:
+    """Confluence Data Center spaces: pages, blog posts and attachments (spec M06)."""
+
+    connector_type = CONNECTOR_TYPE
+    principal_namespaces = frozenset({NAMESPACE})
+
+    __slots__ = ("_clock", "_reads")
+
+    def __init__(self, reads: PermissionReads, clock: Clock) -> None:
+        self._reads = reads
+        self._clock = clock
+
+    def __repr__(self) -> str:
+        return "<ConfluenceConnector>"
+
+    async def discover(self, source: Source) -> Discovery:
+        config = parse_config(source.config)
+        failed = False
+        try:
+            found, tally = await sync.discover(Client(source, config, "discover"), config)
+        except Unrequestable:
+            failed = True
+        if failed:
+            raise ConfluenceError("unrequestable")
+        fields = {"items": len(found.items), "skipped": tally.skipped, "left_out": tally.left_out}
+        logger.info("confluence discover", extra={"fields": fields})
+        return found
+
+    async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
+        config = parse_config(source.config)
+        now = self._clock()
+        refused = False
+        try:
+            state = first_pass(now) if checkpoint is None else parse(checkpoint.value)
+        except CheckpointRefused:
+            refused = True
+        if refused:
+            raise ConfluenceError("malformed")
+        client = Client(source, config, "changes")
+        failed = False
+        try:
+            batch, tally = await change_listing.changes(client, config, state, now)
+        except Unrequestable:
+            failed = True
+        if failed:
+            raise ConfluenceError("unrequestable")
+        fields = {
+            "changes": len(batch.changes),
+            "complete": batch.complete,
+            "skipped": tally.skipped,
+            "left_out": tally.left_out,
+        }
+        logger.info("confluence changes", extra={"fields": fields})
+        return batch
+
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        config = parse_config(source.config)
+        client = Client(source, config, "fetch")
+        limit = source.limits.max_item_bytes
+        failed = False
+        try:
+            return await content.fetch(client, config, item_ref, self._clock, limit)
+        except Unrequestable:
+            failed = True
+        assert failed
+        raise ConfluenceError("unrequestable")
+
+    async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+        client: Client | None = None
+        failure: Exception | None = None
+        result: AccessResult | None = None
+        try:
+            config = _config_or_unknown(source)
+            client = Client(source, config, "permissions", BUDGET)
+            result = await access_reads.permissions(
+                client, config, self._reads, source, item_ref.external_id, self._clock
+            )
+        except (ItemGone, ItemDenied, PermissionUnknown) as error:
+            failure = type(error)(*error.args)
+        except Exception:
+            failure = PermissionUnknown("a Confluence permission value could not be read")
+        if failure is not None:
+            raise failure
+        assert result is not None
+        assert client is not None
+        fields = {
+            "principals": len(result.evidence.principals),
+            "exact": result.exact,
+            "reasons": dict(result.reasons),
+            "requests": client.requests,
+        }
+        logger.log(
+            logging.DEBUG if result.exact else logging.INFO,
+            "confluence permissions",
+            extra={"fields": fields},
+        )
+        return result.evidence
+
+
+def _config_or_unknown(source: Source) -> ConfluenceConfig:
+    failed = False
+    try:
+        return parse_config(source.config)
+    except ConfluenceError:
+        failed = True
+    assert failed
+    raise PermissionUnknown("the Confluence source config is not valid")
+
+
+def factory() -> Connector:
+    """The connector with the documented reads only. No I/O, no secret, no registration."""
+    return ConfluenceConnector(UNDOCUMENTED, platform_clock)

@@ -1,0 +1,11 @@
+{
+  "request": "POST api/sources/{id}/enable",
+  "status": 409,
+  "body": {
+    "error": {
+      "code": "not_ready",
+      "field": null,
+      "message": "The credential is not approved for these settings."
+    }
+  }
+}

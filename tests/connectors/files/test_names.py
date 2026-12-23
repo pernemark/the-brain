@@ -8,14 +8,14 @@ import random
 from pathlib import Path
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.recorder import OsRecorder
-from tests.connectors.files.support import file_id, write
 
 from brain.connectors.files import fetching, local_backend, names_policy
 from brain.connectors.files.backend import FileRead
 from brain.connectors.files.errors import ItemUnavailable
 from brain.core.connector_api import ItemRef
+from tests.connectors.files import support
+from tests.connectors.files.recorder import OsRecorder
+from tests.connectors.files.support import file_id, write
 
 pytestmark = pytest.mark.anyio
 
@@ -188,9 +188,14 @@ async def test_fetch_refuses_a_non_canonical_path_before_any_call(
 ) -> None:
     with pytest.raises(ItemUnavailable):
         await support.fetch(support.source(root), ItemRef("fid:1", path), guard=False)
-    # nothing but opening the root, one component at a time: no name of the ref is looked up
+    # nothing but opening the root, one component at a time, and the mount check of the root
+    # (M04-10 decision 3: the root is its own covering root, so one fdinfo): no name of the ref
+    # is looked up
     opening_root = [("open", "/")] + [("open", os.fsencode(p)) for p in str(root).split("/")[1:]]
-    assert recorder.calls == opening_root
+    mount_check = [path for kind, path, _ in recorder.events if kind == "mount"]
+    assert len(mount_check) == 1
+    assert [call for call in recorder.calls if call[1] not in mount_check] == opening_root
+    assert recorder.violations == []
 
 
 # Canonical escapes (they round-trip) of names no directory listing ever holds.

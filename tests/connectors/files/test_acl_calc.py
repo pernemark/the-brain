@@ -7,6 +7,8 @@ import random
 import struct
 
 import pytest
+
+from brain.connectors.files import acl_calc
 from tests.connectors.files.acl_support import (
     GROUP,
     GROUP_OBJ,
@@ -18,8 +20,6 @@ from tests.connectors.files.acl_support import (
     acl,
     encode,
 )
-
-from brain.connectors.files import acl_calc
 
 SEED = 20261221
 VALID = acl(6, 4, 4, mask=6, users=[(1001, 4), (1002, 6)], groups=[(100, 4), (5001, 2)])

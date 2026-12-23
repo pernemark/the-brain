@@ -6,12 +6,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.support import Clock, settle, write
 
 from brain.connectors.files import local_backend, passes
 from brain.connectors.files.backend import BackendFailure, FileRead
 from brain.connectors.files.errors import ListingFailed
+from tests.connectors.files import support
+from tests.connectors.files.support import Clock, settle, write
 
 pytestmark = pytest.mark.anyio
 
@@ -48,12 +48,13 @@ async def test_the_hash_budget_ends_a_page(
     unbounded, _, _ = await support.full_pass(src)
     assert len(unbounded) == 5
     monkeypatch.setattr(passes, "HASH_BUDGET", 20)  # two 10-byte files reach it
-    first = await support.changes(src, None)
+    first = await support.changes(support.with_view(src), None)
     assert [c.path for c in first.changes] == ["a", "b"]
     assert not first.complete
-    found, starts, _ = await support.full_pass(src)
+    found, starts, _ = await support.full_pass(support.with_view(src))
     assert [c.path for c in found] == [c.path for c in unbounded]
-    assert len(starts) == 2  # three calls (a b, c d, e); the first starts from no checkpoint
+    # Four calls (a b, c d, e and the walk's end, the sweep); the first from no checkpoint.
+    assert len(starts) == 3
 
 
 def test_the_budgets() -> None:

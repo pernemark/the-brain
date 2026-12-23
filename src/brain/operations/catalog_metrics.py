@@ -14,10 +14,12 @@ reaches a label. Values are counts, ages in seconds and UNIX timestamps.
 
 Cost: run metrics count only runs started in the window (``BRAIN_OPERATOR_RUN_WINDOW_SECONDS``),
 read per source through ``sync_runs_source_idx`` (a ``LATERAL`` per source), and the last success
-of each source and run kind is the latest-started successful run through the same index, read
-backwards with ``LIMIT 1``. ``jobs`` is counted in full; M12-9's retention bounds it. The queries
-read ``sources``, ``sync_runs`` and ``jobs`` only (``service_identities`` is read by the operator
-check), never the item, content, count, evidence or binding tables.
+of each source and run kind is the latest-started successful run through
+``sync_runs_source_kind_idx``, read backwards with ``LIMIT 1``. ``jobs`` is counted in full;
+M12-9's retention bounds it. A removed source (``sources.removed_at``) is a disabled source here:
+it is counted with ``enabled="false"`` and its runs stay listed. The queries read ``sources``,
+``sync_runs`` and ``jobs`` only (``service_identities`` is read by the operator check), never the
+item, content, count, evidence or binding tables.
 """
 
 from __future__ import annotations

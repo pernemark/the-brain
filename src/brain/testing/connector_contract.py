@@ -21,6 +21,9 @@ Rules:
   value a connector returns passes the core's one predicate with the core's bounds
   (``brain.core.text_policy``), and no ``change_key`` starts with ``refused:``; the message names
   the field and the scenario's id, never the text.
+- ``scenario``: besides a malformed scenario, its source must carry no known-items view of its own:
+  the kit gives every connector call a view built from the changes reported so far, with the
+  catalog's kind rules, applied after a page and its replay (``connector_contract_known``).
 - ``changes``: ``changes`` raises nothing.
 - ``namespaces-declared``: ``principal_namespaces`` is a frozenset of valid names, none reserved.
 - ``replay-changes`` / ``replay-keys``: a checkpoint replayed gives the same changes, with the
@@ -31,6 +34,14 @@ Rules:
 - ``recreate-added``: an item seen again after its deletion is reported as ``added``.
 - ``replay-earlier``: after all steps, replaying each step's starting checkpoint gives that step's
   changes again, with the same keys, before any later ones.
+- ``replay-present``: only for a scenario with ``snapshot = True`` (a source that observes only its
+  present state, such as a web crawl or a file share's pass walk), where it takes the place of
+  ``replay-earlier``. After all steps, each step's starting checkpoint is read twice on fresh
+  connectors. A replayed change that is not ``deleted`` must not name an id whose final kind is
+  ``deleted`` and must name the id's final revision; every replayed id must be one a step
+  reported (a replayed ``deleted`` is allowed for any such id); the two reads must give the same
+  changes and change keys. The final state comes from the steps' reported changes: the last kind
+  of each id and, unless ``deleted``, its last revision.
 - ``deleted-expected``: an item a step's changes last report ``deleted`` is one the step expects
   ``deleted``, so a bogus deletion cannot skip the comparison of the item's evidence.
 - ``fetch``: each changed item can be fetched (``ItemDenied`` and ``ConnectorError`` only where the
@@ -42,7 +53,13 @@ Rules:
 - ``fetch-ref`` / ``fetch-revision`` / ``content-hash`` / ``untrusted`` / ``revision-immutable``:
   a fetched item has the ref it was asked for, a non-empty revision, the hash of its content, is
   untrusted, and one revision never names two contents.
-- ``deleted-not-present``: a deleted item is never fetched as present and has no evidence.
+- ``deleted-not-present``: ``fetch`` of a deleted item raises ``ItemGone``, or ``ItemDenied`` where
+  the step lists the id in ``denied``; it is never fetched as present and has no evidence.
+- The ref ``permissions`` gets is the engine's: a reported change's own ``ref`` (id, path and
+  revision, a ``deleted`` change's too); for an id a step states in ``principals`` or ``unknown``
+  without reporting it, the ref of its last reported change that was not ``deleted``; for an id
+  never reported so, ``ItemRef(external_id)`` alone. A connector that resolves an item from its
+  path answers ``PermissionUnknown`` for that bare id.
 - ``evidence-valid`` / ``evidence-read-at``: ``permissions`` returns valid evidence (aware, past
   ``read_at``) or raises ``PermissionUnknown``.
 - ``unknown-permission``: where the step makes evidence unknown, ``PermissionUnknown`` is raised:
@@ -65,16 +82,21 @@ Rules:
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from brain.core.connector_api import Change, Checkpoint, Connector, Source
+from brain.core.connector_api import Change, Checkpoint, Connector, KnownItems, Source
 from brain.testing import connector_contract_discovery as discovery_rules
-from brain.testing import connector_contract_values as values
 from brain.testing.connector_contract_checks import Checks, ContractFailure, declared
+from brain.testing.connector_contract_known import KitView
+from brain.testing.connector_contract_replay import (
+    MAX_PAGES,
+    changes_page,
+    check_replay_earlier,
+    check_replay_present,
+    signature,
+)
 
 __all__ = ["ContractFailure", "ContractReport", "Scenario", "Step", "run_contract"]
-
-MAX_PAGES = 1000
 
 
 @dataclass(frozen=True)
@@ -87,6 +109,13 @@ class Step:
     may raise ``ItemDenied`` or ``ConnectorError``; ``too_large`` lists ids whose ``fetch`` must
     raise ``ItemTooLarge`` (a connector that knows the size from metadata raises it before reading
     the content).
+
+    ``denied`` also covers a deleted id: where the step lists an id it reports ``deleted``, its
+    ``fetch`` may raise ``ItemDenied`` instead of ``ItemGone`` (the source took the platform's
+    access away). The listing counts for that step only.
+
+    The evidence read gets a reported change's ``ref``; for an id stated but not reported, the ref
+    of its last reported non-``deleted`` change; else ``ItemRef(external_id)``.
 
     For an id that is a key of ``principals`` and not in ``unknown``, ``permissions`` must return
     exactly those principals: ``PermissionUnknown`` fails (``evidence-current``). For an id in
@@ -107,6 +136,7 @@ class Step:
 class Scenario:
     source: Source
     steps: Sequence[Step]
+    snapshot: bool = False  # a source that sees only its present state: ``replay-present``
 
 
 @dataclass(frozen=True)
@@ -124,80 +154,26 @@ class ContractReport:
     too_large: int  # ``ItemTooLarge`` answers seen where the step lists the id in ``too_large``
 
 
-def _signature(changes: Sequence[Change]) -> list[tuple[str, str, str | None, str | None]]:
-    return [(c.kind, c.external_id, c.path, c.source_revision) for c in changes]
-
-
-async def _changes(
-    make_connector: Callable[[], Connector],
-    source: Source,
-    checkpoint: Checkpoint | None,
-    named: frozenset[str],
-) -> tuple[tuple[Change, ...], Checkpoint, bool]:
-    """One ``changes`` call on a fresh connector, its result checked for exact types and text
-    first."""
-    try:
-        batch = await make_connector().changes(source, checkpoint)
-    except Exception:
-        raise ContractFailure("changes", "changes raised an exception") from None
-    changes, next_checkpoint, complete = values.change_batch(batch)
-    values.batch_text(changes, next_checkpoint, named)
-    return changes, next_checkpoint, complete
-
-
-async def _read_all(
-    make_connector: Callable[[], Connector],
-    source: Source,
-    checkpoint: Checkpoint | None,
-    named: frozenset[str],
-) -> list[Change]:
-    """Every change since ``checkpoint``, without the per-page replay."""
-    found: list[Change] = []
-    for _ in range(MAX_PAGES):
-        changes, next_checkpoint, complete = await _changes(
-            make_connector, source, checkpoint, named
-        )
-        found.extend(changes)
-        if complete:
-            return found
-        checkpoint = next_checkpoint
-    raise ContractFailure("changes-progress", f"no complete batch in {MAX_PAGES} pages")
-
-
-async def _check_replay_earlier(
-    make_connector: Callable[[], Connector],
-    source: Source,
-    history: Sequence[tuple[Checkpoint | None, list[Change]]],
-    named: frozenset[str],
-) -> None:
-    for start, changes in history:
-        replayed = (await _read_all(make_connector, source, start, named))[: len(changes)]
-        if _signature(replayed) != _signature(changes) or [c.change_key for c in replayed] != [
-            c.change_key for c in changes
-        ]:
-            raise ContractFailure(
-                "replay-earlier", "an earlier checkpoint replayed after later events differs"
-            )
-
-
 async def _drain(
     make_connector: Callable[[], Connector],
     source: Source,
     checkpoint: Checkpoint | None,
     named: frozenset[str],
+    view: KitView,
 ) -> tuple[list[Change], Checkpoint | None]:
     """Every change since ``checkpoint``, each page replayed on a fresh connector."""
     found: list[Change] = []
     for _ in range(MAX_PAGES):
-        changes, next_checkpoint, complete = await _changes(
+        changes, next_checkpoint, complete = await changes_page(
             make_connector, source, checkpoint, named
         )
-        replay, _, _ = await _changes(make_connector, source, checkpoint, named)
-        if _signature(changes) != _signature(replay):
+        replay, _, _ = await changes_page(make_connector, source, checkpoint, named)
+        if signature(changes) != signature(replay):
             raise ContractFailure("replay-changes", "a replayed checkpoint gave other changes")
         if [c.change_key for c in changes] != [c.change_key for c in replay]:
             raise ContractFailure("replay-keys", "a replayed checkpoint gave other change keys")
         found.extend(changes)
+        view.apply(changes)  # after the page and its replay, as the engine commits a batch
         if complete:
             return found, next_checkpoint
         if checkpoint is not None and next_checkpoint.value == checkpoint.value:
@@ -235,8 +211,14 @@ async def run_contract(
     """Run every rule against connectors from ``make_connector``; raise on the first broken one."""
     if not scenario.steps:
         raise ContractFailure("scenario", "a scenario needs at least one step")
+    if type(scenario.snapshot) is not bool:
+        raise ContractFailure("scenario", "a scenario's snapshot flag must be a bool")
+    if scenario.source.known.available:
+        raise ContractFailure("scenario", "a scenario's source may not carry its own known items")
+    view = KitView()
+    source = replace(scenario.source, known=KnownItems(scenario.source.id, view))
     namespaces = declared(make_connector())
-    checks = Checks(scenario.source, namespaces, _named(scenario))
+    checks = Checks(source, namespaces, _named(scenario))
     checkpoint: Checkpoint | None = None
     total = 0
     kinds: set[str] = set()
@@ -244,9 +226,7 @@ async def run_contract(
     for step in scenario.steps:
         await _maybe_await(step.apply())
         start = checkpoint
-        changes, checkpoint = await _drain(
-            make_connector, scenario.source, checkpoint, checks.named
-        )
+        changes, checkpoint = await _drain(make_connector, source, checkpoint, checks.named, view)
         history.append((start, changes))
         total += len(changes)
         kinds.update(c.kind for c in changes)
@@ -258,10 +238,11 @@ async def run_contract(
         for change in last.values():
             await checks.item(connector, step, change)
         for external_id in sorted((set(step.principals) | step.unknown) - set(last)):
-            await checks.permissions(connector, step, external_id, deleted=False)
+            await checks.stated(connector, step, external_id)
     final = scenario.steps[-1]
     discovered = await discovery_rules.discovery(checks, make_connector(), final)
-    await _check_replay_earlier(make_connector, scenario.source, history, checks.named)
+    replay = check_replay_present if scenario.snapshot else check_replay_earlier
+    await replay(make_connector, source, history, checks.named)
     if total and (checks.fetched == 0 or checks.evidence == 0):
         raise ContractFailure(
             "vacuous", "changes were reported but no item was fetched or no evidence checked"

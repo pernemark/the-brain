@@ -33,8 +33,9 @@ def test_item_keys_are_wellformed_and_in_known_milestones():
 
 
 def test_every_item_milestone_is_in_scope():
-    # The owner widened [scope] to M01-M12 (M02-13); narrowing it while items exist must fail here.
-    assert config.milestones == tuple(f"M{n:02d}" for n in range(1, 13))
+    # The owner widened [scope] to M01-M12 (M02-13) and asked for M13 (M13-1); narrowing it while
+    # items exist must fail here.
+    assert config.milestones == tuple(f"M{n:02d}" for n in range(1, 14))
     for key, item in config.items.items():
         assert item.milestone in config.milestones, key
 
@@ -69,21 +70,65 @@ def test_security_critical_items_use_the_stronger_developer_model():
     assert config.model_for("developer", True) == "opus"
 
 
-# The security-critical items of M04 to M12 (M02-13): each makes or enforces an access decision or
+# The security-critical items of M04 to M13 (M02-13): each makes or enforces an access decision or
 # supplies the permission evidence it is made from, handles credentials, is a trust boundary for
 # untrusted input, or is a leak suite (AGENTS.md). The set is pinned both ways: dropping a flag or
 # adding one is a deliberate change to this list. M12-10 was added on 2026-12-21 by its prepare
 # (docs/work/M12-10.md): it changes the run identity at the API edge. M04-4 was added on
 # 2026-12-21 by its prepare (docs/work/M04-4.md): its permissions() supplies `public` evidence.
+# M12-5 moved its flag to M12-12 on 2026-12-21 by its prepare (docs/work/M12-5.md): M12-12 holds
+# the retired state the evaluator reads; M12-5 is the operator's command over it.
+# M05-4 was added on 2026-12-21 by its prepare (docs/work/M05-4.md): its permissions() picks the
+# repository whose evidence each file and commit gets, and it turns the token into the Git
+# credential.
+# M05-9 was added on 2026-12-21 (docs/work/M05-9.md): the Git mirror store is a trust boundary.
+# M05-10 was added on 2026-12-22 (docs/work/M05-4.md, amendment M05-9): it adopts M05-9 in M05-4.
+# M12-14 was added on 2026-12-22 by M12-13's prepare (docs/work/M12-14.md): it changes a leak
+# suite's test (rule d).
+# M12-13 was added on 2026-12-22 by its prepare (docs/work/M12-13.md, decision 7): its hold keeps
+# a retired collection's items from being moved into a live collection by sync or reconcile.
+# M04-16 was added on 2026-12-22 (docs/work/M04-16.md): the operator allow-list of local roots is
+# the trust boundary between a source configuration and the worker host's filesystem.
+# M08-10 was flagged on 2026-12-22 by its prepare (docs/work/M08-10.md): rule (c), spool file
+# names become indexer command arguments, and the spool's mode and mounts decide shown text.
+# M10-11 was added flagged on 2026-12-22 (docs/work/M10-11.md): rule (a), it decides which
+# revision of an asset a caller may see.
+# On 2026-12-22 M04-10 was narrowed to its merged part A (local roots, still rule (c)) and its
+# parts B to E became M04-20 (docs/work/M04-20.md; rules (a), (b), (c)). Added flagged the same day:
+# M04-21 (rule (c), bind mounts inside the share root), M05-14 (rule (c), the Git mirror store's
+# `refs/brain/synced`) and M08-11 (rule (b), OpenSearch credentials). M05-15 and M08-12 are not
+# flagged (their work files say why).
+# Added flagged on 2026-12-22: M05-16 (docs/work/M05-16.md, rule (a): the repository key decides
+# whether permissions() is read after a visibility change) and M12-15 (docs/work/M12-15.md, rule
+# (a): the stored collection decides whether an item is retired). M09-13 is not flagged.
+# M05-17 and M05-18 too (PR #342 reviews, rule (a)): a returned item's key, and the repository's
+# evidence bound to its revision.
+# M13-2 to M13-7 were added flagged on 2026-12-22 (docs/work/M13-plan.md): entered credentials and
+# the operator token (rule (b)), and the operator endpoints and source removal (rule (a)). M13-9, the
+# page split out of M13-7, takes both secrets from the operator (rule (b)). M13-10 (a CI shard) is not
+# flagged.
+# Added flagged on 2026-12-23, all rule (a): M04-24 (which evidence a file keeps), M04-25 (cached
+# directory facts are part of the evidence), M05-19 and M05-20 (how repositories are observed as
+# gone, and the inventory their evidence comes from) and M12-16 (a skipped deletion leaves an item
+# visible). M07-9, M07-10, M08-13 and M12-17 to M12-19 are not flagged.
+# M04-23 was flagged the same day by its prepare (docs/work/M04-23.md), rule (a): the cause of its
+# failing tests is in the read of a directory's permission evidence.
+# Added flagged the same day from recorded follow-ups, all rule (a): M05-21 to M05-23 (GitHub's
+# permission evidence and which repositories stay visible), M08-16 (the set-based visibility read)
+# and M12-20 (when a failed read replaces evidence). M08-14, M08-15, M09-14 and M13-11 are not.
 SECURITY_CRITICAL_FROM_M04 = {
-    "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M05-1", "M05-2", "M05-3", "M05-5",
-    "M05-7", "M05-8", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7",
-    "M09-10", "M09-11", "M10-1", "M10-4", "M10-6", "M10-7", "M10-8", "M12-1", "M12-5", "M12-7",
-    "M12-8", "M12-10",
+    "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M04-20", "M04-21",
+    "M04-23", "M04-24", "M04-25", "M05-1",
+    "M05-2", "M05-3", "M05-4", "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M05-11", "M05-13",
+    "M05-14", "M05-16", "M05-17", "M05-18",
+    "M05-19", "M05-20", "M05-21", "M05-22", "M05-23", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7",
+    "M08-10", "M08-11", "M08-16", "M09-10", "M09-11", "M10-1", "M10-4",
+    "M10-6", "M10-7", "M10-8", "M10-11", "M12-1", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
+    "M12-14", "M12-15", "M12-16", "M12-20", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-9",
 }
 
 
-def test_security_critical_flags_of_m04_to_m12_are_pinned():
+def test_security_critical_flags_of_m04_to_m13_are_pinned():
     flagged = {k for k, i in config.items.items() if i.security_critical and int(k[1:3]) >= 4}
     assert flagged == SECURITY_CRITICAL_FROM_M04
 
@@ -223,11 +268,13 @@ def test_load_rejects_a_missing_duplicate_or_invalid_issue(tmp_path):
 # Items of these milestones were all prepared before the scheduler's `prepare` step wrote work files
 # just before an item starts (M02-13); later items get theirs from `prepare`.
 PREPARED_UP_FRONT = ("M01", "M02", "M03")
+# The design of a whole milestone, not the work file of one item (M13-1).
+PLAN_FILES = ("M13-plan.md",)
 HEADINGS = ["Scope", "Decisions implemented", "Lane and shared files", "Acceptance criteria", "Out of scope / follow-ups"]
 
 
 def test_every_work_file_names_an_item_and_has_the_standard_headings():
-    files = [p for p in (ROOT / "docs" / "work").glob("*.md") if p.name != "README.md"]
+    files = [p for p in (ROOT / "docs" / "work").glob("*.md") if p.name not in ("README.md", *PLAN_FILES)]
     assert files
     for path in files:
         assert path.stem in config.items, path.name
@@ -256,7 +303,10 @@ def test_pr_body_is_populated_from_the_rest_payload():
 
 # M02-14: the items that add a Compose dependency for the M04-9 stand-ins hold compose.yaml while
 # they run (from the M04-9 Architect review); dropping it from one must turn this test red.
-COMPOSE_USERS = ("M04-10", "M07-4", "M08-5")
+# M08-10 adds the worker service and the Zoekt indexer (M08-5 prepare). M04-10's SMB part moved to
+# M04-20 on 2026-12-22; M08-11 (secured OpenSearch stand-in) and M08-12 (Git mirror volume) join.
+# M13-8 adds the console service and its volume.
+COMPOSE_USERS = ("M04-20", "M07-4", "M08-5", "M08-10", "M08-11", "M08-12", "M13-8")
 
 
 def test_items_using_the_stand_ins_declare_compose_yaml():

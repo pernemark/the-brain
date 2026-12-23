@@ -6,10 +6,10 @@ Synthetic: invented names under ``example.org``; see ``cases.py``.
 from __future__ import annotations
 
 import pytest
-from tests.connectors.confluence.cases import malformed
 
 from brain.connectors.confluence import map_access
 from brain.core.connector_api import PermissionUnknown
+from tests.connectors.confluence.cases import malformed
 
 CASES = malformed()
 
@@ -41,3 +41,31 @@ def test_malformed_input_is_unknown(label: str, value: object, expected: type[Ex
     assert type(caught.value) is PermissionUnknown, label
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
+
+
+def test_ancestors_required() -> None:
+    """``AccessInput.ancestors`` is keyword-only with no default (M06-2 criterion 14 (c))."""
+    from brain.connectors.confluence import AccessInput
+    from tests.connectors.confluence.builders import INSTANCE, node, site, space
+
+    with pytest.raises(TypeError):
+        AccessInput(  # type: ignore[call-arg]
+            instance=INSTANCE,
+            space=space(),
+            site=site(),
+            content=node("100"),
+            container=None,
+            memberships=(),
+            user_states=(),
+        )
+    built = AccessInput(
+        instance=INSTANCE,
+        space=space(),
+        site=site(),
+        content=node("100"),
+        container=None,
+        ancestors=(),
+        memberships=(),
+        user_states=(),
+    )
+    assert built.ancestors == ()

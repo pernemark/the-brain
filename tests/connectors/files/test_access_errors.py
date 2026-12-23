@@ -19,9 +19,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from tests.connectors.files import support
-from tests.connectors.files.acl_support import acl, acl_supported, set_acl
-from tests.connectors.files.support import file_id, write
 
 from brain.connectors.files import FileShareConnector, local_access
 from brain.connectors.files.backend import (
@@ -34,6 +31,9 @@ from brain.connectors.files.backend import (
     open_backend,
 )
 from brain.core.connector_api import ItemRef, PermissionEvidence, PermissionUnknown, Source
+from tests.connectors.files import support
+from tests.connectors.files.acl_support import acl, acl_supported, set_acl
+from tests.connectors.files.support import file_id, write
 
 pytestmark = pytest.mark.anyio
 HOST = "share.test"

@@ -9,6 +9,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from brain.config import Settings
+from brain.core.catalog import sources
 from brain.testing import services
 from brain.testing.postgres import temporary_database
 from tests.core.content_store_support import (
@@ -18,6 +19,7 @@ from tests.core.content_store_support import (
     write_secrets,
 )
 from tests.core.engine_support import Rig, make_rig
+from tests.core.maintenance_support import Db
 
 
 @dataclass(frozen=True)
@@ -106,3 +108,11 @@ def engine_url() -> Iterator[str]:
 async def rig(engine_url: str) -> AsyncIterator[Rig]:
     async with make_rig(engine_url) as made:
         yield made
+
+
+@pytest.fixture
+async def mdb(engine_url: str) -> AsyncIterator[Db]:
+    """A database of the test's own with one source and an autocommit connection (M12-9)."""
+    async with await psycopg.AsyncConnection.connect(engine_url, autocommit=True) as conn:
+        created = await sources.upsert(conn, name="maint", connector_type="fake")
+        yield Db(conn, engine_url, created.id)

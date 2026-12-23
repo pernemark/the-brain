@@ -6,6 +6,10 @@ import threading
 from typing import Any
 
 import pytest
+
+from brain.connectors.github import MESSAGES
+from brain.connectors.github.unknown_policy import ACCESS, TREE, USER_TEAMS
+from brain.core.connector_api import PermissionEvidence, PermissionUnknown
 from tests.connectors.github.support import (
     evaluate,
     listing,
@@ -17,10 +21,6 @@ from tests.connectors.github.support import (
     tree_entry,
     user_inputs,
 )
-
-from brain.connectors.github import MESSAGES
-from brain.connectors.github.unknown_policy import ACCESS, TREE, USER_TEAMS
-from brain.core.connector_api import PermissionEvidence, PermissionUnknown
 
 # Four levels under team 10, with siblings at every level and a parent above it:
 # 1 > {10, 15}; 10 > {11, 14}; 11 > {12, 17}; 12 > 13; 15 > 16; 20 > 21.

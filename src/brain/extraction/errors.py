@@ -41,3 +41,11 @@ class EncodedTooLarge(DocumentDecodeError):
 
 class ExtractorSetupError(ExtractionError):
     """An adapter's attributes could not be read or are not valid."""
+
+
+class ExtractorUnavailable(ExtractionError):
+    """The service behind an adapter cannot be used now (M07-4 decision 4). Not a property of the
+    content: the guard passes it through unrecorded and the job fails, to be retried."""
+
+    def __init__(self) -> None:
+        super().__init__("ExtractorUnavailable: the extraction service is unavailable")

@@ -117,19 +117,24 @@ def test_imports_only_the_contract() -> None:
 
 
 def test_no_registration_factory_only_in_the_connector() -> None:
-    """Decision 13: the factory ``create`` is in ``connector.py``; nothing registers (M06-7)."""
+    """M06-7 decision 1: one ``factory`` in ``connector.py``, no ``create``, nothing registers."""
     banned = ("register", "registered_types", "Registry")
+    factories = []
     for name, tree in _trees().items():
         for node in ast.walk(tree):
             if isinstance(node, ast.Name | ast.Attribute):
                 ident = node.id if isinstance(node, ast.Name) else node.attr
                 assert ident not in banned, name
+                assert ident != "create", name
                 if name != "connector.py":
-                    assert ident not in ("Connector", "ConnectorFactory", "create"), name
+                    assert ident not in ("Connector", "ConnectorFactory"), name
             if isinstance(node, ast.alias):
-                assert node.name not in banned, name
-            if isinstance(node, ast.FunctionDef | ast.ClassDef):
-                assert "factory" not in node.name.lower(), name
+                assert node.name not in (*banned, "create"), name
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                assert node.name != "create", name
+                if "factory" in node.name.lower():
+                    factories.append((name, node.name, node in tree.body))
+    assert factories == [("connector.py", "factory", True)]
 
 
 def test_no_module_state() -> None:

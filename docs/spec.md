@@ -107,4 +107,25 @@ The development benchmark is built only from public material: an open-source Jav
 
 ## Amendments
 
-(none yet)
+### 2026-12-22: operator console (M13)
+
+The owner asked for a user interface to add sources, check their last sync, remove them and handle the authorization to them. The sections above stand; this amendment adds to them. Milestones now run from M01 to M13.
+
+**Section 4, a new component:**
+
+| Component | Stack | Responsibility |
+|---|---|---|
+| Operator console | A static page and a JSON API, part of the service image, on the operator listener | Add, configure, test, switch, sync and remove sources; enter source credentials; show the last runs. For operators only. |
+
+- It is served on its own listener, never by the read API or the MCP server. It adds no external service and no runtime dependency.
+- "Authorization to sources" means the credentials the platform reads a source with. Who may see content still comes from the source alone (D1, D5): the console neither grants nor widens it.
+- Credentials an operator enters are stored as files in a writable source-credential directory (`BRAIN_SOURCE_SECRETS_DIR`), apart from the read-only platform secrets. They are never shown again, are readable only for the source they were entered for, and only after the operator approved them for its current configuration. Without the directory the console accepts none.
+- Removing a source switches it off, so its content is invisible at once (D13), drops its approval and deletes its entered credentials. Stored copies stay until the retention purge (D13). The name of a removed source is not reused.
+
+**Section 6, a new row:**
+
+| Milestone | Work | Done when |
+|---|---|---|
+| **M13 Operator console** | Source-credential store, operator token authentication, removed sources and the source overview, console API, web page, Compose service | In the development stack an operator adds a source in the browser, enters its credential, approves and tests it, switches it on, sees its last sync, queues a sync and removes it, after which its content is invisible and its entered credentials are gone; a request without a valid operator token gets no source data; no entered credential appears in a response, log, database row or environment variable |
+
+The design is ADR 0004.

@@ -25,6 +25,10 @@ earlier write.
   the snapshot, it is counted ``skipped_concurrent`` and gets ``error`` evidence if live.
 * A missing-item ``deleted`` replayed on an asset a sync restored in between leaves it live: it
   gets ``error`` evidence and is counted ``replayed_live``.
+* A listed item of a retired collection (``retired_reads``, asked under the lock; M12-13) is
+  counted ``retired``. Held: nothing is written. Hidden, or held only when ``_unit`` asked (so it
+  was not read; a reinstate committed since): ``error`` evidence if live and nothing else. A
+  deletion the source reported is applied all the same (D13).
 * Coverage (M02-6): the events of a write go to ``brain.core.coverage`` in the item's savepoint,
   under the lock this transaction already holds, and only when the catalog change was applied (a
   replayed key causes none, so a sync's state is never overwritten by a retry). An item counted
@@ -40,7 +44,7 @@ from uuid import UUID
 
 import psycopg
 
-from brain.core.catalog import assets, evidence, snapshot
+from brain.core.catalog import assets, evidence, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
 from brain.core.catalog.snapshot import AssetState
@@ -74,6 +78,7 @@ class Unit:
     ingest: bool = False
     delete: bool = False
     refused: RefusedItem | None = None
+    held: bool = False  # ``_unit`` neither fetched nor read it: its collection was retired
 
 
 @dataclass
@@ -81,14 +86,24 @@ class Writer:
     env: Env
     source_id: UUID
     run_id: UUID
+    job_attempt: int
     collections: dict[str, UUID] = field(default_factory=dict)
     counts: Counts = field(default_factory=Counts)
     identified: str | None = None
 
 
 async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> None:
+    listed = unit.item or unit.refused
+    hold = None
+    if listed is not None:  # before the asset's lock
+        hold = await retired_reads.hold_of(
+            conn, w.source_id, unit.external_id, listed.collection_id, lock=True
+        )
     current = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
-    if snapshot.changed(unit.old, current):
+    stale = snapshot.changed(unit.old, current)
+    if (hold is not None or unit.held) and (stale or not unit.delete):
+        await _retired(w, conn, current, hide=hold != retired_reads.HELD)
+    elif stale:
         w.counts.add("skipped_concurrent")
         if unit.read is not None and current is not None and current.live:
             await _evidence_only(w, conn, unit.read, current)
@@ -98,6 +113,16 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
         await _refused(w, conn, unit, unit.refused)
     else:
         await _write(w, conn, unit)
+
+
+async def _retired(
+    w: Writer, conn: psycopg.AsyncConnection[Any], current: AssetState | None, *, hide: bool
+) -> None:
+    if hide and current is not None and current.live:
+        w.identified = current.external_id
+        await evidence.record_unreadable(conn, current.id, "error", read_clock(w.env.clock))
+        w.identified = None
+    w.counts.add("retired")
 
 
 async def _evidence_only(

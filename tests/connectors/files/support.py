@@ -1,6 +1,9 @@
 """Helpers for the file-share connector tests: sources, kit checks, a fake clock, fixture trees.
 
-Every tree is synthetic and lives in a test's own temporary directory. Every ``Discovery``,
+Every tree is synthetic and lives in a test's own temporary directory. Every source carries a
+known-items view (:class:`View`, the contract kit's ``KitView``, ``docs/work/M04-15.md``) that
+:func:`changes` feeds with the changes of each page after the page is read, as the engine commits
+a batch; :func:`view_of` gives a test the view of its source. Every ``Discovery``,
 ``ChangeBatch`` and ``FetchedItem`` obtained through :func:`discover`, :func:`changes` and
 :func:`fetch` passes the kit's value rules (``value-type`` and ``text-value``) and, run again
 through a test-local ``Registry``/``CheckedConnector``, has no refused entry
@@ -18,6 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from brain.connectors.files import FileShareConnector, local_backend
+from brain.core import local_roots_policy
 from brain.core.connector_api import (
     Change,
     ChangeBatch,
@@ -26,12 +30,18 @@ from brain.core.connector_api import (
     Discovery,
     FetchedItem,
     ItemRef,
+    KnownItem,
+    KnownItems,
+    LocalRoots,
     Registry,
     SecretReader,
     Source,
     SourceLimits,
+    no_local_roots,
 )
 from brain.testing import connector_contract_values as kit
+from brain.testing.connector_contract_known import KitView
+from brain.testing.local_roots import local_roots_for
 
 BASE_URL = "https://files.example.test/share/"
 OUTSIDE_CANARY = b"LEAK-CANARY-OUT-CONTENT"
@@ -44,17 +54,83 @@ def _no_secret(name: str) -> str:
     raise AssertionError("the file-share connector reads no secret")
 
 
+class View(KitView):
+    """The kit's view, which a test can also seed or read directly."""
+
+    def items(self) -> dict[str, KnownItem]:
+        return dict(self._items)
+
+    def put(self, item: KnownItem) -> None:
+        self._items[item.external_id] = item
+
+
+_VIEWS: dict[uuid.UUID, View] = {}
+_ROOTS: dict[uuid.UUID, LocalRoots] = {}  # the unbound local roots each source was built with
+
+
+def _unbound_roots(src: Source) -> LocalRoots:
+    """The local roots ``src`` was built with here, unbound, so a copy under a new id gets them."""
+    return _ROOTS.get(src.id, no_local_roots())
+
+
+def view_of(src: Source) -> View:
+    return _VIEWS[src.id]
+
+
+def with_view(src: Source, view: View | None = None) -> Source:
+    """``src`` under a new id with ``view`` (a new empty one by default)."""
+    new_id = uuid.uuid4()
+    _VIEWS[new_id] = view if view is not None else View()
+    roots = _unbound_roots(src)
+    _ROOTS[new_id] = roots
+    return Source(
+        new_id,
+        src.connector_type,
+        src.config,
+        src.secrets,
+        src.limits,
+        known=KnownItems(new_id, _VIEWS[new_id]),
+        local_roots=roots,
+    )
+
+
 def source(share_root: Path | str, /, limit: int | None = None, **extra: object) -> Source:
     return source_with(share_root, extra, limit)
 
 
+def roots_for(share_root: Path | str) -> LocalRoots:
+    """The operator's local roots for a test share: the share root itself when it is canonical
+    (``docs/work/M04-10.md`` criterion 1), none otherwise (such a root is refused anyway)."""
+    text = os.fspath(share_root)
+    return local_roots_for(text) if local_roots_policy.canonical(text) else no_local_roots()
+
+
 def source_with(
-    share_root: Path | str, extra: dict[str, object], limit: int | None = None
+    share_root: Path | str,
+    extra: dict[str, object],
+    limit: int | None = None,
+    roots: LocalRoots | None = None,
 ) -> Source:
+    """A source of ``share_root``; its local roots are ``roots``, by default :func:`roots_for`."""
     config: dict[str, object] = {"backend": "local", "root": str(share_root), "base_url": BASE_URL}
     config.update(extra)
     limits = SourceLimits() if limit is None else SourceLimits(max_item_bytes=limit)
-    return Source(uuid.uuid4(), "files", config, SecretReader(_no_secret), limits)
+    allowed = roots_for(share_root) if roots is None else roots
+    first = Source(uuid.uuid4(), "files", config, SecretReader(_no_secret), limits)
+    _ROOTS[first.id] = allowed
+    return with_view(first)
+
+
+def bare(src: Source) -> Source:
+    """``src`` without a known-items view (every read raises ``KnownItemsUnavailable``)."""
+    return Source(
+        src.id,
+        src.connector_type,
+        src.config,
+        src.secrets,
+        src.limits,
+        local_roots=src.local_roots,
+    )  # the same id: the bound view is kept
 
 
 def checked_connector() -> CheckedConnector:
@@ -89,12 +165,18 @@ async def discover(src: Source, guard: bool = True) -> Discovery:
     return result
 
 
-async def changes(src: Source, checkpoint: Checkpoint | None, guard: bool = True) -> ChangeBatch:
+async def changes(
+    src: Source, checkpoint: Checkpoint | None, guard: bool = True, apply: bool = True
+) -> ChangeBatch:
+    """One page; with ``apply`` its changes then go to the source's view (the engine's commit)."""
     batch = await FileShareConnector().changes(src, checkpoint)
     check_batch(batch)
     if guard:
         checked = await checked_connector().changes(src, checkpoint)
         assert checked.refused == ()
+        assert [e.change_key for e in checked.entries] == [c.change_key for c in batch.changes]
+    if apply and src.id in _VIEWS:
+        _VIEWS[src.id].apply(batch.changes)
     return batch
 
 
@@ -135,6 +217,25 @@ class Clock:
         return time.time_ns() if self.value is None else self.value
 
 
+class Passes:
+    """Complete passes of one source, each starting after timestamps settled, each from the
+    checkpoint the previous one ended with (the view is fed by every page)."""
+
+    def __init__(self, src: Source, clock: Clock) -> None:
+        self.src = src
+        self.clock = clock
+        self.checkpoint: Checkpoint | None = None
+
+    async def run(self, guard: bool = True) -> list[Change]:
+        self.clock.value = settle() + MARGIN
+        found, _, self.checkpoint = await full_pass(self.src, self.checkpoint, guard)
+        return found
+
+    async def by_path(self, guard: bool = True) -> dict[str | None, Change]:
+        found = await self.run(guard)
+        return {c.path if c.kind != "deleted" else c.external_id: c for c in found}
+
+
 def settle() -> int:
     """Wait past the kernel's coarse timestamp tick and return the platform time."""
     time.sleep(0.05)
@@ -161,6 +262,18 @@ def ids(result: Discovery) -> dict[str, tuple[str, str, str | None]]:
 
 def file_id(path: Path) -> str:
     return f"fid:{os.lstat(path).st_ino}"
+
+
+def open_evidence(host: str, path: Path) -> frozenset[str]:
+    """The evidence of ``path`` when it and every directory above it grant their owner, group and
+    others access (``access_calc`` decision 4): ``other`` plus the owner and group of every node
+    from ``/`` down to ``path``. The directories above a test share belong to whoever made them
+    (``root`` on a CI runner), so they are read, never assumed to be the test user's."""
+    found = {f"fs:other/{host}"}
+    for node in (path, *path.parents):
+        status = os.stat(node)
+        found |= {f"fs:uid/{host}/{status.st_uid}", f"fs:gid/{host}/{status.st_gid}"}
+    return frozenset(found)
 
 
 @contextmanager

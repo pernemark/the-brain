@@ -26,6 +26,29 @@ only to its own origin, and responses are bounded. Other protocols connect only 
 of :meth:`Fetcher.pin`. A connector opens no connection of its own (architecture rule
 ``network``) and maps :class:`ResponseTooLarge` to :class:`ItemTooLarge` in ``fetch`` only.
 
+Git (``docs/work/M05-7.md``): a connector reaches its source's bare mirrors only through
+``source.mirrors`` (:class:`MirrorStore`: ``sync`` of named branches, ``open`` for a
+:class:`Mirror`'s reads by object id, ``remove``, ``keys``). The core builds the store; a connector
+never constructs a :class:`MirrorStore` or :class:`Mirror` (architecture rule ``mirror-construct``).
+``docs/work/M05-9.md``: :meth:`Mirror.log` gives a bounded first-parent chain; ``keys()`` lists the
+source's mirror keys; ``sync(..., require_related=True)`` refuses, as ``MirrorFailed("unrelated")``,
+a fetched history that shares no commit with the key's previous heads (a fork, or a key with no
+previous heads, still passes: it binds a key to its past, not to a repository).
+``docs/work/M05-14.md``: :meth:`Mirror.synced` gives the head the last one-branch sync installed.
+
+Known items (``docs/work/M04-15.md``): ``source.known`` (:class:`KnownItems`) reads what the core
+recorded in the catalog for this source, so a connector can find what it no longer lists and
+resolve an external id to a path. It works only inside the connector call, raises
+:class:`KnownItemsUnavailable` when it cannot answer, and a connector never constructs it
+(architecture rule ``known-construct``).
+
+Local roots (``docs/work/M04-16.md``): ``source.local_roots`` (:class:`LocalRoots`) is the
+operator's list of local directories (``BRAIN_LOCAL_ROOTS``), carried on every ``Source``. A
+connector that opens a local path taken from its configuration calls ``check`` on it before any
+I/O, which raises :class:`LocalRootRefused` (fixed text) unless the path is canonical and equal to
+or under an allowed root; the default (:func:`no_local_roots`) allows nothing. A connector never
+constructs a :class:`LocalRoots` (architecture rule ``local-roots-construct``).
+
 A variable holding a :class:`PermissionEvidence` is named ``evidence``.
 """
 
@@ -33,6 +56,7 @@ from __future__ import annotations
 
 from brain.core.connector_errors import (
     FAILED_REASONS,
+    MIRROR_FAILED_REASONS,
     REFUSED_REASONS,
     TOO_LARGE_REASONS,
     ConnectorError,
@@ -43,12 +67,21 @@ from brain.core.connector_errors import (
     ItemDenied,
     ItemGone,
     ItemTooLarge,
+    KnownItemsUnavailable,
+    LocalRootRefused,
+    MirrorFailed,
     PermissionUnknown,
     RegistryError,
     ResponseTooLarge,
     SecretUnavailable,
 )
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
+from brain.core.connector_known import (
+    MAX_KNOWN_LOOKUP,
+    MAX_KNOWN_PAGE,
+    KnownItem,
+    KnownItems,
+)
 from brain.core.connector_protocol import Connector, ConnectorFactory
 from brain.core.connector_registry import CheckedConnector, Registry, get, register
 from brain.core.connector_registry import types as registered_types
@@ -77,6 +110,10 @@ from brain.core.fetch_values import (
     HttpResponse,
     PinnedTarget,
 )
+from brain.core.git_mirror import Mirror, MirrorStore
+from brain.core.git_object_policy import MAX_CHANGES, MAX_TREE_ENTRIES
+from brain.core.git_values import CommitInfo, TreeChange, TreeEntry
+from brain.core.local_roots import LocalRoots, no_local_roots
 from brain.core.principals import PUBLIC, InvalidPrincipal, Principal, parse_principal
 from brain.core.secret_refs import Secret, SecretReader
 from brain.core.text_policy import (
@@ -93,10 +130,13 @@ from brain.core.text_policy import (
 
 __all__ = [
     "FAILED_REASONS",
+    "MAX_CHANGES",
     "MAX_CHECKPOINT_BYTES",
     "MAX_DNS_ADDRESSES",
     "MAX_HEADER_VALUE_BYTES",
     "MAX_KEY_BYTES",
+    "MAX_KNOWN_LOOKUP",
+    "MAX_KNOWN_PAGE",
     "MAX_OWNER_BYTES",
     "MAX_PATH_BYTES",
     "MAX_REASON_BYTES",
@@ -105,7 +145,9 @@ __all__ = [
     "MAX_RESPONSE_HEADERS",
     "MAX_RESPONSE_HEADER_BYTES",
     "MAX_TITLE_BYTES",
+    "MAX_TREE_ENTRIES",
     "MAX_URL_BYTES",
+    "MIRROR_FAILED_REASONS",
     "PUBLIC",
     "REFUSED_PREFIX",
     "REFUSED_REASONS",
@@ -114,6 +156,7 @@ __all__ = [
     "ChangeBatch",
     "CheckedConnector",
     "Checkpoint",
+    "CommitInfo",
     "Connector",
     "ConnectorError",
     "ConnectorFactory",
@@ -133,6 +176,14 @@ __all__ = [
     "ItemGone",
     "ItemRef",
     "ItemTooLarge",
+    "KnownItem",
+    "KnownItems",
+    "KnownItemsUnavailable",
+    "LocalRootRefused",
+    "LocalRoots",
+    "Mirror",
+    "MirrorFailed",
+    "MirrorStore",
     "PermissionEvidence",
     "PermissionUnknown",
     "PinnedTarget",
@@ -145,8 +196,11 @@ __all__ = [
     "SecretUnavailable",
     "Source",
     "SourceLimits",
+    "TreeChange",
+    "TreeEntry",
     "check_namespaces",
     "get",
+    "no_local_roots",
     "parse_principal",
     "register",
     "registered_types",

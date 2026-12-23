@@ -1,0 +1,8 @@
+{
+  "request": "POST api/sources/{id}/sync",
+  "status": 202,
+  "body": {
+    "now": "2026-12-22T14:39:00Z",
+    "queued": true
+  }
+}

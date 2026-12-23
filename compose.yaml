@@ -20,8 +20,8 @@
 # security plugin off: acceptable only because nothing outside this machine can reach it.
 #
 # M04-9 adds three stand-ins for the file share, extraction and code search work: `samba`, `tika` and
-# `zoekt` (and the one-shot `zoekt-index` tool, profile `tools`, not started by `up`). Nothing in
-# `brain` uses them yet; the item that first uses each adds the dependency. Agents on a shared machine
+# `zoekt` (and the one-shot `zoekt-index` tool, profile `tools`, not started by `up`). The item that
+# first uses each adds the dependency (the worker uses `tika` since M07-4). Agents on a shared machine
 # start them with scripts/dev/test-services.sh (unique project name, ephemeral ports), not with the
 # default project. Image choices, as understood when this was written and not re-verified (re-check
 # the licence and maintenance statements before anyone relies on them, M12):
@@ -36,9 +36,21 @@
 #           build files Apache-2.0), Alpine base, non-root. One image holds zoekt-webserver and
 #           zoekt-git-index, so the web server and the indexing tool cannot drift. Zoekt publishes
 #           no release tags; this is the timestamp-and-commit tag of one build (it never moves).
+# M08-10 adds the `worker` (python -m brain.worker, same image as `brain`), the one-shot `migrate` that
+# runs before it, and the Zoekt archive indexer: `spool-init` gives the `zoekt-spool` volume group 0
+# and mode 2770, the worker writes index requests into it (M08-5 decision 3), and `zoekt-indexer`
+# turns them into shards in `zoekt-index` with scripts/zoekt-indexer/indexer.sh. Only `spool-init`,
+# `worker` and `zoekt-indexer` mount the spool, and only `zoekt-indexer` and the `zoekt-index` tool
+# write the index: whoever can write either decides the line text code search shows. The mounts of
+# every service are an allowlist in scripts/dev/check-compose-services.sh; a new mount, service or
+# service key needs a reviewed entry there.
+# M08-12 adds the Git mirror volume `git-mirrors` for the `worker` alone: `git-mirrors-init` gives it
+# to the worker's user with mode 0700, and BRAIN_GIT_MIRROR_DIR points the mirror store at it. It holds
+# the history of synced repositories, so no other service mounts it (the indexer gets no group access).
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
-# agents' stacks: the memory limits of the default stack add up to 4992 MiB, no service has more than
-# 2 CPUs. A service over its memory limit is killed by the kernel, not slowed down.
+# agents' stacks: the memory limits of the long-running services of the default stack add up to
+# 6400 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
+# not slowed down.
 
 name: brain
 
@@ -61,6 +73,7 @@ services:
     environment:
       BRAIN_DATABASE_HOST: postgres
       BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
+      BRAIN_ZOEKT_URL: http://zoekt:6070
     # Long form: the container sees /run/secrets/database_password and the two content_store_*
     # files (the names the service reads), while the generated files under secrets/ keep their
     # names, one file per secret.
@@ -118,6 +131,134 @@ services:
     depends_on:
       s3:
         condition: service_healthy
+
+  # One-shot: applies the migrations of the image (`upgrade` is idempotent), then exits 0. The worker
+  # starts only after it completed. Same image, user, hardening and database secret as `brain`.
+  migrate:
+    build:
+      context: .
+    image: brain:dev
+    user: "${BRAIN_UID:-10001}:0"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["python", "-m", "brain.core.migrate", "upgrade"]
+    restart: "no"
+    mem_limit: 256m
+    cpus: 1
+    environment:
+      BRAIN_DATABASE_HOST: postgres
+    secrets:
+      - source: postgres_password
+        target: database_password
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The worker (M04-12): the scheduler, the job worker and queue maintenance, no published port. Same
+  # image, user, hardening and secrets as `brain`. It mounts the spool read-write (it writes the index
+  # requests; group 0 and the setgid directory make them group 0, so the indexer can read and delete
+  # them). It alone mounts `git-mirrors` (M08-12), where the mirror store writes. It has no HTTP endpoint, so the healthcheck checks that PID 1 is `python -m brain.worker`;
+  # readiness through the job heartbeat is M12's. A worker that refuses to start exits 2.
+  worker:
+    build:
+      context: .
+    image: brain:dev
+    user: "${BRAIN_UID:-10001}:0"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["python", "-m", "brain.worker"]
+    mem_limit: 384m
+    cpus: 1
+    environment:
+      BRAIN_DATABASE_HOST: postgres
+      BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
+      BRAIN_TIKA_ENDPOINT: http://tika:9998
+      BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
+      BRAIN_ZOEKT_URL: http://zoekt:6070
+      BRAIN_ZOEKT_SPOOL_DIR: /data/spool
+    secrets:
+      - source: postgres_password
+        target: database_password
+      - source: s3_access_key
+        target: content_store_access_key
+      - source: s3_secret_key
+        target: content_store_secret_key
+    volumes:
+      - zoekt-spool:/data/spool
+      - git-mirrors:/data/git-mirrors
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys; a = open('/proc/1/cmdline', 'rb').read().split(bytes(1)); sys.exit(a[1:3] != [b'-m', b'brain.worker'])"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+      spool-init:
+        condition: service_completed_successfully
+      tika:
+        condition: service_healthy
+      git-mirrors-init:
+        condition: service_completed_successfully
+
+  # One-shot, as root (0:0) with only CHOWN and FOWNER (M08-12): it gives the `git-mirrors` volume to
+  # the worker's user (BRAIN_UID, group 0) with mode 0700, and refuses (exit 1) a mount point that is a
+  # link or not a directory, so the worker does not start on it. It puts nothing into the volume. The
+  # arguments are the mount point and the user ID, so CI runs this same command on a link and a file
+  # (scripts/dev/smoke-git-mirrors.sh). Same image as the worker.
+  git-mirrors-init:
+    build:
+      context: .
+    image: brain:dev
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        dir="$$1" uid="$$2"
+        if [ -L "$$dir" ] || [ ! -d "$$dir" ]; then
+          echo "git-mirrors-init: the mirror root is not a directory" >&2
+          exit 1
+        fi
+        chown "$$uid:0" "$$dir"
+        chmod 0700 "$$dir"
+        if [ "$$(stat -c '%u %g %a %F' "$$dir")" != "$$uid 0 700 directory" ]; then
+          echo "git-mirrors-init: the mirror root has not the expected owner and mode" >&2
+          exit 1
+        fi
+      - git-mirrors-init
+      - /data/git-mirrors
+      - "${BRAIN_UID:-10001}"
+    restart: "no"
+    mem_limit: 32m
+    cpus: 0.5
+    volumes:
+      - git-mirrors:/data/git-mirrors
 
   postgres:
     image: postgres:16.16-bookworm
@@ -234,7 +375,9 @@ services:
       retries: 12
       start_period: 5s
 
-  # Apache Tika server: the extraction fallback (spec section 4). The server has no authentication; it
+  # Apache Tika server: the extraction fallback (spec section 4, used by the worker's `tika`
+  # adapter). Its configuration and the settings below are part of that adapter's record key
+  # (brain.extraction.tika_policy.TIKA_SETTINGS_DIGEST). The server has no authentication; it
   # is reachable only from the Compose network and the loopback port. Configuration is the committed
   # scripts/dev/tika/tika-config.json: no fetchers, emitters or pipes (`allowPipes` false, so /pipes is
   # 404), no per-request configuration, and the forked parsing JVM has -Xmx512m. The server process
@@ -323,6 +466,59 @@ services:
     volumes:
       - zoekt-index:/data/index
 
+  # One-shot, as root (0:0) with every capability dropped: `indexer.sh --init` sets the spool volume
+  # to mode 2770 and then requires `0 0 2770 directory`, else exits 1, so a volume owned by anyone but
+  # root fails closed and neither the worker nor the indexer starts on it. A fresh named volume is
+  # owned by 0:0 and its owner may change its mode without a capability, so none is added. The
+  # pinned Zoekt image (no build); the script directory is read-only.
+  spool-init:
+    image: ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963
+    user: "0:0"
+    command: ["/bin/sh", "/etc/zoekt-indexer/indexer.sh", "--init", "/data/spool"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    mem_limit: 32m
+    cpus: 0.5
+    volumes:
+      - zoekt-spool:/data/spool
+      - ./scripts/zoekt-indexer:/etc/zoekt-indexer:ro
+
+  # The Zoekt archive indexer (M08-10 decision 3): every 2 s, scripts/zoekt-indexer/indexer.sh turns
+  # each valid request in the spool into shards in the index (zoekt-archive-index, ctags off) or
+  # removes a repository's shards, and deletes the request. It checks the spool before every pass and
+  # exits 1 if it is not a non-link directory, writable, without sticky bit and closed to others.
+  # The image's own non-root user, plus group 0 (`group_add`) to read and delete the worker's group-0
+  # requests in the 2770 spool. Read-only root; the index and the spool are its only writable mounts.
+  # The healthcheck needs the alive file touched within the last minute (find prints it only then).
+  zoekt-indexer:
+    image: ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963
+    group_add: ["0"]
+    command: ["/bin/sh", "/etc/zoekt-indexer/indexer.sh", "/data/spool", "/data/index"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1024m
+    cpus: 1
+    volumes:
+      - ./scripts/zoekt-indexer:/etc/zoekt-indexer:ro
+      - zoekt-spool:/data/spool
+      - zoekt-index:/data/index
+    healthcheck:
+      test: ["CMD-SHELL", "[ -n \"$$(find /tmp/indexer-alive -mmin -1 2>/dev/null)\" ]"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    depends_on:
+      spool-init:
+        condition: service_completed_successfully
+
 secrets:
   postgres_password:
     file: ./secrets/postgres_password
@@ -341,3 +537,5 @@ volumes:
   s3-data:
   samba-share:
   zoekt-index:
+  zoekt-spool:
+  git-mirrors:

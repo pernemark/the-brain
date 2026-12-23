@@ -28,6 +28,14 @@ class NoProgress(EngineError):
         super().__init__("the connector made no progress")
 
 
+class RunAbandoned(EngineError):
+    """The run no longer belongs to this attempt (the stale-run sweep marked it ``failed``, or a
+    later attempt took it over): its result is not recorded and its triggers are not enqueued."""
+
+    def __init__(self) -> None:
+        super().__init__("the run is no longer owned by this attempt")
+
+
 class PoolTooSmall(EngineError):
     """The database pool cannot serve the configured number of handlers (two connections each)."""
 

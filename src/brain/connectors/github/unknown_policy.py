@@ -29,6 +29,13 @@ TREE = "the GitHub team tree is missing, not readable or inconsistent"
 OTHER_ORG = "the GitHub team tree belongs to another organisation"
 TOO_MANY = "the GitHub repository has too many readers"
 READ_AT = "the GitHub permission read time is not valid"
+UNREADABLE = "a GitHub record the permissions need could not be read"
+OUT_OF_SCOPE = "the GitHub repository is outside the configured organisations"
+ITEM_ID = "the GitHub item id is not one this connector serves"
+THREAD = "the GitHub issue or pull request could not be bound to its repository"
+FILES = "the GitHub repository's files are not listed"
+MIRROR = "the GitHub mirror cannot tell whether the file is at the head"
+CHANGED = "the GitHub repository's access facts are not those its listing gave"
 
 MESSAGES: tuple[str, ...] = (
     HOST,
@@ -49,6 +56,13 @@ MESSAGES: tuple[str, ...] = (
     OTHER_ORG,
     TOO_MANY,
     READ_AT,
+    UNREADABLE,
+    OUT_OF_SCOPE,
+    ITEM_ID,
+    THREAD,
+    FILES,
+    MIRROR,
+    CHANGED,
 )
 
 

@@ -5,6 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+
+from brain.connectors.github import MESSAGES, Listing
+from brain.core.connector_api import PUBLIC, PermissionUnknown
 from tests.connectors.github.support import (
     FORK_REPO_ID,
     HOST,
@@ -18,9 +21,6 @@ from tests.connectors.github.support import (
     raw_org,
     user_inputs,
 )
-
-from brain.connectors.github import MESSAGES, Listing
-from brain.core.connector_api import PUBLIC, PermissionUnknown
 
 UNKNOWN_LISTINGS: dict[str, Any] = {
     "collaborators": Listing([{"id": "x"}], False),

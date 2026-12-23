@@ -1,9 +1,11 @@
-"""Confluence Data Center connector: permission mapping (M06-1).
+"""Confluence Data Center connector: permission mapping (M06-1), client and sync (M06-2).
 
-This package maps what the Data Center REST API reports (space view grants, the site-wide anonymous
-setting, view restrictions of an item and its ancestors, user states, group memberships) to
-``PermissionEvidence`` with ``confluence:`` principals. The client, the connector class and its
-registration are later items (M06-2, M06-3); nothing here does I/O, defines a factory or registers.
+The mapping turns what the Data Center REST API reports (space view grants, the site-wide anonymous
+setting, view restrictions of an item and its ancestors, user states, group memberships) into
+``PermissionEvidence`` with ``confluence:`` principals; it is pure. The REST client, the connector
+class and its cheap factory (``connector.factory``) are M06-2; the registration is M06-3. Only
+``connector`` and ``client`` log, and only they and the read modules do I/O, through
+``source.fetcher``.
 """
 
 from __future__ import annotations

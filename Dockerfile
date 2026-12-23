@@ -25,7 +25,12 @@ RUN uv sync --locked --no-dev --no-editable
 
 FROM ${PYTHON_IMAGE} AS runtime
 # 10001 is a numeric user with primary group 0. A platform may run the image as another UID in group 0.
-RUN useradd --uid 10001 --gid 0 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin brain \
+# git and ca-certificates for the Git mirror store (M05-7): it runs /usr/bin/git (Debian bookworm
+# ships 2.39; the store needs 2.37 or later) and writes only under BRAIN_GIT_MIRROR_DIR, a volume.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 10001 --gid 0 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin brain \
     && python -m pip uninstall --yes pip
 COPY --from=builder /app/.venv /app/.venv
 # SQL migrations, for `python -m brain.core.migrate upgrade` run from the image (cwd /app, so the

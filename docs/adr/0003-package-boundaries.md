@@ -57,3 +57,37 @@ The rule `packages` refuses an import of a package outside the row, `import brai
 9. **Where the rules are tested.** `tests/test_architecture.py` runs every rule on the real tree and on synthetic trees; a rule that cannot fail is caught by `test_every_rule_can_fail`.
 
 **Rules already enforced that the decision text does not state.** `private-access`: connector code reaches no private attribute of another object. `evidence`: only `brain.permissions` and the evidence write path name the evidence table. `pure`: `*_policy.py` and `*_calc.py` import no I/O module and call no `open` (rule 4). `line-cap`: a source file under `src/brain` stays within 300 lines. `s3-client`: the S3 client library is imported by the S3 content store adapter only. `network`: connectors open no connection or process of their own, and the HTTP and TLS libraries are imported by the fetch transport only. `coverage-counts`: raw coverage counts are reached by `core`, `permissions` and `testing` only. `embeddings-wire`: the embeddings wire format is in one module, and the HTTP adapter is built by the composition root only. `secret-bindings-write`: only `brain.operations` and `brain.testing` write secret bindings. `file-secret-reader`: the core's file secret readers are named only in the modules allowed for each. `platform-secrets`: every `read_secret` call names a platform secret constant.
+
+### 2026-12-21 (M05-7)
+
+Two rules for the Git mirror store (`docs/work/M05-7.md` decisions 1 and 11). `git`: under `src/brain` only `core/git_process.py` imports a process module or uses a process call, so one core module builds every `git` argument list and environment; the `network` rule for connectors is unchanged. `mirror-construct`: a connector module names `MirrorStore` or `Mirror` only in an annotation or an `isinstance`/`issubclass` class, never calls them or reaches their attributes, and uses `source.mirrors` built by the core.
+
+### 2026-12-22 (M04-15)
+
+The known-items view (`docs/work/M04-15.md`). `known-construct`: a connector module names `KnownItems` only in an annotation or an `isinstance`/`issubclass` class, and never imports or reaches the engine binding (`brain.core.known_binding`, `brain.core.catalog.known`); it reads `source.known`, which the core builds for each connector call.
+
+### 2026-12-22 (M04-16)
+
+What `brain.config` imports (paragraph 8 of the M09-1 amendment). The embeddings settings moved into the mixin `brain.core.embeddings_config` (`EmbeddingsFields`), so `brain.config` imports it in place of `brain.core.embeddings_endpoint`, `brain.core.embeddings_errors`, `brain.core.embeddings_space` and `brain.core.secret_names_policy`, which it now reaches through the mixin. The rule is unchanged: no module those reach through `brain` imports, transitively, may import `brain.config`. The operator's local roots add `brain.core.local_roots_config` (`LocalRootFields`, `BRAIN_LOCAL_ROOTS`), which imports from `brain` only the pure `brain.core.local_roots_policy` and `brain.core.text_policy`.
+
+The operator's local roots (`docs/work/M04-16.md` decision 4). `local-roots-construct`: a connector module names `LocalRoots` only in an annotation or an `isinstance`/`issubclass` class; it never calls, re-binds or reaches an attribute of it (by name, alias, attribute chain or `getattr`), never names `no_local_roots` or the constructor helpers (`allowed_local_roots`, `local_roots_for`), never takes the class of a view (`type(x.local_roots)`, `x.local_roots.__class__`), and never imports `brain.core.local_roots`, `brain.core.local_roots_config`, `brain.core.local_roots_policy` or `brain.testing.local_roots`. It reads `source.local_roots`, which the core builds for every source from `BRAIN_LOCAL_ROOTS`.
+
+### 2026-12-22 (M08-3)
+
+What `brain.config` imports (paragraph 8 of the M09-1 amendment). The search settings are the mixin `brain.core.search_config` (`SearchFields`), so `brain.config` also imports it. It imports from `brain` only `brain.core.fetch_config` (`no_bool_number`). The rule is unchanged.
+
+### 2026-12-22 (M07-4)
+
+What `brain.config` imports (paragraph 8 of the M09-1 amendment). The Git mirror store settings moved into the mixin `brain.core.git_mirror_config` (`GitMirrorFields`), so `brain.config` also imports it. It imports from `brain` only `brain.core.fetch_config` (`Seconds`, `no_bool_number`). `brain.config` also imports the pure `brain.core.embeddings_endpoint` (`endpoint_ok`, the rule of `BRAIN_TIKA_ENDPOINT`). The rule is unchanged.
+
+### 2026-12-22 (M13-2)
+
+The credentials the operator enters in the console (`docs/work/M13-2.md` decision 12). `source-secrets-write`: only `brain.operations`, `brain.testing` and the module itself import `brain.core.source_secrets` (store, list, delete), or reach it through `brain.core` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. The rule `file-secret-reader` also covers `read_source_secret_file`, the reader of such a credential, named in `brain.core.secret_refs` only, and `open_source_secrets`, which opens the directory, named in `brain.core.source_secret_dir`, `brain.core.secret_refs` and `brain.core.source_secrets` only.
+
+### 2026-12-22 (M13-3)
+
+The operator listener's token (`docs/work/M13-3.md` decision 9). `operator-token`: only `brain.worker`, the composition root, and the module itself import `brain.core.operator_token`, or reach it through `brain.core` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. `brain.operations` receives an authenticator from its caller, and `brain.api` and `brain.mcp` never get this one, so the caller-facing API does not accept the operator token. The secret's name in `PLATFORM_SECRET_NAMES` (`brain.core.secret_binding_policy`) is the one string allowed.
+
+### 2026-12-23 (M13-4)
+
+Removed sources and the operator's overview (`docs/work/M13-4.md` decision 9). `source-overview`: only `brain.operations` and `brain.testing` import `brain.core.catalog.source_overview` (the names and state of every source, whatever the caller may see) or `brain.core.catalog.source_removal` (removes a source), or reach either through `brain.core.catalog` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. The two modules do not import each other. `secret-bindings-write` has one exception: `brain.core.catalog.source_removal` may import `unbind`, and neither `bind` nor the module.

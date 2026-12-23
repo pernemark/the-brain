@@ -12,7 +12,10 @@ keeps:
 - it reads at most ``max_bytes + 1`` bytes and reports a file changed or moved during the read;
 - it releases every handle before a call returns, also on error and cancellation;
 - ``access`` reports the owner, group, mode, ACL and mount of every node from ``/`` to the file
-  as observed on that node's own handle, under the same containment (``docs/work/M04-7.md``).
+  as observed on that node's own handle, under the same containment (``docs/work/M04-7.md``);
+  ``root_access`` the same for ``/`` down to the root;
+- ``stat_path`` reports the entry at a path as a listing would (never followed), under the same
+  containment, without opening it (``docs/work/M04-8.md`` decision 3).
 
 Errors are the classes below. They carry no text and no arguments; the connector maps them.
 """
@@ -24,7 +27,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from brain.connectors.files import config_policy
+from brain.connectors.files import config_policy, roots_policy
+from brain.connectors.files.errors import RootUnavailable
 from brain.core.connector_api import Source
 
 Kind = Literal["file", "directory", "symlink", "special"]
@@ -138,14 +142,35 @@ class ShareBackend(Protocol):
         file is never opened for reading."""
         ...
 
+    async def root_access(self) -> ItemAccess:
+        """The access facts of ``/``, every directory above the root and the root itself (the
+        root last), as ``access`` reads them; every node is a directory."""
+        ...
+
+    async def stat_path(self, path: tuple[str, ...]) -> Entry:
+        """The entry at ``path`` (raw names from the root) as ``list_directory`` would give it,
+        never following a link and opening nothing but the directories on the way.
+        :class:`Vanished` when there is none or a directory on the way is gone or is not one (or
+        a name containment refuses), :class:`Unreadable` when the platform may not search one."""
+        ...
+
 
 @asynccontextmanager
 async def open_backend(source: Source) -> AsyncIterator[ShareBackend]:
     """The backend ``source.config["backend"]`` names, released on exit (also on error and
-    cancellation). Raises the connector's config error for a configuration it refuses."""
+    cancellation). Raises the connector's config error for a configuration it refuses.
+
+    For the local backend the configured root is checked against the operator's local roots
+    (``source.local_roots.check``, ``docs/work/M04-10.md`` decision 2) with exactly the string that
+    will be opened, before any I/O on it: a root outside the list raises the core's
+    ``LocalRootRefused``, unchanged."""
     config = config_policy.parse(source.config)
+    source.local_roots.check(config.root)
+    covering = roots_policy.covering(config.root, source.local_roots.allows)
+    if covering is None:  # never once ``check`` passed: the root itself is allowed
+        raise RootUnavailable
     # The only place that knows the local backend (``test_seam.py``).
     from brain.connectors.files import local_backend
 
-    async with local_backend.open_local(config.root) as backend:
+    async with local_backend.open_local(config.root, roots_policy.depth(covering)) as backend:
         yield backend

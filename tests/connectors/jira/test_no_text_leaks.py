@@ -13,8 +13,6 @@ import re
 from collections.abc import Iterator
 
 import pytest
-from tests.connectors.jira.builders import lookup
-from tests.connectors.jira.cases import payloads, raising, returning
 
 from brain.connectors.jira import (
     REASONS,
@@ -39,6 +37,8 @@ from brain.connectors.jira.reads_policy import project_read
 from brain.connectors.jira.sync import Tally
 from brain.core.connector_api import ConnectorError, InvalidValue, ItemRef
 from brain.testing.fake_fetch import Exchange
+from tests.connectors.jira.builders import lookup
+from tests.connectors.jira.cases import payloads, raising, returning
 
 from .server import (
     BASE_FIELDS,

@@ -7,6 +7,13 @@ import dataclasses
 from typing import Any
 
 import pytest
+
+from brain.connectors.github import MAX_ENTRIES, MESSAGES, Listing, TeamTree
+from brain.connectors.github.access_policy import collaborator_readers, team_answers
+from brain.connectors.github.records_policy import read_repository
+from brain.connectors.github.team_tree_policy import read_tree
+from brain.connectors.github.unknown_policy import LISTING, LISTING_SIZE, OTHER_ORG
+from brain.core.connector_api import PermissionUnknown
 from tests.connectors.github.support import (
     CANARY,
     ORG_ID,
@@ -25,13 +32,6 @@ from tests.connectors.github.support import (
     tree_entry,
     user,
 )
-
-from brain.connectors.github import MAX_ENTRIES, MESSAGES, Listing, TeamTree
-from brain.connectors.github.access_policy import collaborator_readers, team_answers
-from brain.connectors.github.records_policy import read_repository
-from brain.connectors.github.team_tree_policy import read_tree
-from brain.connectors.github.unknown_policy import LISTING, LISTING_SIZE, OTHER_ORG
-from brain.core.connector_api import PermissionUnknown
 
 
 class StrSubclass(str):

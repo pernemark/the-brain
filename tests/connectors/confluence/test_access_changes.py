@@ -10,6 +10,15 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
+
+from brain.connectors.confluence import (
+    NO_RESTRICTION,
+    AccessInput,
+    Grants,
+    Node,
+    NoRestriction,
+    map_access,
+)
 from tests.connectors.confluence.builders import (
     access,
     at,
@@ -20,15 +29,6 @@ from tests.connectors.confluence.builders import (
     state,
     user,
     user_id,
-)
-
-from brain.connectors.confluence import (
-    NO_RESTRICTION,
-    AccessInput,
-    Grants,
-    Node,
-    NoRestriction,
-    map_access,
 )
 
 Restriction = Grants | NoRestriction
