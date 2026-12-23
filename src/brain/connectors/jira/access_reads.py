@@ -79,7 +79,10 @@ BUDGET = 3_500
 
 
 class PermissionReads(Protocol):
-    """The reads that have no documented resource (decision 2, the owner question)."""
+    """The reads that have no documented resource (decision 2, the owner question).
+
+    A read that meets a rate limit of the source raises the contract's ``RateLimited``, which
+    leaves ``permissions()`` unchanged, never ``PermissionUnknown`` (``docs/work/M06-10.md`` 3)."""
 
     def level_grants(
         self, source: Source, project_id: str, level_id: str

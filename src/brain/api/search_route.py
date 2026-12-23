@@ -7,6 +7,7 @@ Only hits that an answer can cite are counted. Nothing is cached or logged.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 
 from fastapi import FastAPI, Request, Response
 
@@ -46,8 +47,13 @@ async def _answer(run: RunSnapshot, query: SearchQuery, engines: SearchEngines) 
     return render(build(context, items, more=found.more, partial=found.partial))
 
 
-def mount(app: FastAPI, engines: Callable[[], SearchEngines | None]) -> None:
-    """Add the route to ``app``; ``engines`` gives the process's clients, or none."""
+def mount(
+    app: FastAPI,
+    engines: Callable[[], SearchEngines | None],
+    slot: Callable[[], AbstractAsyncContextManager[None]],
+) -> None:
+    """Add the route to ``app``; ``engines`` gives the process's clients, or none, and each run
+    holds one ``slot`` (``brain.api.search_bound``) around its connection."""
 
     async def search_items(request: Request, response: Response) -> Response:
         """The documents and code files that match ``query`` and that the caller may see, at most
@@ -76,6 +82,6 @@ def mount(app: FastAPI, engines: Callable[[], SearchEngines | None]) -> None:
                 raise EnginesUnavailable("search is not available")
             return await _answer(run, chosen, found)
 
-        return respond(await read_in_run(request, response, read))
+        return respond(await read_in_run(request, response, read, admission=slot()))
 
     app.add_api_route("/search", search_items, methods=["GET"])
