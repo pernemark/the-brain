@@ -103,6 +103,15 @@ class Settings(
     )
     api_run_timeout_seconds: Seconds = Field(default=10.0, ge=1, le=300)
 
+    # The operator app (M12-1, `brain.operations`): its own listener, the service identities that
+    # are operators (names checked when the app is built), the scrape's bound, window and cache.
+    operator_http_host: str = Field(default="127.0.0.1", min_length=1)
+    operator_http_port: Count = Field(default=8081, ge=1, le=65535)
+    operator_identities: list[str] = Field(default_factory=list, max_length=32)
+    operator_timeout_seconds: Count = Field(default=10, ge=1, le=120)
+    operator_run_window_seconds: Count = Field(default=86_400, ge=3_600, le=2_592_000)
+    operator_metrics_cache_seconds: Count = Field(default=15, ge=0, le=300)
+
     # PostgreSQL (ADR 0001). The password is the secret file `database_password`, never a setting.
     database_host: str = Field(default="127.0.0.1", min_length=1)
     database_port: int = Field(default=5432, ge=1, le=65535)
@@ -126,7 +135,7 @@ class Settings(
     permission_freshness_seconds: FreshnessSeconds = DEFAULT_PERMISSION_FRESHNESS_SECONDS
     permission_freshness: dict[str, FreshnessSeconds] = Field(default_factory=dict)
     # How long `brain.permissions.decision_cache` keeps a decision, at most (0 disables it).
-    permission_cache_seconds: int = Field(
+    permission_cache_seconds: Annotated[int, BeforeValidator(_no_bool)] = Field(
         default=DEFAULT_PERMISSION_CACHE_SECONDS, ge=0, le=MAX_PERMISSION_CACHE_SECONDS
     )
 
@@ -197,9 +206,11 @@ class Settings(
         return self
 
     @model_validator(mode="after")
-    def _pool_bounds(self) -> Settings:
+    def _cross_field_bounds(self) -> Settings:
         if self.database_pool_min > self.database_pool_max:
             raise ValueError("database_pool_min must not exceed database_pool_max")
+        if self.operator_http_port == self.http_port:
+            raise ValueError("operator_http_port must differ from http_port")
         return self
 
     @field_validator("content_store_endpoint")
@@ -240,11 +251,6 @@ class Settings(
         if any(_CONNECTOR_TYPE.fullmatch(key) is None for key in value):
             raise ValueError("a permission freshness override names an invalid connector type")
         return value
-
-    @field_validator("permission_cache_seconds", mode="before")
-    @classmethod
-    def _cache_no_bool(cls, value: object) -> object:
-        return _no_bool(value)
 
     @field_validator("log_level", mode="before")
     @classmethod
