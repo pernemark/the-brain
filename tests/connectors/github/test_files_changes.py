@@ -40,6 +40,7 @@ from brain.core.connector_api import (
     ItemGone,
     MirrorFailed,
     MirrorStore,
+    PermissionUnknown,
     Registry,
     Source,
 )
@@ -990,7 +991,8 @@ async def test_digest_kept_when_present(tmp_path: Path) -> None:
 
 async def test_symlink_turn_is_gone_everywhere(tmp_path: Path) -> None:
     """A usable path that turns into a symlink is still ``deleted``, and ``fetch`` and
-    ``permissions`` both answer ``ItemGone`` for it."""
+    ``permissions`` both answer ``ItemGone`` for it. The deletion's own ref has no revision: it
+    gets no evidence either (M05-23)."""
     path = tmp_path / "1001.git"
     await repository(path, [{b"x.md": b"x\n", b"a.md": b"a\n"}])
     built = rig(tmp_path, [record(1001)], uuid4())
@@ -1000,8 +1002,8 @@ async def test_symlink_turn_is_gone_everywhere(tmp_path: Path) -> None:
     changes = flat(await drain(built.connector, built.source))
     (deleted,) = [change for change in changes if change.external_id == fid(1001, b"x.md")]
     assert deleted.kind == "deleted"
-    for ref in (deleted.ref, added.ref):
+    for ref, refusal in ((deleted.ref, PermissionUnknown), (added.ref, ItemGone)):
         with pytest.raises(ItemGone):
             await built.connector.fetch(built.source, ref)
-        with pytest.raises(ItemGone):
+        with pytest.raises(refusal):
             await built.connector.permissions(built.source, ref)
