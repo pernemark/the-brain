@@ -238,12 +238,11 @@ async def test_a_hit_that_cannot_be_mapped_is_dropped_before_verification(
     served = {name: snapshot, other: foreign, name + "2": snapshot, name + "\n": snapshot}
     whole = c.scripted(c.answer(*found), served)
     assert await code.find("needle", source, transport=whole) == EMPTY
-    assert seen.assets == [made[b"a.txt"]]  # for the selection, and no candidate
-    seen.hits.clear()
+    assert seen.assets == []  # no candidate
     found.append(c.file_match(name, snapshot, "a.txt"))
     results = await code.find("needle", source, transport=c.scripted(c.answer(*found), served))
     assert ids(results) == [made[b"a.txt"]]
-    assert seen.assets == [made[b"a.txt"]] * 2
+    assert seen.assets == [made[b"a.txt"]]
 
 
 async def test_identical_files_in_two_sources_map_to_their_own_assets(code: CodeWorld) -> None:
