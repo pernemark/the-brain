@@ -1031,6 +1031,28 @@ depends = ["M08-5", "M08-7"]
 security_critical = true
 title = "perf(permissions): set-based visibility read for the code search selection"
 
+# From M08-11 (PR #394 Architect review): the `worker`, and `brain` for M10-3, cannot use the stack's
+# plain-http OpenSearch. Rule (b): it makes and mounts the key, the CA and the password.
+[[item]]
+key = "M08-17"
+issue = 398
+lane = "infra"
+depends = ["M08-11"]
+security_critical = true
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
+title = "build: the Compose stack has a working search index over https"
+
+# From M08-11 (PR #394 Architect review). M12-4 and M12-19: their calls are part of the role. Rule (b):
+# it sets what the platform's OpenSearch credential may do.
+[[item]]
+key = "M08-18"
+issue = 399
+lane = "search"
+depends = ["M08-11", "M12-4", "M12-19"]
+security_critical = true
+shared = ["docs/developer-commands.md"]
+title = "feat(search): the minimal OpenSearch role is documented and tested"
+
 # ---- M09 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1283,15 +1305,18 @@ title = "feat(operations): operator-only metrics for sync runs, jobs, extraction
 key = "M12-2"
 issue = 118
 lane = "operations"
+# Prepare 2026-12-23 (docs/work/M12-2.md): lag only. Cost is M12-21, which has the migration.
 depends = ["M12-1"]
-shared = ["migrations/"]
-title = "feat(operations): ingestion lag per connector, revocations included, and cost"
+title = "feat(operations): ingestion lag per connector, revocations included"
 
 [[item]]
 key = "M12-3"
 issue = 119
 lane = "operations"
-depends = ["M12-1", "M02-6", "M03-4"]
+# Prepare 2026-12-23 (docs/work/M12-3.md): the report is unfiltered and for operators only, so it is
+# flagged, rule (a). M12-5: the function that escapes catalog text.
+depends = ["M12-1", "M02-6", "M03-4", "M12-5"]
+security_critical = true
 title = "feat(operations): coverage-gap report per source and collection"
 
 [[item]]
@@ -1442,9 +1467,12 @@ title = "test(core): architecture rules for connector file access, test database
 [[item]]
 key = "M12-19"
 issue = 371
-lane = "core"
+# Lane `api` since its prepare (docs/work/M12-19.md, decision 1). Rule (b): each check reads and sends
+# the OpenSearch password.
+lane = "api"
 depends = ["M08-11"]
-title = "feat(core): readiness reports an unreachable OpenSearch"
+security_critical = true
+title = "feat(api): readiness reports an unreachable OpenSearch"
 
 # From the PR #378 Architect review. Contract first; M05-21 adopts it for GitHub. Rule (a): it decides
 # when a failed read replaces permission evidence.
@@ -1455,6 +1483,23 @@ lane = "core"
 depends = ["M12-17"]
 security_critical = true
 title = "feat(core): a rate limit in the connector contract ends the run instead of failing items"
+
+# Both split out of M12-2 by its prepare (docs/work/M12-2.md, "Scope"). M12-21 also adds its metrics to
+# brain.operations, so it follows M12-2.
+[[item]]
+key = "M12-21"
+issue = 400
+lane = "core"
+depends = ["M12-1", "M12-2"]
+shared = ["migrations/"]
+title = "feat(core): job time and fetched bytes per source, shown as operator metrics"
+
+[[item]]
+key = "M12-22"
+issue = 401
+lane = "core"
+depends = ["M12-15"]
+title = "fix(core): reconcile fetches an item again while its coverage is stale"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
