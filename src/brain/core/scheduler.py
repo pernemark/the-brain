@@ -11,6 +11,11 @@ COMMITTED, so ``tick`` never runs inside a REPEATABLE READ or SERIALIZABLE trans
 with a schedule that does not parse is logged (its id and the schedule kind only) and left out;
 the others are scheduled.
 
+The tick reads no source settings (``sources.list_scheduled``; ``docs/work/M12-27.md``): a source
+whose row cannot be read is still scheduled, and its own jobs fail. Any other error while one
+source is handled is logged (its id, the schedule kind and the class name only) and the tick goes
+on; a database error ends the tick, because the connection may be unusable.
+
 A due time is **held**, and adds no job, while a job of the same kind and source is due in the
 queue, runs, or waits after a rate limit (``brain.core.scheduled_holds``): that job does the same
 work, and jobs that piled up would all start when the limit ends. ``tick`` then returns the job that
@@ -29,8 +34,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Collection, Mapping
-from contextlib import AbstractAsyncContextManager, suppress
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
+from contextlib import AbstractAsyncContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -40,7 +45,7 @@ import psycopg
 
 from brain.core import jobs, scheduled_holds
 from brain.core.catalog import sources
-from brain.core.catalog.sources import Source
+from brain.core.catalog.sources import Scheduled
 from brain.core.cron_calc import InvalidCron, longest_gap, previous_at_or_before
 from brain.core.job_types import Clock, read_clock
 from brain.permissions.permission_policy import Freshness
@@ -69,7 +74,7 @@ def _fields(**values: object) -> dict[str, dict[str, object]]:
     return {"fields": dict(values)}
 
 
-def _warn_freshness(source: Source, now: datetime, freshness: Freshness) -> None:
+def _warn_freshness(source: Scheduled, now: datetime, freshness: Freshness) -> None:
     window = freshness.window(source.connector_type)
     gap = None
     if source.reconcile_schedule is not None:
@@ -90,9 +95,26 @@ def _warn_freshness(source: Source, now: datetime, freshness: Freshness) -> None
     )
 
 
+@contextmanager
+def _contained(source_id: UUID, kind: str) -> Iterator[None]:
+    """One source's failure does not end the tick. A database error does, and cancellation
+    (not an ``Exception``) is never caught."""
+    try:
+        yield
+    except psycopg.Error:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "scheduling a source failed",
+            extra=_fields(
+                source_id=str(source_id), schedule_kind=kind, error_class=type(exc).__name__
+            ),
+        )
+
+
 async def _due(
     conn: psycopg.AsyncConnection[Any],
-    source: Source,
+    source: Scheduled,
     kind: str,
     schedule: str | None,
     now: datetime,
@@ -128,15 +150,17 @@ async def tick(
     already there, or the one that holds the due time."""
     now = read_clock(lambda: now)
     async with conn.transaction():  # the reads; each enqueue below is its own transaction
-        enabled = await sources.list_enabled(conn)
+        enabled = await sources.list_scheduled(conn)
         held = await scheduled_holds.holders(conn, (SYNC, RECONCILE), now)
     scheduled: list[ScheduledJob] = []
     for source in enabled:
-        _warn_freshness(source, now, freshness)
+        with _contained(source.id, RECONCILE):  # the warning is about the reconcile schedule
+            _warn_freshness(source, now, freshness)
         for kind, schedule in ((SYNC, source.schedule), (RECONCILE, source.reconcile_schedule)):
-            found = await _due(conn, source, kind, schedule, now, held)
-            if found is not None:
-                scheduled.append(found)
+            with _contained(source.id, kind):
+                found = await _due(conn, source, kind, schedule, now, held)
+                if found is not None:
+                    scheduled.append(found)
     return scheduled
 
 
