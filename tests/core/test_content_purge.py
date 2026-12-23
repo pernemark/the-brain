@@ -308,6 +308,21 @@ async def test_a_put_during_a_purge_leaves_the_blob(
     await _whole(world, data, content_hash)
 
 
+async def test_the_last_step_of_a_put_moves_stored_at_again(world: World) -> None:
+    """The object request took as long as the grace: the time before it no longer protects."""
+    data, content_hash = await world.blob()
+    stop = Stop(4)  # after the object
+    store = stepped_store(world.store, world.settings, stepped_provider(world.url, stop), stop)
+    async with asyncio.timeout(WAIT_SECONDS):
+        putting = asyncio.create_task(store.put(data, "text/plain"))
+        await stop.wait()
+        await set_age(world.url, content_hash, OLD)
+        stop.release()
+        await putting
+    assert await world.purge() == 0
+    await _whole(world, data, content_hash)
+
+
 async def test_a_cancelled_purge_ends_its_transaction_after_the_object_request(
     s3_env: S3Env, engine_url: str
 ) -> None:
