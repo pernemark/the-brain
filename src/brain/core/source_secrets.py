@@ -25,8 +25,9 @@ import logging
 import os
 import secrets
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
+from dataclasses import dataclass
 from uuid import UUID
 
 from brain.config import Settings
@@ -35,6 +36,7 @@ from brain.core.secret_binding_policy import MAX_BOUND_NAMES
 from brain.core.secret_refs import MAX_SECRET_BYTES, Secret
 from brain.core.source_secret_dir import SourceSecretsUnavailable, open_source_secrets
 from brain.core.source_secret_names_policy import (
+    RESERVED_PREFIX,
     belongs_to,
     field_of,
     is_field,
@@ -43,7 +45,7 @@ from brain.core.source_secret_names_policy import (
     temporary_name,
 )
 
-__all__ = ["SourceSecretsUnavailable", "delete_all", "store", "stored_fields"]
+__all__ = ["Held", "SourceSecretsUnavailable", "delete_all", "held", "store", "stored_fields"]
 
 logger = logging.getLogger(__name__)
 
@@ -126,36 +128,72 @@ def store(settings: Settings, source_id: UUID, field: str, value: Secret) -> Non
     temporary = temporary_name(source_id, secrets.token_hex(16))
 
     def action(directory: int) -> int:
-        held = {entry for entry in os.listdir(directory) if belongs_to(entry, source_id)}
-        if name not in held and len(held) >= MAX_BOUND_NAMES:
+        names = {entry for entry in os.listdir(directory) if belongs_to(entry, source_id)}
+        if name not in names and len(names) >= MAX_BOUND_NAMES:
             raise InvalidInput("a source holds at most 64 credential fields")
         _replace(directory, temporary, name, data)
-        return len(held | {name})
+        return len(names | {name})
 
     count = _run(settings, action)
     fields = {"source_id": str(source_id), "stored": count}
     logger.info("source credential stored", extra={"fields": fields})
 
 
-def stored_fields(settings: Settings, source_id: UUID) -> frozenset[str]:
-    """The fields that hold a regular file for the source (a symlink or any other kind of file is
-    not one, and the reader refuses it too). Raises when the directory is not configured or not
-    readable, so "nothing stored" is always the truth."""
-    _check_source_id(source_id)
+@dataclass(frozen=True, repr=False)
+class Held:
+    """What the directory holds for one source. ``fields``: the fields with a regular file (a
+    symlink or any other kind of file is not one, and the reader refuses it too). ``left``: true
+    when it has any entry that :func:`delete_all` would try to remove, of whatever kind, a
+    temporary file of a crash included."""
 
-    def action(directory: int) -> frozenset[str]:
-        found: set[str] = set()
+    fields: frozenset[str]
+    left: bool
+
+    def __repr__(self) -> str:
+        return "<Held>"
+
+
+def _source_of(entry: str, wanted: Mapping[str, UUID]) -> UUID | None:
+    """The one of ``wanted`` (by the hex form of its id) that ``entry`` may be of: the id has a
+    fixed place in both forms of a name. It keeps one listing for many sources linear; the rule
+    itself stays ``field_of`` and ``is_temporary_of``."""
+    start = len(RESERVED_PREFIX)
+    return wanted.get(entry.removeprefix(".")[start : start + 32])
+
+
+def held(settings: Settings, source_ids: Iterable[UUID]) -> dict[UUID, Held]:
+    """What the directory holds for each of ``source_ids``, from one listing of it. Raises when
+    the directory is not configured or not readable, so "nothing stored" is always the truth."""
+    ids = list(source_ids)
+    for source_id in ids:
+        _check_source_id(source_id)
+    wanted = {source_id.hex: source_id for source_id in ids}
+
+    def action(directory: int) -> dict[UUID, Held]:
+        fields: dict[UUID, set[str]] = {source_id: set() for source_id in ids}
+        left: set[UUID] = set()
         for entry in os.listdir(directory):
+            source_id = _source_of(entry, wanted)
+            if source_id is None:
+                continue
             field = field_of(entry, source_id)
             if field is None:
+                if is_temporary_of(entry, source_id):
+                    left.add(source_id)
                 continue
             with suppress(FileNotFoundError):  # removed since the listing
                 status = os.stat(entry, dir_fd=directory, follow_symlinks=False)
+                left.add(source_id)
                 if stat.S_ISREG(status.st_mode):
-                    found.add(field)
-        return frozenset(found)
+                    fields[source_id].add(field)
+        return {each: Held(frozenset(fields[each]), each in left) for each in ids}
 
     return _run(settings, action)
+
+
+def stored_fields(settings: Settings, source_id: UUID) -> frozenset[str]:
+    """``Held.fields`` of one source. Raises as :func:`held` does."""
+    return held(settings, [source_id])[source_id].fields
 
 
 def delete_all(settings: Settings, source_id: UUID) -> int:

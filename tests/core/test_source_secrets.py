@@ -10,6 +10,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -20,6 +21,7 @@ from brain.core.source_secret_names_policy import source_secret_name, temporary_
 from brain.core.source_secrets import (
     SourceSecretsUnavailable,
     delete_all,
+    held,
     store,
     stored_fields,
 )
@@ -138,6 +140,96 @@ def test_stored_fields_lists_only_the_source_s_own_regular_files(settings: Setti
     os.mkfifo(entered(settings, SOURCE_A, "pipe"))
     assert stored_fields(settings, SOURCE_A) == {"token", "key"}
     assert stored_fields(settings, SOURCE_B) == {"other"}
+
+
+# --- M13-5 criterion 9: several sources from one listing ----------------------------------------
+
+
+def leftover(settings: Settings, source_id: UUID) -> Path:
+    assert settings.source_secrets_dir is not None
+    return settings.source_secrets_dir / temporary_name(source_id, "0" * 32)
+
+
+def test_held_tells_the_fields_and_whether_anything_is_left(settings: Settings) -> None:
+    directory = settings.source_secrets_dir
+    assert directory is not None
+    kinds = {name: uuid4() for name in ("file", "temporary", "symlink", "directory", "fifo")}
+    nothing = uuid4()
+    store(settings, kinds["file"], "token", Secret(OLD))
+    leftover(settings, kinds["temporary"]).write_text("left by a crash")
+    entered(settings, kinds["symlink"], "token").symlink_to(directory / "absent")
+    entered(settings, kinds["directory"], "token").mkdir()
+    os.mkfifo(entered(settings, kinds["fifo"], "token"))
+    mixed = SOURCE_A
+    store(settings, mixed, "token", Secret(OLD))
+    store(settings, mixed, "key", Secret(OLD))
+    entered(settings, mixed, "folder").mkdir()
+    leftover(settings, mixed).write_text("left by a crash")
+    unrelated = (
+        "unrelated",
+        "ui.",
+        f"ui.{nothing}.token",  # with dashes
+        f"ui.{nothing.hex}",
+        f"ui.{nothing.hex}.No",
+        f"ui.{nothing.hex.upper()}.token",
+        f".ui.{nothing.hex}.token",
+        f"xx.{nothing.hex}.token",
+        f".ui.{nothing.hex}.{'0' * 31}.tmp",
+    )
+    for name in unrelated:
+        (directory / name).write_text("x")
+    ids = [*kinds.values(), mixed, nothing]
+    found = held(settings, ids)
+    assert list(found) == ids
+    assert found[mixed].fields == {"token", "key"}
+    assert found[mixed].left is True
+    assert found[kinds["file"]].fields == {"token"}
+    for name, source_id in kinds.items():
+        assert found[source_id].left is True, name
+        if name != "file":
+            assert found[source_id].fields == frozenset(), name
+    assert (found[nothing].fields, found[nothing].left) == (frozenset(), False)
+    assert "token" not in repr(found) + str(found[mixed])
+    for source_id in ids:  # `left` is false exactly when `delete_all` has nothing to remove
+        try:
+            tried = delete_all(settings, source_id) > 0
+        except SourceSecretsUnavailable:
+            tried = True
+        assert tried is found[source_id].left
+
+
+def test_held_lists_the_directory_once_for_many_sources(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = [uuid4() for _ in range(200)]
+    for source_id in ids:
+        store(settings, source_id, "token", Secret(OLD))
+    listings: list[Any] = []
+    real = os.listdir
+
+    def counted(path: Any) -> list[Any]:
+        listings.append(path)
+        return real(path)
+
+    monkeypatch.setattr(os, "listdir", counted)
+    found = held(settings, ids)
+    assert len(listings) == 1
+    assert all(each.fields == {"token"} and each.left for each in found.values())
+    assert len(found) == 200
+
+
+def test_a_file_removed_since_the_listing_is_not_held(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = source_secret_name(SOURCE_A, "token")
+    monkeypatch.setattr(os, "listdir", lambda _: [name])
+    found = held(settings, [SOURCE_A])[SOURCE_A]
+    assert (found.fields, found.left) == (frozenset(), False)
+
+
+def test_held_refuses_an_id_that_is_no_uuid(settings: Settings) -> None:
+    with pytest.raises(InvalidInput):
+        held(settings, [SOURCE_A, str(SOURCE_B)])  # type: ignore[list-item]
 
 
 # --- criterion 6: atomicity ---------------------------------------------------------------------
@@ -390,6 +482,8 @@ def test_without_a_usable_directory_every_function_raises(
     calls: list[Callable[[], object]] = [
         lambda: store(changed, SOURCE_A, "token", Secret(OLD)),
         lambda: stored_fields(changed, SOURCE_A),
+        lambda: held(changed, [SOURCE_A, SOURCE_B]),
+        lambda: held(changed, []),
         lambda: delete_all(changed, SOURCE_A),
     ]
     for call in calls:
@@ -424,6 +518,7 @@ def test_each_store_and_each_delete_is_logged_once_with_a_count(
         store(settings, SOURCE_A, "token", Secret(OLD))
         store(settings, SOURCE_A, "key", Secret(OLD))
         stored_fields(settings, SOURCE_A)
+        held(settings, [SOURCE_A])
         delete_all(settings, SOURCE_A)
     said = [(record.getMessage(), getattr(record, "fields", None)) for record in caplog.records]
     source = {"source_id": str(SOURCE_A)}
