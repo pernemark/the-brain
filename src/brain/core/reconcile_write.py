@@ -9,6 +9,10 @@ earlier write.
   ``skipped_concurrent``. If the asset is live and reconcile read its permissions, that read is
   still recorded (a revocation is never withheld). A ``CatalogError`` other than ``UnknownAsset``
   from that write rolls it back and ``error`` evidence is written instead; no failure record.
+* **Hidden since the snapshot** (``docs/work/M05-21.md`` decision 1): the asset is live and its
+  current evidence is ``error`` and another row than in the snapshot. Someone else found it not to
+  be shown after reconcile's listing was read, so reconcile's own read is not recorded, on a changed
+  or an unchanged item, and the item is counted ``left_hidden``. Every other write is as below.
 * Unchanged: the missing-item or ``ItemGone`` deletion, or the repair / re-ingest / evidence
   refresh. After the (possibly replayed) write, the evidence of the read is recorded on the asset
   if it is live at that point, so a restored or created asset never stays under older evidence and
@@ -88,13 +92,28 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
     elif stale:
         w.counts.add("skipped_concurrent")
         if unit.read is not None and current is not None and current.live:
-            await _evidence_only(w, conn, unit.read, current)
+            if await _hidden_since(conn, unit.old, current):
+                w.counts.add("left_hidden")
+            else:
+                await _evidence_only(w, conn, unit.read, current)
     elif unit.delete:
         await _delete(w, conn, unit)
     elif unit.refused is not None:
         await _refused(w, conn, unit, unit.refused)
     else:
-        await _write(w, conn, unit)
+        await _write(w, conn, unit, hidden=await _hidden_since(conn, unit.old, current))
+
+
+async def _hidden_since(
+    conn: psycopg.AsyncConnection[Any], old: AssetState | None, current: AssetState | None
+) -> bool:
+    """Whether the live asset, locked and as it is before this write, got ``error`` evidence after
+    the snapshot."""
+    if current is None or not current.live or current.evidence is None:
+        return False
+    if old is not None and old.evidence == current.evidence:
+        return False
+    return await evidence.is_error(conn, current.evidence)
 
 
 async def _retired(
@@ -173,7 +192,9 @@ async def _refused(
     w.counts.add("failed")
 
 
-async def _write(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> None:
+async def _write(
+    w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, *, hidden: bool
+) -> None:
     assert unit.item is not None
     assert unit.read is not None
     item, read = Counts(), unit.read
@@ -187,7 +208,9 @@ async def _write(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> N
             elif (unit.ingest or unit.recheck) and not await _apply(w, conn, unit, item):
                 read = Read(ERROR, read.now)
             after = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
-            if after is not None and after.live:
+            if hidden:
+                item.add("left_hidden")
+            elif after is not None and after.live:
                 await record_read(conn, after.id, read, item)
     except UnknownAsset:
         w.counts.add("skipped_concurrent")
