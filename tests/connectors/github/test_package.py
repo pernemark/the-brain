@@ -93,7 +93,9 @@ GIT_POLICIES = frozenset(
 THREAD_MODULES = frozenset({"thread_listings.py", "thread_reads.py"})
 # The pure modules M05-8 adds.
 THREAD_POLICIES = frozenset({"thread_policy.py", "thread_view_policy.py"})
-IO_MODULES = CLIENT_MODULES | SYNC_MODULES | GIT_MODULES | THREAD_MODULES
+# The denied repository (M05-23): the API through the client only, and one warning of its own.
+DENIED_MODULE = "denied_repository.py"
+IO_MODULES = CLIENT_MODULES | SYNC_MODULES | GIT_MODULES | THREAD_MODULES | {DENIED_MODULE}
 FORBIDDEN_NAMES = frozenset({"register", "ConnectorFactory", "Connector", "registered_types"})
 # The one connector class (M05-3 decision 10), defined in ``connector.py`` only.
 CONNECTOR_CLASS = ("connector.py", "GitHubConnector")
@@ -338,6 +340,18 @@ def test_sync_modules_import_only_connector_api_and_stdlib() -> None:
             if isinstance(node, ast.Attribute):
                 assert node.attr not in FOLDING_CALLS, f"{name} folds or normalises a value"
                 assert node.attr not in {"getLogger", "warning", "info", "debug", "error"}
+
+
+def test_the_denied_repository_module() -> None:
+    """The contract, this package and ``logging``, and exactly one log record."""
+    (tree,) = (tree for name, tree in modules() if name == DENIED_MODULE)
+    for module in imported(tree):
+        allowed = module in PURE_STDLIB | {"logging"} or module in (CONNECTOR_API, OWN)
+        assert allowed or module.startswith(OWN + "."), module
+    levels = {"warning", "info", "debug", "error", "exception", "critical", "log"}
+    nodes = [node for node in ast.walk(tree) if isinstance(node, ast.Attribute)]
+    assert [node.attr for node in nodes if node.attr in levels] == ["warning"]
+    assert not [node for node in nodes if node.attr in FOLDING_CALLS]
 
 
 def test_connector_class_and_exports() -> None:

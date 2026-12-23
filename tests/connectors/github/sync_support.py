@@ -35,6 +35,7 @@ TWO_ORGS: tuple[tuple[str, int], ...] = ((ORG, ORG_ID), (ORG2, ORG2_ID))
 START = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 BAD = ("X-Synthetic", "dropped\x01value")  # fails the layer's header rules: dropped and counted
 DENIED_NO_HEADERS = 403  # a 403 with no rate-limit headers: as if the layer dropped them
+LISTED = "state:" + "0" * 64  # a revision, as a listing gives an item one (M05-23)
 REPOS_QUERY = "type=all&sort=created&direction=asc&per_page=100"
 
 

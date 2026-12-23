@@ -13,12 +13,12 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from brain.core.connector_api import ItemRef, PermissionEvidence, Principal
+from brain.core.connector_api import PermissionEvidence, Principal
 from brain.core.principals import Subject
 from brain.permissions.permission_policy import AssetFacts, Decision, Freshness, decide
 from brain.permissions.scope_policy import EffectiveScope
 from tests.connectors.github.git_support import git  # noqa: F401
-from tests.connectors.github.presence_support import mirrored
+from tests.connectors.github.presence_support import file_ref, mirrored
 from tests.connectors.github.sync_support import (
     collaborator,
     permission_exchanges,
@@ -28,7 +28,7 @@ from tests.connectors.github.sync_support import (
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 SOURCE = UUID("00000000-0000-4000-8000-000000000054")
 FRESHNESS = Freshness(default_seconds=60, overrides={"github": 6 * 3600})
-FILE_1001 = ItemRef("repo/1001/file/docs/guide.md")
+FILE_1001 = file_ref("docs/guide.md")
 USER_7 = "github:user/github.com/7"
 USER_70 = "github:user/github.com/70"
 
@@ -70,7 +70,7 @@ async def test_file_evidence_decides(tmp_path: Path) -> None:
     assert decision(after, USER_7).reason == "no_grant"
     assert decision(after, "github:user/github.com/8").visible
     # The other repository's collaborator holds no grant on this repository's file.
-    other = await built.connector.permissions(built.source, ItemRef("repo/1002/file/docs/guide.md"))
+    other = await built.connector.permissions(built.source, file_ref("docs/guide.md", 1002))
     assert decision(other, USER_70).visible
     assert decision(before, USER_70).reason == "no_grant"
     built.transport.assert_all_used()
