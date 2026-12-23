@@ -94,13 +94,15 @@ def _forms(username: str, *passwords: str) -> list[str]:
     ]
 
 
-def _log_everything(caplog: pytest.LogCaptureFixture) -> None:
-    """``DEBUG`` for every logger, the HTTP libraries' too: ``HttpEmbedder``, once built in this
-    process by another test, holds each of those at ``WARNING``."""
+def _log_everything(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``DEBUG`` for every logger, the HTTP libraries' too. Code another test ran in this process
+    may have silenced those, by level (``HttpEmbedder``) or by a filter that drops every record
+    (``brain.core.library_logs``): both are lifted for this test, so it sees what they would log."""
     caplog.set_level(logging.DEBUG)
     for name in list(logging.root.manager.loggerDict):
         if name.split(".")[0] in ("httpx", "httpcore"):
             caplog.set_level(logging.DEBUG, logger=name)
+            monkeypatch.setattr(logging.getLogger(name), "filters", [])
 
 
 def _shown(records: Iterable[logging.LogRecord], errors: Iterable[BaseException]) -> str:
@@ -121,9 +123,12 @@ async def test_the_stand_in_refuses_anonymous_requests(secured: Secured) -> None
 
 @pytest.mark.anyio
 async def test_index_creation_bulk_write_and_mapping(
-    world: World, secured: Secured, caplog: pytest.LogCaptureFixture
+    world: World,
+    secured: Secured,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    _log_everything(caplog)
+    _log_everything(caplog, monkeypatch)
     source = await world.source()
     asset = await world.add(source, "a", lines("words"))
     await world.run(source)
@@ -255,7 +260,7 @@ async def test_a_broken_connection_writes_nothing_and_tells_nothing(
         assert "CERTIFICATE_VERIFY_FAILED" in text
         assert ("Hostname mismatch" in text) is (case == "another-name")
 
-    _log_everything(caplog)
+    _log_everything(caplog, monkeypatch)
     stored = ""
     error: BaseException
     if CASES[case] is MissingSecret:
