@@ -534,6 +534,59 @@ curl -H "Authorization: Bearer <token>" http://127.0.0.1:8081/metrics
   duration. Never a source's name, a configuration value, an error class (other than the count of abandoned runs) or any
   item, content or permission data.
 
+### Ingestion lag (M12-2)
+
+Five gauges, labelled `source_id`, `connector_type` and `kind` (the run kind: `backfill`, the first sync of a source, then
+`incremental`, and `reconcile`). Enabled sources only: a disabled or removed source has no sample. The run window is
+`BRAIN_OPERATOR_RUN_WINDOW_SECONDS`.
+
+| Family | Value |
+|---|---|
+| `brain_ingestion_observed_timestamp_seconds` | Start of the most recently started successful run, no window. Absent if the kind never succeeded |
+| `brain_ingestion_lag_seconds` | Of the latest started successful run in the window whose `index` job succeeded: run start to job end |
+| `brain_ingestion_lag_max_seconds` | The greatest such value in the window |
+| `brain_ingestion_code_lag_seconds` | As `brain_ingestion_lag_seconds`, for the `code_index` job (code search) |
+| `brain_ingestion_waiting_age_seconds` | Age of the earliest successful run in the window still waiting to be indexed. Absent if none |
+
+**What they bound.** The time of a change at a source is not known. A change made before a run started has been observed when that
+run ends, so `time() - observed` is how old the platform's view is, and the lag is how long the platform needs from a run's start
+to searchable. A deletion or revocation is effective on every surface in the transaction that records it (D13), so for it the
+observed value is the whole lag, for a run kind that can see it (table below). The index job only removes documents afterwards.
+
+A run is **waiting** if its `extract` or `index` job exists and has not succeeded (a `dead` one included), unless a run of the
+source that finished at or after it has a succeeded `index` job. A run with neither job is not waiting (purged, or no pipeline).
+
+**What they do not bound.**
+
+- A pass that missed part of a source (a partial web crawl, an entry skipped between two pages) still counts as observed.
+- A change made while a run is running may be seen only by the next run.
+- An `index` job that is deferred because an index rebuild holds the index **ends `succeeded`**. The lag then reads low and the run
+  is not counted as waiting, although the documents are written later by the rebuild's catch-up.
+- Code search: the lag ends when the archive is spooled and the `code_index` job completes; the indexer needs a few seconds more.
+- A window longer than `BRAIN_JOB_RETENTION_SUCCEEDED_SECONDS` loses the lag of older runs, and a run whose covering job was
+  purged may show as waiting again.
+
+**Example alerts.** Choose thresholds above the source's schedule. A kind that never succeeded has no series, so also alert on an
+expected series being absent.
+
+```promql
+time() - brain_ingestion_observed_timestamp_seconds{kind="reconcile"} > 2 * 86400   # deletions and revocations not observed
+brain_ingestion_waiting_age_seconds > 3600                                          # observed but not becoming searchable
+```
+
+**Which run kind observes what** (read from the connectors and the core; `backfill` observes all content that exists then).
+`reconcile` lists every item and reads the permissions of each listed one, so it observes all three for every type.
+
+| Connector | New or changed content | Deletion | Revocation |
+|---|---|---|---|
+| `confluence` | `incremental`, `reconcile` | `reconcile` | `reconcile` (a restriction change makes no new version) |
+| `files` | `incremental`, `reconcile` | `incremental`, `reconcile` | `incremental`, `reconcile` (the file's and its directories' permissions are read on every pass) |
+| `github` | `incremental`, `reconcile` | files: `incremental`, `reconcile`; repositories, issues, pull requests, history lost to a rewrite: `reconcile` | `reconcile`; `incremental` only for an item it reports as changed |
+| `jira` | `incremental`, `reconcile` | `reconcile` | `reconcile`; `incremental` only when the issue's or comment's `updated` time or content changed |
+| `web` | `incremental`, `reconcile` | `incremental` for a URL the pass still requests (gone, denied, `noindex`, redirect); else `reconcile` | the same as a deletion: a page that starts asking for sign-in is denied |
+
+An `incremental` run also records a deletion when a changed item is found gone at fetch.
+
 ## Console API (M13-5)
 
 The operator app also has the console's two read routes when it is built with `create_operator_app(..., connector_types=...)`:
@@ -816,7 +869,7 @@ CI runs the backend tests as parallel shard jobs (`tests-<slug>`), each with its
 ```bash
 python3 scripts/dev/ci_shards.py matrix              # the shard matrix the workflow reads (JSON)
 uv run python scripts/dev/ci_shards.py check         # every test id is in exactly one shard (collection only, no services)
-uv run pytest tests/connectors/github tests/api      # run one shard: its `paths` from the map (with the BRAIN_TEST_* services below)
+uv run pytest tests/search                           # run one shard: its `paths` from the map (with the BRAIN_TEST_* services below)
 uv run python -m pytest scripts/dev/test_ci_shards.py -q   # tests of the check
 ```
 
