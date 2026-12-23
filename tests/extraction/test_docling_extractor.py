@@ -369,14 +369,14 @@ async def test_no_entity_is_expanded(media_type: str, external: bool, tmp_path: 
     target = tmp_path / "canary"
     target.write_text(canary, encoding="utf-8")
     declared = f'SYSTEM "{target.as_uri()}"' if external else f'"{canary}"'
-    outcome = await outcome_of(inputs.with_entity(media_type, declared), media_type)
+    content = inputs.with_entity(media_type, declared)
+    made = await result_of(DoclingExtractor(), content, media_type, timeout=120)
 
-    if type(outcome) is Document:
-        assert canary.encode() not in encode(
-            await result_of(DoclingExtractor(), inputs.with_entity(media_type, declared), media_type)
-        )
+    if type(made.outcome) is Document:
+        assert canary.encode() not in encode(made)
     else:
-        assert outcome.reason in {"corrupt", "too_large"}
+        assert type(made.outcome) is ExtractionFailure
+        assert made.outcome.reason in {"corrupt", "too_large"}
 
 
 @pytest.mark.parametrize("media_type", [wire.DOCX, wire.PPTX, wire.XLSX], ids=["d", "p", "x"])

@@ -2,10 +2,10 @@
 I/O: it changes the process it runs in).
 
 It asks the kernel to kill this process before the worker when the container runs out of memory,
-limits the address space, CPU time, open files, core size and written files (none), and replaces the ``socket``
-functions that connect or resolve with ones that raise, so no Python code opens a connection. The
-socket guard is at the Python level only: a native library could bypass it. It is defence in depth
-for these pure-Python format libraries, not a network boundary.
+limits the address space, CPU time, open files, core size and written files (none), and replaces
+the ``socket`` functions that connect or resolve with ones that raise, so no Python code opens a
+connection. The socket guard is at the Python level only: a native library could bypass it. It is
+defence in depth for these pure-Python format libraries, not a network boundary.
 """
 
 from __future__ import annotations
