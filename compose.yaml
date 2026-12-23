@@ -16,8 +16,8 @@
 # The licence and maintenance statements above are as understood when this was written, not
 # re-verified; they are re-checked before anyone relies on them (for example before production, M12).
 #
-# Ports are published on the loopback interface only. OpenSearch runs single-node with its
-# security plugin off: acceptable only because nothing outside this machine can reach it.
+# Ports are published on the loopback interface only. `opensearch` publishes none: `worker` and `brain`
+# reach it inside the network over https, as a user with a password (M08-17).
 #
 # M04-9 adds three stand-ins for the file share, extraction and code search work: `samba`, `tika` and
 # `zoekt` (and the one-shot `zoekt-index` tool, profile `tools`, not started by `up`). The item that
@@ -50,6 +50,11 @@
 # M08-11 adds `opensearch-secure`, a second OpenSearch with its security plugin on, for tests only
 # (profile `test`, not started by `up`). It runs only through scripts/dev/test-services.sh, which gives
 # it a synthetic certificate, a random admin password and a loopback port.
+# M08-17: `opensearch` runs with its security plugin on. make-dev-secrets.sh makes its password, CA
+# certificate, server certificate and key; only `opensearch` gets the key, and no service gets the CA's
+# key (it is not kept). The plain node that the backend tests use on 127.0.0.1:9200 is `opensearch-plain`
+# (profile `test`, started by its name). Which service gets which secret is an allowlist in
+# scripts/dev/check-compose-services.sh too.
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
 # agents' stacks: the memory limits of the long-running services of the default stack add up to
 # 6400 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
@@ -77,8 +82,11 @@ services:
       BRAIN_DATABASE_HOST: postgres
       BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
       BRAIN_ZOEKT_URL: http://zoekt:6070
-    # Long form: the container sees /run/secrets/database_password and the two content_store_*
-    # files (the names the service reads), while the generated files under secrets/ keep their
+      BRAIN_SEARCH_URL: https://opensearch:9200
+      BRAIN_SEARCH_USERNAME: admin
+      BRAIN_SEARCH_CA_FILE: /run/secrets/search_ca.pem
+    # Long form: the container sees /run/secrets/database_password, the two content_store_* files and
+    # the two search_* files (the names the service reads), while the generated files under secrets/ keep their
     # names, one file per secret.
     secrets:
       - source: postgres_password
@@ -87,6 +95,10 @@ services:
         target: content_store_access_key
       - source: s3_secret_key
         target: content_store_secret_key
+      - source: opensearch_password
+        target: search_password
+      - source: opensearch_ca
+        target: search_ca.pem
     healthcheck:
       test:
         - CMD
@@ -187,6 +199,9 @@ services:
       BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
       BRAIN_ZOEKT_URL: http://zoekt:6070
       BRAIN_ZOEKT_SPOOL_DIR: /data/spool
+      BRAIN_SEARCH_URL: https://opensearch:9200
+      BRAIN_SEARCH_USERNAME: admin
+      BRAIN_SEARCH_CA_FILE: /run/secrets/search_ca.pem
     secrets:
       - source: postgres_password
         target: database_password
@@ -194,6 +209,10 @@ services:
         target: content_store_access_key
       - source: s3_secret_key
         target: content_store_secret_key
+      - source: opensearch_password
+        target: search_password
+      - source: opensearch_ca
+        target: search_ca.pem
     volumes:
       - zoekt-spool:/data/spool
       - git-mirrors:/data/git-mirrors
@@ -209,6 +228,8 @@ services:
       start_period: 10s
     depends_on:
       postgres:
+        condition: service_healthy
+      opensearch:
         condition: service_healthy
       s3:
         condition: service_healthy
@@ -284,20 +305,108 @@ services:
       retries: 12
       start_period: 5s
 
+  # The search index of the stack (M08-17): security plugin on, TLS on 9200 with the certificate of
+  # make-dev-secrets.sh, no published port. The image's demo installer never runs
+  # (DISABLE_INSTALL_DEMO_CONFIG): it would add six accounts whose password is their name, and a public
+  # certificate and key. Instead the entrypoint replaces the image's users file with one that holds
+  # `admin` alone, before the node starts, and stops the container if it cannot. The password comes from
+  # its file and goes to the image's hash tool in a variable of that one process, so it is in neither
+  # `docker inspect` nor the log. `allow_default_init_securityindex` loads the file into the volume at
+  # the first secured start; later starts use what the volume holds. The node-to-node port listens on
+  # loopback only. No client certificate is accepted and no `admin_dn` is set. The root file system
+  # stays writable (the users file).
+  # The healthcheck logs in as `admin` over TLS verified against the CA (the password goes to curl on
+  # standard input), and passes only when `admin` is the node's one account: a volume that holds
+  # another account, such as one the demo installer made, never becomes healthy, so `worker` and `brain`
+  # do not start on it (docs/developer-commands.md, "The search index").
   opensearch:
     image: opensearchproject/opensearch:3.10.1
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -euo pipefail
+        stop() {
+          echo "opensearch-entrypoint: $$1" >&2
+          exit 1
+        }
+        security=/usr/share/opensearch/plugins/opensearch-security
+        users=/usr/share/opensearch/config/opensearch-security/internal_users.yml
+        value="$$(cat /run/secrets/opensearch_password)" || stop "cannot read the password file"
+        [ -n "$$value" ] || stop "the password file is empty"
+        hash="$$(NODE_VALUE="$$value" bash "$$security/tools/hash.sh" -env NODE_VALUE 2>/dev/null | tail -n 1)" ||
+          stop "the hash tool failed"
+        unset value
+        [[ "$$hash" =~ ^\$$2[aby]\$$[0-9]{2}\$$[./A-Za-z0-9]{53}$$ ]] || stop "the hash tool gave no hash"
+        printf '%s\n' '_meta:' '  type: internalusers' '  config_version: 2' 'admin:' "  hash: \"$$hash\"" \
+          '  reserved: true' '  backend_roles: ["admin"]' >"$$users"
+        exec ./opensearch-docker-entrypoint.sh opensearch
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "false"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      transport.host: 127.0.0.1
+      plugins.security.audit.type: noop
+      plugins.security.allow_default_init_securityindex: "true"
+      plugins.security.restapi.roles_enabled: all_access
+      plugins.security.ssl.http.enabled: "true"
+      plugins.security.ssl.http.clientauth_mode: NONE
+      plugins.security.ssl.http.pemcert_filepath: tls/server.pem
+      plugins.security.ssl.http.pemkey_filepath: tls/server-key.pem
+      plugins.security.ssl.http.pemtrustedcas_filepath: tls/ca.pem
+      plugins.security.ssl.transport.pemcert_filepath: tls/server.pem
+      plugins.security.ssl.transport.pemkey_filepath: tls/server-key.pem
+      plugins.security.ssl.transport.pemtrustedcas_filepath: tls/ca.pem
+    secrets:
+      - opensearch_password
+      - source: opensearch_ca
+        target: /usr/share/opensearch/config/tls/ca.pem
+      - source: opensearch_server
+        target: /usr/share/opensearch/config/tls/server.pem
+      - source: opensearch_server_key
+        target: /usr/share/opensearch/config/tls/server-key.pem
+    # 512 MiB heap plus off-heap, metaspace and the page cache the node needs: about 1.5 GiB.
+    mem_limit: 1536m
+    cpus: 2
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          get() {
+            printf 'user = "admin:%s"\n' "$$(cat /run/secrets/opensearch_password)" |
+              curl -fsS -K - --cacert config/tls/ca.pem "https://localhost:9200$$1"
+          }
+          get '/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null || exit 1
+          accounts="$$(get '/_plugins/_security/api/internalusers?filter_path=*.reserved')" || exit 1
+          [ "$$accounts" = '{"admin":{"reserved":true}}' ] || { echo "the accounts are not exactly admin"; exit 1; }
+      interval: 10s
+      timeout: 15s
+      retries: 30
+      start_period: 20s
+
+  # The plain OpenSearch of the backend tests on a developer's machine: security plugin off, plain http,
+  # no volume. Profile `test`, so `up` never starts it; naming it does:
+  # `docker compose up -d --wait postgres opensearch-plain s3`. Acceptable only because it is published on
+  # the loopback interface and holds synthetic test data. The platform's services never use it.
+  opensearch-plain:
+    image: opensearchproject/opensearch:3.10.1
+    profiles: [test]
     environment:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
       OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
-    # 512 MiB heap plus off-heap, metaspace and the page cache the node needs: about 1.5 GiB.
     mem_limit: 1536m
     cpus: 2
     ports:
       - "127.0.0.1:9200:9200"
-    volumes:
-      - opensearch-data:/usr/share/opensearch/data
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null"]
       interval: 10s
@@ -305,7 +414,8 @@ services:
       retries: 18
       start_period: 20s
 
-  # Test stand-in for a secured OpenSearch (M08-11): the image of `opensearch` with the security plugin
+  # Test stand-in for a secured OpenSearch (M08-11), with the image's demo accounts: temporary, synthetic
+  # data only, never a model for another service (M08-17). The image of `opensearch` with the security plugin
   # on and TLS on its HTTP port. Profile `test`, so `up` never starts it. On its own it does not start:
   # scripts/dev/test-services.sh adds, in its override, the loopback port, the read-only certificate
   # directory (config/tls) and the entrypoint that reads the admin password from a file, all synthetic
@@ -572,6 +682,14 @@ secrets:
     file: ./secrets/s3_config.json
   smb_password:
     file: ./secrets/smb_password
+  opensearch_password:
+    file: ./secrets/opensearch_password
+  opensearch_ca:
+    file: ./secrets/opensearch_ca.pem
+  opensearch_server:
+    file: ./secrets/opensearch_server.pem
+  opensearch_server_key:
+    file: ./secrets/opensearch_server_key.pem
 
 volumes:
   postgres-data:

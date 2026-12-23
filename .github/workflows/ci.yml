@@ -63,7 +63,14 @@ jobs:
           scripts/dev/make-dev-secrets.sh
           sha256sum --check --quiet "$RUNNER_TEMP/secrets.sha256"
           test "$(stat -c %a secrets)" = 700
-          for f in secrets/*; do test "$(stat -c %a "$f")" = 600; done
+          # Four files are 0444 (M08-17): the OpenSearch image reads them as its own user. All others 0600.
+          for f in secrets/*; do
+            case "${f#secrets/}" in
+              opensearch_password | opensearch_ca.pem | opensearch_server.pem | opensearch_server_key.pem) want=444 ;;
+              *) want=600 ;;
+            esac
+            test "$(stat -c %a "$f")" = "$want"
+          done
           git check-ignore -q secrets/postgres_password
           test -z "$(git ls-files secrets)"
       # An image reference needs a tag other than `latest`, or a digest; a registry port is not a tag.
@@ -74,7 +81,8 @@ jobs:
           scripts/dev/compose-config.sh --images | scripts/dev/check-pinned-images.sh
       # The configuration, before anything starts: healthchecks, pinned tags, loopback ports, memory
       # and CPU limits, no privileged service or shared namespace, no container_name, no secret
-      # variable, and the allowlists of services, service keys and mounts (M08-10 decision 6).
+      # variable, and the allowlists of services, service keys, mounts (M08-10 decision 6) and secrets
+      # (M08-17 decision 5).
       - name: Compose configuration check
         run: |
           set -euo pipefail
@@ -138,6 +146,11 @@ jobs:
       # the worker does not start then.
       - name: Git mirror volume
         run: scripts/dev/smoke-git-mirrors.sh
+      # The search index (M08-17 criteria 1 and 4 to 7): the secured node and its one account, refusals of
+      # wrong settings, who holds the server key, a synthetic document synced, indexed by the running
+      # worker and found in `brain` for the granted subject only, also after a restart of the node.
+      - name: Search index over https
+        run: scripts/dev/smoke-search-index.sh
       # Every container of the stack: published ports on 127.0.0.1 only, no environment variable that
       # looks like a secret (a *_FILE variable under /run/secrets is allowed), a memory and a CPU
       # limit. The services below have a read-only root file system; `ps -a` includes the exited
@@ -149,10 +162,13 @@ jobs:
           for service in brain tika zoekt worker zoekt-indexer migrate spool-init git-mirrors-init; do
             docker inspect "$(docker compose ps -aq "$service")" | scripts/dev/check-containers.sh --read-only --limits
           done
-      # The generated Samba password is in no tracked file, `docker compose config`, `docker inspect`
-      # or log. Reports found or not found, never the value.
-      - name: Generated secret is not leaked
-        run: scripts/dev/check-secret-leaks.sh
+      # The generated Samba and OpenSearch passwords are in no tracked file, `docker compose config`,
+      # `docker inspect` or log. Reports found or not found, never the value.
+      - name: Generated secrets are not leaked
+        run: |
+          set -euo pipefail
+          scripts/dev/check-secret-leaks.sh
+          scripts/dev/check-secret-leaks.sh secrets/opensearch_password
       # The peak of each service after the steps above is recorded, and none may be at its limit.
       - name: Resource use
         run: |
