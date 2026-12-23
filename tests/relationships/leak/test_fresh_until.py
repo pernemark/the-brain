@@ -75,19 +75,100 @@ def test_none_for_empty() -> None:
     assert repr(EMPTY) == "<Related>"
 
 
+NAMERS = {"related_types.py", "traversal.py"}
+# M09-14, Architect ruling: the one module with a logger. A further one needs a ruling.
+LOGGERS = {"link_job.py"}
+WALK = {"related_types", "traversal", "graph_calc"}
+WALK_IMPORTERS = {"traversal.py", "graph_calc.py"}
+_LOG_ROOTS = ("logging", "brain.core.log")
+
+_WORD = re.compile(r"\bfresh_until\b")
+_LOG_PARTS = frozenset(
+    {"log", "logger", "logging", "warn", "warning", "warnings", "print"}
+    | {"debug", "info", "error", "exception", "critical"}
+)
+
+
+def _imported(node: ast.AST) -> list[str]:
+    """The absolute dotted names an import statement brings in: the modules and, for ``from``,
+    each name under them."""
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    if not isinstance(node, ast.ImportFrom):
+        return []
+    base = node.module or ""
+    if node.level:
+        parents = ["brain", "relationships"][: 3 - node.level]
+        base = ".".join([*parents, base]).rstrip(".")
+    return [base, *(f"{base}.{alias.name}".lstrip(".") for alias in node.names)]
+
+
+def _is_logger(dotted: str) -> bool:
+    return any(dotted == root or dotted.startswith(f"{root}.") for root in _LOG_ROOTS)
+
+
+def _is_walk(dotted: str) -> bool:
+    parts = dotted.split(".")
+    if parts[:2] == ["brain", "relationships"]:
+        parts = parts[2:]
+    return bool(parts) and parts[0] in WALK
+
+
+def _names(node: ast.AST) -> bool:
+    return _WORD.search(ast.unparse(node)) is not None
+
+
+def _is_logging_call(node: ast.Call) -> bool:
+    parts = re.findall(r"\w+", ast.unparse(node.func))
+    return any(part.lstrip("_") in _LOG_PARTS for part in parts)
+
+
+def refusals(name: str, source: str) -> set[str]:
+    """What the guard refuses in the module ``name`` of the package with this ``source``."""
+    found: set[str] = set()
+    if (_WORD.search(source) is not None) != (name in NAMERS):
+        found.add("names")
+    gets_logger = imports_walk = False
+    for node in ast.walk(ast.parse(source)):
+        imported = _imported(node)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            gets_logger |= _is_logger(node.value)
+            imports_walk |= node.value.startswith("brain.relationships.") and _is_walk(node.value)
+        gets_logger |= any(_is_logger(dotted) for dotted in imported)
+        imports_walk |= any(_is_walk(dotted) for dotted in imported)
+        if isinstance(node, ast.FunctionDef) and node.name == "__repr__" and _names(node):
+            found.add("repr")
+        if isinstance(node, ast.Call) and _is_logging_call(node) and _names(node):
+            found.add("logged")
+    if gets_logger != (name in LOGGERS):
+        found.add("logger")
+    if imports_walk != (name in WALK_IMPORTERS):
+        found.add("walk")
+    return found
+
+
 def test_fresh_until_is_named_only_where_it_is_made() -> None:
-    word = re.compile(r"\bfresh_until\b")
-    naming = sorted(p.name for p in PACKAGE.glob("*.py") if word.search(p.read_text()))
-    assert naming == ["related_types.py", "traversal.py"]
-    for path in PACKAGE.glob("*.py"):
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name == "__repr__":
-                assert not word.search(ast.unparse(node)), path.name
-            if isinstance(node, ast.Call):
-                func = ast.unparse(node.func)
-                if re.search(r"\b(log|logger|logging|warn|print)\b", func):
-                    assert not word.search(ast.unparse(node)), path.name
-        assert "logging" not in {
-            a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names
-        }
+    modules = {path.name: path.read_text() for path in PACKAGE.rglob("*.py")}
+    assert modules.keys() >= NAMERS | LOGGERS | WALK_IMPORTERS
+    refused = {name: refusals(name, source) for name, source in modules.items()}
+    assert {name: found for name, found in refused.items() if found} == {}
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "refusal"),
+    [
+        ("traversal.py", "import logging", "logger"),
+        ("store.py", "import logging as x", "logger"),
+        ("store.py", "from logging import getLogger", "logger"),
+        ("store.py", "from brain.core import log", "logger"),
+        ("store.py", 'importlib.import_module("logging")', "logger"),
+        ("link_job.py", "from brain.relationships.traversal import related", "walk"),
+        ("link_job.py", "from brain.relationships import related_types", "walk"),
+        ("link_job.py", "from .related_types import Related", "walk"),
+        ("link_job.py", '_log.warning("x", extra={"fields": {"v": r.fresh_until}})', "logged"),
+        ("link_job.py", "self._logger.info(r.fresh_until)", "logged"),
+        ("link_job.py", "print(r.fresh_until)", "logged"),
+    ],
+)
+def test_the_guard_refuses(name: str, source: str, refusal: str) -> None:
+    assert refusal in refusals(name, source)
