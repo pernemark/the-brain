@@ -1,31 +1,41 @@
 """The SQL of the extract job: pending revisions, extraction records and revision links.
 
 Every function takes an open connection and runs its statements in one short transaction of its own.
-``extractions`` rows are only inserted, never changed. A ``too_large`` or ``timeout`` failure
-depends on the deployment's limits, so its row holds the limits that applied; no other row does.
-A link is written only while its asset is
-live and the revision is still its current ``fetched`` revision (spec D2), checked by the writing
-statement itself. No function takes a content hash from outside the package's own catalog reads.
+``extractions`` rows are only inserted, never changed. A record whose result blob has no
+``content_objects`` row is *lost* (M07-10): a revision that links it is pending again. A
+``too_large`` or ``timeout`` failure depends on the deployment's limits, so its row holds the limits
+that applied; no other row does. A link is written only while its asset is live and the revision is
+still its current ``fetched`` revision (spec D2), checked by the writing statement itself; writing
+it removes the revision's stall. No function takes a content hash from outside the package's own
+catalog reads.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
+from brain.extraction import extraction_stalls
+
 
 @dataclass(frozen=True, slots=True)
 class Pending:
-    """A current fetched revision of a live asset, with the selection of its link, if any."""
+    """A current fetched revision of a live asset, with the selection of its link, if any, whether
+    the result it links is lost, and its stall, if it has one."""
 
     revision_id: UUID
     asset_id: UUID
     content_hash: str = field(repr=False)
     media_type: str | None = field(repr=False)
     selection: str | None
+    lost: bool = False
+    stall_selection: str | None = None
+    stall_attempts: int | None = None
+    stalled_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,21 +64,29 @@ class StoredRecord:
     id: UUID
     status: str
     reason: str | None
+    result_hash: str | None = field(repr=False)
+    lost: bool
 
 
 _SOURCE_ENABLED = "SELECT enabled FROM sources WHERE id = %s"
+_GONE = "NOT EXISTS (SELECT 1 FROM content_objects c WHERE c.content_hash = e.result_hash)"
 _PAGE = (
-    "SELECT r.id, a.id, r.content_hash, r.media_type, l.selection "
+    "SELECT r.id, a.id, r.content_hash, r.media_type, l.selection, "
+    f"coalesce(l.outcome = 'extracted' AND {_GONE}, false), "
+    "s.selection, s.attempts, s.last_at "
     "FROM assets a "
     "JOIN asset_revisions r ON r.id = a.current_revision_id AND r.asset_id = a.id "
     "LEFT JOIN revision_extractions l ON l.revision_id = r.id "
+    "LEFT JOIN extractions e ON e.id = l.extraction_id "
+    "LEFT JOIN extraction_stalls s ON s.revision_id = r.id "
     "WHERE a.source_id = %(source)s AND a.deleted_at IS NULL AND r.crawl_status = 'fetched' "
     "AND (%(after)s::uuid IS NULL OR r.id > %(after)s) "
     "ORDER BY r.id LIMIT %(limit)s"
 )
 # A record without limits holds under any limits; else only one made under these.
 _FIND = (
-    "SELECT id, status, reason FROM extractions WHERE content_hash = %s AND media_type = %s "
+    f"SELECT id, status, reason, result_hash, result_hash IS NOT NULL AND {_GONE} "
+    "FROM extractions e WHERE content_hash = %s AND media_type = %s "
     "AND extractor = %s AND extractor_version = %s "
     "AND (max_item_bytes IS NULL OR (max_item_bytes = %s AND timeout_ms = %s)) "
     "ORDER BY max_item_bytes NULLS FIRST LIMIT 1"
@@ -176,3 +194,4 @@ async def write_link(
     }
     async with conn.transaction():
         await conn.execute(_LINK, params)
+        await conn.execute(extraction_stalls.DELETE, (pending.revision_id,))
