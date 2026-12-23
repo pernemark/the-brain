@@ -479,6 +479,19 @@ docker compose down -v                           # stop and delete the stack's d
   nothing into the volume. No other service mounts it, the indexer included. The volume has no size bound of its own
   (`BRAIN_GIT_MAX_MIRROR_BYTES` bounds each mirror; a quota is the deployment's). `scripts/dev/smoke-git-mirrors.sh` checks all of
   this on the running stack and syncs a synthetic repository in the worker.
+- **A changed `BRAIN_UID`** leaves the mirrors already in the volume owned by the old user, so the worker cannot read them: the
+  init sets the owner of the mount point only. To recover, stop and remove `worker` and `git-mirrors-init`, remove the volume
+  `<project>_git-mirrors` (`brain_git-mirrors` unless you chose another project name), then `up` with the new `BRAIN_UID`. The new
+  user must be able to read the files in `secrets/`:
+
+  ```bash
+  docker compose rm --stop --force worker git-mirrors-init
+  docker volume rm brain_git-mirrors
+  BRAIN_UID=<new user id> docker compose up -d --wait
+  ```
+
+  This deletes only the mirrors (never use `docker compose down -v` for this: it deletes every volume). The next sync clones them
+  again, and file changes of that sync may appear only after the next reconcile (M05-11 decision 4).
 - **The Zoekt archive indexer** (M08-10; the spool contract is `docs/work/M08-5.md` decision 3). The worker writes index requests
   `<name>.<snapshot>.tar` and removal requests `<name>.delete` (`<name>` is `brain-<source UUID>-r<id>`) into the `zoekt-spool`
   volume at `/data/spool`, each as a dot file renamed into place. `zoekt-indexer` runs `scripts/zoekt-indexer/indexer.sh /data/spool
@@ -510,6 +523,7 @@ without Docker; `test-compose-config.sh` needs the `docker compose` plugin, but 
 
 ```bash
 scripts/dev/test-check-pinned-images.sh && scripts/dev/test-check-containers.sh && scripts/dev/test-make-dev-secrets.sh
+scripts/dev/test-check-secret-leaks.sh                                    # the secret check, with stub docker and git
 scripts/dev/test-check-compose-services.sh                                # the configuration check, on synthetic JSON
 scripts/dev/test-compose-config.sh                                        # every profile is rendered and checked
 scripts/dev/test-check-jvm-heaps.sh                                       # Tika's forked-JVM heap check, on a fake /proc tree
@@ -527,7 +541,8 @@ scripts/dev/smoke-git-mirrors.sh                                         # the r
 `compose-config.sh` is `docker compose --profile '*' config` of the repository (set `COMPOSE_FILE` for other files): every
 profile, so a service under any of them is checked. `check-pinned-images.sh` treats a registry port as a port, not a tag: `localhost:5000/img` is unpinned, `registry.example:5000/team/img:1.2`
 and `name@sha256:<digest>` are pinned. `check-containers.sh` allows a `*_FILE` variable that points under `/run/secrets` and nothing else
-that matches the pattern; its message names the variable and never prints the value. `check-build-context.sh` plants sentinel files in
+that matches the pattern; its message names the variable and never prints the value. It also fails on input with no JSON value and
+on an entry that is not a container. `check-build-context.sh` plants sentinel files in
 `secrets/` and as `.env.<random>`, builds `scripts/dev/context-probe.Dockerfile` (it copies the whole context) with the repository's
 `.dockerignore`, and fails if a sentinel or any top-level entry outside the allow-list is in it.
 
@@ -579,7 +594,7 @@ scripts/dev/test-services.sh down mytask           # removes the containers, vol
 
 `smoke-stand-ins.sh` (the behaviour of the three services on the running dev stack: login, write, wrong password, anonymous, guest and SMB1 refused, an NT ACL for a synthetic group set and read back;
 Tika's version and text extraction, no `/pipes`, no fetch header, the heap limits (`scripts/dev/tika/check-jvm-heaps.sh` in the container: every forked JVM, found by its first argument ending in `/java`, has exactly `-Xmx512m`, and at least one exists; the server has `-Xmx256m`); a synthetic Git repository indexed with `zoekt-index` and found through the published port, and an absent identifier not found),
-`check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, the `tools` profile included; reports found or not found, never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs), `smoke-zoekt-indexer.sh` (the spool is 2770 group 0 in the worker; a synthetic request written in the worker by the M08-5 rule, with group 0, is indexed within 60 s and found in `brain-<uuid>-r<id>` at its snapshot through Zoekt's port, and a `.delete` removes it; `brain` has no `/data/spool`; `zoekt` cannot write `/data/index`) and `smoke-test-services.sh` (two
+`check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, every profile included; reports found, not found or check failed per place (a failed command is never "not found"), never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs), `smoke-zoekt-indexer.sh` (the spool is 2770 group 0 in the worker; a synthetic request written in the worker by the M08-5 rule, with group 0, is indexed within 60 s and found in `brain-<uuid>-r<id>` at its snapshot through Zoekt's port, and a `.delete` removes it; `brain` has no `/data/spool`; `zoekt` cannot write `/data/index`) and `smoke-test-services.sh` (two
 `test-services.sh` runs at once: different ports, passwords and spools, both answer, each indexer indexes and removes a request the host user writes into its spool, `check-test-env.sh` fails without the spool variable, the password of each `opensearch-secure` is in neither its `docker inspect` nor its log, both leave nothing behind) are the `compose-smoke` steps for these services.
 
 ## Backend test shards in CI (M01-10)
