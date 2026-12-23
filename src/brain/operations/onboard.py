@@ -28,17 +28,16 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
 from typing import Final
 
 from brain.config import Settings
 from brain.core.catalog import secret_bindings, sources
 from brain.core.catalog.sources import Source
-from brain.core.cron_calc import InvalidCron, longest_gap, parse
 from brain.core.secret_binding_policy import Binding
 from brain.operations import onboard_calc
 from brain.operations.onboard_calc import CURRENT, Plan, Reference
-from brain.operations.onboard_definition import Definition, check_shape
+from brain.operations.onboard_checks import validate
+from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import (
     INVALID,
     NAME_TAKEN,
@@ -52,18 +51,10 @@ from brain.operations.onboard_source import (
     load,
     locked,
 )
-from brain.permissions.evaluator import freshness_from_settings
 
 logger = logging.getLogger("brain.operations.onboard")
 
 _ADD_LOCK: Final = b"SELECT pg_advisory_xact_lock(%s)"
-NO_RECONCILE: Final = (
-    "no reconcile schedule: items are hidden once their permission evidence is older than {window}"
-)
-LONG_GAP: Final = (
-    "the longest gap of the reconcile schedule is {gap}, over the permission freshness window of "
-    "{window}: items are hidden in between"
-)
 
 
 @dataclass(frozen=True, repr=False)
@@ -94,50 +85,6 @@ def _audit(message: str, row: Source, **fields: int) -> None:
     """One record per write: the id, the type and counts, never a name or a digest."""
     held = {"source_id": str(row.id), "connector_type": row.connector_type, **fields}
     logger.info(message, extra={"fields": held})
-
-
-def _seconds(value: timedelta) -> str:
-    return f"{int(value.total_seconds())} seconds"
-
-
-def _freshness_warnings(definition: Definition, settings: Settings) -> tuple[str, ...]:
-    """The scheduler's own rule (M02-9): a warning, never a refusal."""
-    window = freshness_from_settings(settings).window(definition.connector_type)
-    if definition.reconcile_schedule is None:
-        return (NO_RECONCILE.format(window=_seconds(window)),)
-    gap = longest_gap(definition.reconcile_schedule, datetime.now(UTC))
-    if gap <= window:
-        return ()
-    return (LONG_GAP.format(gap=_seconds(gap), window=_seconds(window)),)
-
-
-def _check_schedule(value: str | None, name: str) -> None:
-    if value is None:
-        return
-    try:
-        parse(value)
-    except InvalidCron:
-        raise Refused(
-            INVALID, f"`{name}` is not a valid five-field cron expression", field=name
-        ) from None
-
-
-def _validate(
-    definition: Definition, settings: Settings, types: Collection[str]
-) -> tuple[str, ...]:
-    """Everything that needs no database: the warnings, or :class:`Refused`."""
-    check_shape(definition)
-    if definition.connector_type not in types:
-        raise Refused(
-            INVALID, "`connector_type` is not a registered connector type", field="connector_type"
-        )
-    _check_schedule(definition.schedule, "schedule")
-    _check_schedule(definition.reconcile_schedule, "reconcile_schedule")
-    for name, paths in onboard_calc.key_paths(definition.config).items():
-        text = onboard_calc.platform_refusal(name, paths[0], settings.embeddings_credential_ref)
-        if text is not None:
-            raise Refused(INVALID, text, field=onboard_calc.ROOT)
-    return _freshness_warnings(definition, settings)
 
 
 async def _write(conn: Conn, definition: Definition, row: Source | None) -> Source:
@@ -178,7 +125,7 @@ async def check(
 ) -> Checked:
     """Everything a write of the definition would refuse, in a transaction that is rolled back. A
     source of that name may exist."""
-    warnings = _validate(definition, settings, types)
+    warnings = validate(definition, settings, types)
     async with conn.transaction(force_rollback=True):
         row = await sources.get_by_name(conn, definition.name)
         await _write(conn, definition, row)
@@ -193,7 +140,7 @@ async def add(
 ) -> Shown:
     """Store a new source, disabled. The name of an existing source, a removed one too, is
     refused, and that source keeps its settings."""
-    warnings = _validate(definition, settings, types)
+    warnings = validate(definition, settings, types)
     async with conn.transaction():
         await conn.execute(_ADD_LOCK, (onboard_calc.add_lock_key(definition.name),))
         held = await sources.get_by_name(conn, definition.name)
@@ -212,7 +159,7 @@ async def update(
 ) -> Shown:
     """Replace the configuration and the schedules of a source of the same name and type. A source
     that is enabled stays enabled; a changed configuration voids its binding."""
-    warnings = _validate(definition, settings, types)
+    warnings = validate(definition, settings, types)
     async with conn.transaction():
         row = await locked(conn, ref)
         if definition.name != row.name:
