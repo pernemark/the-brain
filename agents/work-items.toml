@@ -491,6 +491,31 @@ lane = "connector/web"
 depends = ["M04-5", "M10-10"]
 title = "feat(connector/web): web passes that miss part of the site are reported partial"
 
+# Recorded on 2026-12-23 from merged reviews (docs/status.md, "Follow-ups"). M04-24: which evidence
+# a file keeps, rule (a). M04-25: cached directory facts are part of the evidence, rule (a).
+[[item]]
+key = "M04-23"
+issue = 363
+lane = "connector/files"
+depends = ["M04-8"]
+title = "test(connector/files): file-share tests no longer fail with ListingFailed now and then"
+
+[[item]]
+key = "M04-24"
+issue = 364
+lane = "connector/files"
+depends = ["M04-8"]
+security_critical = true
+title = "fix(connector/files): items under a refused directory do not keep earlier evidence"
+
+[[item]]
+key = "M04-25"
+issue = 365
+lane = "connector/files"
+depends = ["M04-20"]
+security_critical = true
+title = "perf(connector/files): cache directory facts within one SMB pass"
+
 # ---- M05 -------------------------------------------------------------------------------
 
 [[item]]
@@ -648,6 +673,26 @@ depends = ["M05-16"]
 security_critical = true
 title = "fix(connector/github): repository evidence is bound to the revision it was read at"
 
+# From the PR #352 Architect review. Rule (a): how a repository is observed as gone, and a stalled
+# source applies no deletion or permission change.
+[[item]]
+key = "M05-19"
+issue = 361
+lane = "connector/github"
+depends = ["M05-17", "M05-18"]
+security_critical = true
+title = "fix(connector/github): a listed repository whose record is 404 no longer stalls the source"
+
+# The M05-11 cost follow-up, before any integration gate over about 300 repositories. Rule (a), as
+# M05-11.
+[[item]]
+key = "M05-20"
+issue = 362
+lane = "connector/github"
+depends = ["M05-11", "M05-6"]
+security_critical = true
+title = "fix(connector/github): a pass over many repositories stays within the hourly request budget"
+
 # ---- M06 -------------------------------------------------------------------------------
 
 [[item]]
@@ -789,6 +834,22 @@ lane = "extraction"
 depends = ["M07-1"]
 title = "feat(extraction): section anchor for the text before the first heading"
 
+# From the PR #280 and PR #319 Architect reviews. Before M07 is done.
+[[item]]
+key = "M07-9"
+issue = 366
+lane = "extraction"
+depends = ["M07-3", "M07-4"]
+title = "fix(extraction): the guard encodes off the event loop, with deterministic timing tests"
+
+# From the PR #260 Agent review and M07-4 (PR #319).
+[[item]]
+key = "M07-10"
+issue = 367
+lane = "extraction"
+depends = ["M07-4"]
+title = "fix(extraction): one revision that fails every attempt does not hold up its source"
+
 # ---- M08 -------------------------------------------------------------------------------
 
 [[item]]
@@ -904,6 +965,15 @@ depends = ["M08-3", "M08-12"]
 security_critical = true
 shared = ["compose.yaml", "docs/developer-commands.md"]
 title = "feat(search): OpenSearch credential file, CA file and required https with a secured stand-in"
+
+# From the PR #28 and PR #321 reviews.
+[[item]]
+key = "M08-13"
+issue = 368
+lane = "infra"
+depends = ["M08-12"]
+shared = ["docs/developer-commands.md"]
+title = "build: close the recorded gaps of the container and secret-leak checks"
 
 # ---- M09 -------------------------------------------------------------------------------
 
@@ -1269,6 +1339,40 @@ lane = "core"
 depends = ["M12-13"]
 security_critical = true
 title = "fix(core): reconcile applies a change of collection alone"
+
+# Issue #270, core option. Rule (a): a skipped deletion leaves an item visible that the source has
+# removed.
+[[item]]
+key = "M12-16"
+issue = 270
+lane = "core"
+depends = ["M02-5", "M04-15"]
+security_critical = true
+title = "fix(core): a deletion found by fetch after a restore is applied, not skipped as a replay"
+
+# From the PR #50, #272 and #316 reviews: liveness, a warning and tests.
+[[item]]
+key = "M12-17"
+issue = 369
+lane = "core"
+depends = ["M02-5", "M01-11", "M05-14"]
+title = "fix(core): a batch that repeats its checkpoint ends the run, and other engine gaps"
+
+# Architecture rules that reviews asked for and no item held.
+[[item]]
+key = "M12-18"
+issue = 370
+lane = "core"
+depends = ["M08-2", "M12-13", "M04-16"]
+title = "test(core): architecture rules for connector file access, test databases and moved scans"
+
+# From M08-3: /readyz does not check OpenSearch.
+[[item]]
+key = "M12-19"
+issue = 371
+lane = "core"
+depends = ["M08-11"]
+title = "feat(core): readiness reports an unreachable OpenSearch"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
