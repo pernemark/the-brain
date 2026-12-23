@@ -8,13 +8,17 @@ commits ``repo/<id>/commit/<sha>``, when its files are not listed the marker ``r
 and its issues ``repo/<id>/issue/<n>`` and pull requests ``repo/<id>/pull/<n>``. Each contract
 method parses the settings first (no I/O), then works through one client built for that call
 only, so the token is read at most once per call and nothing
-(record, listing, ETag, evidence) is kept on the instance between calls, with two exceptions:
+(record, listing, ETag, evidence) is kept on the instance between calls, with three exceptions:
 
 - a GitHub App installation token (M05-5): each instance has one ``InstallationTokens`` cache, used
   by its default ``client_factory`` and its default ``git_credentials`` alike, so a valid token
   is reused across calls and between REST and Git;
 - the repository inventory of the current pass (``kept_inventory``, ``docs/work/M05-20.md``), for
-  ``changes`` only. ``discover``, ``fetch`` and ``permissions`` neither read nor write it.
+  ``changes`` only. ``discover``, ``fetch`` and ``permissions`` neither read nor write it;
+- a repository's record and evidence, for ``permissions`` of its other items for at most a minute
+  (``kept_evidence``, ``docs/work/M05-22.md``). A ``fetch`` of an item of the repository and
+  ``permissions`` of its ``repo`` item drop them before their first request, and ``changes`` and
+  ``discover`` drop everything kept: evidence is never older than what was observed since.
 
 Building the connector does no I/O and reads no secret.
 
@@ -34,10 +38,11 @@ Building the connector does no I/O and reads no secret.
 - ``fetch``: by id form (``item_ids_policy``; ``item_fetch``, or ``thread_reads.fetch_thread``
   for a thread).
 - ``permissions``: for a thread, ``thread_reads.thread_permissions`` (bound to its repository
-  first); for every other known form, :func:`repository_permissions` of the repository the id
-  names, with the read-only mirror check of ``presence_reads`` for a ``file`` or ``file-sha256``
-  id (``docs/work/M05-13.md`` decision 2), and for a ``repo`` id only when the ref's revision
-  states the access facts of the record read (``docs/work/M05-18.md`` decision 2);
+  first); for a ``repo`` id, :func:`repository_permissions`, always read, and only when the ref's
+  revision states the access facts of the record read (``docs/work/M05-18.md`` decision 2); for
+  every other known form, ``evidence_reads.shared_permissions`` of the repository the id names,
+  with the read-only mirror check of ``presence_reads`` for a ``file`` or ``file-sha256`` id
+  (``docs/work/M05-13.md`` decision 2);
   any other id is unknown, before any request, and so is any other than a ``repo`` id listed without
   a source revision: it was not read again (``docs/work/M05-23.md`` decision 3).
 
@@ -56,7 +61,10 @@ from brain.connectors.github.app_credentials import InstallationTokens
 from brain.connectors.github.changes_pass import CHANGES_PER_BATCH, changes_batch
 from brain.connectors.github.client_factory import default_client_factory
 from brain.connectors.github.denied_repository import held_items, log_denied
-from brain.connectors.github.evidence_reads import repository_permissions
+from brain.connectors.github.evidence_reads import (
+    repository_permissions,
+    shared_permissions,
+)
 from brain.connectors.github.git_auth import (
     GitCredentials,
     GitCredentialsFactory,
@@ -66,6 +74,7 @@ from brain.connectors.github.git_items import discovered_git
 from brain.connectors.github.git_target_policy import mirror_key, target
 from brain.connectors.github.inventory import Repository, RestApi, inventory
 from brain.connectors.github.item_fetch import GONE, fetch_item
+from brain.connectors.github.kept_evidence import KeptEvidence
 from brain.connectors.github.kept_inventory import KeptInventory, Monotonic
 from brain.connectors.github.mirror_sync import remove_mirror
 from brain.connectors.github.pass_policy import START
@@ -122,7 +131,7 @@ class GitHubConnector:
     connector_type = CONNECTOR_TYPE
     principal_namespaces = frozenset({NAMESPACE})
 
-    __slots__ = ("_client_factory", "_git_credentials", "_inventory", "_now")
+    __slots__ = ("_client_factory", "_evidence", "_git_credentials", "_inventory", "_now")
 
     def __init__(
         self,
@@ -134,6 +143,7 @@ class GitHubConnector:
     ) -> None:
         self._now: Clock = platform_clock if now is None else now
         self._inventory = KeptInventory(monotonic)
+        self._evidence = KeptEvidence(monotonic)
         # One installation token cache per instance, for REST and Git alike (M05-4 decision 7).
         tokens = InstallationTokens()
         self._client_factory: ClientFactory = (
@@ -150,6 +160,10 @@ class GitHubConnector:
         return self.__repr__()
 
     async def discover(self, source: Source) -> Discovery:
+        with self._evidence.observing(None):
+            return await self._discover(source)
+
+    async def _discover(self, source: Source) -> Discovery:
         settings = parse_settings(source.config)
         client = self._client_factory(source)
         credentials = self._git_credentials(source, settings)
@@ -184,9 +198,10 @@ class GitHubConnector:
             settings = parse_settings(source.config)
             client = self._client_factory(source)
             credentials = self._git_credentials(source, settings)
-            return await changes_batch(
-                source, client, settings, credentials, checkpoint, self._inventory
-            )
+            with self._evidence.observing(None):
+                return await changes_batch(
+                    source, client, settings, credentials, checkpoint, self._inventory
+                )
         except BaseException:  # cancellation included: a failed pass starts from a new inventory
             self._inventory.drop()
             raise
@@ -198,9 +213,10 @@ class GitHubConnector:
             raise ItemGone(GONE)
         client = self._client_factory(source)
         thread = _thread(item)
-        if thread is not None:
-            return await fetch_thread(source, client, settings, thread, self._now)
-        return await fetch_item(source, client, settings, item, item_ref, self._now)
+        with self._evidence.observing(item.repository_id):
+            if thread is not None:
+                return await fetch_thread(source, client, settings, thread, self._now)
+            return await fetch_item(source, client, settings, item, item_ref, self._now)
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         settings = parse_settings(source.config)
@@ -212,17 +228,25 @@ class GitHubConnector:
         client = self._client_factory(source)
         thread = _thread(item)
         if thread is not None:
-            return await thread_permissions(client, settings, thread, now=self._now)
+            return await thread_permissions(
+                self._evidence, source, client, settings, thread, now=self._now
+            )
+        if item.form == "repo":  # its revision must state the facts of the record read with it
+            with self._evidence.observing(item.repository_id):
+                return await repository_permissions(
+                    client, settings, item.repository_id, now=self._now, listed=item_ref
+                )
         presence: Presence | None = None
         if item.form == "file" or item.form == "digest":
             presence = Presence(source.mirrors, item, item_ref.external_id)
-        return await repository_permissions(
+        return await shared_permissions(
+            self._evidence,
+            source,
             client,
             settings,
             item.repository_id,
             now=self._now,
             presence=presence,
-            listed=item_ref if item.form == "repo" else None,
         )
 
 

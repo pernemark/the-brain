@@ -36,10 +36,12 @@ pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 
 FETCH = {"repo": 1, "file": 1, "commit": 1, "issue": 3, "pull": 3}
 PERMISSIONS = {
-    "public": {"repo": 1, "file": 1, "commit": 1, "issue": 3, "pull": 3},
-    "private": {"repo": 3, "file": 3, "commit": 3, "issue": 5, "pull": 5},
-    "private with teams": {"repo": 5, "file": 5, "commit": 5, "issue": 7, "pull": 7},
+    "public": {"repo": 1, "file": 1, "commit": 1, "issue": 2, "pull": 2},
+    "private": {"repo": 3, "file": 3, "commit": 3, "issue": 4, "pull": 4},
+    "private with teams": {"repo": 5, "file": 5, "commit": 5, "issue": 6, "pull": 6},
 }
+# after another item of the repository, within a minute (M05-22 decision 7); ``repo`` as above
+SHARED = {"file": 0, "commit": 0, "issue": 1, "pull": 1}
 
 
 def split(transport: OrgTransport, since: int) -> tuple[int, int]:
@@ -75,7 +77,7 @@ async def test_the_cost_of_an_item(tmp_path: Path, access: str, app: bool) -> No
         "issue": listed[f"repo/{ALPHA}/issue/1"],
         "pull": listed[f"repo/{ALPHA}/pull/2"],
     }
-    fetched, evidence = {}, {}
+    fetched, evidence, shared = {}, {}, {}
     for form, ref in refs.items():
         before = len(transport.sent)
         await connector.fetch(built, ref)
@@ -86,6 +88,11 @@ async def test_the_cost_of_an_item(tmp_path: Path, access: str, app: bool) -> No
         assert posts == more == 0
     assert fetched == FETCH
     assert evidence == PERMISSIONS[access]
+    for form in ("repo", "commit", *SHARED):  # the second one reads for those after it
+        before = len(transport.sent)
+        await connector.permissions(built, refs[form])
+        shared[form], _ = split(transport, before)
+    assert shared == {"repo": PERMISSIONS[access]["repo"], **SHARED}
 
 
 @pytest.fixture(params=[False, True], ids=["token", "app"])
@@ -126,11 +133,13 @@ async def test_the_cost_of_an_idle_pass_and_a_reconcile(rig: OrgRig, app: bool) 
     await rig.reconcile()
     items = await rig.live()
     threads = {item for item in items if "/issue/" in item or "/pull/" in item}
-    # what ``permissions()`` costs per item of each repository (its threads cost 2 more)
+    # what one read of each repository's evidence costs: for its ``repo`` item, and once more for
+    # all its other items, whose threads cost 1 each (M05-22; the whole was 127)
     rates = {1001: 5, 1002: 1, 1003: 3, 1004: 3, 1005: 1, 1006: 1, 2001: 5}
-    evidence = sum(rates[int(item.split("/")[1])] for item in items) + 2 * len(threads)
+    evidence = 2 * sum(rates.values()) + len(threads)
+    assert len(threads) == 4
     assert split(rig.transport, before) == (inventory + 6 + listings + evidence, token)
-    assert inventory + 6 + listings + evidence == 127
+    assert inventory + 6 + listings + evidence == 64
 
 
 @pytest.mark.parametrize("access", list(PERMISSIONS))
