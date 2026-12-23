@@ -38,7 +38,7 @@ failure record raised, ``error`` evidence is written after the rollback on every
 poison item is hidden at once.
 
 A listed item of a retired collection (``brain.core.catalog.retired_reads``, M12-13) counts as
-listed and is neither fetched, read nor written: ``_held`` asks without a lock, only to save the
+listed and is neither fetched, read nor written: ``held`` asks without a lock, only to save the
 fetch, and ``write_unit`` decides under the lock. They are counted ``retired``, and logged once per
 run with the source id and the count only.
 
@@ -54,25 +54,14 @@ import logging
 from collections.abc import Sequence
 
 from brain.core import coverage, engine_finish, engine_source, known_binding
-from brain.core.catalog import checkpoints, retired_reads, runs, snapshot, sources
-from brain.core.catalog.snapshot import AssetState
+from brain.core.catalog import checkpoints, runs, snapshot, sources
 from brain.core.connector_api import Discovery, RateLimited, Source
-from brain.core.connector_refusals import RefusedItem
-from brain.core.connector_values import DiscoveredItem
 from brain.core.engine_counts import Counts, log_refused
 from brain.core.engine_env import Env, job_source
-from brain.core.item_reads import (
-    ERROR,
-    GONE,
-    FetchMeter,
-    Read,
-    fetch_item,
-    read_permissions,
-)
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 from brain.core.known_binding import BoundConnector
-from brain.core.reconcile_calc import needs_ingest, unconfirmed
+from brain.core.reconcile_read import held, not_reached, read_unit, refused_unit
 from brain.core.reconcile_write import Unit, Writer, write_unit
 
 logger = logging.getLogger(__name__)
@@ -157,11 +146,11 @@ async def _run(
         units: list[Unit] = []
         for index, item in enumerate(found):
             if limit is not None:  # nothing is read any more
-                units += await _not_reached(env, w, totals, before, found[index:])
+                units += await not_reached(env, w, totals, before, found[index:])
                 break
-            unit = await _held(env, w, before, item)
+            unit = await held(env, w, before, item)
             try:
-                unit = unit or await _unit(env, connector, source, before, item, w.meter)
+                unit = unit or await read_unit(env, connector, source, before, item, w.meter)
             except RateLimited as error:
                 limit = error
                 totals.add("left_out")
@@ -173,7 +162,7 @@ async def _run(
     if len(checked.refused_items) > len(refused):  # no id: nothing written, counted refused
         totals.add("refused", len(checked.refused_items) - len(refused))
     for found_refused in _slices(refused, size):
-        await _write(env, w, totals, [_refused_unit(env, before, entry) for entry in found_refused])
+        await _write(env, w, totals, [refused_unit(env, before, entry) for entry in found_refused])
     if checked.refused_items or checked.refused_collections:
         log_refused(
             w.source_id,
@@ -208,65 +197,6 @@ async def _collections(env: Env, w: Writer, discovery: Discovery) -> None:
                 conn, w.source_id, collection.external_id, collection.name
             )
             w.collections[collection.external_id] = stored.id
-
-
-async def _held(
-    env: Env, w: Writer, before: dict[str, AssetState], item: DiscoveredItem
-) -> Unit | None:
-    """The unit of an item a retired collection holds or hides, which is not read; else None."""
-    ext = item.ref.external_id
-    async with env.connect() as conn:
-        hold = await retired_reads.hold_of(conn, w.source_id, ext, item.collection_id, lock=False)
-    return None if hold is None else Unit(ext, before.get(ext), item, held=True)
-
-
-async def _not_reached(
-    env: Env,
-    w: Writer,
-    totals: Counts,
-    before: dict[str, AssetState],
-    items: Sequence[DiscoveredItem],
-) -> list[Unit]:
-    """What ``_held`` gives for each of ``items``, asked once for all; the others are left out."""
-    named = [(item.ref.external_id, item.collection_id) for item in items]
-    async with env.connect() as conn:
-        holds = await retired_reads.holds_of(conn, w.source_id, named)
-    units = [
-        Unit(item.ref.external_id, before.get(item.ref.external_id), item, held=True)
-        for item, hold in zip(items, holds, strict=True)
-        if hold is not None
-    ]
-    if len(units) < len(items):
-        totals.add("left_out", len(items) - len(units))
-    return units
-
-
-async def _unit(
-    env: Env,
-    connector: BoundConnector,
-    source: Source,
-    before: dict[str, AssetState],
-    item: DiscoveredItem,
-    meter: FetchMeter,
-) -> Unit:
-    ext = item.ref.external_id
-    old = before.get(ext)
-    ingest, recheck = needs_ingest(old, item), unconfirmed(old, item)
-    fetch = None
-    if recheck or (ingest and item.status == "available"):
-        fetch = await fetch_item(connector, source, item.ref, env.store, meter)
-        if fetch.status == GONE:  # treated like a missing item (no read, no evidence)
-            return Unit(ext, old, item, fetch, delete=True)
-    read = await read_permissions(connector, source, item.ref, env.clock)
-    return Unit(ext, old, item, fetch, read, ingest, recheck)
-
-
-def _refused_unit(env: Env, before: dict[str, AssetState], entry: RefusedItem) -> Unit:
-    """A listed item the guard refused: listed (never a missing-item deletion), neither fetched nor
-    read; its read is ``error``, so an older grant never stays current."""
-    assert entry.external_id is not None
-    ext = entry.external_id
-    return Unit(ext, before.get(ext), read=Read(ERROR, read_clock(env.clock)), refused=entry)
 
 
 async def _write(env: Env, w: Writer, totals: Counts, units: Sequence[Unit]) -> None:
