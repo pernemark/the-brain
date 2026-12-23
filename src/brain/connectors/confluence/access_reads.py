@@ -15,7 +15,8 @@ Reads, each with the platform clock read before it; nothing outlives the call:
    (decision 3), so nothing is ever ``public``;
 4. memberships and user states (:mod:`member_reads`).
 
-``ItemGone`` and ``ItemDenied`` come only from the read of the item itself; every other failure is
+``RateLimited`` passes from every read, those of ``PermissionReads`` included (M06-9). ``ItemGone``
+and ``ItemDenied`` come only from the read of the item itself; every other failure is
 ``PermissionUnknown`` (the client, and :func:`member_reads.guarded` for ``PermissionReads``).
 :func:`build_input` is the connector's only builder of an
 ``AccessInput``: the same ``UserState`` values go to ``with_user_states`` and to
@@ -76,7 +77,11 @@ class SpaceGrants:
 
 
 class PermissionReads(Protocol):
-    """The reads that have no documented resource (decision 2, the owner question)."""
+    """The reads that have no documented resource (decision 2, the owner question).
+
+    An implementation that meets a limit of the source as a whole raises the contract's
+    ``RateLimited`` (M06-9 decision 3), never an empty or shorter answer; anything else it raises is
+    ``PermissionUnknown``."""
 
     def space_grants(self, source: Source, space_key: str) -> Awaitable[SpaceGrants]: ...
 

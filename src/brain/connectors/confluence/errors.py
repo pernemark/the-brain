@@ -15,7 +15,6 @@ ERROR_REASONS = MappingProxyType(
         "config": "the Confluence source configuration is not valid",
         "space": "a configured Confluence space is missing, archived or personal",
         "status": "Confluence answered with an unexpected status",
-        "rate_limited": "Confluence answered 429 (rate limited)",
         "server_error": "Confluence answered with a server error",
         "malformed": "Confluence answered with a malformed response",
         "listing": "a Confluence listing could not be read to its end",
@@ -47,4 +46,4 @@ class ConfluenceConfigError(ConfluenceError):
 
 
 class ConfluenceTransient(ConfluenceError):
-    """Confluence answered 429 or 5xx; the run may be retried."""
+    """Confluence answered 5xx; the run may be retried."""
