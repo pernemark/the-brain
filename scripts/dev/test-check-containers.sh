@@ -47,6 +47,13 @@ expect fail "_FILE variable climbing out of /run/secrets" "[$(container app "$lo
 expect fail "_FILE variable naming the directory" "[$(container app "$loop" '["DB_PASSWORD_FILE=/run/secrets/"]' true)]"
 expect pass "_FILE variable under /run/secrets" "[$(container app "$loop" '["DB_PASSWORD_FILE=/run/secrets/database_password"]' true)]"
 
+# The one exception is a name with its value (M13-8).
+credentials=/data/source-credentials
+expect pass "the credential directory" "[$(container app "$loop" "[\"BRAIN_SOURCE_SECRETS_DIR=$credentials\"]" true)]"
+for pair in "BRAIN_SOURCE_SECRETS_DIR=x" "BRAIN_SOURCE_SECRETS_DIR=" "BRAIN_SOURCE_SECRETS_DIR=$credentials/x" "BRAIN_OTHER_SECRETS_DIR=$credentials"; do
+  expect fail "env $pair" "[$(container app "$loop" "[\"$pair\"]" true)]"
+done
+
 # c. read-only root filesystem
 expect fail "writable root with --read-only" "[$(container app "$loop" '[]' false)]" --read-only
 expect fail "ReadonlyRootfs missing with --read-only" '[{"Name":"/x","Config":{"Env":[]},"HostConfig":{},"NetworkSettings":{"Ports":{}}}]' --read-only

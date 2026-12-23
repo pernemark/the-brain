@@ -56,11 +56,11 @@ asyncio.run(main())
 ' >/dev/null || die "a sync through the real store failed in the worker"
 pass "a sync of a synthetic repository through the real store creates a mirror under /data/git-mirrors"
 
-# No other running container has the volume mounted.
+# Only the worker and the console (M13-8) have the volume mounted, of all running containers.
 mounting="$(docker inspect $(docker ps -q) |
-  jq -r --arg v "$volume" '.[] | select(any(.Mounts[]?; .Name == $v)) | .Config.Labels["com.docker.compose.service"]')"
-[ "$mounting" = worker ] || die "the running containers that mount $volume are: ${mounting:-none}"
-pass "only the worker mounts the mirror volume"
+  jq -r --arg v "$volume" '.[] | select(any(.Mounts[]?; .Name == $v)) | .Config.Labels["com.docker.compose.service"]' | sort | paste -sd, -)"
+[ "$mounting" = console,worker ] || die "the running containers that mount $volume are: ${mounting:-none}"
+pass "only the worker and the console mount the mirror volume"
 
 # The init's own command, on a test path: a directory is accepted, a link and a file are refused.
 command_json="$(jq -c '.services["git-mirrors-init"].command' <<<"$config")"

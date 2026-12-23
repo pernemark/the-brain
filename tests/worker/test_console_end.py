@@ -211,6 +211,25 @@ def test_the_timer_ends_a_process_whose_pool_does_not_close(site: Site) -> None:
         assert process.last()["msg"] == "console_stopped"
 
 
+def test_a_pool_whose_close_fails_is_exit_code_one(site: Site) -> None:
+    """M13-8 decision 11. uvicorn logs the traceback of the error that leaves the lifespan, so this
+    does not use ``started``, which allows none: it holds our fixed text and never the cause's."""
+    process = ConsoleProcess(site, "broken-close")
+    try:
+        process.listening().stop(signal.SIGTERM)
+        process.heard("close")
+        code, took = process.ended()
+        assert (code, took < 5) == (1, True), process.shown()
+        found = {r["msg"]: r for r in process.records()}
+        assert found["database pool not closed"]["error"] == "ConnectionError"
+        assert found["console_crashed"]["error_type"] == "LifespanFailed"
+        assert (process.last()["msg"], process.last()["exit_code"]) == ("console_stopped", 1)
+        assert "PoolNotClosed" in process.shown()
+        assert [c for c in site.canaries() if c in process.shown()] == []
+    finally:
+        process.close()
+
+
 def test_an_error_after_the_start_is_exit_code_one(site: Site) -> None:
     with started(site, "routes") as process:
         answer = process.later("GET", "/crash")

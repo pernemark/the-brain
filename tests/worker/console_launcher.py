@@ -159,6 +159,14 @@ def _unclosed(pipes: Pipes) -> None:
     Database.close = close  # type: ignore[method-assign]
 
 
+def _broken_close(pipes: Pipes) -> None:
+    async def close(self: Database) -> None:
+        pipes.say("close")
+        raise ConnectionError("canary-error-text")
+
+    Database.close = close  # type: ignore[method-assign]
+
+
 def _more_routes(pipes: Pipes) -> None:
     """``/stuck`` ignores its cancellation; after ``/crash`` the server's loop raises, while a
     thread of the default pool hangs; ``/held`` answers once it is told to; ``/fault`` raises."""
@@ -209,6 +217,7 @@ FAULTS: dict[str, Callable[[Pipes], None]] = {
     "exit": _exit_gate,
     "early": _early,
     "unclosed": _unclosed,
+    "broken-close": _broken_close,
     "routes": _more_routes,
 }
 
