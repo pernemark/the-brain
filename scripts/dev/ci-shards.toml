@@ -49,11 +49,6 @@ ignore = ["tests/connectors/web/test_pass_memory.py"]
 slug = "core"
 paths = ["tests/core"]
 
-# The console page tests (about 150 to 190 s): they drive a browser and use no service.
-[[shard]]
-slug = "page"
-paths = ["tests/console"]
-
 # Everything else (about 530 to 1010 s).
 [[shard]]
 slug = "rest"
