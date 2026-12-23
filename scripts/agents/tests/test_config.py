@@ -107,13 +107,19 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # the operator token (rule (b)), and the operator endpoints and source removal (rule (a)). M13-9, the
 # page split out of M13-7, takes both secrets from the operator (rule (b)). M13-10 (a CI shard) is not
 # flagged.
+# Added flagged on 2026-12-23, all rule (a): M04-24 (which evidence a file keeps), M04-25 (cached
+# directory facts are part of the evidence), M05-19 and M05-20 (how repositories are observed as
+# gone, and the inventory their evidence comes from) and M12-16 (a skipped deletion leaves an item
+# visible). M04-23, M07-9, M07-10, M08-13 and M12-17 to M12-19 are not flagged.
 SECURITY_CRITICAL_FROM_M04 = {
-    "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M04-20", "M04-21", "M05-1",
+    "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M04-20", "M04-21",
+    "M04-24", "M04-25", "M05-1",
     "M05-2", "M05-3", "M05-4", "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M05-11", "M05-13",
-    "M05-14", "M05-16", "M05-17", "M05-18", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7",
+    "M05-14", "M05-16", "M05-17", "M05-18",
+    "M05-19", "M05-20", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7",
     "M08-10", "M08-11", "M09-10", "M09-11", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M12-1", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
-    "M12-14", "M12-15", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-9",
+    "M12-14", "M12-15", "M12-16", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-9",
 }
 
 
