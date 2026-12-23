@@ -390,9 +390,11 @@ the mapping: `reindex` fails there with `IndexStale` and writes nothing.
 
 Cost: every chunk of the source is embedded again and every file of its repositories is read. Documents stay searchable
 meanwhile. The job holds the source's index lock, so the source's own `index` jobs may wait, fail with `IndexBusy` and be
-retried; with attempts used up, the next run's job does the work. A stopped or failed job goes on where it was when it is
-retried. A second request queues a second job. While a rebuild runs, a queued job leaves the documents to the rebuild (it
-logs `index_deferred`) and still archives the code.
+retried; with attempts used up, the next run's job does the work. When a stopped or failed job is retried, its documents go
+on where they were; its code is not resumed, and every repository is archived again. A second request queues a second job.
+While a rebuild runs, a queued job leaves the documents to the rebuild (it logs `index_deferred`) and still archives the
+code. A reindex does not clear `brain_ingestion_waiting_age_seconds` left by a dead index job; the index job of the source's
+next successful run does.
 
 Exit codes: `0` queued; `1` another error (the class name on stderr); `2` usage or settings; `3` refused: `refused: unknown
 source`, `refused: the source is disabled` (a removed one too) or `refused: the index is being rebuilt`.
