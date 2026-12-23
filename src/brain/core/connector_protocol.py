@@ -15,9 +15,14 @@ class Connector(Protocol):
 
     ``principal_namespaces`` are the namespaces of the principals this connector may report
     (besides ``public``); the reserved ``service`` and ``user`` are never among them. Methods
-    raise ``ItemDenied``, ``ItemGone``, ``PermissionUnknown`` or ``ConnectorError``; a connector
-    that cannot establish an item's evidence raises ``PermissionUnknown``, never returns a
-    default.
+    raise ``ItemDenied``, ``ItemGone``, ``PermissionUnknown``, ``RateLimited`` or
+    ``ConnectorError``; a connector that cannot establish an item's evidence raises
+    ``PermissionUnknown``, never returns a default.
+
+    A limit on the source as a whole that ends any of the four calls leaves it as a bare
+    ``RateLimited``: never another error, an ``ExceptionGroup``, ``PermissionUnknown``,
+    ``ItemGone``, a shorter listing or a partial result. That also holds for a read made only to
+    explain an earlier error. Clean-up the call owes is still done first.
     """
 
     @property
