@@ -46,6 +46,7 @@ class _Repository:
     key: str
     served: frozenset[str]
     listed: bool
+    force: bool  # archive again, even what Zoekt already serves (a reindex)
 
     @property
     def name(self) -> str:
@@ -68,11 +69,11 @@ class _Repository:
             await self._remove()
             return
         # The archive of an unchanged repository is not made: that would read every blob.
-        if plan is not None and await self.is_done(plan):
+        if plan is not None and not self.force and await self.is_done(plan):
             return
         with self.spool.draft(self.name) as draft:
             held = await write_archive(mirror, files, draft.file, max_bytes)
-            if held and not await self.is_done(held):
+            if held and (self.force or not await self.is_done(held)):
                 await draft.sync()
                 snapshot = items.snapshot_id(held)
                 async with self.conn.transaction():
@@ -95,8 +96,11 @@ class _Repository:
                         self.spool.clear(self.name)
 
 
-async def index_code(env: Env, client: ZoektClient, source_id: UUID) -> None:
-    """The code index job of one source. Without a Zoekt server or a spool it does nothing."""
+async def index_code(
+    env: Env, client: ZoektClient, source_id: UUID, *, force: bool = False
+) -> None:
+    """The code index job of one source. Without a Zoekt server or a spool it does nothing.
+    With ``force`` every repository with files is archived again, whatever Zoekt serves."""
     directory = env.settings.zoekt_spool_dir
     if directory is None or not client.configured:
         return
@@ -110,7 +114,7 @@ async def index_code(env: Env, client: ZoektClient, source_id: UUID) -> None:
             for key in sorted(keys | set(served)):
                 versions = served.get(key, frozenset())
                 repository = _Repository(
-                    env, conn, spool, source_id, key, versions, listed=key in served
+                    env, conn, spool, source_id, key, versions, listed=key in served, force=force
                 )
                 await repository.update()
 

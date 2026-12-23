@@ -32,7 +32,7 @@ from brain.core.http_embedder import HttpEmbedder
 from brain.core.job_registry import JobHandler
 from brain.extraction import adapters, extract_job
 from brain.relationships import infer_job, link_job
-from brain.search import code_index_job, index_job
+from brain.search import code_index_job, index_job, reindex_job
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.zoekt_client import ZoektClient
 
@@ -73,4 +73,9 @@ async def job_handlers(env: Env, resources: contextlib.AsyncExitStack) -> tuple[
         handler=code_index_job.build_handler(env, zoekt),
         after=code_index_job.JOB_AFTER,
     )
-    return (extract, index, infer, link, code)
+    reindex = JobHandler(
+        kind=reindex_job.JOB_KIND,
+        handler=reindex_job.build_handler(env, embedder, search, zoekt),
+        after=reindex_job.JOB_AFTER,
+    )
+    return (extract, index, infer, link, code, reindex)

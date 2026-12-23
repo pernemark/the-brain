@@ -29,6 +29,7 @@ from brain.core.s3_content_store import S3ContentStore
 from brain.search import index_rebuild
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.search_errors import IndexBusy, RebuildBusy
+from brain.worker.command_output import say, settings_error
 
 OK, FAILED, USAGE, BUSY, NOT_OK = 0, 1, 2, 3, 4
 # The command's own connection, an index job's and the content store's.
@@ -38,10 +39,6 @@ MAX_LOCK_WAIT = 86_400
 MAX_GRACE = 3_600
 # The requests a search makes, each bounded by the time-out: the grace by default.
 SEARCH_REQUESTS = 4
-
-
-def _say(message: str) -> None:
-    print(message, file=sys.stderr)
 
 
 def _bounded(low: int, high: int) -> Callable[[str], int]:
@@ -135,18 +132,9 @@ async def _run(settings: Settings, arguments: argparse.Namespace) -> int:
         )
         print(_rebuilt_line(report))
         if report.catch_up_failed:
-            _say(f"rebuild_index: the catch-up failed for {report.catch_up_failed} sources")
+            say(f"rebuild_index: the catch-up failed for {report.catch_up_failed} sources")
             return FAILED
         return OK
-
-
-def _settings_error(error: ValidationError) -> str:
-    """The keys and fixed messages of a settings error, never a value (as the worker's)."""
-    lines = [
-        f"  {'.'.join(str(part) for part in entry['loc']) or '(settings)'}: {entry['msg']}"
-        for entry in error.errors(include_url=False, include_input=False, include_context=False)
-    ]
-    return "\n".join(["rebuild_index: invalid settings", *lines])
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -155,16 +143,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = Settings()
     except ValidationError as error:
-        _say(_settings_error(error))
+        say(settings_error("rebuild_index", error))
         return USAGE
     core_log.configure(settings)
     try:
         return asyncio.run(_run(settings, arguments))
     except (RebuildBusy, IndexBusy) as error:
-        _say(f"rebuild_index: {type(error).__name__}")
+        say(f"rebuild_index: {type(error).__name__}")
         return BUSY
     except Exception as error:
-        _say(f"rebuild_index: {type(error).__name__}")
+        say(f"rebuild_index: {type(error).__name__}")
         return FAILED
 
 

@@ -9,13 +9,12 @@ from uuid import UUID
 
 from fastapi import FastAPI, Request, Response
 
+from brain.api.cited_calc import citable, item
 from brain.api.envelope import TooLarge, build, encode, respond
 from brain.api.refusals import invalid_request, not_found
 from brain.api.related_calc import (
     body,
-    citable,
     connected,
-    item,
     kept_edges,
     node_ids,
     shown_sources,
