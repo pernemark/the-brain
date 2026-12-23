@@ -6,3 +6,8 @@
 # id = "GHSA-xxxx-xxxx-xxxx"
 # date = "2026-01-31"
 # reason = "Why upgrading is not possible yet, and when to revisit."
+
+[[allow]]
+id = "CVE-2026-137940"
+date = "2026-12-23"
+reason = "Pillow 13.0.0 (GHSA-rr9w-vmjp-9cg9), needed by docling-core: no fixed release yet. The fault is in ImageMath division, which nothing here or in the Office libraries calls; the parse runs in a child process. Upgrade when a fix is released (M07-5)."

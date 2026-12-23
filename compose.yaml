@@ -64,7 +64,7 @@
 # credentials, and a lock-out of the operator with them (docs/developer-commands.md, "Dev stack").
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
 # agents' stacks: the memory limits of the long-running services of the default stack add up to
-# 6784 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
+# 7680 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
 # not slowed down.
 
 name: brain
@@ -199,7 +199,8 @@ services:
     security_opt:
       - no-new-privileges:true
     command: ["python", "-m", "brain.worker"]
-    mem_limit: 384m
+    # The worker and its `docling` child, which may use up to 768 MiB (M07-5 decision 10).
+    mem_limit: 1280m
     cpus: 1
     environment:
       BRAIN_DATABASE_HOST: postgres
