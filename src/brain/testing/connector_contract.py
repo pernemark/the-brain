@@ -75,19 +75,26 @@ Rules:
 - ``collection-agree``: for every item both report, ``discover`` and the item's last
   non-``deleted`` change name the same ``collection_id`` (``None`` on one side only fails too).
 - ``change-collection``: a change's ``collection_id`` names a collection ``discover`` returns.
+- ``rate-limited``: only for a scenario with ``rate_limit``, the pair of calls that turns a limit of
+  the whole source on and off (``brain.testing.connector_contract_limit``). After the last step,
+  with the limit on, each of ``changes``, ``discover``, and ``fetch`` and ``permissions`` of a live
+  item raises ``RateLimited``; with it off, the same connector instance answers all four again. A
+  connector whose source has such a limit must give the pair.
 - ``vacuous``: a run that reported changes fetched at least one item and checked at least one
   piece of evidence.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from brain.core.connector_api import Change, Checkpoint, Connector, KnownItems, Source
 from brain.testing import connector_contract_discovery as discovery_rules
+from brain.testing import connector_contract_limit as limit_rules
 from brain.testing.connector_contract_checks import Checks, ContractFailure, declared
 from brain.testing.connector_contract_known import KitView
+from brain.testing.connector_contract_limit import LimitSwitch, maybe_await
 from brain.testing.connector_contract_replay import (
     MAX_PAGES,
     changes_page,
@@ -96,7 +103,7 @@ from brain.testing.connector_contract_replay import (
     signature,
 )
 
-__all__ = ["ContractFailure", "ContractReport", "Scenario", "Step", "run_contract"]
+__all__ = ["ContractFailure", "ContractReport", "LimitSwitch", "Scenario", "Step", "run_contract"]
 
 
 @dataclass(frozen=True)
@@ -137,6 +144,7 @@ class Scenario:
     source: Source
     steps: Sequence[Step]
     snapshot: bool = False  # a source that sees only its present state: ``replay-present``
+    rate_limit: LimitSwitch | None = None  # a source with a limit of its own: ``rate-limited``
 
 
 @dataclass(frozen=True)
@@ -152,6 +160,7 @@ class ContractReport:
     discovered: int
     left_deleted: int  # items whose last reported change is ``deleted`` at the end of the run
     too_large: int  # ``ItemTooLarge`` answers seen where the step lists the id in ``too_large``
+    rate_limited: int = 0  # ``RateLimited`` answers: 4 with ``Scenario.rate_limit``, else 0
 
 
 async def _drain(
@@ -200,11 +209,6 @@ def _named(scenario: Scenario) -> frozenset[str]:
     return frozenset(named)
 
 
-async def _maybe_await(value: object) -> None:
-    if isinstance(value, Awaitable):
-        await value
-
-
 async def run_contract(
     make_connector: Callable[[], Connector], scenario: Scenario
 ) -> ContractReport:
@@ -224,7 +228,7 @@ async def run_contract(
     kinds: set[str] = set()
     history: list[tuple[Checkpoint | None, list[Change]]] = []
     for step in scenario.steps:
-        await _maybe_await(step.apply())
+        await maybe_await(step.apply())
         start = checkpoint
         changes, checkpoint = await _drain(make_connector, source, checkpoint, checks.named, view)
         history.append((start, changes))
@@ -247,6 +251,11 @@ async def run_contract(
         raise ContractFailure(
             "vacuous", "changes were reported but no item was fetched or no evidence checked"
         )
+    limited = 0
+    if scenario.rate_limit is not None:
+        limited = await limit_rules.check_limit(
+            checks, make_connector, scenario.rate_limit, checkpoint, discovered
+        )
     return ContractReport(
         steps=len(scenario.steps),
         changes=total,
@@ -257,4 +266,5 @@ async def run_contract(
         discovered=discovered,
         left_deleted=checks.left_deleted(),
         too_large=checks.too_large,
+        rate_limited=limited,
     )
