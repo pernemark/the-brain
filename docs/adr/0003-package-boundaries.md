@@ -91,3 +91,7 @@ The operator listener's token (`docs/work/M13-3.md` decision 9). `operator-token
 ### 2026-12-23 (M13-4)
 
 Removed sources and the operator's overview (`docs/work/M13-4.md` decision 9). `source-overview`: only `brain.operations` and `brain.testing` import `brain.core.catalog.source_overview` (the names and state of every source, whatever the caller may see) or `brain.core.catalog.source_removal` (removes a source), or reach either through `brain.core.catalog` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. The two modules do not import each other. `secret-bindings-write` has one exception: `brain.core.catalog.source_removal` may import `unbind`, and neither `bind` nor the module.
+
+### 2026-12-23 (M10-3)
+
+The embeddings rule gets one more path (`docs/work/M10-3.md` decision 7). `embeddings-wire`: `api/search_engines.py` may import `brain.core.http_embedder`, because the read API's process builds its own query embedder there (one attempt, a time-out within the run's hold bound). No other module of `brain.api` names the adapter, and the wire format stays where it was.

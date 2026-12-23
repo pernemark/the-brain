@@ -482,6 +482,22 @@ its pooled connection (M12-10). Settings:
 - **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
   the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
 
+## Search over HTTP (M10-3)
+
+`GET /search?query=<text>&limit=<n>` answers as the caller: the documents and code files that match and that the caller may see,
+best first, each with its citation and the first matching passage or lines. `query` is required (1 to 512 characters, no control
+characters, searched as sent); `limit` is 1 to 50, default 10. Any other parameter is a `400`. The sources to search are those of
+`X-Brain-Sources`; there is no filter parameter. A failure of either index is a `503`, never a partial answer.
+
+**The query string can hold what the caller is working on.** The service logs the path without it; a proxy in front of the
+service may log the whole address, and should not.
+
+The process opens its own clients at start-up from the settings of the search index (`BRAIN_SEARCH_*`, the `search_password`
+secret), `BRAIN_ZOEKT_URL` and, when `BRAIN_EMBEDDINGS_ENDPOINT` is set, `BRAIN_EMBEDDINGS_*`. If one cannot be built (a missing
+password file, a bad CA file), the log has `search engines unavailable` with the class name, `/search` is `503` until a restart
+and everything else works. The query embedder tries once, within at most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and never
+longer than `BRAIN_EMBEDDINGS_TIMEOUT_SECONDS`; without an answer the search goes on with keywords.
+
 ## Operator metrics
 
 The operator app (`brain.operations`, M12-1) is a separate app on its own listener. It serves `GET /metrics` (Prometheus text
