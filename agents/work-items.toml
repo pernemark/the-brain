@@ -850,6 +850,7 @@ key = "M07-10"
 issue = 367
 lane = "extraction"
 depends = ["M07-4"]
+shared = ["migrations/", "docs/developer-commands.md"]
 title = "fix(extraction): one revision that fails every attempt does not hold up its source"
 
 # ---- M08 -------------------------------------------------------------------------------
@@ -974,7 +975,7 @@ key = "M08-13"
 issue = 368
 lane = "infra"
 depends = ["M08-12"]
-shared = ["docs/developer-commands.md"]
+shared = [".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "build: close the recorded gaps of the container and secret-leak checks"
 
 # ---- M09 -------------------------------------------------------------------------------
