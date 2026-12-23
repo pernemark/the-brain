@@ -8,10 +8,15 @@ A ``repr`` shows a source id at most.
 Both functions run on the caller's connection and write nothing. The caller supplies one
 ``REPEATABLE READ`` transaction: :func:`overview` makes several queries, and only a snapshot makes
 their answers agree.
+
+A row whose settings Python cannot represent (a number of over 4 300 digits, or one that becomes
+infinity), which only SQL can write, is contained (``docs/work/M13-7.md`` decision 12): the settings
+are read as text and parsed row by row, and such a source is listed as ``unreadable``.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -25,6 +30,7 @@ from brain.core.catalog.secret_bindings import list_all
 from brain.core.connector_source import referenced_secrets
 from brain.core.engine_reasons import is_class_name
 from brain.core.secret_binding_policy import (
+    OUTDATED,
     Binding,
     binding_state,
     config_digest,
@@ -43,8 +49,8 @@ MAX_RUNS = 100
 UNNAMED_ERROR = "Exception"  # as `engine_counts.class_name`
 
 _SOURCES = (
-    "SELECT id, name, connector_type, schedule, reconcile_schedule, enabled, removed_at, config "
-    "FROM sources WHERE %s OR removed_at IS NULL ORDER BY name"
+    "SELECT id, name, connector_type, schedule, reconcile_schedule, enabled, removed_at, "
+    "config::text FROM sources WHERE %s OR removed_at IS NULL ORDER BY name"
 )
 # One row per source and kind that has a run: the latest run, and the latest successful one. Each is
 # a backward read of `sync_runs_source_kind_idx` (source_id, kind, started_at): the first stops at
@@ -85,7 +91,11 @@ class Run:
 @dataclass(frozen=True, repr=False)
 class SourceOverview:
     """One source. ``binding_state`` is ``none``, ``outdated``, ``partial`` or None (every secret
-    name the configuration references is usable, or it references none). "Latest" is by start."""
+    name the configuration references is usable, or it references none). "Latest" is by start.
+
+    ``unreadable``: the stored settings cannot be parsed or have no digest. Which secrets they name
+    is then not known: ``secret_names`` is empty and ``binding_state`` is ``outdated``. A reader
+    must not take that for a source that needs no secret."""
 
     id: UUID
     name: str
@@ -100,6 +110,7 @@ class SourceOverview:
     last_reconcile: Run | None
     last_sync_success_at: datetime | None
     last_reconcile_success_at: datetime | None
+    unreadable: bool = False
 
     def __repr__(self) -> str:
         return f"<SourceOverview {self.id}>"
@@ -135,16 +146,31 @@ def _state(enabled: bool, removed_at: datetime | None, has_run: bool) -> str:
     return OFF if has_run else DRAFT
 
 
-def _binding_state(
-    connector_type: str,
-    config: dict[str, Any],
-    referenced: frozenset[str],
-    binding: Binding | None,
-    settings_named: str | None,
-) -> str | None:
-    digest = config_digest(connector_type, config)
-    effective = effective_names(referenced, binding, digest, settings_named)
-    return binding_state(referenced, binding, digest, effective)
+@dataclass(frozen=True, repr=False)
+class _Secrets:
+    """What a source's settings and binding say about its secrets."""
+
+    names: tuple[str, ...]
+    state: str | None
+    unreadable: bool = False
+
+
+_UNREADABLE = _Secrets((), OUTDATED, unreadable=True)
+
+
+def _secrets(
+    connector_type: str, stored: str, binding: Binding | None, settings_named: str | None
+) -> _Secrets:
+    """From the settings as PostgreSQL writes them. Any failure is that of this one row, and its
+    text could hold a value: it ends here."""
+    try:
+        config = json.loads(stored)
+        names = referenced_secrets(config)
+        digest = config_digest(connector_type, config)
+        effective = effective_names(names, binding, digest, settings_named)
+        return _Secrets(tuple(sorted(names)), binding_state(names, binding, digest, effective))
+    except Exception:
+        return _UNREADABLE
 
 
 async def _latest_runs(
@@ -174,15 +200,14 @@ async def overview(
     bindings = await list_all(conn)
     latest = await _latest_runs(conn, include_removed)
     found: list[SourceOverview] = []
-    for source_id, name, connector_type, schedule, reconcile, enabled, removed_at, config in rows:
+    for source_id, name, connector_type, schedule, reconcile, enabled, removed_at, stored in rows:
         sync, sync_success = _newest(
             latest[source_id, kind] for kind in SYNC_KINDS if (source_id, kind) in latest
         )
         check, check_success = _newest(
             latest[source_id, kind] for kind in RECONCILE_KINDS if (source_id, kind) in latest
         )
-        names = referenced_secrets(config)
-        binding = bindings.get(source_id)
+        secrets = _secrets(connector_type, stored, bindings.get(source_id), settings_named)
         found.append(
             SourceOverview(
                 id=source_id,
@@ -192,14 +217,13 @@ async def overview(
                 reconcile_schedule=reconcile,
                 state=_state(enabled, removed_at, sync is not None or check is not None),
                 removed_at=removed_at,
-                secret_names=tuple(sorted(names)),
-                binding_state=_binding_state(
-                    connector_type, config, names, binding, settings_named
-                ),
+                secret_names=secrets.names,
+                binding_state=secrets.state,
                 last_sync=sync,
                 last_reconcile=check,
                 last_sync_success_at=sync_success,
                 last_reconcile_success_at=check_success,
+                unreadable=secrets.unreadable,
             )
         )
     return found

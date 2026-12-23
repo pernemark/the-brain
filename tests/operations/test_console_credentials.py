@@ -279,6 +279,45 @@ async def test_a_hung_store_keeps_its_source_locked_and_no_other(
     assert bench.files() == []
 
 
+async def test_a_short_idle_time_out_of_the_database_does_not_take_the_lock(
+    bench: Bench, aconn: AConn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The database ends an idle transaction after 200 ms; a store that hangs keeps its lock."""
+    ((name,),) = await bench.rows("SELECT current_database()")
+    await bench.rows(f"ALTER DATABASE \"{name}\" SET idle_in_transaction_session_timeout = '200ms'")
+    source = await bench.ready("wiki", A)
+    # The control: any other idle transaction of a new connection is ended by then.
+    control = await bench.connection()
+    await control.execute("BEGIN")
+    blocked = BlockedCall(monkeypatch, "rename")
+    storing = asyncio.create_task(bench.send("PUT", path(source), body(source, "late")))
+    second = await bench.connection()
+    try:
+        await until(blocked.entered.is_set)
+        ended = (
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+            " AND state = 'idle in transaction'"
+        )
+        async with asyncio.timeout(15):  # until the store's is the only one left
+            while await bench.rows(ended) != [(1,)]:
+                await asyncio.sleep(0.02)
+        began = "SELECT now() - state_change > interval '600ms' FROM pg_stat_activity"
+        held = f"{began} WHERE datname = current_database() AND state = 'idle in transaction'"
+        async with asyncio.timeout(15):
+            while await bench.rows(held) != [(True,)]:
+                await asyncio.sleep(0.02)
+        with pytest.raises(Exception, match="could not obtain lock"):
+            await second.execute(
+                "SELECT 1 FROM sources WHERE id = %s FOR NO KEY UPDATE NOWAIT", (source["id"],)
+            )
+    finally:
+        blocked.release()
+    assert (await storing).status_code == 200
+    assert bench.file(source).read_text() == "late"
+    await second.close()
+    await control.close()
+
+
 async def test_a_removal_that_waited_for_a_hung_store_leaves_no_file(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:

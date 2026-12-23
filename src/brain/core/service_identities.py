@@ -21,6 +21,7 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg.pq import TransactionStatus
 
 from brain.core.exact_types import is_exactly
 from brain.core.principals import (
@@ -59,6 +60,20 @@ class ServiceIdentity:
 
     def __repr__(self) -> str:
         return f"<ServiceIdentity {len(self.principals)} principals {len(self.sources)} sources>"
+
+
+@dataclass(frozen=True)
+class IdentityState:
+    """What an operator may ask of any identity, a disabled one too: its flag and how much it
+    holds. No principal and no source id."""
+
+    enabled: bool
+    principals: int
+    sources: int
+
+    @property
+    def empty(self) -> bool:
+        return self.principals == 0 and self.sources == 0
 
 
 def _check_name(name: object) -> str:
@@ -105,6 +120,56 @@ async def upsert(
         "enabled = EXCLUDED.enabled",
         (name, description, enabled),
     )
+
+
+async def add(conn: psycopg.AsyncConnection[Any], name: str, *, description: str = "") -> bool:
+    """Store an enabled, empty identity ``name`` only when there is none; True when it was stored.
+    An existing one, disabled or not, is left as it is."""
+    _check_name(name)
+    cursor = await conn.execute(
+        "INSERT INTO service_identities (name, description, enabled) VALUES (%s, %s, true) "
+        "ON CONFLICT (name) DO NOTHING",
+        (name, description),
+    )
+    return cursor.rowcount == 1
+
+
+async def state(
+    conn: psycopg.AsyncConnection[Any], name: str, *, lock: bool = False
+) -> IdentityState | None:
+    """The state of the identity ``name``, a disabled one too; None when there is none.
+
+    ``lock`` takes the row lock that :func:`set_principals` and :func:`set_sources` take, until the
+    caller's transaction ends. The state is read by a second statement, after the lock: at READ
+    COMMITTED it then holds what a writer that was waited for has committed."""
+    if not is_name(name):
+        return None
+    if lock:
+        if conn.info.transaction_status != TransactionStatus.INTRANS:
+            raise ServiceIdentityError("an identity is locked only inside a transaction")
+        await conn.execute("SELECT 1 FROM service_identities WHERE name = %s FOR UPDATE", (name,))
+    cursor = await conn.execute(
+        "SELECT enabled, "
+        "(SELECT count(*) FROM service_identity_principals AS p WHERE p.name = s.name), "
+        "(SELECT count(*) FROM service_identity_sources AS r WHERE r.name = s.name) "
+        "FROM service_identities AS s WHERE s.name = %s",
+        (name,),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else IdentityState(row[0], row[1], row[2])
+
+
+async def set_enabled(conn: psycopg.AsyncConnection[Any], name: str, enabled: bool) -> bool:
+    """Set the flag of ``name`` and nothing else; True when it was the other one. False for an
+    unknown name: :func:`state` tells the two apart."""
+    _check_name(name)
+    if type(enabled) is not bool:
+        raise InvalidServiceIdentity("enabled must be a bool")
+    cursor = await conn.execute(
+        "UPDATE service_identities SET enabled = %s WHERE name = %s AND enabled <> %s",
+        (enabled, name, enabled),
+    )
+    return cursor.rowcount == 1
 
 
 async def _require(conn: psycopg.AsyncConnection[Any], name: str) -> None:

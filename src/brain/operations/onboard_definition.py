@@ -22,6 +22,7 @@ from brain.operations.onboard_source import INVALID, Refused
 
 MAX_FILE_BYTES: Final = 64 * 1024
 MAX_DEPTH: Final = 32
+MAX_KEY_PATH: Final = 512  # characters, from `config` on: every walk after this one keeps paths
 _INTEGERS: Final = (-(2**63), 2**63 - 1)  # TOML's own range
 _REQUIRED: Final = ("name", "connector_type", ROOT)
 _KEYS: Final = frozenset({*_REQUIRED, "schedule", "reconcile_schedule"})
@@ -96,6 +97,17 @@ def check_shape(definition: Definition) -> None:
     _check_value(definition.config, ROOT, 0)
 
 
+def _bounded(length: int) -> None:
+    """:class:`Refused` for a key path of over 512 characters. The caller adds the lengths up before
+    it makes the path, and the text holds none."""
+    if length > MAX_KEY_PATH:
+        raise _refused(
+            f"a key path of `config` is longer than {MAX_KEY_PATH} characters: use shorter keys or "
+            "less nesting",
+            ROOT,
+        )
+
+
 def _check_value(value: object, where: str, depth: int) -> None:
     if depth > MAX_DEPTH:
         raise _refused("`config` is nested too deeply", ROOT)
@@ -103,9 +115,11 @@ def _check_value(value: object, where: str, depth: int) -> None:
         for key, inner in value.items():
             if not text_policy.text_ok(key, MAX_FILE_BYTES):
                 raise _refused(f"a key under `{where}` is not valid text", ROOT)
+            _bounded(len(where) + 1 + len(key))
             _check_value(inner, f"{where}.{key}", depth + 1)
     elif isinstance(value, list):
         for place, inner in enumerate(value):
+            _bounded(len(where) + 2 + len(str(place)))
             _check_value(inner, f"{where}[{place}]", depth + 1)
     elif not _is_json(value):
         raise _refused(

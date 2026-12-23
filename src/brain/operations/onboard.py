@@ -29,10 +29,11 @@ import logging
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Final
+from uuid import UUID
 
 from brain.config import Settings
 from brain.core.catalog import secret_bindings, sources
-from brain.core.catalog.sources import Source
+from brain.core.catalog.sources import Source, SourceState
 from brain.core.secret_binding_policy import Binding
 from brain.operations import onboard_calc
 from brain.operations.onboard_calc import CURRENT, Plan, Reference
@@ -41,7 +42,9 @@ from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import (
     INVALID,
     NAME_TAKEN,
+    NOT_FOUND,
     NOT_READY,
+    REMOVED,
     Conn,
     Ref,
     Refused,
@@ -81,7 +84,7 @@ class Shown:
         return f"<Shown {self.row.id}>"
 
 
-def _audit(message: str, row: Source, **fields: int) -> None:
+def _audit(message: str, row: Source | SourceState, **fields: int) -> None:
     """One record per write: the id, the type and counts, never a name or a digest."""
     held = {"source_id": str(row.id), "connector_type": row.connector_type, **fields}
     logger.info(message, extra={"fields": held})
@@ -232,11 +235,16 @@ async def enable(conn: Conn, ref: Ref, settings: Settings) -> Shown:
     return Shown(stored, shown.plan)
 
 
-async def disable(conn: Conn, ref: Ref) -> bool:
-    """Switch the source off; True when it was on. It never depends on the settings: they are not
-    checked, so a row that the catalog would refuse is switched off too (M13-6 decision 17)."""
+async def disable(conn: Conn, source_id: UUID) -> bool:
+    """Switch the source off; True when it was on. The emergency stop reads no settings, so a row
+    that the catalog would refuse, or whose settings cannot be read at all, is switched off too
+    (M13-6 decision 17, M13-7 decision 12)."""
     async with conn.transaction():
-        row = await locked(conn, ref)
+        row = await sources.lock_state(conn, source_id)
+        if row is None:
+            raise Refused(NOT_FOUND, "unknown source")
+        if row.removed_at is not None:
+            raise Refused(REMOVED, "the source was removed", source_id=row.id)
         was_on = await sources.disable(conn, row.id)
     if was_on:
         _audit("source disabled", row)

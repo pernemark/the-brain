@@ -30,7 +30,7 @@ from brain.core.catalog.source_overview import SourceOverview, overview
 from brain.core.principals import is_name
 from brain.operations import operator_access
 from brain.operations.console_answer_calc import SourceFacts, detail_answer, list_answer
-from brain.operations.console_reads import CredentialDirectory, read_source
+from brain.operations.console_reads import CredentialDirectory, note_unreadable, read_source
 from brain.operations.operator_read import OperatorReads
 from brain.operations.read_snapshot import Connection
 
@@ -99,6 +99,7 @@ class ConsoleReads:
             return now, await overview(conn, settings_named=named, include_removed=True)
 
         now, found = await self.reads.read(authorization, catalog)
+        note_unreadable(each.id for each in found if each.unreadable)
 
         async def answer() -> dict[str, Any]:
             directory = await self.directory.read([each.id for each in found])
@@ -117,6 +118,7 @@ class ConsoleReads:
         now, facts = await self.reads.read(authorization, catalog)
         if facts is None:
             return JSONResponse(NOT_FOUND, status_code=404)
+        note_unreadable(facts.unreadable)
 
         async def answer() -> dict[str, Any]:
             directory = await self.directory.read([facts.overview.id])

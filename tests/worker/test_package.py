@@ -24,6 +24,7 @@ FILES = (
     "command_output.py",
     "reindex.py",
     "onboard.py",
+    "console.py",
 )
 
 

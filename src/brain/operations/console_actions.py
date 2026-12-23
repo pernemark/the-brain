@@ -25,7 +25,7 @@ from brain.config import Settings
 from brain.core.catalog.sources import Source
 from brain.operations.console_answer_calc import SourceFacts, detail_answer
 from brain.operations.console_body_policy import CHANGED
-from brain.operations.console_reads import CredentialDirectory, read_source
+from brain.operations.console_reads import CredentialDirectory, note_unreadable, read_source
 from brain.operations.console_settings_policy import settings_digest
 from brain.operations.onboard_source import NOT_FOUND, Refused, locked
 from brain.operations.operator_read import Budget, Operator, OperatorReads
@@ -164,5 +164,6 @@ class Actions:
         """``DetailAnswer``. The directory is read here: no transaction is open any more."""
         if facts is None:
             raise LookupError("the answer has no source")
+        note_unreadable(facts.unreadable)
         directory = await self.directory.read([facts.overview.id])
         return status, detail_answer(facts, now, directory)

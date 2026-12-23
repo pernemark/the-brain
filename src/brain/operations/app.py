@@ -1,11 +1,13 @@
 """The operator app: ``GET /metrics`` for operators and ``GET /healthz`` (M12-1 decisions 1 to 8),
-and the console's routes when the composition root passes the connector types (M13-5,
-``brain.operations.console_routes``; M13-6, ``brain.operations.console_write_routes``).
+and the console when the composition root passes the connector types: its page (M13-7,
+``brain.operations.console_page``) and its routes (M13-5, ``brain.operations.console_routes``;
+M13-6, ``brain.operations.console_write_routes``).
 
-It is its own FastAPI app on its own listener (``python -m brain.operations``), never mounted on
-the caller-facing app, and it imports nothing from ``brain.api`` (``docs/work/M09-1.md`` decision
-4). It has no docs or OpenAPI routes. Operator data is operator-wide: an operator sees every
-source's id, connector type and counts, whatever the read entitlement of its service identity.
+It is its own FastAPI app on its own listener (``python -m brain.operations``, or
+``python -m brain.worker.console`` with the console), never mounted on the caller-facing app, and
+it imports nothing from ``brain.api`` (``docs/work/M09-1.md`` decision 4). It has no docs or OpenAPI
+routes. Operator data is operator-wide: an operator sees every source's id, connector type and
+counts, whatever the read entitlement of its service identity.
 
 A scrape of ``/metrics``:
 
@@ -26,9 +28,11 @@ The rendered body is cached for ``BRAIN_OPERATOR_METRICS_CACHE_SECONDS`` (0 turn
 cache holds operator-wide data with no per-caller dimension and is served only after that
 request's own operator check has passed in a fresh snapshot, never to a refused request.
 
-Answers carry ``Cache-Control: no-store``; refusals have one fixed body and header set per status
-(``operator_access``). Without an injected ``connections`` factory the app's pool is built and
-opened in its lifespan, never in :func:`create_operator_app`, so building the app reads no secret.
+Answers carry ``Cache-Control: no-store``, and with the console on all six headers of the page
+(``console_page.HEADERS``), set in one place for every answer. Refusals have one fixed body and
+header set per status (``operator_access``). Without an injected ``connections`` factory the app's
+pool is built and opened in its lifespan, never in :func:`create_operator_app`, so building the app
+reads no secret.
 """
 
 from __future__ import annotations
@@ -49,6 +53,8 @@ from brain.core.db import Database
 from brain.core.identity import CallerAuthenticator
 from brain.core.log import request_id_var
 from brain.operations import catalog_metrics, cost_metrics, ingestion_metrics, operator_access
+from brain.operations.console_page import HEADERS as PAGE_HEADERS
+from brain.operations.console_page import add_page_routes
 from brain.operations.console_routes import ConsoleReads, add_console_routes
 from brain.operations.console_write_routes import ConsoleWriteRoutes, add_write_routes
 from brain.operations.exposition_calc import render
@@ -204,10 +210,10 @@ def create_operator_app(
     in the lifespan; ``clock`` (UTC) to the system clock. An invalid name in
     ``BRAIN_OPERATOR_IDENTITIES`` raises ``InvalidOperatorIdentities`` here, with fixed text.
 
-    ``connector_types`` turns the console's routes on (M13-5): None leaves exactly the two routes
-    above; the registered types, also an empty collection, add the reads and the writes of
-    ``/api/sources`` (``docs/work/M13-9.md`` decision 24). A value that is no type name raises
-    ``InvalidConnectorTypes``.
+    ``connector_types`` turns the console on (M13-5): None leaves exactly the two routes above; the
+    registered types, also an empty collection, add the reads and the writes of ``/api/sources``
+    (``docs/work/M13-9.md`` decision 24) and the page. A value that is no type name raises
+    ``InvalidConnectorTypes``, and a file of the page that cannot be read ``PageFileUnavailable``.
     """
     pool: _Pool | None = None
     if connections is None:
@@ -215,6 +221,7 @@ def create_operator_app(
         connections = pool.connection
     reads = OperatorReads(settings, authenticator, connections)
     clock = clock or _utc_now
+    headers = operator_access.NO_STORE if connector_types is None else PAGE_HEADERS
     scrape = _Scrape(settings, reads, collectors, clock)
     app = FastAPI(
         title="The Brain operator",
@@ -238,7 +245,7 @@ def create_operator_app(
                 _log.error("unhandled error", extra={"fields": {"error": type(exc).__name__}})
                 response = JSONResponse({"status": "error"}, status_code=500)
             response.headers[REQUEST_ID_HEADER] = request_id
-            response.headers.update(operator_access.NO_STORE)
+            response.headers.update(headers)
             route = getattr(request.scope.get("route"), "path", None)
             fields = {"route": route if type(route) is str else "<unmatched>"}
             _log.info("request", extra={"fields": {**fields, "status": response.status_code}})
@@ -259,5 +266,6 @@ def create_operator_app(
         console = ConsoleReads(settings, reads, connector_types, clock)
         add_console_routes(app, console)
         add_write_routes(app, ConsoleWriteRoutes(settings, console))
+        add_page_routes(app)
 
     return app

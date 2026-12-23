@@ -69,7 +69,7 @@ def refusal(status: int) -> HTTPException:
 
 def unavailable(error: str) -> HTTPException:
     """The fixed 503, logged with the class name of what failed only."""
-    _log.warning("operator scrape unavailable", extra={"fields": {"error": error}})
+    _log.warning("operator request unavailable", extra={"fields": {"error": error}})
     return refusal(503)
 
 

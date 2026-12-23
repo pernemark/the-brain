@@ -13,6 +13,7 @@ import os
 import secrets
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,15 +21,23 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
-from brain.config import Settings
+from brain.config import Settings, read_secret
 from brain.core import operator_token
-from brain.core.identity import MAX_CREDENTIAL_LENGTH, AuthenticationFailed, Caller, authenticate
+from brain.core.identity import (
+    AUTHENTICATION_TIMEOUT_SECONDS,
+    MAX_CREDENTIAL_LENGTH,
+    AuthenticationFailed,
+    Caller,
+    authenticate,
+)
 from brain.core.log import JsonFormatter
 from brain.core.operator_token import (
     CALLER_LIFETIME,
     MALFORMED,
     OPERATOR_NAME,
     OPERATOR_TOKEN_SECRET,
+    SLOW,
+    THREAD_NAME,
     UNAVAILABLE,
     OperatorTokenAuthenticator,
 )
@@ -272,6 +281,108 @@ async def test_a_slow_read_never_blocks_the_loop_and_times_out(
     finally:
         release.set()
         task.cancel()
+
+
+# --- M13-7 criterion 5: a read that hangs -------------------------------------------------------
+
+
+class HeldReads:
+    """``read_secret`` that reads the file and then waits for its own release."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.entered: list[threading.Event] = []
+        self.threads: list[threading.Thread] = []
+        self._real = read_secret
+        monkeypatch.setattr(operator_token, "read_secret", self._read)
+
+    def _read(self, name: str, settings: Settings | None = None) -> SecretStr:
+        found = self._real(name, settings)
+        gate = threading.Event()
+        self.threads.append(threading.current_thread())
+        self.entered.append(gate)
+        assert gate.wait(30)
+        return found
+
+    async def reached(self, count: int) -> None:
+        async with asyncio.timeout(10):
+            while len(self.entered) < count:
+                await asyncio.sleep(0.005)
+
+    def release(self) -> None:
+        for gate in self.entered:
+            gate.set()
+
+
+async def test_a_hung_read_refuses_all_with_one_thread_and_one_warning(
+    operator: OperatorTokenAuthenticator,
+    file: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    file.write_text(token)
+    monkeypatch.setattr(operator_token, "read_timeout_seconds", 0.3)
+    held = HeldReads(monkeypatch)
+    try:
+        asked = [ask(operator, token if n % 2 else "wrong") for n in range(20)]
+        found = await asyncio.gather(*asked, return_exceptions=True)
+        assert {(type(each), str(each)) for each in found} == {
+            (AuthenticationFailed, "authentication failed")
+        }
+        assert reasons(caplog) == [SLOW]
+        names = [each.name for each in threading.enumerate()]
+        assert names.count(THREAD_NAME) == len(held.threads) == 1
+        assert held.threads[0].daemon
+        assert not [name for name in names if name.startswith("asyncio_")]
+    finally:
+        held.release()
+    monkeypatch.undo()
+    assert await ask(operator, token)  # the volume answers again
+    file.unlink()
+    await refused(operator, token)
+    assert reasons(caplog) == [SLOW, UNAVAILABLE]
+
+
+async def test_a_full_default_pool_does_not_stop_the_read(
+    operator: OperatorTokenAuthenticator, file: Path, token: str
+) -> None:
+    file.write_text(token)
+    full = ThreadPoolExecutor(1)
+    gate = threading.Event()
+    asyncio.get_running_loop().set_default_executor(full)
+    full.submit(gate.wait, 30)
+    try:
+        assert await ask(operator, token)
+    finally:
+        gate.set()
+
+
+async def test_no_request_shares_a_read_so_none_sees_an_old_token(
+    operator: OperatorTokenAuthenticator, file: Path, token: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file.write_text(token)
+    held = HeldReads(monkeypatch)
+    before = asyncio.create_task(ask(operator, token))
+    try:
+        await held.reached(1)  # it has read the old file
+        new = secrets.token_hex(32)
+        file.write_text(new)
+        old, fresh = (asyncio.create_task(ask(operator, value)) for value in (token, new))
+        await asyncio.sleep(0)
+        for count in (1, 2, 3):
+            await held.reached(count)
+            held.release()
+        assert (await before).identity == OPERATOR_NAME
+        assert (await fresh).identity == OPERATOR_NAME
+        with pytest.raises(AuthenticationFailed):
+            await old
+        assert len(held.threads) == 3
+    finally:
+        held.release()
+
+
+def test_the_wait_ends_before_the_guard_s() -> None:
+    assert operator_token.read_timeout_seconds == 4.0 < AUTHENTICATION_TIMEOUT_SECONDS
 
 
 # --- criterion 6: the comparison -----------------------------------------------------------------

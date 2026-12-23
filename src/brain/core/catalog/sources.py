@@ -82,6 +82,16 @@ class Source:
 
 
 @dataclass(frozen=True)
+class SourceState:
+    """A source without its settings and its name (:func:`lock_state`)."""
+
+    id: UUID
+    connector_type: str
+    enabled: bool
+    removed_at: datetime | None
+
+
+@dataclass(frozen=True)
 class Collection:
     id: UUID
     source_id: UUID
@@ -212,6 +222,21 @@ async def lock_live(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> Sour
     if source.removed_at is not None:
         raise SourceRemoved("the source was removed")
     return source
+
+
+async def lock_state(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> SourceState | None:
+    """The source, its row locked as by :func:`lock_live`; a removed one too, and None for an
+    unknown id. ``config`` is not selected: a row whose settings cannot be read, which only SQL can
+    write, is locked and switched off like any other (``docs/work/M13-7.md`` decision 12)."""
+    if conn.info.transaction_status != TransactionStatus.INTRANS:
+        raise CatalogError("a source is locked only inside a transaction")
+    cursor = await conn.execute(
+        "SELECT id, connector_type, enabled, removed_at FROM sources WHERE id = %s "
+        "FOR NO KEY UPDATE",
+        (source_id,),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else SourceState(*row)
 
 
 async def disable(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> bool:
