@@ -93,6 +93,7 @@ In one transaction: switch off (content is invisible at once, D13), drop the app
 | M13-7 | #329 | operations: serve the page (static routes, security headers), its process and the operator identity command | yes | M13-3, M13-6, M13-9, M04-12 |
 | M13-8 | #330 | infra: Compose service and source-credential volume | - | M13-7, M08-10 |
 | M13-9 | #338 | console: the static web page and the API contract's examples | yes | M13-1 |
+| M13-10 | #359 | infra: a CI shard of its own for the console page tests | - | M01-10, M13-9 |
 
 M12-1 (PR #189) and M12-8 were not merged when this was written. M13-2 to M13-4 and M13-9 do not wait for them. M13-9 was split out of M13-7 on 2026-12-22, when the owner approved the mock-up of the page, and has its own lane, `console`. M13-2 to M13-4 share the lane `core`, so they run one after another.
 
