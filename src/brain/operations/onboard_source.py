@@ -30,9 +30,6 @@ OTHER_TYPE: Final = "other_type"
 REMOVED: Final = "removed"
 NOT_READY: Final = "not_ready"
 
-_LOCK: Final = b"SELECT id FROM sources WHERE name = %s FOR UPDATE"
-_LOCK_ID: Final = b"SELECT id FROM sources WHERE id = %s FOR UPDATE"
-
 _SNAPSHOT: Final = b"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
 
 
@@ -86,14 +83,11 @@ def live(row: Source) -> Source:
 
 
 async def locked(conn: Conn, ref: Ref) -> Source:
-    """The live source ``ref`` names, its row locked (``FOR UPDATE``) until the caller's
-    transaction ends and read under that lock."""
-    by_id = isinstance(ref, UUID)
-    cursor = await conn.execute(_LOCK_ID if by_id else _LOCK, (ref,))
-    held = await cursor.fetchone()
-    if held is None:
-        raise Refused(NOT_FOUND, "unknown source")
-    return live(await find(conn, UUID(str(held[0]))))
+    """The live source ``ref`` names, its row locked until the caller's transaction ends and read
+    under that lock (``sources.lock_live``). A row keeps its id and its name for good."""
+    row = await find(conn, ref)
+    with catalog_refusals(row.id):
+        return await sources.lock_live(conn, row.id)
 
 
 async def load(conn: Conn, ref: Ref) -> Loaded:

@@ -2,9 +2,9 @@
 and 12): each takes the :class:`Context` of the process and gives the fields to print.
 
 The logic is in ``brain.operations.onboard`` and ``brain.operations.dry_run``; here is what the
-operator sees of it. Secret *names* are in the results of ``check``, ``add``, ``update``, ``show``
-and ``bind``; the digest is in those of ``add``, ``update`` and ``show``. A result exists only
-after the commit.
+operator sees of it. Secret *names* are in every result but those of ``unbind``, ``enable`` and
+``dry-run``; the digest is in the results that show a stored source. A result exists only after
+the commit.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from brain.core.content_ledger import ConnectionProvider
 from brain.operations import dry_run as dry
 from brain.operations import onboard, onboard_definition
 from brain.operations.onboard_calc import CURRENT, Reference
-from brain.operations.onboard_source import Refused
 
 Fields = dict[str, Any]
 
@@ -135,18 +134,3 @@ async def enable(context: Context, name: str) -> Result:
     async with context.connect() as conn:
         shown = await onboard.enable(conn, name, context.settings)
     return Result({"source_id": str(shown.row.id), "name": name, "enabled": shown.row.enabled})
-
-
-__all__ = [
-    "Context",
-    "Refused",
-    "Result",
-    "add",
-    "bind",
-    "check",
-    "dry_run",
-    "enable",
-    "show",
-    "unbind",
-    "update",
-]

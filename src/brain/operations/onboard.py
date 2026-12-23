@@ -1,4 +1,4 @@
-"""Source onboarding over a connection: check, add, update, show, bind, unbind, enable
+"""Source onboarding over a connection: check, add, change, show, bind, unbind, enable
 (``docs/work/M12-8.md`` decisions 4, 7, 8 and 11). The dry run is ``brain.operations.dry_run``.
 
 The operator's command (``brain.operations.onboard_commands``) and the console's write API (M13-6)
@@ -13,9 +13,9 @@ read and what is written:
 
 - :func:`add` holds an advisory lock of the name from before its check until the commit, so a second
   ``add`` of the name sees the first one's row and is refused;
-- :func:`update`, :func:`enable` and :func:`unbind` hold the row lock (``FOR UPDATE``), as
-  ``secret_bindings.bind`` does. :func:`update` keeps the ``enabled`` it read under the lock, and
-  :func:`enable` writes back the configuration its gate judged.
+- every change of an existing source holds its row lock (``sources.lock_live``), as
+  ``secret_bindings.bind`` holds one. A new configuration keeps the ``enabled`` read under the
+  lock, and :func:`enable` writes back the configuration its gate judged.
 
 All of it needs READ COMMITTED, the default: what is read after a lock is then the newest state.
 
@@ -176,7 +176,7 @@ async def _shown(
 async def check(
     conn: Conn, definition: Definition, settings: Settings, types: Collection[str]
 ) -> Checked:
-    """Everything ``add`` or ``update`` would refuse, in a transaction that is rolled back. A
+    """Everything a write of the definition would refuse, in a transaction that is rolled back. A
     source of that name may exist."""
     warnings = _validate(definition, settings, types)
     async with conn.transaction(force_rollback=True):
@@ -191,7 +191,7 @@ async def check(
 async def add(
     conn: Conn, definition: Definition, settings: Settings, types: Collection[str]
 ) -> Shown:
-    """Create the source, disabled. The name of an existing source, a removed one too, is
+    """Store a new source, disabled. The name of an existing source, a removed one too, is
     refused, and that source keeps its settings."""
     warnings = _validate(definition, settings, types)
     async with conn.transaction():

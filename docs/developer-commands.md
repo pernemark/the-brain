@@ -523,6 +523,54 @@ The operator app also has the console's two read routes when it is built with `c
 - **A hung directory** (a dead mount) holds one thread of the process, and later requests wait at most 5 seconds each. At shutdown a
   waiting request is answered within that time and the process then ends without waiting for the thread.
 
+## Source onboarding
+
+A source is added with `python -m brain.worker.onboard` (M12-8). Write a definition file (TOML, at most 64 KiB):
+
+```toml
+name = "team-wiki"
+connector_type = "confluence"          # a registered type: confluence, files, github, jira, web
+schedule = "*/30 * * * *"              # optional: five-field cron, UTC
+reconcile_schedule = "0 2 * * *"       # optional; without it, permission evidence runs out
+
+[config]                               # the connector's own settings; no secret values, only names
+base_url = "https://wiki.example.org"
+token_ref = "team_wiki_token"          # the name of a file in BRAIN_SECRETS_DIR
+spaces = ["TEAM"]
+```
+
+```bash
+uv run python -m brain.worker.onboard check wiki.toml                 # validate; writes nothing
+uv run python -m brain.worker.onboard add wiki.toml                   # create the source, disabled; prints the digest
+uv run python -m brain.worker.onboard show team-wiki                  # digest, referenced names and their places, binding
+uv run python -m brain.worker.onboard bind team-wiki --digest D --secret team_wiki_token   # exactly these names
+uv run python -m brain.worker.onboard dry-run team-wiki               # drive the connector once; prints counts
+uv run python -m brain.worker.onboard enable team-wiki                # switch it on
+uv run python -m brain.worker.onboard update team-wiki wiki.toml      # new configuration or schedules
+uv run python -m brain.worker.onboard unbind team-wiki                # its connector reads no secret from the next job on
+```
+
+- **Who can run it.** Whoever has the deployment's settings and the database password: it has no login. Anyone who can run it decides
+  which secret files a source's connector reads.
+- **Run it with the worker's settings and secrets directory.** `BRAIN_EMBEDDINGS_CREDENTIAL_REF` and `BRAIN_FETCH_ALLOW` must be the
+  worker's exact values: the refusal of the embeddings credential follows the first, and the egress of a dry run follows the tool's own
+  `BRAIN_FETCH_ALLOW`, not the worker's. For a dry run the same holds for `BRAIN_LOCAL_ROOTS` (file shares), `BRAIN_GIT_MIRROR_DIR` (GitHub:
+  the dry run fills the source's mirror there), `BRAIN_SOURCE_SECRETS_DIR` and the other `BRAIN_FETCH_*` settings.
+- **`update` voids the binding** when the configuration changed: the source stays enabled, and from the next job on its connector reads
+  no secret until you bind again with the new digest. A change of only the schedules keeps the binding.
+- **`bind`** takes the digest that `add`, `update` or `show` printed, so it binds only what you reviewed. A platform secret (the database
+  password, a content store key, the embeddings credential and so on) is refused by name, in a definition too.
+- **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
+- **`dry-run`** works on a disabled source too. It calls `discover`, reads one page of changes from the beginning, and reads the evidence and
+  content of the first `--sample` items (default 5, at most 20) within `--timeout` seconds (default 120, at most 900). It stores nothing in
+  the database, the content store or the index, and prints counts and fixed codes only, never a title, path or error text. It passes when
+  no call failed and every sampled item was readable.
+- **Output.** `key: value` lines on stdout, or one JSON object with `--json`; a refusal is `refused: <why>`. Log records go to stderr. Secret
+  names are printed for you to review; they are never logged. A value is never printed.
+- **A limit of `check`.** It applies the platform's own rules. A connector checks its settings when it runs, so use the dry run for that.
+- **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
+  1 anything else, with fixed text on stderr.
+
 ## Retiring a collection
 
 `python -m brain.operations.retire` (M12-5) is the operator's command that hides a whole collection and can show it again.
@@ -546,7 +594,7 @@ uv run python -m brain.operations.retire reinstate SOURCE COLLECTION
   the source reports still apply. A live item the source reports under a retired collection is hidden too.
 - **Copies.** Index documents of retired items are never served and leave the index when it is refreshed or rebuilt. Stored
   copies are removed only by the purge under the retention policy (M12-6, not built yet).
-- **A whole source** is not retired: disable it (`sources.enabled`, with the onboarding tool of M12-8 once it exists).
+- **A whole source** is not retired: disable it (`sources.enabled`; the onboarding command enables only, the console of M13-6 will do both).
 - **Output.** `key: value` lines on stdout (`list`: one collection per line, fields separated by TAB, then `next: ID` when a
   further page exists); `--json` prints one JSON object. Control, invisible and bidirectional characters and the backslash in
   names and ids are printed escaped (`\x1b`, `\u202e`, `\\`); to pass such an id back, take the raw value from `--json`.

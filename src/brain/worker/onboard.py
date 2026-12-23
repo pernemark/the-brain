@@ -34,6 +34,7 @@ from brain.core.log import configure
 from brain.operations import dry_run, onboard_commands
 from brain.operations.onboard_commands import Context, Result
 from brain.operations.onboard_output_calc import text_lines
+from brain.operations.onboard_source import Refused
 from brain.operations.retire_calc import as_json, escape
 from brain.worker.composition import Entries, register_connectors
 from brain.worker.connectors import CONNECTORS
@@ -164,7 +165,7 @@ def _run(args: argparse.Namespace, connectors: Entries, out: TextIO) -> int:
         for line in shown:
             print(line, file=out)
         return OK if result.passed else NOT_PASSED
-    except onboard_commands.Refused as refused:
+    except Refused as refused:
         # Its text may hold a secret's name: for the operator's eyes, never for the log.
         known = None if refused.source_id is None else str(refused.source_id)
         logger.info("refused", extra={"fields": {"code": refused.code, "source_id": known}})
