@@ -25,7 +25,9 @@ from brain.extraction.slices import off_loop
 from brain.extraction.tika_policy import is_encrypted_package
 
 MAX_OUTPUT_BYTES = MAX_ENCODED_BYTES
-CHILD_COMMAND = (sys.executable, "-I", "-m", "brain.extraction.docling_child")
+# Not ``-I``: its ``-E`` would make Python ignore ``PYTHONHASHSEED``. ``-P`` and ``-s`` keep the
+# working directory and the user's site packages off the path.
+CHILD_COMMAND = (sys.executable, "-P", "-s", "-m", "brain.extraction.docling_child")
 # The child's whole environment: nothing of the worker's (no secret path, proxy or setting). One
 # thread for numpy's libraries keeps the address space small and the same on every machine. The
 # ``PATH`` holds nothing, so Docling finds no office suite to start.

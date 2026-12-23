@@ -256,3 +256,36 @@ def bomb(mebibytes: int) -> bytes:
                     part.write(paragraphs)
                 part.write(tail)
     return buffer.getvalue()
+
+
+def with_entity(media_type: str, declared: str | None) -> bytes:
+    """A package whose main text part uses an entity declared as ``declared`` (an internal
+    value or ``SYSTEM`` reference) where the word was; with ``None``, the word stays."""
+    word_, part = "PLAIN-WORD", ""
+    if media_type.endswith("wordprocessingml.document"):
+        made = docx.Document()
+        made.add_paragraph(word_)
+        content, part = _saved(made), "word/document.xml"
+    elif media_type.endswith("presentationml.presentation"):
+        deck = pptx.Presentation()
+        deck.slides.add_slide(deck.slide_layouts[1]).shapes.title.text = word_
+        content, part = _saved(deck), "ppt/slides/slide1.xml"
+    else:
+        content = workbook([("Data", {(1, 1): word_}, False)])
+        part = "xl/worksheets/sheet1.xml"
+    if declared is None:
+        return content
+    source = zipfile.ZipFile(io.BytesIO(content))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as target:
+        for name in source.namelist():
+            body = source.read(name)
+            if name == part:
+                text = body.decode()
+                start = text.index("?>") + 2 if text.startswith("<?xml") else 0
+                root = text[start:].lstrip()[1:].split()[0].rstrip(">")
+                doctype = f"<!DOCTYPE {root} [<!ENTITY e {declared}>]>"
+                assert word_ in text
+                body = (text[:start] + doctype + text[start:].replace(word_, "&e;")).encode()
+            target.writestr(name, body)
+    return buffer.getvalue()

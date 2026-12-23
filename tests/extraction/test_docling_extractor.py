@@ -79,7 +79,8 @@ def stubbed(tmp_path: Path, body: str, *arguments: str) -> DoclingExtractor:
         "child.main(sys.argv[-1:])\n",
         encoding="utf-8",
     )
-    return DoclingExtractor((sys.executable, "-I", str(script), *arguments))
+    flags = parent.CHILD_COMMAND[:-2]  # the adapter's interpreter and flags, without the module
+    return DoclingExtractor((*flags, str(script), *arguments))
 
 
 def says(expression: str) -> str:
@@ -258,10 +259,9 @@ async def test_a_child_past_the_time_out_is_killed_and_gone(tmp_path: Path) -> N
     pid_file = tmp_path / "pid"
     body = (
         "import os, time\n"
-        "def answer(essence, content):\n"
-        "    open(sys.argv[1], 'w').write(str(os.getpid()))\n"
-        "    time.sleep(120)\n"
-        "child._answer = answer"
+        "with open(sys.argv[1], 'w') as noted:\n"
+        "    noted.write(str(os.getpid()))\n"
+        "child._answer = lambda essence, content: time.sleep(120)"
     )
     adapter = stubbed(tmp_path, body, str(pid_file))
     [selected] = Extractors((adapter,)).candidates(wire.DOCX)
@@ -280,10 +280,9 @@ async def test_a_cancelled_extraction_leaves_no_child(tmp_path: Path) -> None:
     pid_file = tmp_path / "pid"
     body = (
         "import os, time\n"
-        "def answer(essence, content):\n"
-        "    open(sys.argv[1], 'w').write(str(os.getpid()))\n"
-        "    time.sleep(120)\n"
-        "child._answer = answer"
+        "with open(sys.argv[1], 'w') as noted:\n"
+        "    noted.write(str(os.getpid()))\n"
+        "child._answer = lambda essence, content: time.sleep(120)"
     )
     adapter = stubbed(tmp_path, body, str(pid_file))
     task = asyncio.ensure_future(outcome_of(b"x", wire.DOCX, adapter))
@@ -323,13 +322,71 @@ async def test_the_child_has_only_its_fixed_environment_and_limits(
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
     limits = (
         "[resource.getrlimit(n)[0] for n in (resource.RLIMIT_AS, resource.RLIMIT_CPU, "
-        "resource.RLIMIT_NOFILE, resource.RLIMIT_CORE)]"
+        "resource.RLIMIT_NOFILE, resource.RLIMIT_CORE, resource.RLIMIT_FSIZE)]"
     )
-    environment, found = await reported(stubbed(tmp_path, says(f"[dict(os.environ), {limits}]")))
+    score = "open('/proc/self/oom_score_adj').read()"
+    seen = says(f"[dict(os.environ), {limits}, {score}, sys.flags.hash_randomization]")
+    environment, found, oom, randomized = await reported(stubbed(tmp_path, seen))
 
     assert environment == parent.CHILD_ENVIRONMENT
-    assert found == [wire.DOCLING_MEMORY_BYTES, wire.CPU_SECONDS, wire.OPEN_FILES, 0]
+    assert found == [wire.DOCLING_MEMORY_BYTES, wire.CPU_SECONDS, wire.OPEN_FILES, 0, 0]
+    assert oom == "1000\n"
+    assert randomized == 0  # ``PYTHONHASHSEED=0`` is in effect
     assert wire.CPU_SECONDS > EXTRACT_TIMEOUT
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "from brain.extraction import docling_sandbox\n"
+        "docling_sandbox.OOM_SCORE_PATH = '/proc/self/no_such_entry'",
+        "import resource\n"
+        "real = resource.setrlimit\n"
+        "def limit(which, value):\n"
+        "    if which == resource.RLIMIT_FSIZE:\n"
+        "        raise ValueError('refused')\n"
+        "    real(which, value)\n"
+        "resource.setrlimit = limit",
+    ],
+    ids=["oom score", "file size"],
+)
+async def test_a_limit_that_cannot_be_set_ends_the_child(body: str, tmp_path: Path) -> None:
+    """The stub would answer a document: the child must end before it parses anything."""
+    adapter = stubbed(tmp_path, f"{body}\n{says('1')}")
+    assert await reason_of(b"x", wire.DOCX, adapter) == "extractor_error"
+
+
+def test_the_production_adapter_starts_the_child_command() -> None:
+    [selected] = adapters.production_extractors(Settings()).candidates(wire.DOCX)
+    assert type(selected.adapter) is DoclingExtractor
+    assert selected.adapter._command == parent.CHILD_COMMAND
+
+
+@pytest.mark.parametrize("external", [False, True], ids=["internal", "external"])
+@pytest.mark.parametrize("media_type", [wire.DOCX, wire.PPTX, wire.XLSX], ids=["d", "p", "x"])
+async def test_no_entity_is_expanded(media_type: str, external: bool, tmp_path: Path) -> None:
+    canary = "ENTITY-CANARY-7731"
+    target = tmp_path / "canary"
+    target.write_text(canary, encoding="utf-8")
+    declared = f'SYSTEM "{target.as_uri()}"' if external else f'"{canary}"'
+    outcome = await outcome_of(inputs.with_entity(media_type, declared), media_type)
+
+    if type(outcome) is Document:
+        assert canary.encode() not in encode(
+            await result_of(DoclingExtractor(), inputs.with_entity(media_type, declared), media_type)
+        )
+    else:
+        assert outcome.reason in {"corrupt", "too_large"}
+
+
+@pytest.mark.parametrize("media_type", [wire.DOCX, wire.PPTX, wire.XLSX], ids=["d", "p", "x"])
+async def test_the_entity_packages_hold_the_text_they_replace(media_type: str) -> None:
+    """Without the declaration the same edit gives the word, so the test above reads that part."""
+    document = await document_of(inputs.with_entity(media_type, None), media_type)
+    found = [e.text for e in document.elements] + [
+        cell for e in document.elements for row in e.rows or () for cell in row
+    ]
+    assert any("PLAIN-WORD" in text for text in found)
 
 
 @pytest.mark.parametrize("build", [inputs.linked_word, inputs.linked_slides])
