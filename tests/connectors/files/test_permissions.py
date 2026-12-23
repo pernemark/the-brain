@@ -26,6 +26,7 @@ from brain.connectors.files.backend import ItemAccess, open_backend
 from brain.core.connector_api import ItemRef, PermissionEvidence, PermissionUnknown, Source
 from tests.connectors.files import support
 from tests.connectors.files.acl_support import acl, acl_supported, set_acl
+from tests.connectors.files.backend_conformance import posix
 from tests.connectors.files.recorder import OsRecorder
 from tests.connectors.files.support import file_id, is_root, umask_zero, write
 
@@ -58,7 +59,7 @@ async def _evidence(src: Source, ref: ItemRef) -> PermissionEvidence:
 async def _fresh(src: Source, ref: ItemRef) -> ItemAccess:
     names = tuple(str(ref.path).split("/"))
     async with open_backend(src) as backend:
-        return await backend.access(names, int(ref.external_id[4:]))
+        return posix(await backend.access(names, int(ref.external_id[4:])))
 
 
 def _strings(evidence: PermissionEvidence) -> frozenset[str]:

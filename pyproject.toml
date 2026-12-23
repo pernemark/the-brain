@@ -15,7 +15,9 @@ dependencies = [
     "psycopg-pool>=3.2",
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.16.4",
+    "pyspnego==0.13.0",
     "PyYAML>=6.0.2",
+    "smbprotocol==1.17.0",
     "sqlglot>=30",
     "uvicorn>=0.30",
 ]
@@ -57,6 +59,12 @@ mypy_path = "src"
 # The S3 client library ships no type information; only brain.core.s3_content_store imports it.
 [[tool.mypy.overrides]]
 module = ["boto3", "boto3.*", "botocore", "botocore.*"]
+ignore_missing_imports = true
+
+# The SMB library ships no type information; only brain.connectors.files.smb_transport imports it
+# (docs/work/M04-20.md decision 4).
+[[tool.mypy.overrides]]
+module = ["smbprotocol", "smbprotocol.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

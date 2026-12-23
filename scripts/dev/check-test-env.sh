@@ -7,6 +7,8 @@
 # - Zoekt: GET /healthz answers 200 (and BRAIN_TEST_ZOEKT_INDEX_DIR is a directory and
 #   BRAIN_TEST_ZOEKT_SPOOL_DIR, the indexer's spool, a directory of yours with mode 0700, not a link,
 #   unless --no-zoekt-index: the dev stack keeps both in named volumes and has no such variables);
+# - Samba: BRAIN_TEST_SMB_SHARE_DIR, the share's root on the host, is a directory, not a link
+#   (M04-20 decision 14; not with --no-zoekt-index, since the dev stack keeps the share in a volume);
 # - OpenSearch with its security plugin on (skipped with --no-zoekt-index: the dev stack does not run
 #   it): over TLS verified against the CA file, 401 without credentials and 200 with the user name and
 #   the password FILE; curl reads the password from standard input, never from its command line;
@@ -36,7 +38,7 @@ fail() {
 names=(BRAIN_TEST_SMB_HOST BRAIN_TEST_SMB_PORT BRAIN_TEST_SMB_SHARE BRAIN_TEST_SMB_USER
   BRAIN_TEST_SMB_PASSWORD_FILE BRAIN_TEST_TIKA_URL BRAIN_TEST_ZOEKT_URL)
 if [ "$need_index" = true ]; then
-  names+=(BRAIN_TEST_ZOEKT_INDEX_DIR BRAIN_TEST_ZOEKT_SPOOL_DIR BRAIN_TEST_OPENSEARCH_SECURE_URL
+  names+=(BRAIN_TEST_ZOEKT_INDEX_DIR BRAIN_TEST_ZOEKT_SPOOL_DIR BRAIN_TEST_SMB_SHARE_DIR BRAIN_TEST_OPENSEARCH_SECURE_URL
     BRAIN_TEST_OPENSEARCH_SECURE_CA_FILE BRAIN_TEST_OPENSEARCH_SECURE_USERNAME BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE)
 fi
 for name in "${names[@]}"; do
@@ -51,6 +53,9 @@ case "$BRAIN_TEST_TIKA_URL$BRAIN_TEST_ZOEKT_URL" in
 esac
 [ -s "$BRAIN_TEST_SMB_PASSWORD_FILE" ] || fail "BRAIN_TEST_SMB_PASSWORD_FILE is not a non-empty file"
 if [ "$need_index" = true ]; then
+  if [ -L "$BRAIN_TEST_SMB_SHARE_DIR" ] || [ ! -d "$BRAIN_TEST_SMB_SHARE_DIR" ]; then
+    fail "BRAIN_TEST_SMB_SHARE_DIR is not a directory"
+  fi
   [ -d "$BRAIN_TEST_ZOEKT_INDEX_DIR" ] || fail "BRAIN_TEST_ZOEKT_INDEX_DIR is not a directory"
   if [ -L "$BRAIN_TEST_ZOEKT_SPOOL_DIR" ] || [ ! -d "$BRAIN_TEST_ZOEKT_SPOOL_DIR" ] || [ ! -O "$BRAIN_TEST_ZOEKT_SPOOL_DIR" ] ||
     [ "$(stat -c %a "$BRAIN_TEST_ZOEKT_SPOOL_DIR")" != 700 ]; then

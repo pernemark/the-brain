@@ -2,11 +2,14 @@
 
 Read from ``source.config`` on every call, never cached. Keys (ASCII):
 
-- ``backend``: required, exactly ``"local"`` (M04-10 adds ``"smb"``);
-- ``root``: required for the local backend: an absolute path in canonical form, not ``/``, without
-  a trailing ``/``, an empty, ``.`` or ``..`` segment or a NUL, and neither equal to, inside nor
-  containing a system directory (:data:`FORBIDDEN`). That no symbolic link lies on the way to it is
-  checked by the local backend when it opens the share (``os.path.realpath`` is I/O);
+- ``backend``: required, exactly ``"local"`` or ``"smb"`` (``docs/work/M04-20.md`` decision 7:
+  the SMB keys are ``smb_config_policy``'s; ``root`` is refused for ``smb`` and every SMB key for
+  ``local``);
+- ``root``: required for the local backend, refused for ``smb``: an absolute path in canonical
+  form, not ``/``, without a trailing ``/``, an empty, ``.`` or ``..`` segment or a NUL, and
+  neither equal to, inside nor containing a system directory (:data:`FORBIDDEN`). That no
+  symbolic link lies on the way to it is checked by the local backend when it opens the share
+  (``os.path.realpath`` is I/O);
 - ``base_url``: required, :func:`brain.connectors.files.links_policy.base_url_ok`;
 - ``name``: optional collection name, non-blank, passing ``text_ok`` at ``MAX_TITLE_BYTES``;
 - ``page_size``: optional, exactly ``int`` from 1 to 1000 (default 100);
@@ -30,13 +33,17 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from brain.connectors.files import links_policy
+from brain.connectors.files import links_policy, smb_config_policy
 from brain.connectors.files.errors import ConfigError
 from brain.core import connector_api
 
-BACKENDS = ("local",)
-KEYS = frozenset({"backend", "root", "base_url", "name", "page_size", "principal_host"})
-REQUIRED = {"local": frozenset({"backend", "root", "base_url"})}
+BACKENDS = ("local", "smb")
+SHARED_KEYS = frozenset({"backend", "base_url", "name", "page_size", "principal_host"})
+KEYS = {"local": SHARED_KEYS | {"root"}, "smb": SHARED_KEYS | smb_config_policy.KEYS}
+REQUIRED = {
+    "local": frozenset({"backend", "root", "base_url"}),
+    "smb": frozenset({"backend", "base_url"}),
+}
 FORBIDDEN = ("/proc", "/sys", "/dev", "/run", "/var/run", "/etc", "/boot")
 DEFAULT_NAME = "share"
 DEFAULT_PAGE_SIZE = 100
@@ -55,6 +62,7 @@ class ShareConfig:
     name: str
     page_size: int
     principal_host: str | None = None
+    smb: smb_config_policy.SmbConfig | None = None
 
 
 def host_ok(value: object) -> bool:
@@ -96,26 +104,42 @@ def _page_size(value: object) -> int | None:
     return value
 
 
+def _root(backend: str, config: Mapping[str, object]) -> str | None:
+    if backend == "smb":
+        return ""  # the share's root is the SMB configuration's
+    root = config["root"]
+    return root if type(root) is str and root_ok(root) else None
+
+
+def _smb(backend: str, config: Mapping[str, object]) -> smb_config_policy.SmbConfig | None:
+    if backend != "smb":
+        return None
+    return smb_config_policy.parse(config, host_ok(config.get("host")))
+
+
 def _parse(config: Mapping[str, object]) -> ShareConfig | None:
     keys = set(config)
-    if not all(type(key) is str and key.isascii() for key in keys) or not keys <= KEYS:
+    if not all(type(key) is str and key.isascii() for key in keys):
         return None
     backend = config.get("backend")
-    if type(backend) is not str or backend not in BACKENDS or not REQUIRED[backend] <= keys:
+    if type(backend) is not str or backend not in BACKENDS:
         return None
-    root = config["root"]
+    if not keys <= KEYS[backend] or not REQUIRED[backend] <= keys:
+        return None
+    root = _root(backend, config)
+    smb = _smb(backend, config)
     base_url = config["base_url"]
     name = _name(config["name"]) if "name" in keys else DEFAULT_NAME
     page_size = _page_size(config["page_size"]) if "page_size" in keys else DEFAULT_PAGE_SIZE
-    if not root_ok(root) or not links_policy.base_url_ok(base_url):
+    if root is None or (backend == "smb" and smb is None):
+        return None
+    if type(base_url) is not str or not links_policy.base_url_ok(base_url):
         return None
     host = config["principal_host"] if "principal_host" in keys else None
     if name is None or page_size is None or ("principal_host" in keys and not host_ok(host)):
         return None
-    assert type(root) is str  # checked above
-    assert type(base_url) is str
-    assert host is None or type(host) is str
-    return ShareConfig(backend, root, base_url, name, page_size, host)
+    principal_host = host if type(host) is str else None
+    return ShareConfig(backend, root, base_url, name, page_size, principal_host, smb)
 
 
 def parse(config: Mapping[str, object]) -> ShareConfig:
