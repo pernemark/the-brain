@@ -16,8 +16,9 @@ from datetime import UTC, datetime, timedelta
 from brain.connectors.confluence.connector import ConfluenceConnector
 from brain.core.connector_api import MAX_TITLE_BYTES, Source
 from brain.testing.connector_contract import Scenario, Step
+from brain.testing.connector_contract_limit import LimitSwitch
 
-from .model import LiveTransport, Model, SiteReads, live, small_site
+from .model import LiveTransport, Model, SiteReads, live, never_sleep, small_site
 from .server import group, source, user
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -64,7 +65,11 @@ class World:
         self.transport: LiveTransport = live(self.model)
 
     def make_connector(self) -> ConfluenceConnector:
-        return ConfluenceConnector(self.reads, self.ticks)
+        return ConfluenceConnector(self.reads, self.ticks, never_sleep)
+
+    def limit(self, on: bool) -> None:
+        """Every request answers 429, with a wait the connector does not sleep (M06-9)."""
+        self.transport.limit = (lambda url: (("Retry-After", "3600"),)) if on else None
 
     def source(self) -> Source:
         return source(self.transport, *self.model.configured, limit=LIMIT)
@@ -244,4 +249,5 @@ def scenario(
                 too_large=frozenset(scratch.too_large),
             )
         )
-    return Scenario(world.source(), steps, snapshot=snapshot)
+    switch = LimitSwitch(lambda: world.limit(True), lambda: world.limit(False))
+    return Scenario(world.source(), steps, snapshot=snapshot, rate_limit=switch)

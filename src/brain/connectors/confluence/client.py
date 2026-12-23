@@ -8,11 +8,17 @@ so a 4xx or 5xx with any body still reaches the client as a status; downloads se
 Every path segment and query value is percent-encoded as a whole with nothing safe; an empty,
 ``.`` or ``..`` value is never requested (:class:`Unrequestable`).
 
-Statuses: 200 is the only success; an API answer must then be ``application/json``, parsed under
-:mod:`json_policy`. For the read of the item itself, 404 and 410 are ``ItemGone`` and 401 and 403
-``ItemDenied``; any other failure of any read is the method's error: the connector's own
+A 429 is a limit of the source as a whole (M06-9), decided before any other reading of the status
+for every read of every method. With a valid ``Retry-After`` of at most 60 seconds
+(:mod:`retry_after_policy`) the client sleeps that long and sends the request again, at most 3
+times in one contract call; each sending counts towards the budget. Otherwise the call raises the
+contract's ``RateLimited`` with the wait, or None when the source gives no valid time.
+
+Any other status: 200 is the only success; an API answer must then be ``application/json``,
+parsed under :mod:`json_policy`. For the read of the item itself, 404 and 410 are ``ItemGone`` and
+401 and 403 ``ItemDenied``; any other failure of any read is the method's error: the connector's own
 :class:`ConfluenceError` in ``discover``, ``changes`` and ``fetch`` (``ConfluenceTransient`` for
-429 and 5xx), and :class:`PermissionUnknown` in ``permissions``. ``ResponseTooLarge`` (tested
+5xx), and :class:`PermissionUnknown` in ``permissions``. ``ResponseTooLarge`` (tested
 before ``FetchFailed``, its base) is ``ItemTooLarge`` in ``fetch`` only. Every error is raised
 with fixed text and ``from None``. A request budget, where given, is a guard: past it the call
 raises.
@@ -21,6 +27,8 @@ raises.
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Literal
 
 from brain.connectors.confluence.config import ConfluenceConfig
@@ -31,6 +39,7 @@ from brain.connectors.confluence.errors import (
 )
 from brain.connectors.confluence.items_policy import encoded, requestable
 from brain.connectors.confluence.json_policy import JsonRefused, parse_json
+from brain.connectors.confluence.retry_after_policy import retry_after, sleep_seconds
 from brain.core.connector_api import (
     ConnectorError,
     Credential,
@@ -41,11 +50,14 @@ from brain.core.connector_api import (
     ItemGone,
     ItemTooLarge,
     PermissionUnknown,
+    RateLimited,
     ResponseTooLarge,
     Source,
 )
 
 logger = logging.getLogger("brain.connectors.confluence")
+Clock = Callable[[], datetime]
+Sleep = Callable[[float], Awaitable[None]]
 Method = Literal["discover", "changes", "fetch", "permissions"]
 API = "/rest/api/"
 API_MAX_BYTES = 16 * 1024 * 1024
@@ -60,7 +72,17 @@ class Unrequestable(ValueError):
 class Client:
     """Requests for one contract call of one source; holds nothing beyond the call."""
 
-    __slots__ = ("_budget", "_config", "_credential", "_method", "_source", "requests")
+    __slots__ = (
+        "_budget",
+        "_clock",
+        "_config",
+        "_credential",
+        "_method",
+        "_sleep",
+        "_source",
+        "_waits",
+        "requests",
+    )
 
     def __init__(
         self,
@@ -68,11 +90,17 @@ class Client:
         config: ConfluenceConfig,
         method: Method,
         budget: int | None = None,
+        *,
+        clock: Clock,
+        sleep: Sleep,
     ) -> None:
         self._source = source
         self._config = config
         self._method = method
         self._budget = budget
+        self._clock = clock
+        self._sleep = sleep
+        self._waits = 0
         self._credential: Credential | None = None
         self.requests = 0
 
@@ -89,7 +117,7 @@ class Client:
             url += "?" + "&".join(f"{encoded(k)}={encoded(v)}" for k, v in query)
         return url
 
-    def fail(self, reason: str, *, item: bool = False, status: int | None = None) -> ConnectorError:
+    def fail(self, reason: str, *, item: bool = False) -> ConnectorError:
         """The error of this method for ``reason`` (fixed text)."""
         if item and reason == "gone":
             return ItemGone("the Confluence item does not exist")
@@ -100,7 +128,7 @@ class Client:
         if self._method == "permissions":
             return PermissionUnknown("a Confluence permission read failed")
         if reason == "transient":
-            return ConfluenceTransient("server_error" if status != 429 else "rate_limited")
+            return ConfluenceTransient("server_error")
         known = {"gone": "status", "denied": "status", "too_large": "fetch"}
         return ConfluenceError(known.get(reason, reason))
 
@@ -132,6 +160,25 @@ class Client:
             error = "fetch"
         raise self.fail(error) from None
 
+    async def _answer(self, url: str, max_bytes: int, api: bool) -> HttpResponse:
+        """The answer to one read: never a 429, which is waited out or ends the call."""
+        while True:
+            self._count()
+            response = await self._send(url, max_bytes, api)
+            if response.status != 429:
+                return response
+            logger.info("confluence answered", extra={"fields": {"status": 429}})
+            wait = retry_after(
+                response.header_values("Retry-After"),
+                response.header_values("Date"),
+                self._clock(),
+            )
+            seconds = sleep_seconds(wait, self._waits)
+            if seconds is None:
+                raise RateLimited(wait) from None
+            self._waits += 1
+            await self._sleep(seconds)
+
     def _checked(self, response: HttpResponse, item: bool, space: bool) -> None:
         status = response.status
         if status == 200:
@@ -156,8 +203,7 @@ class Client:
         whose 404 or 410 is a config error.
         """
         url = self.url(parts, query)
-        self._count()
-        response = await self._send(url, API_MAX_BYTES, True)
+        response = await self._answer(url, API_MAX_BYTES, True)
         self._checked(response, item, space)
         if response.media_type != "application/json":
             raise self.fail("malformed") from None
@@ -171,8 +217,7 @@ class Client:
 
     async def download(self, reference: str, max_bytes: int) -> bytes:
         """The bytes of an accepted download ``reference`` (a path on the base origin)."""
-        self._count()
-        response = await self._send(self._config.origin + reference, max_bytes, False)
+        response = await self._answer(self._config.origin + reference, max_bytes, False)
         self._checked(response, True, False)
         return response.content
 
@@ -181,6 +226,6 @@ class Client:
             return self.fail("gone", item=item)
         if status in (401, 403):
             return self.fail("denied", item=item)
-        if status == 429 or 500 <= status <= 599:
-            return self.fail("transient", status=status)
+        if 500 <= status <= 599:
+            return self.fail("transient")
         return self.fail("status")

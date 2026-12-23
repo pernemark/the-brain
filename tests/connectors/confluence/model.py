@@ -238,16 +238,19 @@ class Model:
 
 
 Hook = Callable[[str], Awaitable[None]]
+Pairs = tuple[tuple[str, str], ...]
 
 
 @dataclass
 class LiveTransport(ReplayTransport):
     """Serves ``model``'s present state. ``fail`` answers a URL holding the text with that status;
-    ``hook`` is awaited with each URL before it is answered."""
+    ``hook`` is awaited with each URL before it is answered. ``limit`` gives the headers of a
+    429 for a URL, or None: the site is not limited."""
 
     model: Model = field(default_factory=Model)
     fail: dict[str, int] = field(default_factory=dict)
     hook: Hook | None = None
+    limit: Callable[[str], Pairs | None] | None = None
 
     def __post_init__(self) -> None:
         self.exchanges = self.model.exchanges()
@@ -257,8 +260,17 @@ class LiveTransport(ReplayTransport):
         if self.hook is not None:
             await self.hook(url)
         failing = [status(url, code) for text, code in self.fail.items() if text in url]
+        limited = None if self.limit is None else self.limit(url)
+        if limited is not None:
+            body = b"<html>CONF-CANARY-429 limited</html>"
+            failing.insert(0, Exchange("GET", url, 429, limited, body))
         self.exchanges = [*failing, *self.model.exchanges(url)]
         return await super().send(hop)
+
+
+async def never_sleep(seconds: float) -> None:
+    """The connector's sleep where no wait is short enough to be slept (M06-9)."""
+    raise AssertionError("the connector slept")
 
 
 def live(model: Model) -> LiveTransport:
