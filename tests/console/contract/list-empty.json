@@ -1,0 +1,16 @@
+{
+  "request": "GET api/sources",
+  "status": 200,
+  "body": {
+    "now": "2026-12-22T14:39:00Z",
+    "credential_entry": false,
+    "connector_types": [
+      "confluence",
+      "files",
+      "github",
+      "jira",
+      "web"
+    ],
+    "sources": []
+  }
+}

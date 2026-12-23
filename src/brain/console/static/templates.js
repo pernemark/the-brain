@@ -1,0 +1,38 @@
+// The settings the form proposes for each connector type, and one hint. Hosts are reserved example
+// names. Pure.
+
+const TEMPLATES = new Map([
+  ["github", {
+    api_url: "https://github.example.org/api/v3",
+    token_ref: "console:token",
+    anonymous_public: false,
+    organisations: [{ login: "example-org", id: 1 }],
+  }],
+  ["web", {
+    seeds: [{ url: "https://docs.example.org/" }],
+  }],
+  ["files", {
+    backend: "local",
+    root: "/srv/example-share",
+    base_url: "https://files.example.org/share/",
+  }],
+  ["confluence", {
+    base_url: "https://wiki.example.org",
+    token_ref: "console:token",
+    spaces: [{ key: "EXAMPLE" }],
+  }],
+  ["jira", {
+    base_url: "https://issues.example.org",
+    token_ref: "console:token",
+    projects: [{ key: "EXAMPLE" }],
+  }],
+]);
+const HINTS = new Map([
+  ["github", "For github.com the host of api_url is api.github.com, without a path. "
+    + "Each organisation needs its numeric id."],
+  ["files", "root is a directory that this deployment allows as a local root."],
+]);
+
+/** The template of `type` as text; an empty object for a type the page does not know. */
+export const template = (type) => JSON.stringify(TEMPLATES.get(type) ?? {}, null, 2);
+export const hint = (type) => HINTS.get(type) ?? "";

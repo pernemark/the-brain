@@ -1,0 +1,50 @@
+"""The settings the form proposes are ones the connectors accept (criterion 11)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from brain.connectors.confluence import config as confluence
+from brain.connectors.files import config_policy as files
+from brain.connectors.github import sync_config_policy as github
+from brain.connectors.jira import config as jira
+from brain.connectors.web import connector_config_policy as web
+from tests.console.fake import TYPES, FakeConsole
+from tests.console.operator import Operator
+from tests.console.page import Page
+from tests.console.test_form import press
+
+PARSERS: dict[str, Callable[[Any], object]] = {
+    "confluence": confluence.parse_config,
+    "files": files.parse,
+    "github": github.parse_settings,
+    "jira": jira.parse_config,
+    "web": web.parse_web_config,
+}
+
+
+@pytest.mark.parametrize("kind", TYPES)
+def test_the_template_is_sent_and_accepted(
+    kind: str, operator: Operator, page: Page, fake: FakeConsole
+) -> None:
+    operator.add()
+    page.js(
+        "(() => { const e = document.querySelector('select'); e.value = $0;"
+        " e.dispatchEvent(new Event('change', { bubbles: true })); })()",
+        kind,
+    )
+    page.fill("Name", "untouched")
+    proposed = page.value("Settings")
+    if page.exists(".secret"):
+        page.fill("Access token", "synthetic")
+    press(operator)
+    page.wait_text("untouched is saved")
+    row = fake.row("untouched")
+    assert row.connector_type == kind
+    assert row.settings == json.loads(proposed)
+    accepted = json.loads(proposed.replace("console:", "stored_"))
+    assert PARSERS[kind](accepted) is not None
