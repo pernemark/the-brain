@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import AsyncIterator
+from uuid import UUID
 
 import psycopg
 import pytest
 
-from brain.relationships import store
+from brain.core.content_store import hash_bytes
+from brain.core.engine_env import Env
+from brain.relationships import link_job, store
 from brain.testing import services
 from brain.testing.postgres import temporary_database
 from tests.relationships import pipeline_corpus as corpus
@@ -84,3 +87,52 @@ async def test_one_run_enqueues_extract_link_and_inference_in_order(world: Pipel
         seen,
     )
     assert [kind for (kind,) in found] == ["extract", "link_relationships", "infer_relationships"]
+
+
+async def test_a_set_aside_revision_does_not_stop_inference(
+    world: PipelineWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M09-14 criterion 10: the link job completes, and inference follows in the same run."""
+    content = corpus.ORDERS_POM_ONE_VERSION
+    lost = hash_bytes(content.encode())
+    real = link_job._link_source
+    armed = True
+
+    async def lose_then_link(env: Env, source_id: UUID) -> None:
+        if armed:  # after the extract job, before the link job reads the blob
+            await env.store.delete(lost)
+        await real(env, source_id)
+
+    monkeypatch.setattr(link_job, "_link_source", lose_then_link)
+    pom_item = next(i for i in corpus.CORPUS["orders"] if i.path == corpus.POM)
+    world.put("orders", dataclasses.replace(pom_item, content=content))
+    readme = corpus.README_ITEM
+    world.put("orders", dataclasses.replace(readme, content=readme.content + "\nMore.\n"))
+    ((seen,),) = await world.rows("SELECT clock_timestamp()")
+    await world.run("sync", "orders")
+
+    async def inferred(path: str) -> bool:
+        return bool(
+            await world.rows(
+                "SELECT 1 FROM relationship_inferences i JOIN assets a "
+                "ON a.current_revision_id = i.revision_id WHERE a.id = %s",
+                await world.asset(path),
+            )
+        )
+
+    jobs_of_run = await world.rows(
+        "SELECT kind, state, attempts, last_error FROM jobs WHERE created_at > %s "
+        "AND kind IN ('link_relationships', 'infer_relationships') ORDER BY created_at",
+        seen,
+    )
+    assert jobs_of_run == [
+        ("link_relationships", "succeeded", 1, None),
+        ("infer_relationships", "succeeded", 1, None),
+    ]
+    assert await inferred(corpus.README)
+    assert not await inferred(corpus.POM)
+
+    armed = False
+    await world.env.store.put(content.encode(), "text/plain")
+    await world.run("sync", "orders")
+    assert await inferred(corpus.POM)
