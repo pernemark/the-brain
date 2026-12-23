@@ -855,9 +855,10 @@ def reaches_the_view_class(node: ast.AST, bound: dict[str, str]) -> bool:
 
 
 # M08-1 criterion 14: the embeddings wire format lives in one module and the HTTP adapter is built
-# only by the composition root (`worker/`), the readiness registration, the local stand-in and
-# `evaluation/embedding_main.py` (M11-5). The `evaluation` row of the package table does not lift
-# this rule: `evaluation` may import `core`, but the adapter is named only in these paths.
+# only by the composition root (`worker/`), the readiness registration, the local stand-in,
+# `evaluation/embedding_main.py` (M11-5) and `api/search_engines.py` (M10-3). The `evaluation` row
+# of the package table does not lift this rule: `evaluation` may import `core`, but the adapter is
+# named only in these paths.
 WIRE_LITERAL = "v1/embeddings"
 WIRE_MODULES = ("brain.core.http_embedder", "brain.core.embeddings_wire")
 WIRE_LITERAL_PATHS = (("core", "embeddings_wire.py"), ("testing", "embeddings_stand_in.py"))
@@ -867,6 +868,7 @@ WIRE_IMPORT_PATHS = (
     ("core", "health.py"),
     ("testing", "embeddings_stand_in.py"),
     ("evaluation", "embedding_main.py"),  # M11-5: the one entry point that builds the adapter
+    ("api", "search_engines.py"),  # M10-3: the read API's own query embedder
 )
 
 
@@ -3353,6 +3355,13 @@ def test_embeddings_rule_fails_on_an_import_outside_its_modules(
 def test_embeddings_rule_fails_on_a_relative_import_inside_core(tmp_path: Path) -> None:
     root = build_tree(tmp_path, {"core/other.py": "from . import http_embedder\n"})
     assert [v.path for v in check_embeddings_wire(root)] == ["brain/core/other.py"]
+
+
+def test_embeddings_rule_gives_the_read_api_one_module(tmp_path: Path) -> None:
+    source = "from brain.core.http_embedder import HttpEmbedder\n"
+    files = {"api/search_engines.py": source, "api/search_route.py": source}
+    shown = [v.path for v in check_embeddings_wire(build_tree(tmp_path, files))]
+    assert shown == ["brain/api/search_route.py"]
 
 
 def test_embeddings_rule_allows_the_adapter_its_users_and_the_port(tmp_path: Path) -> None:
