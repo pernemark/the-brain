@@ -1669,7 +1669,8 @@ key = "M13-8"
 issue = 330
 lane = "infra"
 # M08-10: the Compose worker service, which mounts the source-credential volume read-only.
-depends = ["M13-7", "M08-10"]
+# M13-12: the page's known faults are fixed before a stack serves it.
+depends = ["M13-7", "M13-12", "M08-10"]
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "build: Compose console service and the source-credential volume"
 
@@ -1701,3 +1702,13 @@ lane = "infra"
 depends = ["M13-10"]
 shared = [".github/workflows/ci.yml"]
 title = "ci: split the connector shard and move the extraction tests out of the rest shard"
+
+# Split out of M13-7 by its prepare on 2026-12-23: the page fixes from the PR #347, #413 and #432
+# reviews need no server code, so they run beside it in the lane `console`.
+[[item]]
+key = "M13-12"
+issue = 444
+lane = "console"
+depends = ["M13-9"]
+security_critical = true
+title = "fix(console): page fixes from the reviews, a credential hint and longer waits for writes"
