@@ -1,0 +1,11 @@
+{
+  "request": "GET api/sources/{id}",
+  "status": 404,
+  "body": {
+    "error": {
+      "code": "not_found",
+      "field": null,
+      "message": "There is no such source."
+    }
+  }
+}
