@@ -121,10 +121,10 @@ async def test_a_file_that_vanishes_is_omitted(root: Path, monkeypatch: pytest.M
 
     original = local_read.open_path
 
-    def vanish(scope: Any, parent: int, name: str, wanted: int, dev: int) -> Any:
+    def vanish(scope: Any, parent: int, name: str, wanted: int, volume: Any) -> Any:
         if name == "a.txt":
             (root / "a.txt").unlink()
-        return original(scope, parent, name, wanted, dev)
+        return original(scope, parent, name, wanted, volume)
 
     monkeypatch.setattr(local_read, "open_path", vanish)
     result = await support.discover(support.source(root), guard=False)

@@ -213,11 +213,12 @@ async def test_the_alias_moves_in_one_request(world: World) -> None:
     ]
     assert switches == [
         [
-            {"remove": {"index": "*", "alias": world.alias}},
+            {"remove": {"index": old, "alias": world.alias}},
             {"add": {"index": report.index, "alias": world.alias}},
         ]
     ]
     assert not any("/_alias/" in r and r.startswith("PUT") for r in transport.requests)
+    _assert_no_pattern_is_written(transport)
     assert await world.index() == report.index
     assert report.replaced == (old,)
     left = await world.call("GET", f"/_cat/indices/{world.alias}*?format=json")
@@ -226,6 +227,35 @@ async def test_the_alias_moves_in_one_request(world: World) -> None:
 
 async def _nothing(request: httpx.Request) -> None:
     del request
+
+
+def _assert_no_pattern_is_written(transport: support.Hooked) -> None:
+    for request, body in zip(transport.requests, transport.sent, strict=True):
+        if not request.startswith("GET "):
+            assert "*" not in request
+            assert request != "POST /_aliases" or b"*" not in body
+
+
+async def test_an_alias_on_two_indexes_loses_both_by_name(world: World) -> None:
+    await _indexed(world)
+    old = await world.index()
+    other = f"{world.alias}-unrelated"
+    await world.call("PUT", f"/{other}", mapping.index_body(None, 0))
+    await world.call("PUT", f"/{other}/_alias/{world.alias}")
+    transport = support.Hooked(_nothing)
+
+    report = await support.rebuild(world, None, transport)
+
+    (switch,) = [
+        json.loads(body)["actions"]
+        for request, body in zip(transport.requests, transport.sent, strict=True)
+        if request == "POST /_aliases"
+    ]
+    removed = [{"remove": {"index": name, "alias": world.alias}} for name in sorted([old, other])]
+    assert switch == [*removed, {"add": {"index": report.index, "alias": world.alias}}]
+    _assert_no_pattern_is_written(transport)
+    assert await world.index() == report.index
+    assert sorted(await world.indexes()) == sorted([report.index, other])
 
 
 async def test_an_index_named_like_the_alias_is_left_alone(world: World) -> None:
