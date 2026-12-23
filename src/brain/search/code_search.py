@@ -160,7 +160,9 @@ async def _candidates(
 ) -> list[Hit[FileMatch]]:
     """The files that hold ``text`` in the repositories the caller may read in full, each once, at
     the revision archived."""
-    readable = await _readable(caller, await client.served(sources), sources)
+    # A repository without a manifest is never asked, so only those with one are listed.
+    names = [query.repository_name(*one) for one in await manifest.indexed(caller.conn, sources)]
+    readable = await _readable(caller, await client.served(names), sources)
     if not readable:
         return []
     asked = {name: snapshot for name, (snapshot, _) in readable.items()}

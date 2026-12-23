@@ -29,6 +29,7 @@ from brain.core.engine_env import Env
 from brain.core.principals import Subject
 from brain.permissions.permission_policy import Freshness
 from brain.search import code_index_job
+from brain.search import zoekt_answer_calc as answers
 from brain.search import zoekt_query_policy as query
 from brain.search.code_search import CodeResults, search_code
 from brain.search.zoekt_client import ZoektClient
@@ -187,11 +188,14 @@ class CodeWorld:
         )
 
     async def served(self, source: UUID) -> dict[str, frozenset[str]]:
-        client = ZoektClient(self.settings())
-        try:
-            return await client.snapshots(source)
-        finally:
-            await client.aclose()
+        body = {"Q": query.restriction([str(source)])}
+        async with httpx.AsyncClient(base_url=self.zoekt_url, trust_env=False) as client:
+            answer = (await client.post("/api/list", json=body)).raise_for_status().json()
+        return {
+            parsed[1]: held
+            for name, held in answers.versions(answer).items()
+            if (parsed := query.parse_name(name)) is not None
+        }
 
     async def until(self, source: UUID, expected: dict[str, str]) -> None:
         """Wait until Zoekt serves exactly ``expected`` (mirror key to snapshot) of the source."""
@@ -291,9 +295,13 @@ def answer(*files: Any) -> dict[str, Any]:
     return {"Result": {"FileCount": 9999, "MatchCount": 9999, "Files": list(files) or None}}
 
 
-def listing(repositories: dict[str, str]) -> dict[str, Any]:
+def listing(repositories: dict[str, str], files: int = 2) -> dict[str, Any]:
+    """A list answer: each repository at its version, its shards holding ``files`` files."""
     repos = [
-        {"Repository": {"Name": name, "Branches": [{"Name": version, "Version": version}]}}
+        {
+            "Repository": {"Name": name, "Branches": [{"Name": version, "Version": version}]},
+            "Stats": {"Documents": files},
+        }
         for name, version in repositories.items()
     ]
     return {"List": {"Repos": repos, "ReposMap": {}, "Crashes": 0}}
