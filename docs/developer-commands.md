@@ -442,6 +442,25 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 | `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
 | `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled |
 
+## Link parsing set aside (M09-14)
+
+A revision that the `link_relationships` job cannot parse now is set aside: a warning `link_parse_set_aside` (`source_id`,
+`revision_id`, `reason`) once per revision and run, and nothing written for it. The job parses the others and completes. The
+revision stays pending, so every later run tries it again, and the first run after the problem has ended records its links: there
+is no repair step, table or counter. Until then a new revision shows no links of its own. A content store that cannot be reached
+and a database error still fail the job.
+
+| `reason` | Meaning and what to do |
+|---|---|
+| `blob_missing` | The stored source blob is gone, or has no `content_objects` row. **Both** the object and its row must be back (database and bucket from a backup): this job reads the recorded size first and reads no blob without one, unlike `extract`. Otherwise let the connector fetch a new revision |
+| `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup, or let the connector fetch a new revision |
+| `result_unreadable` | The revision's extraction result cannot be used. See "Extraction stalls" first. With no stall for the revision, check the object `sha256/<first two characters>/<result_hash>` (query below). **Gone, or not matching its hash**, while its `content_objects` row stays, which the `extract` job does not see: restore the object. **There and matching its hash**: it does not decode (written in a format this release does not read), and restoring it does not help. It stays set aside until a release that reads it is deployed, or the revision gets another extraction (a new adapter version, or new content at the source) |
+
+```sql
+SELECT e.result_hash FROM revision_extractions l JOIN extractions e ON e.id = l.extraction_id
+WHERE l.revision_id = '<revision_id of the warning>';
+```
+
 ## API limits and the run hold bound
 
 The caller-facing API (`brain.api`) limits each client before the authenticator is called, and bounds how long a run may hold
