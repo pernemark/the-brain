@@ -320,6 +320,39 @@ async def test_a_skipped_revision_is_young_only_with_a_young_stall(world: World)
     await world.run(source, adapter)  # every stall is old: the job completes
 
 
+@pytest.mark.parametrize("young", [True, False], ids=["young", "old"])
+async def test_a_revision_the_outage_stop_skips_counts_as_young(world: World, young: bool) -> None:
+    """Three old stalls are tried first and stop the adapter; only the skipped one can be young."""
+    source = await world.source()
+    made = []
+    for n in range(4):
+        _, revision = await world.add(source, f"d{n}")
+        made.append(revision)
+    adapter = down()
+    for _ in range(2):  # the fourth is skipped by the first run and stalled by the second
+        with pytest.raises(ExtractorUnavailable):
+            await world.run(source, adapter)
+    *old, skipped = made
+    await world.execute(
+        "UPDATE extraction_stalls SET attempts = 9, last_at = now() - make_interval(hours => 1)"
+    )
+    await world.execute(
+        "UPDATE extraction_stalls SET attempts = %s, last_at = now() WHERE revision_id = %s",
+        1 if young else 9,
+        skipped,
+    )
+    before = (await world.stalls())[skipped]
+    adapter.calls.clear()
+
+    if young:
+        with pytest.raises(ExtractorUnavailable):
+            await world.run(source, adapter)
+    else:
+        await world.run(source, adapter)
+    assert len(adapter.calls) == len(old)
+    assert (await world.stalls())[skipped] == before
+
+
 # --- criterion 7: no fallback on an outage -------------------------------------------------------
 
 
@@ -475,6 +508,22 @@ async def test_a_lost_result_is_made_again(world: World) -> None:
     assert len(adapter.calls) == 1
     assert world.store.gets == []
     assert await world.rows(SNAPSHOT) == snapshot
+
+
+async def test_a_link_without_a_result_is_not_lost(world: World) -> None:
+    source = await world.source()
+    await world.add(source, "failed")
+    await world.add(source, "none", media_type=None)
+    adapter = Adapter(fails="corrupt")
+    await world.run(source, adapter)
+    assert sorted(row[0] for row in (await world.links()).values()) == ["failed", "no_extractor"]
+    snapshot = await world.rows(SNAPSHOT)
+
+    world.store.gets.clear()
+    await world.run(source, adapter)
+    assert await world.rows(SNAPSHOT) == snapshot
+    assert len(adapter.calls) == 1
+    assert world.store.gets == []
 
 
 @pytest.mark.parametrize("cause", ["changed", "limit", "blob", "service", "failure"])
