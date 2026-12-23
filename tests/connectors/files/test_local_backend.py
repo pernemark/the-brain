@@ -12,7 +12,14 @@ import pytest
 from brain.connectors.files import local_access
 from brain.connectors.files.backend import ShareBackend, open_backend
 from tests.connectors.files.acl_support import acl, set_acl
-from tests.connectors.files.backend_conformance import AccessConformance, Facts, ShareUnderTest
+from tests.connectors.files.backend_conformance import (
+    AccessConformance,
+    Facts,
+    PosixShare,
+    ShareUnderTest,
+    facts_of,
+)
+from tests.connectors.files.recorder import OsRecorder
 from tests.connectors.files.support import (
     OUTSIDE_CANARY,
     OUTSIDE_NAME,
@@ -71,13 +78,16 @@ def _oversize(monkeypatch: pytest.MonkeyPatch) -> None:
 
 class TestLocalBackend(AccessConformance):
     @pytest.fixture
-    def share(self, root: Path, outside: Path) -> ShareUnderTest:
+    def share(self, root: Path, outside: Path, recorder: OsRecorder) -> ShareUnderTest:
         src = source(root)
+
+        def chain() -> tuple[Facts, ...]:
+            return (*(_facts(p) for p in reversed(root.parents)), _facts(root))
 
         def opened() -> AbstractAsyncContextManager[ShareBackend]:
             return open_backend(src)
 
-        return ShareUnderTest(
+        return PosixShare(
             writer=LocalWriter(root),
             open=opened,
             handles=open_fds,
@@ -88,6 +98,9 @@ class TestLocalBackend(AccessConformance):
             escape_file=f"../{outside.name}/{OUTSIDE_NAME}",
             escape_file_id=os.lstat(outside / OUTSIDE_NAME).st_ino,
             can_deny=not is_root(),
+            node_key=facts_of,
+            root_chain=chain,
+            operations=lambda: len(recorder.calls),
             can_chown=is_root(),
             facts=lambda rel: _facts(root / rel, "file" if (root / rel).is_file() else "directory"),
             above=lambda: tuple(_facts(p) for p in reversed(root.parents)),

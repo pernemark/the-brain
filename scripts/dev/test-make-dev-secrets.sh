@@ -20,12 +20,12 @@ scratch="$work/tmp"
 mkdir "$scratch"
 run() { TMPDIR="$scratch" BRAIN_SECRETS_OUT="$1" "$script"; }
 
-private_files=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password)
+private_files=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password operator_token)
 certificates=(opensearch_ca.pem opensearch_server.pem opensearch_server_key.pem)
 readable_files=(opensearch_password "${certificates[@]}")
 files=("${private_files[@]}" "${readable_files[@]}")
 
-# Fresh run: exactly these files, five 0600 and four 0444 (M08-17), directory 0700; a second run
+# Fresh run: exactly these files, six 0600 and four 0444 (M08-17), directory 0700; a second run
 # changes nothing.
 out="$work/fresh/secrets"
 mkdir -p "$work/fresh"
@@ -212,6 +212,21 @@ esac
 mkdir -p "$work/other"
 run "$work/other/secrets" >/dev/null || fail "second fresh run failed"
 [ "$(cat "$work/other/secrets/smb_password")" != "$(cat "$out/smb_password")" ] || fail "smb_password is not random"
+
+# The console's operator token (M13-8): a form that the rule of operator_token.py accepts (its length and
+# its pattern are read from there), random, and new after it was deleted.
+rule="$here/../../src/brain/core/operator_token.py"
+least="$(sed -n 's/^MIN_TOKEN_LENGTH = \([0-9]*\)$/\1/p' "$rule")"
+form="$(sed -n 's/^_BEARER_FORM = re.compile(r"\(.*\)")$/\1/p' "$rule")"
+[ -n "$least" ] && [ -n "$form" ] || fail "the rule for a token was not found in operator_token.py"
+token="$(cat "$out/operator_token")"
+[ "${#token}" -ge "$least" ] || fail "operator_token is shorter than $least characters"
+printf '%s' "$token" | grep -Exq -- "$form" || fail "operator_token has not the form of a bearer token"
+[ "$(cat "$work/other/secrets/operator_token")" != "$token" ] || fail "operator_token is not random"
+rm "$out/operator_token"
+run "$out" >/dev/null || fail "run after deleting operator_token failed"
+[ -s "$out/operator_token" ] && [ "$(cat "$out/operator_token")" != "$token" ] || fail "operator_token was not made anew"
+[ "$(mode "$out/operator_token")" = 600 ] || fail "the new operator_token is not 0600"
 
 # A deleted file is recreated; the others are kept.
 keep="$(cat "$out/s3_access_key")"

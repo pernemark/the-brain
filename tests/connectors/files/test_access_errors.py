@@ -33,6 +33,7 @@ from brain.connectors.files.backend import (
 from brain.core.connector_api import ItemRef, PermissionEvidence, PermissionUnknown, Source
 from tests.connectors.files import support
 from tests.connectors.files.acl_support import acl, acl_supported, set_acl
+from tests.connectors.files.backend_conformance import posix
 from tests.connectors.files.support import file_id, write
 
 pytestmark = pytest.mark.anyio
@@ -120,7 +121,8 @@ def _src(root: Path) -> Source:
 
 async def _access(src: Source, ref: ItemRef) -> ItemAccess:
     async with open_backend(src) as backend:
-        return await backend.access(tuple(str(ref.path).split("/")), int(ref.external_id[4:]))
+        names = tuple(str(ref.path).split("/"))
+        return posix(await backend.access(names, int(ref.external_id[4:])))
 
 
 async def _unknown(src: Source, ref: ItemRef) -> None:

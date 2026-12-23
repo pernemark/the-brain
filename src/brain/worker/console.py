@@ -20,8 +20,9 @@ So the loop is never closed: once ``serve()`` was called, :func:`_serve` ends th
 4. :meth:`_End.now` logs ``console_stopped``, flushes and calls ``os._exit``.
 
 :data:`STOP_SECONDS` after uvicorn began to stop, a timer thread ends the process, whatever still
-waits. A secret that a connector reads on the event loop from a hung volume blocks the signals too:
-only the supervisor's SIGKILL ends that, so a deployment needs a stop time over ten seconds.
+waits, but not when the reader of the log hangs: it logs first, and blocks on that output too. A
+secret that a connector reads on the event loop from a hung volume blocks the signals. Only the
+supervisor's SIGKILL ends these two, so a deployment needs a stop time over ten seconds.
 
 Exit codes: 0 an orderly stop, with a hung store too; 1 an error, or the timer; 2 a refused start.
 Texts and records hold keys, codes and class names, never a value. uvicorn's own records hold the
@@ -105,8 +106,9 @@ class _End:
 
     def now(self, code: int) -> NoReturn:
         """The last record, then the end, with the event loop still open: a task that waits for a
-        hung store keeps its transaction until the process is gone. When the other thread is
-        already here and does not get on (a reader of the output that hangs), this one ends it."""
+        hung store keeps its transaction until the process is gone. The second thread that comes
+        here writes nothing and ends the process. It is no way out when a reader of the output
+        hangs: :meth:`late` logs before it comes here, and blocks on the same output."""
         try:
             if self._begun.acquire(blocking=False):
                 left = len(self.running())
@@ -148,7 +150,8 @@ async def _outcome(server: _Server) -> int:
         for number in SIGNALS:
             signal.signal(number, server.handle_exit)
         await server.serve()
-        return CLEAN
+        # uvicorn returns as usual when the app's lifespan fails at its end, and only notes it here.
+        return _crashed("LifespanFailed") if server.lifespan.should_exit else CLEAN
     except SystemExit:  # uvicorn's answer when the app or the listener does not start
         lifespan = getattr(server, "lifespan", None)
         started = lifespan is not None and not lifespan.should_exit

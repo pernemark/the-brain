@@ -29,14 +29,17 @@ good_template='
     "samba": {"cap_add":["CHOWN","FOWNER","SETUID","SETGID","DAC_OVERRIDE"],"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":["/etc/samba-dev/entrypoint.sh"],"image":"quay.io/samba.org/samba-server:v0.10","mem_limit":"536870912","networks":{"default":null},"secrets":[{"source":"smb_password","target":"/run/secrets/smb_password"}],"security_opt":["no-new-privileges:true"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/dev/samba","target":"/etc/samba-dev","read_only":true,"bind":{}},{"type":"volume","source":"samba-share","target":"/share","volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":445,"published":"1445","protocol":"tcp"}]},
     "spool-init": {"restart":"no","cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"bind","source":"@ROOT@/scripts/zoekt-indexer","target":"/etc/zoekt-indexer","read_only":true,"bind":{}}]},
     "tika": {"cap_drop":["ALL"],"cpus":2,"command":["true"],"entrypoint":null,"environment":{"JDK_JAVA_OPTIONS":"-Xmx256m"},"image":"apache/tika:4.3.0","mem_limit":"1073741824","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp:size=128m"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/dev/tika","target":"/etc/tika","read_only":true,"bind":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":9998,"published":"9998","protocol":"tcp"}]},
-    "worker": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"},{"source":"opensearch_password","target":"search_password"},{"source":"opensearch_ca","target":"search_ca.pem"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}}],"build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"migrate":{"condition":"service_completed_successfully"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"},"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
+    "worker": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres","BRAIN_GIT_MIRROR_DIR":"/data/git-mirrors","BRAIN_SOURCE_SECRETS_DIR":"/data/source-credentials"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"},{"source":"opensearch_password","target":"search_password"},{"source":"opensearch_ca","target":"search_ca.pem"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}},{"type":"volume","source":"source-credentials","target":"/data/source-credentials","read_only":true,"volume":{}}],"build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"migrate":{"condition":"service_completed_successfully"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"},"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
+    "console": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres","BRAIN_GIT_MIRROR_DIR":"/data/git-mirrors","BRAIN_OPERATOR_HTTP_HOST":"0.0.0.0","BRAIN_SOURCE_SECRETS_DIR":"/data/source-credentials"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"operator_token","target":"/run/secrets/operator_token"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"postgres":{"condition":"service_healthy"}},"init":true,"stop_grace_period":"15s","volumes":[{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}},{"type":"volume","source":"source-credentials","target":"/data/source-credentials","volume":{}}],"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":8081,"published":"8081","protocol":"tcp"}],"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
+    "operator-identity": {"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres","BRAIN_OPERATOR_IDENTITIES":"[\"operator\"]"},"image":"brain:dev","mem_limit":"268435456","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"postgres":{"condition":"service_healthy"}}},
+    "source-credentials-init": {"restart":"no","cap_add":["CHOWN","FOWNER"],"cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"brain:dev","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"volumes":[{"type":"volume","source":"source-credentials","target":"/data/source-credentials","volume":{}}]},
     "git-mirrors-init": {"restart":"no","cap_add":["CHOWN","FOWNER"],"cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"brain:dev","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"volumes":[{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}}]},
     "zoekt": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"536870912","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"volumes":[{"type":"volume","source":"zoekt-index","target":"/data/index","read_only":true,"volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":6070,"published":"6070","protocol":"tcp"}]},
     "zoekt-index": {"profiles":["tools"],"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{},"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"536870912","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"volumes":[{"type":"volume","source":"zoekt-index","target":"/data/index","volume":{}}]},
     "zoekt-indexer": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"group_add":["0"],"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"1073741824","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/zoekt-indexer","target":"/etc/zoekt-indexer","read_only":true,"bind":{}},{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"zoekt-index","target":"/data/index","volume":{}}],"depends_on":{"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}}
   },
-  "secrets": {"postgres_password":{"name":"brain_postgres_password","file":"@ROOT@/secrets/postgres_password"},"s3_access_key":{"name":"brain_s3_access_key","file":"@ROOT@/secrets/s3_access_key"},"s3_config":{"name":"brain_s3_config","file":"@ROOT@/secrets/s3_config.json"},"s3_secret_key":{"name":"brain_s3_secret_key","file":"@ROOT@/secrets/s3_secret_key"},"smb_password":{"name":"brain_smb_password","file":"@ROOT@/secrets/smb_password"},"opensearch_ca":{"name":"brain_opensearch_ca","file":"@ROOT@/secrets/opensearch_ca.pem"},"opensearch_password":{"name":"brain_opensearch_password","file":"@ROOT@/secrets/opensearch_password"},"opensearch_server":{"name":"brain_opensearch_server","file":"@ROOT@/secrets/opensearch_server.pem"},"opensearch_server_key":{"name":"brain_opensearch_server_key","file":"@ROOT@/secrets/opensearch_server_key.pem"}},
-  "volumes": {"git-mirrors":{"name":"brain_git-mirrors"},"opensearch-data":{"name":"brain_opensearch-data"},"postgres-data":{"name":"brain_postgres-data"},"s3-data":{"name":"brain_s3-data"},"samba-share":{"name":"brain_samba-share"},"zoekt-index":{"name":"brain_zoekt-index"},"zoekt-spool":{"name":"brain_zoekt-spool"}}
+  "secrets": {"postgres_password":{"name":"brain_postgres_password","file":"@ROOT@/secrets/postgres_password"},"s3_access_key":{"name":"brain_s3_access_key","file":"@ROOT@/secrets/s3_access_key"},"s3_config":{"name":"brain_s3_config","file":"@ROOT@/secrets/s3_config.json"},"s3_secret_key":{"name":"brain_s3_secret_key","file":"@ROOT@/secrets/s3_secret_key"},"smb_password":{"name":"brain_smb_password","file":"@ROOT@/secrets/smb_password"},"opensearch_ca":{"name":"brain_opensearch_ca","file":"@ROOT@/secrets/opensearch_ca.pem"},"opensearch_password":{"name":"brain_opensearch_password","file":"@ROOT@/secrets/opensearch_password"},"opensearch_server":{"name":"brain_opensearch_server","file":"@ROOT@/secrets/opensearch_server.pem"},"opensearch_server_key":{"name":"brain_opensearch_server_key","file":"@ROOT@/secrets/opensearch_server_key.pem"},"operator_token":{"name":"brain_operator_token","file":"@ROOT@/secrets/operator_token"}},
+  "volumes": {"git-mirrors":{"name":"brain_git-mirrors"},"opensearch-data":{"name":"brain_opensearch-data"},"postgres-data":{"name":"brain_postgres-data"},"s3-data":{"name":"brain_s3-data"},"source-credentials":{"name":"brain_source-credentials"},"samba-share":{"name":"brain_samba-share"},"zoekt-index":{"name":"brain_zoekt-index"},"zoekt-spool":{"name":"brain_zoekt-spool"}}
 }
 '
 good="$(printf '%s' "$good_template" | jq -c --arg root "$root" 'walk(if type == "string" then sub("^@ROOT@"; $root) else . end)')"
@@ -162,7 +165,7 @@ expect fail "tika adds any capability" "$(mutate '.services.tika.cap_add = ["CHO
 expect fail "brain adds SYS_ADMIN" "$(mutate '.services.brain.cap_add = ["SYS_ADMIN"]')" "brain: adds capability SYS_ADMIN"
 expect fail "spool-init adds CHOWN" "$(mutate '.services["spool-init"].cap_add = ["CHOWN"]')" "spool-init: adds capability CHOWN"
 expect pass "samba with a smaller cap_add" "$(mutate '.services.samba.cap_add = ["CHOWN"]')"
-for svc in tika samba zoekt-index brain s3-init migrate worker git-mirrors-init spool-init zoekt zoekt-indexer opensearch opensearch-secure; do
+for svc in tika samba zoekt-index brain s3-init migrate worker console operator-identity source-credentials-init git-mirrors-init spool-init zoekt zoekt-indexer opensearch opensearch-secure; do
   expect fail "$svc without cap_drop" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].cap_drop)')" "$svc: cap_drop does not include ALL"
   expect fail "$svc without no-new-privileges" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].security_opt)')" "$svc: no-new-privileges is not set"
 done
@@ -173,7 +176,7 @@ expect fail "security_opt label=disable" "$(mutate '.services["zoekt-indexer"].s
 expect fail "security_opt on a service that has none" "$(mutate '.services.zoekt.security_opt = ["seccomp=unconfined"]')" "zoekt: security_opt other than"
 expect fail "no-new-privileges false" "$(mutate '.services.samba.security_opt = ["no-new-privileges:false"]')" "samba: no-new-privileges is not set"
 expect fail "no-new-privileges spelt with =" "$(mutate '.services.tika.security_opt = ["no-new-privileges=true"]')" "tika: security_opt other than"
-for svc in brain s3-init migrate worker git-mirrors-init spool-init tika zoekt zoekt-index zoekt-indexer; do
+for svc in brain s3-init migrate worker console operator-identity source-credentials-init git-mirrors-init spool-init tika zoekt zoekt-index zoekt-indexer; do
   expect fail "$svc root file system writable" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].read_only)')" "$svc: root file system is not read-only"
 done
 expect fail "tika switched to the -full image" "$(mutate '.services.tika.image = "apache/tika:4.3.0-full"')" "tika: image is a -full variant"
@@ -232,7 +235,7 @@ expect fail "a local driver binding a host path" "$(mutate '.volumes["zoekt-inde
 expect fail "a volume of another project" "$(mutate '.volumes["zoekt-spool"].name = "other_zoekt-spool"')" "volume zoekt-spool: must be exactly"
 expect fail "an undeclared top-level volume key" "$(mutate '.volumes.scratch = {"name": "brain_scratch"}')" "volume scratch: not in the mount table"
 
-# The Git mirrors (M08-12): the worker and its init only.
+# The Git mirrors (M08-12): the worker, the console (M13-8) and the init only.
 mirrors_mount='{"type": "volume", "source": "git-mirrors", "target": "/data/git-mirrors", "volume": {}}'
 expect fail "zoekt-indexer mounts git-mirrors" "$(mutate ".services[\"zoekt-indexer\"].volumes += [$mirrors_mount]")" "zoekt-indexer: mount at /data/git-mirrors is not on its allowlist"
 expect fail "brain mounts git-mirrors read-only" "$(mutate ".services.brain.volumes = [$mirrors_mount + {\"read_only\": true}]")" "brain: mount at /data/git-mirrors"
@@ -240,6 +243,57 @@ expect fail "the worker without the mirrors" "$(mutate 'del(.services.worker.vol
 expect fail "git-mirrors-init mounts the spool too" "$(mutate '.services["git-mirrors-init"].volumes += [.services["spool-init"].volumes[0]]')" "git-mirrors-init: mount at /data/spool"
 expect fail "git-mirrors-init adds DAC_OVERRIDE" "$(mutate '.services["git-mirrors-init"].cap_add += ["DAC_OVERRIDE"]')" "git-mirrors-init: adds capability DAC_OVERRIDE"
 expect fail "git-mirrors-init with a port" "$(mutate '.services["git-mirrors-init"].ports = []')" "git-mirrors-init: key ports is not in its key set"
+
+# The console and the entered source credentials (M13-8): `console` writes them, `worker` reads them.
+credentials_mount='{"type": "volume", "source": "source-credentials", "target": "/data/source-credentials", "volume": {}}'
+for svc in brain zoekt-indexer migrate operator-identity; do
+  expect fail "$svc mounts source-credentials" "$(mutate ".services[\"$svc\"].volumes += [$credentials_mount]")" "$svc: mount at /data/source-credentials is not on its allowlist"
+  expect fail "$svc mounts source-credentials read-only" "$(mutate ".services[\"$svc\"].volumes += [$credentials_mount + {\"read_only\": true}]")" "$svc: mount at /data/source-credentials is not on its allowlist"
+done
+expect fail "source-credentials read-write in the worker" "$(mutate 'del(.services.worker.volumes[2].read_only)')" "worker: mount at /data/source-credentials is not on its allowlist"
+expect fail "source-credentials read-only in the console" "$(mutate '.services.console.volumes[1].read_only = true')" "console: mount at /data/source-credentials is not on its allowlist"
+expect fail "the console mounts the spool" "$(mutate '.services.console.volumes += [.services.worker.volumes[0]]')" "console: mount at /data/spool is not on its allowlist"
+expect fail "source-credentials-init adds DAC_OVERRIDE" "$(mutate '.services["source-credentials-init"].cap_add += ["DAC_OVERRIDE"]')" "source-credentials-init: adds capability DAC_OVERRIDE"
+expect fail "the console adds CHOWN" "$(mutate '.services.console.cap_add = ["CHOWN"]')" "console: adds capability CHOWN"
+operator_token='{"source": "operator_token", "target": "/run/secrets/operator_token"}'
+for svc in worker brain operator-identity migrate; do
+  expect fail "operator_token in $svc" "$(mutate ".services[\"$svc\"].secrets += [$operator_token]")" "$svc: secret operator_token is not on its allowlist"
+done
+for name in s3_access_key s3_secret_key opensearch_password opensearch_ca; do
+  expect fail "$name in the console" "$(mutate ".services.console.secrets += [{\"source\": \"$name\", \"target\": \"$name\"}]")" "console: secret $name is not on its allowlist"
+done
+expect fail "the console without its token" "$(mutate 'del(.services.console.secrets[1])')" "console: secret operator_token is missing"
+expect fail "the console on 0.0.0.0" "$(mutate '.services.console.ports[0].host_ip = "0.0.0.0"')" "console: port 8081 is not published on 127.0.0.1"
+expect fail "the console on all interfaces" "$(mutate 'del(.services.console.ports[0].host_ip)')" "console: port 8081 is not published on 127.0.0.1"
+expect fail "the console without a healthcheck" "$(mutate 'del(.services.console.healthcheck)')" "console: no healthcheck"
+expect fail "the console without a memory limit" "$(mutate 'del(.services.console.mem_limit)')" "console: no memory limit"
+
+# How it ends: only the console has `init` and a stop time, and exactly these.
+expect fail "the console without init" "$(mutate 'del(.services.console.init)')" "console: init is not what it must be"
+expect fail "the console with init false" "$(mutate '.services.console.init = false')" "console: init is not what it must be"
+expect fail "the console with another stop time" "$(mutate '.services.console.stop_grace_period = "10s"')" "console: stop_grace_period is not what it must be"
+expect fail "the console without a stop time" "$(mutate 'del(.services.console.stop_grace_period)')" "console: stop_grace_period is not what it must be"
+for value in true false; do
+  expect fail "init $value on the worker" "$(mutate ".services.worker.init = $value")" "worker: init is not what it must be"
+done
+expect fail "a stop time on the worker" "$(mutate '.services.worker.stop_grace_period = "15s"')" "worker: stop_grace_period is not what it must be"
+
+# What a connection test needs is equal in the worker and the console.
+for name in BRAIN_FETCH_ALLOW BRAIN_FETCH_CA_FILE BRAIN_LOCAL_ROOTS BRAIN_EMBEDDINGS_CREDENTIAL_REF BRAIN_GIT_TIMEOUT_SECONDS BRAIN_MAX_ITEM_BYTES brain_fetch_allow; do
+  for only in worker console; do
+    expect fail "$name in the $only only" "$(mutate ".services[\"$only\"].environment[\"$name\"] = \"1\"")" "worker and console: $name is not set equally in both"
+  done
+  expect fail "$name with two values" "$(mutate ".services.worker.environment[\"$name\"] = \"1\" | .services.console.environment[\"$name\"] = \"2\"")" "worker and console: $name is not set equally in both"
+  expect pass "$name with one value" "$(mutate ".services.worker.environment[\"$name\"] = \"1\" | .services.console.environment[\"$name\"] = \"1\"")"
+done
+expect fail "a shared setting without a value in one of them" "$(mutate '.services.worker.environment.BRAIN_FETCH_ALLOW = null')" "worker and console: BRAIN_FETCH_ALLOW is not set equally in both"
+expect fail "the worker without the credential directory" "$(mutate 'del(.services.worker.environment.BRAIN_SOURCE_SECRETS_DIR)')" "worker and console: BRAIN_SOURCE_SECRETS_DIR is not set equally in both"
+expect pass "a setting of the console alone" "$(mutate '.services.console.environment.BRAIN_OPERATOR_TIMEOUT_SECONDS = "15"')"
+
+# The one exception to the secret pattern is this name with this value.
+expect fail "BRAIN_SOURCE_SECRETS_DIR with another value" "$(mutate '(.services.worker, .services.console).environment.BRAIN_SOURCE_SECRETS_DIR = "x"')" "console: environment variable BRAIN_SOURCE_SECRETS_DIR looks like a secret"
+expect fail "BRAIN_SOURCE_SECRETS_DIR with a longer path" "$(mutate '(.services.worker, .services.console).environment.BRAIN_SOURCE_SECRETS_DIR += "/x"')" "worker: environment variable BRAIN_SOURCE_SECRETS_DIR looks like a secret"
+expect fail "BRAIN_OTHER_SECRETS_DIR with the path of the credentials" "$(mutate '.services.worker.environment.BRAIN_OTHER_SECRETS_DIR = "/data/source-credentials"')" "worker: environment variable BRAIN_OTHER_SECRETS_DIR looks like a secret"
 
 # Profiles (M08-12): a service under any profile is checked, given a configuration that holds it
 # (test-compose-config.sh renders one).
