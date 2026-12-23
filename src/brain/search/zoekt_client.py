@@ -20,6 +20,7 @@ from brain.config import Settings
 from brain.search import zoekt_answer_calc as answers
 from brain.search import zoekt_query_policy as query
 from brain.search.code_results import CodeLines
+from brain.search.code_selection_calc import Selection
 from brain.search.search_errors import CodeIndexRejected, CodeIndexUnavailable, SearchError
 
 CANDIDATE_BUDGET: Final = 500
@@ -113,10 +114,10 @@ class ZoektClient:
         """The time by which an exchange begun now must be over, in the event loop's clock."""
         return asyncio.get_running_loop().time() + QUERY_TIMEOUT + _TRANSFER_TIMEOUT
 
-    async def candidates(self, text: str, sources: Iterable[str]) -> list[answers.FileMatch]:
-        """The files that hold ``text`` in the repositories of ``sources``, in Zoekt's order, at
-        most ``CANDIDATE_BUDGET``. They are unverified, and the answer holds no content."""
-        body = {"Q": query.names_query(text, sources), "Opts": _options(CANDIDATE_BUDGET)}
+    async def candidates(self, text: str, selection: Selection) -> list[answers.FileMatch]:
+        """The files of ``selection`` that hold ``text``, in Zoekt's order, at most
+        ``CANDIDATE_BUDGET``. The answer holds no content."""
+        body = {"Q": query.names_query(text, selection), "Opts": _options(CANDIDATE_BUDGET)}
         return answers.file_matches(await self._call("/api/search", body), CANDIDATE_BUDGET)
 
     async def lines(
@@ -129,12 +130,17 @@ class ZoektClient:
         asked = {"Q": query.lines_query(text, file.repository, file.name), "Opts": options}
         return answers.matching_lines(await self._call("/api/search", asked, deadline), file)
 
+    async def served(self, sources: Iterable[str]) -> dict[str, frozenset[str]]:
+        """The repositories Zoekt holds for ``sources``, by name, each with the snapshots it
+        serves."""
+        answer = await self._call("/api/list", {"Q": query.restriction(sources)})
+        return answers.versions(answer)
+
     async def snapshots(self, source_id: UUID) -> dict[str, frozenset[str]]:
         """The repositories Zoekt holds for a source, by mirror key, each with the snapshots it
         serves."""
-        answer = await self._call("/api/list", {"Q": query.restriction([str(source_id)])})
         found: dict[str, frozenset[str]] = {}
-        for name, held in answers.versions(answer).items():
+        for name, held in (await self.served([str(source_id)])).items():
             parsed = query.parse_name(name)
             if parsed is not None and parsed[0] == source_id:
                 found[parsed[1]] = held

@@ -1,7 +1,7 @@
 """The SQL of the code index: the live files of a repository, and the manifest that says which
 asset revision each file of a snapshot is (``docs/work/M08-5.md`` decision 4).
 
-Nothing here decides access. A hit is mapped only by the whole key ``(source, repository,
+Nothing here decides access. A file is mapped only by the whole key ``(source, repository,
 snapshot, path)``. Except where a function says that it runs in the caller's transaction, each is
 one short transaction of its own.
 """
@@ -45,8 +45,8 @@ _ROWS = (
     "WHERE source_id = %s AND repo_key = %s AND snapshot = %s"
 )
 _UPSERT = (
-    "INSERT INTO code_index_snapshots (source_id, repo_key, snapshot, created_at) "
-    "VALUES (%s, %s, %s, clock_timestamp()) ON CONFLICT (source_id, repo_key, snapshot) "
+    "INSERT INTO code_index_snapshots (source_id, repo_key, snapshot, created_at, files) "
+    "VALUES (%s, %s, %s, clock_timestamp(), %s) ON CONFLICT (source_id, repo_key, snapshot) "
     "DO UPDATE SET created_at = excluded.created_at"
 )
 _FORGET = "DELETE FROM code_index_files WHERE source_id = %s AND repo_key = %s AND snapshot = %s"
@@ -61,26 +61,38 @@ _RETAIN = (
     "WHERE source_id = %(source)s AND repo_key = %(repo)s "
     "ORDER BY created_at DESC, snapshot LIMIT %(kept)s)"
 )
-_MAPPED = (
-    "SELECT k.position, f.asset_id, f.revision_id "
-    "FROM unnest(%s::uuid[], %s::text[], %s::char(64)[], %s::text[]) "
-    "WITH ORDINALITY AS k (source_id, repo_key, snapshot, path, position) "
+_SERVED = (
+    "SELECT k.source_id, k.repo_key, k.snapshot, s.files, f.path, f.asset_id, f.revision_id "
+    "FROM unnest(%s::uuid[], %s::text[], %s::char(64)[]) AS k (source_id, repo_key, snapshot) "
+    "JOIN code_index_snapshots s ON s.source_id = k.source_id AND s.repo_key = k.repo_key "
+    "AND s.snapshot = k.snapshot "
     "JOIN code_index_files f ON f.source_id = k.source_id AND f.repo_key = k.repo_key "
-    "AND f.snapshot = k.snapshot AND f.path = k.path"
+    "AND f.snapshot = k.snapshot"
 )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class FileKey:
-    """What a hit names: all four parts come from that hit alone. ``path`` is escaped."""
+class SnapshotKey:
+    """One snapshot of one repository."""
 
     source_id: UUID
     repo_key: str
     snapshot: str
-    path: str
 
     def __repr__(self) -> str:
-        return "<FileKey>"
+        return "<SnapshotKey>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Manifest:
+    """What the archive of a snapshot held: the asset and revision of each path that still has a
+    row, and the number of files archived."""
+
+    files: int
+    rows: dict[str, tuple[UUID, UUID]]
+
+    def __repr__(self) -> str:
+        return "<Manifest>"
 
 
 async def repositories(conn: Conn, source_id: UUID) -> set[str]:
@@ -136,7 +148,7 @@ async def write(
     """In the caller's transaction: make ``snapshot``, with ``files``, the newest manifest of the
     repository, and delete all but the two newest."""
     key = (source_id, repo_key, snapshot)
-    await conn.execute(_UPSERT.encode(), key)
+    await conn.execute(_UPSERT.encode(), (*key, len(files)))
     await conn.execute(_FORGET.encode(), key)
     columns = (
         [file.escaped for file in files],
@@ -156,19 +168,22 @@ async def forget(conn: Conn, source_id: UUID, repo_key: str) -> None:
     )
 
 
-async def mapped(conn: Conn, keys: Sequence[FileKey]) -> list[tuple[UUID, UUID] | None]:
-    """For each key its ``(asset, revision)``, or ``None`` when no manifest holds it. Reads on the
-    given connection only."""
+async def served(conn: Conn, keys: Sequence[SnapshotKey]) -> dict[SnapshotKey, Manifest]:
+    """The manifests of exactly these snapshots, by path as the archive names it. One that does
+    not exist, or lost every row, is left out. Reads on the given connection only."""
     if not keys:
-        return []
+        return {}
     columns = (
         [key.source_id for key in keys],
         [key.repo_key for key in keys],
         [key.snapshot for key in keys],
-        [key.path for key in keys],
     )
-    cursor = await conn.execute(_MAPPED.encode(), columns)
-    found: list[tuple[UUID, UUID] | None] = [None] * len(keys)
-    for position, asset_id, revision_id in await cursor.fetchall():
-        found[position - 1] = (UUID(str(asset_id)), UUID(str(revision_id)))
+    cursor = await conn.execute(_SERVED.encode(), columns)
+    found: dict[SnapshotKey, Manifest] = {}
+    async for source_id, repo_key, snapshot, files, path, asset_id, revision_id in cursor:
+        key = SnapshotKey(UUID(str(source_id)), repo_key, snapshot)
+        manifest = found.setdefault(key, Manifest(files, {}))
+        name = items.name_of(path)
+        if name is not None:
+            manifest.rows[name] = (UUID(str(asset_id)), UUID(str(revision_id)))
     return found

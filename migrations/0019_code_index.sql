@@ -14,16 +14,21 @@ CREATE TABLE code_index_snapshots (
     repo_key text NOT NULL,
     snapshot char(64) NOT NULL,
     created_at timestamptz NOT NULL,
+    files integer NOT NULL,
     PRIMARY KEY (source_id, repo_key, snapshot),
     CONSTRAINT code_index_snapshots_source_fk FOREIGN KEY (source_id)
         REFERENCES sources (id) ON DELETE CASCADE,
     CONSTRAINT code_index_snapshots_repo_key_check CHECK (repo_key ~ '^r[1-9][0-9]{0,18}$'),
-    CONSTRAINT code_index_snapshots_snapshot_hex CHECK (snapshot ~ '^[0-9a-f]{64}$')
+    CONSTRAINT code_index_snapshots_snapshot_hex CHECK (snapshot ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT code_index_snapshots_files_check CHECK (files >= 1)
 );
 COMMENT ON TABLE code_index_snapshots IS
     'The archives of a repository given to the code index, the newest and the one before it.';
 COMMENT ON COLUMN code_index_snapshots.created_at IS
     'When the snapshot was last given to the indexer; a snapshot used again counts as the newest.';
+COMMENT ON COLUMN code_index_snapshots.files IS
+    'The number of files archived. With fewer rows in code_index_files (a cascade) the shard holds '
+    'files that nothing names.';
 
 CREATE TABLE code_index_files (
     source_id uuid NOT NULL,

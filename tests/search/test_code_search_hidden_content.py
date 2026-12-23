@@ -44,7 +44,7 @@ def asked_for_lines(tapped: q.Tapped) -> list[str]:
     """The files whose lines were asked for."""
     return [
         match["FileName"]
-        for done in tapped.exchanges[1:]
+        for done in tapped.of("/api/search")[1:]
         for match in done.answer["Result"]["Files"] or []
     ]
 
@@ -64,7 +64,7 @@ async def test_a_large_hidden_file_is_not_noticed(zoekt: CodeWorld) -> None:
         tapped = q.Tapped()
         found = await zoekt.find(text, source, transport=tapped)
         assert serialise(found) == serialise(alone[text])
-        assert len(tapped.exchanges[0].received) < 5000
+        assert len(tapped.of("/api/search")[0].received) < 5000
         assert set(asked_for_lines(tapped)) <= {"numbers.txt"}
     # The one who may see it has it, with lines, although every second byte matches.
     (hit,) = (await zoekt.find("0,0,0", source, who=q.bob())).hits
@@ -121,8 +121,13 @@ async def test_a_large_ordinary_hidden_corpus_changes_nothing(zoekt: CodeWorld) 
     found = await zoekt.find("self", source, transport=tapped)
     assert serialise(found) == serialise(alone)
     assert asked_for_lines(tapped) == ["mine.py"]
-    names = tapped.exchanges[0]
-    assert len(names.answer["Result"]["Files"]) == 241
+    names = tapped.of("/api/search")[0]
+    assert len(names.answer["Result"]["Files"]) == 1
+    # For the one who may see them all, the names alone stay far below the bound.
+    tapped = q.Tapped()
+    assert (await zoekt.find("self", source, who=q.bob(), limit=1, transport=tapped)).more
+    names = tapped.of("/api/search")[0]
+    assert len(names.answer["Result"]["Files"]) == 240
     assert len(names.received) < MAX_RESPONSE_BYTES // 2
 
 
@@ -159,22 +164,23 @@ async def scripted_pair(code: CodeWorld) -> tuple[UUID, dict[str, Any], dict[str
 
 
 def then(names: dict[str, Any], lines: httpx.Response) -> q.Tapped:
-    """A Zoekt that gives ``names`` to the first request and ``lines`` to every other."""
+    """A Zoekt that gives ``names`` to the first search and ``lines`` to every other."""
     first = [httpx.Response(200, content=json.dumps(names))]
-    return q.Tapped(lambda _: first.pop() if first else lines)
+    listed = {file["Repository"]: file["Version"] for file in names["Result"]["Files"]}
+    return c.searching(listed, lambda _: first.pop() if first else lines)
 
 
 async def test_lines_are_asked_for_verified_files_only(code: CodeWorld) -> None:
     source, hidden, mine = await scripted_pair(code)
     tapped = c.scripted(c.answer(hidden, mine))
     assert len((await code.find("needle", source, transport=tapped)).hits) == 1
-    names, lines = tapped.exchanges
+    names, lines = tapped.of("/api/search")
     assert "ChunkMatches" not in names.request["Opts"]
     assert "mine" in lines.request["Q"]
     assert "hidden" not in lines.request["Q"]
     only = c.scripted(c.answer(hidden))
     assert await code.find("needle", source, transport=only) == EMPTY
-    assert len(only.exchanges) == 1
+    assert only.of("/api/search") == []  # nothing to ask for
 
 
 async def test_a_failure_while_lines_are_read_is_one_fixed_error(code: CodeWorld) -> None:
@@ -202,4 +208,20 @@ async def test_lines_of_another_version_are_not_shown(code: CodeWorld) -> None:
         tapped = then(c.answer(mine), httpx.Response(200, json=c.answer(other)))
         found = await code.find("needle", source, transport=tapped)
         assert (found.hits, found.more) == ((), False)
-        assert len(tapped.exchanges) == 2
+        assert len(tapped.of("/api/search")) == 2
+
+
+async def test_a_file_without_lines_is_not_counted_as_more(code: CodeWorld) -> None:
+    source, _, mine = await scripted_pair(code)
+    await code.repository(source, 3, {b"other.txt": b"needle\n"})
+    await code.run(source, c.scripted())
+    other = c.file_match(
+        c.repository_name(source, 3), await code.newest(source, 3) or "", "other.txt"
+    )
+    for lines, more in (([mine], False), ([mine, other], True)):
+        tapped = then(c.answer(mine, other), httpx.Response(200, json=c.answer(*lines)))
+        found = await code.find("needle", source, limit=1, transport=tapped)
+        assert ([hit.asset.path for hit in found.hits], found.more) == (
+            ["acme/widgets/mine.txt"],
+            more,
+        )

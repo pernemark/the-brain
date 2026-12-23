@@ -137,8 +137,28 @@ async def test_each_hidden_case_answers_like_no_match(
     assert CANARY not in records()
 
 
+async def test_a_hidden_file_zoekt_was_not_asked_for_leaves_no_trace(
+    code: CodeWorld, records: Callable[[], str]
+) -> None:
+    source = await code.source()
+    await code.repository(source, 1, {b"a.txt": b"needle\n"})
+    path = b"%s.txt" % canary(1)
+    await code.repository(source, 2, {path: b"needle\n"}, principals=(BOB,))
+    await code.run(source, c.scripted())
+    offered = [
+        c.file_match(c.repository_name(source, repo), await code.newest(source, repo) or "", name)
+        for repo, name in ((1, "a.txt"), (1, path.decode()), (2, path.decode()))
+    ]
+    found = await code.find("needle", source, transport=c.scripted(c.answer(*offered)))
+    assert [hit.asset.path for hit in found.hits] == ["acme/widgets/a.txt"]
+    assert CANARY not in serialise(found) + records()
+
+
 async def test_failures_of_zoekt_leak_nothing(code: CodeWorld, records: Callable[[], str]) -> None:
     source = await code.source()
+    await code.repository(source, 1, {b"a.txt": b"needle\n"})
+    await code.run(source, c.scripted())
+    served = {c.repository_name(source, 1): await code.newest(source, 1) or ""}
     mark = CANARY.encode()
 
     def down(_: httpx.Request) -> httpx.Response:
@@ -155,9 +175,12 @@ async def test_failures_of_zoekt_leak_nothing(code: CodeWorld, records: Callable
         ],
     }
     for expected, given in handlers.items():
-        for handler in given:
+        # From the first list call on, and from the first search on.
+        transports: list[httpx.AsyncBaseTransport] = [c.failing(handler) for handler in given]
+        transports += [c.searching(served, handler).inner for handler in given]
+        for transport in transports:
             with pytest.raises(expected) as caught:
-                await code.find("needle", source, transport=c.failing(handler))
+                await code.find("needle", source, transport=transport)
             assert str(caught.value) == expected.text
             assert caught.value.__cause__ is None
             assert caught.value.__context__ is None

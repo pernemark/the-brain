@@ -2,7 +2,8 @@
 
 A caller's text is only ever a literal. Zoekt unquotes a quoted string and then parses it as a
 regular expression, so :func:`literal` first escapes what is special to a regular expression, then
-what is special inside the quotes. The rest of a query is built here from source ids alone.
+what is special inside the quotes. The rest of a query is built here, from
+source ids, repository names of our own form, and paths escaped in the same way.
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Final
 from uuid import UUID
+
+from brain.search.code_selection_calc import Selection
 
 MAX_QUERY_CHARS: Final = 512
 SNAPSHOT: Final = r"[0-9a-f]{64}"
@@ -70,19 +73,35 @@ def restriction(sources: Iterable[str]) -> str:
     return f"r:^brain-({'|'.join(names)})-r[0-9]+$"
 
 
-def names_query(text: str, sources: Iterable[str]) -> str:
-    """The query for the files that hold ``text``, which :func:`accepts`, in the repositories of
-    ``sources``. ``type:filename`` makes Zoekt give their names and nothing of their content."""
-    return f"type:filename {literal(text)} case:auto {restriction(sources)}"
+def _repositories(names: Iterable[str]) -> str:
+    """The atom that matches exactly the repositories ``names``, at least one."""
+    found = sorted(names)
+    if not found or any(NAME.fullmatch(name) is None for name in found):
+        raise ValueError("a repository name is not valid")
+    return f"r:^({'|'.join(found)})$"
+
+
+def _files(paths: Iterable[str]) -> str:
+    """The group that matches exactly the files ``paths``.
+
+    ``\\A`` and ``\\z``, because Zoekt reads ``^`` and ``$`` as the ends of a line and a path may
+    hold a newline. It is a group of its own, so that ``case:yes`` keeps the paths exact without
+    changing how the text matches."""
+    return f"(file:{_quoted(rf'\A(?:{"|".join(map(_escaped, paths))})\z')} case:yes)"
+
+
+def names_query(text: str, selection: Selection) -> str:
+    """The query for the files of ``selection``, which is not empty, that hold ``text``, which
+    :func:`accepts`. ``type:filename`` makes Zoekt give their names and nothing of their
+    content."""
+    parts = [_repositories(selection.whole)] if selection.whole else []
+    parts += [f"({_repositories([name])} {_files(paths)})" for name, paths in selection.included]
+    parts += [f"({_repositories([name])} -{_files(paths)})" for name, paths in selection.excluded]
+    if not parts:
+        raise ValueError("a selection is empty")
+    return f"type:filename {literal(text)} case:auto ({' or '.join(parts)})"
 
 
 def lines_query(text: str, repository: str, path: str) -> str:
-    """The query for the matches of ``text`` in the one file ``path`` of ``repository``.
-
-    ``\\A`` and ``\\z``, because Zoekt reads ``^`` and ``$`` as the ends of a line and a path may
-    hold a newline. The file has its own group, so that ``case:yes`` keeps the path exact without
-    changing how ``text`` matches."""
-    if NAME.fullmatch(repository) is None:
-        raise ValueError("a repository name is not valid")
-    exact = _quoted(rf"\A{_escaped(path)}\z")
-    return f"{literal(text)} case:auto (file:{exact} case:yes) r:^{repository}$"
+    """The query for the matches of ``text`` in the one file ``path`` of ``repository``."""
+    return f"{literal(text)} case:auto {_files([path])} {_repositories([repository])}"

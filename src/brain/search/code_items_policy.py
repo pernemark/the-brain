@@ -107,6 +107,13 @@ def archive_name(path: bytes) -> str | None:
         return None
 
 
+def name_of(escaped: str) -> str | None:
+    """The archive name of the file whose ``E(path)`` is ``escaped``, or ``None`` when there is
+    none."""
+    path = _unescape(escaped)
+    return None if path is None or escape(path) != escaped else archive_name(path)
+
+
 def _padded(size: int) -> int:
     return -(-size // _BLOCK) * _BLOCK
 

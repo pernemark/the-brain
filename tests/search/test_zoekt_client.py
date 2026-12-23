@@ -20,6 +20,7 @@ from brain.search import zoekt_answer_calc as answers
 from brain.search import zoekt_client
 from brain.search import zoekt_query_policy as query
 from brain.search.code_results import CodeLines
+from brain.search.code_selection_calc import Selection
 from brain.search.search_errors import CodeIndexRejected, CodeIndexUnavailable, SearchError
 from brain.search.zoekt_client import ZoektClient
 from tests.search import code_support as c
@@ -30,6 +31,7 @@ SETTINGS = Settings(zoekt_url="http://127.0.0.1:1")
 SOURCE = UUID(int=9)
 NAME = c.repository_name(SOURCE, 1)
 SNAPSHOT = "a" * 64
+SELECTION = Selection((NAME,), (), ())
 CANARY = "LEAK-CANARY-001"
 
 
@@ -214,7 +216,7 @@ def test_another_form_is_refused_as_a_whole(case: str) -> None:
 async def search(transport: httpx.AsyncBaseTransport) -> list[answers.FileMatch]:
     client = ZoektClient(SETTINGS, transport)
     try:
-        return await client.candidates("needle", [str(SOURCE)])
+        return await client.candidates("needle", SELECTION)
     finally:
         await client.aclose()
 
@@ -233,7 +235,7 @@ async def test_the_request() -> None:
     (sent,) = tapped.exchanges
     assert (sent.method, sent.path) == ("POST", "/api/search")
     assert sent.request == {
-        "Q": query.names_query("needle", [str(SOURCE)]),
+        "Q": query.names_query("needle", SELECTION),
         "Opts": {"MaxDocDisplayCount": 500, **LIMITS},
     }
 
@@ -269,7 +271,7 @@ async def test_only_the_repositories_of_the_source_are_listed() -> None:
 async def test_an_unset_url_makes_no_request() -> None:
     client = ZoektClient(Settings())
     with pytest.raises(CodeIndexUnavailable):
-        await client.candidates("needle", [str(SOURCE)])
+        await client.candidates("needle", SELECTION)
     await client.aclose()
 
 

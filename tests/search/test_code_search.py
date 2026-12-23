@@ -3,13 +3,13 @@ through the real indexer and server. Real PostgreSQL and Git mirrors; synthetic 
 
 from __future__ import annotations
 
-import io
-import tarfile
+import json
 from dataclasses import fields, replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
 
 from brain.connectors.github import git_path_policy as github
@@ -22,10 +22,9 @@ from brain.search import code_search
 from brain.search.code_items_policy import snapshot_id
 from brain.search.code_results import CodeHit, CodeLines, CodeResults
 from brain.search.code_search import MAX_LIMIT
-from brain.search.code_spool import Spool
-from brain.search.zoekt_client import CANDIDATE_BUDGET
 from tests.search import code_support as c
 from tests.search import query_support as q
+from tests.search.code_bulk import spool_archive
 from tests.search.code_support import CodeWorld
 from tests.search.support import ALICE, BOB
 
@@ -65,18 +64,6 @@ class Verified:
     @property
     def assets(self) -> list[UUID]:
         return [hit.asset_id for hit in self.hits]
-
-
-async def spool_archive(code: CodeWorld, name: str, snapshot: str, files: dict[str, bytes]) -> None:
-    """Give the real indexer an archive no job made."""
-    with Spool(code.spool).draft(name) as draft:
-        with tarfile.open(fileobj=draft.file, mode="w") as archive:
-            for path, content in files.items():
-                entry = tarfile.TarInfo(path)
-                entry.size = len(content)
-                archive.addfile(entry, io.BytesIO(content))
-        await draft.sync()
-        draft.publish(f"{snapshot}.tar")
 
 
 # --- the whole way -------------------------------------------------------------------------------
@@ -250,11 +237,15 @@ async def test_a_hit_that_cannot_be_mapped_is_dropped_before_verification(
         c.file_match("a.txt", snapshot, "a.txt"),
     ]
     seen = Verified(monkeypatch)
-    assert await code.find("needle", source, transport=c.scripted(c.answer(*found))) == EMPTY
-    assert seen.hits == []
+    served = {name: snapshot, other: foreign, name + "2": snapshot, name + "\n": snapshot}
+    whole = c.scripted(c.answer(*found), served)
+    assert await code.find("needle", source, transport=whole) == EMPTY
+    assert seen.assets == [made[b"a.txt"]]  # for the selection, and no candidate
+    seen.hits.clear()
     found.append(c.file_match(name, snapshot, "a.txt"))
-    results = await code.find("needle", source, transport=c.scripted(c.answer(*found)))
-    assert ids(results) == seen.assets == [made[b"a.txt"]]
+    results = await code.find("needle", source, transport=c.scripted(c.answer(*found), served))
+    assert ids(results) == [made[b"a.txt"]]
+    assert seen.assets == [made[b"a.txt"]] * 2
 
 
 async def test_identical_files_in_two_sources_map_to_their_own_assets(code: CodeWorld) -> None:
@@ -296,11 +287,13 @@ async def test_a_file_offered_twice_is_one_result(code: CodeWorld) -> None:
 @pytest.mark.parametrize("text", [*PROBES, "x) (r:^brain", '\\" r:.* "'])
 async def test_a_text_never_changes_the_restriction(code: CodeWorld, text: str) -> None:
     source = await code.source()
-    tapped = c.scripted()
+    await code.repository(source, 1, {b"a.txt": b"needle\n"})
+    name = c.repository_name(source, 1)
+    tapped = c.scripted(listed={name: await indexed(code, source)})
     await code.find(text, source, transport=tapped)
-    (sent,) = tapped.exchanges
+    (sent,) = tapped.of("/api/search")
     query = sent.request["Q"]
-    head, tail = "type:filename ", f" case:auto r:^brain-({source})-r[0-9]+$"
+    head, tail = "type:filename ", f" case:auto (r:^({name})$)"
     assert query.startswith(head)
     assert query.endswith(tail)
     atom = query.removeprefix(head).removesuffix(tail)
@@ -345,7 +338,7 @@ async def test_a_bad_limit_is_refused_first(code: CodeWorld, limit: object) -> N
 async def test_the_restriction_is_that_of_the_query_filter(
     code: CodeWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Not that of the scope as it came in, and it also decides which hits are mapped."""
+    """Not that of the scope as it came in, and it also decides which repositories are asked."""
     source, other = await code.source(), await code.source()
     await code.repository(source, 1, {b"a.txt": b"needle\n"})
     snapshot = await indexed(code, source)
@@ -360,7 +353,8 @@ async def test_the_restriction_is_that_of_the_query_filter(
     match = c.file_match(c.repository_name(source, 1), snapshot, "a.txt")
     tapped = c.scripted(c.answer(match))
     assert await code.find("needle", source, other, transport=tapped) == EMPTY
-    assert tapped.exchanges[0].request["Q"].endswith(f"r:^brain-({other})-r[0-9]+$")
+    (sent,) = tapped.exchanges  # the list, and no search
+    assert (sent.path, sent.request["Q"]) == ("/api/list", f"r:^brain-({other})-r[0-9]+$")
 
 
 # --- limits --------------------------------------------------------------------------------------
@@ -416,13 +410,20 @@ async def test_limit_and_more_count_verified_hits(
         assert found.fresh_until is not None
 
 
-async def test_invisible_files_beyond_the_budget_reveal_nothing(code: CodeWorld) -> None:
+async def test_a_file_behind_600_invisible_ones_is_found(code: CodeWorld) -> None:
+    """Zoekt is asked for that file only (criterion 14 has this on real Zoekt)."""
     source, made = await scripted_files(code, *[BOB] * 600, ALICE)
-    whole = await offer(code, source, 601)
-    found = await code.find("needle", source, transport=whole)
-    assert found == EMPTY  # the visible file is past the budget
-    reachable = c.answer(*whole.exchanges[0].answer["Result"]["Files"][-CANDIDATE_BUDGET:])
-    found = await code.find("needle", source, transport=c.scripted(reachable))
+    snapshot, name = await code.newest(source, 1), c.repository_name(source, 1)
+    assert snapshot is not None
+
+    def answered(request: httpx.Request) -> httpx.Response:
+        asked = json.loads(request.content)["Q"]
+        files = [f"{n:04d}" for n in range(601) if f"{n:04d}" in asked]
+        return httpx.Response(
+            200, json=c.answer(*(c.file_match(name, snapshot, path) for path in files[:500]))
+        )
+
+    found = await code.find("needle", source, transport=c.searching({name: snapshot}, answered))
     assert ids(found) == [made[-1]]
     assert not found.more
 

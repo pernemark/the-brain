@@ -7,6 +7,7 @@ from uuid import UUID
 import pytest
 
 from brain.search import zoekt_query_policy as query
+from brain.search.code_selection_calc import Selection
 
 SOURCE = UUID("0a1b2c3d-0000-4000-8000-00000000000f")
 NAME = f"brain-{SOURCE}-r7"
@@ -95,15 +96,25 @@ def test_the_restriction_is_built_from_canonical_ids_only() -> None:
 
 
 def test_the_query_for_names() -> None:
-    found = query.names_query("r:.*", [str(SOURCE)])
-    assert found == rf'type:filename "r:\\.\\*" case:auto r:^brain-({SOURCE})-r[0-9]+$'
+    one, two, three = (query.repository_name(SOURCE, f"r{n}") for n in (1, 2, 3))
+    text = r'type:filename "r:\\.\\*" case:auto'
+    assert query.names_query("r:.*", Selection((two, one), (), ())) == f"{text} (r:^({one}|{two})$)"
+    parts = Selection((one,), ((two, ("a.b", 'x"')),), ((three, ("|",)),))
+    whole = f"r:^({one})$"
+    included = rf'(r:^({two})$ (file:"\\A(?:a\\.b|x\")\\z" case:yes))'
+    excluded = rf'(r:^({three})$ -(file:"\\A(?:\\|)\\z" case:yes))'
+    assert query.names_query("r:.*", parts) == f"{text} ({whole} or {included} or {excluded})"
+    with pytest.raises(ValueError, match="selection"):
+        query.names_query("a", Selection((), (), ()))
+    with pytest.raises(ValueError, match="repository name"):
+        query.names_query("a", Selection((one + "|.*",), (), ()))
 
 
 def test_the_query_for_the_lines_of_one_file() -> None:
     name = query.repository_name(SOURCE, "r1")
     found = query.lines_query("a.b", name, 'x) "or" r:.*')
-    exact = r'''"\\Ax\\) \"or\" r:\\.\\*\\z"'''
-    assert found == (rf'"a\\.b" case:auto (file:{exact} case:yes) r:^{name}$')
+    exact = r'''"\\A(?:x\\) \"or\" r:\\.\\*)\\z"'''
+    assert found == rf'"a\\.b" case:auto (file:{exact} case:yes) r:^({name})$'
     for refused in (name + "\n", ".*", name + "|.*"):
         with pytest.raises(ValueError, match="repository name"):
             query.lines_query("a", refused, "a")

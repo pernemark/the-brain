@@ -300,14 +300,35 @@ def listing(repositories: dict[str, str]) -> dict[str, Any]:
 
 
 def scripted(found: dict[str, Any] | None = None, listed: dict[str, str] | None = None) -> q.Tapped:
-    """A Zoekt that gives these answers, and records what it is asked."""
+    """A Zoekt that gives these answers, and records what it is asked. Unless told what it lists,
+    it lists the repositories of the files it gives, each at the first version."""
+    if listed is None:
+        listed = {}
+        for file in ((found or answer())["Result"]["Files"]) or []:
+            if isinstance(file, dict) and isinstance(file.get("Repository"), str):
+                listed.setdefault(file["Repository"], file.get("Version", ""))
+    served = listing(listed)
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/list":
-            return httpx.Response(200, content=json.dumps(listing(listed or {})))
+            return httpx.Response(200, content=json.dumps(served))
         return httpx.Response(200, content=json.dumps(found or answer()))
 
     return q.Tapped(handle)
+
+
+def searching(
+    listed: dict[str, str], handler: Callable[[httpx.Request], httpx.Response]
+) -> q.Tapped:
+    """A Zoekt that serves ``listed``, and answers each search by ``handler``."""
+    served = json.dumps(listing(listed))
+    return q.Tapped(
+        lambda request: (
+            httpx.Response(200, content=served)
+            if request.url.path == "/api/list"
+            else handler(request)
+        )
+    )
 
 
 def failing(handler: Callable[[httpx.Request], httpx.Response]) -> httpx.MockTransport:
