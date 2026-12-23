@@ -293,7 +293,7 @@ def answer(*files: Any) -> dict[str, Any]:
 
 def listing(repositories: dict[str, str]) -> dict[str, Any]:
     repos = [
-        {"Repository": {"Name": name, "Branches": [{"Name": "brain", "Version": version}]}}
+        {"Repository": {"Name": name, "Branches": [{"Name": version, "Version": version}]}}
         for name, version in repositories.items()
     ]
     return {"List": {"Repos": repos, "ReposMap": {}, "Crashes": 0}}

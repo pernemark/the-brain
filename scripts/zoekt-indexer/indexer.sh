@@ -126,7 +126,9 @@ process() {
     *)
       snapshot="${req%.tar}"
       snapshot="${snapshot##*.}"
-      timeout 600 zoekt-archive-index -incremental=false -disable_ctags -name "$base" -branch brain \
+      # The branch is the snapshot too, so that a search can name the snapshot (M08-5): shards of an
+      # older one, left by an interrupted replacement, are then never read.
+      timeout 600 zoekt-archive-index -incremental=false -disable_ctags -name "$base" -branch "$snapshot" \
         -commit "$snapshot" -index "$INDEX" "$path" >/dev/null 2>&1
       status=$?
       drop "$path"

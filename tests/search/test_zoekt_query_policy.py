@@ -7,7 +7,6 @@ from uuid import UUID
 import pytest
 
 from brain.search import zoekt_query_policy as query
-from brain.search.code_selection_calc import Selection
 
 SOURCE = UUID("0a1b2c3d-0000-4000-8000-00000000000f")
 NAME = f"brain-{SOURCE}-r7"
@@ -95,26 +94,30 @@ def test_the_restriction_is_built_from_canonical_ids_only() -> None:
             query.restriction(bad)
 
 
+A, B = "a" * 64, "b" * 64
+
+
 def test_the_query_for_names() -> None:
-    one, two, three = (query.repository_name(SOURCE, f"r{n}") for n in (1, 2, 3))
+    one, two = (query.repository_name(SOURCE, f"r{n}") for n in (1, 2))
     text = r'type:filename "r:\\.\\*" case:auto'
-    assert query.names_query("r:.*", Selection((two, one), (), ())) == f"{text} (r:^({one}|{two})$)"
-    parts = Selection((one,), ((two, ("a.b", 'x"')),), ((three, ("|",)),))
-    whole = f"r:^({one})$"
-    included = rf'(r:^({two})$ (file:"\\A(?:a\\.b|x\")\\z" case:yes))'
-    excluded = rf'(r:^({three})$ -(file:"\\A(?:\\|)\\z" case:yes))'
-    assert query.names_query("r:.*", parts) == f"{text} ({whole} or {included} or {excluded})"
-    with pytest.raises(ValueError, match="selection"):
-        query.names_query("a", Selection((), (), ()))
-    with pytest.raises(ValueError, match="repository name"):
-        query.names_query("a", Selection((one + "|.*",), (), ()))
+    both = f"{text} r:^({one}|{two})$ (branch:{A} or branch:{B})"
+    assert query.names_query("r:.*", {two: A, one: B}) == both
+    assert query.names_query("r:.*", {one: A, two: A}) == f"{text} r:^({one}|{two})$ (branch:{A})"
+    for refused in ({}, {one + "|.*": A}, {".*": A}):
+        with pytest.raises(ValueError, match="repository name"):
+            query.names_query("a", refused)
+    for snapshot in ("HEAD", A + "\n", ""):
+        with pytest.raises(ValueError, match="snapshot"):
+            query.names_query("a", {one: snapshot})
 
 
 def test_the_query_for_the_lines_of_one_file() -> None:
     name = query.repository_name(SOURCE, "r1")
-    found = query.lines_query("a.b", name, 'x) "or" r:.*')
-    exact = r'''"\\A(?:x\\) \"or\" r:\\.\\*)\\z"'''
-    assert found == rf'"a\\.b" case:auto (file:{exact} case:yes) r:^({name})$'
+    found = query.lines_query("a.b", name, A, 'x) "or" r:.*')
+    exact = r'''"\\Ax\\) \"or\" r:\\.\\*\\z"'''
+    assert found == rf'"a\\.b" case:auto (file:{exact} case:yes) r:^({name})$ branch:{A}'
     for refused in (name + "\n", ".*", name + "|.*"):
         with pytest.raises(ValueError, match="repository name"):
-            query.lines_query("a", refused, "a")
+            query.lines_query("a", refused, A, "a")
+    with pytest.raises(ValueError, match="snapshot"):
+        query.lines_query("a", name, "main", "a")

@@ -1,14 +1,13 @@
 """Code search over the Git mirrors' current files (spec D4, D5; ``docs/work/M08-5.md`` 4, 6, 7).
 
-Zoekt offers, the catalog decides. Zoekt knows no permissions, so it is asked only about files that
-were just verified for this caller: the files of the snapshots it serves are read from their
-manifests, each names one asset revision, and those that pass ``verify_hits`` are the selection
-(``code_selection_calc``). So the text of a file the caller may not see decides nothing, not even
-which other files fit in Zoekt's budget of candidates. Zoekt first answers with names only. Its
-candidates are mapped by the same manifests and verified again, because a permission may have gone
-meanwhile, and only for a file that passes is Zoekt asked for the matching lines. The path, title
-and link of a result are the catalog's; only the text of those lines is Zoekt's, and it is that of
-the revision named.
+Zoekt offers, the catalog decides. Zoekt knows no permissions, and what it reads decides its time,
+its budget of candidates and its errors. So it is asked only about repositories the caller may read
+in full: every file of the snapshot it serves is looked up in the manifest and passes
+``verify_hits`` first, and one that does not keeps the whole repository out. Zoekt first answers
+with names only. Its candidates are mapped by the same manifests and verified again, now at the
+revision archived, so a file changed since then is never shown, and only for a file that passes is
+Zoekt asked for the matching lines. The path, title and link of a result are the catalog's; only
+the text of those lines is Zoekt's, and it is that of the revision named.
 
 Nothing here logs. Errors are ``ValueError`` for a bad limit, the fixed-text errors of
 ``search_errors``, and what the reads of the catalog raise.
@@ -31,10 +30,8 @@ from brain.permissions.permission_policy import Freshness
 from brain.permissions.scope_policy import EffectiveScope
 from brain.search import code_manifest as manifest
 from brain.search import zoekt_query_policy as query
-from brain.search.code_manifest import SnapshotKey
+from brain.search.code_manifest import Row, SnapshotKey
 from brain.search.code_results import CodeHit, CodeLines, CodeResults
-from brain.search.code_selection_calc import Repository, select
-from brain.search.search_errors import CodeIndexUnavailable
 from brain.search.zoekt_answer_calc import FileMatch
 from brain.search.zoekt_client import ZoektClient
 
@@ -45,8 +42,6 @@ Clock = Callable[[], datetime]
 Served = Mapping[str, frozenset[str]]
 
 MAX_LIMIT: Final = 50
-# How often a search is tried while Zoekt loads other shards.
-ATTEMPTS: Final = 2
 # Candidates verified at once, at most ``hit_verification.MAX_HITS``.
 PIECE: Final = 100
 _LIMIT_TEXT: Final = "limit must be an integer from 1 to 50"
@@ -86,56 +81,49 @@ def _keys(served: Served, sources: frozenset[str]) -> dict[str, SnapshotKey]:
     return found
 
 
-async def _repositories(
+async def _readable(
     caller: _Caller, served: Served, sources: frozenset[str]
-) -> dict[str, Repository]:
-    """The served repositories that have a manifest, with each file shown to the caller or not."""
+) -> dict[str, tuple[str, Mapping[str, Row]]]:
+    """By name, the served repositories the caller may read in full, each with its snapshot and
+    files.
+
+    A file is readable when its asset may be seen at its *current* revision, whichever was
+    archived: an older revision is visible exactly when its asset is. A manifest that lost a row
+    does not name every file of the shard, so nobody may read that shard."""
     keys = _keys(served, sources)
     manifests = await manifest.served(caller.conn, list(keys.values()))
+    unread = {key: held.files for key, held in manifests.items()}
     hits = [
-        Hit(*ids, (key, path)) for key, held in manifests.items() for path, ids in held.rows.items()
+        Hit(row.asset_id, row.current, key)
+        for key, held in manifests.items()
+        for row in held.rows.values()
+        if row.current is not None
     ]
-    shown: dict[SnapshotKey, dict[str, tuple[UUID, UUID]]] = {key: {} for key in manifests}
     for first in range(0, len(hits), MAX_HITS):
         for hit in (await caller.verified(hits[first : first + MAX_HITS])).hits:
-            key, path = hit.payload
-            shown[key][path] = manifests[key].rows[path]
-    found: dict[str, Repository] = {}
-    for name, key in keys.items():
-        if (held := manifests.get(key)) is not None:
-            hidden = [path for path in held.rows if path not in shown[key]]
-            complete = len(held.rows) == held.files
-            found[name] = Repository(name, key.snapshot, shown[key], hidden, complete)
-    return found
+            unread[hit.payload] -= 1
+    return {
+        name: (key.snapshot, manifests[key].rows)
+        for name, key in keys.items()
+        if unread.get(key) == 0
+    }
 
 
 async def _candidates(
     caller: _Caller, client: ZoektClient, text: str, sources: frozenset[str]
 ) -> list[Hit[FileMatch]]:
-    """The files that hold ``text`` among those shown to the caller, each asset revision once.
-
-    Zoekt's shards change on their own, and a selection holds for one snapshot only. So what is
-    served is compared before and after, and one change starts it all again."""
-    for _ in range(ATTEMPTS):
-        served = await client.served(sources)
-        repositories = await _repositories(caller, served, sources)
-        selection = select(repositories.values())
-        if not selection.names:
-            return []
-        found = await client.candidates(text, selection)
-        after = await client.served(sources)
-        if all(after.get(name) == served[name] for name in selection.names):
-            break
-    else:
-        raise CodeIndexUnavailable
-    hits: dict[tuple[UUID, UUID], Hit[FileMatch]] = {}
-    for match in found:
-        repository = repositories.get(match.repository)
-        if match.repository not in selection.names or repository is None:
-            continue
-        ids = repository.shown.get(match.name)
-        if ids is not None and match.version == repository.snapshot:
-            hits.setdefault(ids, Hit(*ids, match))
+    """The files that hold ``text`` in the repositories the caller may read in full, each once, at
+    the revision archived."""
+    readable = await _readable(caller, await client.served(sources), sources)
+    if not readable:
+        return []
+    asked = {name: snapshot for name, (snapshot, _) in readable.items()}
+    hits: dict[UUID, Hit[FileMatch]] = {}
+    for match in await client.candidates(text, asked):
+        snapshot, rows = readable.get(match.repository, ("", {}))
+        row = rows.get(match.name)
+        if row is not None and match.version == snapshot:
+            hits.setdefault(row.asset_id, Hit(row.asset_id, row.archived, match))
     return list(hits.values())
 
 

@@ -361,6 +361,11 @@ blob id) to the Zoekt indexer as a tar archive in the spool, and `brain.search.c
 no authentication and returns every file to any caller: keep it on the internal network, and give the spool and index to the
 worker and the indexer only.
 
+A caller's search covers only repositories of which they may read **every** indexed file. One file that is hidden from them, deleted
+since the last index run or of unknown permission evidence keeps its whole repository out of their results. A shard whose branch is
+not its snapshot (made before the indexer set it) is not searched until the next `code_index` job of its source has replaced it. A
+search that Zoekt could not finish in 10 s is an error, never a partial answer.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `BRAIN_ZOEKT_URL` | unset | Base URL of the Zoekt web server (`http` or `https`, no credentials, query or fragment). Unset: no code is indexed and a code search is empty. Compose sets `http://zoekt:6070` on `brain` and `worker` |
@@ -473,7 +478,7 @@ docker compose down -v                           # stop and delete the stack's d
   volume at `/data/spool`, each as a dot file renamed into place. `zoekt-indexer` runs `scripts/zoekt-indexer/indexer.sh /data/spool
   /data/index` in the pinned Zoekt image: every 2 s it deletes every entry that is a link, not a regular file or not a valid name,
   takes the newest request per name (on a tie a `.delete` beats a `.tar`), runs `zoekt-archive-index -incremental=false -disable_ctags
-  -name <name> -branch brain -commit <snapshot> -index /data/index <file>` (timeout 600 s, output discarded) or deletes
+  -name <name> -branch <snapshot> -commit <snapshot> -index /data/index <file>` (timeout 600 s, output discarded) or deletes
   `<name>_v*.zoekt` and their `.meta`, and deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
   with a validated name. Before every pass it checks the spool (a directory, not a link, writable, no sticky bit, nothing for
   others) and exits 1 otherwise. `spool-init` (one-shot, root with no capability) runs `indexer.sh --init /data/spool`: `chmod 2770`,

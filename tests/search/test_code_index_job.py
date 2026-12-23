@@ -23,6 +23,7 @@ from brain.search.code_items_policy import CodeFile
 from brain.search.code_spool import Draft
 from brain.search.search_errors import CodeIndexUnavailable, SpoolFailed
 from tests.search import code_support as c
+from tests.search import query_support as q
 from tests.search.code_support import CodeWorld
 
 pytestmark = pytest.mark.anyio
@@ -174,6 +175,26 @@ async def test_last_file_deleted_sends_removal(code: CodeWorld) -> None:
     request.unlink()
     await run(code, source)
     assert os.listdir(code.spool) == []
+
+
+async def test_a_shard_from_before_the_branch_named_the_snapshot_is_replaced(
+    code: CodeWorld,
+) -> None:
+    """Zoekt holds the current snapshot, on the branch ``brain`` of the earlier indexer."""
+    source = await code.source()
+    await code.repository(source, 1, FILES)
+    await run(code, source)
+    (code.spool / f"brain-{source}-{TAR}").unlink()
+    listed = c.listing(serving(source, r1=A))
+    listed["List"]["Repos"][0]["Repository"]["Branches"][0]["Name"] = "brain"
+    zoekt = q.Tapped(lambda _: httpx.Response(200, json=listed))
+    await code.run(source, zoekt)
+    assert code.requests(source) == [TAR]
+    (code.spool / f"brain-{source}-{TAR}").unlink()
+    for path in FILES:
+        await code.delete(source, 1, path)
+    await code.run(source, zoekt)
+    assert code.requests(source) == ["r1.delete"]
 
 
 @pytest.mark.parametrize("how", ["deleted", "large", "missing", "no mirror"])

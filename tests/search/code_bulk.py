@@ -63,6 +63,18 @@ async def spool_archive(code: CodeWorld, name: str, snapshot: str, files: dict[s
         draft.publish(f"{snapshot}.tar")
 
 
+async def respool(code: CodeWorld, source: UUID, repo: int, files: Mapping[str, bytes]) -> str:
+    """Write the manifest of the live files, which are ``files``, and give their archive to the
+    indexer; the snapshot."""
+    async with code.connect() as conn:
+        held = await manifest.live_files(conn, source, f"r{repo}")
+        assert {file.name for file in held} == set(files)
+        snapshot = snapshot_id(held)
+        await manifest.write(conn, source, f"r{repo}", snapshot, held)
+    await spool_archive(code, c.repository_name(source, repo), snapshot, dict(files))
+    return snapshot
+
+
 async def shard(
     code: CodeWorld, source: UUID, repo: int, files: Mapping[str, bytes], shown: Collection[str]
 ) -> Shard:
@@ -81,11 +93,7 @@ async def shard(
         cursor = await conn.execute(_ASSETS.encode(), (*columns, source, ALICE, BOB))
         assets = {ids[str(row[1])]: UUID(str(row[0])) for row in await cursor.fetchall()}
         await conn.execute(_CURRENT.encode(), (source,))
-        held = await manifest.live_files(conn, source, f"r{repo}")
-        assert len(held) == len(files)
-        snapshot = snapshot_id(held)
-        await manifest.write(conn, source, f"r{repo}", snapshot, held)
-    await spool_archive(code, c.repository_name(source, repo), snapshot, dict(files))
+    snapshot = await respool(code, source, repo, files)
     return Shard(source, repo, snapshot, assets)
 
 

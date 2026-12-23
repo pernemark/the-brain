@@ -62,12 +62,14 @@ _RETAIN = (
     "ORDER BY created_at DESC, snapshot LIMIT %(kept)s)"
 )
 _SERVED = (
-    "SELECT k.source_id, k.repo_key, k.snapshot, s.files, f.path, f.asset_id, f.revision_id "
+    "SELECT k.source_id, k.repo_key, k.snapshot, s.files, f.path, f.asset_id, f.revision_id, "
+    "a.current_revision_id "
     "FROM unnest(%s::uuid[], %s::text[], %s::char(64)[]) AS k (source_id, repo_key, snapshot) "
     "JOIN code_index_snapshots s ON s.source_id = k.source_id AND s.repo_key = k.repo_key "
     "AND s.snapshot = k.snapshot "
     "JOIN code_index_files f ON f.source_id = k.source_id AND f.repo_key = k.repo_key "
-    "AND f.snapshot = k.snapshot"
+    "AND f.snapshot = k.snapshot "
+    "JOIN assets a ON a.id = f.asset_id"
 )
 
 
@@ -83,13 +85,22 @@ class SnapshotKey:
         return "<SnapshotKey>"
 
 
+@dataclass(frozen=True, slots=True)
+class Row:
+    """One archived file: its asset, the revision archived, and the asset's current revision."""
+
+    asset_id: UUID
+    archived: UUID
+    current: UUID | None
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class Manifest:
-    """What the archive of a snapshot held: the asset and revision of each path that still has a
-    row, and the number of files archived."""
+    """What the archive of a snapshot held: each path that still has a row, and the number of
+    files archived."""
 
     files: int
-    rows: dict[str, tuple[UUID, UUID]]
+    rows: dict[str, Row]
 
     def __repr__(self) -> str:
         return "<Manifest>"
@@ -180,10 +191,11 @@ async def served(conn: Conn, keys: Sequence[SnapshotKey]) -> dict[SnapshotKey, M
     )
     cursor = await conn.execute(_SERVED.encode(), columns)
     found: dict[SnapshotKey, Manifest] = {}
-    async for source_id, repo_key, snapshot, files, path, asset_id, revision_id in cursor:
+    async for source_id, repo_key, snapshot, files, path, asset_id, archived, now in cursor:
         key = SnapshotKey(UUID(str(source_id)), repo_key, snapshot)
         manifest = found.setdefault(key, Manifest(files, {}))
         name = items.name_of(path)
         if name is not None:
-            manifest.rows[name] = (UUID(str(asset_id)), UUID(str(revision_id)))
+            current = None if now is None else UUID(str(now))
+            manifest.rows[name] = Row(UUID(str(asset_id)), UUID(str(archived)), current)
     return found

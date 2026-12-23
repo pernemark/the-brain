@@ -22,6 +22,7 @@ from brain.search.zoekt_client import MAX_RESPONSE_BYTES
 from tests.permissions.leak.harness import serialise
 from tests.search import code_support as c
 from tests.search import query_support as q
+from tests.search.code_bulk import shard
 from tests.search.code_support import CodeWorld
 from tests.search.support import BOB
 
@@ -131,22 +132,23 @@ async def test_a_large_ordinary_hidden_corpus_changes_nothing(zoekt: CodeWorld) 
     assert len(names.received) < MAX_RESPONSE_BYTES // 2
 
 
-async def test_a_hidden_file_of_almost_the_same_path_is_not_in_the_way(zoekt: CodeWorld) -> None:
+async def test_the_lines_are_those_of_exactly_the_file(zoekt: CodeWorld) -> None:
+    """Of a file whose path only nearly matches, nothing is shown in its place."""
     source = await zoekt.source()
-    twins = [b"MINE.txt", b"Mine.txt", b"a\nmine.txt", b"mine.txt\na", b"mineXtxt", b"a/mine.txt"]
-    files = {path: b"needle %d\n" % n for n, path in enumerate(twins)}
-    # Zoekt ranks a match inside a word lower, so a twin that is matched too comes before it.
-    files[b"mine.txt"] = b"noneedles 6\n"
-    await zoekt.mirror(source, 1, dict(files))
-    for path in twins:
-        await zoekt.add(source, 1, path, files[path], principals=(BOB,))
-    made = await zoekt.add(source, 1, b"mine.txt", files[b"mine.txt"])
-    await zoekt.index(source)
-    (hit,) = (await zoekt.find("needle", source)).hits
-    assert hit.asset.id == made
-    assert [line.text for line in hit.lines] == ["noneedles 6"]
-    theirs = (await zoekt.find("needle", source, who=q.bob())).hits
-    assert sorted(hit.lines[0].text for hit in theirs) == [f"needle {n}" for n in range(6)]
+    paths = ["mine.txt", "MINE.txt", "Mine.txt", "a\nmine.txt", "mine.txt\na", "mineXtxt"]
+    paths += ["a/mine.txt", 'q"uote', "back\\slash", r"\Qx.y\E", "x.y", "(a|b)*.txt", "[a-z]", "^$"]
+    paths += ["å/日本", "or", ".txt", "a\nb", "a", "case:yes"]
+    # Zoekt ranks a match inside a word lower, so a twin that is matched too comes before the first.
+    files = {path: b"a NEEDLE %d\n" % n for n, path in enumerate(paths)}
+    files["mine.txt"] = b"noneedles 0\n"
+    made = await shard(zoekt, source, 1, files, files)
+    await zoekt.until(source, {"r1": made.snapshot})
+    found = await zoekt.find("needle", source)  # in any case: `case:yes` is that of the paths
+    assert {hit.asset.id: [line.text for line in hit.lines] for hit in found.hits} == {
+        made.assets[path]: [content.decode().removesuffix("\n")] for path, content in files.items()
+    }
+    assert len((await zoekt.find("NEEDLE", source)).hits) == len(files) - 1
+    assert (await zoekt.find("Needle", source)).hits == ()
 
 
 async def scripted_pair(code: CodeWorld) -> tuple[UUID, dict[str, Any], dict[str, Any]]:

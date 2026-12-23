@@ -1,7 +1,8 @@
 """What a Zoekt answer says, by exact types (``docs/work/M08-5.md`` decisions 6 and 7). Pure.
 
-An answer that does not have the expected form is ``CodeIndexRejected`` as a whole. Counts, scores
-and statistics cover files nobody has verified, so they are not read. No ``repr`` here holds a
+An answer that does not have the expected form is ``CodeIndexRejected`` as a whole, and one that
+Zoekt cut short is ``CodeIndexUnavailable``: it would look complete. Other counts, scores and
+statistics are not read. No ``repr`` here holds a
 path, a name or text.
 """
 
@@ -14,7 +15,7 @@ from typing import Any, Final
 
 from brain.extraction.anchors import MAX_LINE
 from brain.search.code_results import CodeLines
-from brain.search.search_errors import CodeIndexRejected
+from brain.search.search_errors import CodeIndexRejected, CodeIndexUnavailable
 
 MAX_SNIPPET_CHARS: Final = 2000
 MAX_CHUNKS_PER_FILE: Final = 5
@@ -58,6 +59,17 @@ def _items(found: object, name: str) -> list[Any]:
     return _field(found, name, list)
 
 
+def _whole(answer: object, name: str) -> dict[str, Any]:
+    """The part ``name`` of an answer that covers everything asked for. Zoekt says otherwise in
+    these counters: shards that failed or still load, and what it left out at a limit or when its
+    time was over."""
+    found: dict[str, Any] = _field(answer, name, dict)
+    for counter in ("Crashes", "FilesSkipped", "ShardsSkipped"):
+        if counter in found and _field(found, counter, int) != 0:
+            raise CodeIndexUnavailable
+    return found
+
+
 def _content(chunk: object) -> bytes:
     try:
         return base64.b64decode(_field(chunk, "Content", str), validate=True)
@@ -95,7 +107,7 @@ def _lines(chunk: object, content: bytes) -> CodeLines:
 
 
 def _files(answer: object) -> list[tuple[FileMatch, object]]:
-    found = _items(_field(answer, "Result", dict), "Files")
+    found = _items(_whole(answer, "Result"), "Files")
     keys = ("Repository", "Version", "FileName")
     return [(FileMatch(*(_field(file, key, str) for key in keys)), file) for file in found]
 
@@ -125,12 +137,14 @@ def matching_lines(answer: object, wanted: FileMatch) -> tuple[CodeLines, ...] |
 
 
 def versions(answer: object) -> dict[str, frozenset[str]]:
-    """Of a list answer: each repository's branch versions."""
+    """Of a list answer: the snapshots each repository is served at. A shard whose branch is not
+    named after its version was made before the branch named the snapshot, and is not served."""
     found: dict[str, frozenset[str]] = {}
-    for entry in _items(_field(answer, "List", dict), "Repos"):
+    for entry in _items(_whole(answer, "List"), "Repos"):
         repository = _field(entry, "Repository", dict)
         name = _field(repository, "Name", str)
         branches = _items(repository, "Branches")
-        held = frozenset(_field(branch, "Version", str) for branch in branches)
+        named = ((_field(one, "Name", str), _field(one, "Version", str)) for one in branches)
+        held = frozenset(version for branch, version in named if branch == version)
         found[name] = found.get(name, frozenset()) | held
     return found

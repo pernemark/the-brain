@@ -10,11 +10,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Final
 from uuid import UUID
-
-from brain.search.code_selection_calc import Selection
 
 MAX_QUERY_CHARS: Final = 512
 SNAPSHOT: Final = r"[0-9a-f]{64}"
@@ -81,27 +79,33 @@ def _repositories(names: Iterable[str]) -> str:
     return f"r:^({'|'.join(found)})$"
 
 
-def _files(paths: Iterable[str]) -> str:
-    """The group that matches exactly the files ``paths``.
+def _branches(snapshots: Iterable[str]) -> str:
+    """The atoms that match the shards of ``snapshots``. The indexer names a shard's branch after
+    its snapshot, so an old shard beside a new one of the same repository is not read."""
+    found = sorted(set(snapshots))
+    if not all(map(is_snapshot, found)):
+        raise ValueError("a snapshot is not valid")
+    return " or ".join(f"branch:{snapshot}" for snapshot in found)
+
+
+def names_query(text: str, asked: Mapping[str, str]) -> str:
+    """The query for the files that hold ``text``, which :func:`accepts`, in the repositories
+    ``asked``, by name, each at its snapshot. ``type:filename`` makes Zoekt give their names and
+    nothing of their content.
+
+    The repositories are an atom of the top level: only then does Zoekt leave the shards of all
+    others alone before it reads anything."""
+    repositories = _repositories(asked)
+    return f"type:filename {literal(text)} case:auto {repositories} ({_branches(asked.values())})"
+
+
+def lines_query(text: str, repository: str, snapshot: str, path: str) -> str:
+    """The query for the matches of ``text`` in the one file ``path`` of ``repository``.
 
     ``\\A`` and ``\\z``, because Zoekt reads ``^`` and ``$`` as the ends of a line and a path may
-    hold a newline. It is a group of its own, so that ``case:yes`` keeps the paths exact without
-    changing how the text matches."""
-    return f"(file:{_quoted(rf'\A(?:{"|".join(map(_escaped, paths))})\z')} case:yes)"
-
-
-def names_query(text: str, selection: Selection) -> str:
-    """The query for the files of ``selection``, which is not empty, that hold ``text``, which
-    :func:`accepts`. ``type:filename`` makes Zoekt give their names and nothing of their
-    content."""
-    parts = [_repositories(selection.whole)] if selection.whole else []
-    parts += [f"({_repositories([name])} {_files(paths)})" for name, paths in selection.included]
-    parts += [f"({_repositories([name])} -{_files(paths)})" for name, paths in selection.excluded]
-    if not parts:
-        raise ValueError("a selection is empty")
-    return f"type:filename {literal(text)} case:auto ({' or '.join(parts)})"
-
-
-def lines_query(text: str, repository: str, path: str) -> str:
-    """The query for the matches of ``text`` in the one file ``path`` of ``repository``."""
-    return f"{literal(text)} case:auto {_files([path])} {_repositories([repository])}"
+    hold a newline. The path is in a group of its own, so that ``case:yes`` keeps it exact without
+    changing how ``text`` matches."""
+    exact = f"(file:{_quoted(rf'\A{_escaped(path)}\z')} case:yes)"
+    return (
+        f"{literal(text)} case:auto {exact} {_repositories([repository])} {_branches([snapshot])}"
+    )

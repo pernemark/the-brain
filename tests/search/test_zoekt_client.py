@@ -20,10 +20,10 @@ from brain.search import zoekt_answer_calc as answers
 from brain.search import zoekt_client
 from brain.search import zoekt_query_policy as query
 from brain.search.code_results import CodeLines
-from brain.search.code_selection_calc import Selection
 from brain.search.search_errors import CodeIndexRejected, CodeIndexUnavailable, SearchError
 from brain.search.zoekt_client import ZoektClient
 from tests.search import code_support as c
+from tests.search import query_support as q
 
 pytestmark = pytest.mark.anyio
 
@@ -31,7 +31,7 @@ SETTINGS = Settings(zoekt_url="http://127.0.0.1:1")
 SOURCE = UUID(int=9)
 NAME = c.repository_name(SOURCE, 1)
 SNAPSHOT = "a" * 64
-SELECTION = Selection((NAME,), (), ())
+ASKED = {NAME: SNAPSHOT}
 CANARY = "LEAK-CANARY-001"
 
 
@@ -216,7 +216,7 @@ def test_another_form_is_refused_as_a_whole(case: str) -> None:
 async def search(transport: httpx.AsyncBaseTransport) -> list[answers.FileMatch]:
     client = ZoektClient(SETTINGS, transport)
     try:
-        return await client.candidates("needle", SELECTION)
+        return await client.candidates("needle", ASKED)
     finally:
         await client.aclose()
 
@@ -235,7 +235,7 @@ async def test_the_request() -> None:
     (sent,) = tapped.exchanges
     assert (sent.method, sent.path) == ("POST", "/api/search")
     assert sent.request == {
-        "Q": query.names_query("needle", SELECTION),
+        "Q": query.names_query("needle", ASKED),
         "Opts": {"MaxDocDisplayCount": 500, **LIMITS},
     }
 
@@ -249,7 +249,7 @@ async def test_the_request_for_lines() -> None:
     assert [line.text for line in found] == ["needle"]
     (sent,) = tapped.exchanges
     assert sent.request == {
-        "Q": query.lines_query("needle", NAME, "a"),
+        "Q": query.lines_query("needle", NAME, SNAPSHOT, "a"),
         "Opts": {
             "MaxDocDisplayCount": 1,
             "ChunkMatches": True,
@@ -271,7 +271,7 @@ async def test_only_the_repositories_of_the_source_are_listed() -> None:
 async def test_an_unset_url_makes_no_request() -> None:
     client = ZoektClient(Settings())
     with pytest.raises(CodeIndexUnavailable):
-        await client.candidates("needle", SELECTION)
+        await client.candidates("needle", ASKED)
     await client.aclose()
 
 
@@ -309,6 +309,36 @@ async def test_each_failure_is_one_fixed_error(case: str) -> None:
     assert str(caught.value) == expected.text
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize("counter", ["Crashes", "FilesSkipped", "ShardsSkipped"])
+async def test_an_answer_that_was_cut_short_is_an_error(counter: str) -> None:
+    def zoekt(part: dict[str, Any], value: Any) -> ZoektClient:
+        whole = {name: {**held, counter: value} for name, held in part.items()}
+        return ZoektClient(SETTINGS, q.Tapped(lambda _: httpx.Response(200, json=whole)))
+
+    found, listed = c.answer(c.file_match(NAME, SNAPSHOT, "a")), c.listing({NAME: SNAPSHOT})
+    calls: list[tuple[dict[str, Any], Callable[[ZoektClient], Any]]] = [
+        (found, lambda client: client.candidates("needle", ASKED)),
+        (found, lambda client: client.lines("needle", WANTED, client.deadline())),
+        (listed, lambda client: client.served([str(SOURCE)])),
+        (listed, lambda client: client.snapshots(SOURCE)),
+    ]
+    cases = [(1, CodeIndexUnavailable), ("0", CodeIndexRejected), (True, CodeIndexRejected)]
+    for part, call in calls:
+        assert await call(zoekt(part, 0))
+        for value, expected in cases:
+            with pytest.raises(expected) as caught:
+                await call(zoekt(part, value))
+            assert str(caught.value) == expected.text
+            assert caught.value.__context__ is None
+
+
+async def test_a_shard_with_another_branch_is_not_served() -> None:
+    before = c.listing({NAME: SNAPSHOT})
+    before["List"]["Repos"][0]["Repository"]["Branches"][0]["Name"] = "brain"
+    client = ZoektClient(SETTINGS, q.Tapped(lambda _: httpx.Response(200, json=before)))
+    assert await client.served([str(SOURCE)]) == {NAME: frozenset()}
 
 
 async def test_an_oversized_answer_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:

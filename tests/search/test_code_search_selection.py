@@ -1,14 +1,14 @@
-"""Zoekt is asked only about files verified for the caller (M08-5 criterion 14, second amendment of
-2026-12-23). Synthetic data only.
+"""Zoekt is asked only about repositories the caller may read in full (M08-5 criteria 14 and 15,
+second and third amendments of 2026-12-23). Synthetic data only.
 
 Zoekt gives at most 500 candidates. When hidden files could be among them, a caller who filled the
 budget read a hidden file from what fell out of it. The first tests repeat that attack on real
-Zoekt, and show that a request for all repositories of the source would still answer it.
+Zoekt, and show that a request for all repositories of the source would still answer it. What Zoekt
+reads costs time as well, and it ends a search after 10 s: `test_code_search_wall_time.py`.
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -17,10 +17,8 @@ from uuid import UUID
 import httpx
 import pytest
 
-from brain.search import code_selection_calc as calc
 from brain.search import zoekt_query_policy as query
 from brain.search.code_results import CodeResults
-from brain.search.search_errors import CodeIndexUnavailable
 from tests.search import code_support as c
 from tests.search import query_support as q
 from tests.search.code_bulk import Shard, change, delete, shard
@@ -73,18 +71,16 @@ async def hidden_repositories(code: CodeWorld, secret: bytes | None) -> Attack:
 
 
 def own_files(
-    lose: Callable[[CodeWorld, list[UUID]], Any], *, together: bool = False
+    lose: Callable[[CodeWorld, list[UUID]], Any],
 ) -> Callable[[CodeWorld, bytes | None], Any]:
     """Alice's own 520 files. She loses all but the one that is the last of the 500 candidates,
-    and Zoekt still serves the shard with all. The secret is in another repository, or in this
-    one."""
+    and Zoekt still serves the shard with all. The secret is in another repository."""
 
     async def attack(code: CodeWorld, secret: bytes | None) -> Attack:
         source = await code.source()
         own = {f"own{n:03d}.txt": FILLER for n in range(520)}
-        inside = {"s": secret} if together and secret is not None else {}
-        made = [await shard(code, source, 1, own | inside, own)]
-        if secret is not None and not together:
+        made = [await shard(code, source, 1, own, own)]
+        if secret is not None:
             made.append(await shard(code, source, 2, {"s": secret}, ()))
         await served(code, *made)
         ranked = [name for name in await all_candidates(code, ONLY_HIDDEN, source) if name in own]
@@ -96,11 +92,12 @@ def own_files(
     return attack
 
 
+# Each with the number of hits for a guess. A deleted file takes its repository out of the search;
+# a changed one, whose new text alice may see, does not.
 ATTACKS = {
-    "hidden fillers": hidden_repositories,
-    "deleted fillers": own_files(delete),
-    "deleted fillers, secret in the same repository": own_files(delete, together=True),
-    "changed fillers": own_files(lambda code, ids: change(code, ids, b"rewritten\n")),
+    "hidden fillers": (hidden_repositories, 1),
+    "deleted fillers": (own_files(delete), 0),
+    "changed fillers": (own_files(lambda code, ids: change(code, ids, b"rewritten\n")), 1),
 }
 
 
@@ -112,8 +109,9 @@ def seen(found: CodeResults) -> tuple[Any, ...]:
 @pytest.mark.parametrize("case", ATTACKS)
 async def test_the_budget_tells_nothing_of_a_hidden_file(zoekt: CodeWorld, case: str) -> None:
     answers = []
+    build, count = ATTACKS[case]
     for guess, secret in SECRETS.items():
-        attack = await ATTACKS[case](zoekt, secret)
+        attack = await build(zoekt, secret)
         # As it was: the right guess, and only that, pushes the visible file out.
         lost = [
             text[-1]
@@ -122,73 +120,46 @@ async def test_the_budget_tells_nothing_of_a_hidden_file(zoekt: CodeWorld, case:
         ]
         assert lost == ([] if guess is None else [guess])
         found = [await zoekt.find(text, attack.source) for text in TEXTS]
-        assert [len(answer.hits) for answer in found[:16]] == [1] * 16
-        assert all(hit.hits[0].asset.path.endswith(attack.visible) for hit in found[:16])
+        assert [len(answer.hits) for answer in found[:16]] == [count] * 16
+        shown = {hit.asset.path for answer in found for hit in answer.hits}
+        assert all(path.endswith(attack.visible) for path in shown)
         answers.append([seen(answer) for answer in found])
     assert answers[0] == answers[1] == answers[2]
 
 
-async def test_a_repository_asked_by_exclusion_tells_nothing_either(zoekt: CodeWorld) -> None:
-    answers = []
-    own = {f"o{n:04d}.txt": b"other text\n" for n in range(2001)} | {"mine.txt": ALL_GUESSES}
-    fillers = {f"f{n:03d}.txt": FILLER for n in range(199)}
-    for secret in SECRETS.values():
-        source = await zoekt.source()
-        inside = {} if secret is None else {"s": secret}
-        await served(zoekt, await shard(zoekt, source, 1, own | fillers | inside, own))
-        tapped = q.Tapped()
-        found = [await zoekt.find(text, source, transport=tapped) for text in TEXTS]
-        assert " -(file:" in tapped.of("/api/search")[0].request["Q"]
-        assert [len(answer.hits) for answer in found] == [1] * 16 + [0]
-        answers.append([seen(answer) for answer in found])
-    assert answers[0] == answers[1] == answers[2]
-
-
-ODD = [
-    "a\nb",
-    'q"uote',
-    "back\\slash",
-    r"\Qx.y\E",
-    "(a|b)*.txt",
-    "[a-z]",
-    "^$",
-    "å/日本",
-    "or",
-    ".txt",
-]
-
-
-@pytest.mark.parametrize("how", ["included", "excluded"])
-async def test_the_paths_of_a_selection_are_exact(
-    zoekt: CodeWorld, monkeypatch: pytest.MonkeyPatch, how: str
-) -> None:
-    if how == "excluded":
-        monkeypatch.setattr(calc, "MAX_INCLUDED_PATHS", 0)
+async def test_a_file_behind_600_invisible_ones_is_found(zoekt: CodeWorld) -> None:
     source = await zoekt.source()
-    shown = [*ODD, "Case.txt", "plain.txt"]
-    twins = [
-        "case.txt",
-        "CASE.txt",
-        "x\na\nb",
-        "a",
-        "axb",
-        "xtxt",
-        "plain.txt.bak",
-        "a\nb\nc",
-        "x.y",
-    ]
-    files = dict.fromkeys([*shown, *twins], b"a NEEDLE here\n")
-    await served(zoekt, await shard(zoekt, source, 1, files, shown))
-    # A lower-case text still matches any case: `case:yes` is that of the paths only.
-    for text, expected in (("needle", shown), ("NEEDLE", shown), ("Needle", [])):
-        for who, paths in ((None, expected), (q.bob(), twins if expected else [])):
-            tapped = q.Tapped()
-            found = await zoekt.find(text, source, who=who, transport=tapped)
-            first = tapped.of("/api/search")[0]
-            assert (" -(file:" in first.request["Q"]) == (how == "excluded")
-            offered = [file["FileName"] for file in first.answer["Result"]["Files"] or []]
-            assert sorted(offered) == sorted(paths)
-            assert len(found.hits) == len(paths)
+    hidden = {f"f{n:03d}.txt": b"needle\n" for n in range(600)}
+    mine = {f"o{n:04d}.txt": b"other text\n" for n in range(1500)} | {"z" * 40: b"needle\n"}
+    made = [await shard(zoekt, source, 1, mine, mine), await shard(zoekt, source, 2, hidden, ())]
+    await served(zoekt, *made)
+    assert "z" * 40 not in await all_candidates(zoekt, "needle", source)
+    found = await zoekt.find("needle", source)
+    assert [hit.asset.id for hit in found.hits] == [made[0].assets["z" * 40]]
+    assert not found.more
+
+
+async def test_a_change_and_a_deletion_before_the_next_index_run(zoekt: CodeWorld) -> None:
+    source = await zoekt.source()
+    files = {name: b"needle %s\n" % name for name in (b"a.txt", b"b.txt", b"c.txt")}
+    made = await zoekt.repository(source, 1, files)
+    await zoekt.index(source)
+
+    async def names() -> list[str]:
+        found = await zoekt.find("needle", source)
+        return sorted(line.text for hit in found.hits for line in hit.lines)
+
+    assert await names() == ["needle a.txt", "needle b.txt", "needle c.txt"]
+    await zoekt.mirror(source, 1, {b"a.txt": b"needle new\n"})
+    await zoekt.add(source, 1, b"a.txt", b"needle new\n", kind="changed")
+    assert await names() == ["needle b.txt", "needle c.txt"]
+    await zoekt.delete(source, 1, b"b.txt")
+    tapped = q.Tapped()
+    assert await zoekt.find("needle", source, transport=tapped) == EMPTY
+    assert tapped.of("/api/search") == []
+    await zoekt.index(source)
+    assert await names() == ["needle c.txt", "needle new"]
+    assert len(made) == 3
 
 
 # --- by the requests, with a scripted Zoekt ------------------------------------------------------
@@ -206,7 +177,7 @@ def asked(tapped: q.Tapped) -> list[str]:
     return [done.request["Q"].partition(" case:auto ")[2] for done in tapped.of("/api/search")]
 
 
-async def test_only_repositories_with_a_shown_file_are_asked(code: CodeWorld) -> None:
+async def test_only_repositories_that_are_all_readable_are_asked(code: CodeWorld) -> None:
     source = await code.source()
     mine, none, part = (
         await made(code, source, 1, a=(ALICE,), b=(ALICE,)),
@@ -214,25 +185,27 @@ async def test_only_repositories_with_a_shown_file_are_asked(code: CodeWorld) ->
         await made(code, source, 3, a=(ALICE,), b=(BOB,)),
     )
     await code.run(source, c.scripted())
-    listed = {
-        name: await code.newest(source, n + 1) or "" for n, name in enumerate((mine, none, part))
-    }
+    names = enumerate((mine, none, part), 1)
+    listed = {name: await code.newest(source, repo) or "" for repo, name in names}
     tapped = c.scripted(listed=listed)
     assert await code.find("needle", source, transport=tapped) == EMPTY
-    assert asked(tapped) == [rf'(r:^({mine})$ or (r:^({part})$ (file:"\\A(?:a)\\z" case:yes)))']
-    tapped = c.scripted(listed={none: listed[none]})
+    assert asked(tapped) == [f"r:^({mine})$ (branch:{listed[mine]})"]
+    tapped = c.scripted(listed={none: listed[none], part: listed[part]})
     assert await code.find("needle", source, transport=tapped) == EMPTY
     assert [done.path for done in tapped.exchanges] == ["/api/list"]
 
 
-async def test_a_snapshot_without_a_whole_manifest_is_not_asked_by_name(code: CodeWorld) -> None:
+async def test_a_snapshot_without_a_whole_manifest_is_not_asked(code: CodeWorld) -> None:
     source = await code.source()
     name = await made(code, source, 1, a=(ALICE,), b=(ALICE,))
     await code.run(source, c.scripted())
     snapshot = await code.newest(source, 1) or ""
     served_twice = c.listing({name: snapshot})
     served_twice["List"]["Repos"] += c.listing({name: "0" * 64})["List"]["Repos"]
-    for answered in (c.listing({name: "0" * 64}), served_twice, c.listing({name: "HEAD"})):
+    before = c.listing({name: snapshot})  # a shard from before the branch named the snapshot
+    before["List"]["Repos"][0]["Repository"]["Branches"][0]["Name"] = "brain"
+    unknown = c.listing({name: "0" * 64})
+    for answered in (unknown, served_twice, c.listing({name: "HEAD"}), before):
         tapped = q.Tapped(lambda _, body=answered: httpx.Response(200, json=body))  # type: ignore[misc]
         assert await code.find("needle", source, transport=tapped) == EMPTY
         assert [done.path for done in tapped.exchanges] == ["/api/list"]
@@ -245,11 +218,11 @@ async def test_a_snapshot_without_a_whole_manifest_is_not_asked_by_name(code: Co
     )
     assert await code.rows("SELECT path FROM code_index_files") == [("a",)]
     tapped = c.scripted(listed={name: snapshot})
-    await code.find("needle", source, transport=tapped)
-    assert asked(tapped) == [rf'((r:^({name})$ (file:"\\A(?:a)\\z" case:yes)))']
+    assert await code.find("needle", source, transport=tapped) == EMPTY
+    assert asked(tapped) == []
 
 
-async def test_a_shard_that_changes_during_the_search(code: CodeWorld) -> None:
+async def test_the_manifest_is_that_of_the_served_snapshot(code: CodeWorld) -> None:
     source = await code.source()
     name = await made(code, source, 1, a=(ALICE,))
     await code.run(source, c.scripted())
@@ -259,33 +232,12 @@ async def test_a_shard_that_changes_during_the_search(code: CodeWorld) -> None:
     await code.run(source, c.scripted())
     new = await code.newest(source, 1) or ""
     assert old != new
-
-    def zoekt(*versions: str) -> q.Tapped:
-        """Serves these versions, one for each list call, and gives of each version one file."""
-        rest, current = list(versions), [""]
-
-        def handle(request: httpx.Request) -> httpx.Response:
-            if request.url.path == "/api/list":
-                current[0] = rest.pop(0)
-                return httpx.Response(200, json=c.listing({name: current[0]}))
-            path = "a" if current[0] == old else "b"
-            return httpx.Response(200, content=json.dumps(c.answer(c.file_match(name, new, path))))
-
-        return q.Tapped(handle)
-
-    # While the old shard is served, its manifest counts, and nothing of the newer one.
-    before = zoekt(old, old)
-    assert await code.find("needle", source, transport=before) == EMPTY  # it gives `a` of the new
-    assert asked(before) == [f"(r:^({name})$)"]
-    once = zoekt(old, new, new, new)
-    found = await code.find("needle", source, transport=once)
-    assert [hit.asset.path for hit in found.hits] == ["acme/widgets/b"]  # not `a` of the first
-    assert len(once.of("/api/list")) == 4
-    assert len(once.of("/api/search")) == 3  # names, names again, the lines of one file
-    twice = zoekt(old, new, old, new)
-    with pytest.raises(CodeIndexUnavailable) as caught:
-        await code.find("needle", source, transport=twice)
-    assert str(caught.value) == CodeIndexUnavailable.text
-    assert len(twice.of("/api/search")) == 2
-    gone = zoekt(new, old, new, new)
-    assert (await code.find("needle", source, transport=gone)).hits
+    # Zoekt loads the new shard during the search: its files are not those of the old manifest.
+    offered = c.answer(c.file_match(name, new, "a"), c.file_match(name, old, "b"))
+    tapped = c.scripted(offered, {name: old})
+    assert await code.find("needle", source, transport=tapped) == EMPTY
+    assert asked(tapped) == [f"r:^({name})$ (branch:{old})"]
+    assert len(tapped.of("/api/list")) == 1
+    offered = c.answer(c.file_match(name, old, "a"))
+    found = await code.find("needle", source, transport=c.scripted(offered, {name: old}))
+    assert [hit.asset.path for hit in found.hits] == ["acme/widgets/a"]

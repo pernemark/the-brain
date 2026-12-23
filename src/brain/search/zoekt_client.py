@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, Final
 from uuid import UUID
 
@@ -20,7 +20,6 @@ from brain.config import Settings
 from brain.search import zoekt_answer_calc as answers
 from brain.search import zoekt_query_policy as query
 from brain.search.code_results import CodeLines
-from brain.search.code_selection_calc import Selection
 from brain.search.search_errors import CodeIndexRejected, CodeIndexUnavailable, SearchError
 
 CANDIDATE_BUDGET: Final = 500
@@ -33,8 +32,8 @@ _TRANSFER_TIMEOUT: Final = 5.0
 MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
 # Matches of one file that Zoekt lists. Five chunks are shown.
 MATCHES_PER_FILE: Final = 1000
-# Above the files of any shard. Without it, Zoekt derives a limit from the size of the corpus, so
-# files nobody sees would decide which others are looked at.
+# Above the files of any shard. Without it, Zoekt derives a limit from the size of the corpus and
+# leaves files out.
 _NO_MATCH_LIMIT: Final = 10_000_000
 
 
@@ -114,10 +113,12 @@ class ZoektClient:
         """The time by which an exchange begun now must be over, in the event loop's clock."""
         return asyncio.get_running_loop().time() + QUERY_TIMEOUT + _TRANSFER_TIMEOUT
 
-    async def candidates(self, text: str, selection: Selection) -> list[answers.FileMatch]:
-        """The files of ``selection`` that hold ``text``, in Zoekt's order, at most
-        ``CANDIDATE_BUDGET``. The answer holds no content."""
-        body = {"Q": query.names_query(text, selection), "Opts": _options(CANDIDATE_BUDGET)}
+    async def candidates(self, text: str, asked: Mapping[str, str]) -> list[answers.FileMatch]:
+        """The files that hold ``text`` in the repositories ``asked``, by name, each at its
+        snapshot, in Zoekt's order, at most ``CANDIDATE_BUDGET``. The answer holds no content.
+        **Only for repositories the caller may read in full**: the time and any error depend on
+        their content."""
+        body = {"Q": query.names_query(text, asked), "Opts": _options(CANDIDATE_BUDGET)}
         return answers.file_matches(await self._call("/api/search", body), CANDIDATE_BUDGET)
 
     async def lines(
@@ -127,8 +128,9 @@ class ZoektClient:
         Zoekt no longer serves that version or has no text of it. **Only for a verified file**:
         whether and how this fails depends on the content."""
         options = {**_options(1), "ChunkMatches": True, "MaxMatchDisplayCount": MATCHES_PER_FILE}
-        asked = {"Q": query.lines_query(text, file.repository, file.name), "Opts": options}
-        return answers.matching_lines(await self._call("/api/search", asked, deadline), file)
+        asked = query.lines_query(text, file.repository, file.version, file.name)
+        body = {"Q": asked, "Opts": options}
+        return answers.matching_lines(await self._call("/api/search", body, deadline), file)
 
     async def served(self, sources: Iterable[str]) -> dict[str, frozenset[str]]:
         """The repositories Zoekt holds for ``sources``, by name, each with the snapshots it

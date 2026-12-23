@@ -3,13 +3,11 @@ through the real indexer and server. Real PostgreSQL and Git mirrors; synthetic 
 
 from __future__ import annotations
 
-import json
 from dataclasses import fields, replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-import httpx
 import pytest
 
 from brain.connectors.github import git_path_policy as github
@@ -24,9 +22,9 @@ from brain.search.code_results import CodeHit, CodeLines, CodeResults
 from brain.search.code_search import MAX_LIMIT
 from tests.search import code_support as c
 from tests.search import query_support as q
-from tests.search.code_bulk import spool_archive
+from tests.search.code_bulk import change, spool_archive
 from tests.search.code_support import CodeWorld
-from tests.search.support import ALICE, BOB
+from tests.search.support import ALICE
 
 pytestmark = pytest.mark.anyio
 
@@ -289,11 +287,12 @@ async def test_a_text_never_changes_the_restriction(code: CodeWorld, text: str) 
     source = await code.source()
     await code.repository(source, 1, {b"a.txt": b"needle\n"})
     name = c.repository_name(source, 1)
-    tapped = c.scripted(listed={name: await indexed(code, source)})
+    snapshot = await indexed(code, source)
+    tapped = c.scripted(listed={name: snapshot})
     await code.find(text, source, transport=tapped)
     (sent,) = tapped.of("/api/search")
     query = sent.request["Q"]
-    head, tail = "type:filename ", f" case:auto (r:^({name})$)"
+    head, tail = "type:filename ", f" case:auto r:^({name})$ (branch:{snapshot})"
     assert query.startswith(head)
     assert query.endswith(tail)
     atom = query.removeprefix(head).removesuffix(tail)
@@ -360,9 +359,8 @@ async def test_the_restriction_is_that_of_the_query_filter(
 # --- limits --------------------------------------------------------------------------------------
 
 
-async def scripted_files(code: CodeWorld, *granted: str) -> tuple[UUID, list[UUID]]:
-    """A source with one matching file per entry, in order, each granted to that principal. The
-    rows are written at once, as there may be many, and so is the manifest."""
+async def scripted_files(code: CodeWorld, count: int) -> tuple[UUID, list[UUID]]:
+    """A source with ``count`` matching files alice may see, in order."""
     source = await code.source()
     revision = github.revision(c.blob_sha(b"needle\n"))
     ref = await code.store.put(b"needle\n", "text/plain")
@@ -374,7 +372,7 @@ async def scripted_files(code: CodeWorld, *granted: str) -> tuple[UUID, list[UUI
         "SELECT id, %s, %s, 'fetched' FROM a RETURNING id, asset_id) "
         "SELECT a.id, r.id FROM a JOIN r ON r.asset_id = a.id ORDER BY a.external_id",
         source,
-        len(granted),
+        count,
         revision,
         ref.content_hash,
     )
@@ -383,8 +381,8 @@ async def scripted_files(code: CodeWorld, *granted: str) -> tuple[UUID, list[UUI
             "UPDATE assets SET current_revision_id = r.id FROM asset_revisions r "
             "WHERE r.asset_id = assets.id"
         )
-        for (asset, _), principal in zip(rows, granted, strict=True):
-            await evidence.record(conn, asset, "known", (principal,), datetime.now(UTC))
+        for asset, _ in rows:
+            await evidence.record(conn, asset, "known", (ALICE,), datetime.now(UTC))
         files = await manifest.live_files(conn, source, "r1")
         await manifest.write(conn, source, "r1", snapshot_id(files), files)
     return source, [UUID(str(asset)) for asset, _ in rows]
@@ -400,32 +398,15 @@ async def test_limit_and_more_count_verified_hits(
     code: CodeWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(code_search, "PIECE", 2)
-    alice, bob = ALICE, BOB
-    source, made = await scripted_files(code, bob, alice, bob, bob, bob, alice, bob, alice, bob)
+    source, made = await scripted_files(code, 9)
     seen = [made[1], made[5], made[7]]
+    # The others changed since they were indexed: Zoekt offers them, and none may be shown.
+    await change(code, [asset for asset in made if asset not in seen], b"rewritten\n")
     tapped = await offer(code, source, 9)
     for limit, more in ((1, True), (2, True), (3, False), (50, False)):
         found = await code.find("needle", source, limit=limit, transport=tapped)
         assert (ids(found), found.more) == (seen[:limit], more)
         assert found.fresh_until is not None
-
-
-async def test_a_file_behind_600_invisible_ones_is_found(code: CodeWorld) -> None:
-    """Zoekt is asked for that file only (criterion 14 has this on real Zoekt)."""
-    source, made = await scripted_files(code, *[BOB] * 600, ALICE)
-    snapshot, name = await code.newest(source, 1), c.repository_name(source, 1)
-    assert snapshot is not None
-
-    def answered(request: httpx.Request) -> httpx.Response:
-        asked = json.loads(request.content)["Q"]
-        files = [f"{n:04d}" for n in range(601) if f"{n:04d}" in asked]
-        return httpx.Response(
-            200, json=c.answer(*(c.file_match(name, snapshot, path) for path in files[:500]))
-        )
-
-    found = await code.find("needle", source, transport=c.searching({name: snapshot}, answered))
-    assert ids(found) == [made[-1]]
-    assert not found.more
 
 
 def test_the_results_hold_no_score_count_or_offset() -> None:
