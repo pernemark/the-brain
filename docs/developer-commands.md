@@ -868,7 +868,7 @@ CI runs the backend tests as parallel shard jobs (`tests-<slug>`), each with its
 ```bash
 python3 scripts/dev/ci_shards.py matrix              # the shard matrix the workflow reads (JSON)
 uv run python scripts/dev/ci_shards.py check         # every test id is in exactly one shard (collection only, no services)
-uv run pytest tests/connectors/github tests/api      # run one shard: its `paths` from the map (with the BRAIN_TEST_* services below)
+uv run pytest tests/search                           # run one shard: its `paths` from the map (with the BRAIN_TEST_* services below)
 uv run python -m pytest scripts/dev/test_ci_shards.py -q   # tests of the check
 ```
 
