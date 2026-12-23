@@ -212,7 +212,7 @@ GAPS = [
     ("0 3 * * 1", timedelta(days=7)),
     ("0 0 1 * *", timedelta(days=31)),  # the longest month
     ("0 0 1 1 *", timedelta(days=365)),
-    ("0 0 29 2 *", timedelta(days=366)),  # fewer than two due times in the year: the whole span
+    ("0 0 29 2 *", timedelta(days=366)),  # no due time in the year: the whole span
     ("0,30 8 * * *", timedelta(hours=23, minutes=30)),
     ("0 0 * * 1-5", timedelta(days=3)),  # Friday to Monday
 ]
@@ -233,6 +233,21 @@ def test_longest_gap_counts_a_leap_day() -> None:
     assert longest_gap("0 0 29 2 *", at("2096-01-01 00:00:00"), days=3500) == timedelta(
         days=2921
     )  # 2096-02-29 to 2104-02-29
+
+
+@pytest.mark.parametrize(
+    ("expression", "start", "expected"),
+    [
+        ("0 0,1 1 1 *", "2030-06-01", timedelta(days=364, hours=23)),
+        ("0 0 1,2 1 *", "2030-06-01", timedelta(days=364)),
+        ("0 0 * 2 *", "2030-06-01", timedelta(days=338)),
+        ("0 0 29 2 *", "2032-01-01", timedelta(days=1461)),
+    ],
+)
+def test_longest_gap_counts_the_gap_across_the_end_of_the_span(
+    expression: str, start: str, expected: timedelta
+) -> None:
+    assert longest_gap(expression, at(f"{start} 00:00:00")) == expected
 
 
 def test_longest_gap_of_a_minutely_schedule_does_not_walk_the_year() -> None:

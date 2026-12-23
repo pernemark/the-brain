@@ -110,6 +110,10 @@ STAND_INS = {
     "TIKA_URL": "BRAIN_TEST_TIKA_URL",
     "ZOEKT_URL": "BRAIN_TEST_ZOEKT_URL",
     "ZOEKT_INDEX_DIR": "BRAIN_TEST_ZOEKT_INDEX_DIR",
+    "OPENSEARCH_SECURE_URL": "BRAIN_TEST_OPENSEARCH_SECURE_URL",
+    "OPENSEARCH_SECURE_CA_FILE": "BRAIN_TEST_OPENSEARCH_SECURE_CA_FILE",
+    "OPENSEARCH_SECURE_USERNAME": "BRAIN_TEST_OPENSEARCH_SECURE_USERNAME",
+    "OPENSEARCH_SECURE_PASSWORD_FILE": "BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE",
 }
 
 
@@ -118,7 +122,7 @@ def test_stand_in_constant_is_spelled_exactly(constant: str, spelling: str) -> N
     assert getattr(services, constant) == spelling
 
 
-def test_stand_in_variables_are_the_eight_and_all_variables_keeps_five() -> None:
+def test_stand_in_variables_are_the_twelve_and_all_variables_keeps_five() -> None:
     assert tuple(STAND_INS.values()) == services.STAND_IN_VARIABLES
     assert len(services.ALL_VARIABLES) == 5
     assert not set(services.ALL_VARIABLES) & set(services.STAND_IN_VARIABLES)

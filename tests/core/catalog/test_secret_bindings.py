@@ -241,7 +241,7 @@ async def test_bind_after_a_committed_upsert_is_refused(
     assert await get(aconn, row.id) is None
 
 
-@pytest.mark.parametrize("name", ["database_password", "operator_token"])
+@pytest.mark.parametrize("name", ["database_password", "operator_token", "search_password"])
 async def test_bind_refuses_a_platform_secret_the_configuration_references(
     aconn: AConn, name: str
 ) -> None:

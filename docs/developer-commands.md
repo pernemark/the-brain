@@ -303,14 +303,20 @@ endpoint; with the optional `BRAIN_EMBEDDINGS_QUERY_PREFIX` and `BRAIN_EMBEDDING
 Tests need no service: `brain.testing.embeddings_stand_in.EmbeddingsStandIn` serves the same interface on `127.0.0.1` with
 scripted faults, and `tests/core/test_embedder_contract.py` runs one contract against the fake and the adapter over it.
 
-## Search index (M08-3)
+## Search index (M08-3, M08-11)
 
-The `index` job writes each source's documents to OpenSearch (`brain.search`). There is no credential or TLS setting yet: with
-its security plugin on, or outside a private network, OpenSearch is not supported.
+The `index` job writes each source's documents to OpenSearch (`brain.search`). The index holds the content and the permission
+fields of every source, so an OpenSearch that anything else can reach needs its security plugin on, `https` and a user here.
+
+The password is the file `search_password` in `BRAIN_SECRETS_DIR` (fixed name, never a variable or a setting). It is read when
+the client is built: with a user name set, a missing or empty file stops the worker's start (`job_registration`; the type,
+`MissingSecret`, at `DEBUG`) and `rebuild_index`. It is a platform secret: no source can bind or read a file of that name.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BRAIN_SEARCH_URL` | `http://127.0.0.1:9200` | `http` or `https` base URL; no user, path, query or fragment |
+| `BRAIN_SEARCH_URL` | `http://127.0.0.1:9200` | Base URL; no user, path, query or fragment. `https`, unless the host is `localhost`, in `127.0.0.0/8` or `::1` (so a Compose service name such as `http://opensearch:9200` is refused) |
+| `BRAIN_SEARCH_USERNAME` | unset | User for Basic authentication (1 to 128 printable ASCII characters, no `:`). Needs an `https` URL, on loopback too. Unset: no `Authorization` header. Set: the password is the secret file `search_password` (above) |
+| `BRAIN_SEARCH_CA_FILE` | unset | Absolute path of a PEM file with the CA of the OpenSearch certificate, trusted beside the system store. Needs an `https` URL. The certificate and its host name are always verified; no setting turns that off |
 | `BRAIN_SEARCH_INDEX` | `brain-documents` | Alias of the document index (`[a-z][a-z0-9-]{0,62}`); each physical index is `<alias>-m1-<space key or kw>-g<UTC time><6 hex>`, never reused |
 | `BRAIN_SEARCH_TIMEOUT_SECONDS` | `30` | Each request (more than 0, at most 300) |
 | `BRAIN_SEARCH_INDEX_REPLICAS` | `1` | Replicas of an index the service creates (0 to 5; 0 on a single node) |
@@ -455,6 +461,38 @@ its pooled connection (M12-10). Settings:
 - **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
   the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
 
+## Operator metrics
+
+The operator app (`brain.operations`, M12-1) is a separate app on its own listener. It serves `GET /metrics` (Prometheus text
+format 0.0.4) and `GET /healthz`, nothing else. Settings:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `BRAIN_OPERATOR_HTTP_HOST` | `127.0.0.1` | Address the operator listener binds to (keep it on loopback, see below) |
+| `BRAIN_OPERATOR_HTTP_PORT` | 8081 | Port of the operator listener; must differ from `BRAIN_HTTP_PORT` |
+| `BRAIN_OPERATOR_IDENTITIES` | empty | Service identities that are operators (JSON list of service names, at most 32) |
+| `BRAIN_OPERATOR_TIMEOUT_SECONDS` | 10 | Bound of one scrape: borrow, snapshot, operator check and queries (1 to 120; 503 past it) |
+| `BRAIN_OPERATOR_RUN_WINDOW_SECONDS` | 86400 | Run metrics count runs started in this window (3600 to 2592000) |
+| `BRAIN_OPERATOR_METRICS_CACHE_SECONDS` | 15 | Reuse of a rendered answer (0 to 300; 0 turns the cache off) |
+
+```sh
+uv run python -m brain.operations
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:8081/metrics
+```
+
+- **Operators only.** The token must authenticate a service identity named in `BRAIN_OPERATOR_IDENTITIES` and still stored and
+  enabled. A missing or bad token is `401`, any other caller `403`, a failed read `503`, each with a fixed body. `python -m
+  brain.operations` passes no authenticator, so every request is `401` until a deployment supplies one.
+- **Operator-wide.** An operator sees every source's id and counts, whatever its read entitlement. Give an operator identity no
+  principals and no sources, so the same credential reads nothing through the read API (documented, not enforced).
+- **Not for callers.** The operator port is for the deployment's monitoring only; callers use the API port.
+- **No limit before authentication.** The operator listener has none (M12-10's limiter lives in `brain.api`). Setting
+  `BRAIN_OPERATOR_HTTP_HOST` to an address other than loopback before M12-11's network policy is in place exposes an
+  unthrottled way to probe credentials. Keep it on loopback until then.
+- **What is exported.** Source ids, connector types, run kinds and statuses, job kinds and states, counts, ages and the scrape
+  duration. Never a source's name, a configuration value, an error class (other than the count of abandoned runs) or any
+  item, content or permission data.
+
 ## Container image
 
 ```bash
@@ -597,14 +635,19 @@ listed in the script), a published port not on `127.0.0.1`, `privileged`, `volum
 hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, or a writable root file system (the services that are read-only in `compose.yaml`); or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit.
 It also holds three **allowlists** (M08-10 decision 6), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`. A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). The mount table and the key sets name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every secret file is directly under `secrets/`. **A new service, mount or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
 
-**Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika`, `zoekt` and `zoekt-indexer` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
+**Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika`, `zoekt`, `zoekt-indexer` and `opensearch-secure` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
 fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600), the Zoekt index directory and the indexer's spool (mode 0700), and prints the `BRAIN_TEST_*` variables below. `zoekt` and
 `zoekt-indexer` run as your own user and group there, so what your tests write into the spool and the index is readable and removable by both; the indexer needs no `spool-init` and no image build. On a shared machine, agents use it
 with a suffix of their own instead of `docker compose up` with the default project (which clashes on fixed ports and names), and run `down` when done:
 
+`opensearch-secure` (M08-11; profile `test`, so `docker compose up` never starts it, and it has no port in `compose.yaml`) is the pinned `opensearch` image with the security plugin on
+and TLS on 9200, at most 1.5 GiB and 2 CPUs. The script makes, with `openssl`, a synthetic CA and a certificate for `localhost` and `127.0.0.1`, and a random password for the user `admin`,
+in the same temporary directory (files 0444, because the image runs as its own user; the 0700 directory keeps others out), and removes them on `down`. The password reaches the image through the
+entrypoint, which reads the file, so it is not in `docker inspect`. It starts in about 30 s to 2 minutes, and is the slowest of the services.
+
 ```bash
 eval "$(scripts/dev/test-services.sh up mytask)"   # project brain-mytask; or without a suffix for a random one (printed on a # line)
-scripts/dev/check-test-env.sh                      # every variable is set (the spool a 0700 directory of yours), Tika, Zoekt and an SMB login answer
+scripts/dev/check-test-env.sh                      # every variable is set (the spool a 0700 directory of yours), Tika, Zoekt, an SMB and a secured OpenSearch login answer
 uv run pytest
 scripts/dev/test-services.sh down mytask           # removes the containers, volumes, network and the temporary directory
 ```
@@ -612,7 +655,7 @@ scripts/dev/test-services.sh down mytask           # removes the containers, vol
 `smoke-stand-ins.sh` (the behaviour of the three services on the running dev stack: login, write, wrong password, anonymous, guest and SMB1 refused, an NT ACL for a synthetic group set and read back;
 Tika's version and text extraction, no `/pipes`, no fetch header, the heap limits (`scripts/dev/tika/check-jvm-heaps.sh` in the container: every forked JVM, found by its first argument ending in `/java`, has exactly `-Xmx512m`, and at least one exists; the server has `-Xmx256m`); a synthetic Git repository indexed with `zoekt-index` and found through the published port, and an absent identifier not found),
 `check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, every profile included; reports found, not found or check failed per place (a failed command is never "not found"), never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs), `smoke-zoekt-indexer.sh` (the spool is 2770 group 0 in the worker; a synthetic request written in the worker by the M08-5 rule, with group 0, is indexed within 60 s and found in `brain-<uuid>-r<id>` at its snapshot through Zoekt's port, and a `.delete` removes it; `brain` has no `/data/spool`; `zoekt` cannot write `/data/index`) and `smoke-test-services.sh` (two
-`test-services.sh` runs at once: different ports, passwords and spools, both answer, each indexer indexes and removes a request the host user writes into its spool, `check-test-env.sh` fails without the spool variable, both leave nothing behind) are the `compose-smoke` steps for these services.
+`test-services.sh` runs at once: different ports, passwords and spools, both answer, each indexer indexes and removes a request the host user writes into its spool, `check-test-env.sh` fails without the spool variable, the password of each `opensearch-secure` is in neither its `docker inspect` nor its log, both leave nothing behind) are the `compose-smoke` steps for these services.
 
 ## Backend test shards in CI (M01-10)
 
@@ -667,6 +710,10 @@ built by hand from some other string is not checked, so take the URL from `servi
 | `BRAIN_TEST_ZOEKT_URL` | Base URL of the Zoekt web server (`GET /healthz`, `POST /api/search`) |
 | `BRAIN_TEST_ZOEKT_INDEX_DIR` | A host directory the tests may write index shards into, which that Zoekt web server serves (from `test-services.sh` only) |
 | `BRAIN_TEST_ZOEKT_SPOOL_DIR` | The spool of that run's `zoekt-indexer` (mode 0700, yours): requests written into it by the M08-5 rule are indexed into `BRAIN_TEST_ZOEKT_INDEX_DIR` or removed from it (from `test-services.sh` only) |
+| `BRAIN_TEST_OPENSEARCH_SECURE_URL` | `https` base URL of the OpenSearch with its security plugin on (this and the next three from `test-services.sh` only) |
+| `BRAIN_TEST_OPENSEARCH_SECURE_CA_FILE` | PEM file of the synthetic CA that signed its certificate (`localhost`, `127.0.0.1`) |
+| `BRAIN_TEST_OPENSEARCH_SECURE_USERNAME` | Its user (`admin`) |
+| `BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE` | Path of a file holding that user's password; the password itself is never in a variable |
 
 Agent framework:
 

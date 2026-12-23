@@ -133,6 +133,29 @@ async def test_one_branch(mirrors: Mirrors, related: bool) -> None:
 
 
 @pytest.mark.anyio
+@related
+async def test_branch_moves_after_it_was_listed(mirrors: Mirrors, related: bool) -> None:
+    """The ref takes its id from what the fetch brought into the checked quarantine, not from the
+    ``ls-remote`` answer."""
+    await mirrors.sync("a", related=related)
+    (listed,) = await add_commits(mirrors.repo, [{b"a": b"2"}], branch="a")
+    moved: list[str] = []
+
+    async def move(call: GitCall) -> GitResult | None:
+        if subcommand(call) == "fetch" and not moved:
+            moved.extend(await add_commits(mirrors.repo, [{b"a": b"3"}], branch="a"))
+        return None
+
+    mirrors.runner.answer = move
+    found = await mirrors.sync("a", related=related)
+    assert len(moved) == 1
+    assert moved[0] != listed
+    assert found == {"a": moved[0]}
+    assert mirrors.refs()[SYNCED] == moved[0]
+    assert await mirrors.synced() == moved[0]
+
+
+@pytest.mark.anyio
 async def test_previous_refs_as_before(mirrors: Mirrors) -> None:
     """The transaction that empties the key keeps its heads and ends with the synced line."""
     a = mirrors.a

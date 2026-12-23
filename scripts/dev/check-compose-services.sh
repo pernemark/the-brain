@@ -63,8 +63,9 @@ short_version='{"postgres":2,"chrislusf/seaweedfs":2,"quay.io/samba.org/samba-se
 
 # The hardened services, by name. cap_drop ALL and no-new-privileges: every service that has them in
 # compose.yaml. The image of the others (postgres, opensearch, s3) needs root or its own capabilities.
-hardened='["brain","s3-init","migrate","worker","git-mirrors-init","spool-init","samba","tika","zoekt","zoekt-index","zoekt-indexer"]'
-# Of those, the ones whose root file system is read-only (samba's must stay writable, see compose.yaml).
+hardened='["brain","s3-init","migrate","worker","git-mirrors-init","spool-init","samba","tika","zoekt","zoekt-index","zoekt-indexer","opensearch-secure"]'
+# Of those, the ones whose root file system is read-only (samba's and
+# opensearch-secure's must stay writable: they write their configuration at start-up).
 read_only='["brain","s3-init","migrate","worker","git-mirrors-init","spool-init","tika","zoekt","zoekt-index","zoekt-indexer"]'
 # Capabilities a service may add; a service not listed adds none. Each is commented in compose.yaml.
 cap_allowed='{"samba":["CHOWN","FOWNER","SETUID","SETGID","DAC_OVERRIDE"],"git-mirrors-init":["CHOWN","FOWNER"]}'
@@ -85,6 +86,7 @@ mounts='{
                                 ["bind", "scripts/zoekt-indexer", "/etc/zoekt-indexer", true]], "tmpfs": []},
   "postgres":      {"volumes": [["volume", "postgres-data", "/var/lib/postgresql/data", false]], "tmpfs": []},
   "opensearch":    {"volumes": [["volume", "opensearch-data", "/usr/share/opensearch/data", false]], "tmpfs": []},
+  "opensearch-secure": {"volumes": [], "tmpfs": []},
   "s3":            {"volumes": [["volume", "s3-data", "/data", false]], "tmpfs": ["/tmp"]},
   "samba":         {"volumes": [["bind", "scripts/dev/samba", "/etc/samba-dev", true],
                                 ["volume", "samba-share", "/share", false]], "tmpfs": []},
@@ -116,6 +118,8 @@ keys='{
                  "secrets","volumes"],
   "opensearch": ["command","cpus","entrypoint","environment","healthcheck","image","mem_limit","networks","ports",
                  "volumes"],
+  "opensearch-secure": ["cap_drop","command","cpus","entrypoint","environment","healthcheck","image","mem_limit",
+                        "networks","profiles","security_opt"],
   "s3":    ["command","cpus","entrypoint","healthcheck","image","mem_limit","networks","ports","secrets","tmpfs",
             "volumes"],
   "samba": ["cap_add","cap_drop","command","cpus","entrypoint","healthcheck","image","mem_limit","networks","ports",
