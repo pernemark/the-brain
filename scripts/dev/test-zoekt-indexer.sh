@@ -86,7 +86,7 @@ arg:-disable_ctags
 arg:-name
 arg:$name
 arg:-branch
-arg:brain
+arg:$snap
 arg:-commit
 arg:$snap
 arg:-index

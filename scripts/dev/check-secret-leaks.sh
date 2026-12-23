@@ -5,13 +5,15 @@
 #   - in the output of `docker compose config`;
 #   - in `docker inspect` of every container of the project;
 #   - in `docker compose logs`.
-# The places include the `tools` profile (config, containers still present, their logs). Known limit:
+# Every Compose profile is included (config, containers still present, their logs). Known limit:
 # the one-shot `zoekt-index` runs are `docker compose run --rm`, so their container and its log are
 # gone before this runs; the password is never given to them (they mount no secret and have no
 # secret variable, which the config and inspect checks cover).
-# The value is read from the file and handed to grep as a pattern FILE, never as an argument; the
-# output says only "found" or "not found" per place, never the value. Exits 1 if it is found
-# anywhere, and also if the secret file is missing or empty (fail closed).
+# Each place is read to its end and gets one of three results: "found", "not found", or "check
+# failed" when the command or grep failed. The value is read from the file and handed to grep as a
+# pattern FILE, never as an argument; neither it nor any output of the commands is printed. Exits 1
+# if it is found anywhere or a check failed, and also if the secret file is missing or empty or the
+# project has no containers (fail closed).
 #   scripts/dev/check-secret-leaks.sh [secret-file]
 set -euo pipefail
 
@@ -24,22 +26,54 @@ if [ ! -s "$secret" ]; then
   exit 1
 fi
 
-leaked=0
-report() { # report <place> <found|not found>
+failed=0
+report() { # report <place> <found|not found|check failed>
   echo "$1: $2"
-  [ "$2" = "not found" ] || leaked=1
+  [ "$2" = "not found" ] || failed=1
 }
 
-if git grep -q -F -f "$secret" -- . 2>/dev/null; then report "tracked files" found; else report "tracked files" "not found"; fi
+# search <place> <command...>: looks for the secret in all the command writes. `grep -c` reads to the
+# end, so the command does not die of SIGPIPE; `cat` keeps grep's output a pipe, because GNU grep
+# stops at the first match when it writes to /dev/null.
+search() {
+  local place="$1"
+  local -a status
+  shift
+  set +e
+  "$@" 2>&1 | grep -c -F -f "$secret" 2>/dev/null | cat >/dev/null
+  status=("${PIPESTATUS[@]}")
+  set -e
+  if [ "${status[0]}" -ne 0 ]; then
+    report "$place" "check failed"
+  elif [ "${status[1]}" -eq 0 ]; then
+    report "$place" found
+  elif [ "${status[1]}" -eq 1 ]; then
+    report "$place" "not found"
+  else
+    report "$place" "check failed"
+  fi
+}
 
-containers="$(docker compose --profile tools ps -aq)"
+# git grep searches by itself: 0 is a match, 1 is none, anything else an error.
+tracked=0
+git grep -q -F -f "$secret" -- . >/dev/null 2>&1 || tracked=$?
+case "$tracked" in
+  0) report "tracked files" found ;;
+  1) report "tracked files" "not found" ;;
+  *) report "tracked files" "check failed" ;;
+esac
+
+containers="$(docker compose --profile '*' ps -aq 2>/dev/null)" || {
+  report "containers" "check failed"
+  exit 1
+}
 [ -n "$containers" ] || {
   echo "check-secret-leaks: the project has no containers" >&2
   exit 1
 }
-if docker compose --profile tools config 2>&1 | grep -q -F -f "$secret"; then report "docker compose config" found; else report "docker compose config" "not found"; fi
+search "docker compose config" "$root/scripts/dev/compose-config.sh"
 # shellcheck disable=SC2086
-if docker inspect $containers | grep -q -F -f "$secret"; then report "docker inspect" found; else report "docker inspect" "not found"; fi
-if docker compose --profile tools logs --no-color 2>&1 | grep -q -F -f "$secret"; then report "docker compose logs" found; else report "docker compose logs" "not found"; fi
+search "docker inspect" docker inspect $containers
+search "docker compose logs" docker compose --profile '*' logs --no-color
 
-exit "$leaked"
+exit "$failed"
