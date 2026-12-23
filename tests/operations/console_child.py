@@ -1,6 +1,6 @@
-"""A console app in a process of its own, for the shutdown test: real uvicorn, and a directory whose
-listing never returns. Reads its settings from stdin, prints the port and a synthetic token, then
-``blocked`` when a request has entered the listing."""
+"""A console app in a process of its own, for the shutdown tests: real uvicorn, and a directory
+whose listing (or, with ``block``, whose rename) never returns. Reads its settings from stdin,
+prints the port and a synthetic token, then ``blocked`` when a request has entered that call."""
 
 from __future__ import annotations
 
@@ -21,19 +21,21 @@ from tests.operations.support import CountingConnections
 
 def main() -> None:
     given = json.loads(sys.stdin.readline())
-    real = os.listdir
+    name = given.get("block", "listdir")
+    real = getattr(os, name)
 
-    def listdir(path: Any = ".") -> Any:
-        if isinstance(path, int):
+    def blocking(*args: Any, **kwargs: Any) -> Any:
+        if kwargs or isinstance(args[0], int):  # on an open directory
             print("blocked", flush=True)
             threading.Event().wait()  # for ever, as on a dead mount
-        return real(path)
+        return real(*args, **kwargs)
 
-    os.listdir = listdir
+    setattr(os, name, blocking)
     console_reads.directory_timeout_seconds = 1.0
     console = build_console(
         given["url"],
         connections=CountingConnections(given["url"]),
+        operator_timeout_seconds=given.get("timeout", 10),
         secrets_dir=Path(given["secrets_dir"]),
         source_secrets_dir=Path(given["source_secrets_dir"]),
     )

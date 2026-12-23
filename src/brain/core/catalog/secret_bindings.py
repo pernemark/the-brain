@@ -44,8 +44,12 @@ __all__ = ["Binding", "bind", "get", "list_all", "unbind"]
 
 _SELECT = "SELECT config_digest, secret_names FROM source_secret_bindings WHERE source_id = %s"
 _SELECT_ALL = "SELECT source_id, config_digest, secret_names FROM source_secret_bindings"
+# FOR NO KEY UPDATE, as in `source_removal`: it excludes `upsert`, `lock_live`, a removal and
+# another `bind`, and does not wait for a sync, whose inserts hold only the foreign keys' FOR KEY
+# SHARE.
 _LOCK_SOURCE = (
-    "SELECT connector_type, config, removed_at IS NOT NULL FROM sources WHERE id = %s FOR UPDATE"
+    "SELECT connector_type, config, removed_at IS NOT NULL FROM sources WHERE id = %s "
+    "FOR NO KEY UPDATE"
 )
 _UPSERT = (
     "INSERT INTO source_secret_bindings (source_id, config_digest, secret_names) "
@@ -105,9 +109,9 @@ async def bind(
 ) -> Binding:
     """Bind exactly ``names`` to the source's current configuration, replacing any binding.
 
-    The source row is locked (``FOR UPDATE``) for the check and the write, so a concurrent change
-    of the configuration either waits (and then voids this binding) or comes first (and this call
-    is refused). Refused with :class:`InvalidInput`, writing nothing, when the source does not
+    The source row is locked (``FOR NO KEY UPDATE``) for the check and the write, so a concurrent
+    change of the configuration either waits (and then voids this binding) or comes first (and this
+    call is refused). Refused with :class:`InvalidInput`, writing nothing, when the source does not
     exist or was removed (``source_removal``), ``expected_config_digest`` is not the current
     configuration's digest, ``names`` is empty, over 64, holds a duplicate, a non-name or a
     platform secret name (``settings_named``, the setting ``BRAIN_EMBEDDINGS_CREDENTIAL_REF``, is

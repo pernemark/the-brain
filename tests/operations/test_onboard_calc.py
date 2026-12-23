@@ -153,3 +153,39 @@ def test_lines_escape_what_they_print() -> None:
         "references: name=x paths=config.\\x1b,config.b",
         "references: name=y",
     ]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://user@a.invalid",
+        "https://user:pw@a.invalid/x",
+        "HTTPS://:pw@a.invalid",
+        " \thttps://u@a.invalid",
+        "git+ssh://git@a.invalid/x.git",
+        "https://a@b@c.invalid",
+        "smb://domain;user:p%40w@a.invalid/share",
+    ],
+)
+def test_an_address_with_a_credential_is_found_at_its_place(address: str) -> None:
+    """M13-6 decision 12."""
+    assert onboard_calc.credential_address({"url": address}) == "config.url"
+    nested = {"a": "x", "in": [{"b": 1}, {"list": ["x", address]}]}
+    assert onboard_calc.credential_address(nested) == "config.in[1].list[1]"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://a.invalid/@user",
+        "https://a.invalid?x=a@b",
+        "https://a.invalid#a@b",
+        "a@b.invalid",
+        "git@a.invalid:x/y.git",
+        "see https://user@a.invalid",
+        "//user@a.invalid",
+        "",
+    ],
+)
+def test_any_other_text_is_no_address_with_a_credential(text: str) -> None:
+    assert onboard_calc.credential_address({"url": text, "n": [1, None, True]}) is None

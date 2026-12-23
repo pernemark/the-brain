@@ -1,5 +1,5 @@
 """The scheduler: enqueue a ``sync`` job per due source schedule and a ``reconcile`` job per due
-reconcile schedule (spec D3, M02-5 criterion 3).
+reconcile schedule (spec D3, M02-5 criterion 3 as changed by ``docs/work/M12-20.md`` decision 7).
 
 ``tick(conn, now, freshness)`` is a function of the clock it is given (UTC, injected: no test
 sleeps). For each enabled source and each schedule it takes the latest due time not after ``now``
@@ -10,6 +10,12 @@ process, a no-op: ``jobs.enqueue`` re-reads the key after a conflict, which is c
 COMMITTED, so ``tick`` never runs inside a REPEATABLE READ or SERIALIZABLE transaction. A source
 with a schedule that does not parse is logged (its id and the schedule kind only) and left out;
 the others are scheduled.
+
+A due time is **held**, and adds no job, while a job of the same kind and source is due in the
+queue, runs, or waits after a rate limit (``brain.core.scheduled_holds``): that job does the same
+work, and jobs that piled up would all start when the limit ends. ``tick`` then returns the job that
+holds the due time. The tick after that job ended adds the latest due time. A job that failed for
+any other reason holds nothing, and a sync never holds a reconcile.
 
 D5 and amendment M02-9 1: a reconcile schedule whose longest gap, over the next year, exceeds the
 permission freshness window of the source's connector type cannot keep its evidence fresh. The
@@ -23,7 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextlib import AbstractAsyncContextManager, suppress
 from dataclasses import dataclass
 from datetime import datetime
@@ -32,7 +38,7 @@ from uuid import UUID
 
 import psycopg
 
-from brain.core import jobs
+from brain.core import jobs, scheduled_holds
 from brain.core.catalog import sources
 from brain.core.catalog.sources import Source
 from brain.core.cron_calc import InvalidCron, longest_gap, previous_at_or_before
@@ -90,6 +96,7 @@ async def _due(
     kind: str,
     schedule: str | None,
     now: datetime,
+    held: Mapping[tuple[str, str], UUID],
 ) -> ScheduledJob | None:
     if schedule is None:
         return None
@@ -100,6 +107,9 @@ async def _due(
             "invalid schedule", extra=_fields(source_id=str(source.id), schedule_kind=kind)
         )
         return None
+    holder = held.get((kind, str(source.id)))
+    if holder is not None:
+        return ScheduledJob(kind, source.id, due, holder)
     job_id = await jobs.enqueue(
         conn,
         kind,
@@ -114,15 +124,17 @@ async def _due(
 async def tick(
     conn: psycopg.AsyncConnection[Any], now: datetime, freshness: Freshness
 ) -> list[ScheduledJob]:
-    """Enqueue what is due at ``now``; returns each job (new or already queued) it found due."""
+    """Enqueue what is due at ``now``; returns, for each due time, the job for it: new,
+    already there, or the one that holds the due time."""
     now = read_clock(lambda: now)
-    async with conn.transaction():  # one read; each enqueue below is its own transaction
+    async with conn.transaction():  # the reads; each enqueue below is its own transaction
         enabled = await sources.list_enabled(conn)
+        held = await scheduled_holds.holders(conn, (SYNC, RECONCILE), now)
     scheduled: list[ScheduledJob] = []
     for source in enabled:
         _warn_freshness(source, now, freshness)
         for kind, schedule in ((SYNC, source.schedule), (RECONCILE, source.reconcile_schedule)):
-            found = await _due(conn, source, kind, schedule, now)
+            found = await _due(conn, source, kind, schedule, now, held)
             if found is not None:
                 scheduled.append(found)
     return scheduled

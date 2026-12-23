@@ -129,6 +129,7 @@ def _result(item: CitedItem) -> Result | None:
         revision_id=item.revision_id,
         captured_at=item.captured_at,
         anchor=item.anchor,
+        current=item.revision_id == asset.current_revision_id,
     )
     if citation is None:
         return None
