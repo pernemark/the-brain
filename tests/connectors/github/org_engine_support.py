@@ -9,7 +9,7 @@ bound through the operator path ("Connector items" rule 19). Synthetic data only
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -83,9 +83,15 @@ class OrgRig(Rig):
 
 @asynccontextmanager
 async def org_rig(
-    url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, app: bool = False
+    url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    app: bool = False,
+    only: Collection[int] | None = None,
 ) -> AsyncIterator[OrgRig]:
-    """The rig with a personal token, or with ``app`` with a GitHub App installation."""
+    """The rig with a personal token, or with ``app`` with a GitHub App installation; with
+    ``only``, over those repositories alone."""
     register_once()
     secrets, repositories, mirrors = (tmp_path / n for n in ("secrets", "remotes", "mirrors"))
     for directory in (secrets, repositories, mirrors):
@@ -94,6 +100,8 @@ async def org_rig(
     config = sync_app_config(token_settings()) if app else token_settings()
     (secrets / secret).write_text(value, encoding="utf-8")
     model = GitHubModel()
+    if only is not None:
+        model.repos = {number: model.repos[number] for number in only}
     remotes = await build(model, repositories)
     transport = OrgTransport(model)
 

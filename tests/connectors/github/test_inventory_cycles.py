@@ -23,14 +23,15 @@ from brain.testing import services
 from brain.testing.fake_git import add_commits
 from brain.testing.postgres import temporary_database
 from tests.connectors.github.git_support import git  # noqa: F401
-from tests.connectors.github.kit_scenario import World, _initial_items, user
+from tests.connectors.github.kit_scenario import user
 from tests.connectors.github.org_engine_support import OrgRig, org_rig
-from tests.connectors.github.org_fake import ALPHA, ELSEWHERE, ETA, Thread
+from tests.connectors.github.org_fake import BETA, ELSEWHERE, ETA, ZETA, Thread
 from tests.permissions.support import scope
 from tests.permissions.support import user as subject_of
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 
+FIRST = BETA  # the source has this one, ``ETA`` (which changes) and ``ZETA``, in this order
 ITEM = f"repo/{ETA}"
 LISTING = "/orgs/synthetic-org/repos"
 SUBJECTS: dict[str, tuple[str, ...]] = {
@@ -62,8 +63,7 @@ async def rigged(
     with monkeypatch.context() as patch, temporary_database(services.database_url()) as url:
         if name == "fresh":
             patch.setattr(GitHubConnector, "changes", fresh)
-        async with org_rig(url, root, patch) as made:
-            made.remotes.push(ALPHA, made.remotes.alpha["first"])
+        async with org_rig(url, root, patch, only=(FIRST, ETA, ZETA)) as made:
             yield made
 
 
@@ -95,6 +95,17 @@ async def seen(rig: OrgRig) -> Seen:
                 if decision.visible:
                     found[external_id].add(name)
     return found
+
+
+def everything(rig: OrgRig) -> set[str]:
+    """Every item of the source as it is built."""
+    repos = rig.model.repos.values()
+    return {
+        *(f"repo/{repo.id}" for repo in repos),
+        *(paths.file_id(repo.id, b"README.md") for repo in repos),
+        *(paths.commit_id(repo.id, rig.remotes.heads[repo.id]) for repo in repos),
+        *(f"repo/{repo.id}/{t.kind}/{n}" for repo in repos for n, t in repo.threads.items()),
+    }
 
 
 def when(rig: OrgRig, end: str, step: Step, *, nth: int = 1) -> list[int]:
@@ -181,8 +192,8 @@ async def passed(rig: OrgRig, first: str, before: Step, change: Step) -> tuple[S
     await rig.sync()
     new = await new_items(rig)
     before(rig)
-    # The first request for ``ALPHA``, the first repository, is the check after its sync.
-    asked = when(rig, f"/repositories/{ALPHA}", change)
+    # The first request for the first repository is the check after its sync.
+    asked = when(rig, f"/repositories/{FIRST}", change)
     await rig.sync()
     assert asked[0] > 0
     rig.transport.hook = None
@@ -344,7 +355,7 @@ def renamed(rig: OrgRig) -> None:
 async def test_renamed_before_it_is_reached(rig: OrgRig) -> None:
     rig.remotes.urls["https://github.com/synthetic-org/eta-2.git"] = rig.remotes.paths[ETA]
     await rig.sync()
-    when(rig, f"/repositories/{ALPHA}", renamed)
+    when(rig, f"/repositories/{FIRST}", renamed)
     await rig.sync()
     assert (await rig.runs())[-1][1] == "succeeded"
     assert (await rig.asset(ITEM))[1] == "synthetic-org/eta-2"
@@ -360,18 +371,18 @@ async def test_renamed_between_the_confirmation_and_the_check(rig: OrgRig) -> No
     fetcher = engine_source.fetcher_factory(rig.settings, rig.source_id)
     mirrors = engine_source.mirrors_factory(rig.settings, rig.source_id, fetcher)
     assert await mirrors.open(f"r{ETA}") is None
-    assert await mirrors.open(f"r{ALPHA}") is not None
+    assert await mirrors.open(f"r{FIRST}") is not None
     await rig.sync()
     assert (await rig.runs())[-1][1] == "succeeded"
     assert (await rig.asset(ITEM))[1] == "synthetic-org/eta-2"
-    assert await rig.live() >= set(_initial_items(World(rig.model, rig.remotes)))
+    assert await rig.live() >= everything(rig)
 
 
 # --- criterion 8: a rate limit in ``changes`` -------------------------------------------------
 
 LIMITS: dict[str, tuple[str, int]] = {
     "inventory": (LISTING, 1),
-    "inventory-again": (LISTING, 4),  # six repositories are three pages; then the second reading
+    "inventory-again": (LISTING, 2),  # one page a reading
     "confirmation": (f"/repositories/{ETA}", 1),
     "check": (f"/repositories/{ETA}", 2),
     "threads": (f"/repositories/{ETA}/issues", 1),
@@ -389,7 +400,7 @@ async def test_a_rate_limit_fails_the_run(
         def edited(rig: OrgRig) -> None:
             rig.model.changed[ETA] = {"description": "Synthetic, edited"}
 
-        when(rig, f"/repositories/{ALPHA}", edited)
+        when(rig, f"/repositories/{FIRST}", edited)
 
     def limited(url: str) -> bool:
         nonlocal count
@@ -419,4 +430,4 @@ async def test_a_rate_limit_fails_the_run(
     await rig.sync()
     assert began[0] == committed
     assert (await rig.runs())[-1][1] == "succeeded"
-    assert await rig.live() >= set(_initial_items(World(rig.model, rig.remotes)))
+    assert await rig.live() >= everything(rig)

@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -115,11 +115,39 @@ def api(transport: Any, source_id: UUID) -> Fetcher:
     return replay_fetcher(transport, source_id=source_id, answers=answers)
 
 
+@dataclass
+class Shared:
+    """One set of bare repositories for the module, built once and never written to again."""
+
+    root: Path
+    built: Remotes | None = None
+
+    async def remotes(self) -> Remotes:
+        """A copy of them for one test; ``BETA`` has the branch ``other`` too."""
+        if self.built is None:
+            self.built = await build(GitHubModel(), self.root)
+            refs = self.built.paths[BETA] / "refs" / "heads"
+            refs.mkdir(parents=True, exist_ok=True)
+            head = self.built.heads[BETA]
+            (refs / "other").write_text(f"{head}\n", encoding="ascii")
+        return replace(self.built, urls=dict(self.built.urls))
+
+
+_shared: list[Shared] = []
+
+
+@pytest.fixture(scope="module", autouse=True)
+def shared(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    _shared.append(Shared(tmp_path_factory.mktemp("remotes")))
+    yield
+    _shared.clear()
+
+
 async def world(tmp_path: Path, name: str = "world", **urls: int) -> World:
     root = tmp_path / name
     root.mkdir()
     model = GitHubModel()
-    remotes = await build(model, root)
+    remotes = await _shared[0].remotes()
     for renamed, number in urls.items():
         full = renamed.replace("__", "/").replace("_", "-")
         remotes.urls[f"https://github.com/{full}.git"] = remotes.paths[number]
@@ -192,13 +220,6 @@ CHANGES: dict[str, Mutate] = {
 }
 
 
-def other_branch(made: World) -> None:
-    path = made.remotes.paths[BETA]
-    head = made.remotes.heads[BETA]
-    (path / "refs" / "heads").mkdir(parents=True, exist_ok=True)
-    (path / "refs" / "heads" / "other").write_text(f"{head}\n", encoding="ascii")
-
-
 async def through(tmp_path: Path, name: str, mutate: Mutate, *, fresh: bool) -> World:
     """A pass in which ``mutate`` runs after its first batch, which read the inventory and ended
     after the sync of ``ALPHA``, so before ``BETA`` is reached."""
@@ -208,7 +229,7 @@ async def through(tmp_path: Path, name: str, mutate: Mutate, *, fresh: bool) -> 
         1: Listed("issue", "Synthetic beta issue"),
         2: Listed("pull", "Synthetic beta pull"),
     }
-    other_branch(made)
+    made.model.repos = {n: made.model.repos[n] for n in (ALPHA, BETA, ETA)}  # each is a sync
     first = await made.batch(fresh=fresh)
     assert first.next_checkpoint.value.startswith(f"v3:git:{ALPHA}:")
     mutate(made)
