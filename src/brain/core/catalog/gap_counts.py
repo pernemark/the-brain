@@ -17,20 +17,18 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Final
 from uuid import UUID
 
 import psycopg
 
-from brain.core.coverage import CollectionCounts, counts
+from brain.core.coverage import CollectionCounts, FinishedPass, counts, last_finished_pass
 from brain.core.engine_reasons import is_class_name
 
 __all__ = ["OTHER", "CollectionGaps", "FinishedPass", "ReasonCount", "SourceGaps", "read"]
 
 OTHER: Final = "other"
 
-_PASS = "SELECT finished_at, partial FROM coverage_sources WHERE source_id = %s"
 _COLLECTIONS = "SELECT id, external_id, name FROM collections WHERE source_id = %s"
 # The group is the item's own collection, as in the counts, never the copy the state row holds.
 # `discovered` and `indexed` never have a reason (a CHECK of the table).
@@ -40,14 +38,6 @@ _REASONS = (
     "WHERE a.source_id = %s AND a.deleted_at IS NULL AND c.state NOT IN ('discovered', 'indexed') "
     "GROUP BY a.collection_id, c.state, c.reason"
 )
-
-
-@dataclass(frozen=True)
-class FinishedPass:
-    """The source's latest finished pass; ``partial``: it did not observe the whole source."""
-
-    finished_at: datetime
-    partial: bool
 
 
 @dataclass(frozen=True)
@@ -108,7 +98,7 @@ async def _reasons(
 async def read(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> SourceGaps:
     """The counts, reasons and latest finished pass of one source. **Operator-only and
     unfiltered.** An unknown id reads as a source with no pass and no collection."""
-    passes = await _rows(conn, _PASS, source_id)
+    last_pass = await last_finished_pass(conn, source_id)
     names = {row[0]: (row[1], row[2]) for row in await _rows(conn, _COLLECTIONS, source_id)}
     reasons = await _reasons(conn, source_id)
     found = []
@@ -116,4 +106,4 @@ async def read(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> SourceGap
         key = each.collection_id
         external_id, name = (None, None) if key is None else names.get(key, (None, None))
         found.append(CollectionGaps(external_id, name, each, reasons.get(key, ())))
-    return SourceGaps(source_id, FinishedPass(*passes[0]) if passes else None, tuple(found))
+    return SourceGaps(source_id, last_pass, tuple(found))
