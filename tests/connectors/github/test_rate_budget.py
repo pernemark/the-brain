@@ -137,7 +137,12 @@ async def test_more_threads_than_one_budget(rig: OrgRig, reads: ItemReads) -> No
     reads.clear()
     size = 500  # about 48 threads: issue, comments and binding, and the evidence of the repository
     budget = Budget(rig, size=size, left=size)
+    before = len(rig.transport.sent)
     await complete(rig, budget, "sync", limited=2)
+    asked = [hop.url for hop in rig.transport.sent[before:]]
+    listed = [url for url in asked if f"/repositories/{ALPHA}/issues?" in url]
+    # all the threads are in one batch, so an attempt reads their listing once (two full pages)
+    assert len(listed) == 3 * 2
     read = [name for method, name in reads.answered if method == "permissions"]
     names = [f"{ITEM}/issue/{n}" for n in range(1, 131)]
     assert [name for name in read if "/issue/" in name] == names  # in order, none of them twice
