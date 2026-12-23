@@ -34,6 +34,7 @@ from brain.core.health import Check, default_checks, run_checks
 from brain.core.identity import CallerAuthenticator, MappingProvider
 from brain.core.log import request_id_var
 from brain.permissions import evaluator
+from brain.search.search_readiness import search_checks
 
 REQUEST_ID_HEADER = "X-Request-ID"
 _REQUEST_ID_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
@@ -107,7 +108,8 @@ def create_app(
     connections: ConnectionFactory | None = None,
     metrics: RequestMetrics | None = None,
 ) -> FastAPI:
-    """Build the app. ``checks`` default to ``default_checks(settings)``.
+    """Build the app. ``checks`` default to ``default_checks(settings)`` and, when the deployment
+    set ``search_url``, the check ``search`` (``brain.search.search_readiness``).
 
     ``authenticator`` and ``mapping_provider`` are the identity adapters of the run identity
     (``brain.api.run_identity``); the mechanism is a deployment decision, and without an
@@ -118,7 +120,9 @@ def create_app(
     no switch that turns it off. ``metrics`` is the request recorder (a new one by default): a
     composition root passes its own to read ``samples()``. No route here serves them.
     """
-    readiness: Mapping[str, Check] = default_checks(settings) if checks is None else checks
+    readiness: Mapping[str, Check] = (
+        {**default_checks(settings), **search_checks(settings)} if checks is None else checks
+    )
     pool: _Pool | None = None
     factory: ConnectionFactory
     if connections is None:

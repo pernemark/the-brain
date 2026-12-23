@@ -303,7 +303,7 @@ endpoint; with the optional `BRAIN_EMBEDDINGS_QUERY_PREFIX` and `BRAIN_EMBEDDING
 Tests need no service: `brain.testing.embeddings_stand_in.EmbeddingsStandIn` serves the same interface on `127.0.0.1` with
 scripted faults, and `tests/core/test_embedder_contract.py` runs one contract against the fake and the adapter over it.
 
-## Search index (M08-3, M08-11)
+## Search index (M08-3, M08-11, M12-19)
 
 The `index` job writes each source's documents to OpenSearch (`brain.search`). The index holds the content and the permission
 fields of every source, so an OpenSearch that anything else can reach needs its security plugin on, `https` and a user here.
@@ -320,6 +320,18 @@ the client is built: with a user name set, a missing or empty file stops the wor
 | `BRAIN_SEARCH_INDEX` | `brain-documents` | Alias of the document index (`[a-z][a-z0-9-]{0,62}`); each physical index is `<alias>-m1-<space key or kw>-g<UTC time><6 hex>`, never reused |
 | `BRAIN_SEARCH_TIMEOUT_SECONDS` | `30` | Each request (more than 0, at most 300) |
 | `BRAIN_SEARCH_INDEX_REPLICAS` | `1` | Replicas of an index the service creates (0 to 5; 0 on a single node) |
+
+**Readiness (M12-19).** `/readyz` has a `search` check when the deployment sets `BRAIN_SEARCH_URL`, whatever its value. Without
+the variable, readiness does not cover search. The check asks for the alias `BRAIN_SEARCH_INDEX` with a client of its own (each
+request 3 s, or `BRAIN_SEARCH_TIMEOUT_SECONDS` if that is lower; 5 s in all) and reads `search_password` each time, so a corrected file needs no restart.
+It fails for a node that cannot be reached, a certificate that is not trusted, a missing or refused password, and a missing permission. An alias that does not
+exist yet is ready, if the node then lists the indexes `<alias>-m*` (`200`): a server that answers `404` to everything is not ready. It
+does not check the index itself: use `rebuild_index check`. The log has the class of the error only.
+
+`/readyz` needs no authentication, and each check logs in to OpenSearch. Requests that arrive while a check runs share it, so one process
+has at most one login on its way, but there is no cache: with a wrong password, calls one after the other are each a refused login, and an
+OpenSearch set to block after failed logins can then block this user or address, for the worker too. Keep `/readyz` for the orchestrator (do not
+publish it at the entry proxy).
 
 ### Rebuilding the document index (M08-9)
 
