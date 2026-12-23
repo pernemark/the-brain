@@ -42,7 +42,7 @@ there, and the secrets in `BRAIN_SECRETS_DIR` still work.
 ## Operator token (M13-3)
 
 The operator listener accepts one bearer token, the content of the file `operator_token` in `BRAIN_SECRETS_DIR`
-(`brain.core.operator_token`; M13-7 wires it into the operator process, and nothing else accepts it).
+(`brain.core.operator_token`; the console process, "Operator console" below, accepts it, and nothing else does).
 
 ```bash
 (umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_token")            # create
@@ -56,9 +56,12 @@ The operator listener accepts one bearer token, the content of the file `operato
   Deleting the file locks everyone out. Where the file is mounted alone (not its directory), a rename outside is not seen until
   the mount is renewed.
 - A missing, empty, unreadable, short, long or malformed file refuses every request. The log then has one warning, `operator token
-  not usable`, with `reason` `unavailable` (missing, unreadable, not UTF-8 or empty) or `malformed` (length or characters).
+  not usable`, with `reason` `unavailable` (missing, unreadable, not UTF-8 or empty), `malformed` (length or characters) or `slow`.
+- `slow`: the file could not be read within 4 seconds, its turn included. One thread reads at a time, and each request reads for
+  itself, so on a slow secrets volume sign-ins wait for each other and a few requests a second, with any token, can keep the
+  operator out. They are refused, never let in. When the volume answers again the next request works, without a restart.
 - The token alone gives no access. `BRAIN_OPERATOR_IDENTITIES` must list `operator`, and the service identity `operator` must exist,
-  enabled and empty: no principals and no sources (M13-7 adds the command that creates it).
+  enabled and empty: no principals and no sources (`python -m brain.operations.operator_identity add operator`, below).
 - The name is a platform secret: no source can bind or read it.
 
 ## Database and migrations
@@ -558,7 +561,7 @@ longer than `BRAIN_EMBEDDINGS_TIMEOUT_SECONDS`; without an answer the search goe
 ## Operator metrics
 
 The operator app (`brain.operations`, M12-1) is a separate app on its own listener. It serves `GET /metrics` (Prometheus text
-format 0.0.4) and `GET /healthz`, nothing else (the console routes, below, only when a process passes the connector types). Settings:
+format 0.0.4) and `GET /healthz`, nothing else (the console's page and routes only in the console process, below). Settings:
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -576,7 +579,8 @@ curl -H "Authorization: Bearer <token>" http://127.0.0.1:8081/metrics
 
 - **Operators only.** The token must authenticate a service identity named in `BRAIN_OPERATOR_IDENTITIES` and still stored and
   enabled. A missing or bad token is `401`, any other caller `403`, a failed read `503`, each with a fixed body. `python -m
-  brain.operations` passes no authenticator, so every request is `401` until a deployment supplies one.
+  brain.operations` passes no authenticator, so every request there is `401`; the console process (below) passes one and serves
+  `/metrics` too.
 - **Operator-wide.** An operator sees every source's id and counts, whatever its read entitlement. Give an operator identity no
   principals and no sources, so the same credential reads nothing through the read API (documented, not enforced).
 - **Not for callers.** The operator port is for the deployment's monitoring only; callers use the API port.
@@ -640,17 +644,71 @@ brain_ingestion_waiting_age_seconds > 3600                                      
 
 An `incremental` run also records a deletion when a changed item is found gone at fetch.
 
+## Operator console (M13-7)
+
+`python -m brain.worker.console` serves the console's page, its API and `/metrics` on the operator listener
+(`BRAIN_OPERATOR_HTTP_HOST` and `BRAIN_OPERATOR_HTTP_PORT`). In a deployment with a console it takes the place of
+`python -m brain.operations`. It runs no job: the worker does.
+
+From nothing, with the database settings and `database_password` in `BRAIN_SECRETS_DIR` as for the worker:
+
+```bash
+uv run python -m brain.core.migrate upgrade                                    # the tables
+(umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_token")      # the token to sign in with
+export BRAIN_OPERATOR_IDENTITIES='["operator"]'                                # the name the token signs in as
+export BRAIN_SOURCE_SECRETS_DIR=/absolute/path/of/an/existing/directory        # optional: credentials typed in the page
+uv run python -m brain.operations.operator_identity add operator               # its service identity, enabled and empty
+uv run python -m brain.worker.console                                          # then open http://127.0.0.1:8081/
+```
+
+- **What it needs of the worker's settings.** A connection test runs the connector in this process: give it the worker's own
+  `BRAIN_SECRETS_DIR` files of the sources, `BRAIN_LOCAL_ROOTS` and the mounts of the file shares, `BRAIN_GIT_MIRROR_DIR` with write access (the
+  mirror locks are files there; without it a test of a GitHub source fails with a fixed code), every `BRAIN_FETCH_*` setting, the
+  same `BRAIN_EMBEDDINGS_CREDENTIAL_REF`, and egress to the sources. `BRAIN_SOURCE_SECRETS_DIR` must be writable here and is read-only
+  for the worker.
+- **It starts without** a token file, a database, a directory or an identity: each request answers for that with 401, 403 or 503. When
+  `BRAIN_OPERATOR_IDENTITIES` does not list `operator` it logs `console has no operator` once.
+- **Keep it on loopback** or an internal network, as "Operator metrics" says. The page itself needs no token and holds no data.
+- **Exit codes.** 0 an orderly stop, on SIGTERM or SIGINT, also when a store of a credential hangs; 1 an error, or a stop that took 9
+  seconds; 2 a refused start (an argument, a setting, the CA bundle, a connector registration, an invalid operator name, a file of the
+  page, or an address that cannot be listened on), with fixed text on stderr that names the setting and no value. A signal during
+  the imports ends the process with the signal's own status.
+- **Stop time over 10 seconds, then a kill.** A request has 5 seconds to finish at a stop, and the process ends itself after at most 9. A
+  secret that a connector reads from a hung volume during a connection test, or a reader of the log that hangs, blocks the signals
+  too; only SIGKILL ends that.
+- **A store that hangs at a stop.** The last record, `console_stopped`, has the number of tasks still running (`tasks`). The source's row stays
+  locked until the process is gone, so on a local file system no file can appear after a later removal or change. Two rests stay:
+  a database connection that is lost while the process lives on, and **a network file system**, where the rename can still arrive after
+  the process has ended. So after `console_stopped` with a task still running, after a kill, or after a lost connection: store the
+  source's credential again before you approve its settings or switch it on.
+
+### The operator identity
+
+```bash
+uv run python -m brain.operations.operator_identity add operator       # enabled and empty; repeating it is no error
+uv run python -m brain.operations.operator_identity show operator      # state, numbers of principals and sources, listed or not
+uv run python -m brain.operations.operator_identity disable operator   # locks the operator out at the next request
+uv run python -m brain.operations.operator_identity enable operator
+```
+
+- **Who can run it.** Whoever has the deployment's settings and the database password: it has no login.
+- `add` and `enable` take only a name in `BRAIN_OPERATOR_IDENTITIES`, and refuse an identity that holds principals or sources. `add`
+  refuses a disabled one: somebody locked it out, so use `enable`. The command never removes a principal or a source.
+- `disable` and `show` take any service identity, since switching off is the emergency stop. **A mistaken `disable` of an identity that is no
+  operator is not undone by `enable`**: that needs the name in `BRAIN_OPERATOR_IDENTITIES` while the identity is empty, or SQL.
+- Exit codes: 0 success, 2 usage, 3 refused (`not_listed`, `unknown`, `disabled`, `not_empty`), 1 anything else. `--json` prints one
+  object. An unknown name is always refused, so a mistyped `disable` never looks like success.
+
 ## Console API (M13-5, M13-6)
 
-The operator app also has the console's routes when it is built with `create_operator_app(..., connector_types=...)`. The reads:
+The console process ("Operator console", above) serves these routes: `create_operator_app(..., connector_types=...)` adds them. The reads:
 
 | Route | Answer |
 |---|---|
 | `GET /api/sources` | Every source, removed ones too, with its state, next runs, credential state and latest runs |
 | `GET /api/sources/{id}` | One source with its settings, references and newest 50 runs; 404 for any other value |
 
-- **No process serves them yet.** `python -m brain.operations` passes no types and keeps its two routes; the console's process is
-  M13-7. The JSON is in `docs/work/M13-9.md` (decisions 23 and 24), and the tests check every answer against it.
+- `python -m brain.operations` passes no types and keeps its two routes. The JSON is in `docs/work/M13-9.md` (decisions 23 and 24), and the tests check every answer against it.
 - **Who may call them.** Operators only, through the same check as `/metrics`: the same 401, 403 and 503, and
   `BRAIN_OPERATOR_TIMEOUT_SECONDS` bounds the catalog read. The 404 is given only after the check. Nothing is cached.
 - **Names, never values.** A credential entered in the console is shown as `console:<field>`, a reserved name that is not the
@@ -659,6 +717,10 @@ The operator app also has the console's routes when it is built with `create_ope
   and any value under a key such as `password`, is shown as null. **A limit:** a token of only letters, digits, `_`, `.` and `-`
   pasted under a `*_ref` key has the form of a name. The catalog accepts it, and operators see it as the name of a placed file.
   Replace it, and rotate the token at its source.
+- **Settings that cannot be read at all** (a number of over 4300 digits, or one too large for a float) can only be written with SQL too.
+  That source is listed with the credential state `outdated`, its detail is 503, and `source settings not readable` is logged with its
+  id. Every other source works. It can be switched off in the list; its page does not load, so to remove it repair the row with
+  SQL or send the `DELETE` by hand. Both hold although their answer is 503.
 - **Credential state** is the first that applies: `not_needed`, `missing`, `outdated`, `unapproved`, `ready`. It does not say that
   a placed file exists. A platform secret's name (`database_password`) can never be approved: the state stays `unapproved`, or is
   `outdated` first when the source was approved for other settings.
@@ -691,8 +753,9 @@ The operator app also has the console's routes when it is built with `create_ope
   default of 10 or below.
 - **A volume that hangs while a credential is written** keeps the row of that one source locked, and one database connection, until
   the volume answers: its requests are 503, every other source works, and credentials of other sources cannot be stored
-  meanwhile (409 `credential_entry_off`). Restarting the console ends it. If the process or its connection dies in that moment, a
-  file can appear after a removal; nothing can read it, and repeating the `DELETE` removes it.
+  meanwhile (409 `credential_entry_off`). Restarting the console ends it ("A store that hangs at a stop", above). If the connection dies
+  in that moment, or the volume is a network file system, a file can appear after a removal; nothing can read it, and repeating the
+  `DELETE` removes it.
 - **A changed source and its credential.** Storing a credential removes an approval that is for other settings, also when the store
   then fails: approve again. A running job, or a test, that started before the change keeps the old address and reads the file when
   it needs it, so it can send the new credential to the old address. If you do not trust the old address, wait until the run has ended.
@@ -700,6 +763,8 @@ The operator app also has the console's routes when it is built with `create_ope
 - **A test can stop the console** when a secrets volume hangs while the connector reads its secret, since that read is on the event
   loop. The credential directory is listed first, with a time limit, so this is rare. Restart the console.
 - **A test of a dead file share** ends in time, but its thread stays until the share answers or the process ends.
+- **A key path of the settings** (`config.sites[0].token_ref`) has at most 512 characters, by the command below too. A stored source with a
+  longer one keeps working and must be shortened at its next edit.
 - **An address with a user name or password in it** (`https://user:...@host`) is refused in the settings, by the command below too. Other
   shapes of a pasted secret are not found.
 - **Log.** `console write` (action, source id, changed or not) after each commit, `console write refused` with the code, `console write

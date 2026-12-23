@@ -68,6 +68,35 @@ async def one_of(conn: AConn, name: str) -> SourceOverview:
     return each
 
 
+# --- M13-7 decision 12: settings that Python cannot represent -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "form",
+    [f'{{"a_ref": "x", "n": {"7" * 5000}}}', f'{{"a_ref": "x", "in": [{"7" * 400}.5]}}'],
+    ids=["an integer", "a fraction"],
+)
+@pytest.mark.parametrize("bound", [False, True])
+async def test_an_unreadable_row_is_marked_and_hides_no_other(
+    own_database_url: str, form: str, bound: bool
+) -> None:
+    async with open_connections(own_database_url, 1) as (conn,):
+        good = await add(conn, "good", a_ref="x")
+        bad = await add(conn, "bad", a_ref="x")
+        if bound:
+            await bind_it(conn, bad, "x")
+        await seed(conn, bad.id, [run("backfill", "succeeded", 1, 2)])
+        before = await one_of(conn, "bad")
+        assert (before.unreadable, before.secret_names) == (False, ("x",))
+        kept = await one_of(conn, "good")
+        await conn.execute("UPDATE sources SET config = %s::jsonb WHERE id = %s", (form, bad.id))
+        found = await one_of(conn, "bad")
+        assert (found.unreadable, found.secret_names, found.binding_state) == (True, (), "outdated")
+        assert (found.id, found.state, found.last_sync) == (bad.id, "on", before.last_sync)
+        assert await one_of(conn, "good") == kept
+        assert kept.id == good.id
+
+
 # --- criterion 7: the table -------------------------------------------------------------------
 
 FAILED = run("incremental", "failed", 30, 31, "PermissionError")

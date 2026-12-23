@@ -3,7 +3,8 @@
 
 **Catalog.** :func:`read_source` takes a connection the caller owns, so the write API (M13-6) calls
 it inside its own transaction. For one state of the catalog the caller supplies one snapshot, or
-holds the source row's lock.
+holds the source row's lock. A source whose stored settings cannot be read has no detail: it is
+logged and raises here, and every other source is answered (``docs/work/M13-7.md`` decision 12).
 
 **Directory.** :class:`CredentialDirectory` works in the directory off the event loop, for the
 write API too (``docs/work/M13-6.md`` decision 14; ``brain.core.single_thread``). A directory on a
@@ -25,7 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from uuid import UUID
 
 from brain.config import Settings
@@ -47,20 +48,36 @@ _log = logging.getLogger("brain.operations.console")
 _Found = dict[UUID, Held]
 
 
+class UnreadableSettings(Exception):
+    """The stored settings of the source asked for cannot be read. Fixed text."""
+
+
+def note_unreadable(source_ids: Iterable[UUID]) -> None:
+    """One warning per source whose settings could not be read for an answer; called once for each
+    answer. The id only: the settings stay out."""
+    for source_id in source_ids:
+        fields = {"source_id": str(source_id)}
+        _log.warning("source settings not readable", extra={"fields": fields})
+
+
 async def read_source(
     conn: Connection, source_id: UUID, *, settings_named: str | None
 ) -> SourceFacts | None:
     """The source's overview, stored configuration and newest runs; None for an unknown id. A
-    removed source is found too."""
+    removed source is found too. :class:`UnreadableSettings` when its own settings are."""
     listed = await source_overview.overview(
         conn, settings_named=settings_named, include_removed=True
     )
     overview = next((each for each in listed if each.id == source_id), None)
+    if overview is not None and overview.unreadable:
+        note_unreadable([source_id])
+        raise UnreadableSettings("the stored settings of the source cannot be read")
     stored = None if overview is None else await sources.get(conn, source_id)
     if overview is None or stored is None:
         return None
     runs = await source_overview.recent_runs(conn, source_id, RUNS_LIMIT)
-    return SourceFacts(overview, stored.config, runs)
+    unreadable = tuple(each.id for each in listed if each.unreadable)
+    return SourceFacts(overview, stored.config, runs, unreadable)
 
 
 class CredentialDirectory:

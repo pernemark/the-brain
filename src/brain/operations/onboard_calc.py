@@ -120,16 +120,32 @@ def _walk(value: object, where: str, found: dict[str, list[str]]) -> None:
 
 def credential_address(value: object, where: str = ROOT) -> str | None:
     """The key path of the first text in ``value`` that is an address with user information, or
-    None. The guarded fetcher refuses such an address too."""
-    inner: list[tuple[object, str]] = []
+    None. The guarded fetcher refuses such an address too.
+
+    One member at a time: a path is made only on the way into a container and for the text that is
+    reported, so the memory grows with the depth and not with the number of members."""
     if isinstance(value, str):
         return where if _CREDENTIAL_ADDRESS.match(value) else None
     if isinstance(value, Mapping):
-        inner = [(each, f"{where}.{key}") for key, each in value.items()]
+        for key, inner in value.items():
+            if _may_hold_address(inner):
+                found = credential_address(inner, f"{where}.{key}")
+                if found is not None:
+                    return found
     elif isinstance(value, list):
-        inner = [(each, f"{where}[{place}]") for place, each in enumerate(value)]
-    found = (credential_address(each, path) for each, path in inner)
-    return next((path for path in found if path is not None), None)
+        for place, inner in enumerate(value):
+            if _may_hold_address(inner):
+                found = credential_address(inner, f"{where}[{place}]")
+                if found is not None:
+                    return found
+    return None
+
+
+def _may_hold_address(value: object) -> bool:
+    """False for what cannot hold one, before its path is made."""
+    if isinstance(value, str):
+        return _CREDENTIAL_ADDRESS.match(value) is not None
+    return isinstance(value, Mapping | list)
 
 
 def platform_refusal(name: str, where: str, settings_named: str | None) -> str | None:
