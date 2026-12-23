@@ -99,6 +99,9 @@ def candidates(answer: Mapping[str, Any], budget: int) -> list[Candidate]:
 
 
 def _stored(doc: object, wanted: Candidate) -> Stored | None:
+    if type(doc) is dict and "error" in doc:
+        # A closed or deleted index answers 200 with these: not "not there".
+        raise IndexUnavailable
     source = doc.get("_source") if type(doc) is dict and doc.get("found") is True else None
     if type(source) is not dict or type(source.get("chunk")) is not int:
         return None
@@ -118,7 +121,7 @@ def _stored(doc: object, wanted: Candidate) -> Stored | None:
 
 def stored(answer: Mapping[str, Any], wanted: Sequence[Candidate]) -> list[Stored | None]:
     """The text of each wanted chunk, in order; ``None`` where the document is not there or is no
-    longer of the verified revision."""
+    longer of the verified revision. An entry that holds an error is ``IndexUnavailable``."""
     docs = answer.get("docs")
     if type(docs) is not list or len(docs) != len(wanted):
         raise IndexRejected

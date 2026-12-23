@@ -6,7 +6,9 @@ in full: every file of the snapshot it serves is looked up in the manifest and p
 ``verify_hits`` first, and one that does not keeps the whole repository out. Zoekt first answers
 with names only. Its candidates are mapped by the same manifests and verified again, now at the
 revision archived, so a file changed since then is never shown, and only for a file that passes is
-Zoekt asked for the matching lines. The path, title and link of a result are the catalog's; only
+Zoekt asked for the matching lines. The verified candidates are ranked by
+``code_rank_calc``, never in Zoekt's order, and lines are asked for in that order
+(``docs/work/M08-6.md`` 4, 5). The path, title and link of a result are the catalog's; only
 the text of those lines is Zoekt's, and it is that of the revision named.
 
 Nothing here logs. Errors are ``ValueError`` for a bad limit, the fixed-text errors of
@@ -24,18 +26,29 @@ from uuid import UUID
 import psycopg
 
 from brain.core.principals import Subject
+from brain.permissions.decision_cache import DecisionCache
 from brain.permissions.hit_verification import MAX_HITS, Hit, Verified, verify_hits
 from brain.permissions.index_terms_policy import query_filter
 from brain.permissions.permission_policy import Freshness
 from brain.permissions.scope_policy import EffectiveScope
+from brain.permissions.views import VisibleAsset
 from brain.search import code_manifest as manifest
 from brain.search import zoekt_query_policy as query
 from brain.search.code_manifest import Row, SnapshotKey
+from brain.search.code_rank_calc import rank_key
 from brain.search.code_results import CodeHit, CodeLines, CodeResults
 from brain.search.zoekt_answer_calc import FileMatch
 from brain.search.zoekt_client import ZoektClient
 
-__all__ = ["CodeHit", "CodeLines", "CodeResults", "search_code"]
+__all__ = [
+    "CodeCandidate",
+    "CodeCandidates",
+    "CodeHit",
+    "CodeLines",
+    "CodeResults",
+    "code_candidates",
+    "search_code",
+]
 
 Conn = psycopg.AsyncConnection[Any]
 Clock = Callable[[], datetime]
@@ -45,11 +58,37 @@ MAX_LIMIT: Final = 50
 # Candidates verified at once, at most ``hit_verification.MAX_HITS``.
 PIECE: Final = 100
 _LIMIT_TEXT: Final = "limit must be an integer from 1 to 50"
-_EMPTY: Final = CodeResults((), False, None)
 
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class CodeCandidate:
+    """A verified file that Zoekt offered: the catalog's row, the revision verified, and what to
+    ask Zoekt for its lines."""
+
+    asset: VisibleAsset
+    revision_id: UUID
+    file: FileMatch
+
+    def __repr__(self) -> str:
+        return "<CodeCandidate>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class CodeCandidates:
+    """The verified candidates, best first, and the earliest end of freshness among them."""
+
+    ranked: tuple[CodeCandidate, ...]
+    fresh_until: datetime | None
+
+    def __repr__(self) -> str:
+        return "<CodeCandidates>"
+
+
+_NONE: Final = CodeCandidates((), None)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -60,11 +99,18 @@ class _Caller:
     subject: Subject
     scope: EffectiveScope
     freshness: Freshness
+    cache: DecisionCache | None
     clock: Clock
 
     async def verified[T](self, hits: list[Hit[T]]) -> Verified[T]:
         return await verify_hits(
-            self.conn, self.subject, self.scope, hits, freshness=self.freshness, clock=self.clock
+            self.conn,
+            self.subject,
+            self.scope,
+            hits,
+            freshness=self.freshness,
+            cache=self.cache,
+            clock=self.clock,
         )
 
 
@@ -127,6 +173,43 @@ async def _candidates(
     return list(hits.values())
 
 
+async def code_candidates(
+    conn: Conn,
+    subject: Subject,
+    scope: EffectiveScope,
+    text: str,
+    *,
+    freshness: Freshness,
+    client: ZoektClient,
+    cache: DecisionCache | None = None,
+    clock: Clock = _utc_now,
+) -> CodeCandidates:
+    """Every verified file that holds ``text``, best first (``code_rank_calc``), without its
+    lines. A refused text, a pair without a query filter and a service without Zoekt give none,
+    before any request."""
+    if not client.configured or not query.accepts(text):
+        return _NONE
+    allowed = query_filter(subject, scope, clock())
+    if allowed is None:
+        return _NONE
+    caller = _Caller(conn, subject, scope, freshness, cache, clock)
+    offered = await _candidates(caller, client, text, frozenset(allowed.sources))
+    kept: list[CodeCandidate] = []
+    ends: list[datetime] = []
+    for first in range(0, len(offered), PIECE):
+        verified = await caller.verified(offered[first : first + PIECE])
+        # From here on only verified hits exist: every rank and count is taken from these.
+        kept += [
+            CodeCandidate(hit.asset, hit.asset.current_revision_id, hit.payload)
+            for hit in verified.hits
+            if hit.asset.current_revision_id is not None
+        ]
+        if verified.fresh_until is not None:
+            ends.append(verified.fresh_until)
+    kept.sort(key=lambda one: rank_key(one.asset.path, one.asset.id, text))
+    return CodeCandidates(tuple(kept), min(ends, default=None))
+
+
 async def search_code(
     conn: Conn,
     subject: Subject,
@@ -139,33 +222,21 @@ async def search_code(
     clock: Clock = _utc_now,
 ) -> CodeResults:
     """The current files that hold ``text`` literally, in their content or path, and that
-    ``subject`` may see within ``scope``, at most ``limit``.
+    ``subject`` may see within ``scope``, best first, at most ``limit``.
 
     The limit is checked first (``ValueError``). A refused text, a pair without a query filter and
     a service without Zoekt give the same empty answer as no match, before any request."""
     if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
         raise ValueError(_LIMIT_TEXT)
-    if not client.configured or not query.accepts(text):
-        return _EMPTY
-    allowed = query_filter(subject, scope, clock())
-    if allowed is None:
-        return _EMPTY
-    caller = _Caller(conn, subject, scope, freshness, clock)
-    candidates = await _candidates(caller, client, text, frozenset(allowed.sources))
+    found = await code_candidates(
+        conn, subject, scope, text, freshness=freshness, client=client, clock=clock
+    )
     kept: list[CodeHit] = []
-    ends: list[datetime] = []
-    for first in range(0, len(candidates), PIECE):
-        verified = await caller.verified(candidates[first : first + PIECE])
-        deadline = client.deadline()
-        # From here on only verified hits exist: every count is taken from these.
-        for hit in verified.hits:
-            if hit.asset.current_revision_id is None or len(kept) > limit:
-                continue
-            lines = await client.lines(text, hit.payload, deadline)
-            if lines is not None:
-                kept.append(CodeHit(hit.asset, hit.asset.current_revision_id, lines))
-        if verified.fresh_until is not None:
-            ends.append(verified.fresh_until)
+    deadline = client.deadline()
+    for one in found.ranked:
         if len(kept) > limit:
             break
-    return CodeResults(tuple(kept[:limit]), len(kept) > limit, min(ends, default=None))
+        lines = await client.lines(text, one.file, deadline)
+        if lines is not None:
+            kept.append(CodeHit(one.asset, one.revision_id, lines))
+    return CodeResults(tuple(kept[:limit]), len(kept) > limit, found.fresh_until)
