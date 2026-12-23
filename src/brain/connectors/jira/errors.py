@@ -15,7 +15,6 @@ ERROR_REASONS = MappingProxyType(
         "config": "the Jira source configuration is not valid",
         "project": "a configured Jira project is missing, archived or of an unsupported type",
         "status": "Jira answered with an unexpected status",
-        "rate_limited": "Jira answered 429 (rate limited)",
         "server_error": "Jira answered with a server error",
         "malformed": "Jira answered with a malformed response",
         "listing": "a Jira listing could not be read to its end",
@@ -46,4 +45,4 @@ class JiraConfigError(JiraError):
 
 
 class JiraTransient(JiraError):
-    """Jira answered 429 or 5xx; the run may be retried."""
+    """Jira answered 5xx; the run may be retried. A 429 is the contract's ``RateLimited``."""

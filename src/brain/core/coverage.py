@@ -18,7 +18,8 @@ moment of writing, and ``updated_at`` moves only when the state or the reason ch
 the engine's injected clock, never the database's.
 
 ``finish_pass`` keeps a second, per-source record: whether the latest finished pass of the source
-observed all of it (``coverage_sources``).
+observed all of it (``coverage_sources``). ``last_finished_pass`` reads that record for operator
+code (M12-3).
 
 ``counts`` is **operator-only and unfiltered**: it counts every live asset of a source whatever
 its permission evidence says, so it must never be served to a caller. Counts for callers are
@@ -109,6 +110,27 @@ async def finish_pass(
         "finished_at = EXCLUDED.finished_at",
         (source_id, partial, stamp),
     )
+
+
+@dataclass(frozen=True)
+class FinishedPass:
+    """The source's latest finished pass; ``partial``: it did not observe the whole source."""
+
+    finished_at: datetime
+    partial: bool
+
+
+async def last_finished_pass(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID
+) -> FinishedPass | None:
+    """The source's latest finished pass (sync or reconcile), or None if it has finished none.
+    **Operator-only**: it answers for any source, whatever the caller may see. Callers get
+    ``brain.permissions.source_notes``."""
+    cursor = await conn.execute(
+        "SELECT finished_at, partial FROM coverage_sources WHERE source_id = %s", (source_id,)
+    )
+    row = await cursor.fetchone()
+    return None if row is None else FinishedPass(row[0], row[1])
 
 
 async def _current(conn: psycopg.AsyncConnection[Any], asset_id: UUID) -> Coverage | None:
