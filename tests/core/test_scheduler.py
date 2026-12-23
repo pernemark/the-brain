@@ -211,6 +211,19 @@ async def test_a_weekly_reconcile_under_a_one_day_window_warns_and_still_enqueue
     assert len(await queued(conn)) == 2
 
 
+async def test_a_schedule_whose_long_gap_crosses_the_end_of_the_span_warns(
+    conn: AConn, caplog: pytest.LogCaptureFixture
+) -> None:
+    source_id = await add(conn, "yearly", reconcile="0 0,1 1 1 *")
+    june = datetime(2030, 6, 1, 12, 0, tzinfo=UTC)
+    with caplog.at_level(logging.WARNING, logger="brain.core.scheduler"):
+        await scheduler.tick(conn, june, Freshness(2 * DAY))
+    found = warnings(caplog, "reconcile schedule cannot meet the permission freshness window")
+    assert [(fields(r)["source_id"], fields(r)["reconcile_gap_seconds"]) for r in found] == [
+        (str(source_id), 364 * DAY + 23 * 3600)
+    ]
+
+
 async def test_a_per_type_override_of_zero_warns_for_every_source_of_that_type(
     conn: AConn, caplog: pytest.LogCaptureFixture
 ) -> None:

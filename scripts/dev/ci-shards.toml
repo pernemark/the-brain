@@ -61,6 +61,7 @@ paths = [
   "tests/api",
   "tests/evaluation",
   "tests/extraction",
+  "tests/operations",
   "tests/permissions",
   "tests/references",
   "tests/relationships",

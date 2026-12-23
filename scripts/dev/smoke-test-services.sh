@@ -52,6 +52,20 @@ for s in "${suffixes[@]}"; do
   ) || fail "$s: the services do not answer"
 done
 
+# The secured OpenSearch (M08-11): its password is in no container's configuration or log (reported
+# found or not found, never the value; the pattern goes to grep in a file, not on its command line).
+for s in "${suffixes[@]}"; do
+  secret="$(value "$s" BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE)"
+  id="$(docker ps -q --filter "label=com.docker.compose.project=brain-$s" --filter "label=com.docker.compose.service=opensearch-secure")"
+  [ -n "$id" ] || fail "$s: opensearch-secure is not running"
+  docker inspect "$id" >"$work/$s.inspect"
+  docker logs "$id" >"$work/$s.log" 2>&1
+  if grep -qF -f "$secret" "$work/$s.inspect" "$work/$s.log"; then
+    fail "$s: the OpenSearch password is in the container's configuration or log"
+  fi
+  docker inspect "$id" | "$here/check-containers.sh" --limits || fail "$s: opensearch-secure breaks a container rule"
+done
+
 # check-test-env.sh fails without the spool variable.
 for s in "${suffixes[@]}"; do
   if (
@@ -63,12 +77,15 @@ for s in "${suffixes[@]}"; do
   fi
 done
 
-for name in BRAIN_TEST_SMB_PORT BRAIN_TEST_TIKA_URL BRAIN_TEST_ZOEKT_URL BRAIN_TEST_ZOEKT_INDEX_DIR BRAIN_TEST_ZOEKT_SPOOL_DIR BRAIN_TEST_SMB_PASSWORD_FILE; do
+for name in BRAIN_TEST_SMB_PORT BRAIN_TEST_TIKA_URL BRAIN_TEST_ZOEKT_URL BRAIN_TEST_ZOEKT_INDEX_DIR BRAIN_TEST_ZOEKT_SPOOL_DIR BRAIN_TEST_SMB_PASSWORD_FILE \
+  BRAIN_TEST_OPENSEARCH_SECURE_URL BRAIN_TEST_OPENSEARCH_SECURE_CA_FILE BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE; do
   [ "$(value "${suffixes[0]}" "$name")" != "$(value "${suffixes[1]}" "$name")" ] || fail "both runs have the same $name"
 done
 # Different passwords (compared by hash; the values are not printed).
 [ "$(sha256sum <"$(value "${suffixes[0]}" BRAIN_TEST_SMB_PASSWORD_FILE)")" != "$(sha256sum <"$(value "${suffixes[1]}" BRAIN_TEST_SMB_PASSWORD_FILE)")" ] ||
   fail "both runs share a password"
+[ "$(sha256sum <"$(value "${suffixes[0]}" BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE)")" != "$(sha256sum <"$(value "${suffixes[1]}" BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE)")" ] ||
+  fail "both runs share an OpenSearch password"
 # One run's password does not open the other's share (each Samba has its own).
 image="$(docker compose --project-directory "$here/../.." -f "$here/../../compose.yaml" config --format json | jq -r '.services.samba.image')"
 if docker run --rm --network host --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \

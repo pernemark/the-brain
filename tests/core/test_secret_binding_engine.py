@@ -46,6 +46,7 @@ def secrets_dir(tmp_path: Path) -> Path:
     (directory / "b_token").write_text(B_VALUE + "\n")
     (directory / "database_password").write_text("synthetic-platform-value\n")
     (directory / "operator_token").write_text("synthetic-operator-token-" + "0" * 32 + "\n")
+    (directory / "search_password").write_text("synthetic-search-password\n")
     return directory
 
 
@@ -142,7 +143,9 @@ async def test_a_configuration_change_voids_the_binding_until_bound_again(
         assert probe(rig).outcomes == [REFUSED, "read:" + A_VALUE]
 
 
-@pytest.mark.parametrize("platform_name", ["database_password", "operator_token"])
+@pytest.mark.parametrize(
+    "platform_name", ["database_password", "operator_token", "search_password"]
+)
 async def test_a_bound_platform_name_is_never_read(
     engine_url: str, secrets_dir: Path, file_reads: list[str], platform_name: str
 ) -> None:
