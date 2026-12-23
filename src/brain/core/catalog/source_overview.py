@@ -47,7 +47,8 @@ _SOURCES = (
     "FROM sources WHERE %s OR removed_at IS NULL ORDER BY name"
 )
 # One row per source and kind that has a run: the latest run, and the latest successful one. Each is
-# a backward read of `sync_runs_source_kind_idx` (source_id, kind, started_at) that stops early.
+# a backward read of `sync_runs_source_kind_idx` (source_id, kind, started_at): the first stops at
+# one entry, the second at the first success, so it reads every run of a kind that never succeeded.
 _LATEST = (
     "SELECT s.id, latest.kind, latest.status, latest.started_at, latest.finished_at, "
     "latest.error_class, good.started_at, good.finished_at "
