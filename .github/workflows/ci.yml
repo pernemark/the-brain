@@ -125,7 +125,9 @@ jobs:
           done
           docker compose exec -T worker python -c \
             "import pathlib; assert pathlib.Path('/run/secrets/database_password').read_text().strip()"
-          docker compose logs --no-color worker | grep -q worker_started
+          # Not `grep -q`: it ends at the first match, `docker compose logs` then writes into a closed
+          # pipe, and `pipefail` fails the step although the line is there.
+          docker compose logs --no-color worker | grep worker_started >/dev/null
       # The image carries migrations/: run them from the image against the Compose PostgreSQL, twice
       # (the second run applies nothing), and check /readyz again.
       - name: Run migrations from the image
@@ -192,7 +194,7 @@ jobs:
           set -euo pipefail
           docker compose stop worker
           test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq worker)")" = 0
-          docker compose logs --no-color worker | grep -q worker_stopped
+          docker compose logs --no-color worker | grep worker_stopped >/dev/null
       # Two test-services runs at once: both healthy on different ports, own passwords, own spools
       # whose indexers index and remove a request, nothing left.
       - name: Test services, two runs at once
