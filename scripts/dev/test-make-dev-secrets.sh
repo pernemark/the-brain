@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for make-dev-secrets.sh in temporary directories (BRAIN_SECRETS_OUT). Needs only bash.
+# Tests for make-dev-secrets.sh in temporary directories (BRAIN_SECRETS_OUT). Needs bash and openssl.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,24 +15,194 @@ fail() {
 
 mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
-run() { BRAIN_SECRETS_OUT="$1" "$script"; }
+# Every run has its own TMPDIR, so what it leaves there is seen.
+scratch="$work/tmp"
+mkdir "$scratch"
+run() { TMPDIR="$scratch" BRAIN_SECRETS_OUT="$1" "$script"; }
 
-files=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password)
+private_files=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password)
+certificates=(opensearch_ca.pem opensearch_server.pem opensearch_server_key.pem)
+readable_files=(opensearch_password "${certificates[@]}")
+files=("${private_files[@]}" "${readable_files[@]}")
 
-# Fresh run: all five files, mode 0600, directory 0700; a second run changes nothing.
+# Fresh run: exactly these files, five 0600 and four 0444 (M08-17), directory 0700; a second run
+# changes nothing.
 out="$work/fresh/secrets"
 mkdir -p "$work/fresh"
 run "$out" >/dev/null || fail "fresh run failed"
 [ "$(mode "$out")" = 700 ] || fail "directory mode is $(mode "$out"), want 700"
 for f in "${files[@]}"; do
   [ -f "$out/$f" ] && [ ! -L "$out/$f" ] || fail "$f is not a regular file"
-  [ "$(mode "$out/$f")" = 600 ] || fail "$f mode is $(mode "$out/$f"), want 600"
+  want=600
+  case "$f" in opensearch_*) want=444 ;; esac
+  [ "$(mode "$out/$f")" = "$want" ] || fail "$f mode is $(mode "$out/$f"), want $want"
 done
-[ "$(find "$out" -mindepth 1 | wc -l)" -eq 5 ] || fail "unexpected extra files after a run"
+[ "$(find "$out" -mindepth 1 | wc -l)" -eq "${#files[@]}" ] || fail "unexpected extra files after a run"
+[ -z "$(ls -A "$scratch")" ] || fail "a run left something in the temporary directory"
 before="$(cd "$out" && cat "${files[@]}" | sha256sum)"
 run "$out" >/dev/null || fail "second run failed"
 after="$(cd "$out" && cat "${files[@]}" | sha256sum)"
 [ "$before" = "$after" ] || fail "a second run changed the files"
+
+# The OpenSearch files (M08-17).
+[[ "$(cat "$out/opensearch_password")" =~ ^[A-Za-z0-9]{32}-Aa1$ ]] || fail "opensearch_password has another shape"
+
+# good_set <directory>: the certificate verifies for the three names and for no other, matches its key,
+# and is for a server only; no file of the directory holds the CA's private key.
+good_set() {
+  local d="$1" ca="$1/opensearch_ca.pem" cert="$1/opensearch_server.pem" file ca_public
+  openssl verify -CAfile "$ca" "$cert" >/dev/null 2>&1 || fail "$d: the certificate does not verify"
+  openssl verify -purpose sslclient -CAfile "$ca" "$cert" >/dev/null 2>&1 && fail "$d: the certificate is for clients too"
+  for name in opensearch localhost; do
+    openssl verify -verify_hostname "$name" -CAfile "$ca" "$cert" >/dev/null 2>&1 || fail "$d: not valid for $name"
+  done
+  openssl verify -verify_ip 127.0.0.1 -CAfile "$ca" "$cert" >/dev/null 2>&1 || fail "$d: not valid for 127.0.0.1"
+  for name in example.invalid opensearch.example.invalid opensearch-secure brain; do
+    openssl verify -verify_hostname "$name" -CAfile "$ca" "$cert" >/dev/null 2>&1 && fail "$d: valid for $name"
+  done
+  openssl verify -verify_ip 192.0.2.1 -CAfile "$ca" "$cert" >/dev/null 2>&1 && fail "$d: valid for 192.0.2.1"
+  [ "$(openssl x509 -in "$cert" -noout -ext subjectAltName | tail -n 1 | tr -d ' ')" = \
+    "DNS:opensearch,DNS:localhost,IPAddress:127.0.0.1" ] || fail "$d: other names in the certificate"
+  openssl x509 -in "$cert" -noout -checkend $((364 * 86400)) >/dev/null || fail "$d: the certificate ends within 364 days"
+  openssl x509 -in "$cert" -noout -checkend $((366 * 86400)) >/dev/null && fail "$d: the certificate lasts over 366 days"
+  [ "$(openssl pkey -in "$d/opensearch_server_key.pem" -pubout)" = "$(openssl x509 -in "$cert" -noout -pubkey)" ] ||
+    fail "$d: the key does not match"
+  ca_public="$(openssl x509 -in "$ca" -noout -pubkey)"
+  while IFS= read -r file; do
+    [ "$(openssl pkey -in "$file" -pubout 2>/dev/null </dev/null)" != "$ca_public" ] || fail "$file is the CA's private key"
+  done < <(find "$d" -type f)
+  [ "$(grep -l 'PRIVATE KEY' -r "$d")" = "$d/opensearch_server_key.pem" ] || fail "$d: another file holds a private key"
+  return 0
+}
+good_set "$out"
+
+# Each broken set is made again as a whole; the password and every other file stay.
+others=("${private_files[@]}" opensearch_password)
+broken="$work/none"
+damaged() { # damaged <name>: a copy of the first run's directory in `broken`
+  broken="$work/broken-$1/secrets"
+  mkdir -p "$work/broken-$1"
+  cp -Rp "$out" "$broken"
+}
+drop() { rm -f "${broken:?}/${1:?}"; } # drop <file name>: from the broken set
+use() { cp -f "$2/$1" "$broken/$1"; } # use <file name> <from>: another file in the broken set
+remade() { # remade <description>: `broken` holds the set after the damage; one run must replace it
+  local what="$1" before_others after_others name message
+  before_others="$(cd "$broken" && cat "${others[@]}" | sha256sum)"
+  message="$(run "$broken" 2>&1)" || fail "$what: the run failed"
+  case "$message" in
+    *"--force-recreate opensearch worker brain"*) ;;
+    *) fail "$what: the services to recreate are not named: $message" ;;
+  esac
+  after_others="$(cd "$broken" && cat "${others[@]}" | sha256sum)"
+  [ "$before_others" = "$after_others" ] || fail "$what: another file changed"
+  for name in "${certificates[@]}"; do
+    [ "$(mode "$broken/$name")" = 444 ] || fail "$what: $name is not 0444"
+    if cmp -s "$broken/$name" "$out/$name"; then fail "$what: $name was kept"; fi
+  done
+  good_set "$broken"
+  [ -z "$(ls -A "$scratch")" ] || fail "$what: something is left in the temporary directory"
+}
+for name in "${certificates[@]}"; do
+  damaged "missing-$name"
+  drop "$name"
+  remade "$name missing"
+  damaged "empty-$name"
+  cp -f /dev/null "$broken/$name"
+  remade "$name empty"
+done
+
+# foreign <directory> <days> <names>: a certificate set of a CA of the test, in <directory>.
+foreign() {
+  mkdir -p "$1"
+  printf '%s\n' "subjectAltName=$3" "extendedKeyUsage=serverAuth" >"$1/ext"
+  {
+    openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=Synthetic other CA" -keyout "$1/ca_key" \
+      -out "$1/opensearch_ca.pem"
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=opensearch" -keyout "$1/opensearch_server_key.pem" -out "$1/csr"
+    openssl x509 -req -days "$2" -in "$1/csr" -CA "$1/opensearch_ca.pem" -CAkey "$1/ca_key" -set_serial 7 \
+      -extfile "$1/ext" -out "$1/opensearch_server.pem"
+  } 2>/dev/null
+}
+names="DNS:opensearch,DNS:localhost,IP:127.0.0.1"
+foreign "$work/short" 29 "$names"
+foreign "$work/fine" 60 "$names"
+foreign "$work/names" 60 "DNS:localhost,IP:127.0.0.1"
+
+damaged short
+for name in "${certificates[@]}"; do use "$name" "$work/short"; done
+remade "a certificate that ends within 30 days"
+damaged names
+for name in "${certificates[@]}"; do use "$name" "$work/names"; done
+remade "a certificate without the name opensearch"
+damaged key
+use opensearch_server_key.pem "$work/fine"
+remade "a key that does not match"
+damaged ca
+use opensearch_ca.pem "$work/fine"
+remade "a CA that did not sign the certificate"
+damaged other-ca
+use opensearch_server.pem "$work/fine"
+use opensearch_server_key.pem "$work/fine"
+remade "a certificate and key of another CA"
+# The control: the same foreign set, whole and lasting 60 days, is kept.
+damaged fine
+for name in "${certificates[@]}"; do use "$name" "$work/fine"; done
+run "$broken" >/dev/null || fail "the run on a usable set failed"
+for name in "${certificates[@]}"; do
+  cmp -s "$broken/$name" "$work/fine/$name" || fail "$name of a usable set was replaced"
+done
+
+# openssl fails: the script fails, shows nothing openssl wrote, and leaves no part of a new set (an old
+# one stays as it was). The stub runs the real openssl until its FAIL_AT-th call that makes something.
+real="$(command -v openssl)"
+mkdir "$work/bin"
+cat >"$work/bin/openssl" <<STUB
+#!/usr/bin/env bash
+case " \$* " in
+  *" req "* | *" -req "*)
+    echo x >>"\$COUNT_FILE"
+    if [ "\$(wc -l <"\$COUNT_FILE")" -ge "\$FAIL_AT" ]; then
+      echo "-----BEGIN PRIVATE KEY----- synthetic-canary"
+      echo "-----BEGIN PRIVATE KEY----- synthetic-canary" >&2
+      exit 1
+    fi
+    ;;
+esac
+exec "$real" "\$@"
+STUB
+chmod +x "$work/bin/openssl"
+for at in 1 2 3; do
+  for kind in fresh old; do
+    what="openssl failing at call $at ($kind)"
+    if [ "$kind" = fresh ]; then
+      broken="$work/fail-$at-fresh/secrets"
+      mkdir -p "$work/fail-$at-fresh"
+    else
+      damaged "fail-$at"
+      drop opensearch_server_key.pem
+    fi
+    if message="$(PATH="$work/bin:$PATH" FAIL_AT="$at" COUNT_FILE="$work/count-$at-$kind" run "$broken" 2>&1)"; then
+      fail "$what: the script passes"
+    fi
+    case "$message" in
+      *"openssl could not make"*) ;;
+      *) fail "$what: another message: $message" ;;
+    esac
+    case "$message" in *canary* | *"PRIVATE KEY"*) fail "$what: openssl's output is shown" ;; esac
+    [ "$(wc -l <"$work/count-$at-$kind")" -eq "$at" ] || fail "$what: openssl did not fail at that call"
+    [ -z "$(ls -A "$scratch")" ] || fail "$what: something is left in the temporary directory"
+    [ -z "$(find "$broken" -name '.tmp.*')" ] || fail "$what: a temporary file is left"
+    [ ! -e "$broken/opensearch_server_key.pem" ] || fail "$what: a key was installed"
+    for name in opensearch_ca.pem opensearch_server.pem; do
+      if [ "$kind" = fresh ]; then
+        [ ! -e "$broken/$name" ] || fail "$what: $name was installed"
+      else
+        cmp -s "$broken/$name" "$out/$name" || fail "$what: $name changed"
+      fi
+    done
+  done
+done
 
 # The Samba stand-in's password (M04-9): 32 random alphanumeric characters, newly random per directory.
 case "$(cat "$out/smb_password")" in
