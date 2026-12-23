@@ -6,7 +6,8 @@ decisions 6, 8 and 9; ``docs/work/M05-10.md`` decisions 1 to 3).
   None (an empty repository, or the branch missing on the remote); otherwise every file and
   commit item at the head this call's own sync returned.
 - :func:`resumed_list`: the Git list of a ``changes`` pass, from the two SHAs of a ``v3:git:``
-  checkpoint (no sync; None when the mirror no longer holds them, so the caller syncs again).
+  checkpoint, the full one for a ``:full`` suffix (no sync; None when the mirror no longer holds
+  them, so the caller syncs again).
 - :func:`synced_heads`: one checked sync of a ``changes`` pass, and only its heads: nothing is
   listed from it in the batch that synced (``docs/work/M05-11.md`` decision 1). The caller ends
   the batch at a checkpoint from which the next batch lists without a sync.
@@ -42,11 +43,13 @@ LISTING_MARKERS = frozenset({TOO_MANY, INTEGRITY})
 
 @dataclass(frozen=True, repr=False)
 class GitList:
-    """A repository's Git list for ``(old, new)``; empty with a marker reason."""
+    """A repository's Git list for ``(old, new)``, the full one with ``full``; empty with a marker
+    reason."""
 
     old: str | None
     new: str | None
     changes: list[Change]
+    full: bool = False
 
     def __repr__(self) -> str:
         return "<GitList>"
@@ -88,17 +91,19 @@ async def discovered_git(
     return [marker(repository, web_origin, reason)]
 
 
-async def _listed(mirror: Mirror, found: GitTarget, old: str | None, new: str | None) -> GitList:
+async def _listed(
+    mirror: Mirror, found: GitTarget, old: str | None, new: str | None, full: bool
+) -> GitList:
     try:
-        return GitList(old, new, await git_list(mirror, found, old, new))
+        return GitList(old, new, await git_list(mirror, found, old, new, full=full), full)
     except MirrorFailed as error:
         if listing_marker(error) is None:
             raise
-    return GitList(old, new, [])
+    return GitList(old, new, [], full)
 
 
 async def resumed_list(
-    source: Source, found: GitTarget, old: str | None, new: str | None
+    source: Source, found: GitTarget, old: str | None, new: str | None, *, full: bool = False
 ) -> GitList | None:
     """The Git list of a ``v3:git:`` resume, read without a sync; None when the mirror is gone
     or no longer holds both SHAs as commits."""
@@ -108,7 +113,7 @@ async def resumed_list(
     for sha in (old, new):
         if sha is not None and not await mirror.has_commit(sha):
             return None
-    return await _listed(mirror, found, old, new)
+    return await _listed(mirror, found, old, new, full)
 
 
 async def synced_heads(
