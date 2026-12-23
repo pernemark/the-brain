@@ -640,6 +640,34 @@ brain_ingestion_waiting_age_seconds > 3600                                      
 
 An `incremental` run also records a deletion when a changed item is found gone at fetch.
 
+### Job time and fetched bytes (M12-21)
+
+Per source that is not removed, disabled sources included (a removed source has no sample). Labels: `source_id`,
+`connector_type` and `kind`; the first two families also have `state`, `succeeded` or `failed` (a `dead` job's last
+attempt is `failed`). Values start with the upgrade: earlier jobs were not recorded and earlier runs have 0 bytes.
+
+| Family | Type | Value |
+|---|---|---|
+| `brain_job_attempts_total` | counter | Job attempts that ended; `kind` is the job kind |
+| `brain_job_attempt_seconds_total` | counter | Their time, from the lease to the end (not the wait in the queue) |
+| `brain_sync_fetched_bytes` | gauge | Content bytes fetched by runs started in the run window; `kind` is the run kind |
+
+**What they leave out.**
+
+- An attempt whose lease was lost or expired, or whose worker was cancelled or killed: its end is not known. A worker killed
+  by a heavy item shows as `dead` jobs, not here.
+- A job whose payload names no source, and an attempt whose record could not be written (log `job cost not recorded`).
+- Embedding time on its own: it is inside the job kinds `index` and `infer_relationships`. Extraction is the kind `extract`.
+- Bytes of listings, permission reads and Git transfers, and what the platform stores. The bytes are the length of the content
+  `fetch` returned, also when the batch then rolled back or the store already had it. A killed worker loses what it fetched
+  since the run row was last written.
+- Money, budgets and alerts: these values are their input. The clock is the wall clock, so a step of it makes one attempt
+  too long or too short (never below 0).
+
+```promql
+sum by (source_id) (increase(brain_job_attempt_seconds_total[1d])) / 3600   # worker hours per source and day
+```
+
 ## Console API (M13-5, M13-6)
 
 The operator app also has the console's routes when it is built with `create_operator_app(..., connector_types=...)`. The reads:

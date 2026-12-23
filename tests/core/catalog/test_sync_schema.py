@@ -61,6 +61,7 @@ def test_the_sync_tables_have_the_specified_columns(pg_conn: Conn) -> None:
         "status",
         "counts",
         "job_attempt",  # migration 0010 (M12-9)
+        "fetched_bytes",  # migration 0023 (M12-21)
     ]
 
 
