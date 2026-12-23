@@ -1067,10 +1067,19 @@ title = "build: the Compose stack has a working search index over https"
 key = "M08-18"
 issue = 399
 lane = "search"
-depends = ["M08-11", "M12-4", "M12-19"]
+depends = ["M08-11", "M12-4", "M12-19", "M08-19"]
 security_critical = true
 shared = ["docs/developer-commands.md"]
 title = "feat(search): the minimal OpenSearch role is documented and tested"
+
+# Found by M08-17 (PR #433): `rebuild_index rebuild` gets a 403 on every secured node. Urgent, before M08-18.
+[[item]]
+key = "M08-19"
+issue = 436
+lane = "search"
+depends = ["M08-9", "M08-11"]
+shared = ["docs/developer-commands.md"]
+title = "fix(search): a rebuild moves the alias on an OpenSearch with its security plugin on"
 
 # ---- M09 -------------------------------------------------------------------------------
 
@@ -1588,6 +1597,15 @@ lane = "operations"
 depends = ["M12-1", "M12-6"]
 shared = ["migrations/"]
 title = "feat(operations): age of the last purge and number of due items as operator metrics"
+
+# From the M05-23 prepare (PR #431). After M12-22, whose rule it extends. Rule (a), as M12-22.
+[[item]]
+key = "M12-26"
+issue = 437
+lane = "core"
+depends = ["M12-22"]
+security_critical = true
+title = "fix(core): reconcile fetches a denied item again at the same revision"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
