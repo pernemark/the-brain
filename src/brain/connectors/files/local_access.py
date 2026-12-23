@@ -7,13 +7,14 @@ Every node is read on its own descriptor, never by path:
    component-wise root open (``local_fs.Root``), read while each is open;
 2. each directory of the path from the call's root descriptor, one checked component at a time
    (``local_fs.open_dir``), and the file with ``O_PATH | O_NOFOLLOW | O_CLOEXEC``, checked to be a
-   regular file with the requested id, on the root's volume, with one link
+   regular file with the requested id, on the root's volume and mount, with one link
    (``local_read.open_path``); the file is never opened for reading;
 3. per node (:func:`read_node`): ``fstat``; the attribute names and the
    ``system.posix_acl_access`` value through ``/proc/self/fd/<n>`` of that descriptor with
    ``follow_symlinks=True`` (the magic link resolves to the descriptor's own file); ``fstat``
    again, a changed ``ctime``, mode, owner or group being :class:`Vanished`; the mount id from the
-   descriptor's own ``fdinfo``;
+   descriptor's own ``fdinfo`` (once per node; for a node below the root, the read that step 2
+   compared with the root's, ``docs/work/M04-21.md``);
 4. the M04-6 re-lookup of every segment from the root descriptor, then the chain from ``/``
    opened again component-wise, each ``(st_dev, st_ino)`` equal to the one read (else
    :class:`Vanished`);
@@ -30,6 +31,7 @@ from __future__ import annotations
 import errno
 import os
 import stat
+from dataclasses import replace
 
 from brain.connectors.files import local_proc
 from brain.connectors.files.backend import (
@@ -44,6 +46,7 @@ from brain.connectors.files.backend import (
 from brain.connectors.files.local_fs import (
     Descriptors,
     Root,
+    Volume,
     chain,
     enter_root,
     open_dir,
@@ -108,7 +111,8 @@ def _same(before: os.stat_result, after: os.stat_result) -> bool:
 
 
 def read_node(fd: int, kind: str) -> tuple[NodeAccess, os.stat_result]:
-    """The facts of the node open as ``fd`` (a directory or a regular file, as ``kind`` says)."""
+    """The facts of the node open as ``fd`` (a directory or a regular file, as ``kind`` says), its
+    mount id left unknown: the caller sets it, from the one read of the descriptor's ``fdinfo``."""
     before = syscall(os.fstat, fd)
     wanted = stat.S_ISDIR if kind == "directory" else stat.S_ISREG
     if kind not in ("directory", "file") or not wanted(before.st_mode):
@@ -129,9 +133,15 @@ def read_node(fd: int, kind: str) -> tuple[NodeAccess, os.stat_result]:
         ctime_ns=after.st_ctime_ns,
         acl=acl,
         other_mechanism=any(name in OTHER_MECHANISMS for name in names),
-        mount_id=local_proc.mount_id(fd),
+        mount_id=None,
     )
     return node, after
+
+
+def _on_root_mount(node: NodeAccess, volume: Volume) -> NodeAccess:
+    """``node``, below the root, with its mount id: ``open_dir`` or ``open_path`` read it from this
+    descriptor and found it equal to the root's, and a descriptor's mount never changes."""
+    return replace(node, mount_id=volume.mnt)
 
 
 def recheck_chain(scope: Descriptors, path: str, expected: list[os.stat_result]) -> None:
@@ -152,7 +162,7 @@ def _above(root: Root) -> tuple[list[NodeAccess], list[os.stat_result]]:
     statuses: list[os.stat_result] = []
     for fd in (*root.ancestors, root.fd):
         node, status = read_node(fd, "directory")
-        nodes.append(node)
+        nodes.append(replace(node, mount_id=local_proc.mount_id(fd)))
         statuses.append(status)
     if (statuses[-1].st_dev, statuses[-1].st_ino) != (root.dev, root.ino):
         raise BackendFailure  # not the root this call opened
@@ -185,16 +195,16 @@ def access(root: Root, names: tuple[str, ...], file_id: int) -> ItemAccess:
     scope = Descriptors()
     try:
         nodes, above = _above(root)
-        root_fd, dev = enter_root(scope, root)
+        root_fd, volume = enter_root(scope, root)
         path: list[tuple[str, int, os.stat_result]] = []
         parent = root_fd
         for name in names[:-1]:
-            parent, opened = open_dir(scope, parent, name, dev)
+            parent, opened = open_dir(scope, parent, name, volume)
             path.append((name, parent, opened))
-            nodes.append(read_node(parent, "directory")[0])
-        path_fd, opened = open_path(scope, parent, names[-1], file_id, dev)
+            nodes.append(_on_root_mount(read_node(parent, "directory")[0], volume))
+        path_fd, opened = open_path(scope, parent, names[-1], file_id, volume)
         path.append((names[-1], path_fd, opened))
-        nodes.append(read_node(path_fd, "file")[0])
+        nodes.append(_on_root_mount(read_node(path_fd, "file")[0], volume))
         recheck(root_fd, path)
         recheck_chain(scope, root.path, above)
         return _call_facts(nodes)

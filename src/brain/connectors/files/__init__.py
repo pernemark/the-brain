@@ -25,7 +25,10 @@ new content (path, revision and evidence are all read again, so the citation sta
 Hard links are not items (decision 2): a regular file with a link count other than 1 is listed
 ``skipped`` (``hard_link``) under its first path and never read. Symbolic links are never followed
 (``symlink``); FIFOs, sockets and devices are never opened (``special_file``); mount points are not
-crossed (``other_filesystem``).
+crossed (``other_filesystem``). In a local share a mount point is any directory whose ``st_dev`` or
+mount id is not the root's, so a bind mount of the same filesystem counts; a file on another mount
+(a file bind-mounted over a name) is refused where it is opened, for its content and for its
+evidence; a mount id that cannot be read never passes (``docs/work/M04-21.md``).
 
 Paths are the reversible escape of the raw names (``names_policy``); links are an operator-set web
 ``base_url`` followed by the escaped path (``links_policy``); revisions are ``sha256:`` of the

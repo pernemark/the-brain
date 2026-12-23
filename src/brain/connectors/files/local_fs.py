@@ -4,10 +4,12 @@ Every access is relative to a directory file descriptor and names exactly one co
 before any system call (:func:`component`). The root is opened once per contract call, one
 component at a time from ``/`` (:func:`open_root`), so a symbolic link anywhere on its path, also
 one swapped in above the root while the call runs, is never followed; every step of the call then
-works on a duplicate of that descriptor whose ``(st_dev, st_ino)`` must be the root's
+works on a duplicate of that descriptor whose ``(st_dev, st_ino)`` and mount id must be the root's
 (:func:`enter_root`). Each further directory is opened with ``O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
-O_CLOEXEC`` from its parent's descriptor and ``fstat``-checked to be a directory on the root's
-volume. No path
+O_CLOEXEC`` from its parent's descriptor and checked, on that descriptor, to be a directory on the
+root's volume (:func:`on_volume`): the root's ``st_dev`` and the root's mount, so a bind mount of
+the same filesystem is refused too (``docs/work/M04-21.md``). A mount id that cannot be read never
+passes. No path
 string is joined, normalised or resolved here. Every ``OSError`` becomes a backend error raised
 outside the ``except`` block (:func:`syscall`), and every descriptor a call opens is closed before
 it returns (:class:`Descriptors`, in ``finally``).
@@ -21,6 +23,7 @@ import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from brain.connectors.files import local_proc, mount_calc
 from brain.connectors.files.backend import (
     BackendError,
     BackendFailure,
@@ -121,16 +124,33 @@ def entry_of(status: os.stat_result, name: str, dev: int) -> Entry:
 
 
 @dataclass(frozen=True)
+class Volume:
+    """The root's volume: its ``st_dev`` and its mount id (``None``, unknown, matches nothing)."""
+
+    dev: int
+    mnt: int | None
+
+
+def on_volume(fd: int, status: os.stat_result, volume: Volume) -> bool:
+    """Whether the open descriptor ``fd``, whose ``fstat`` is ``status``, is on ``volume``."""
+    return status.st_dev == volume.dev and mount_calc.same_mount(
+        volume.mnt, local_proc.mount_id(fd)
+    )
+
+
+@dataclass(frozen=True)
 class Root:
     """The root as one contract call opened it: a descriptor the call owns and its identity, and
     the descriptors of ``/`` and every directory above the root, held open for the call
-    (``ancestors``, ``/`` first; ``docs/work/M04-7.md`` criterion 4) with the root's ``path``."""
+    (``ancestors``, ``/`` first; ``docs/work/M04-7.md`` criterion 4) with the root's ``path`` and
+    mount id ``mnt``."""
 
     fd: int
     dev: int
     ino: int
     ancestors: tuple[int, ...] = ()
     path: str = ""
+    mnt: int | None = None  # unknown: every step on this root is refused
 
 
 def chain(scope: Descriptors, path: str) -> list[int]:
@@ -143,16 +163,17 @@ def chain(scope: Descriptors, path: str) -> list[int]:
 
 def open_root(path: str) -> Root:
     """The absolute ``path`` opened one component at a time from ``/``, each with
-    ``O_NOFOLLOW | O_DIRECTORY``; the caller releases it with :func:`close_root`. Any failure is
-    :class:`BackendFailure`."""
+    ``O_NOFOLLOW | O_DIRECTORY``; the caller releases it with :func:`close_root`. Any failure, an
+    unreadable mount id of the root included, is :class:`BackendFailure`."""
     scope = Descriptors()
     root: Root | None = None
     try:
         fds = chain(scope, path)
         status = syscall(os.fstat, fds[-1])
-        if stat.S_ISDIR(status.st_mode):
+        mnt = local_proc.mount_id(fds[-1])
+        if stat.S_ISDIR(status.st_mode) and mnt is not None:
             scope.fds.clear()  # every descriptor of the chain is handed over to the caller
-            root = Root(fds[-1], status.st_dev, status.st_ino, tuple(fds[:-1]), path)
+            root = Root(fds[-1], status.st_dev, status.st_ino, tuple(fds[:-1]), path, mnt)
     except BackendError:
         root = None
     finally:
@@ -171,20 +192,27 @@ def close_root(root: Root) -> None:
             continue
 
 
-def enter_root(scope: Descriptors, root: Root) -> tuple[int, int]:
+def enter_root(scope: Descriptors, root: Root) -> tuple[int, Volume]:
     """A duplicate of the root descriptor owned by ``scope``, and the root's volume. It must still
     be the directory the call opened (a descriptor number reused after a cancelled call is not)."""
     fd = scope.adopt(syscall(os.dup, root.fd))
     status = syscall(os.fstat, fd)
-    if not stat.S_ISDIR(status.st_mode) or (status.st_dev, status.st_ino) != (root.dev, root.ino):
+    volume = Volume(root.dev, root.mnt)
+    if (
+        not stat.S_ISDIR(status.st_mode)
+        or status.st_ino != root.ino
+        or not on_volume(fd, status, volume)
+    ):
         raise BackendFailure
-    return fd, root.dev
+    return fd, volume
 
 
-def open_dir(scope: Descriptors, parent: int, name: str, dev: int) -> tuple[int, os.stat_result]:
+def open_dir(
+    scope: Descriptors, parent: int, name: str, volume: Volume
+) -> tuple[int, os.stat_result]:
     """The directory ``name`` in ``parent``, checked to be a directory on the root's volume."""
     fd = scope.open(component(name), DIR_FLAGS, dir_fd=parent)
     status = syscall(os.fstat, fd)
-    if not stat.S_ISDIR(status.st_mode) or status.st_dev != dev:
+    if not stat.S_ISDIR(status.st_mode) or not on_volume(fd, status, volume):
         raise Vanished
     return fd, status

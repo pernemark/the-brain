@@ -5,7 +5,8 @@ The steps, each a module function so tests can drive a race between two of them:
 
 1. a duplicate of the call's root descriptor and every directory on the path (``local_fs``);
 2. :func:`open_path`: the last name with ``O_PATH | O_NOFOLLOW | O_CLOEXEC``; ``fstat`` must show
-   a regular file with the requested id, the root's volume and one link;
+   a regular file with the requested id and one link, on the root's volume and mount
+   (``local_fs.on_volume``, on this descriptor; ``docs/work/M04-21.md``);
 3. :func:`reopen`: ``/proc/self/fd/<n>`` of that descriptor with ``O_RDONLY | O_NOCTTY |
    O_CLOEXEC``, so nothing but the checked regular file is ever opened for reading (a FIFO or
    device swapped in is never opened and never blocks); :func:`check_reading` requires the same
@@ -38,9 +39,11 @@ from brain.connectors.files.backend import (
 from brain.connectors.files.local_fs import (
     Descriptors,
     Root,
+    Volume,
     component,
     enter_root,
     entry_of,
+    on_volume,
     open_dir,
     syscall,
 )
@@ -51,7 +54,7 @@ PROC_FD = "/proc/self/fd/"
 
 
 def open_path(
-    scope: Descriptors, parent: int, name: str, file_id: int, dev: int
+    scope: Descriptors, parent: int, name: str, file_id: int, volume: Volume
 ) -> tuple[int, os.stat_result]:
     o_path = getattr(os, "O_PATH", None)
     if type(o_path) is not int:
@@ -61,8 +64,8 @@ def open_path(
     if (
         not stat.S_ISREG(status.st_mode)
         or status.st_ino != file_id
-        or status.st_dev != dev
         or status.st_nlink != 1
+        or not on_volume(fd, status, volume)
     ):
         raise Vanished
     return fd, status
@@ -139,15 +142,15 @@ def stat_entry(root: Root, names: tuple[str, ...]) -> Entry:
         component(name)
     scope = Descriptors()
     try:
-        root_fd, dev = enter_root(scope, root)
+        root_fd, volume = enter_root(scope, root)
         path: list[tuple[str, int, os.stat_result]] = []
         parent = root_fd
         for name in names[:-1]:
-            parent, status = open_dir(scope, parent, name, dev)
+            parent, status = open_dir(scope, parent, name, volume)
             path.append((name, parent, status))
         found = syscall(os.stat, component(names[-1]), dir_fd=parent, follow_symlinks=False)
         recheck(root_fd, path)
-        return entry_of(found, names[-1], dev)
+        return entry_of(found, names[-1], volume.dev)
     finally:
         scope.close_all()
 
@@ -157,13 +160,13 @@ def read_file(root: Root, names: tuple[str, ...], file_id: int, max_bytes: int) 
         raise Vanished
     scope = Descriptors()
     try:
-        root_fd, dev = enter_root(scope, root)
+        root_fd, volume = enter_root(scope, root)
         path: list[tuple[str, int, os.stat_result]] = []
         parent = root_fd
         for name in names[:-1]:
-            parent, status = open_dir(scope, parent, name, dev)
+            parent, status = open_dir(scope, parent, name, volume)
             path.append((name, parent, status))
-        path_fd, opened = open_path(scope, parent, names[-1], file_id, dev)
+        path_fd, opened = open_path(scope, parent, names[-1], file_id, volume)
         path.append((names[-1], path_fd, opened))
         read_fd = reopen(scope, path_fd)
         before = check_reading(read_fd, opened)
@@ -174,6 +177,6 @@ def read_file(root: Root, names: tuple[str, ...], file_id: int, max_bytes: int) 
         if not _unchanged(before, after):
             raise Vanished  # changed during the read
         recheck(root_fd, path)
-        return FileRead(content, entry_of(after, names[-1], dev))
+        return FileRead(content, entry_of(after, names[-1], volume.dev))
     finally:
         scope.close_all()

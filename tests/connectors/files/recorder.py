@@ -26,6 +26,12 @@ When a root is opened (``docs/work/M04-10.md`` decision 3), between :meth:`begin
 ``/proc/self/fdinfo/<n>`` is allowed, under the same rules: once per ``<n>`` for a descriptor the
 backend holds from ``os.open``, with :data:`PROC_FLAGS`, bounded and closed before the check ends;
 each is recorded in :attr:`events` as ``("mount", path, open fds)``.
+
+The containment check (``docs/work/M04-21.md``) reads the same ``fdinfo`` in any call, under the
+same rules: of a descriptor the backend holds from ``os.open``, or of its own ``dup`` of the
+root's, once per descriptor while it is open. Outside an ``access`` call, and for a duplicate
+inside one, it is recorded as ``("volume", path, open fds)``. Inside an ``access`` call it is that
+node's one read.
 """
 
 from __future__ import annotations
@@ -72,6 +78,8 @@ class OsRecorder:
         self.reads: list[bytes] = []  # the name behind every read call
         self.opened: set[int] = set()  # every descriptor from ``open`` not yet closed
         self.checked_any: set[int] = set()  # of those, the ``fstat``-ed ones
+        self.duplicates: set[int] = set()  # descriptors from ``dup`` not yet closed
+        self.volume_seen: set[int] = set()  # descriptors whose volume was checked, still open
         self.in_access = False
         self.in_mount_check = False
         self.proc_seen: set[str] = set()  # ``/proc`` paths opened in this ``access`` call
@@ -121,6 +129,12 @@ class OsRecorder:
                 self.reopened.append(reading)
         return fd
 
+    def dup(self, fd: int) -> int:
+        copy: int = self._real.dup(fd)
+        with self.lock:
+            self.duplicates.add(copy)
+        return copy
+
     def fstat(self, fd: int) -> os.stat_result:
         with self.lock:
             if fd in self.path_fds:
@@ -156,6 +170,8 @@ class OsRecorder:
     def close(self, fd: int) -> None:
         with self.lock:
             self.opened.discard(fd)
+            self.duplicates.discard(fd)
+            self.volume_seen.discard(fd)
             self.checked_any.discard(fd)
             self.proc_fds.pop(fd, None)
             self.path_fds.pop(fd, None)
@@ -244,7 +260,8 @@ class OsRecorder:
             return PROC_FILES[path]
         if path.startswith(FDINFO) and path[len(FDINFO) :].isdigit():
             number = int(path[len(FDINFO) :])
-            if number in self.opened and number not in self.proc_fds:
+            held = number in self.opened or number in self.duplicates
+            if held and number not in self.proc_fds:
                 return FDINFO_BYTES
             self._bad("fdinfo of a descriptor the backend does not hold from open")
             return FDINFO_BYTES
@@ -254,10 +271,18 @@ class OsRecorder:
         self.calls.append(("open", path))
         with self.lock:
             fdinfo_only = self.in_mount_check and not self.in_access
-            active = self.in_access or self.in_mount_check
-            repeated = path in self.proc_seen
-            self.proc_seen.add(path)
-            phase = "mount" if fdinfo_only else "proc"
+            number = int(path[len(FDINFO) :]) if path.startswith(FDINFO) else -1
+            containment = number >= 0 and (
+                number in self.duplicates or not (self.in_access or self.in_mount_check)
+            )
+            active = self.in_access or self.in_mount_check or containment
+            if containment:
+                repeated = number in self.volume_seen
+                self.volume_seen.add(number)
+            else:
+                repeated = path in self.proc_seen
+                self.proc_seen.add(path)
+            phase = "volume" if containment else "mount" if fdinfo_only else "proc"
             self.events.append((phase, path, frozenset(self.opened)))
         bound = self._proc_bound(path)
         if not active:

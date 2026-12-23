@@ -16,6 +16,7 @@
   trailing newline.
 - :func:`one_mount`: whether a chain of directories lies on one volume and one mount
   (``docs/work/M04-10.md`` decision 3).
+- :func:`same_mount`: whether one descriptor lies on the root's mount (``docs/work/M04-21.md``).
 """
 
 from __future__ import annotations
@@ -120,6 +121,11 @@ def decimal_line(text: str | None) -> int | None:
     if text is None or not text.endswith("\n"):
         return None
     return _number(text[:-1])
+
+
+def same_mount(expected: int | None, found: int | None) -> bool:
+    """True when both mount ids are known and equal; an unknown one never matches."""
+    return expected is not None and found is not None and expected == found
 
 
 def one_mount(chain: Sequence[tuple[int, int | None]]) -> bool:
