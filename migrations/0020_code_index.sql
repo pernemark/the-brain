@@ -1,4 +1,4 @@
--- 0019_code_index: the manifest of the code index (M08-5; spec D4, D5).
+-- 0020_code_index: the manifest of the code index (M08-5; spec D4, D5).
 --
 -- Zoekt holds an archive of a repository's files under a snapshot id. These tables say which asset
 -- revision each archived file is, so a hit is mapped through the exact snapshot it came from, and
