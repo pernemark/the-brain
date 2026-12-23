@@ -154,7 +154,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-15 | #332 | `core` | M12-13 | yes | reconcile applies a change of collection alone (PR #320 reviews; `docs/work/M12-15.md`) |
 | M12-16 | #270 | `core` | M02-5, M04-15 | yes | a deletion found by fetch after a restore is applied, not skipped as a replay (added 2026-12-23 from recorded follow-ups) |
 | M12-17 | #369 | `core` | M02-5, M01-11, M05-14 | - | a batch that repeats its checkpoint ends the run, and other engine gaps (added 2026-12-23 from recorded follow-ups) |
-| M12-18 | #370 | `core` | M08-2, M12-13, M04-16 | - | architecture rules for connector file access, test databases and moved scans (added 2026-12-23 from recorded follow-ups) |
+| M12-18 | #370 | `cross` | M08-2, M12-13, M04-16 | - | architecture rules for connector file access, test databases and moved scans (added 2026-12-23 from recorded follow-ups) |
 | M12-19 | #371 | `core` | M08-11 | - | readiness reports an unreachable OpenSearch (added 2026-12-23 from recorded follow-ups) |
 
 
