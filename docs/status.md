@@ -79,7 +79,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M05-20 | #362 | `connector/github` | M05-11, M05-6 | yes | a pass over many repositories stays within the hourly request budget (added 2026-12-23 from recorded follow-ups) |
 | M05-21 | #381 | `connector/github` | M12-20, M05-19, M05-20 | yes | a GitHub rate limit ends the run and records no item, in batches that fit one budget (added 2026-12-23 from recorded follow-ups) |
 | M05-22 | #382 | `connector/github` | M05-20, M05-21 | yes | the cost of a private repository's evidence reads (added 2026-12-23 from recorded follow-ups) |
-| M05-23 | #383 | `connector/github` | M05-19, M12-20 | yes | a listed repository whose record answers 403 no longer stalls the source (added 2026-12-23 from recorded follow-ups) |
+| M05-23 | #383 | `connector/github` | M05-19, M12-20 | yes | a listed repository whose record answers 403 no longer stalls the source (added 2026-12-23 from recorded follow-ups; `docs/work/M05-23.md`) |
 | M06-1 | #68 | `connector/confluence` | M02-7, M02-12, M02-15 | yes | space permissions and page restrictions to principals |
 | M06-2 | #69 | `connector/confluence` | M04-1, M06-1, M02-7, M02-12, M02-15, M04-13 | yes | Data Center REST client and space, page, attachment sync |
 | M06-3 | #70 | `connector/confluence` | M06-2, M02-7, M02-12, M02-15, M04-12 | - | synthetic fixtures, contract kit and restriction changes |
@@ -132,7 +132,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M09-12 | #102 | `relationships` | M09-8, M09-9, M09-11 | - | related follows links across sources with conflicting evidence |
 | M09-13 | #331 | `relationships` | M09-8, M09-9 | - | inference keeps candidates and reviews across revisions (two confirmed M09-9 defects; `docs/work/M09-13.md`) |
 | M09-14 | #387 | `relationships` | M09-8, M07-10, M09-13 | yes | a missing source blob no longer stalls link parsing, and an unreadable extraction result no longer drops links (added 2026-12-23 from recorded follow-ups; flagged the same day, rule (d): it changes a test of M09-11's leak suite; `docs/work/M09-14.md`) |
-| M09-15 | #424 | `relationships` | M09-14 | yes | inference keeps embedding candidates and their reviews when an extraction result cannot be read (added 2026-12-23 from recorded follow-ups) |
+| M09-15 | #424 | `relationships` | M09-14 | yes | inference keeps embedding candidates and their reviews when an extraction result cannot be read (added 2026-12-23 from recorded follow-ups; `docs/work/M09-15.md`) |
 | M09-16 | #425 | `relationships` | M09-14, M09-15 | yes | the log guard of the leak suite refuses borrowed loggers and package imports (added 2026-12-23 from recorded follow-ups) |
 | M10-1 | #103 | `api` | M03-4 | yes | pooled run identity and one-snapshot reads for the read operations |
 | M10-2 | #104 | `api` | M10-1 | - | result envelope with citations, anchors and D4 warnings |
@@ -145,8 +145,8 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M10-9 | #111 | `mcp` | M10-7, M11-2 | - | an MCP client plans against the public corpus with resolving citations |
 | M10-10 | #293 | `core` | M02-7, M02-12, M02-15 | - | partial pass flag on Discovery and ChangeBatch, kept as a per-source note |
 | M10-11 | #294 | `permissions` | M10-10, M03-4, M08-2, M12-12, M10-2 | yes | revision facts for citations, current or pinned, and partial sources |
-| M10-12 | #426 | `api` | M10-3 | - | a citation shows the item's current link when the link changed and the revision did not (added 2026-12-23 from recorded follow-ups) |
-| M10-13 | #427 | `api` | M10-3 | - | slow search engines do not take every database connection of the read API (added 2026-12-23 from recorded follow-ups) |
+| M10-12 | #426 | `api` | M10-3 | - | a citation shows the item's current link when the link changed and the revision did not (added 2026-12-23 from recorded follow-ups; `docs/work/M10-12.md`) |
+| M10-13 | #427 | `api` | M10-3 | - | slow search engines do not take every database connection of the read API (added 2026-12-23 from recorded follow-ups; `docs/work/M10-13.md`) |
 | M11-1 | #112 | `evaluation` | M09-1 | - | replayable task format and scorecard harness |
 | M11-2 | #113 | `evaluation` | M09-1, M04-5, M05-6, M06-7 | - | public benchmark corpus recorded as labelled fixtures (owner gate) |
 | M11-3 | #114 | `evaluation` | M11-1, M11-2 | - | 20 replayable tasks with reviewer-marked essential sources |
@@ -777,6 +777,7 @@ Findings with no work item yet. The Architect turns each into an item, or folds 
 - Search (from M07-10): a document indexed while its result was lost has no content chunks, and a repair does not change `extraction_id`, so the `index` job does not write it again. A rebuild (M08-9) does. No item.
 - M12, metrics (from M07-10): a count of extraction stalls by reason. Item: M12-1 or M12-2.
 - GitHub repository listed while its record answers 404 (PR #352 Architect review): **Done** by M05-19 (issue #361, PR #392), see Evidence. A record that answers 403 stalls the source in the same way: item M05-23 (issue #383, security-critical).
+- Core, an item that `fetch` found denied (from the M05-23 prepare; read from the code, not reproduced): its `denied` revision is not fetched again while the revision stays the same (M01-9 1), so after the source answers again the item stays uncited until it changes, although its evidence is good. It concerns every connector. Needs an item in lane `core`.
 - GitHub files, commits and threads, evidence from a short visibility window (PR #357 Security review, note 1; pre-existing). If a repository is public only while `permissions()` reads for one of them, that item keeps `public` evidence until its next evidence read, reconcile or the freshness window. M05-18 closes this for repository items only: these items' revisions do not hold the visibility. Accepted within D5; no item. The `github` freshness window is the bound.
 - Engine, a batch that repeats its checkpoint (PR #50 Security and Architect reviews): the same non-empty, incomplete batch at an unchanged checkpoint keeps a run going without end, since `NoProgress` covers an empty batch only; and `cron_calc.longest_gap` is wrong when one day of the year matches, so the warning about the reconcile interval stays silent. Item: M12-17 (issue #369). Done: M12-17, Implemented; checkpoints that move in a cycle are not covered.
 - Tests that fail now and then (seen red once, green on rerun, no change to their lane): `tests/connectors/files/` (`test_keys`, `test_sweep_pages`, `test_permission_changes` with mode 000, one `test_kit` case, `test_what_the_sweep_deletes`; on 2026-12-23 `test_paging_gives_the_same_changes` in CI run 51339019229 on `main` and `test_scheduled_sync_and_reconcile` in run 51300525436, attempt 1, of PR #405; mostly `ListingFailed`), item M04-23 (issue #363); the two `tests/extraction/` cases (the Tika reader's time-out and the `unclosed tags` timing) are closed by M07-9. No item: `tests/connectors/web/test_scheduled_sync.py::test_second_pass_changes_and_deletions` met its 90 s bound once before M04-18; open one if it is seen again.
