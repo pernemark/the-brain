@@ -146,10 +146,12 @@ async def test_changes_one_pass(tmp_path: Path) -> None:
 
 async def test_changes_batches() -> None:
     """1201 repositories (13 pages in a replay; a stub client here): 500, 500 and 201. They are
-    listed ``disabled``: no sync, so no Git mirror is built for them (M05-4)."""
+    listed ``disabled``: no sync, so no Git mirror is built for them (M05-4). The second and the
+    third batch read each record to confirm its entry (M05-20)."""
     listed = tuple(value | {"disabled": True} for value in reversed(entries(5001, 1201)))
+    records = {("repositories", value["id"]): value for value in listed}
     stub = StubClient(
-        {("orgs", ORG): org_object()}, {("orgs", ORG, "repos"): Listing(listed, True)}
+        {("orgs", ORG): org_object(), **records}, {("orgs", ORG, "repos"): Listing(listed, True)}
     )
     connector = stub_connector(stub)
     source = stub_source()
@@ -168,6 +170,7 @@ async def test_changes_batches() -> None:
     assert third.complete is True
     assert third.next_checkpoint == Checkpoint("v3:start")
     assert third.changes[-1].external_id == "repo/6201"
+    assert stub.paths.count(("orgs", ORG, "repos")) == 1
     every = [c.external_id for batch in (first, second, third) for c in batch.changes]
     assert len(set(every)) == 1201
 
