@@ -17,7 +17,10 @@ secret.
 - ``discover``: every repository of the inventory; for each usable one, its Git part
   (``git_items.discovered_git``): one checked sync, then its files and commit window, or the
   marker with its reason; then its issues and pull requests (``thread_listings``), unless it is
-  disabled. Any listing error raises, so nothing is listed.
+  disabled. A repository whose own record answers 404 or 410 (``RepositoryGone``,
+  ``docs/work/M05-19.md`` decision 3) keeps its collection and has no item, whatever was already
+  read for it, and its mirror is removed, so reconcile deletes its items and the next pass after
+  its return lists it in full. Any other listing error raises, so nothing is listed.
 - ``changes``: one pass for the whole connector in the ``v3`` checkpoint grammar
   (``changes_pass``, ``pass_policy``).
 - ``fetch``: by id form (``item_ids_policy``; ``item_fetch``, or ``thread_reads.fetch_thread``
@@ -44,15 +47,21 @@ from brain.connectors.github.app_credentials import InstallationTokens
 from brain.connectors.github.changes_pass import CHANGES_PER_BATCH, changes_batch
 from brain.connectors.github.client_factory import default_client_factory
 from brain.connectors.github.evidence_reads import repository_permissions
-from brain.connectors.github.git_auth import GitCredentialsFactory, default_git_credentials
+from brain.connectors.github.git_auth import (
+    GitCredentials,
+    GitCredentialsFactory,
+    default_git_credentials,
+)
 from brain.connectors.github.git_items import discovered_git
-from brain.connectors.github.git_target_policy import target
-from brain.connectors.github.inventory import RestApi, inventory
+from brain.connectors.github.git_target_policy import mirror_key, target
+from brain.connectors.github.inventory import Repository, RestApi, inventory
 from brain.connectors.github.item_fetch import GONE, fetch_item
+from brain.connectors.github.mirror_sync import remove_mirror
 from brain.connectors.github.pass_policy import START
 from brain.connectors.github.presence_reads import Presence
 from brain.connectors.github.principal_ids_policy import CONNECTOR_TYPE, NAMESPACE
-from brain.connectors.github.sync_config_policy import parse_settings
+from brain.connectors.github.sync_config_policy import SyncSettings, parse_settings
+from brain.connectors.github.sync_errors import RepositoryGone
 from brain.connectors.github.thread_listings import (
     Tally,
     discovered_item,
@@ -134,23 +143,12 @@ class GitHubConnector:
         for repository in found:
             described = repos.describe(repository.record, repository.id, settings.web_origin)
             collections.append(DiscoveredCollection(described.external_id, described.label))
-            if described.usable:
-                ref = ItemRef(described.external_id, described.path, described.revision)
-                items.append(DiscoveredItem(ref, described.external_id, "available"))
-            else:
-                ref = ItemRef(described.external_id, described.path)
-                items.append(
-                    DiscoveredItem(ref, described.external_id, "skipped", repos.NAME_UNUSABLE)
-                )
-            git = target(repository.record, repository.id, settings.web_origin)
-            items += await discovered_git(
-                source, client, repository, git, credentials, settings.web_origin
-            )
-            if described.usable:
-                listed = await repository_threads(client, repository)
-                tally.add(len(listed))
-                web = settings.web_origin
-                items += [discovered_item(thread_facts(described.path, web, t)) for t in listed]
+            try:
+                items += await _discovered(source, client, settings, credentials, repository, tally)
+                continue
+            except RepositoryGone:
+                pass
+            await remove_mirror(source.mirrors, mirror_key(repository.id))
         return Discovery(collections, items)
 
     async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
@@ -195,6 +193,32 @@ class GitHubConnector:
 def factory() -> GitHubConnector:
     """The registered factory (``brain.worker.connectors``): default wiring, no I/O, no secret."""
     return GitHubConnector()
+
+
+async def _discovered(
+    source: Source,
+    client: RestApi,
+    settings: SyncSettings,
+    credentials: GitCredentials,
+    repository: Repository,
+    tally: Tally,
+) -> list[DiscoveredItem]:
+    """Every item of ``repository``: all of them, or an error and none."""
+    web = settings.web_origin
+    described = repos.describe(repository.record, repository.id, web)
+    if described.usable:
+        ref = ItemRef(described.external_id, described.path, described.revision)
+        items = [DiscoveredItem(ref, described.external_id, "available")]
+    else:
+        ref = ItemRef(described.external_id, described.path)
+        items = [DiscoveredItem(ref, described.external_id, "skipped", repos.NAME_UNUSABLE)]
+    git = target(repository.record, repository.id, web)
+    items += await discovered_git(source, client, repository, git, credentials, web)
+    if described.usable:
+        listed = await repository_threads(client, repository)
+        tally.add(len(listed))
+        items += [discovered_item(thread_facts(described.path, web, t)) for t in listed]
+    return items
 
 
 def _thread(item: item_ids.ItemId) -> ThreadId | None:

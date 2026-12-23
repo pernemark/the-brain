@@ -1,5 +1,5 @@
 """One ``changes`` batch of the whole connector (``docs/work/M05-4.md`` decision 8, as
-``docs/work/M05-11.md`` decisions 1 and 2 amend it).
+``docs/work/M05-11.md`` decisions 1 and 2 and ``docs/work/M05-19.md`` decisions 2 and 4 amend it).
 
 Usable repositories (M05-3's rule) in id order; within one repository, its repository change
 (M05-3's form), then its Git part (one checked sync, then, in the next batch, its Git
@@ -11,8 +11,8 @@ inventory, else with the first usable repository with a larger id.
 - ``v3:repo:<id>``: the Git part of ``<id>`` runs (a sync).
 - ``v3:git:<id>:<old>:<new>:<n>``: the Git list for ``(old, new)`` is read again without a sync,
   from the first ``n`` entries on (``n`` 0: from its first entry); when the mirror no longer holds
-  both SHAs as commits it reads as ``v3:repo:<id>``. A repository that now has a marker has an
-  empty Git list.
+  both SHAs as commits it reads as ``v3:repo:<id>``. A repository that now has a marker, or has no
+  mirror, has an empty Git list.
 - either with a ``:full`` suffix (``docs/work/M05-17.md``): the same, with the full Git list.
 - ``v3:thread:<id>:<number>``: the Git part of ``<id>`` is done and its threads up to
   ``<number>`` are reported: the thread listings are read again and the threads after
@@ -26,9 +26,13 @@ sync stay in the batch; nothing that depends on the sync is reported in it. The 
 a recovery from an unrelated history ``old`` is ``-``), else at ``v3:thread:<id>:0``. One sync is
 one call of ``mirror_sync.sync_checked``, a recovery included, so a batch holds at most one.
 
+**A gone repository** (M05-19) is still listed while its own record answers 404 or 410. The pass
+goes over it: a sync that finds it gone ends the batch at ``v3:thread:<id>:0``, and at its threads
+it has none. No ``deleted`` is reported; reconcile applies the deletion.
+
 **The ``:0`` resume** (M05-11 decision 2) is an ordinary ``v3:git:`` resume and adds no reach:
 it lists only from ``r<id>`` of a repository still usable in this batch's inventory, both named
-SHAs must be commits of that key (else it syncs that key, as ``v3:repo:<id>``), the list is the
+SHAs must be commits of that key (else, as above, a sync or an empty list), the list is the
 diff of those two commits, decision 6's checks run on what is served, and every item gets that
 repository's own evidence. A forged ``:0`` can only pick two commits of the repository's own
 history, which reconcile corrects. A batch the engine does not commit after its sync moved the
@@ -67,6 +71,7 @@ from brain.connectors.github.git_target_policy import target
 from brain.connectors.github.inventory import Repository, RestApi, inventory
 from brain.connectors.github.pass_policy import Position, chained_key, repository_key
 from brain.connectors.github.sync_config_policy import SyncSettings
+from brain.connectors.github.sync_errors import RepositoryGone
 from brain.connectors.github.thread_listings import (
     lists_threads,
     repository_threads,
@@ -192,13 +197,17 @@ class _Pass:
     async def threads(self, batch: _Batch, repository: Repository, full: str, after: int) -> bool:
         """Report the threads of ``repository`` numbered after ``after``; True when the batch is
         full and stops here. The listings are read only when the batch has room; a disabled
-        repository has none to read."""
+        repository has none to read, and one found gone has none."""
         if not lists_threads(repository):
             return False
         if not batch.room():
             return True
         web_origin = self.settings.web_origin
-        for thread in await repository_threads(self.client, repository):
+        try:
+            listed = await repository_threads(self.client, repository)
+        except RepositoryGone:
+            return False
+        for thread in listed:
             if thread.id.number <= after:
                 continue
             if not batch.room():

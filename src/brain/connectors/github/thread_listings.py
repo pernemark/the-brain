@@ -1,4 +1,5 @@
-"""The issues and pull requests of one repository (``docs/work/M05-8.md`` decisions 2 and 3).
+"""The issues and pull requests of one repository (``docs/work/M05-8.md`` decisions 2 and 3,
+as ``docs/work/M05-19.md`` decision 1 amends decision 2).
 
 For a repository whose record's ``disabled`` is not exactly ``True`` (the caller has already
 checked that its login and name are usable):
@@ -15,6 +16,9 @@ Fail closed (spec D5): a listing with ``complete`` not exactly ``True``, or with
 has no valid ``number``, and a number listed as both an issue and a pull request, are
 :class:`ListingInvalid`. A number listed twice in one listing keeps the last entry. Operational
 errors propagate unchanged. Nothing is kept between calls.
+
+A listing that answers gone is followed by one read of the repository's record: when that answers
+404 or 410 too, the repository is gone (:class:`RepositoryGone`), and no thread of it is returned.
 """
 
 from __future__ import annotations
@@ -25,11 +29,13 @@ from dataclasses import dataclass
 from brain.connectors.github import thread_policy as threads
 from brain.connectors.github.api_config_policy import Query
 from brain.connectors.github.inventory import Repository, RestApi
+from brain.connectors.github.mirror_sync import record_gone
 from brain.connectors.github.records_policy import Listing
 from brain.connectors.github.sync_errors import (
     ListingIncomplete,
     ListingInvalid,
     ListingUnavailable,
+    RepositoryGone,
     ScopeMismatch,
 )
 from brain.connectors.github.thread_policy import Kind, ThreadFacts, ThreadId
@@ -67,14 +73,18 @@ class Tally:
 
 
 async def _entries(client: RestApi, repository_id: int, kind: Kind) -> Sequence[object]:
-    unavailable = False
+    gone = unavailable = False
     listing: Listing | None = None
     try:
         listing = await client.get_listing(
             ("repositories", repository_id, _RESOURCE[kind]), THREADS_QUERY
         )
-    except (ItemGone, ItemDenied):
+    except ItemGone:
+        gone = unavailable = True
+    except ItemDenied:
         unavailable = True
+    if gone and await record_gone(client, repository_id):
+        raise RepositoryGone()
     if unavailable or listing is None:
         raise ListingUnavailable()
     if listing.complete is not True:
