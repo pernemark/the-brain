@@ -5,21 +5,132 @@ All content is synthetic, written in the tests.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import threading
+from collections.abc import AsyncIterator
+from types import ModuleType
+
+import pytest
+
 from brain.extraction import (
+    MAX_ELEMENTS,
     Document,
+    Element,
     ExtractionFailure,
     ExtractionRequest,
     ExtractionResult,
     Extractor,
     Extractors,
+    PageAnchor,
     PartFailure,
     anchor_text,
     encode,
+    html_extractor,
     run,
     section_paths,
+    slices,
+    tika_xhtml,
 )
 
 Row = tuple[str, str, int | None, tuple[int, ...] | None, str]
+
+
+class SliceClock:
+    """A clock of the running loop's own for ``asyncio.timeout``: it moves only when a reader
+    takes a slice, by one each time, so a time-out test does not depend on the machine's load.
+    ``breathe`` is wrapped in every module that imports it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.slices = 0
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        breathe = slices.breathe
+
+        async def counted() -> None:
+            self.slices += 1
+            await breathe()
+
+        monkeypatch.setattr(loop, "time", lambda: start + self.slices)
+        for module in (slices, html_extractor, tika_xhtml):
+            monkeypatch.setattr(module, "breathe", counted)
+
+
+def bound_document() -> Document:
+    """A document with exactly ``MAX_ELEMENTS`` elements."""
+    element = Element("text", PageAnchor(1, 1), None, "word " * 20)
+    return Document("paged", (element,) * MAX_ELEMENTS)
+
+
+class Turns:
+    """How often the event loop came round: a task that only yields counts them."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    async def _tick(self) -> None:
+        while True:
+            await asyncio.sleep(0)
+            self.count += 1
+
+    @contextlib.asynccontextmanager
+    async def ticking(self) -> AsyncIterator[None]:
+        ticker = asyncio.create_task(self._tick())
+        try:
+            yield
+        finally:
+            ticker.cancel()
+
+    def during(self, monkeypatch: pytest.MonkeyPatch, module: ModuleType, name: str) -> list[int]:
+        """Wrap ``module.name``; the list gets the turns taken while each call of it ran, so no
+        await around the call can supply them. A call on the loop gets none."""
+        real = getattr(module, name)
+        taken: list[int] = []
+
+        def counted(value: object) -> object:
+            before = self.count
+            made = real(value)
+            taken.append(self.count - before)
+            return made
+
+        monkeypatch.setattr(module, name, counted)
+        return taken
+
+
+class Held:
+    """``module.name`` waits in its thread until the test releases it. The wait is bounded, so a
+    call on the loop fails the test instead of hanging it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, module: ModuleType, name: str) -> None:
+        self.started, self.release, self.ended = (threading.Event() for _ in range(3))
+        real = getattr(module, name)
+
+        def held(value: object) -> object:
+            self.started.set()
+            try:
+                self.release.wait(10)
+                return real(value)
+            finally:
+                self.ended.set()
+
+        monkeypatch.setattr(module, name, held)
+
+    async def cancel(self, task: asyncio.Task[object]) -> None:
+        """Cancel ``task`` while the thread waits, require the bare ``CancelledError`` at once,
+        then let the thread end."""
+        try:
+            async with asyncio.timeout(5):
+                while not self.started.is_set():
+                    await asyncio.sleep(0)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError) as caught:
+                await task
+            assert type(caught.value) is asyncio.CancelledError
+            assert not caught.value.args
+            assert not self.ended.is_set()
+        finally:
+            self.release.set()
+        assert await asyncio.to_thread(self.ended.wait, 10)
 
 
 async def result_of(

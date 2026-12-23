@@ -39,6 +39,7 @@ from brain.extraction.extractor import ExtractionRequest, Extractors, SelectedEx
 from brain.extraction.extractor_guard import run
 from brain.extraction.records import EXTRACTION_MEDIA_TYPE
 from brain.extraction.result import ExtractionFailure
+from brain.extraction.slices import off_loop
 
 JOB_KIND = "extract"
 JOB_AFTER = AFTER_RUN
@@ -95,7 +96,7 @@ async def _attempt(
     if type(result.outcome) is ExtractionFailure:
         reason = result.outcome.reason
         return await store.insert(conn, key, limits, reason=reason, result_hash=None)
-    stored = await env.store.put(encode(result), EXTRACTION_MEDIA_TYPE)
+    stored = await env.store.put(await off_loop(encode, result), EXTRACTION_MEDIA_TYPE)
     return await store.insert(conn, key, limits, reason=None, result_hash=stored.content_hash)
 
 
