@@ -1,10 +1,13 @@
 """The child process of the ``docling`` adapter (M07-5 decisions 4 to 8; I/O).
 
-Run as ``python -I -m brain.extraction.docling_child <essence>``: the content on stdin, one JSON
+Run as ``python -P -s -m brain.extraction.docling_child <essence>``: the content on stdin, one JSON
 answer (``docling_wire``) on stdout. Before Docling is imported the process confines itself
 (``docling_sandbox``): resource limits and no connections. The connection guard is at the Python
 level only and is defence in depth, not a network boundary. No other module imports Docling or
 its format libraries.
+
+No picture is decoded: the output holds nothing of one, so Pillow's ``Image.open`` is replaced
+with one that refuses every image, and no image decoder reads the content.
 
 The mapping: Word headings give section paths (``section=0`` before the first); headers, footers,
 footnotes, comments, hidden text and pictures are not body content and are left out. Slide *n* is
@@ -20,7 +23,7 @@ import io
 import os
 import sys
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, NoReturn
 
 from brain.extraction.anchor_calc import SectionNumbering, anchor_text
 from brain.extraction.anchors import MAX_SLIDE, SectionAnchor, SheetAnchor, SlideAnchor
@@ -60,6 +63,16 @@ def _reason_of(error: BaseException) -> str:
     return "corrupt"
 
 
+def _refuse_images() -> None:
+    """Every picture reads as one Pillow cannot identify, which Docling and openpyxl skip."""
+    from PIL import Image, UnidentifiedImageError
+
+    def refuse(*args: object, **kwargs: object) -> NoReturn:
+        raise UnidentifiedImageError("the extraction child decodes no image")
+
+    Image.open = refuse
+
+
 def _convert(essence: str, content: bytes) -> Any:
     """The ``DoclingDocument`` of the content, with no fetch and no chart parsing."""
     from docling.datamodel.backend_options import (
@@ -75,6 +88,7 @@ def _convert(essence: str, content: bytes) -> Any:
         WordFormatOption,
     )
 
+    _refuse_images()
     shut = {"enable_remote_fetch": False, "enable_local_fetch": False}
     word = MsWordBackendOptions.model_validate(shut)
     powerpoint = MsPowerpointBackendOptions.model_validate(shut)

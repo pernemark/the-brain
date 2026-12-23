@@ -6,8 +6,10 @@ assembled by hand, so that formula cells carry the cached values a spreadsheet p
 
 from __future__ import annotations
 
+import importlib
 import io
 import zipfile
+from typing import Any
 from xml.sax.saxutils import escape
 
 import docx
@@ -130,12 +132,7 @@ def linked_word(address: str) -> bytes:
     """A document whose picture is an external link, never stored in the package."""
     made = docx.Document()
     made.add_paragraph("Before the picture.")
-    png = (
-        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00"
-        b"\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe"
-        b"\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82"
-    )
-    made.add_picture(io.BytesIO(png))
+    made.add_picture(io.BytesIO(_PICTURE))
     source = zipfile.ZipFile(io.BytesIO(_saved(made)))
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as target:
@@ -171,8 +168,32 @@ def _cell(row: int, column: int, value: object) -> str:
     return f'<c {reference} t="inlineStr"><is><t>{escape(str(value))}</t></is></c>'
 
 
-def workbook(sheets: list[tuple[str, dict[tuple[int, int], object], bool]]) -> bytes:
-    """A workbook of ``(name, {(row, column): value}, hidden)`` sheets."""
+def _shared(package: dict[str, str], word_: str) -> None:
+    """Move the one inline string ``word_`` of the first sheet into the shared strings."""
+    sheet = "xl/worksheets/sheet1.xml"
+    inline = f't="inlineStr"><is><t>{word_}</t></is>'
+    assert inline in package[sheet]
+    package[sheet] = package[sheet].replace(inline, 't="s"><v>0</v>')
+    package["xl/sharedStrings.xml"] = f'<sst xmlns="{_MAIN}"><si><t>{word_}</t></si></sst>'
+    types = "[Content_Types].xml"
+    package[types] = package[types].replace(
+        "</Types>",
+        f'<Override PartName="/xl/sharedStrings.xml" '
+        f'ContentType="{_SHEET_TYPE}.sharedStrings+xml"/></Types>',
+    )
+    relations = "xl/_rels/workbook.xml.rels"
+    package[relations] = package[relations].replace(
+        "</Relationships>",
+        f'<Relationship Id="rIdS" Type="{_REL}/sharedStrings" Target="sharedStrings.xml"/>'
+        "</Relationships>",
+    )
+
+
+def workbook(
+    sheets: list[tuple[str, dict[tuple[int, int], object], bool]], *, shared: str | None = None
+) -> bytes:
+    """A workbook of ``(name, {(row, column): value}, hidden)`` sheets; ``shared`` names a text
+    of the first sheet to keep in the shared strings."""
     types = [f'<Override PartName="/xl/workbook.xml" ContentType="{_SHEET_TYPE}.sheet.main+xml"/>']
     entries, relations, parts = [], [], {}
     for index, (name, cells, hidden) in enumerate(sheets, start=1):
@@ -209,6 +230,8 @@ def workbook(sheets: list[tuple[str, dict[tuple[int, int], object], bool]]) -> b
     parts["xl/_rels/workbook.xml.rels"] = (
         f'<Relationships xmlns="{_PACKAGE}/relationships">{"".join(relations)}</Relationships>'
     )
+    if shared is not None:
+        _shared(parts, shared)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as package:
         for part, text in parts.items():
@@ -258,9 +281,10 @@ def bomb(mebibytes: int) -> bytes:
     return buffer.getvalue()
 
 
-def with_entity(media_type: str, declared: str | None) -> bytes:
+def with_entity(media_type: str, declared: str | None, *, shared: bool = False) -> bytes:
     """A package whose main text part uses an entity declared as ``declared`` (an internal
-    value or ``SYSTEM`` reference) where the word was; with ``None``, the word stays."""
+    value or ``SYSTEM`` reference) where the word was; with ``None``, the word stays. A workbook
+    holds the word inline in its sheet, or with ``shared`` in its shared strings."""
     word_, part = "PLAIN-WORD", ""
     if media_type.endswith("wordprocessingml.document"):
         made = docx.Document()
@@ -271,8 +295,8 @@ def with_entity(media_type: str, declared: str | None) -> bytes:
         deck.slides.add_slide(deck.slide_layouts[1]).shapes.title.text = word_
         content, part = _saved(deck), "ppt/slides/slide1.xml"
     else:
-        content = workbook([("Data", {(1, 1): word_}, False)])
-        part = "xl/worksheets/sheet1.xml"
+        content = workbook([("Data", {(1, 1): word_}, False)], shared=word_ if shared else None)
+        part = "xl/sharedStrings.xml" if shared else "xl/worksheets/sheet1.xml"
     if declared is None:
         return content
     source = zipfile.ZipFile(io.BytesIO(content))
@@ -289,3 +313,35 @@ def with_entity(media_type: str, declared: str | None) -> bytes:
                 body = (text[:start] + doctype + text[start:].replace(word_, "&e;")).encode()
             target.writestr(name, body)
     return buffer.getvalue()
+
+
+_PICTURE = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00"
+    b"\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe"
+    b"\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+def pictured_word() -> bytes:
+    made = docx.Document()
+    made.add_paragraph("Before the picture.")
+    made.add_picture(io.BytesIO(_PICTURE))
+    return _saved(made)
+
+
+def pictured_slides() -> bytes:
+    made = pptx.Presentation()
+    slide = made.slides.add_slide(made.slide_layouts[1])
+    slide.shapes.title.text = "Before the picture."
+    slide.shapes.add_picture(io.BytesIO(_PICTURE), Inches(1), Inches(3))
+    return _saved(made)
+
+
+def pictured_workbook() -> bytes:
+    openpyxl: Any = importlib.import_module("openpyxl")  # untyped
+    pictures: Any = importlib.import_module("openpyxl.drawing.image")
+    made = openpyxl.Workbook()
+    sheet = made.active
+    sheet["A1"] = "Before the picture."
+    sheet.add_image(pictures.Image(io.BytesIO(_PICTURE)), "C3")
+    return _saved(made)

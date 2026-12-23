@@ -48,7 +48,8 @@ IO_ALLOWED: dict[str, tuple[str, ...]] = {
     # M07-4: the one module that talks to the Tika service.
     "tika_extractor.py": ("httpx", "logging", "brain.core.library_logs.quiet_library_logs"),
     # M07-5: the child that parses Office files, and the limits it puts on itself.
-    "docling_child.py": ("os", "io", "docling", "docling_core"),
+    "docling_child.py": ("os", "io", "docling", "docling_core", "PIL"),
+    "docling_extractor.py": ("os", "signal"),  # to kill the child's process group
     "docling_sandbox.py": ("os", "socket"),
     "records.py": (
         "psycopg",

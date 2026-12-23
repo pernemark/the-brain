@@ -3,15 +3,18 @@ I/O).
 
 The parse of untrusted content runs in ``docling_child``, a fresh interpreter with a fixed small
 environment, its own resource limits and no network. The content goes on its stdin and the answer
-comes back on its stdout (``docling_wire``); its stderr is discarded. On the guard's time-out the
-child is killed and waited for, so none outlives its extraction, and one adapter runs one child at
-a time. A child that ends any other way than with an answer is an ``ExtractionError``.
+comes back on its stdout (``docling_wire``); its stderr is discarded. The child leads a process
+group of its own, which is killed as a whole when the extraction ends, on the guard's time-out too,
+and the child is waited for, so none outlives its extraction. One adapter runs one child at a
+time. A child that ends any other way than with an answer is an ``ExtractionError``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import signal
 import sys
 from asyncio.subprocess import DEVNULL, PIPE, Process
 
@@ -68,10 +71,10 @@ async def _receive(child: Process) -> bytes | None:
 
 
 async def _end(child: Process) -> None:
-    """Kill the child if it still runs and wait for it, whatever cancels the caller meanwhile."""
-    if child.returncode is None:
-        with contextlib.suppress(ProcessLookupError):
-            child.kill()
+    """Kill the child's process group, whatever of it still runs, and wait for the child, whatever
+    cancels the caller meanwhile."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(child.pid, signal.SIGKILL)
     assert child.stdin is not None
     child.stdin.close()
     waiting = asyncio.ensure_future(child.wait())
@@ -120,6 +123,7 @@ class DoclingExtractor:
             stdout=PIPE,
             stderr=DEVNULL,
             env=CHILD_ENVIRONMENT,
+            start_new_session=True,  # a group of its own, so ``_end`` can kill all of it
         )
         sending = asyncio.ensure_future(_send(child, request.content))
         try:

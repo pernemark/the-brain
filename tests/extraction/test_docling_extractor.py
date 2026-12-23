@@ -325,8 +325,11 @@ async def test_the_child_has_only_its_fixed_environment_and_limits(
         "resource.RLIMIT_NOFILE, resource.RLIMIT_CORE, resource.RLIMIT_FSIZE)]"
     )
     score = "open('/proc/self/oom_score_adj').read()"
-    seen = says(f"[dict(os.environ), {limits}, {score}, sys.flags.hash_randomization]")
-    environment, found, oom, randomized = await reported(stubbed(tmp_path, seen))
+    seen = "import os, stat\npipe = stat.S_ISFIFO(os.fstat(1).st_mode)\n" + says(
+        f"[dict(os.environ), {limits}, {score}, sys.flags.hash_randomization, pipe]"
+    )
+    environment, found, oom, randomized, pipe = await reported(stubbed(tmp_path, seen))
+    assert pipe  # the answer goes down a pipe, which ``RLIMIT_FSIZE`` 0 does not stop
 
     assert environment == parent.CHILD_ENVIRONMENT
     assert found == [wire.DOCLING_MEMORY_BYTES, wire.CPU_SECONDS, wire.OPEN_FILES, 0, 0]
@@ -362,14 +365,20 @@ def test_the_production_adapter_starts_the_child_command() -> None:
     assert selected.adapter._command == parent.CHILD_COMMAND
 
 
+TEXT_PARTS = [(wire.DOCX, False), (wire.PPTX, False), (wire.XLSX, False), (wire.XLSX, True)]
+PART_IDS = ["docx", "pptx", "xlsx inline", "xlsx shared"]
+
+
 @pytest.mark.parametrize("external", [False, True], ids=["internal", "external"])
-@pytest.mark.parametrize("media_type", [wire.DOCX, wire.PPTX, wire.XLSX], ids=["d", "p", "x"])
-async def test_no_entity_is_expanded(media_type: str, external: bool, tmp_path: Path) -> None:
+@pytest.mark.parametrize(("media_type", "shared"), TEXT_PARTS, ids=PART_IDS)
+async def test_no_entity_is_expanded(
+    media_type: str, shared: bool, external: bool, tmp_path: Path
+) -> None:
     canary = "ENTITY-CANARY-7731"
     target = tmp_path / "canary"
     target.write_text(canary, encoding="utf-8")
     declared = f'SYSTEM "{target.as_uri()}"' if external else f'"{canary}"'
-    content = inputs.with_entity(media_type, declared)
+    content = inputs.with_entity(media_type, declared, shared=shared)
     made = await result_of(DoclingExtractor(), content, media_type, timeout=120)
 
     if type(made.outcome) is Document:
@@ -379,14 +388,75 @@ async def test_no_entity_is_expanded(media_type: str, external: bool, tmp_path: 
         assert made.outcome.reason in {"corrupt", "too_large"}
 
 
-@pytest.mark.parametrize("media_type", [wire.DOCX, wire.PPTX, wire.XLSX], ids=["d", "p", "x"])
-async def test_the_entity_packages_hold_the_text_they_replace(media_type: str) -> None:
-    """Without the declaration the same edit gives the word, so the test above reads that part."""
-    document = await document_of(inputs.with_entity(media_type, None), media_type)
+@pytest.mark.parametrize(("media_type", "shared"), TEXT_PARTS, ids=PART_IDS)
+async def test_the_entity_packages_hold_the_text_they_replace(
+    media_type: str, shared: bool
+) -> None:
+    """Without the declaration the same package gives the word, so the test above reads that
+    part."""
+    document = await document_of(inputs.with_entity(media_type, None, shared=shared), media_type)
     found = [e.text for e in document.elements] + [
         cell for e in document.elements for row in e.rows or () for cell in row
     ]
     assert any("PLAIN-WORD" in text for text in found)
+
+
+@pytest.mark.parametrize(
+    ("build", "media_type"),
+    [
+        (inputs.pictured_word, wire.DOCX),
+        (inputs.pictured_slides, wire.PPTX),
+        (inputs.pictured_workbook, wire.XLSX),
+    ],
+)
+async def test_no_picture_is_decoded(build: Any, media_type: str, tmp_path: Path) -> None:
+    """The text around a picture is extracted, and no image decoder is reached."""
+    body = (
+        "from PIL import ImageFile\n"
+        "def decode(*arguments, **options):\n"
+        "    raise SystemExit(9)\n"
+        "ImageFile.ImageFile.__init__ = decode\n"
+        "ImageFile.ImageFile.load = decode"
+    )
+    outcome = await outcome_of(build(), media_type, stubbed(tmp_path, body))
+
+    assert type(outcome) is Document, outcome
+    found = [e.text for e in outcome.elements] + [
+        cell for e in outcome.elements for row in e.rows or () for cell in row
+    ]
+    assert "Before the picture." in found
+
+
+async def test_a_time_out_ends_the_child_s_whole_process_group(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pids"
+    body = (
+        "import os, subprocess, time\n"
+        "helper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+        "with open(sys.argv[1], 'w') as noted:\n"
+        "    noted.write(f'{os.getpid()} {helper.pid}')\n"
+        "child._answer = lambda essence, content: time.sleep(120)"
+    )
+    adapter = stubbed(tmp_path, body, str(pid_file))
+    [selected] = Extractors((adapter,)).candidates(wire.DOCX)
+
+    started = time.monotonic()
+    made = await run(selected, ExtractionRequest(b"x", wire.DOCX), max_bytes=1, timeout=10)
+
+    assert made.outcome == ExtractionFailure("timeout")
+    assert time.monotonic() - started < 60
+    child_pid, helper_pid = (int(pid) for pid in pid_file.read_text().split())
+    async with asyncio.timeout(10):
+        while not (ended(child_pid) and ended(helper_pid)):
+            await asyncio.sleep(0.05)
+
+
+def ended(pid: int) -> bool:
+    """True if the process is gone, or dead and only waiting to be reaped."""
+    try:
+        status = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return True
+    return status.rpartition(")")[2].split()[0] in ("Z", "X")
 
 
 @pytest.mark.parametrize("build", [inputs.linked_word, inputs.linked_slides])

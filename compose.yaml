@@ -199,7 +199,8 @@ services:
     security_opt:
       - no-new-privileges:true
     command: ["python", "-m", "brain.worker"]
-    # Up to 768 MiB for the `docling` child and 768 MiB for the worker (M07-5 decision 10).
+    # Up to 768 MiB for the `docling` child and 768 MiB for the worker (M07-5 decision 10):
+    # one answer being decoded at a time, as with the default BRAIN_WORKER_CONCURRENCY of 1.
     mem_limit: 1536m
     cpus: 1
     environment:
