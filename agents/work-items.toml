@@ -1745,11 +1745,13 @@ title = "fix(console): page fixes from the reviews, a credential hint and longer
 
 # From the prepare of M13-8 on 2026-12-23: the evidence for M13's "done when" (docs/work/M13-plan.md,
 # "Evidence for the milestone"). It needs a source that answers and a browser, so it is an item of its own.
+# It starts after M13-14 (issue #465, PR #466), which holds ci.yml first; add that to `depends` when the
+# item is here. compose.yaml: one comment (docs/work/M13-13.md, decision 9).
 [[item]]
 key = "M13-13"
 issue = 463
 lane = "infra"
 depends = ["M13-8"]
 security_critical = true
-shared = [".github/workflows/ci.yml"]
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "test: the operator console end to end in the running development stack"
