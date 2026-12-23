@@ -94,6 +94,8 @@ class GitHubModel:
         # listed, while the record and everything under it answers 404: always, or in ``fetch``
         self.record_404: set[int] = set()
         self.fetch_404: set[int] = set()
+        # listed, while the record and everything under it answers 403 (M05-23)
+        self.denied: set[int] = set()
         self.teams_404: set[int] = set()
         # fields of a repository changed in its listing entry and its record, or in the record only
         self.changed: dict[int, dict[str, Any]] = {}
@@ -160,6 +162,8 @@ class GitHubModel:
         repo = self.repos.get(int(found.group(1)))
         if repo is None or repo.id in self.record_404:
             return 404, {}
+        if repo.id in self.denied:
+            return 403, {}
         if repo.id in self.fetch_404 and FETCHING.get():
             return 404, {}
         return self._repository(repo, found.group(2) or "")

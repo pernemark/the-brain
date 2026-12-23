@@ -24,7 +24,11 @@ Building the connector does no I/O and reads no secret.
   disabled. A repository whose own record answers 404 or 410 (``RepositoryGone``,
   ``docs/work/M05-19.md`` decision 3) keeps its collection and has no item, whatever was already
   read for it, and its mirror is removed, so reconcile deletes its items and the next pass after
-  its return lists it in full. Any other listing error raises, so nothing is listed.
+  its return lists it in full. One whose record is denied (``RepositoryDenied``,
+  ``docs/work/M05-23.md`` decision 3) loses its mirror too, and in place of what was read for it
+  each live item the catalog holds of it is listed ``skipped`` (``denied_repository.held_items``),
+  so reconcile deletes none and gives none evidence; the ``Discovery`` is ``partial``. When every
+  usable repository is denied it raises. Any other listing error raises, so nothing is listed.
 - ``changes``: one pass for the whole connector in the ``v3`` checkpoint grammar
   (``changes_pass``, ``pass_policy``).
 - ``fetch``: by id form (``item_ids_policy``; ``item_fetch``, or ``thread_reads.fetch_thread``
@@ -34,7 +38,8 @@ Building the connector does no I/O and reads no secret.
   names, with the read-only mirror check of ``presence_reads`` for a ``file`` or ``file-sha256``
   id (``docs/work/M05-13.md`` decision 2), and for a ``repo`` id only when the ref's revision
   states the access facts of the record read (``docs/work/M05-18.md`` decision 2);
-  any other id is unknown, before any request.
+  any other id is unknown, before any request, and so is any other than a ``repo`` id listed without
+  a source revision: it was not read again (``docs/work/M05-23.md`` decision 3).
 
 The repository view and repository content are untrusted data: no URL in them is followed.
 """
@@ -50,6 +55,7 @@ from brain.connectors.github import unknown_policy as fail
 from brain.connectors.github.app_credentials import InstallationTokens
 from brain.connectors.github.changes_pass import CHANGES_PER_BATCH, changes_batch
 from brain.connectors.github.client_factory import default_client_factory
+from brain.connectors.github.denied_repository import held_items, log_denied
 from brain.connectors.github.evidence_reads import repository_permissions
 from brain.connectors.github.git_auth import (
     GitCredentials,
@@ -66,7 +72,11 @@ from brain.connectors.github.pass_policy import START
 from brain.connectors.github.presence_reads import Presence
 from brain.connectors.github.principal_ids_policy import CONNECTOR_TYPE, NAMESPACE
 from brain.connectors.github.sync_config_policy import SyncSettings, parse_settings
-from brain.connectors.github.sync_errors import RepositoryGone
+from brain.connectors.github.sync_errors import (
+    ListingUnavailable,
+    RepositoryDenied,
+    RepositoryGone,
+)
 from brain.connectors.github.thread_listings import (
     Tally,
     discovered_item,
@@ -147,16 +157,27 @@ class GitHubConnector:
         tally = Tally()
         collections: list[DiscoveredCollection] = []
         items: list[DiscoveredItem] = []
+        usable = 0
+        denied: list[int] = []
         for repository in found:
             described = repos.describe(repository.record, repository.id, settings.web_origin)
             collections.append(DiscoveredCollection(described.external_id, described.label))
+            usable += described.usable
             try:
                 items += await _discovered(source, client, settings, credentials, repository, tally)
                 continue
             except RepositoryGone:
                 pass
+            except RepositoryDenied:
+                denied.append(repository.id)
             await remove_mirror(source.mirrors, mirror_key(repository.id))
-        return Discovery(collections, items)
+        if denied:
+            log_denied(source, len(denied))
+            if len(denied) == usable:  # the credential lost its access: nothing was observed
+                raise ListingUnavailable()
+        for repository_id in denied:
+            items += await held_items(source.known, repository_id)
+        return Discovery(collections, items, partial=bool(denied))
 
     async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:
         try:
@@ -186,6 +207,8 @@ class GitHubConnector:
         item = item_ids.parse(item_ref.external_id)
         if item is None:
             raise fail.unknown(fail.ITEM_ID)
+        if item_ref.source_revision is None and item.form != "repo":
+            raise fail.unknown(fail.NO_REVISION)
         client = self._client_factory(source)
         thread = _thread(item)
         if thread is not None:
@@ -226,9 +249,9 @@ async def _discovered(
         ref = ItemRef(described.external_id, described.path)
         items = [DiscoveredItem(ref, described.external_id, "skipped", repos.NAME_UNUSABLE)]
     git = target(repository.record, repository.id, web)
-    items += await discovered_git(source, client, repository, git, credentials, web)
+    items += await discovered_git(source, client, repository, git, credentials, settings)
     if described.usable:
-        listed = await repository_threads(client, repository)
+        listed = await repository_threads(client, settings, repository)
         tally.add(len(listed))
         items += [discovered_item(thread_facts(described.path, web, t)) for t in listed]
     return items

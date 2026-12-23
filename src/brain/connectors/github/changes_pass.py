@@ -1,6 +1,6 @@
 """One ``changes`` batch of the whole connector (``docs/work/M05-4.md`` decision 8, as
 ``docs/work/M05-11.md`` decisions 1 and 2, ``docs/work/M05-19.md`` decisions 2 and 4 and
-``docs/work/M05-20.md`` decisions 1 and 2 amend it).
+``docs/work/M05-20.md`` decisions 1 and 2 and ``docs/work/M05-23.md`` decision 4 amend it).
 
 Usable repositories (M05-3's rule) in id order; within one repository, its repository change
 (M05-3's form), then its Git part (one checked sync, then, in the next batch, its Git
@@ -31,6 +31,11 @@ one call of ``mirror_sync.sync_checked``, a recovery included, so a batch holds 
 goes over it: a sync that finds it gone ends the batch at ``v3:thread:<id>:0``, and at its threads
 it has none. No ``deleted`` is reported; reconcile applies the deletion.
 
+**A denied repository** (M05-23) is still listed while its own record answers 403. The pass goes
+over it in the same way, and is ``partial``. The changes of it in the same batch are withdrawn: the
+engine would find each of them denied and record a revision that is not fetched again when the
+repository is back. A deletion is kept: it needs no read. What an earlier batch reported stays.
+
 **The inventory** is kept between the batches of a pass (``kept_inventory``). A batch that uses what
 is kept confirms a repository's entry before it reports the repository, at a ``v3:repo:`` resume
 and before the sync of a ``v3:git:`` one. When the entry does not stand it reads the inventory and
@@ -53,8 +58,8 @@ batch ends at the last reported position (``complete=False``). A pass that reach
 **Chained keys** (``docs/work/M05-12.md``): before a batch is returned, the keys of its changes
 from Git lists are chained to each item's last key, and the key of its repository and thread changes
 is chosen from the item's entry (``pass_policy.repository_key``, ``docs/work/M05-16.md``): one
-``source.known`` read per batch with a change (:func:`chain_keys`). A view that cannot answer
-fails the call: no batch is returned, never an unchained key.
+``source.known`` read per batch with a change (``change_keys.chain_keys``). A view that cannot
+answer fails the call: no batch is returned, never an unchained key.
 
 **A returned repository** (``docs/work/M05-17.md``) is one whose entry in that read is ``deleted``
 when the batch reports it. A batch that ends before its Git list ends at the ``:full`` form, as the
@@ -66,19 +71,19 @@ is served and the suffix dropped.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from brain.connectors.github import pass_policy as checkpoints
 from brain.connectors.github import repository_policy as repos
+from brain.connectors.github.change_keys import chain_keys
 from brain.connectors.github.git_auth import GitCredentials
 from brain.connectors.github.git_items import GitList, resumed_list, synced_heads
 from brain.connectors.github.git_target_policy import target
 from brain.connectors.github.inventory import Repository, RestApi
 from brain.connectors.github.kept_inventory import BatchInventory, EntryStale, KeptInventory
-from brain.connectors.github.pass_policy import Position, chained_key, repository_key
+from brain.connectors.github.pass_policy import Position
 from brain.connectors.github.sync_config_policy import SyncSettings
-from brain.connectors.github.sync_errors import RepositoryGone
+from brain.connectors.github.sync_errors import RepositoryDenied, RepositoryGone
 from brain.connectors.github.thread_listings import (
     lists_threads,
     repository_threads,
@@ -91,7 +96,6 @@ from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
     KnownItem,
-    KnownItems,
     Source,
 )
 
@@ -108,6 +112,7 @@ class _Batch:
     syncs: int = 0
     git: list[int] = field(default_factory=list)  # the indexes of the changes from Git lists
     states: list[int] = field(default_factory=list)  # and of the repository and thread changes
+    partial: bool = False  # a repository was denied
 
     def room(self) -> bool:
         return len(self.changes) < CHANGES_PER_BATCH
@@ -127,9 +132,23 @@ class _Batch:
         self.git.append(len(self.changes))
         self.report(change, checkpoint)
 
+    def denied(self, repository_id: int) -> None:
+        """Withdraw the changes of a denied repository, but no deletion (module docstring)."""
+        self.partial = True
+        denied = repos.external_id(repository_id)
+        kept = [
+            index
+            for index, change in enumerate(self.changes)
+            if change.collection_id != denied or change.kind == "deleted"
+        ]
+        moved = {old: new for new, old in enumerate(kept)}
+        self.changes = [self.changes[index] for index in kept]
+        self.git = [moved[index] for index in self.git if index in moved]
+        self.states = [moved[index] for index in self.states if index in moved]
+
 
 def repository_change(described: repos.Described) -> Change:
-    """M05-3's repository change with its base key; :func:`chain_keys` gives the reported one."""
+    """M05-3's repository change with its base key; ``chain_keys`` gives the reported one."""
     return Change(
         kind="added",
         external_id=described.external_id,
@@ -183,7 +202,13 @@ class _Pass:
         if not batch.sync_room():
             return True
         batch.syncs += 1
-        heads = await synced_heads(self.source, self.client, found, self.credentials)
+        heads = None
+        try:
+            heads = await synced_heads(
+                self.source, self.client, found, self.credentials, self.settings
+            )
+        except RepositoryDenied:
+            batch.denied(repository.id)
         full = resume is not None and resume.full
         batch.checkpoint = checkpoints.synced_checkpoint(repository.id, heads, full=full)
         return True
@@ -209,16 +234,19 @@ class _Pass:
     async def threads(self, batch: _Batch, repository: Repository, full: str, after: int) -> bool:
         """Report the threads of ``repository`` numbered after ``after``; True when the batch is
         full and stops here. The listings are read only when the batch has room; a disabled
-        repository has none to read, and one found gone has none."""
+        repository has none to read, and one found gone or denied has none."""
         if not lists_threads(repository):
             return False
         if not batch.room():
             return True
         web_origin = self.settings.web_origin
         try:
-            listed = await repository_threads(self.client, repository)
+            listed = await repository_threads(self.client, self.settings, repository)
         except RepositoryGone:
             self.inventory.distrust()
+            return False
+        except RepositoryDenied:
+            batch.denied(repository.id)
             return False
         for thread in listed:
             if thread.id.number <= after:
@@ -228,38 +256,6 @@ class _Pass:
             reached = checkpoints.thread_checkpoint(repository.id, thread.id.number)
             batch.report_state(thread_change(thread_facts(full, web_origin, thread)), reached)
         return False
-
-
-async def chain_keys(
-    known: KnownItems,
-    changes: list[Change],
-    git: Sequence[int],
-    states: Sequence[int] = (),
-    entries: dict[str, KnownItem] | None = None,
-) -> list[Change]:
-    """``changes`` with the key of each change at an index in ``git`` chained and of each at an
-    index in ``states`` chosen by ``repository_key``, after one ``lookup`` of their ids (none when
-    both are empty), whose answer is added to ``entries``. A second Git change of one id chains to
-    the first one's new key; a batch reports a repository or a thread at most once."""
-    indexes = sorted({*git, *states})
-    if not indexes:
-        return changes
-    found = await known.lookup(list(dict.fromkeys(changes[index].external_id for index in indexes)))
-    if entries is not None:
-        entries.update(found)
-    last = {external_id: entry.change_key for external_id, entry in found.items()}
-    chained = list(changes)
-    for index in states:
-        change = changes[index]
-        entry = found.get(change.external_id)
-        key = repository_key(change.change_key, change.source_revision, entry)
-        chained[index] = replace(change, change_key=key)
-    for index in git:
-        change = changes[index]
-        key = chained_key(change.change_key, last.get(change.external_id))
-        chained[index] = replace(change, change_key=key)
-        last[change.external_id] = key
-    return chained
 
 
 async def changes_batch(
@@ -296,4 +292,4 @@ async def changes_batch(
         reached = checkpoints.returned_checkpoint(reached, entry)
     if complete:
         kept.drop()
-    return ChangeBatch(changes, Checkpoint(reached), complete)
+    return ChangeBatch(changes, Checkpoint(reached), complete, partial=batch.partial)
