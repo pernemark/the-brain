@@ -126,7 +126,8 @@ that leases jobs and dispatches them by kind to handlers (`async def handler(job
   with `FOR UPDATE SKIP LOCKED`; a lease that is not renewed expires and the job is leased again, so handlers must be idempotent (D8).
   `heartbeat`, `complete` and `fail` work only for the current holder (same worker, same attempt, lease not expired), else `LeaseLost`.
 - A failed job runs again after an exponential backoff with deterministic jitter (30 s doubling to 1 h) until `max_attempts` (default 5),
-  then it is `dead`. `last_error` is the exception's class name (or `no handler`), never its text, payload or traceback.
+  then it is `dead`. A job that ended with the connector contract's `RateLimited` waits at least the `retry_after` it carries, plus up to
+  60 s (M12-20), and until it has run the scheduler adds no job of that kind for the source. `last_error` is the exception's class name (or `no handler`), never its text, payload or traceback.
 - Every time comes from an injected clock that returns exactly a `datetime` with `tzinfo` `timezone.utc`; tests never sleep.
 - `worker.run(connect, handlers, stop_event, concurrency=1, ...)`: `connect` gives a connection per call (for example
   `Database.connection`); a handler holds none while it runs, but the heartbeat takes one for a statement every
