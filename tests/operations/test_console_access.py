@@ -148,11 +148,13 @@ def test_the_routes_are_there_only_when_the_types_are_passed() -> None:
         found = routes(app)
         assert {path: found.pop(path) for path in plain} == plain
         # One route per method: the last one listed is the one a dict of paths keeps.
-        assert set(found) == {LIST, f"{LIST}/{{source_id:operator_rest}}"}
+        page = {"/", "/static/{name:operator_rest}"}  # M13-7
+        assert set(found) == {LIST, f"{LIST}/{{source_id:operator_rest}}", *page}
+        assert {path: found[path] for path in page} == {path: {"GET"} for path in page}
         served = sorted(
             (route.path, *sorted(route.methods or ()))
             for route in app.routes
-            if isinstance(route, APIRoute) and route.path not in plain
+            if isinstance(route, APIRoute) and route.path not in {*plain, *page}
         )
         rest = f"{LIST}/{{source_id:operator_rest}}"
         assert served == [
@@ -160,7 +162,7 @@ def test_the_routes_are_there_only_when_the_types_are_passed() -> None:
             (LIST, "POST"),
             *((rest, method) for method in ("DELETE", "GET", "POST", "PUT")),
         ]
-        assert len(app.routes) == 8
+        assert len(app.routes) == 10
 
 
 def test_the_caller_facing_app_has_no_console_route() -> None:

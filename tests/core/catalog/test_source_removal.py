@@ -295,6 +295,27 @@ async def test_a_lock_that_waits_for_a_removal_is_refused(migrated_database_url:
             await asyncio.wait_for(waiting, WAIT)
 
 
+async def test_lock_state_holds_the_lock_of_lock_live_and_reads_no_settings(
+    migrated_database_url: str,
+) -> None:
+    """M13-7 decision 12."""
+    async with open_connections(migrated_database_url, 3) as (holder, remover, observer):
+        source = await make_source(observer)
+        async with holder.transaction():
+            found = await sources.lock_state(holder, source.id)
+            assert found == sources.SourceState(source.id, "fake", True, None)
+            waiting = asyncio.create_task(remove(remover, source.id))
+            await until_blocked(observer, remover, holder)
+            assert await sources.lock_state(holder, uuid4()) is None
+        assert await asyncio.wait_for(waiting, WAIT) is True
+        with pytest.raises(CatalogError, match="inside a transaction"):
+            await sources.lock_state(holder, source.id)
+        async with holder.transaction():
+            gone = await sources.lock_state(holder, source.id)
+        assert gone is not None
+        assert (gone.enabled, gone.removed_at is not None) == (False, True)
+
+
 async def test_lock_live_refuses_removed_unknown_and_no_transaction(
     aconn: AConn, migrated_database_url: str
 ) -> None:

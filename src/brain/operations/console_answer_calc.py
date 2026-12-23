@@ -60,11 +60,13 @@ class Directory:
 
 @dataclass(frozen=True, repr=False)
 class SourceFacts:
-    """One source as the catalog has it: its overview, stored configuration and newest runs."""
+    """One source as the catalog has it: its overview, stored configuration and newest runs.
+    ``unreadable``: the ids of the other sources whose settings could not be read with it."""
 
     overview: SourceOverview
     config: Mapping[str, Any]
     runs: Sequence[Run] = field(default=())
+    unreadable: tuple[UUID, ...] = ()
 
     def __repr__(self) -> str:
         return f"<SourceFacts {self.overview.id}>"
@@ -123,6 +125,9 @@ def run_json(run: Run) -> dict[str, Any]:
 def source_json(source: SourceOverview, now: datetime, directory: Directory) -> dict[str, Any]:
     """One source of the list; the detail starts with the same keys."""
     stored = directory.fields(source.id)
+    credentials = credential_state(source.secret_names, source.id, stored, source.binding_state)
+    if source.unreadable:  # which secrets it names is not known: never `not_needed`
+        credentials = OUTDATED
     sync, reconcile = source.last_sync, source.last_reconcile
     return {
         "id": str(source.id),
@@ -134,9 +139,7 @@ def source_json(source: SourceOverview, now: datetime, directory: Directory) -> 
         "reconcile_schedule": source.reconcile_schedule,
         "next_sync_at": next_due(source.state, source.schedule, now),
         "next_reconcile_at": next_due(source.state, source.reconcile_schedule, now),
-        "credential_state": credential_state(
-            source.secret_names, source.id, stored, source.binding_state
-        ),
+        "credential_state": credentials,
         "last_sync": None if sync is None else run_json(sync),
         "last_reconcile": None if reconcile is None else run_json(reconcile),
         "last_sync_success_at": _time(source.last_sync_success_at),

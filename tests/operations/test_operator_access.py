@@ -290,6 +290,6 @@ async def test_a_failing_identity_load_is_the_fixed_503_logged_by_class_only(
     logged = caplog.text + "".join(repr(r.__dict__) for r in caplog.records)
     assert canary not in logged
     assert all(r.exc_info is None for r in caplog.records)
-    unavailable = [r for r in caplog.records if r.getMessage() == "operator scrape unavailable"]
+    unavailable = [r for r in caplog.records if r.getMessage() == "operator request unavailable"]
     assert [r.__dict__["fields"] for r in unavailable] == [{"error": "LoadFailed"}] * 2
     assert not [r for r in caplog.records if r.getMessage() == "operator refused"]

@@ -212,3 +212,19 @@ async def test_a_directory_that_cannot_be_read_stops_the_test_before_the_connect
     finally:
         if blocked is not None:
             blocked.release()
+
+
+async def test_a_test_of_a_removed_source_reads_no_directory(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M13-7 decision 14: it is refused before the credential directory and the connector."""
+    source = await bench.ready("wiki", CONFIG)
+    await bench.ok("DELETE", f"/{source['id']}")
+    blocked = BlockedListing(monkeypatch)
+    try:
+        path = f"/{source['id']}/test"
+        assert await bench.refused("POST", path, {}) == (409, "removed", None)
+        assert blocked.threads == []
+        assert bench.connector.sources == []
+    finally:
+        blocked.release()

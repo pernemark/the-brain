@@ -6,7 +6,9 @@ and the catalog, which work in the caller's transaction. Every change of a sourc
 lock from before the first comparison until the commit.
 
 ``disable`` and ``remove`` are the emergency stop. They commit first and read the answer in a
-snapshot of its own, so an error of the overview, which reads every source, cannot undo them.
+snapshot of its own, so an error of the overview, which reads every source, cannot undo them. They
+read no settings, so a source whose stored settings cannot be read is switched off and removed too;
+its answer is then the 503 of a detail that cannot be read (``docs/work/M13-7.md`` decision 12).
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from uuid import uuid4
 
 from brain.core import jobs
 from brain.core.catalog import secret_bindings, source_removal
+from brain.core.catalog.errors import InvalidInput
 from brain.core.catalog.source_overview import REMOVED as IS_REMOVED
 from brain.core.catalog.sources import Source
 from brain.core.connector_errors import RateLimited
@@ -42,7 +45,7 @@ from brain.operations.console_answer_calc import (
 from brain.operations.console_body_policy import NOT_ON, REFERENCES
 from brain.operations.console_settings_policy import stored_name, stored_settings
 from brain.operations.onboard_definition import Definition, check_shape
-from brain.operations.onboard_source import NOT_READY, REMOVED, Refused, find, locked
+from brain.operations.onboard_source import NOT_FOUND, NOT_READY, REMOVED, Refused, locked
 from brain.operations.read_snapshot import Connection
 
 ADDED: Final = 201
@@ -230,8 +233,11 @@ class ConsoleWrites(Actions):
         go only after the commit, since nothing can bring them back."""
 
         async def action(conn: Connection) -> Done:
-            await find(conn, ask.id)
-            return Done(await source_removal.remove(conn, ask.id), self.clock())
+            try:
+                changed = await source_removal.remove(conn, ask.id)
+            except InvalidInput:  # there is no such source: nothing else is refused
+                raise Refused(NOT_FOUND, NOT_FOUND) from None
+            return Done(changed, self.clock())
 
         await self.write(ask, action)
         gone = await self.directory.remove(ask.id)

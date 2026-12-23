@@ -12,6 +12,14 @@ from tests.operations.onboard_support import Desk, clear_settings
 from tests.worker.support import restored_logging
 
 
+@pytest.fixture(autouse=True)
+def restore_logging() -> Iterator[None]:
+    """A command that a test calls in the process sets the root logger's level and handlers; they
+    are put back, or they would change what a later test of any package logs."""
+    with restored_logging():
+        yield
+
+
 @pytest.fixture
 def db_url() -> Iterator[str]:
     """A fresh migrated database of the test's own, so the test knows every row in it."""
@@ -32,11 +40,10 @@ def desk(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-) -> Iterator[Desk]:
+) -> Desk:
     """The onboarding command on a database, settings and a connector type of the test's own."""
     clear_settings(monkeypatch)
-    with restored_logging():
-        yield Desk(db_url, tmp_path, monkeypatch, capsys)
+    return Desk(db_url, tmp_path, monkeypatch, capsys)
 
 
 @pytest.fixture

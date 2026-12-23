@@ -3,11 +3,12 @@
 
 **Catalog.** :func:`read_source` takes a connection the caller owns, so the write API (M13-6) calls
 it inside its own transaction. For one state of the catalog the caller supplies one snapshot, or
-holds the source row's lock.
+holds the source row's lock. A source whose stored settings cannot be read has no detail: it is
+logged and raises here, and every other source is answered (``docs/work/M13-7.md`` decision 12).
 
 **Directory.** :class:`CredentialDirectory` works in the directory off the event loop, for the
-write API too (``docs/work/M13-6.md`` decision 14). A directory on a dead mount can block an
-operation for ever, so:
+write API too (``docs/work/M13-6.md`` decision 14; ``brain.core.single_thread``). A directory on a
+dead mount can block an operation for ever, so:
 
 - there is at most one thread at a time, started for one operation and gone after it. While one
   hangs, later requests wait for it on the event loop, not in a queue of a thread pool. So a
@@ -25,15 +26,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import threading
-from collections.abc import Callable, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Iterable, Sequence
 from uuid import UUID
 
 from brain.config import Settings
 from brain.core import source_secrets
 from brain.core.catalog import source_overview, sources
 from brain.core.secret_refs import Secret
+from brain.core.single_thread import SingleThread
 from brain.core.source_secrets import Held
 from brain.operations.console_answer_calc import RUNS_LIMIT, Directory, SourceFacts
 from brain.operations.read_snapshot import Connection
@@ -48,20 +48,36 @@ _log = logging.getLogger("brain.operations.console")
 _Found = dict[UUID, Held]
 
 
+class UnreadableSettings(Exception):
+    """The stored settings of the source asked for cannot be read. Fixed text."""
+
+
+def note_unreadable(source_ids: Iterable[UUID]) -> None:
+    """One warning per source whose settings could not be read for an answer; called once for each
+    answer. The id only: the settings stay out."""
+    for source_id in source_ids:
+        fields = {"source_id": str(source_id)}
+        _log.warning("source settings not readable", extra={"fields": fields})
+
+
 async def read_source(
     conn: Connection, source_id: UUID, *, settings_named: str | None
 ) -> SourceFacts | None:
     """The source's overview, stored configuration and newest runs; None for an unknown id. A
-    removed source is found too."""
+    removed source is found too. :class:`UnreadableSettings` when its own settings are."""
     listed = await source_overview.overview(
         conn, settings_named=settings_named, include_removed=True
     )
     overview = next((each for each in listed if each.id == source_id), None)
+    if overview is not None and overview.unreadable:
+        note_unreadable([source_id])
+        raise UnreadableSettings("the stored settings of the source cannot be read")
     stored = None if overview is None else await sources.get(conn, source_id)
     if overview is None or stored is None:
         return None
     runs = await source_overview.recent_runs(conn, source_id, RUNS_LIMIT)
-    return SourceFacts(overview, stored.config, runs)
+    unreadable = tuple(each.id for each in listed if each.unreadable)
+    return SourceFacts(overview, stored.config, runs, unreadable)
 
 
 class CredentialDirectory:
@@ -71,7 +87,7 @@ class CredentialDirectory:
         self.configured = settings.source_secrets_dir is not None
         # A function, not the settings: no `repr` of what this object holds shows the path.
         self._settings: Callable[[], Settings] = lambda: settings
-        self._slot = asyncio.Semaphore(1)
+        self._thread = SingleThread(THREAD_NAME)
 
     def __repr__(self) -> str:
         return "<CredentialDirectory>"
@@ -84,7 +100,7 @@ class CredentialDirectory:
         held: _Found | None = None
         try:
             async with asyncio.timeout(directory_timeout_seconds):
-                held = await self._in_thread(
+                held = await self._thread.run(
                     lambda: source_secrets.held(self._settings(), source_ids)
                 )
         except Exception as exc:
@@ -99,7 +115,7 @@ class CredentialDirectory:
             return True
         try:
             async with asyncio.timeout(directory_timeout_seconds):
-                await self._in_thread(
+                await self._thread.run(
                     lambda: source_secrets.delete_all(self._settings(), source_id)
                 )
         except Exception as exc:
@@ -114,42 +130,6 @@ class CredentialDirectory:
         """Store the credential; raises as ``source_secrets.store``. ``begun`` is called once the
         slot is held, just before the thread starts: from then on this must not be cancelled,
         since nothing can stop the thread."""
-        await self._in_thread(
+        await self._thread.run(
             lambda: source_secrets.store(self._settings(), source_id, field, value), begun
         )
-
-    async def _in_thread[T](
-        self, work: Callable[[], T], begun: Callable[[], None] = lambda: None
-    ) -> T:
-        """What ``work`` gives or raises, from a thread of its own. The slot is held until the
-        thread ends, also when the request that started it has given up."""
-        await self._slot.acquire()
-        loop = asyncio.get_running_loop()
-        answer: asyncio.Future[T] = loop.create_future()
-
-        def finish(result: tuple[T] | None, error: BaseException | None) -> None:
-            self._slot.release()
-            if answer.done():
-                return
-            if result is not None:
-                answer.set_result(result[0])
-            else:
-                answer.set_exception(error or RuntimeError())
-
-        def run() -> None:
-            result, error = None, None
-            try:
-                result = (work(),)
-            except Exception as exc:
-                error = exc.with_traceback(None)  # its frames hold the credential
-            finally:
-                with suppress(RuntimeError):  # the loop is closed: the process is ending
-                    loop.call_soon_threadsafe(finish, result, error)
-
-        try:
-            begun()
-            threading.Thread(target=run, name=THREAD_NAME, daemon=True).start()
-        except BaseException:
-            self._slot.release()
-            raise
-        return await answer

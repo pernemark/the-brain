@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 
+from brain.core.catalog import source_overview
 from brain.core.catalog.assets import Change, apply_change
 from brain.core.catalog.source_removal import remove
 from brain.core.secret_binding_policy import PLATFORM_SECRET_NAMES, config_digest
@@ -391,14 +392,14 @@ async def test_switching_off_never_depends_on_the_settings(bench: Bench) -> None
 
 @pytest.mark.parametrize("action", ["disable", "remove"])
 async def test_the_emergency_stop_holds_when_the_answer_cannot_be_read(
-    bench: Bench, action: str
+    bench: Bench, action: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = await bench.ready("wiki", A, on=True)
-    await bench.rows(  # a number Python cannot represent: the overview of all sources raises
-        "INSERT INTO sources (name, connector_type, config, enabled) "
-        "VALUES ('bad', 'x', %s, false)",
-        '{"n": 1' + "0" * 5000 + "}",
-    )
+
+    async def fails(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(source_overview, "overview", fails)
     if action == "remove":
         response = await bench.send("DELETE", f"/{source['id']}")
         assert bench.files() == []
