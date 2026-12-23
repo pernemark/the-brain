@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from brain.api import envelope
+from brain.api import cited_calc, envelope
 from brain.api import related_calc as calc
 from brain.extraction.anchors import LineAnchor
 from brain.permissions.revision_facts import RevisionFacts
@@ -95,7 +95,7 @@ def kept(result: Related, *citable: int) -> tuple[RelatedEdge, ...]:
     ],
 )
 def test_citable(value: RevisionFacts, expected: bool) -> None:
-    assert calc.citable(value) is expected
+    assert cited_calc.citable(value) is expected
 
 
 def test_an_uncited_asset_leaves_no_trace() -> None:
@@ -189,7 +189,9 @@ def test_nodes_keep_their_order_and_sources_are_those_shown() -> None:
     assert got == frozenset({uid(900), uid(901)})
 
 
-@pytest.mark.parametrize("name", ["related_calc", "related_query_policy", "related_route"])
+@pytest.mark.parametrize(
+    "name", ["cited_calc", "related_calc", "related_query_policy", "related_route"]
+)
 def test_the_new_modules_never_name_the_cache_bound_or_log(name: str) -> None:
     path = Path(__file__).resolve().parents[2] / "src" / "brain" / "api" / f"{name}.py"
     text = path.read_text()

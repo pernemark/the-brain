@@ -123,6 +123,26 @@ async def totals(conn: Conn, index: str) -> tuple[int, int]:
     return int(items), int(documents)
 
 
+async def mark_stale(conn: Conn, source_id: UUID) -> None:
+    """Make every entry of the source name no index, so that its asset is written again. In the
+    caller's transaction, if it has one."""
+    async with conn.transaction():
+        await conn.execute(
+            "UPDATE search_index_entries SET index_name = '' WHERE source_id = %s", (source_id,)
+        )
+
+
+async def chunk_counts(conn: Conn, source_id: UUID, asset_ids: list[UUID]) -> dict[UUID, int]:
+    """The documents the entry of each of these assets of the source describes, if it has one."""
+    rows = await _rows(
+        conn,
+        "SELECT asset_id, chunks FROM search_index_entries "
+        "WHERE source_id = %(source)s AND asset_id = ANY(%(assets)s)",
+        {"source": source_id, "assets": asset_ids},
+    )
+    return {row[0]: int(row[1]) for row in rows}
+
+
 async def forget_other_indexes(conn: Conn, index: str) -> None:
     """Delete every entry that does not name ``index``."""
     async with conn.transaction():

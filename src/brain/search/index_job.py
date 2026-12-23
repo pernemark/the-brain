@@ -161,10 +161,15 @@ async def write_source(writer: Writer, embedder: Embedder | None) -> None:
 
 
 async def index_source(
-    env: Env, embedder: Embedder | None, client: OpenSearchClient, source_id: UUID
+    env: Env,
+    embedder: Embedder | None,
+    client: OpenSearchClient,
+    source_id: UUID,
+    *,
+    finish: Callable[[Writer], Awaitable[None]] | None = None,
 ) -> None:
     """The index job of one source. While a rebuild holds the index it does nothing: the
-    rebuild's catch-up does this work."""
+    rebuild's catch-up does this work. ``finish`` runs after the writes, under the same locks."""
     async with env.connect() as conn:  # holds the locks; a second one is the store's, if it asks
         connector_type = await ledger.source_type(conn, source_id)
         if connector_type is None:
@@ -177,6 +182,8 @@ async def index_source(
                 index = await _ensure_index(env, conn, client, embedder)
                 writer = writer_for(env, conn, client, source_id, connector_type, index)
                 await write_source(writer, embedder)
+                if finish is not None:
+                    await finish(writer)
 
 
 def build_handler(

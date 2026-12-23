@@ -4,8 +4,8 @@ Who may see an edge was decided by ``traversal.related`` and ``revision_facts.cu
 module only removes what cannot be cited (decision 3) and writes what is left.
 
 An asset is *cited* when its revision facts were given and ``citation_policy.cite`` accepts them
-(:func:`citable`). What is not cited is left out with no marker or count: its evidence rows; an
-edge whose subject it is or that has no row left that is not ``rejected``; its place as an object
+(``cited_calc.citable``). What is not cited is left out with no marker or count: its evidence rows;
+an edge whose subject it is or that has no row left that is not ``rejected``; its place as an object
 (``object`` is then ``null``, and an edge with an ``asset:`` key goes); and every edge no longer
 connected to the root. The qualifier of a row with an inferred method is platform data, not
 evidence, and is ``null`` before anything is computed from it. So two embedding spaces on one edge
@@ -27,42 +27,22 @@ from collections.abc import Mapping, Sequence
 from typing import Final
 from uuid import UUID
 
-from brain.api.citation_policy import Citation, InvalidCitation, cite
+from brain.api.citation_policy import InvalidCitation
+from brain.api.cited_calc import citation
 from brain.api.envelope import (
     EVIDENCE_NOTICE,
     FORMAT,
-    CitedItem,
     Envelope,
     citation_json,
     result_json,
 )
 from brain.api.warning_policy import item_warnings
-from brain.extraction.anchors import Anchor
 from brain.permissions.revision_facts import RevisionFacts
 from brain.relationships.graph_calc import ASSET_PREFIX, endpoints, shown_conflicts
 from brain.relationships.related_types import Related, RelatedEdge, RelatedEvidence
 from brain.relationships.vocabulary_policy import is_inferred
 
 MAX_ROWS: Final = 20
-
-
-def _cite(facts: RevisionFacts, anchor: Anchor | None) -> Citation | None:
-    return cite(
-        revision_link=facts.revision_link,
-        asset_link=facts.asset.canonical_url,
-        source_revision=facts.source_revision,
-        revision_id=facts.revision_id,
-        captured_at=facts.captured_at,
-        anchor=anchor,
-    )
-
-
-def citable(facts: RevisionFacts) -> bool:
-    """Whether an answer may show the asset of ``facts``."""
-    try:
-        return _cite(facts, None) is not None
-    except InvalidCitation:
-        return False
 
 
 def _row(row: RelatedEvidence) -> RelatedEvidence:
@@ -142,28 +122,13 @@ def shown_sources(
     return frozenset(cited[asset_id].asset.source_id for asset_id in shown)
 
 
-def item(facts: RevisionFacts) -> CitedItem:
-    """The envelope item of one node: no content and no anchor."""
-    return CitedItem(
-        asset=facts.asset,
-        revision_id=facts.revision_id,
-        source_revision=facts.source_revision,
-        captured_at=facts.captured_at,
-        revision_link=facts.revision_link,
-        anchor=None,
-        content=None,
-        newer_at_source=facts.newer_at_source,
-        inferred=False,
-    )
-
-
 def _support(row: RelatedEvidence, facts: RevisionFacts) -> dict[str, object]:
-    citation = _cite(facts, row.anchor)
-    if citation is None:  # the asset is cited, and an anchor does not change the link
+    cited_as = citation(facts, row.anchor)
+    if cited_as is None:  # the asset is cited, and an anchor does not change the link
         raise InvalidCitation("a shown evidence row cannot be cited")
     return {
         "asset": str(row.asset.id),
-        "citation": citation_json(citation),
+        "citation": citation_json(cited_as),
         "method": row.method,
         "status": row.review_status,
         "qualifier": row.qualifier,
