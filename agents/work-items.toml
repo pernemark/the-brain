@@ -1361,11 +1361,12 @@ lane = "core"
 depends = ["M02-5", "M01-11", "M05-14"]
 title = "fix(core): a batch that repeats its checkpoint ends the run, and other engine gaps"
 
-# Architecture rules that reviews asked for and no item held.
+# Architecture rules that reviews asked for and no item held. `cross`: parts 3 and 4 delete two files of
+# lane `permissions` and add their checks to `tests/test_architecture.py` (docs/work/M12-18.md).
 [[item]]
 key = "M12-18"
 issue = 370
-lane = "core"
+lane = "cross"
 depends = ["M08-2", "M12-13", "M04-16"]
 title = "test(core): architecture rules for connector file access, test databases and moved scans"
 
