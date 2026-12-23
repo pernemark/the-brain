@@ -233,9 +233,10 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # Measured (M01-10, docs/status.md): the slowest shard job, `memmix`, took 385 s and at worst about
-    # 560 s (its test alone was 462 s on a slow runner). 25 minutes is more than twice that, and a
-    # shard over 15 minutes means the map needs rebalancing (scripts/dev/ci-shards.toml).
+    # Measured (M13-10, successful `main` runs of 2026-12-23): the slowest shard jobs were `rest`,
+    # 12.8 to 22.1 minutes with the console tests (about 10 to 19 without them), and `conn`, 8.7 to
+    # 15.5. 25 minutes is less than twice that, and a shard over 15 minutes means the map needs
+    # rebalancing (scripts/dev/ci-shards.toml), not a longer limit.
     timeout-minutes: 25
     strategy:
       fail-fast: false
