@@ -58,6 +58,7 @@ def test_needs_ingest_compares_the_collection(
         last_change="added",
         path="docs/doc.txt",
         collection=stored,
+        coverage="indexed",
     )
     reason = "excluded" if status == "skipped" else None
     item = DiscoveredItem(ItemRef("doc", "docs/doc.txt", "r1"), named, status, reason)

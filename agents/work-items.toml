@@ -695,12 +695,13 @@ depends = ["M05-11", "M05-6"]
 security_critical = true
 title = "fix(connector/github): a pass over many repositories stays within the hourly request budget"
 
-# From the PR #378 Architect review: GitHub adopts M12-20's rate-limit error. Rule (a). After M12-25, the engine half.
+# From the PR #378 Architect review: GitHub adopts M12-20's rate-limit error. Rule (a). After M12-25, the engine half,
+# and M05-23, which changes the same modules. Authorised out of lane by its work file: parts of core, operations, testing.
 [[item]]
 key = "M05-21"
 issue = 381
 lane = "connector/github"
-depends = ["M12-25", "M05-19", "M05-20"]
+depends = ["M12-25", "M05-19", "M05-20", "M05-23"]
 security_critical = true
 title = "feat(connector/github): a rate limit ends the run, and a batch fits one request budget"
 
