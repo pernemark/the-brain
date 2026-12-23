@@ -118,6 +118,10 @@ NETWORK_MODULES = (
     "ldap3",
     "smbclient",
     "smbprotocol",
+    # M04-20 decision 9: the SMB library's authentication package, and ``pysmb``'s two packages.
+    "spnego",
+    "smb",
+    "nmb",
     # Standard modules that open a URL or a socket themselves when given one: robots.txt, SAX
     # and pulldom parsing of a URL (``defusedxml`` passes it on to ``urllib.request``), DOM
     # entity resolution, lxml's URL loading, and logging's network handlers and listener.
@@ -225,6 +229,10 @@ NETWORK_CALLS = tuple(
 )
 TRANSPORT_LIBRARIES = ("httpcore", "h11", "ssl")
 TRANSPORT_PATH = ("core", "fetch_transport.py")
+# M04-20 decisions 4 and 9: the one connector module that imports the SMB library and its
+# authentication package (never ``smbclient``); it connects only to ``Fetcher.pin``'s addresses.
+SMB_TRANSPORT_PATH = ("connectors", "files", "smb_transport.py")
+SMB_LIBRARIES = ("smbprotocol", "spnego")
 IO_MODULES = (
     "socket",
     "ssl",
@@ -611,6 +619,8 @@ def check_network(root: Path) -> list[Violation]:
     ``getattr``, called or not); it reaches HTTP through
     ``source.fetcher`` and other protocols through ``Fetcher.pin``'s addresses. Under
     ``src/brain``, ``httpcore``, ``h11`` and ``ssl`` are imported only by the fetch transport.
+    One exemption (M04-20 decision 9): ``brain/connectors/files/smb_transport.py`` may import
+    ``smbprotocol`` and ``spnego`` (never ``smbclient``), and only those.
     The rule guards against mistakes, not against hostile in-process code (as the private-access
     rule says): code that builds a name at run time is out of its reach.
     """
@@ -619,11 +629,14 @@ def check_network(root: Path) -> list[Violation]:
         parts = module_name(root, path).split(".")
         connector = len(parts) >= 3 and parts[1] == "connectors"
         transport = path.relative_to(root).parts == TRANSPORT_PATH
+        smb = path.relative_to(root).parts == SMB_TRANSPORT_PATH
         for ref in imports_of(tree, package_of(root, path)):
             if ref.name is None:
                 if connector:
                     detail = "dynamic import without a literal name"
                     found.append(Violation(shown, ref.line, "network", detail))
+                continue
+            if smb and any(under(ref.name, lib) for lib in SMB_LIBRARIES):
                 continue
             if (connector and any(under(ref.name, banned) for banned in NETWORK_MODULES)) or (
                 not transport and any(under(ref.name, lib) for lib in TRANSPORT_LIBRARIES)
@@ -3048,6 +3061,41 @@ def test_transport_libraries_only_in_the_transport(tmp_path: Path, library: str)
         "brain/testing/fake_fetch.py",
         "brain/api/app.py",
     }
+
+
+SMB_BAD = {
+    "spnego elsewhere": ("connectors/files/smb_backend.py", "import spnego\n"),
+    "smbprotocol elsewhere": ("connectors/files/smb_session.py", "from smbprotocol import x\n"),
+    "smb elsewhere": ("connectors/files/backend.py", "from smb.SMBConnection import x\n"),
+    "nmb elsewhere": ("connectors/web/client.py", "import nmb.NetBIOS\n"),
+    "smbclient in the exempt module": ("connectors/files/smb_transport.py", "import smbclient\n"),
+    "smbclient submodule in the exempt module": (
+        "connectors/files/smb_transport.py",
+        "from smbclient._pool import x\n",
+    ),
+    "socket in the exempt module": ("connectors/files/smb_transport.py", "import socket\n"),
+    "the exempt name in another package": ("connectors/web/smb_transport.py", "import spnego\n"),
+}
+
+
+@pytest.mark.parametrize(("rel", "source"), SMB_BAD.values(), ids=SMB_BAD.keys())
+def test_network_rule_smb_names(tmp_path: Path, rel: str, source: str) -> None:
+    assert check_network(build_tree(tmp_path, {rel: source}))
+
+
+def test_network_rule_exempts_only_the_smb_transport(tmp_path: Path) -> None:
+    source = (
+        "import spnego\nfrom smbprotocol.connection import Connection\n"
+        "from smbprotocol.transport import Tcp\n"
+    )
+    root = build_tree(tmp_path, {"connectors/files/smb_transport.py": source})
+    assert check_network(root) == []
+
+
+def test_the_smb_names_are_written_out() -> None:
+    for name in ("smbclient", "smbprotocol", "spnego", "smb", "nmb"):
+        assert name in NETWORK_MODULES
+    assert SMB_LIBRARIES == ("smbprotocol", "spnego")
 
 
 # --- M05-7 decision 1: one core module starts processes ---------------------------------------

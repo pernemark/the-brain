@@ -9,8 +9,9 @@
 # `brain`, never a fixed host port. Use it, with a suffix of your own, instead of `docker compose up`
 # with the default project on a shared machine, and run `down` when you are done.
 #
-# Credentials, the Zoekt index directory and the indexer's spool live in one fresh `mktemp -d`
-# directory (mode 0700; files 0600; the index directory 0755, the spool 0700). `zoekt` and
+# Credentials, the Zoekt index directory, the indexer's spool and the Samba share's root live in one
+# fresh `mktemp -d` directory (mode 0700; files 0600; the index directory 0755, the spool 0700, the
+# share 0777, emptied by `down` from inside a container because its files carry the server's ids). `zoekt` and
 # `zoekt-indexer` run as your own user and group, so the shards and requests your tests write are
 # readable and removable by both, and `down` can delete them; `zoekt-indexer` needs no `spool-init`
 # (and no image build) here, because the spool is your own 0700 directory (M08-10 decision 7).
@@ -53,6 +54,18 @@ remove_dir() {
   fi
 }
 
+# Empty the share's host directory with a throw-away container of the samba image, as root, when the
+# stand-in could not do it itself (it had stopped): its files carry the server's ids, not the caller's.
+clear_share() {
+  local dir="$1" image
+  [ -n "$dir" ] && [ -d "$dir/share" ] && [ ! -L "$dir/share" ] || return 0
+  [ -n "$(ls -A "$dir/share" 2>/dev/null)" ] || [ ! -r "$dir/share" ] || return 0
+  image="$(docker compose --project-directory "$root" -f "$root/compose.yaml" config --format json 2>/dev/null | jq -r '.services.samba.image' 2>/dev/null || true)"
+  [ -n "$image" ] && [ "$image" != null ] || return 0
+  docker run --rm --network none -v "$dir/share:/share" --entrypoint find "$image" /share -mindepth 1 -delete \
+    >&2 || true
+}
+
 # Everything that belongs to a project, found by Compose's own labels: used when Compose cannot load
 # the configuration (the temporary directory is gone, or a half-made project).
 sweep() {
@@ -78,9 +91,13 @@ down() {
     dir="$(docker inspect -f "{{ index .Config.Labels \"$label_dir\" }}" "$id" 2>/dev/null || true)"
   fi
   if [ -n "$dir" ] && [ -f "$dir/override.yaml" ]; then
+    # The share's host directory holds files of the server's own ids (M04-20 decision 14): they are
+    # removed from inside the container, as root, before it stops.
+    compose "$project" "$dir" exec -T samba find /share -mindepth 1 -delete >&2 || true
     compose "$project" "$dir" down -v --remove-orphans >&2 || true
   fi
   sweep "$project"
+  clear_share "$dir"
   remove_dir "$dir"
   # A run that failed half way has no container with the label; the directory name carries the suffix.
   for dir in "${TMPDIR:-/tmp}"/brain-test-services."$suffix".??????; do
@@ -151,9 +168,12 @@ up() {
   chmod 0444 "$dir/opensearch_secure_password"
   mkdir "$dir/opensearch-tls" "$dir/opensearch-ca"
   make_certificates "$dir/opensearch-tls" "$dir/opensearch-ca"
-  mkdir "$dir/index" "$dir/spool"
+  mkdir "$dir/index" "$dir/spool" "$dir/share"
   chmod 0755 "$dir/index"
   chmod 0700 "$dir/spool"
+  # The share's root on the host (M04-20 decision 14): the stand-in gives it to its login account,
+  # mode 0777, so tests can also create links, FIFOs and files in it directly.
+  chmod 0777 "$dir/share"
 
   # The same services as compose.yaml with the loopback ports chosen by Docker, the password file,
   # the Zoekt index directory and spool of this run, and a label that tells `down` where the directory
@@ -162,6 +182,9 @@ up() {
 services:
   samba:
     ports: !override ["127.0.0.1::445"]
+    volumes: !override
+      - "$root/scripts/dev/samba:/etc/samba-dev:ro"
+      - "$dir/share:/share"
     labels:
       $label_dir: "$dir"
   tika:
@@ -225,6 +248,7 @@ YAML
   emit BRAIN_TEST_SMB_SHARE brain-test
   emit BRAIN_TEST_SMB_USER brain_test
   emit BRAIN_TEST_SMB_PASSWORD_FILE "$dir/smb_password"
+  emit BRAIN_TEST_SMB_SHARE_DIR "$dir/share"
   emit BRAIN_TEST_TIKA_URL "http://127.0.0.1:$tika_port"
   emit BRAIN_TEST_ZOEKT_URL "http://127.0.0.1:$zoekt_port"
   emit BRAIN_TEST_ZOEKT_INDEX_DIR "$dir/index"

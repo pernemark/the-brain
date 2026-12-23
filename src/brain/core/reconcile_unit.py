@@ -15,7 +15,7 @@ from brain.core.coverage_policy import reason_ok
 from brain.core.engine_counts import Counts
 from brain.core.engine_env import Env
 from brain.core.item_reads import Fetch, FetchMeter, Read
-from brain.core.item_writes import revision_for
+from brain.core.item_writes import revision_for, title_of
 from brain.core.reconcile_calc import kind_for, run_key
 
 
@@ -72,7 +72,7 @@ def change_of(w: Writer, unit: Unit) -> assets.Change:
         kind,
         run_key(w.run_id, kind),
         path=content.path if content else item.path,
-        title=content.title or None if content else None,
+        title=title_of(content, None),  # a listing has no title
         canonical_url=content.canonical_url if content else None,
         collection_id=w.collections.get(item.collection_id or ""),
         revision=revision,

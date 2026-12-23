@@ -1,9 +1,10 @@
 """``permissions`` of one file (``docs/work/M04-7.md`` criteria 2, 7 and 9, ``docs/work/M04-8.md``
 decision 5; D5).
 
-Without a ``principal_host`` or with an invalid configuration it raises ``PermissionUnknown``
-before any I/O. A ref without a path is resolved through the source's known items
-(``known_ref``): only a live known item gives a path; an unknown id, a deleted item or a
+Without a ``principal_host``, for an SMB source without ``share_access``
+(``docs/work/M04-20.md`` decision 12), or with an invalid configuration it raises
+``PermissionUnknown`` before any I/O. A ref without a path is resolved through the source's
+known items (``known_ref``): only a live known item gives a path; an unknown id, a deleted item or a
 view that cannot answer is ``PermissionUnknown``. A path, given or resolved, that
 ``fetching.raw_names`` refuses is ``PermissionUnknown`` before any backend call. Otherwise it asks
 the backend for the file's access facts (``ShareBackend.access``, which opens the file at that
@@ -32,21 +33,25 @@ from brain.core.connector_api import (
 )
 
 
-def _host(source: Source) -> str | None:
+def _config(source: Source) -> config_policy.ShareConfig | None:
     try:
         config = config_policy.parse(source.config)
     except ConnectorError:
         return None
-    return config.principal_host
+    if config.principal_host is None:
+        return None
+    if config.smb is not None and config.smb.share_access is None:
+        return None
+    return config
 
 
 async def _principals(
-    source: Source, host: str, names: tuple[str, ...], file_id: int
+    source: Source, config: config_policy.ShareConfig, names: tuple[str, ...], file_id: int
 ) -> frozenset[str] | None:
     read: evidence_read.Read = evidence_read.UNKNOWN
     try:
         async with open_backend(source) as backend:
-            read = await evidence_read.read(backend, host, names, file_id)
+            read = await evidence_read.read(backend, config, names, file_id)
     except ConnectorError:
         read = evidence_read.UNKNOWN
     return read.principals
@@ -61,15 +66,15 @@ def _evidence(principals: frozenset[str], read_at: datetime) -> PermissionEviden
 
 
 async def permissions(source: Source, item_ref: ItemRef) -> PermissionEvidence:
-    host = _host(source)
-    if host is None:
+    config = _config(source)
+    if config is None:
         raise no_evidence()
     ref = (await known_ref.resolve(source, item_ref)).ref
     parsed = None if ref is None else fetching.raw_names(ref)
     if parsed is None:
         raise no_evidence()
     _, names, file_id = parsed
-    principals = await _principals(source, host, names, file_id)
+    principals = await _principals(source, config, names, file_id)
     if principals is None:
         raise no_evidence()
     evidence = _evidence(principals, datetime.now(UTC))

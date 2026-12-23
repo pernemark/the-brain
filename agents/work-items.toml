@@ -514,7 +514,8 @@ title = "fix(connector/files): items under a refused directory do not keep earli
 key = "M04-25"
 issue = 365
 lane = "connector/files"
-depends = ["M04-20"]
+# M04-24 changes the same walk and sweep, and its second evidence read is dearest over SMB.
+depends = ["M04-20", "M04-24"]
 security_critical = true
 title = "perf(connector/files): cache directory facts within one SMB pass"
 

@@ -29,6 +29,7 @@ from brain.core.connector_api import (
 )
 from tests.connectors.files import support
 from tests.connectors.files.acl_support import acl, acl_supported, set_acl
+from tests.connectors.files.backend_conformance import posix
 from tests.connectors.files.recorder import FDINFO, PROC_FILES, OsRecorder
 from tests.connectors.files.support import OUTSIDE_NAME, file_id, write
 
@@ -88,7 +89,7 @@ async def _unknown(src: Source, ref: ItemRef) -> None:
 async def _access(src: Source, ref: ItemRef) -> ItemAccess:
     names = tuple(str(ref.path).split("/"))
     async with open_backend(src) as backend:
-        return await backend.access(names, int(ref.external_id[4:]))
+        return posix(await backend.access(names, int(ref.external_id[4:])))
 
 
 async def _refused(src: Source, ref: ItemRef) -> None:

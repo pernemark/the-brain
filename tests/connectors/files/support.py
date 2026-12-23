@@ -77,6 +77,12 @@ def view_of(src: Source) -> View:
     return _VIEWS[src.id]
 
 
+def new_view(source_id: uuid.UUID) -> KnownItems:
+    """A new empty view registered for ``source_id`` (a source built elsewhere, e.g. SMB)."""
+    _VIEWS[source_id] = View()
+    return KnownItems(source_id, _VIEWS[source_id])
+
+
 def with_view(src: Source, view: View | None = None) -> Source:
     """``src`` under a new id with ``view`` (a new empty one by default)."""
     new_id = uuid.uuid4()
