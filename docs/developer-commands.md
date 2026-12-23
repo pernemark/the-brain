@@ -372,6 +372,33 @@ Exit codes: `0` success (`check`: ok); `1` a failure (the error's class name on 
 the switch; `2` usage or settings; `3` another rebuild or check runs, or index jobs kept the index too long; `4` `check`
 found the index not ok.
 
+### Reindexing one source (M12-4)
+
+```bash
+python -m brain.worker.reindex --source NAME [--json]
+```
+
+It queues a `reindex` job for the worker and prints `source`, `source_id` and `job_id`; it does not wait. It reads the
+worker's settings and opens the database only. The job writes every document of the source again from the catalog and
+content store (permission fields and vectors included), deletes the documents that no ledger entry describes, and archives
+every code repository of the source again for Zoekt. No source system is called and no resync is needed.
+
+Use it when one source's search results are wrong or incomplete: documents written without vectors because the embeddings
+service failed, an index or ledger that was changed or partly lost, or a code search that misses a repository although the
+`code_index` jobs succeed. Use `rebuild_index rebuild` instead for all sources, and after a change of the embeddings model or
+the mapping: `reindex` fails there with `IndexStale` and writes nothing.
+
+Cost: every chunk of the source is embedded again and every file of its repositories is read. Documents stay searchable
+meanwhile. The job holds the source's index lock, so the source's own `index` jobs may wait, fail with `IndexBusy` and be
+retried; with attempts used up, the next run's job does the work. When a stopped or failed job is retried, its documents go
+on where they were; its code is not resumed, and every repository is archived again. A second request queues a second job.
+While a rebuild runs, a queued job leaves the documents to the rebuild (it logs `index_deferred`) and still archives the
+code. A reindex does not clear `brain_ingestion_waiting_age_seconds` left by a dead index job; the index job of the source's
+next successful run does.
+
+Exit codes: `0` queued; `1` another error (the class name on stderr); `2` usage or settings; `3` refused: `refused: unknown
+source`, `refused: the source is disabled` (a removed one too) or `refused: the index is being rebuilt`.
+
 A keyword query has at most 255 terms (words plus what the analyzer makes of them: 127 words, 254 ideographs), because the node
 refuses more than 1 024 clauses. A longer text is searched by its longest start within that; the vector request still embeds all of
 it, and the caller is not told (M08-6).
