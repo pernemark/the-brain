@@ -12,8 +12,13 @@ neither. An entry the guard refused for its text is handled in its place in the 
 refused fields and their count, never a value or an external id. A refused checkpoint refuses
 the whole batch: nothing of it is written. The transaction runs at READ COMMITTED and has no
 ``lock_timeout``. A batch with more entries than ``BRAIN_SYNC_BATCH_SIZE`` fails the run closed
-with nothing committed; one that says "more" with no entry and no new checkpoint is
-``NoProgress``.
+with nothing committed.
+
+A batch **stands still** when it says "more" and its next checkpoint is the one it started from,
+with entries or without (``docs/work/M12-17.md`` decisions 1 to 3). The second in a row of one run
+ends it with ``NoProgress``, raised after that batch committed: what was read is applied. One is
+allowed, since a connector may have done work the checkpoint does not show. A batch that moves the
+checkpoint, or completes the pass, starts the count again.
 
 A partial batch (``ChangeBatch.partial``) is remembered with the checkpoint until the pass ends;
 the batch that completes the pass writes the source's pass note (``brain.core.coverage``) in the
@@ -81,13 +86,17 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
         Counts(),
     )
     try:
+        standstills = 0  # consecutive batches of this run that stood still
         while True:
             ctx.counts = Counts()
-            more = await _batch(env, ctx)
+            more, stood_still = await _batch(env, ctx)
             totals.merge(ctx.counts)  # after the commit
             await _record(env, run_id, totals, job.attempts)
             if not more:
                 break
+            standstills = standstills + 1 if stood_still else 0
+            if standstills == 2:  # outside the batch transaction: nothing is rolled back
+                raise NoProgress()
     except Exception as error:
         if ctx.identified is not None:
             await hide_item(env.connect, env.clock, source_id, ctx.identified)
@@ -98,8 +107,9 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
     )
 
 
-async def _batch(env: Env, ctx: Context) -> bool:
-    """One ChangeBatch in one transaction. Returns True when the connector has more."""
+async def _batch(env: Env, ctx: Context) -> tuple[bool, bool]:
+    """One ChangeBatch in one transaction. Returns (the connector has more, and the batch stood
+    still: it has more at the checkpoint it started from)."""
     async with env.connect() as conn, conn.transaction():
         saved = await checkpoints.lock(conn, ctx.source_id, read_clock(env.clock))
         connector = known_binding.BoundConnector(ctx.connector, known_binding.in_batch(conn))
@@ -113,8 +123,6 @@ async def _batch(env: Env, ctx: Context) -> bool:
                 assert type(entry) is Change
                 await handle(ctx, conn, entry)
         following = batch.next_checkpoint.value
-        if not batch.complete and not batch.entries and following == saved:
-            raise NoProgress()
         if batch.refused:
             log_refused(ctx.source_id, len(batch.refused), batch.refused_fields())
         partial = batch.partial or await checkpoints.pass_partial(conn, ctx.source_id)
@@ -124,7 +132,8 @@ async def _batch(env: Env, ctx: Context) -> bool:
         )
         if batch.complete:  # the pass ends with this batch: its outcome is the source's note
             await coverage.finish_pass(conn, ctx.source_id, partial, now)
-    return not batch.complete
+    more = not batch.complete
+    return more, more and following == saved
 
 
 async def _record(env: Env, run_id: UUID, counts: Counts, job_attempt: int) -> None:
