@@ -47,6 +47,9 @@
 # M08-12 adds the Git mirror volume `git-mirrors` for the `worker` alone: `git-mirrors-init` gives it
 # to the worker's user with mode 0700, and BRAIN_GIT_MIRROR_DIR points the mirror store at it. It holds
 # the history of synced repositories, so no other service mounts it (the indexer gets no group access).
+# M08-11 adds `opensearch-secure`, a second OpenSearch with its security plugin on, for tests only
+# (profile `test`, not started by `up`). It runs only through scripts/dev/test-services.sh, which gives
+# it a synthetic certificate, a random admin password and a loopback port.
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
 # agents' stacks: the memory limits of the long-running services of the default stack add up to
 # 6400 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
@@ -300,6 +303,45 @@ services:
       interval: 10s
       timeout: 10s
       retries: 18
+      start_period: 20s
+
+  # Test stand-in for a secured OpenSearch (M08-11): the image of `opensearch` with the security plugin
+  # on and TLS on its HTTP port. Profile `test`, so `up` never starts it. On its own it does not start:
+  # scripts/dev/test-services.sh adds, in its override, the loopback port, the read-only certificate
+  # directory (config/tls) and the entrypoint that reads the admin password from a file, all synthetic
+  # and temporary. The image's demo installer writes the users file and the certificates of the
+  # node-to-node port, which is not published; the settings below replace its HTTP certificate, and no
+  # client certificate is accepted. The healthcheck wants 401 for a request without credentials, over
+  # TLS verified against the CA: the plugin is ready and refuses anonymous access.
+  opensearch-secure:
+    image: opensearchproject/opensearch:3.10.1
+    profiles: [test]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "false"
+      DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      plugins.security.disabled: "false"
+      plugins.security.audit.type: noop
+      # A test run on a nearly full shared disk must not find index creation blocked.
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      plugins.security.ssl.http.enabled: "true"
+      plugins.security.ssl.http.clientauth_mode: NONE
+      plugins.security.ssl.http.pemcert_filepath: tls/server.pem
+      plugins.security.ssl.http.pemkey_filepath: tls/server-key.pem
+      plugins.security.ssl.http.pemtrustedcas_filepath: tls/ca.pem
+    mem_limit: 1536m
+    cpus: 2
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - test "$$(curl -sS -o /dev/null -w '%{http_code}' --cacert config/tls/ca.pem https://localhost:9200/)" = 401
+      interval: 5s
+      timeout: 10s
+      retries: 54
       start_period: 20s
 
   s3:
