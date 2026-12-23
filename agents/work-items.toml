@@ -695,12 +695,13 @@ depends = ["M05-11", "M05-6"]
 security_critical = true
 title = "fix(connector/github): a pass over many repositories stays within the hourly request budget"
 
-# From the PR #378 Architect review: GitHub adopts M12-20's rate-limit error. Rule (a). After M12-25, the engine half.
+# From the PR #378 Architect review: GitHub adopts M12-20's rate-limit error. Rule (a). After M12-25, the engine half,
+# and M05-23, which changes the same modules. Authorised out of lane by its work file: parts of core, operations, testing.
 [[item]]
 key = "M05-21"
 issue = 381
 lane = "connector/github"
-depends = ["M12-25", "M05-19", "M05-20"]
+depends = ["M12-25", "M05-19", "M05-20", "M05-23"]
 security_critical = true
 title = "feat(connector/github): a rate limit ends the run, and a batch fits one request budget"
 
@@ -1669,7 +1670,9 @@ key = "M13-8"
 issue = 330
 lane = "infra"
 # M08-10: the Compose worker service, which mounts the source-credential volume read-only.
-depends = ["M13-7", "M08-10"]
+# M13-12: the page's known faults are fixed before a stack serves it.
+depends = ["M13-7", "M13-12", "M08-10"]
+security_critical = true
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "build: Compose console service and the source-credential volume"
 
@@ -1701,3 +1704,13 @@ lane = "infra"
 depends = ["M13-10"]
 shared = [".github/workflows/ci.yml"]
 title = "ci: split the connector shard and move the extraction tests out of the rest shard"
+
+# Split out of M13-7 by its prepare on 2026-12-23: the page fixes from the PR #347, #413 and #432
+# reviews need no server code, so they run beside it in the lane `console`.
+[[item]]
+key = "M13-12"
+issue = 444
+lane = "console"
+depends = ["M13-9"]
+security_critical = true
+title = "fix(console): page fixes from the reviews, a credential hint and longer waits for writes"
