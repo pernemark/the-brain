@@ -87,3 +87,7 @@ The credentials the operator enters in the console (`docs/work/M13-2.md` decisio
 ### 2026-12-22 (M13-3)
 
 The operator listener's token (`docs/work/M13-3.md` decision 9). `operator-token`: only `brain.worker`, the composition root, and the module itself import `brain.core.operator_token`, or reach it through `brain.core` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. `brain.operations` receives an authenticator from its caller, and `brain.api` and `brain.mcp` never get this one, so the caller-facing API does not accept the operator token. The secret's name in `PLATFORM_SECRET_NAMES` (`brain.core.secret_binding_policy`) is the one string allowed.
+
+### 2026-12-23 (M13-4)
+
+Removed sources and the operator's overview (`docs/work/M13-4.md` decision 9). `source-overview`: only `brain.operations` and `brain.testing` import `brain.core.catalog.source_overview` (the names and state of every source, whatever the caller may see) or `brain.core.catalog.source_removal` (removes a source), or reach either through `brain.core.catalog` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. The two modules do not import each other. `secret-bindings-write` has one exception: `brain.core.catalog.source_removal` may import `unbind`, and neither `bind` nor the module.
