@@ -34,7 +34,7 @@ from brain.testing.fake_fetch import FAKE_PUBLIC_ADDRESS, replay_fetcher
 from tests.core.engine_support import Rig, StepClock
 from tests.permissions.support import scope, user
 
-from .model import LiveTransport, Model, SiteReads, live, small_site
+from .model import LiveTransport, Model, SiteReads, live, never_sleep, small_site
 from .server import TOKEN, config
 
 _running: list[tuple[SiteReads, Callable[[], datetime]]] = []
@@ -45,7 +45,7 @@ def _factory() -> ConfluenceConnector:
     if not _running:
         return ConfluenceConnector(SiteReads(StepClock()), StepClock())
     reads, clock = _running[-1]
-    return ConfluenceConnector(reads, clock)
+    return ConfluenceConnector(reads, clock, never_sleep)
 
 
 def register_once() -> None:

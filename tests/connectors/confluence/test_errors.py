@@ -18,6 +18,7 @@ from brain.core.connector_api import (
     ItemRef,
     ItemTooLarge,
     PermissionUnknown,
+    RateLimited,
     ResponseTooLarge,
 )
 from brain.testing.fake_fetch import Exchange
@@ -86,6 +87,12 @@ def _wrong_media(url: str) -> tuple[dict[str, Exception], list[Exchange]]:
     return {}, [Exchange("GET", url, 200, (("Content-Type", "text/html"),), body, (), 100)]
 
 
+def _waiting(url: str) -> tuple[dict[str, Exception], list[Exchange]]:
+    """Only a 429 is a limit (M06-9 decision 1): this wait is not read."""
+    headers = (("Content-Type", "text/html"), ("Retry-After", "1"))
+    return {}, [Exchange("GET", url, 503, headers, b"<html></html>", (), 100)]
+
+
 def _raise(error: Exception) -> Answer:
     def answer(url: str) -> tuple[dict[str, Exception], list[Exchange]]:
         return {url: error}, []
@@ -102,6 +109,7 @@ ANSWERS: dict[str, Answer] = {
     "429": _status(429),
     "500": _status(500),
     "503": _status(503),
+    "503 with a wait": _waiting,
     "media": _wrong_media,
     "failed": _raise(FetchFailed("connect")),
     "refused": _raise(FetchRefused("address")),
@@ -113,6 +121,8 @@ def _expected(target: str, answer: str) -> type[Exception]:
     """The class decision 6 names for ``answer`` on ``target``."""
     method = target.split()[0]
     own_item = target in ("fetch", "permissions item")
+    if answer == "429":
+        return RateLimited
     if own_item and answer in ("404", "410"):
         return ItemGone
     if own_item and answer in ("401", "403"):
@@ -121,7 +131,7 @@ def _expected(target: str, answer: str) -> type[Exception]:
         return PermissionUnknown
     if method == "fetch" and answer == "too large":
         return ItemTooLarge
-    if answer in ("429", "500", "503"):
+    if answer in ("500", "503", "503 with a wait"):
         return ConfluenceTransient
     if target == "discover space" and answer in ("404", "410"):
         from brain.connectors.confluence.errors import ConfluenceConfigError
