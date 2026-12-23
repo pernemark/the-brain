@@ -110,10 +110,12 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # Added flagged on 2026-12-23, all rule (a): M04-24 (which evidence a file keeps), M04-25 (cached
 # directory facts are part of the evidence), M05-19 and M05-20 (how repositories are observed as
 # gone, and the inventory their evidence comes from) and M12-16 (a skipped deletion leaves an item
-# visible). M04-23, M07-9, M07-10, M08-13 and M12-17 to M12-19 are not flagged.
+# visible). M07-9, M07-10, M08-13 and M12-17 to M12-19 are not flagged.
+# M04-23 was flagged the same day by its prepare (docs/work/M04-23.md), rule (a): the cause of its
+# failing tests is in the read of a directory's permission evidence.
 SECURITY_CRITICAL_FROM_M04 = {
     "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M04-20", "M04-21",
-    "M04-24", "M04-25", "M05-1",
+    "M04-23", "M04-24", "M04-25", "M05-1",
     "M05-2", "M05-3", "M05-4", "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M05-11", "M05-13",
     "M05-14", "M05-16", "M05-17", "M05-18",
     "M05-19", "M05-20", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7",
