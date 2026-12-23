@@ -16,9 +16,10 @@
 # of 2026-12-23 and runs of PR #406): connectors/web/test_pass_memory.py about 460 to 700 (of it up
 # to 475 in the one test of `memmix`), GitHub 390 to 740 (of it the files of `ghcyc` 125 to 280),
 # the other connectors 200 to 300, extraction 160 to 260, search 360 to 450, core 250 to 600 (of it
-# the Git tests 85 to 110), console 140 to 190, everything else 290 to 500; a shard job adds about
-# 90 to 140 s of set-up. The slowest shard job was `core` with the whole of tests/core, 12.3
-# minutes, so ten shards: extraction and part of the core have `extr`.
+# the Git tests 85 to 110), relationships 105 to 190, console 140 to 190, the rest of what `rest`
+# held 190 to 450; a shard job adds about 90 to 140 s of set-up. Jobs over 12 minutes in PR #406:
+# `core` with the whole of tests/core (12.3), so ten shards with `extr`, and then `rest` with
+# relationships (12.7), so they are in `conn`.
 #
 # Run one shard locally with the BRAIN_TEST_* services up (docs/developer-commands.md):
 #   uv run pytest <paths> <--ignore=...>
@@ -59,7 +60,7 @@ ignore = [
   "tests/connectors/github/test_returning_cycles.py",
 ]
 
-# The other connectors without the web memory tests (about 200 to 300 s).
+# The other connectors without the web memory tests, and relationships (about 300 to 630 s).
 [[shard]]
 slug = "conn"
 paths = [
@@ -67,6 +68,7 @@ paths = [
   "tests/connectors/files",
   "tests/connectors/jira",
   "tests/connectors/web",
+  "tests/relationships",
 ]
 ignore = ["tests/connectors/web/test_pass_memory.py"]
 
@@ -129,7 +131,7 @@ ignore = [
 slug = "page"
 paths = ["tests/console"]
 
-# Everything else (about 290 to 420 s).
+# Everything else (about 250 to 450 s).
 [[shard]]
 slug = "rest"
 paths = [
@@ -138,7 +140,6 @@ paths = [
   "tests/operations",
   "tests/permissions",
   "tests/references",
-  "tests/relationships",
   "tests/test_architecture.py",
   "tests/test_audit_allowlist.py",
   "tests/test_package.py",
