@@ -33,6 +33,30 @@ class PermissionUnknown(ConnectorError):
     access (spec D5): there is no fallback, default or ``public`` in its place."""
 
 
+MAX_RETRY_AFTER = 86_400
+
+
+class RateLimited(ConnectorError):
+    """A limit on the source as a whole (the connector's credential or request budget) ended the
+    call. It says nothing about any item. A limit on one part of the source that the others do not
+    share, such as one host of a web crawl, is not this error (``docs/work/M12-20.md`` 1, 2).
+
+    ``retry_after`` is the whole seconds from now until a retry can work, or None when the source
+    gives no time: seconds and not a time of day, because the source's clock may be wrong. The
+    constructor never raises, so a bad header never turns a limit into another error: exactly an
+    ``int`` is brought into 0 to 86,400, anything else becomes None. The text is fixed.
+    """
+
+    def __init__(self, retry_after: object = None) -> None:
+        super().__init__("the source's rate limit is reached")
+        self.retry_after: int | None = None
+        if type(retry_after) is int:  # no bool and no subclass, whose comparisons could lie
+            self.retry_after = min(max(retry_after, 0), MAX_RETRY_AFTER)
+
+    def __reduce__(self) -> str | tuple[object, ...]:
+        return (type(self), (self.retry_after,))
+
+
 class KnownItemsUnavailable(ConnectorError):
     """The view of the source's known items cannot answer (no view, a database error, or a view
     used after its connector call). A connector treats it as "no knowledge": no deletion and no

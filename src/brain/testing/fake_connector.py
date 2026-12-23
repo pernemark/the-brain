@@ -1,8 +1,9 @@
 """A scriptable fake connector with an in-memory backend (spec D7). Synthetic data only.
 
 :class:`FakeBackend` scripts adds, changes, renames, deletions (and re-creation), permission
-changes, denied items, failing items, unknown permissions and skipped items, and keeps an event
-log. Links use the reserved ``example.invalid`` name; nothing is ever fetched from them.
+changes, denied items, failing items, unknown permissions, skipped items and a rate limit of the
+whole source, and keeps an event log. Links use the reserved ``example.invalid`` name; nothing is
+ever fetched from them.
 :class:`FakeConnector` serves it through the contract: the checkpoint is the position in the
 log, a change key is the event's sequence number, and a source revision is the SHA-256 of the
 content, so one revision never names two contents. :func:`standard_scenario` exercises all of it
@@ -42,6 +43,7 @@ from brain.core.connector_api import (
     MirrorStore,
     PermissionEvidence,
     PermissionUnknown,
+    RateLimited,
     SecretReader,
     Source,
     no_local_roots,
@@ -91,6 +93,8 @@ class FakeConnector:
     def _check(self, source: Source) -> None:
         if source.connector_type != self.connector_type:
             raise ConnectorError("the source is of another connector type")
+        if self.backend.limited:  # the first thing any of the four calls meets
+            raise RateLimited(self.backend.retry_after)
 
     def _readable(self, external_id: str) -> FakeItem:
         item = self.backend.items.get(external_id)
