@@ -1,8 +1,9 @@
 """The permission evidence read of one repository (``docs/work/M05-3.md`` decision 9).
 
-:func:`repository_permissions` is the one function that gathers a repository's evidence from
-GitHub; M05-4 and M05-8 reuse it unchanged. M05-13 adds the optional ``presence`` step (3) and
-M05-18 the optional ``listed`` step (4); neither reads REST. The order is fixed:
+:func:`read_repository` is the one function that gathers a repository's evidence from GitHub, with
+the record it is made from; :func:`repository_permissions` gives the evidence alone. M05-13 adds the
+optional ``presence`` step (3) and M05-18 the optional ``listed`` step (4); neither reads REST. The
+order is fixed:
 
 1. ``read_at = now()``, before the first request;
 2. ``GET /repositories/{id}`` without an ETag: gone and denied propagate (both hide the item); an
@@ -22,8 +23,13 @@ M05-18 the optional ``listed`` step (4); neither reads REST. The order is fixed:
 
 Gone, denied and ``ApiError`` after the record, a scope mismatch and a ``NotModified`` are
 :class:`PermissionUnknown` (fixed text, raised outside the ``except`` block). Operational errors
-propagate unchanged. No conditional request is sent and nothing is kept between calls: a 304 can
-never renew evidence, and each call reads everything again with a new ``read_at``.
+propagate unchanged. No conditional request is sent: a 304 can never renew evidence, and each call
+reads everything again with a new ``read_at``.
+
+:func:`shared_permissions` is the evidence of a file, commit or tree item: that of the pair which
+``kept_evidence`` keeps for the repository, else of a new read (``docs/work/M05-22.md`` decisions 4
+to 6). With a kept pair a file still has its own presence check, on the kept record, and no request
+is made. That check says nothing about the repository, so its failure leaves the pair.
 """
 
 from __future__ import annotations
@@ -35,6 +41,7 @@ from brain.connectors.github import repository_policy as repos
 from brain.connectors.github import unknown_policy as fail
 from brain.connectors.github.evidence_policy import repository_evidence
 from brain.connectors.github.inventory import RestApi, check_organisation
+from brain.connectors.github.kept_evidence import KeptEvidence, Observed
 from brain.connectors.github.presence_reads import Presence, check_presence
 from brain.connectors.github.principal_ids_policy import valid_id
 from brain.connectors.github.records_policy import Listing, TeamTree
@@ -42,7 +49,7 @@ from brain.connectors.github.rest_errors import ApiError
 from brain.connectors.github.rest_values import ApiObject
 from brain.connectors.github.sync_config_policy import Organisation, SyncSettings
 from brain.connectors.github.sync_errors import ScopeMismatch
-from brain.core.connector_api import ItemDenied, ItemGone, ItemRef, PermissionEvidence
+from brain.core.connector_api import ItemDenied, ItemGone, ItemRef, PermissionEvidence, Source
 
 AFFILIATION_ALL = (("affiliation", "all"),)
 
@@ -90,7 +97,7 @@ async def _listings(
     return collaborators, teams, tree
 
 
-async def repository_permissions(
+async def read_repository(
     client: RestApi,
     settings: SyncSettings,
     repository_id: int,
@@ -98,8 +105,8 @@ async def repository_permissions(
     now: Callable[[], datetime],
     presence: Presence | None = None,
     listed: ItemRef | None = None,
-) -> PermissionEvidence:
-    """The evidence of repository ``repository_id`` as read now (module docstring)."""
+) -> Observed:
+    """The record and the evidence of ``repository_id`` as read now (module docstring)."""
     read_at = now()
     if not valid_id(repository_id):
         raise fail.unknown(fail.ID)
@@ -121,7 +128,7 @@ async def repository_permissions(
             unreadable = True
         if unreadable:
             raise fail.unknown(fail.UNREADABLE)
-    return repository_evidence(
+    evidence = repository_evidence(
         host=settings.host,
         anonymous_public=settings.anonymous_public,
         repository_id=repository_id,
@@ -131,3 +138,43 @@ async def repository_permissions(
         team_tree=tree,
         read_at=read_at,
     )
+    return Observed(record, evidence)
+
+
+async def repository_permissions(
+    client: RestApi,
+    settings: SyncSettings,
+    repository_id: int,
+    *,
+    now: Callable[[], datetime],
+    presence: Presence | None = None,
+    listed: ItemRef | None = None,
+) -> PermissionEvidence:
+    """The evidence of repository ``repository_id`` as read now (module docstring)."""
+    found = await read_repository(
+        client, settings, repository_id, now=now, presence=presence, listed=listed
+    )
+    return found.evidence
+
+
+async def shared_permissions(
+    kept: KeptEvidence,
+    source: Source,
+    client: RestApi,
+    settings: SyncSettings,
+    repository_id: int,
+    *,
+    now: Callable[[], datetime],
+    presence: Presence | None = None,
+) -> PermissionEvidence:
+    """The evidence of an item of ``repository_id``, kept or read now (module docstring)."""
+    found = kept.get(source, repository_id)
+    if found is None:
+        found = await kept.read(
+            source,
+            repository_id,
+            lambda: read_repository(client, settings, repository_id, now=now, presence=presence),
+        )
+    elif presence is not None:
+        await check_presence(presence, found.record, settings.web_origin)
+    return found.evidence

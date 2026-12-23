@@ -161,7 +161,7 @@ async def test_threads_that_fetch_finds_gone(rig: OrgRig, reads: ItemReads) -> N
     rig.model.touch()
     rig.model.thread_404 |= {(ALPHA, n) for n in (1, 2, 3)}
     reads.clear()
-    budget = Budget(rig, size=190, left=190)
+    budget = Budget(rig, size=170, left=170)  # a thread that is there costs 9 (M05-22)
     rig.transport.limited = budget.meets
     job_id = await enqueue(rig, "sync", budget.now)
     for number in (1, 2):
@@ -219,13 +219,14 @@ async def test_changed_then_deleted(rig: OrgRig, reads: ItemReads, revoked: bool
 
 
 async def test_a_reconcile_over_its_budget(rig: OrgRig, reads: ItemReads) -> None:
-    """Criterion 9. Mutation: the package's own class raised, which hides what was not read."""
+    """Criterion 9. The repository item and one read for the files and the commit fit; the threads
+    do not (M05-22). Mutation: the package's own class raised, which hides what was not read."""
     await rig.sync()
     items = sorted(await rig.live())
     rig.model.repos[ALPHA].teams = []  # a revocation
     kept = await stored(rig, *items)
     reads.clear()
-    budget = Budget(rig, size=5000, left=OWN + 3 * 5 + 1)
+    budget = Budget(rig, size=5000, left=OWN + 2 * 3)
     rig.transport.limited = budget.meets
     job_id = await enqueue(rig, "reconcile", budget.now)
     job = await limited_attempt(rig, budget, job_id)
