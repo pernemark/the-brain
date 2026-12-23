@@ -1,13 +1,17 @@
-"""Giving the event loop its turns (M07-3 decision 10).
+"""Giving the event loop its turns (M07-3 decision 10, M07-9).
 
 An adapter's ``extract`` is a coroutine and the guard's time-out fires only at an ``await``, so
 each adapter awaits :func:`breathe` between slices of at most ``SLICE_BYTES`` characters: the job's
 lease heartbeat keeps running and a time-out stops the work at the next slice.
+
+What follows an adapter has no slices: encoding and decoding a result at the model's bounds take
+seconds, so they run in a thread through :func:`off_loop`.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Protocol
 
 from brain.extraction import line_blocks_calc
@@ -17,6 +21,13 @@ from brain.extraction.line_blocks_calc import Builder, line_slices
 
 async def breathe() -> None:
     await asyncio.sleep(0)
+
+
+async def off_loop[Given, Made](function: Callable[[Given], Made], value: Given) -> Made:
+    """``function(value)`` in a thread, for a pure function whose cost the model's bounds limit.
+    A cancellation propagates at once; the thread cannot be stopped, ends by itself and its
+    result is dropped."""
+    return await asyncio.to_thread(function, value)
 
 
 class LineScanner(Protocol):

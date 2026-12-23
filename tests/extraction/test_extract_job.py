@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+from types import ModuleType
 from uuid import UUID, uuid4
 
 import pytest
@@ -10,7 +12,7 @@ import pytest
 from brain.core import engine, job_registry
 from brain.core.content_store import BlobNotFound, BlobRef, ContentStoreUnavailable
 from brain.core.job_types import InvalidJob
-from brain.extraction import extract_job
+from brain.extraction import extract_job, extractor_guard
 from brain.extraction.document import Document
 from brain.extraction.document_codec import decode, encode
 from brain.extraction.document_policy import ADAPTER_REASONS, GUARD_REASONS
@@ -20,6 +22,7 @@ from brain.extraction.records import EXTRACTION_MEDIA_TYPE, extraction_for, load
 from brain.extraction.result import ExtractionFailure, ExtractionResult
 from brain.testing.fake_content_store import FakeContentStore
 from brain.worker import registry
+from tests.extraction.adapter_support import Held, Turns, bound_document
 from tests.extraction.job_support import (
     OTHER,
     PLAIN,
@@ -435,3 +438,43 @@ async def test_the_job_is_registered_after_a_run(world: World) -> None:
     assert entry.after == job_registry.AFTER_RUN
     assert "extract" in job_registry.build(engine.handlers(env), entries).after_run
     assert world.connect.peak == 0
+
+
+# --- M07-9: the job encodes off the event loop ---------------------------------------------------
+
+
+class Built(Adapter):
+    """Answers with a document built before."""
+
+    def __init__(self, document: Document) -> None:
+        super().__init__()
+        self.document = document
+
+    async def extract(self, request: ExtractionRequest) -> Document:
+        return self.document
+
+
+async def test_the_job_leaves_the_loop_free_while_it_encodes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await world.source()
+    _, revision = await world.add(source, "a")
+    turns = Turns()
+    taken = turns.during(monkeypatch, extract_job, "encode")
+    async with turns.ticking():
+        await world.run(source, Built(bound_document()))
+    assert len(taken) == 1
+    assert taken[0] >= 100
+    assert (await world.links())[revision][0] == "extracted"
+
+
+@pytest.mark.parametrize("module", [extractor_guard, extract_job], ids=["rebuild", "store"])
+async def test_a_job_cancelled_while_encoding_writes_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch, module: ModuleType
+) -> None:
+    source = await world.source()
+    await world.add(source, "a")
+    held = Held(monkeypatch, module, "encode")
+    await held.cancel(asyncio.create_task(world.run(source, Adapter())))
+    assert await world.links() == {}
+    assert await world.rows("SELECT count(*) FROM extractions") == [(0,)]

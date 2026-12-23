@@ -1,7 +1,7 @@
 """A world for the infer job: its own database, the extract job's records and the fake embedder.
 
 Synthetic data only. Documents are the fake extractor's format; explicit claims are written with
-``store.record``.
+``store.record``, and the link job's records directly (:meth:`InferWorld.link_records`).
 """
 
 from __future__ import annotations
@@ -12,10 +12,13 @@ import math
 import struct
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 
+from brain.core.catalog import assets
+from brain.core.catalog.assets import Change
+from brain.core.catalog.revisions import RevisionInput
 from brain.core.embeddings import Embedder
 from brain.extraction.anchor_calc import anchor_text
 from brain.extraction.anchors import LineAnchor
@@ -119,7 +122,46 @@ class InferWorld(World):
     async def extract(self, source: UUID, *adapters: Adapter) -> None:
         await self.run(source, *(adapters or (Adapter(),)))
 
-    async def infer(self, source: UUID, model: Embedder | None) -> None:
+    async def revision(
+        self, source: UUID, name: str, source_revision: str, text: str
+    ) -> tuple[UUID, UUID]:
+        """Make the named source revision current; the same one again reuses its row."""
+        ref = await self.store.put(text_blocks(text), PLAIN)
+        observed = RevisionInput(source_revision, content_hash=ref.content_hash, media_type=PLAIN)
+        change = Change(source, name, "changed", uuid4().hex, path=name, revision=observed)
+        async with self.connect() as conn:
+            done = await assets.apply_change(conn, change)
+        assert done.asset_id is not None
+        assert done.revision_id is not None
+        return done.asset_id, done.revision_id
+
+    async def link_records(self, source: UUID) -> None:
+        """What the link job leaves (M09-8): one record per asset, of its current revision."""
+        current = (
+            "SELECT a.current_revision_id, a.id FROM assets a JOIN asset_revisions r "
+            "ON r.id = a.current_revision_id AND r.crawl_status = 'fetched' "
+            "WHERE a.source_id = %s AND a.deleted_at IS NULL"
+        )
+        for revision_id, asset_id in await self.rows(current, source):
+            await self.execute(
+                "DELETE FROM relationship_links WHERE asset_id = %s AND revision_id <> %s",
+                asset_id,
+                revision_id,
+            )
+            await self.execute(
+                "INSERT INTO relationship_links (revision_id, asset_id, location_digest, "
+                "keys_digest, method_version, truncated) VALUES (%s, %s, %s, %s, 1, false) "
+                "ON CONFLICT (revision_id) DO NOTHING",
+                revision_id,
+                asset_id,
+                "0" * 64,
+                "0" * 64,
+            )
+
+    async def infer(self, source: UUID, model: Embedder | None, *, linked: bool = True) -> None:
+        """One inference run, by default after the link job's records."""
+        if linked:
+            await self.link_records(source)
         handler = infer_job.build_handler(self.env, model)
         await handler(job(source))
 

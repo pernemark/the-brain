@@ -553,10 +553,15 @@ async def test_resume_after_lost_commit(tmp_path: Path, monkeypatch: pytest.Monk
     await built.store.remove("r1001")
     recorder = SyncRecorder()
     recorder.install(monkeypatch)
-    batches = await drain(built.connector, built.source, f"v3:git:1001:{old}:{new}:1")
+    # the Git part is over for this pass (M05-19 decision 4)
+    (rest,) = await drain(built.connector, built.source, f"v3:git:1001:{old}:{new}:1")
+    assert not rest.changes
+    assert recorder.keys() == []
+    batches = await drain(built.connector, built.source)  # the next pass
     assert recorder.keys() == ["r1001"]
     assert batches[0].next_checkpoint == Checkpoint(f"v3:git:1001:-:{new}:0")
     assert summary(flat(batches)) == [
+        ("added", "repo/1001"),
         ("added", fid(1001, b"a.md")),
         ("added", fid(1001, b"b.md")),
         ("added", f"repo/1001/commit/{old}"),

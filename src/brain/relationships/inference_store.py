@@ -1,8 +1,9 @@
 """The SQL of relationship inference (M09-9). Ids, keys, anchors and vectors only; no content.
 
-Every function runs in one short transaction of its own on the given connection and takes no
-access decision. A *target* of an asset is the resolved object asset (``asset:<id>``) or else the
-object key of a relationship it is the subject of, with explicit evidence on its current revision.
+Every function runs in one short transaction of its own on the given connection (a savepoint
+inside the caller's) and takes no access decision. A *target* of an asset is the resolved object
+asset (``asset:<id>``) or else the object key of a relationship it is the subject of, with explicit
+evidence on its current revision.
 """
 
 from __future__ import annotations
@@ -58,6 +59,8 @@ _PENDING = (
     f"FROM ({_ROWS.format(revision='r.id')}) AS mine) AS d "
     "WHERE a.source_id = %(source)s AND a.deleted_at IS NULL "
     "AND (%(after)s::uuid IS NULL OR r.id > %(after)s) "
+    # Only after the link job: until then the revision's explicit evidence is not recorded.
+    "AND EXISTS (SELECT 1 FROM relationship_links l WHERE l.revision_id = r.id) "
     "AND (i.revision_id IS NULL OR i.space_key IS DISTINCT FROM %(space)s "
     "OR i.method_version IS DISTINCT FROM %(version)s "
     "OR i.extraction_id IS DISTINCT FROM x.extraction_id "
@@ -116,6 +119,10 @@ _VECTOR_PAGE = (
     "AND (%(after)s::uuid IS NULL OR v.revision_id > %(after)s) "
     "ORDER BY v.revision_id LIMIT %(limit)s"
 )
+_LINKED = "SELECT 1 FROM relationship_links WHERE revision_id = %s"
+# One ``store.record`` replaces the inferred evidence of every earlier revision of the asset, so
+# their rows say nothing any more. The catalog reuses a revision row when content goes back.
+_FORGET = "DELETE FROM relationship_inferences WHERE asset_id = %s AND revision_id <> %s"
 _PUT_INFERENCE = (
     "INSERT INTO relationship_inferences (revision_id, asset_id, space_key, extraction_id, "
     "targets_digest, method_version) VALUES (%s, %s, %s, %s, %s, %s) "
@@ -140,6 +147,11 @@ async def _fetch(conn: AConn, query: str, params: Any) -> list[tuple[Any, ...]]:
 async def source_enabled(conn: AConn, source_id: UUID) -> bool:
     query = "SELECT 1 FROM sources WHERE id = %s AND enabled"
     return bool(await _fetch(conn, query, (source_id,)))
+
+
+async def linked(conn: AConn, revision_id: UUID) -> bool:
+    """Whether the link job has recorded the revision."""
+    return bool(await _fetch(conn, _LINKED, (revision_id,)))
 
 
 async def pending_page(
@@ -263,4 +275,5 @@ async def put_inference(
         method_version,
     )
     async with conn.transaction():
+        await conn.execute(_FORGET, (subject.asset_id, subject.revision_id))
         await conn.execute(_PUT_INFERENCE, params)
