@@ -4,13 +4,16 @@ resolved to assets across sources (M09-8, D10).
 Level-triggered and idempotent. Every pending current fetched revision of a live asset of the job's
 source is parsed and recorded by one ``store.record``, in one transaction with its parse record,
 which replaces the asset's earlier parse records; then the relationships the run concerns are
-resolved. A refused file is a record, not a failure; a store or database error or a missing blob
-fails the job, which is retried. The job enqueues nothing, and nothing it writes is shown without
-the permission decision of ``traversal.related``.
+resolved. A refused file is a record, not a failure. A revision with a blob that is needed and
+cannot be read is set aside (M09-14): nothing is written for it, so it stays pending, and the run
+goes on and completes. A store that cannot be reached or a database error fails the job, which is
+retried. The job enqueues nothing, and nothing it writes is shown without the permission decision
+of ``traversal.related``.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
@@ -25,6 +28,8 @@ JOB_KIND = "link_relationships"
 JOB_AFTER = extract_job.JOB_KIND
 METHOD_VERSION = 1
 PAGE = 500
+
+_log = logging.getLogger(__name__)
 
 
 async def _link_revision(
@@ -68,7 +73,15 @@ async def _link_source(env: Env, source_id: UUID) -> None:
             limit=PAGE,
         ):
             for pending in page:
-                await _link_revision(env, conn, pending, project_keys, keys_digest)
+                try:
+                    await _link_revision(env, conn, pending, project_keys, keys_digest)
+                except link_parse.SetAsideError as aside:
+                    fields = {
+                        "source_id": str(source_id),
+                        "revision_id": str(pending.revision_id),
+                        "reason": aside.reason,
+                    }
+                    _log.warning("link_parse_set_aside", extra={"fields": fields})
             after = page[-1].revision_id
         await link_resolve.resolve_source(conn, source_id)
 
