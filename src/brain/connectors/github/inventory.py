@@ -4,7 +4,8 @@ For each configured organisation, in configuration order: :func:`check_organisat
 ``GET /orgs/{login}`` and requires its ``id`` to be the configured id (and its ``type``, when
 present, to be exactly ``Organization``), then ``GET /orgs/{login}/repos?type=all&sort=created&
 direction=asc`` is read through ``get_listing``. Creation order puts new repositories at the end,
-so growth during the read shifts nothing. Nothing is cached between calls.
+so growth during the read shifts nothing. This module caches nothing: every call reads everything.
+``changes`` keeps a complete inventory for the rest of its pass (``kept_inventory``).
 
 Fail closed (spec D5): a listing with ``complete`` not exactly ``True`` is
 :class:`ListingIncomplete`, never the last page; gone or denied (a 403 whose rate-limit headers
