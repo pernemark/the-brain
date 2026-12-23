@@ -39,3 +39,15 @@ class RebuildBusy(SearchError):
 
 class EmbeddingsUnavailable(SearchError):
     text = "the embeddings service did not answer for the index"
+
+
+class CodeIndexUnavailable(SearchError):
+    text = "the code index could not be reached"
+
+
+class CodeIndexRejected(SearchError):
+    text = "the code index refused a request or gave an unusable answer"
+
+
+class SpoolFailed(SearchError):
+    text = "a request to the code indexer could not be written"

@@ -153,6 +153,26 @@ class Settings(
     # without credentials, query or fragment. Unset: there is no Tika adapter.
     tika_endpoint: str | None = Field(default=None, repr=False)
 
+    # Code search (M08-5): the base URL of the Zoekt web server (internal network only: it has no
+    # authentication) and the spool directory of its indexer, which only the worker has. Unset: no
+    # code is indexed, and a code search has no result.
+    zoekt_url: str | None = Field(default=None, repr=False)
+    zoekt_spool_dir: Path | None = None
+
+    @field_validator("zoekt_url")
+    @classmethod
+    def _zoekt_url(cls, value: str | None) -> str | None:
+        if value is not None and not endpoint_ok(value):
+            raise ValueError("zoekt_url must be an http or https base URL without credentials")
+        return value
+
+    @field_validator("zoekt_spool_dir")
+    @classmethod
+    def _zoekt_spool_dir(cls, value: Path | None) -> Path | None:
+        if value is not None and not value.is_absolute():
+            raise ValueError("zoekt_spool_dir must be an absolute path")
+        return value
+
     @field_validator("tika_endpoint")
     @classmethod
     def _tika_endpoint(cls, value: str | None) -> str | None:
