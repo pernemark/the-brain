@@ -8,14 +8,13 @@ named ACL grants show in the evidence. Every id is synthetic, every host under `
 from __future__ import annotations
 
 import os
-import stat
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from brain.connectors.files import FileShareConnector, local_proc
+from brain.connectors.files import FileShareConnector
 from brain.core.connector_api import Change, ItemRef, PermissionUnknown
 from tests.connectors.files import support
 from tests.connectors.files.acl_support import acl, acl_supported, set_acl
@@ -24,7 +23,6 @@ from tests.connectors.files.support import Clock, Passes, file_id, is_root, umas
 pytestmark = pytest.mark.anyio
 HOST = "share.test"
 DEFAULT_ATTRIBUTE = "system.posix_acl_default"
-SYNTHETIC_MOUNT = 999_998
 
 
 def _passes(root: Path, clock: Clock) -> Passes:
@@ -203,24 +201,13 @@ async def test_a_default_acl_change_changes_no_file(open_root: Path, clock: Cloc
 async def test_unknown_evidence_is_reported_and_refused(
     open_root: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A seam puts every regular file on a synthetic ``cifs`` mount (the root's own mount is
-    unchanged, so the root guard passes): the file's evidence becomes unknown."""
+    """A seam gives every regular file another access-control mechanism (the root has none, so
+    the root guard passes): the file's evidence becomes unknown while it stays in the share."""
     root = open_root
     write(root, "f.txt").chmod(0o644)
     passes = _passes(root, clock)
     await passes.run()
-    real_mount_id, real_mountinfo = local_proc.mount_id, local_proc.mountinfo
-
-    def mount_id(fd: int) -> int | None:
-        return SYNTHETIC_MOUNT if stat.S_ISREG(os.fstat(fd).st_mode) else real_mount_id(fd)
-
-    def mountinfo() -> str | None:
-        text = real_mountinfo()
-        line = f"{SYNTHETIC_MOUNT} 1 0:99 / /synthetic rw,relatime - cifs synthetic rw\n"
-        return None if text is None else text + line
-
-    monkeypatch.setattr(local_proc, "mount_id", mount_id)
-    monkeypatch.setattr(local_proc, "mountinfo", mountinfo)
+    support.other_mechanism(monkeypatch)
     found = await passes.run(guard=False)
     assert [(c.kind, c.path) for c in found] == [("changed", "f.txt")]
     with pytest.raises(PermissionUnknown):

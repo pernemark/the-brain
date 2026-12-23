@@ -181,13 +181,31 @@ def test_an_item_that_is_written_or_has_no_fetched_content_is_not_checked_again(
 ) -> None:
     given = partial(state, coverage=coverage)
     assert not unconfirmed(None, listing())
-    for status in ("denied", "skipped"):
-        assert not needs_ingest(given(revision_status=status), listing())
-        assert not unconfirmed(given(revision_status=status), listing())
+    assert not needs_ingest(given(revision_status="skipped"), listing())
+    assert not unconfirmed(given(revision_status="skipped"), listing())
     for taken in (
         given(deleted_at=datetime.now(UTC)),
         given(current_revision_id=None, revision_status=None, revision_source=None),
         given(revision_status="failed"),
+        given(last_change="failed"),
+        given(revision_source="r2"),
+        given(path="docs/other.txt"),
+        given(collection="B"),
+    ):
+        assert needs_ingest(taken, listing())
+        assert not unconfirmed(taken, listing())
+    assert not unconfirmed(given(), listing(revision=None))
+
+
+@pytest.mark.parametrize("coverage", [None, *coverage_policy.STATES])
+def test_a_denied_revision_is_checked_again_whatever_its_coverage(coverage: str | None) -> None:
+    """``docs/work/M12-26.md`` decision 1."""
+    given = partial(state, coverage=coverage, revision_status="denied")
+    assert unconfirmed(given(), listing())
+    assert not needs_ingest(given(), listing())
+    assert not unconfirmed(given(), listing("skipped"))
+    for taken in (
+        given(deleted_at=datetime.now(UTC)),
         given(last_change="failed"),
         given(revision_source="r2"),
         given(path="docs/other.txt"),
@@ -528,8 +546,9 @@ async def test_a_rate_limit_leaves_the_item_untouched(
 
 
 async def test_denied_and_skipped_items_are_not_fetched_again(hold: HoldRig) -> None:
-    """Items denied or skipped from the start, and ones whose content is held. Mutation: check
-    ``denied`` and ``skipped`` coverage again."""
+    """Items denied or skipped from the start, and ones whose content is held. Only the item
+    denied from the start is fetched (``docs/work/M12-26.md`` decision 1). Mutation: check
+    ``skipped`` revisions, or ``denied`` and ``skipped`` coverage, again."""
     new_denied, new_skipped = "denied-LIVE-CANARY-8", "skipped-LIVE-CANARY-9"
     for item in (new_denied, new_skipped):
         hold.add(item, "B", "g")
@@ -549,5 +568,8 @@ async def test_denied_and_skipped_items_are_not_fetched_again(hold: HoldRig) -> 
     assert (await hold.rig.current_revision(B1))[1] == "fetched"
     hold.forget_reads()
     await hold.rig.reconcile()
-    assert hold.connector.fetched == []
+    assert hold.connector.fetched == [new_denied]
     assert "unconfirmed" not in await hold.counts()
+    hold.forget_reads()
+    await hold.rig.reconcile()
+    assert hold.connector.fetched == []

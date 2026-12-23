@@ -10,24 +10,22 @@ Synthetic trees only.
 from __future__ import annotations
 
 import os
-import stat
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from brain.connectors.files import local_proc
 from brain.connectors.files.backend import Entry, FileRead, ItemAccess
 from brain.connectors.files.local_backend import LocalBackend
 from brain.testing import services
 from brain.testing.postgres import temporary_database
+from tests.connectors.files import support
 from tests.connectors.files.engine_rig import HOST, files_rig, kinds, replayed
 from tests.connectors.files.support import file_id, umask_zero, write
 from tests.connectors.files.test_permission_changes import can_search_a_closed_directory
 
 pytestmark = pytest.mark.anyio
-SYNTHETIC_MOUNT = 999_996
 
 
 @pytest.fixture
@@ -85,25 +83,12 @@ async def test_a_directory_closed_opened_closed(
 async def test_evidence_unknown_known_unknown(
     engine_url: str, open_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(b): a seam puts regular files on a synthetic ``cifs`` mount while ``untrusted`` is set."""
+    """(b): a seam gives regular files another access-control mechanism while ``untrusted``."""
     root = open_root
     path = _tree(root)
     ext = file_id(path)
     untrusted = [False]
-    real_mount_id, real_mountinfo = local_proc.mount_id, local_proc.mountinfo
-
-    def mount_id(fd: int) -> int | None:
-        if untrusted[0] and stat.S_ISREG(os.fstat(fd).st_mode):
-            return SYNTHETIC_MOUNT
-        return real_mount_id(fd)
-
-    def mountinfo() -> str | None:
-        text = real_mountinfo()
-        line = f"{SYNTHETIC_MOUNT} 1 0:97 / /synthetic rw,relatime - cifs synthetic rw\n"
-        return None if text is None else text + line
-
-    monkeypatch.setattr(local_proc, "mount_id", mount_id)
-    monkeypatch.setattr(local_proc, "mountinfo", mountinfo)
+    support.other_mechanism(monkeypatch, lambda: untrusted[0])
     async with files_rig(engine_url, root, monkeypatch) as rig:
         await rig.sync()
         statuses = []

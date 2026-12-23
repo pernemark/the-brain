@@ -9,7 +9,6 @@ real filesystem, evidence equal to ``access_calc`` of a fresh ``access``, throug
 from __future__ import annotations
 
 import os
-import stat
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -321,15 +320,16 @@ def _line(mount_id: int, fstype: str, options: str = "rw,relatime") -> str:
     return f"{mount_id} 1 0:99 / /synthetic {options} - {fstype} synthetic rw\n"
 
 
-def _file_mount(monkeypatch: pytest.MonkeyPatch, extra_line: str | None) -> None:
-    """The file's descriptor reports the mount :data:`SYNTHETIC_ID`; ``extra_line`` is added to
-    the real ``mountinfo`` (``None``: no line carries it)."""
+def _file_mount(monkeypatch: pytest.MonkeyPatch, root: Path, extra_line: str | None) -> None:
+    """Every descriptor on the root's mount reports the mount :data:`SYNTHETIC_ID`, so the share
+    is one mount still (``docs/work/M04-21.md``); ``extra_line`` is added to the
+    real ``mountinfo`` (``None``: no line carries it)."""
     real_mount_id, real_mountinfo = local_proc.mount_id, local_proc.mountinfo
+    root_mount = support.mount_id_of(root)
 
     def mount_id(fd: int) -> int | None:
-        if stat.S_ISREG(os.fstat(fd).st_mode):
-            return SYNTHETIC_ID
-        return real_mount_id(fd)
+        found = real_mount_id(fd)
+        return SYNTHETIC_ID if found == root_mount else found
 
     def mountinfo() -> str | None:
         text = real_mountinfo()
@@ -354,7 +354,7 @@ async def test_the_file_on_another_mount(
     root: Path, monkeypatch: pytest.MonkeyPatch, line: str | None
 ) -> None:
     src, ref = _granting(root)
-    _file_mount(monkeypatch, line)
+    _file_mount(monkeypatch, root, line)
     await _unknown(src, ref)
 
 
@@ -364,7 +364,7 @@ async def test_the_file_on_another_trusted_mount(
     """The same patch with an ``ext4`` line without ``idmapped`` (or with ``noidmapped-x``) gives
     evidence, so the cases above are refused for their line, not for the patch."""
     src, ref = _granting(root)
-    _file_mount(monkeypatch, _line(SYNTHETIC_ID, "ext4", "rw,noidmapped-x"))
+    _file_mount(monkeypatch, root, _line(SYNTHETIC_ID, "ext4", "rw,noidmapped-x"))
     await _evidence(src, ref)
 
 

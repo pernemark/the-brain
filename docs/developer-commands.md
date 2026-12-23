@@ -268,6 +268,8 @@ must be on the covering root's device and mount (a bind mount of the same filesy
 the root is "root unavailable". **Nested roots:** when the list holds both `/srv` and `/srv/share` and `/srv/share` is a
 separate mount, a root under `/srv/share` is refused, because its covering root is `/srv`. List only the inner root
 (`/srv/share`) for a share on its own mount; a root that is itself a mount point works when it is listed itself.
+**Below the root** (M04-21) a directory or file on another device or mount is listed `other_filesystem` and never read, a bind
+mount of the same filesystem and of a single file included. A mount id the platform cannot read counts as another mount.
 
 ## SMB file shares
 
@@ -1149,7 +1151,7 @@ docker compose down -v                           # stop and delete the stack's d
     ```
 
     This deletes only the index. The `index` job after each source's next sync writes that source again from the catalog and the content
-    store; `docker compose exec worker python -m brain.worker.reindex --source NAME` does it at once. (`rebuild_index rebuild` ends with `IndexRejected` on a secured node for now: see the follow-up in `docs/status.md`.) Never use
+    store; `docker compose exec worker python -m brain.worker.reindex --source NAME` does it at once. Never use
     `docker compose down -v` for this: it deletes every volume.
   - An `index` job that fails with `IndexRejected` on a disk that is over 90 % full: OpenSearch then blocks new indexes. Free some space.
 - The dev stack is for local work only. Its credentials are generated on your machine, and the CI service containers
