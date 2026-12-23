@@ -127,7 +127,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # (docs/work/M09-14.md, amendment on the log guard), rule (d): it changes a leak suite's test.
 # Added flagged the same day from recorded follow-ups: M06-9 and M06-10 (rule (a): when a failed permission
 # read counts as evidence), M12-23 (rule (a): which replayed item gets `error` evidence), M09-15 and M09-16
-# (rule (d): both change M09-11's leak suite). M10-12, M10-13 and M12-24 are not flagged.
+# (rule (d): both change M09-11's leak suite). M10-12, M10-13, M12-24 and M12-27 are not flagged.
 # M12-25, the engine half of M12-20, was split off the same day and keeps its flag, rule (a).
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
