@@ -97,6 +97,7 @@ In one transaction: switch off (content is invisible at once, D13), drop the app
 | M13-11 | #389 | infra: split the connector shard | - | M13-10 |
 | M13-12 | #444 | console: page fixes from the reviews, the credential hint, longer waits for writes (split out of M13-7 on 2026-12-23) | yes | M13-9 |
 | M13-13 | #463 | infra: the console end to end in the running development stack, the milestone's evidence (added 2026-12-23) | yes | M13-8 |
+| M13-14 | #465 | infra: rebalance the test shards after the console's process tests (added 2026-12-23) | - | M13-8, M13-11 |
 
 M12-1 (PR #189) and M12-8 were not merged when this was written. M13-2 to M13-4 and M13-9 do not wait for them. M13-9 was split out of M13-7 on 2026-12-22, when the owner approved the mock-up of the page, and has its own lane, `console`. M13-2 to M13-4 share the lane `core`, so they run one after another.
 
