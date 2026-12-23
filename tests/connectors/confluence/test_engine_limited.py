@@ -123,14 +123,15 @@ async def test_a_limit_in_the_middle_of_a_sync(rig: SiteRig, read: str) -> None:
 
 @pytest.mark.parametrize("read", [FETCH, PERMISSIONS], ids=["fetch", "permissions"])
 async def test_a_limit_in_the_middle_of_a_reconcile(rig: SiteRig, read: str) -> None:
-    """1002 is restricted, so it and 1003 are revoked for staff; 1006 is trashed; 1005 meets the
-    limit. The attachment under 1003 is listed later and is not reached."""
+    """1002 is restricted, so it, 1003 and the attachment under 1003 are revoked for staff; 1006 is
+    trashed; 1005 meets the limit. The items are read in the order of the reconcile before (M05-22):
+    1101 and its attachment come after 1005 and are not reached."""
     await rig.sync()
     await rig.reconcile()
     rig.model.restrict("1002", groups=["devs"])
     rig.model.trash("1006")
     rig.model.edit("1005")
-    reached = ("1001", "1002", "1003")
+    reached = ("1001", "1002", "1003", "att2001", "att2002", "1004")
     untouched = [i for i in ALL_ITEMS if i not in (*reached, "1006")]
     before = {ident: await _state(rig, ident) for ident in untouched}
     limit = From(rig, f"/content/1005{read}")
@@ -139,10 +140,11 @@ async def test_a_limit_in_the_middle_of_a_reconcile(rig: SiteRig, read: str) -> 
     assert caught.value.retry_after == WAIT
     assert limit.late == 0
     assert (await rig.runs())[-1][1] == "failed"
-    for ident in ("1002", "1003"):
+    for ident in ("1002", "1003", "att2001"):
         assert not await rig.visible(ident, STAFF), ident
         assert await rig.visible(ident, DEVS), ident
-    assert await rig.visible("1001", STAFF)
+    for ident in ("1001", "att2002", "1004"):
+        assert await rig.visible(ident, STAFF), ident
     assert {ident: await _state(rig, ident) for ident in untouched} == before
     for ident in untouched:
         assert await rig.visible(ident, STAFF), ident
