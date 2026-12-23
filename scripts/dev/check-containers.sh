@@ -11,7 +11,10 @@
 #   c. with --read-only, the root filesystem is not read-only (HostConfig.ReadonlyRootfs);
 #   d. with --limits, HostConfig.Memory or HostConfig.NanoCpus is not above zero (no memory or CPU limit).
 # The options can be combined.
-# Only variable names are printed, never values. No containers on stdin fails too (fail closed).
+# Only variable names are printed, never values. Fails closed with "no containers to check" when stdin
+# holds no JSON value (no bytes, blank lines) or a value that is no non-empty array, and refuses an
+# entry that is not an object with a Name, a Config and a HostConfig. Several arrays one after the
+# other are each checked.
 set -euo pipefail
 
 require_read_only=false
@@ -31,12 +34,12 @@ done
 # sets such a variable itself; a name goes here only with a comment saying why.
 allow_names='[]'
 
-violations="$(jq -r --argjson readonly "$require_read_only" --argjson limits "$require_limits" --argjson allow "$allow_names" '
+violations="$(jq -rs --argjson readonly "$require_read_only" --argjson limits "$require_limits" --argjson allow "$allow_names" '
   def secretish: test("PASSWORD|PASSWD|PASSPHRASE|PASS($|_)|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY"; "i");
   def file_secret: (.name | test("_FILE$")) and (.value | test("^/run/secrets/[^/]")) and (.value | contains("..") | not);
-  if length == 0 then "no containers to check"
-  else
-    .[] | (.Name | ltrimstr("/")) as $n | . as $c |
+  def container: type == "object" and (.Name | type) == "string" and (.Config | type) == "object"
+    and (.HostConfig | type) == "object";
+  def check: (.Name | ltrimstr("/")) as $n | . as $c |
     (
       [ [($c.NetworkSettings.Ports // {}), ($c.HostConfig.PortBindings // {})][]
         | to_entries[] | .key as $p | (.value // [])[]
@@ -50,7 +53,13 @@ violations="$(jq -r --argjson readonly "$require_read_only" --argjson limits "$r
       + [ if $limits and (($c.HostConfig.Memory // 0) <= 0) then "\($n): no memory limit" else empty end ]
       + [ if $limits and (($c.HostConfig.NanoCpus // 0) <= 0) then "\($n): no CPU limit" else empty end ]
       | unique | .[]
-    )
+    );
+  if length == 0 then "no containers to check"
+  else
+    .[]
+    | if type != "array" or length == 0 then "no containers to check"
+      else .[] | if container then check else "an entry is not a container (no Name, Config or HostConfig)" end
+      end
   end
 ')"
 
