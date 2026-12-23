@@ -1,5 +1,6 @@
 """One ``changes`` batch of the whole connector (``docs/work/M05-4.md`` decision 8, as
-``docs/work/M05-11.md`` decisions 1 and 2 and ``docs/work/M05-19.md`` decisions 2 and 4 amend it).
+``docs/work/M05-11.md`` decisions 1 and 2, ``docs/work/M05-19.md`` decisions 2 and 4 and
+``docs/work/M05-20.md`` decisions 1 and 2 amend it).
 
 Usable repositories (M05-3's rule) in id order; within one repository, its repository change
 (M05-3's form), then its Git part (one checked sync, then, in the next batch, its Git
@@ -29,6 +30,11 @@ one call of ``mirror_sync.sync_checked``, a recovery included, so a batch holds 
 **A gone repository** (M05-19) is still listed while its own record answers 404 or 410. The pass
 goes over it: a sync that finds it gone ends the batch at ``v3:thread:<id>:0``, and at its threads
 it has none. No ``deleted`` is reported; reconcile applies the deletion.
+
+**The inventory** is kept between the batches of a pass (``kept_inventory``). A batch that uses what
+is kept confirms a repository's entry before it reports the repository, at a ``v3:repo:`` resume
+and before the sync of a ``v3:git:`` one. When the entry does not stand it reads the inventory and
+goes on from the same position with it.
 
 **The ``:0`` resume** (M05-11 decision 2) is an ordinary ``v3:git:`` resume and adds no reach:
 it lists only from ``r<id>`` of a repository still usable in this batch's inventory, both named
@@ -68,7 +74,8 @@ from brain.connectors.github import repository_policy as repos
 from brain.connectors.github.git_auth import GitCredentials
 from brain.connectors.github.git_items import GitList, resumed_list, synced_heads
 from brain.connectors.github.git_target_policy import target
-from brain.connectors.github.inventory import Repository, RestApi, inventory
+from brain.connectors.github.inventory import Repository, RestApi
+from brain.connectors.github.kept_inventory import BatchInventory, EntryStale, KeptInventory
 from brain.connectors.github.pass_policy import Position, chained_key, repository_key
 from brain.connectors.github.sync_config_policy import SyncSettings
 from brain.connectors.github.sync_errors import RepositoryGone
@@ -140,6 +147,7 @@ class _Pass:
     client: RestApi
     settings: SyncSettings
     credentials: GitCredentials
+    inventory: BatchInventory
 
     async def repository(
         self, batch: _Batch, repository: Repository, resume: Position | None
@@ -149,10 +157,13 @@ class _Pass:
         if resume is None:
             if not batch.room():
                 return True
+            await self.inventory.confirm(repository)
             reached = checkpoints.repo_checkpoint(repository.id)
             batch.report_state(repository_change(described), reached)
-        if resume is not None and resume.kind == "thread":
+        elif resume.kind == "thread":
             return await self.threads(batch, repository, described.path, resume.number)
+        elif resume.kind == "repo":
+            await self.inventory.confirm(repository)
         if await self.git(batch, repository, resume):
             return True
         return await self.threads(batch, repository, described.path, 0)
@@ -168,6 +179,7 @@ class _Pass:
             listed = await resumed_list(self.source, found, resume.old, resume.new, full=full)
             if listed is not None:
                 return self.git_list(batch, repository.id, listed, resume.count)
+            await self.inventory.confirm(repository)
         if not batch.sync_room():
             return True
         batch.syncs += 1
@@ -206,6 +218,7 @@ class _Pass:
         try:
             listed = await repository_threads(self.client, repository)
         except RepositoryGone:
+            self.inventory.distrust()
             return False
         for thread in listed:
             if thread.id.number <= after:
@@ -255,36 +268,32 @@ async def changes_batch(
     settings: SyncSettings,
     credentials: GitCredentials,
     checkpoint: Checkpoint | None,
+    kept: KeptInventory,
 ) -> ChangeBatch:
     """One batch of the pass from ``checkpoint`` (module docstring)."""
     position = checkpoints.parse(None if checkpoint is None else checkpoint.value)
-    found = await inventory(client, settings)
-    usable = sorted(
-        (
-            repository
-            for repository in found
-            if repos.describe(repository.record, repository.id, settings.web_origin).usable
-        ),
-        key=lambda repository: repository.id,
-    )
+    start = position.kind == "start"
+    usable = BatchInventory(source, client, settings, kept, start=start)
     batch = _Batch(checkpoints.checkpoint_of(position))
-    work = _Pass(source, client, settings, credentials)
-    for repository in usable:
-        resume: Position | None = None
-        if position.kind != "start":
-            if repository.id < position.repository_id:
-                continue
-            if repository.id == position.repository_id:
-                resume = position
-        if await work.repository(batch, repository, resume):
+    work = _Pass(source, client, settings, credentials, usable)
+    lowest = position.repository_id  # 0 at the start
+    reached, complete = checkpoints.START, True
+    while (repository := await usable.at(lowest)) is not None:
+        resume = position if repository.id == position.repository_id else None
+        try:
+            stops = await work.repository(batch, repository, resume)
+        except EntryStale:  # nothing of it is reported: again, from the inventory read now
+            continue
+        if stops:
             reached, complete = batch.checkpoint, False
             break
-    else:
-        reached, complete = checkpoints.START, True
+        lowest = repository.id + 1
     entries: dict[str, KnownItem] = {}
     changes = await chain_keys(source.known, batch.changes, batch.git, batch.states, entries)
     ends = checkpoints.parse(reached)
     if ends.kind != "start":
         entry = entries.get(repos.external_id(ends.repository_id))
         reached = checkpoints.returned_checkpoint(reached, entry)
+    if complete:
+        kept.drop()
     return ChangeBatch(changes, Checkpoint(reached), complete)
