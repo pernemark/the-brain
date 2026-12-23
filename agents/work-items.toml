@@ -1457,3 +1457,13 @@ lane = "console"
 depends = ["M13-1"]
 security_critical = true
 title = "feat(console): static operator console page with sign-in, sources, form and detail"
+
+# From the PR #347 Architect review: the CI job `tests-rest` took up to 22.1 of its 25 minutes.
+[[item]]
+key = "M13-10"
+issue = 359
+lane = "infra"
+# M01-10: the shard map and its check. M13-9: the tests that move.
+depends = ["M01-10", "M13-9"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: run the console page tests in a shard of their own"

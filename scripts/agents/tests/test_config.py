@@ -105,7 +105,8 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # evidence bound to its revision.
 # M13-2 to M13-7 were added flagged on 2026-12-22 (docs/work/M13-plan.md): entered credentials and
 # the operator token (rule (b)), and the operator endpoints and source removal (rule (a)). M13-9, the
-# page split out of M13-7, takes both secrets from the operator (rule (b)).
+# page split out of M13-7, takes both secrets from the operator (rule (b)). M13-10 (a CI shard) is not
+# flagged.
 # Added flagged on 2026-12-23, all rule (a): M04-24 (which evidence a file keeps), M04-25 (cached
 # directory facts are part of the evidence), M05-19 and M05-20 (how repositories are observed as
 # gone, and the inventory their evidence comes from) and M12-16 (a skipped deletion leaves an item
