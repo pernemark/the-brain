@@ -104,7 +104,8 @@ def _looks_secret(key: str) -> bool:
     )
 
 
-def _check_key(key: object, value: object) -> None:
+def check_config_key(key: object, value: object) -> None:
+    """:class:`InvalidInput` for a key, with its value, that no source's ``config`` may hold."""
     if type(key) is not str:
         raise InvalidInput("config keys must be strings")
     if _KEY_CHARS.fullmatch(key) is None:
@@ -122,7 +123,7 @@ def _check_key(key: object, value: object) -> None:
 def _check_config(value: object) -> None:
     if isinstance(value, dict):
         for key, inner in value.items():
-            _check_key(key, inner)
+            check_config_key(key, inner)
             _check_config(inner)
     elif isinstance(value, list):
         for inner in value:

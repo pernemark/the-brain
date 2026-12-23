@@ -33,8 +33,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from brain.core.catalog.errors import InvalidInput
-from brain.core.catalog.sources import REF_SUFFIX
-from brain.core.catalog.sources import _check_key as check_writable_key
+from brain.core.catalog.sources import REF_SUFFIX, check_config_key
 from brain.core.secret_names_policy import is_secret_name
 from brain.core.source_secret_names_policy import field_of, is_foreign
 
@@ -46,7 +45,7 @@ _ANY_NAME: Final = "x"  # a value every writable key accepts, so that only the k
 def _is_refused(key: str) -> bool:
     """True for a key the catalog's writer refuses, by the writer's own rule."""
     try:
-        check_writable_key(key, _ANY_NAME)
+        check_config_key(key, _ANY_NAME)
     except InvalidInput:
         return True
     return False

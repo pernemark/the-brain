@@ -84,7 +84,7 @@ def test_a_value_that_is_no_name_is_null(value: Any) -> None:
 def test_a_pasted_token_in_the_form_of_a_name_is_shown_as_one() -> None:
     """The documented limit: the writer accepts it too."""
     pasted = "SyntheticToken_0123456789"
-    sources._check_key("token_ref", pasted)
+    sources.check_config_key("token_ref", pasted)
     assert shown_settings({"token_ref": pasted}, A) == {"token_ref": pasted}
 
 
@@ -116,7 +116,7 @@ def test_an_object_or_list_under_a_ref_key_shows_only_its_names() -> None:
 )
 def test_the_value_of_a_key_the_writer_refuses_is_null(key: str) -> None:
     with pytest.raises(InvalidInput):
-        sources._check_key(key, "x")
+        sources.check_config_key(key, "x")
     config = {key: "synthetic-value", "in": [{key: {"a": 1, "b_ref": "a_file"}}], "author": "kept"}
     assert shown_settings(config, A) == {
         key: None,
