@@ -178,10 +178,10 @@ ask 200 token POST "/api/sources/$id/approve" "$work/approve.json"
 [ "$(in_worker)" = match ] || die "the worker does not read the approved credential"
 pass "the worker's own reader gives the value once the source is approved, and nothing before"
 
-docker compose exec -T worker python -c '
-import errno, sys
+docker compose exec -T -e "NAME=synthetic-$id" worker python -c '
+import errno, os, sys
 try:
-    open("/data/source-credentials/synthetic", "x")
+    open("/data/source-credentials/" + os.environ["NAME"], "x")
 except OSError as error:
     sys.exit(0 if error.errno == errno.EROFS else str(error.errno))
 sys.exit("created")
