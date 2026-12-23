@@ -1,0 +1,11 @@
+{
+  "request": "POST api/sources",
+  "status": 422,
+  "body": {
+    "error": {
+      "code": "invalid",
+      "field": "connector_type",
+      "message": "This connector type is not registered."
+    }
+  }
+}

@@ -53,6 +53,7 @@ paths = ["tests/core"]
 slug = "rest"
 paths = [
   "tests/api",
+  "tests/console",
   "tests/evaluation",
   "tests/extraction",
   "tests/permissions",

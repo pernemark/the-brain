@@ -405,21 +405,21 @@ async def test_bad_sources_with_bad_credentials_is_401(db_url: str) -> None:
     assert_refused(response, 401, UNAUTHORIZED_BODY)
 
 
-# --- criterion 7: no run-identity route in create_app -------------------------------------------
+# --- criterion 7: the routes of create_app that run as a caller -----------------------------------
 
 
-def test_create_app_has_no_route_that_runs_as_a_caller() -> None:
+def test_create_app_has_no_route_that_runs_as_a_caller_but_the_read_routes() -> None:
     app = create_app(Settings(), {})
     paths = {getattr(route, "path", None) for route in app.routes}
-    assert paths == {"/healthz", "/readyz"}
+    assert paths == {"/healthz", "/readyz", "/related/{asset_id}"}
     for route in app.routes:
         dependant = getattr(route, "dependant", None)
         calls = [] if dependant is None else [dep.call for dep in dependant.dependencies]
         assert run_context not in calls
-        # Nor does any route of create_app read as a caller through read_in_run (M10-1 14).
+        # Only the read routes (M10-5: related) read as a caller through read_in_run.
         endpoint = getattr(route, "endpoint", None)
         names = getattr(getattr(endpoint, "__code__", None), "co_names", ())
-        assert "read_in_run" not in names
+        assert ("read_in_run" in names) == (getattr(route, "path", None) == "/related/{asset_id}")
     assert "read_in_run" not in inspect.getsource(app_module)
 
 

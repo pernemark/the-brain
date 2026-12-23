@@ -1,0 +1,11 @@
+{
+  "request": "PUT api/sources/{id}",
+  "status": 422,
+  "body": {
+    "error": {
+      "code": "invalid",
+      "field": "schedule",
+      "message": "This is not a cron expression."
+    }
+  }
+}
