@@ -652,6 +652,34 @@ brain_ingestion_waiting_age_seconds > 3600                                      
 
 An `incremental` run also records a deletion when a changed item is found gone at fetch.
 
+### Job time and fetched bytes (M12-21)
+
+Per source that is not removed, disabled sources included (a removed source has no sample). Labels: `source_id`,
+`connector_type` and `kind`; the first two families also have `state`, `succeeded` or `failed` (a `dead` job's last
+attempt is `failed`). Values start with the upgrade: earlier jobs were not recorded and earlier runs have 0 bytes.
+
+| Family | Type | Value |
+|---|---|---|
+| `brain_job_attempts_total` | counter | Job attempts that ended; `kind` is the job kind |
+| `brain_job_attempt_seconds_total` | counter | Their time, from the lease to the end (not the wait in the queue) |
+| `brain_sync_fetched_bytes` | gauge | Content bytes fetched by runs started in the run window; `kind` is the run kind |
+
+**What they leave out.**
+
+- An attempt whose lease was lost or expired, or whose worker was cancelled or killed: its end is not known. A worker killed
+  by a heavy item shows as `dead` jobs, not here.
+- A job whose payload names no source, and an attempt whose record could not be written (log `job cost not recorded`).
+- Embedding time on its own: it is inside the job kinds `index` and `infer_relationships`. Extraction is the kind `extract`.
+- Bytes of listings, permission reads and Git transfers, and what the platform stores. The bytes are the length of the content
+  `fetch` returned, also when the batch then rolled back or the store already had it. A killed worker loses what it fetched
+  since the run row was last written.
+- Money, budgets and alerts: these values are their input. The clock is the wall clock, so a step of it makes one attempt
+  too long or too short (never below 0).
+
+```promql
+sum by (source_id) (increase(brain_job_attempt_seconds_total[1d])) / 3600   # worker hours per source and day
+```
+
 ## Operator console (M13-7)
 
 `python -m brain.worker.console` serves the console's page, its API and `/metrics` on the operator listener
@@ -757,8 +785,10 @@ The console process ("Operator console", above) serves these routes: `create_ope
   `name_taken`, or repeating it is no error. `disable` and `DELETE` commit before their answer is read, so they hold although the
   answer is a 503.
 - **Time.** The body, the transactions of a request together, and each use of the credential directory have a limit of their own:
-  `BRAIN_OPERATOR_TIMEOUT_SECONDS` for the first two, 5 seconds for the last. The page waits 30 seconds, so keep that setting at its
-  default of 10 or below.
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` for the first two, 5 seconds for the last. With the defaults the slowest write takes up to 40 seconds.
+  The page waits 60 seconds for a write, 30 for a read and 150 for the connection test, so keep that setting at 15 or below.
+- **A `DELETE` whose answer did not come** holds when it reached the server, and can be repeated: a second one is no error and tries
+  the credential files again.
 - **A volume that hangs while a credential is written** keeps the row of that one source locked, and one database connection, until
   the volume answers: its requests are 503, every other source works, and credentials of other sources cannot be stored
   meanwhile (409 `credential_entry_off`). Restarting the console ends it ("A store that hangs at a stop", above). If the connection dies
@@ -1179,7 +1209,7 @@ The operator console's page is static files in `src/brain/console/` (no Python, 
 the machine through `--remote-debugging-pipe` with the standard library only, against a stub of the API on `127.0.0.1`. They need no service.
 
 ```bash
-uv run pytest tests/console                  # about 2.5 minutes; skipped without Chrome locally, failed in CI
+uv run pytest tests/console                  # about 4 minutes; skipped without Chrome locally, failed in CI
 BRAIN_TEST_CHROME=/path/to/chrome uv run pytest tests/console   # a Chrome or Chromium that is not on PATH
 uv run python -m tests.console.serve         # open the page against the stub: prints its address and a synthetic token
 ```

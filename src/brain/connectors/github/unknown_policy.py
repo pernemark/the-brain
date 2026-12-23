@@ -36,6 +36,7 @@ THREAD = "the GitHub issue or pull request could not be bound to its repository"
 FILES = "the GitHub repository's files are not listed"
 MIRROR = "the GitHub mirror cannot tell whether the file is at the head"
 CHANGED = "the GitHub repository's access facts are not those its listing gave"
+NO_REVISION = "the GitHub item was listed without the revision it was read at"
 
 MESSAGES: tuple[str, ...] = (
     HOST,
@@ -63,6 +64,7 @@ MESSAGES: tuple[str, ...] = (
     FILES,
     MIRROR,
     CHANGED,
+    NO_REVISION,
 )
 
 

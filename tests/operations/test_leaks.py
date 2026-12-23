@@ -25,7 +25,7 @@ from fastapi import FastAPI
 
 from brain.core.log import JsonFormatter
 from brain.core.pipeline_trigger import trigger_key
-from brain.operations import ingestion_metrics
+from brain.operations import cost_metrics, ingestion_metrics
 from tests.operations.support import (
     NOW,
     AConn,
@@ -105,6 +105,7 @@ async def seed(conn: AConn) -> list[str]:
     )
     await run(conn, src, "backfill", "succeeded", NOW - timedelta(hours=2), job_key=marks[11])
     await pipeline_jobs(conn, src, marks)
+    await conn.execute("INSERT INTO job_costs VALUES (%s, 'sync', 'failed', 1, 2)", (src,))
     await operator(conn, description=desc)
     return marks
 
@@ -191,7 +192,7 @@ async def test_no_canary_leaves_through_any_answer_log_or_held_object(
     ]
     assert [a.status_code for a in answers] == [200, 401, 403, 503]
     assert "brain_sync_runs{" in answers[0].text  # the control: the seeded rows are read
-    for family in ingestion_metrics.FAMILIES:  # and the ingestion rows
+    for family in (*ingestion_metrics.FAMILIES, *cost_metrics.FAMILIES):  # and the newer rows
         assert f"{family.name}{{" in answers[0].text
     assert leaked(marks, [response_text(a) for a in answers]) == []
     assert any("InvalidTextRepresentation" in text for text in capture.texts)  # the control

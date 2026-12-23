@@ -1,9 +1,9 @@
 """What the engine reads for one item: its content (stored at once) and its permissions.
 
-``fetch_item`` calls ``fetch``, then ``put`` of the content (always: it never asks ``exists`` to
-skip
-``put``, which also completes a missing ledger row, and passes the connector's media type), and
-returns what the revision needs without the bytes. Which outcome is which (M02-8 3, M02-10 1):
+``fetch_item`` calls ``fetch``, adds the length of the content to the attempt's ``FetchMeter``, then
+``put`` of the content (always: it never asks ``exists`` to skip ``put``, which also completes a
+missing ledger row, and passes the connector's media type), and returns what the revision needs
+without the bytes. Which outcome is which (M02-8 3, M02-10 1):
 
 * ``ItemTooLarge`` (caught before ``ContractViolation``, which it subclasses) is ``skipped`` with
   the reason ``max_item_bytes``;
@@ -63,6 +63,23 @@ class ItemCalls(Protocol):
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence: ...
 
 
+@dataclass
+class FetchMeter:
+    """The bytes one attempt of a run fetched, and how many of them its run row holds (M12-21)."""
+
+    fetched: int = 0
+    written: int = 0
+
+    @property
+    def pending(self) -> int:
+        """What the next write of the run row adds."""
+        return self.fetched - self.written
+
+    def wrote(self, size: int) -> None:
+        """A write that added ``size`` bytes committed."""
+        self.written += size
+
+
 @dataclass(frozen=True)
 class Content:
     """What a stored item says about itself (the bytes are in the store, not here)."""
@@ -108,7 +125,7 @@ def _content(item: FetchedItem, content_hash: str) -> Content:
 
 
 async def fetch_item(
-    connector: ItemCalls, source: Source, ref: ItemRef, store: ContentStore
+    connector: ItemCalls, source: Source, ref: ItemRef, store: ContentStore, meter: FetchMeter
 ) -> Fetch:
     try:
         item = await connector.fetch(source, ref)
@@ -124,6 +141,7 @@ async def fetch_item(
         return Fetch(GONE)
     except ConnectorError as error:
         return Fetch(FAILED, reason=reasons.reason_of(error))
+    meter.fetched += len(item.content)  # before the store: what was fetched counts
     blob = await store.put(item.content, item.media_type)
     if blob.content_hash != item.content_hash:
         raise ContentIntegrityError  # the store holds something else than was sent

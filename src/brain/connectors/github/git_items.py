@@ -1,6 +1,6 @@
 """The Git part of one repository for ``discover`` and ``changes`` (``docs/work/M05-4.md``
 decisions 6, 8 and 9; ``docs/work/M05-10.md`` decisions 1 to 3;
-``docs/work/M05-19.md`` decisions 2 to 4).
+``docs/work/M05-19.md`` decisions 2 to 4; ``docs/work/M05-23.md`` decisions 3 and 4).
 
 - :func:`discovered_git`: the tree marker ``repo/<id>/tree`` (``skipped``, with its reason, at
   M05-3's repository revision) when the repository has a marker; nothing when the checked head is
@@ -27,7 +27,8 @@ window is one ``Mirror.log`` read.
 ``changes`` or the window's ``log``) are markers (the repository's files are not listed); every
 other error raises, so no transient or credential failure shrinks a listing. ``RepositoryGone``
 from a sync propagates from :func:`discovered_git` (``discover`` leaves the repository's items out)
-and ends the Git part, as a marker does, in :func:`synced_heads`.
+and ends the Git part, as a marker does, in :func:`synced_heads`. ``RepositoryDenied`` propagates
+from both.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from brain.connectors.github.git_auth import GitCredentials
 from brain.connectors.github.git_target_policy import INTEGRITY, TOO_MANY, GitTarget
 from brain.connectors.github.inventory import Repository, RestApi
 from brain.connectors.github.mirror_sync import sync_checked
+from brain.connectors.github.sync_config_policy import SyncSettings
 from brain.connectors.github.sync_errors import RepositoryGone
 from brain.connectors.github.tree_listing import discovered, git_list
 from brain.core.connector_api import Change, DiscoveredItem, ItemRef, Mirror, MirrorFailed, Source
@@ -77,12 +79,13 @@ async def discovered_git(
     repository: Repository,
     found: GitTarget | str,
     credentials: GitCredentials,
-    web_origin: str,
+    settings: SyncSettings,
 ) -> list[DiscoveredItem]:
     """The Git part of ``repository`` in ``discover`` (module docstring)."""
+    web_origin = settings.web_origin
     if isinstance(found, str):
         return [marker(repository, web_origin, found)]
-    synced = await sync_checked(source, client, found, credentials)
+    synced = await sync_checked(source, client, found, credentials, settings)
     if isinstance(synced, str):
         return [marker(repository, web_origin, synced)]
     if synced.new is None:
@@ -123,12 +126,16 @@ async def resumed_list(
 
 
 async def synced_heads(
-    source: Source, client: RestApi, found: GitTarget, credentials: GitCredentials
+    source: Source,
+    client: RestApi,
+    found: GitTarget,
+    credentials: GitCredentials,
+    settings: SyncSettings,
 ) -> tuple[str | None, str | None] | None:
     """``(old, new)`` of a new checked sync; None when the sync gave a decision 9 marker or
     found the repository gone."""
     try:
-        synced = await sync_checked(source, client, found, credentials)
+        synced = await sync_checked(source, client, found, credentials, settings)
     except RepositoryGone:
         return None
     if isinstance(synced, str):

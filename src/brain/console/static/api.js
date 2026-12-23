@@ -5,6 +5,7 @@
 // asked), and an answer whose session or view is over is dropped unread (`Dropped`).
 
 const LIMIT = 30_000;
+const WRITE_LIMIT = 60_000;
 const TEST_LIMIT = 150_000;
 const TOKEN = /^[A-Za-z0-9._~+/-]+=*$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -59,6 +60,7 @@ function forget() {
   open.clear();
 }
 
+/** End the session, or without one a sign-in that is under way. */
 export const signOut = forget;
 
 function refusal(status, body) {
@@ -122,9 +124,10 @@ async function exchange(bearer, method, path, body, limit, alive) {
   }
 }
 
-async function request(which, method, path, body, limit = LIMIT) {
+async function request(which, method, path, body, longer = 0) {
   if (!live(which)) throw new Dropped();
   const write = method !== "GET";
+  const limit = longer || (write ? WRITE_LIMIT : LIMIT);
   if (write) writes += 1;
   try {
     const answer = await exchange(token, method, path, body, limit, () => live(which));
