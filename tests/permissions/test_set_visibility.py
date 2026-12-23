@@ -123,9 +123,11 @@ class Recording:
     def __init__(self, inner: AConn) -> None:
         self.inner = inner
         self.sent: list[str] = []
+        self.sizes: list[int] = []
 
     async def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
         self.sent.append(query.decode())
+        self.sizes.append(len(params[-1]))
         return await self.inner.execute(query, params, **options)
 
 
@@ -275,6 +277,27 @@ async def test_the_clock_is_read_once_after_the_rows(aconn: AConn, source: UUID)
     scope = s.scope(source, principals=ALICE)
     assert await whole_sets(conn, ALICE, scope, sets, freshness=HOUR, clock=clock) == {0, 1}
     assert read == [1]
+
+
+async def test_no_statement_has_more_ids_than_a_piece(
+    aconn: AConn, source: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A set that spans pieces is whole only when all of it is visible, and the clock is read after
+    the last piece."""
+    monkeypatch.setattr(set_visibility, "MAX_IDS", 3)
+    hidden = Item(source, (OTHERS,), read_at=MID)
+    sets = await written(aconn, at(source, *[MID] * 5), [*at(source, *[MID] * 4), hidden])
+    conn: Any = Recording(aconn)
+    read: list[int] = []
+
+    def clock() -> datetime:
+        read.append(len(conn.sent))
+        return NOW
+
+    scope = s.scope(source, principals=ALICE)
+    assert await whole_sets(conn, ALICE, scope, sets, freshness=HOUR, clock=clock) == {0}
+    assert conn.sizes == [3, 3, 3, 1]
+    assert read == [4]
 
 
 async def test_the_answer_holds_at_the_time_of_the_call(aconn: AConn, source: UUID) -> None:

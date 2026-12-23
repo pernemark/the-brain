@@ -48,6 +48,10 @@ _GROUPS = (
     "AND r.crawl_status = 'fetched' "
     "GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9"
 )
+# Ids of one statement. A set may span two: its groups are decided apart, and the sizes add up. With
+# 500,000 ids PostgreSQL's parallel plan needed more shared memory than a container has by default
+# (64 MiB), and the statement failed.
+MAX_IDS: Final = 50_000
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 # In place of the ids of a group's assets and evidence. The rule reads whether there is evidence,
 # not which.
@@ -109,7 +113,7 @@ def _all_visible(
             permission_policy.decide(
                 subject, scope, _facts(group, end), now, freshness=freshness
             ).visible
-            for end in (group.earliest, group.latest)
+            for end in {group.earliest, group.latest}  # one, when it is the same time
         )
     except Exception:
         return False
@@ -141,9 +145,14 @@ async def whole_sets(
         return frozenset()
     positions = [index for index, size in given.items() for _ in range(size)]
     wanted = [one for index in given for one in sets[index]]
-    # Not prepared: a plan kept for arrays of any size would expect few ids.
-    cursor = await conn.execute(_GROUPS.encode(), (positions, wanted), prepare=False)
-    groups = [_Group(*row) for row in await cursor.fetchall()]
+    groups: list[_Group] = []
+    for first in range(0, len(wanted), MAX_IDS):
+        piece = slice(first, first + MAX_IDS)
+        # Not prepared: a plan kept for arrays of any size would expect few ids.
+        cursor = await conn.execute(
+            _GROUPS.encode(), (positions[piece], wanted[piece]), prepare=False
+        )
+        groups += [_Group(*row) for row in await cursor.fetchall()]
     now = clock()
     seen: Counter[int] = Counter()
     for group in groups:

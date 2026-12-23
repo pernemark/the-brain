@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from brain.core.migrate import upgrade
-from brain.permissions import evaluator
+from brain.permissions import evaluator, set_visibility
 from brain.permissions.hit_verification import Hit, verify_hits
 from brain.permissions.permission_policy import Reason
 from brain.permissions.scope_policy import EffectiveScope
@@ -132,8 +132,11 @@ def made_set(corpus: Corpus, random_: random.Random, spoils: list[str]) -> list[
     return items
 
 
-@pytest.mark.parametrize("seed", [1, 2, 3])
-async def test_a_set_is_whole_exactly_when_every_hit_is_kept(corpus: Corpus, seed: int) -> None:
+@pytest.mark.parametrize(("seed", "piece"), [(1, set_visibility.MAX_IDS), (2, 7), (3, 1)])
+async def test_a_set_is_whole_exactly_when_every_hit_is_kept(
+    corpus: Corpus, seed: int, piece: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(set_visibility, "MAX_IDS", piece)
     random_ = random.Random(seed)
     names = list(SPOILS) * SETS  # each in turn, so that none is left out
     sets: list[list[Item]] = []
