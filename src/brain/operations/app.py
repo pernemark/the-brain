@@ -1,4 +1,6 @@
-"""The operator app: ``GET /metrics`` for operators and ``GET /healthz`` (M12-1 decisions 1 to 8).
+"""The operator app: ``GET /metrics`` for operators and ``GET /healthz`` (M12-1 decisions 1 to 8),
+and the console's read routes when the composition root passes the connector types (M13-5,
+``brain.operations.console_routes``).
 
 It is its own FastAPI app on its own listener (``python -m brain.operations``), never mounted on
 the caller-facing app, and it imports nothing from ``brain.api`` (``docs/work/M09-1.md`` decision
@@ -34,7 +36,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
@@ -46,6 +48,7 @@ from brain.core.db import Database
 from brain.core.identity import CallerAuthenticator
 from brain.core.log import request_id_var
 from brain.operations import catalog_metrics, operator_access
+from brain.operations.console_routes import ConsoleReads, add_console_routes
 from brain.operations.exposition_calc import render
 from brain.operations.operator_read import ConnectionFactory, OperatorReads
 from brain.operations.read_snapshot import Connection
@@ -182,6 +185,7 @@ def create_operator_app(
     collectors: Sequence[Collector] = (),
     connections: ConnectionFactory | None = None,
     clock: Clock | None = None,
+    connector_types: Collection[str] | None = None,
 ) -> FastAPI:
     """Build the operator app: ``GET /metrics`` (operators only) and ``GET /healthz``.
 
@@ -190,18 +194,24 @@ def create_operator_app(
     only for an operator, inside the scrape. ``connections`` defaults to the app's own pool, opened
     in the lifespan; ``clock`` (UTC) to the system clock. An invalid name in
     ``BRAIN_OPERATOR_IDENTITIES`` raises ``InvalidOperatorIdentities`` here, with fixed text.
+
+    ``connector_types`` turns the console's routes on (M13-5): None leaves exactly the two routes
+    above; the registered types, also an empty collection, add ``GET /api/sources`` and
+    ``GET /api/sources/{id}``. A value that is no type name raises ``InvalidConnectorTypes``.
     """
     pool: _Pool | None = None
     if connections is None:
         pool = _Pool(settings)
         connections = pool.connection
     reads = OperatorReads(settings, authenticator, connections)
-    scrape = _Scrape(settings, reads, collectors, clock or _utc_now)
+    clock = clock or _utc_now
+    scrape = _Scrape(settings, reads, collectors, clock)
     app = FastAPI(
         title="The Brain operator",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        redirect_slashes=False,  # a redirect repeats the request's Host
         lifespan=None if pool is None else pool.lifespan,
     )
 
@@ -234,5 +244,8 @@ def create_operator_app(
     async def metrics(request: Request) -> Response:
         body = await scrape.metrics(request.headers.getlist("authorization"))
         return Response(body, media_type=CONTENT_TYPE)
+
+    if connector_types is not None:
+        add_console_routes(app, ConsoleReads(settings, reads, connector_types, clock))
 
     return app

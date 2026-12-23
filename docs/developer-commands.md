@@ -436,7 +436,7 @@ its pooled connection (M12-10). Settings:
 ## Operator metrics
 
 The operator app (`brain.operations`, M12-1) is a separate app on its own listener. It serves `GET /metrics` (Prometheus text
-format 0.0.4) and `GET /healthz`, nothing else. Settings:
+format 0.0.4) and `GET /healthz`, nothing else (the console routes, below, only when a process passes the connector types). Settings:
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -464,6 +464,36 @@ curl -H "Authorization: Bearer <token>" http://127.0.0.1:8081/metrics
 - **What is exported.** Source ids, connector types, run kinds and statuses, job kinds and states, counts, ages and the scrape
   duration. Never a source's name, a configuration value, an error class (other than the count of abandoned runs) or any
   item, content or permission data.
+
+## Console API (M13-5)
+
+The operator app also has the console's two read routes when it is built with `create_operator_app(..., connector_types=...)`:
+
+| Route | Answer |
+|---|---|
+| `GET /api/sources` | Every source, removed ones too, with its state, next runs, credential state and latest runs |
+| `GET /api/sources/{id}` | One source with its settings, references and newest 50 runs; 404 for any other value |
+
+- **No process serves them yet.** `python -m brain.operations` passes no types and keeps its two routes; the console's process is
+  M13-7. The writes are M13-6. The JSON is in `docs/work/M13-9.md` (decisions 23 and 24), and the tests check every answer against it.
+- **Who may call them.** Operators only, through the same check as `/metrics`: the same 401, 403 and 503, and
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` bounds the catalog read. The 404 is given only after the check. Nothing is cached.
+- **Names, never values.** A credential entered in the console is shown as `console:<field>`, a reserved name that is not the
+  source's own as `console:(not usable)`, and a file the operator placed by its name.
+- **Settings the catalog would refuse** can only be in a row written with SQL. A value under a `*_ref` key that is no secret name,
+  and any value under a key such as `password`, is shown as null. **A limit:** a token of only letters, digits, `_`, `.` and `-`
+  pasted under a `*_ref` key has the form of a name. The catalog accepts it, and operators see it as the name of a placed file.
+  Replace it, and rotate the token at its source.
+- **Credential state** is the first that applies: `not_needed`, `missing`, `outdated`, `unapproved`, `ready`. It does not say that
+  a placed file exists. A platform secret's name (`database_password`) can never be approved: the state stays `unapproved`, or is
+  `outdated` first when the source was approved for other settings.
+- **`BRAIN_SOURCE_SECRETS_DIR` unset, unusable or too slow** (5 seconds): the routes still answer, with `credential_entry` false
+  and a source with an entered credential `missing`. When it is set but could not be read, `credential directory not readable` is
+  logged with the class name, and `credentials_left` of a removed source is true, since nothing proves that the files are gone.
+- **Before you unset the directory, delete the files in it.** Without the setting the platform looks nowhere, so `credentials_left` is
+  false although files may remain.
+- **A hung directory** (a dead mount) holds one thread of the process, and later requests wait at most 5 seconds each. At shutdown a
+  waiting request is answered within that time and the process then ends without waiting for the thread.
 
 ## Retiring a collection
 
