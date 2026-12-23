@@ -64,7 +64,7 @@ def teams(*ids: int, host: str = "github.com") -> list[str]:
 
 async def test_private_users_and_nested_teams() -> None:
     built = run(fixture("private_repository.json"))
-    evidence = await built.connector.permissions(built.source, ref(1001))
+    evidence = await built.connector.permissions(built.source, ref(1001, built))
     assert built.urls() == [
         f"{API}/repositories/1001",
         f"{API}/repositories/1001/collaborators?affiliation=all&per_page=100",
@@ -81,7 +81,7 @@ async def test_private_users_and_nested_teams() -> None:
 async def test_internal_adds_org_members() -> None:
     value = record(1001, visibility="internal", private=True)
     built = run(permission_exchanges(1001, value, [collaborator(7)], []))
-    evidence = await built.connector.permissions(built.source, ref(1001))
+    evidence = await built.connector.permissions(built.source, ref(1001, built))
     assert evidence.principal_strings() == sorted(["github:org-members/github.com/500", *users(7)])
 
 
@@ -92,7 +92,7 @@ async def test_public_reads_no_listing(api: str, host: str, anonymous: bool) -> 
         [ok(repo_url(1001, api), record(1001, visibility="public"))],
         settings=config(api_url=api, anonymous_public=anonymous),
     )
-    evidence = await built.connector.permissions(built.source, ref(1001))
+    evidence = await built.connector.permissions(built.source, ref(1001, built))
     expected = PUBLIC if anonymous else f"github:instance-users/{host}"
     assert evidence.principal_strings() == [expected]
     assert built.urls() == [repo_url(1001, api)]
@@ -102,25 +102,27 @@ async def test_public_reads_no_listing(api: str, host: str, anonymous: bool) -> 
 async def test_disabled_reads_no_listing(visibility: str) -> None:
     value = record(1001, visibility=visibility, disabled=True)
     built = run([ok(repo_url(1001), value)])
-    evidence = await built.connector.permissions(built.source, ref(1001))
+    evidence = await built.connector.permissions(built.source, ref(1001, built))
     assert evidence.principal_strings() == []
     assert built.urls() == [repo_url(1001)]
 
 
 async def test_tree_only_with_teams() -> None:
     built = run(permission_exchanges(1001, record(1001), [collaborator(7)], []))
-    evidence = await built.connector.permissions(built.source, ref(1001))
+    evidence = await built.connector.permissions(built.source, ref(1001, built))
     assert evidence.principal_strings() == users(7)
     assert built.urls() == [repo_url(1001), collaborators_url(1001), teams_url(1001)]
     # A team without read still needs the tree (it is checked against it).
     built = run(permission_exchanges(1001, record(1001), [], [repo_team(20, pull=False)], TREE))
-    assert (await built.connector.permissions(built.source, ref(1001))).principal_strings() == []
+    assert (
+        await built.connector.permissions(built.source, ref(1001, built))
+    ).principal_strings() == []
     assert built.urls()[-1] == tree_url()
 
 
 async def test_read_at_before_first_request() -> None:
     built = run(fixture("private_repository.json"))
-    evidence = await built.connector.permissions(built.source, ref(1001))
+    evidence = await built.connector.permissions(built.source, ref(1001, built))
     assert built.ticks.calls == 1
     assert built.ticks.log == [0]  # no request asked before the clock was read
     assert evidence.read_at == START
@@ -139,7 +141,7 @@ async def test_read_at_before_first_request() -> None:
 async def _unknown(exchanges: list[Exchange], message: str | None = None) -> Any:
     built = run(exchanges)
     with pytest.raises(PermissionUnknown) as raised:
-        await built.connector.permissions(built.source, ref(1001))
+        await built.connector.permissions(built.source, ref(1001, built))
     if message is not None:
         assert str(raised.value) == message
     assert raised.value.__cause__ is None
@@ -202,10 +204,10 @@ async def test_repository_gone_and_denied(status: int) -> None:
     built = run([answer(repo_url(1001), status)])
     expected = ItemDenied if status == 403 else ItemGone
     with pytest.raises(expected):
-        await built.connector.permissions(built.source, ref(1001))
+        await built.connector.permissions(built.source, ref(1001, built))
     dropped = run([answer(repo_url(1001), 403, DROPPED_LIMIT)])
     with pytest.raises(ItemDenied):
-        await dropped.connector.permissions(dropped.source, ref(1001))
+        await dropped.connector.permissions(dropped.source, ref(1001, dropped))
 
 
 def _failing(where: str, failure: Exchange) -> list[Exchange]:
@@ -256,10 +258,10 @@ async def test_operational_errors_propagate(where: str) -> None:
 
     built = run(failing(answer(url, 403, reset)))
     with pytest.raises(RateLimited):
-        await built.connector.permissions(built.source, ref(1001))
+        await built.connector.permissions(built.source, ref(1001, built))
     built = run(failing(answer(url, 503, times=3)))
     with pytest.raises(ApiUnavailable):
-        await built.connector.permissions(built.source, ref(1001))
+        await built.connector.permissions(built.source, ref(1001, built))
 
 
 @pytest.mark.parametrize(

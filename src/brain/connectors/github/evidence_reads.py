@@ -1,8 +1,8 @@
 """The permission evidence read of one repository (``docs/work/M05-3.md`` decision 9).
 
 :func:`repository_permissions` is the one function that gathers a repository's evidence from
-GitHub; M05-4 and M05-8 reuse it unchanged, and M05-13 adds only the optional ``presence`` step
-(3), which reads no REST. The order is fixed:
+GitHub; M05-4 and M05-8 reuse it unchanged. M05-13 adds the optional ``presence`` step (3) and
+M05-18 the optional ``listed`` step (4); neither reads REST. The order is fixed:
 
 1. ``read_at = now()``, before the first request;
 2. ``GET /repositories/{id}`` without an ETag: gone and denied propagate (both hide the item); an
@@ -11,11 +11,14 @@ GitHub; M05-4 and M05-8 reuse it unchanged, and M05-13 adds only the optional ``
 3. for a ``file`` or ``file-sha256`` id only (``presence`` given), the read-only mirror check of
    ``presence_reads`` on this same record: absent is ``ItemGone``, cannot tell is unknown, both
    before any listing is read (``docs/work/M05-13.md`` decision 2);
-4. only when ``private`` is exactly ``True`` and ``disabled`` exactly ``False``:
+4. for a ``repo`` id only (``listed`` given), the ref's revision must state the access facts of
+   this same record (``repository_policy.states_access``): other facts, or no revision, is unknown
+   before any listing is read, and nothing is read again (``docs/work/M05-18.md`` decision 2);
+5. only when ``private`` is exactly ``True`` and ``disabled`` exactly ``False``:
    ``GET /repositories/{id}/collaborators?affiliation=all`` and ``GET /repositories/{id}/teams``,
    every page; when the teams listing has an entry, the organisation check by id
    (``inventory.check_organisation``) and then ``GET /orgs/{login}/teams`` as the team tree;
-5. every ``Listing`` goes to M05-1's :func:`repository_evidence` exactly as the client returned it.
+6. every ``Listing`` goes to M05-1's :func:`repository_evidence` exactly as the client returned it.
 
 Gone, denied and ``ApiError`` after the record, a scope mismatch and a ``NotModified`` are
 :class:`PermissionUnknown` (fixed text, raised outside the ``except`` block). Operational errors
@@ -28,6 +31,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime
 
+from brain.connectors.github import repository_policy as repos
 from brain.connectors.github import unknown_policy as fail
 from brain.connectors.github.evidence_policy import repository_evidence
 from brain.connectors.github.inventory import RestApi, check_organisation
@@ -38,7 +42,7 @@ from brain.connectors.github.rest_errors import ApiError
 from brain.connectors.github.rest_values import ApiObject
 from brain.connectors.github.sync_config_policy import Organisation, SyncSettings
 from brain.connectors.github.sync_errors import ScopeMismatch
-from brain.core.connector_api import ItemDenied, ItemGone, PermissionEvidence
+from brain.core.connector_api import ItemDenied, ItemGone, ItemRef, PermissionEvidence
 
 AFFILIATION_ALL = (("affiliation", "all"),)
 
@@ -93,6 +97,7 @@ async def repository_permissions(
     *,
     now: Callable[[], datetime],
     presence: Presence | None = None,
+    listed: ItemRef | None = None,
 ) -> PermissionEvidence:
     """The evidence of repository ``repository_id`` as read now (module docstring)."""
     read_at = now()
@@ -106,6 +111,8 @@ async def repository_permissions(
     assert type(record) is dict  # for the type checker: _owner refused anything else
     if presence is not None:
         await check_presence(presence, record, settings.web_origin)
+    if listed is not None and not repos.states_access(listed.source_revision, record):
+        raise fail.unknown(fail.CHANGED)
     if record.get("private") is True and record.get("disabled") is False:
         unreadable = False
         try:

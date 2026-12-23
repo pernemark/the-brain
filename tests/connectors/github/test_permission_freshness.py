@@ -91,7 +91,7 @@ CASES: dict[str, Any] = {
 async def test_incomplete_listing_unknown(where: str, case: Any) -> None:
     built = run(_paged(where, case(where)))
     with pytest.raises(PermissionUnknown) as raised:
-        await built.connector.permissions(built.source, ref(1001))
+        await built.connector.permissions(built.source, ref(1001, built))
     assert str(raised.value) == fail.LISTING
     assert URLS[where](1001, page=2) in built.urls()
 
@@ -111,8 +111,9 @@ async def test_incomplete_listing_unknown_page_1002(where: str) -> None:
     }[where]
     listings[key] = Listing(listings[key].entries, False)
     objects = {("repositories", 1001): record(1001), ("orgs", ORG): org_object()}
+    stub = StubClient(objects, listings)
     with pytest.raises(PermissionUnknown) as raised:
-        await stub_connector(StubClient(objects, listings)).permissions(stub_source(), ref(1001))
+        await stub_connector(stub).permissions(stub_source(), ref(1001, stub))
     assert str(raised.value) == fail.LISTING
 
 
@@ -136,7 +137,7 @@ async def test_listings_passed_unchanged(monkeypatch: pytest.MonkeyPatch) -> Non
             ("orgs", ORG, "teams"): tree,
         },
     )
-    await stub_connector(stub).permissions(stub_source(), ref(1001))
+    await stub_connector(stub).permissions(stub_source(), ref(1001, stub))
     assert given["collaborators"] is collaborators
     assert given["teams"] is teams
     assert type(given["team_tree"]) is TeamTree
@@ -184,7 +185,7 @@ async def test_no_conditional_requests() -> None:
     built = run(exchanges)
     connector, source = built.connector, built.source
     for _ in range(2):
-        await connector.permissions(source, ref(1001))
+        await connector.permissions(source, ref(1001, built))
     for _ in range(2):
         await connector.fetch(source, ref(1001))
     for _ in range(2):
@@ -201,8 +202,8 @@ async def test_no_cache_between_calls() -> None:
     first = _state(record(1001), [[collaborator(7), collaborator(8)]], [], etag=ETAG)
     second = _state(record(1001), [[collaborator(7)]], [], etag=ETAG)
     built = run([*first, *second])
-    one = await built.connector.permissions(built.source, ref(1001))
-    two = await built.connector.permissions(built.source, ref(1001))
+    one = await built.connector.permissions(built.source, ref(1001, built))
+    two = await built.connector.permissions(built.source, ref(1001, built))
     assert "github:user/github.com/8" in one.principal_strings()
     assert "github:user/github.com/8" not in two.principal_strings()
     assert two.read_at > one.read_at
@@ -259,8 +260,8 @@ async def test_revoked_between_calls(
     first: list[Exchange], second: list[Exchange], principal: str
 ) -> None:
     built = run([*first, *second])
-    one = await built.connector.permissions(built.source, ref(1001))
-    two = await built.connector.permissions(built.source, ref(1001))
+    one = await built.connector.permissions(built.source, ref(1001, built))
+    two = await built.connector.permissions(built.source, ref(1001, built))
     assert principal in one.principal_strings()
     assert principal not in two.principal_strings()
     built.transport.assert_all_used()

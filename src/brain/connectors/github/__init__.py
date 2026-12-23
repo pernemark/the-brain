@@ -51,7 +51,8 @@ checked heads (``tree_listing``, ``git_items``), with ``git:<object id>`` revisi
 (``git_path_policy``); ``changes`` is one ``v3`` pass (``changes_pass``, ``pass_policy``) of at
 most :data:`CHANGES_PER_BATCH` changes and :data:`SYNCS_PER_BATCH` syncs; ``fetch`` serves a file
 only at the revision it was given (``item_fetch``); ``permissions`` gives every known id form its
-own repository's evidence (``item_ids_policy``).
+own repository's evidence (``item_ids_policy``). A repository item is served, and its evidence
+known, only while the record read has the access facts its revision states (M05-18).
 
 Issues and pull requests (M05-8): ``repo/<id>/issue/<n>`` and ``repo/<id>/pull/<n>``
 (``thread_policy``), listed from every page of the repository's issues and pulls listings, at most
