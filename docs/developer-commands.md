@@ -718,9 +718,9 @@ docker compose down -v                           # stop and delete the stack's d
 ```
 
 - `make-dev-secrets.sh` creates `secrets/postgres_password`, `s3_access_key`, `s3_secret_key`, `s3_config.json` and
-  `smb_password` (the one login account of the Samba stand-in; 32 random alphanumeric characters; mode 0600, directory 0700) and keeps any file that already exists. Delete a file to rotate it. It prints nothing
+  `smb_password` (the one login account of the Samba stand-in; 32 random alphanumeric characters; mode 0600, directory 0700) and the four `opensearch_*` files (mode 0444; see "The search index" below), and keeps any file that already exists. Delete a file to rotate it. It prints nothing
   secret. Compose mounts these as `secrets:` files under `/run/secrets` (`brain` sees `postgres_password` as
-  `database_password`). It never writes through a symlink: if `secrets/` or one of the five files is a symlink (or not a
+  `database_password`). It never writes through a symlink: if `secrets/` or one of these files is a symlink (or not a
   regular file) it exits non-zero naming the path, before writing anything, and leaves the link alone; new files are written
   to a temporary file in `secrets/` and renamed into place. Delete the link yourself if you want the script to create a file there.
 - Compose does not change the owner of a mounted file, so `brain` runs as your own user ID (`BRAIN_UID`, group 0).
@@ -732,8 +732,8 @@ docker compose down -v                           # stop and delete the stack's d
   content store bucket and exits 0; `brain` starts after it. `migrate` is a one-shot that runs `python -m brain.core.migrate upgrade`
   from the image (idempotent) and exits 0.
 - `worker` (M08-10) is `python -m brain.worker` from the same image, user, read-only root and secrets as `brain`, with no published
-  port and only `BRAIN_DATABASE_HOST`, `BRAIN_CONTENT_STORE_ENDPOINT`, `BRAIN_TIKA_ENDPOINT`, `BRAIN_GIT_MIRROR_DIR`, `BRAIN_ZOEKT_URL` and `BRAIN_ZOEKT_SPOOL_DIR` set. It starts
-  after `postgres`, `s3` and `tika` are healthy and `s3-init`, `migrate`, `spool-init` and `git-mirrors-init` exited 0. Its healthcheck checks that PID 1 is `python -m brain.worker` (it has no HTTP
+  port and only `BRAIN_DATABASE_HOST`, `BRAIN_CONTENT_STORE_ENDPOINT`, `BRAIN_TIKA_ENDPOINT`, `BRAIN_GIT_MIRROR_DIR`, `BRAIN_ZOEKT_URL`, `BRAIN_ZOEKT_SPOOL_DIR`, `BRAIN_SEARCH_URL`, `BRAIN_SEARCH_USERNAME` and `BRAIN_SEARCH_CA_FILE` set. It starts
+  after `postgres`, `opensearch`, `s3` and `tika` are healthy and `s3-init`, `migrate`, `spool-init` and `git-mirrors-init` exited 0. Its healthcheck checks that PID 1 is `python -m brain.worker` (it has no HTTP
   endpoint; readiness through the job heartbeat is M12's); a worker that refuses to start exits 2, so `up --wait` fails.
 - **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker` only, at `/data/git-mirrors`, and
   `BRAIN_GIT_MIRROR_DIR=/data/git-mirrors` points the mirror store there (the GitHub connector and the code index job use it). The
@@ -768,12 +768,46 @@ docker compose down -v                           # stop and delete the stack's d
   image's user plus group 0 (`group_add`), so it reads and deletes the worker's group-0 files. Only `spool-init`, `worker` and
   `zoekt-indexer` mount the spool; only `zoekt-indexer` and the `zoekt-index` tool write the index (`zoekt` mounts it read-only).
   `docker compose logs zoekt-indexer` shows what it did.
-  `brain` 8000; `postgres` 16 on 5432 (user `brain`, database `brain`); `opensearch` 3.x single node on 9200 with the
-  security plugin off (acceptable only because it is loopback-only); `s3` (SeaweedFS) on 8333. Each has a
+  `brain` 8000; `postgres` 16 on 5432 (user `brain`, database `brain`); `opensearch` 3.x single node, no published
+  port (see "The search index" below); `s3` (SeaweedFS) on 8333. Each has a
   healthcheck and `brain` starts only when the other three are healthy. `samba`, `tika` and `zoekt` (below) start with the
   rest but nothing depends on them yet. The licence (Apache-2.0) and maintenance statements about
   SeaweedFS, and the reasons against MinIO, are as understood when this was written, not re-verified; re-check them before anyone
   relies on them (for example before production, M12).
+- **The search index** (M08-17). `opensearch` runs with its security plugin on and TLS on 9200, and publishes no port. `worker` and
+  `brain` reach it at `https://opensearch:9200` as the user `admin`, with the CA certificate and the password as mounted files. M08-18
+  defines a smaller role. The node has no other account: the image's demo installer, which adds six accounts whose password
+  is their name, never runs, and the healthcheck passes only when `admin` can log in and is the node's one account.
+
+  | File in `secrets/` | Mode | Mounted in |
+  |---|---|---|
+  | `opensearch_password` | 0444 | `opensearch`, `worker`, `brain` |
+  | `opensearch_ca.pem` | 0444 | `opensearch`, `worker`, `brain` |
+  | `opensearch_server.pem` (names `opensearch`, `localhost`, `127.0.0.1`; 365 days) | 0444 | `opensearch` |
+  | `opensearch_server_key.pem` | 0444 | `opensearch` |
+
+  They are 0444 because the image reads them as its own user; the 0700 directory `secrets/` keeps other users of the machine out. The CA's
+  private key is not kept. `make-dev-secrets.sh` needs `openssl`. **In a checkout from before M08-17, run it again** before the next `up`: it
+  adds these files and keeps the others.
+  - **New certificates.** The script makes the three certificate files again when one is missing, they do not fit together, or they end
+    within 30 days. Compose does not recreate a container because only a secret's file changed, so then run
+    `BRAIN_UID=$(id -u) docker compose up -d --wait --force-recreate opensearch worker brain`.
+  - **A volume of the plain node** (from before M08-17) works: the first secured start adds the accounts and keeps the indexes.
+  - **A new password, or an unhealthy `opensearch`.** The accounts are stored in the volume `<project>_opensearch-data` at the first secured
+    start, and later starts use those. So after a new `opensearch_password` the node answers 401 and stays unhealthy. The same holds for a
+    volume with any other account in it, such as one that was once secured with the demo accounts. A restart or a new container does not
+    help, and such a volume must not stay in use, because its demo passwords are public: **remove the volume.**
+
+    ```bash
+    docker compose rm --stop --force opensearch
+    docker volume rm brain_opensearch-data        # <project>_opensearch-data
+    BRAIN_UID=$(id -u) docker compose up -d --wait --force-recreate opensearch worker brain
+    ```
+
+    This deletes only the index. The `index` job after each source's next sync writes that source again from the catalog and the content
+    store. (`rebuild_index rebuild` ends with `IndexRejected` on a secured node for now: see the follow-up in `docs/status.md`.) Never use
+    `docker compose down -v` for this: it deletes every volume.
+  - An `index` job that fails with `IndexRejected` on a disk that is over 90 % full: OpenSearch then blocks new indexes. Free some space.
 - The dev stack is for local work only. Its credentials are generated on your machine, and the CI service containers
   use different, fixed synthetic ones.
 - Troubleshooting (issue #30): if `up` failed with "address already in use" for a published port, free the port, then run
@@ -799,6 +833,7 @@ docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh --limit
 scripts/dev/check-build-context.sh                                       # the build context holds no secrets/ or .env* file
 scripts/dev/smoke-zoekt-indexer.sh                                       # the running stack: a synthetic request indexed, found, removed
 scripts/dev/smoke-git-mirrors.sh                                         # the running stack: the mirror volume, a synthetic sync, the init's refusals
+scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
 ```
 
 `compose-config.sh` is `docker compose --profile '*' config` of the repository (set `COMPOSE_FILE` for other files): every
@@ -836,14 +871,16 @@ and never a value, when any service has an image without an exact version tag or
 listed in the script), a published port not on `127.0.0.1`, `privileged`, `volumes_from`, `devices`, a `host`, `service:` or `container:` value of `pid`, `ipc`, `network_mode`, `userns_mode`, `uts` or `cgroup`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
 `/run/secrets` is allowed), a `-full` image tag (Tika's OCR and GIS extras), a capability added outside the list in the script (only `samba` adds `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`, and `git-mirrors-init` adds `CHOWN` and `FOWNER`), or, for the
 hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, or a writable root file system (the services that are read-only in `compose.yaml`); or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit.
-It also holds three **allowlists** (M08-10 decision 6), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`. A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). The mount table and the key sets name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every secret file is directly under `secrets/`. **A new service, mount or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
+It also holds **allowlists** (M08-10 decision 6, M08-17 decision 5), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`. A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). Each service's secrets must be exactly its row of the secrets table (source and target; no `mode`, `uid` or `gid`), so the server key of `opensearch` cannot reach another service. The mount table, the key sets and the secrets table name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every top-level secret is in the table of secret files and exactly `{name: <project>_<key>, file: secrets/<its file>}`. **A new service, mount, secret or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
 
 **Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika`, `zoekt`, `zoekt-indexer` and `opensearch-secure` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
 fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600), the Zoekt index directory and the indexer's spool (mode 0700), and prints the `BRAIN_TEST_*` variables below. `zoekt` and
 `zoekt-indexer` run as your own user and group there, so what your tests write into the spool and the index is readable and removable by both; the indexer needs no `spool-init` and no image build. On a shared machine, agents use it
 with a suffix of their own instead of `docker compose up` with the default project (which clashes on fixed ports and names), and run `down` when done:
 
-`opensearch-secure` (M08-11; profile `test`, so `docker compose up` never starts it, and it has no port in `compose.yaml`) is the pinned `opensearch` image with the security plugin on
+The plain OpenSearch of the backend tests is `opensearch-plain` (M08-17; profile `test`): security plugin off, plain http on `127.0.0.1:9200`, no volume. `docker compose up` does not start it; naming it does (see "Backend tests against real services").
+
+`opensearch-secure` (M08-11; it has the image's demo accounts, so for tests only; profile `test`, so `docker compose up` never starts it, and it has no port in `compose.yaml`) is the pinned `opensearch` image with the security plugin on
 and TLS on 9200, at most 1.5 GiB and 2 CPUs. The script makes, with `openssl`, a synthetic CA and a certificate for `localhost` and `127.0.0.1`, and a random password for the user `admin`,
 in the same temporary directory (files 0444, because the image runs as its own user; the 0700 directory keeps others out), and removes them on `down`. The password reaches the image through the
 entrypoint, which reads the file, so it is not in `docker inspect`. It starts in about 30 s to 2 minutes, and is the slowest of the services.
@@ -857,7 +894,7 @@ scripts/dev/test-services.sh down mytask           # removes the containers, vol
 
 `smoke-stand-ins.sh` (the behaviour of the three services on the running dev stack: login, write, wrong password, anonymous, guest and SMB1 refused, an NT ACL for a synthetic group set and read back;
 Tika's version and text extraction, no `/pipes`, no fetch header, the heap limits (`scripts/dev/tika/check-jvm-heaps.sh` in the container: every forked JVM, found by its first argument ending in `/java`, has exactly `-Xmx512m`, and at least one exists; the server has `-Xmx256m`); a synthetic Git repository indexed with `zoekt-index` and found through the published port, and an absent identifier not found),
-`check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, every profile included; reports found, not found or check failed per place (a failed command is never "not found"), never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs), `smoke-zoekt-indexer.sh` (the spool is 2770 group 0 in the worker; a synthetic request written in the worker by the M08-5 rule, with group 0, is indexed within 60 s and found in `brain-<uuid>-r<id>` at its snapshot through Zoekt's port, and a `.delete` removes it; `brain` has no `/data/spool`; `zoekt` cannot write `/data/index`) and `smoke-test-services.sh` (two
+`check-secret-leaks.sh` (the generated Samba password, or the secret file given as its argument, is in no tracked file, `docker compose config`, `docker inspect` or log, every profile included; reports found, not found or check failed per place (a failed command is never "not found"), never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs), `smoke-zoekt-indexer.sh` (the spool is 2770 group 0 in the worker; a synthetic request written in the worker by the M08-5 rule, with group 0, is indexed within 60 s and found in `brain-<uuid>-r<id>` at its snapshot through Zoekt's port, and a `.delete` removes it; `brain` has no `/data/spool`; `zoekt` cannot write `/data/index`) and `smoke-test-services.sh` (two
 `test-services.sh` runs at once: different ports, passwords and spools, both answer, each indexer indexes and removes a request the host user writes into its spool, `check-test-env.sh` fails without the spool variable, the password of each `opensearch-secure` is in neither its `docker inspect` nor its log, both leave nothing behind) are the `compose-smoke` steps for these services.
 
 ## Backend test shards in CI (M01-10)
@@ -875,7 +912,7 @@ uv run python -m pytest scripts/dev/test_ci_shards.py -q   # tests of the check
 ## Backend tests against real services
 
 ```bash
-BRAIN_UID=$(id -u) docker compose up -d --wait postgres opensearch s3
+BRAIN_UID=$(id -u) docker compose up -d --wait postgres opensearch-plain s3   # opensearch-plain: 127.0.0.1:9200, plain http
 eval "$(scripts/dev/test-env.sh)" && uv run pytest
 ```
 
