@@ -479,12 +479,12 @@ async def test_a_new_method_version_reinfers_every_subject(
     source, a, b = await _two_methods(world)
     model = embedder()
     await world.infer(source, model)
-    monkeypatch.setattr(infer_job, "METHOD_VERSION", 3)
+    monkeypatch.setattr(infer_job, "METHOD_VERSION", 4)
     await world.infer(source, model)
     for doc in (a, b):
         found = await world.inference(doc[1])
         assert found is not None
-        assert found[3] == 3
+        assert found[3] == 4
 
 
 async def test_no_embedder_removes_embedding_evidence(world: InferWorld) -> None:
