@@ -105,21 +105,24 @@ jobs:
           # The service reads its secrets from files under /run/secrets (the value is not printed).
           docker compose exec -T brain python -c \
             "import pathlib; assert pathlib.Path('/run/secrets/database_password').read_text().strip()"
-      # The one-shots exited 0, the worker started only after `migrate` finished, reads its secrets
-      # from files and logged worker_started (M08-10 criteria 2 and 3).
+      # The one-shots exited 0, the worker and the console (M13-8 criterion 1) started only after
+      # `migrate` finished, the worker reads its secrets from files and logged worker_started (M08-10
+      # criteria 2 and 3).
       - name: One-shots and the worker
         run: |
           set -euo pipefail
           docker compose ps -a
-          for service in migrate s3-init spool-init git-mirrors-init; do
+          for service in migrate s3-init spool-init git-mirrors-init source-credentials-init operator-identity; do
             id="$(docker compose ps -aq "$service")"
             test -n "$id"
             test "$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$id")" = "exited 0"
           done
           finished="$(docker inspect -f '{{.State.FinishedAt}}' "$(docker compose ps -aq migrate)")"
-          started="$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -aq worker)")"
-          echo "migrate finished $finished, worker started $started"
-          test "$(date -d "$started" +%s%N)" -ge "$(date -d "$finished" +%s%N)"
+          for service in worker console; do
+            started="$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -aq "$service")")"
+            echo "migrate finished $finished, $service started $started"
+            test "$(date -d "$started" +%s%N)" -ge "$(date -d "$finished" +%s%N)"
+          done
           docker compose exec -T worker python -c \
             "import pathlib; assert pathlib.Path('/run/secrets/database_password').read_text().strip()"
           docker compose logs --no-color worker | grep -q worker_started
@@ -142,10 +145,15 @@ jobs:
       - name: Zoekt archive indexer
         run: scripts/dev/smoke-zoekt-indexer.sh
       # The Git mirror volume (M08-12 criteria 1 and 2): owner, mode, a sync through the real store
-      # in the worker, mounted by no other running container; the init refuses a link and a file, and
-      # the worker does not start then.
+      # in the worker, mounted by no other running container but the console; the init refuses a link
+      # and a file, and the worker does not start then.
       - name: Git mirror volume
         run: scripts/dev/smoke-git-mirrors.sh
+      # The operator console (M13-8 criteria 1 to 9): access, the entered credential in its volume and in
+      # the worker, who mounts what, the mirrors' locks, a lock-out that survives `up`, the rotation of the
+      # token, clean stops, and no leak of a token (the one before the rotation too) or the credential.
+      - name: Operator console
+        run: scripts/dev/smoke-console.sh
       # The search index (M08-17 criteria 1 and 4 to 7): the secured node and its one account, refusals of
       # wrong settings, who holds the server key, a synthetic document synced, indexed by the running
       # worker and found in `brain` for the granted subject only, also after a restart of the node.
@@ -159,16 +167,18 @@ jobs:
         run: |
           set -euo pipefail
           docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh --limits
-          for service in brain tika zoekt worker zoekt-indexer migrate spool-init git-mirrors-init; do
+          for service in brain tika zoekt worker console zoekt-indexer migrate operator-identity spool-init git-mirrors-init source-credentials-init; do
             docker inspect "$(docker compose ps -aq "$service")" | scripts/dev/check-containers.sh --read-only --limits
           done
-      # The generated Samba and OpenSearch passwords are in no tracked file, `docker compose config`,
-      # `docker inspect` or log. Reports found or not found, never the value.
+      # The generated Samba and OpenSearch passwords and the operator token are in no tracked file,
+      # `docker compose config`, `docker inspect` or log. The token is the one after the rotation;
+      # smoke-console.sh looks for the one before it as well. Reports found or not found, never the value.
       - name: Generated secrets are not leaked
         run: |
           set -euo pipefail
           scripts/dev/check-secret-leaks.sh
           scripts/dev/check-secret-leaks.sh secrets/opensearch_password
+          scripts/dev/check-secret-leaks.sh secrets/operator_token
       # The peak of each service after the steps above is recorded, and none may be at its limit.
       - name: Resource use
         run: |

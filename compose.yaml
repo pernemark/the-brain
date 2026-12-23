@@ -44,9 +44,10 @@
 # write the index: whoever can write either decides the line text code search shows. The mounts of
 # every service are an allowlist in scripts/dev/check-compose-services.sh; a new mount, service or
 # service key needs a reviewed entry there.
-# M08-12 adds the Git mirror volume `git-mirrors` for the `worker` alone: `git-mirrors-init` gives it
-# to the worker's user with mode 0700, and BRAIN_GIT_MIRROR_DIR points the mirror store at it. It holds
-# the history of synced repositories, so no other service mounts it (the indexer gets no group access).
+# M08-12 adds the Git mirror volume `git-mirrors` for `worker` and, since M13-8, `console`:
+# `git-mirrors-init` gives it to their user with mode 0700, and BRAIN_GIT_MIRROR_DIR points the mirror
+# store at it. It holds the history of synced repositories, so no other service mounts it (the indexer
+# gets no group access).
 # M08-11 adds `opensearch-secure`, a second OpenSearch with its security plugin on, for tests only
 # (profile `test`, not started by `up`). It runs only through scripts/dev/test-services.sh, which gives
 # it a synthetic certificate, a random admin password and a loopback port.
@@ -55,9 +56,15 @@
 # key (it is not kept). The plain node that the backend tests use on 127.0.0.1:9200 is `opensearch-plain`
 # (profile `test`, started by its name). Which service gets which secret is an allowlist in
 # scripts/dev/check-compose-services.sh too.
+# M13-8 adds the operator console, `console` (python -m brain.worker.console, same image), on
+# http://127.0.0.1:8081/, its one-shots `operator-identity` and `source-credentials-init`, and the volume
+# `source-credentials`: the credentials an operator types in the console, written by `console` and
+# read-only in `worker`. No other service mounts it, `brain` and the indexer least of all, and no other
+# service gets the secret `operator_token`, which signs the operator in. `down -v` deletes the entered
+# credentials, and a lock-out of the operator with them (docs/developer-commands.md, "Dev stack").
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
 # agents' stacks: the memory limits of the long-running services of the default stack add up to
-# 6400 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
+# 6784 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
 # not slowed down.
 
 name: brain
@@ -176,7 +183,9 @@ services:
   # The worker (M04-12): the scheduler, the job worker and queue maintenance, no published port. Same
   # image, user, hardening and secrets as `brain`. It mounts the spool read-write (it writes the index
   # requests; group 0 and the setgid directory make them group 0, so the indexer can read and delete
-  # them). It alone mounts `git-mirrors` (M08-12), where the mirror store writes. It has no HTTP endpoint, so the healthcheck checks that PID 1 is `python -m brain.worker`;
+  # them). It mounts `git-mirrors` (M08-12), where the mirror store writes, and `source-credentials`
+  # (M13-8) read-only: it reads the credentials entered in the console. BRAIN_SOURCE_SECRETS_DIR names
+  # that directory and holds no secret. It has no HTTP endpoint, so the healthcheck checks that PID 1 is `python -m brain.worker`;
   # readiness through the job heartbeat is M12's. A worker that refuses to start exits 2.
   worker:
     build:
@@ -197,6 +206,7 @@ services:
       BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
       BRAIN_TIKA_ENDPOINT: http://tika:9998
       BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
+      BRAIN_SOURCE_SECRETS_DIR: /data/source-credentials
       BRAIN_ZOEKT_URL: http://zoekt:6070
       BRAIN_ZOEKT_SPOOL_DIR: /data/spool
       BRAIN_SEARCH_URL: https://opensearch:9200
@@ -216,6 +226,7 @@ services:
     volumes:
       - zoekt-spool:/data/spool
       - git-mirrors:/data/git-mirrors
+      - source-credentials:/data/source-credentials:ro
     healthcheck:
       test:
         - CMD
@@ -243,10 +254,171 @@ services:
         condition: service_healthy
       git-mirrors-init:
         condition: service_completed_successfully
+      source-credentials-init:
+        condition: service_completed_successfully
+
+  # The operator console (M13-8): the page, its API and /metrics on http://127.0.0.1:8081/. It signs in
+  # with the token in secrets/operator_token. Same image, user and hardening as `worker`; it leases no
+  # job and gets nothing for the content store, the search index, Tika or Zoekt.
+  # - It listens on 0.0.0.0, since a published port reaches no loopback listener. So the other containers
+  #   of this stack can reach it too, and need the token. Accepted for development; the network policy is
+  #   M12-11's.
+  # - A connection test runs the connector here, with the worker's settings. The settings it needs must be
+  #   equal in both services: scripts/dev/check-compose-services.sh fails when BRAIN_SOURCE_SECRETS_DIR,
+  #   BRAIN_LOCAL_ROOTS, BRAIN_EMBEDDINGS_CREDENTIAL_REF, BRAIN_MAX_ITEM_BYTES, a BRAIN_GIT_* or a
+  #   BRAIN_FETCH_* is set in one of them only, or differently.
+  # - `git-mirrors` is shared with the worker, whose locks are files in it.
+  # - `init`: as PID 1 the process would lose a signal that comes during its imports, and the stop would end
+  #   in a kill. It ends itself at most 9 seconds after a signal, so `stop_grace_period` is 15.
+  # - The healthcheck is liveness only. A missing token, a locked-out operator, a database that went away
+  #   or an unusable volume does not show there: each request answers for it.
+  # - A Compose secret is a mount of one file. A new secrets/operator_token is seen after
+  #   `docker compose restart console`, and deleting the file locks nobody out of a running container.
+  console:
+    build:
+      context: .
+    image: brain:dev
+    init: true
+    user: "${BRAIN_UID:-10001}:0"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["python", "-m", "brain.worker.console"]
+    stop_grace_period: 15s
+    mem_limit: 384m
+    cpus: 1
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      BRAIN_OPERATOR_HTTP_HOST: 0.0.0.0
+      BRAIN_OPERATOR_IDENTITIES: '["operator"]'
+      BRAIN_DATABASE_HOST: postgres
+      BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
+      BRAIN_SOURCE_SECRETS_DIR: /data/source-credentials
+    secrets:
+      - source: postgres_password
+        target: database_password
+      - operator_token
+    volumes:
+      - git-mirrors:/data/git-mirrors
+      - source-credentials:/data/source-credentials
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8081/healthz', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      operator-identity:
+        condition: service_completed_successfully
+      source-credentials-init:
+        condition: service_completed_successfully
+      git-mirrors-init:
+        condition: service_completed_successfully
+
+  # One-shot (M13-8): makes the service identity `operator`, enabled and empty, that the console's token
+  # signs in as. Repeating it is no error. Exactly one refusal is turned into success: the identity is
+  # disabled. Somebody locked the operator out, so this changes nothing, the stack starts, and the console
+  # answers 403. Every other refusal or failure keeps its exit code and the console does not start, for
+  # example on an identity that holds principals or sources. To let the operator in again:
+  #   BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity \
+  #     python -m brain.operations.operator_identity enable operator
+  # It needs the same BRAIN_OPERATOR_IDENTITIES as `console`: a name that is not listed is refused.
+  operator-identity:
+    build:
+      context: .
+    image: brain:dev
+    user: "${BRAIN_UID:-10001}:0"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -u
+        status=0
+        answer="$$(python -m brain.operations.operator_identity add operator --json)" || status=$$?
+        printf '%s\n' "$$answer"
+        case "$$status $$answer" in
+          '3 {'*'"code": "disabled"}')
+            echo "operator-identity: the operator is locked out; nothing was changed. The console refuses the token until 'enable'" >&2
+            exit 0
+            ;;
+        esac
+        exit "$$status"
+    restart: "no"
+    mem_limit: 256m
+    cpus: 1
+    environment:
+      BRAIN_DATABASE_HOST: postgres
+      BRAIN_OPERATOR_IDENTITIES: '["operator"]'
+    secrets:
+      - source: postgres_password
+        target: database_password
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # One-shot, as root (0:0) with only CHOWN and FOWNER (M13-8), made as `git-mirrors-init` below: it gives
+  # the `source-credentials` volume to the console's user (BRAIN_UID), group 0, with mode 2770, and refuses
+  # (exit 1) a mount point that is a link or not a directory, so neither `console` nor `worker` starts on
+  # it. It puts nothing into the volume. 2770 and not 0700, although both run as one user here: a
+  # deployment runs them as two users with a common group, and scripts/dev/smoke-console.sh tries that.
+  source-credentials-init:
+    build:
+      context: .
+    image: brain:dev
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        dir="$$1" uid="$$2"
+        if [ -L "$$dir" ] || [ ! -d "$$dir" ]; then
+          echo "source-credentials-init: the credential root is not a directory" >&2
+          exit 1
+        fi
+        chown "$$uid:0" "$$dir"
+        chmod 2770 "$$dir"
+        if [ "$$(stat -c '%u %g %a %F' "$$dir")" != "$$uid 0 2770 directory" ]; then
+          echo "source-credentials-init: the credential root has not the expected owner and mode" >&2
+          exit 1
+        fi
+      - source-credentials-init
+      - /data/source-credentials
+      - "${BRAIN_UID:-10001}"
+    restart: "no"
+    mem_limit: 32m
+    cpus: 0.5
+    volumes:
+      - source-credentials:/data/source-credentials
 
   # One-shot, as root (0:0) with only CHOWN and FOWNER (M08-12): it gives the `git-mirrors` volume to
-  # the worker's user (BRAIN_UID, group 0) with mode 0700, and refuses (exit 1) a mount point that is a
-  # link or not a directory, so the worker does not start on it. It puts nothing into the volume. The
+  # the user of `worker` and `console` (BRAIN_UID, group 0) with mode 0700, and refuses (exit 1) a mount
+  # point that is a link or not a directory, so neither starts on it. It puts nothing into the volume. The
   # arguments are the mount point and the user ID, so CI runs this same command on a link and a file
   # (scripts/dev/smoke-git-mirrors.sh). Same image as the worker.
   git-mirrors-init:
@@ -691,6 +863,8 @@ secrets:
     file: ./secrets/opensearch_server.pem
   opensearch_server_key:
     file: ./secrets/opensearch_server_key.pem
+  operator_token:
+    file: ./secrets/operator_token
 
 volumes:
   postgres-data:
@@ -700,3 +874,4 @@ volumes:
   zoekt-index:
   zoekt-spool:
   git-mirrors:
+  source-credentials:
