@@ -44,8 +44,9 @@ def split(transport: OrgTransport, since: int) -> tuple[int, int]:
 @pytest.mark.parametrize("access", list(PERMISSIONS))
 async def test_the_cost_of_an_item(tmp_path: Path, access: str, app: bool) -> None:
     model = GitHubModel()
-    remotes = await build(model, tmp_path)
     repo = model.repos[ALPHA]
+    model.repos = {ALPHA: repo}
+    remotes = await build(model, tmp_path)
     repo.visibility = access.split()[0]
     repo.teams = [10] if access == "private with teams" else []
     transport = OrgTransport(model)
