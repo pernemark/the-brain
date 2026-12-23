@@ -1247,6 +1247,62 @@ def check_source_secrets(root: Path) -> list[Violation]:
     return found
 
 
+# M13-3 decision 9: only the composition root builds the operator token authenticator.
+OPERATOR_TOKEN_MODULE = "brain.core.operator_token"
+OPERATOR_TOKEN_USER = "brain.worker"
+OPERATOR_TOKEN_STRING = re.compile(r"([\w.]*\.)?operator_token(\.[\w.]*)?")
+PLATFORM_NAMES_MODULE = "brain.core.secret_binding_policy"
+
+
+def platform_name_strings(tree: ast.Module) -> set[int]:
+    """The string nodes inside the value of ``PLATFORM_SECRET_NAMES`` (by ``id``)."""
+    return {
+        id(node)
+        for statement in tree.body
+        if isinstance(statement, ast.AnnAssign)
+        and isinstance(statement.target, ast.Name)
+        and statement.target.id == "PLATFORM_SECRET_NAMES"
+        and statement.value is not None
+        for node in ast.walk(statement.value)
+        if isinstance(node, ast.Constant)
+    }
+
+
+def check_operator_token(root: Path) -> list[Violation]:
+    """``brain.core.operator_token`` is reached only by ``brain.worker`` and itself: nobody else
+    imports it or a name in it, reaches it through ``brain.core`` (a ``*`` import, the
+    ``operator_token`` attribute or a string naming it), or has a dynamic import without a literal
+    name. The secret's name in ``PLATFORM_SECRET_NAMES`` is the one such string allowed."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if any(under(module, ok) for ok in (OPERATOR_TOKEN_MODULE, OPERATOR_TOKEN_USER)):
+            continue
+        allowed = platform_name_strings(tree) if module == PLATFORM_NAMES_MODULE else set()
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "operator-token", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif ref.name == "brain.core.*" or under(ref.name, OPERATOR_TOKEN_MODULE):
+                add(ref.line, f"imports {ref.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "operator_token":
+                add(node.lineno, "attribute operator_token")
+            elif isinstance(node, ast.Name) and node.id == "operator_token":
+                add(node.lineno, "name operator_token")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in allowed
+                and OPERATOR_TOKEN_STRING.fullmatch(node.value)
+            ):
+                add(node.lineno, "a string naming operator_token")
+    return found
+
+
 def check_file_secret_reader(root: Path) -> list[Violation]:
     """The core's file readers are named (imported, called, passed or spelled in a string) only
     in the modules allowed for each."""
@@ -1783,6 +1839,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "embeddings-wire": check_embeddings_wire,
     "secret-bindings-write": check_secret_bindings,
     "source-secrets-write": check_source_secrets,
+    "operator-token": check_operator_token,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
     "packages": check_packages,
@@ -2358,6 +2415,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "core/ingest.py": "from brain.core.catalog.secret_bindings import bind\n",
             "core/other.py": "from brain.core.secret_refs import file_secret_reader\n",
             "worker/s.py": "from brain.core.source_secrets import store\n",
+            "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
             "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
             "config.py": "from brain.core.engine import Engine\n",
             "mcp/f.py": "from brain.testing import fake_fetch\n",
@@ -3529,6 +3587,61 @@ def test_source_secrets_rule_does_not_allow_lookalike_paths(tmp_path: Path) -> N
     root = build_tree(tmp_path, {"operations_x/a.py": source, "core/source_secrets2.py": source})
     shown = {v.path for v in check_source_secrets(root)}
     assert shown == {"brain/operations_x/a.py", "brain/core/source_secrets2.py"}
+
+
+# --- M13-3 criterion 9: only the composition root reaches the operator token authenticator ------
+
+OPERATOR_TOKEN_BAD = {
+    form: source.replace("source_secrets", "operator_token")
+    .replace("import store", "import OperatorTokenAuthenticator")
+    .replace("import delete_all", "import OPERATOR_NAME")
+    .replace("import SourceSecretsUnavailable", "import OPERATOR_TOKEN_SECRET")
+    for form, source in SOURCE_SECRETS_BAD.items()
+}
+
+
+@pytest.mark.parametrize("source", OPERATOR_TOKEN_BAD.values(), ids=OPERATOR_TOKEN_BAD.keys())
+@pytest.mark.parametrize("package", ["api", "mcp", "operations", "testing", "core", "evaluation"])
+def test_operator_token_rule_fails_on(tmp_path: Path, package: str, source: str) -> None:
+    root = build_tree(tmp_path, {f"{package}/app.py": source})
+    found = check_operator_token(root)
+    assert found
+    assert {v.rule for v in found} == {"operator-token"}
+
+
+@pytest.mark.parametrize("source", OPERATOR_TOKEN_BAD.values(), ids=OPERATOR_TOKEN_BAD.keys())
+def test_operator_token_rule_allows_the_composition_root(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"worker/console.py": source, "worker/sub/more.py": source})
+    assert check_operator_token(root) == []
+
+
+def test_operator_token_rule_allows_the_module_and_the_secret_name_only(tmp_path: Path) -> None:
+    names = 'PLATFORM_SECRET_NAMES: frozenset[str] = frozenset({"operator_token"})\n'
+    files = {
+        "core/operator_token.py": 'OPERATOR_TOKEN_SECRET = "operator_token"\n',
+        "core/secret_binding_policy.py": names,
+        "operations/app.py": '"""The operator_token file is read by the caller."""\n',
+    }
+    good = tmp_path / "good"
+    good.mkdir()
+    assert check_operator_token(build_tree(good, files)) == []
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    root = build_tree(
+        bad,
+        {
+            "core/secret_binding_policy.py": names + 'x = getattr(core, "operator_token")\n',
+            "core/other_policy.py": names,
+            "core/operator_token2.py": "from brain.core.operator_token import OPERATOR_NAME\n",
+            "worker_x/a.py": "from brain.core.operator_token import OPERATOR_NAME\n",
+        },
+    )
+    assert {(v.path, v.line) for v in check_operator_token(root)} == {
+        ("brain/core/secret_binding_policy.py", 2),
+        ("brain/core/other_policy.py", 1),
+        ("brain/core/operator_token2.py", 1),
+        ("brain/worker_x/a.py", 1),
+    }
 
 
 PLATFORM_BAD = {
