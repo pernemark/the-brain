@@ -126,9 +126,7 @@ async def file_change(
     revision, ctime_ns = revised
     read = evidence_read.UNKNOWN
     if config.principal_host is not None:
-        read = await evidence_read.read(
-            backend, config.principal_host, visit.raw, visit.entry.file_id
-        )
+        read = await evidence_read.read(backend, config, visit.raw, visit.entry.file_id)
     if read.vanished:
         return None  # gone from this path meanwhile: the next pass or the sweep sees it
     state = key_calc.state_digest(item_id, path, revision, ctime_ns, read.principals)

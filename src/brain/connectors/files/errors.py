@@ -27,6 +27,19 @@ class RootUnavailable(ConnectorError):
         super().__init__("the file share root is unavailable")
 
 
+class EnvironmentRefused(RootUnavailable):
+    """ "Root unavailable" for a process environment the SMB backend refuses
+    (``docs/work/M04-20.md`` decision 19): the text names the variable, one of
+    ``smb_env_policy``'s three fixed names, never its value."""
+
+    def __init__(self, variable: str) -> None:
+        ConnectorError.__init__(
+            self,
+            "the file share root is unavailable: the SMB backend refuses the environment "
+            f"variable {variable}",
+        )
+
+
 class ListingFailed(ConnectorError):
     def __init__(self) -> None:
         super().__init__("the file share could not be listed")

@@ -22,7 +22,7 @@ umask 077
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 dir="${BRAIN_SECRETS_OUT:-$root/secrets}"
-names=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password
+names=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password operator_token
   opensearch_password opensearch_ca.pem opensearch_server.pem opensearch_server_key.pem)
 certificate_days=365
 renew_seconds=$((30 * 24 * 3600))
@@ -172,6 +172,8 @@ ensure_secret s3_access_key
 ensure_secret s3_secret_key
 # The password of the one login account of the Samba stand-in (M04-9).
 ensure_secret smb_password
+# What signs the operator in to the console (M13-8). After a new one: docker compose restart console.
+ensure_secret operator_token
 
 # The S3 store reads its identities from one JSON file. It is derived from the two key files, so
 # the three always agree; rewritten on every run (same content when the keys are unchanged).

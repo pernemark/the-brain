@@ -75,6 +75,21 @@ class PoolClosed(Exception):
     """The operator pool is not open. Fixed text."""
 
 
+class PoolNotClosed(Exception):
+    """The operator pool did not close at the end. Fixed text."""
+
+
+async def _close(database: Database) -> bool:
+    """Close the pool. A failure is logged by its class name only: its text may hold connection
+    data, and the server would log the error that leaves the lifespan."""
+    try:
+        await database.close()
+    except Exception as exc:
+        _log.error("database pool not closed", extra={"fields": {"error": type(exc).__name__}})
+        return False
+    return True
+
+
 class _Pool:
     """The operator app's own pool, open only between startup and shutdown. Holds no caller."""
 
@@ -101,7 +116,9 @@ class _Pool:
             yield
         finally:
             self._database = None
-            await database.close()
+            closed = await _close(database)
+        if not closed:  # outside every handler, so the cause is not chained
+            raise PoolNotClosed("the connection pool did not close")
 
     @asynccontextmanager
     async def connection(self) -> AsyncIterator[Connection]:
