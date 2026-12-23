@@ -30,6 +30,7 @@ from brain.api.refusals import invalid_request
 from brain.api.request_metrics import UNMATCHED, RequestMetrics
 from brain.api.run_identity import ConnectionFactory, RunIdentityConfig, install
 from brain.api.run_reads import ReadSettings
+from brain.api.search_bound import SearchBound
 from brain.api.search_engines import EngineSlot, SearchEngines
 from brain.api.snapshot import Connection
 from brain.config import Settings
@@ -225,5 +226,7 @@ def create_app(
         return JSONResponse(body, status_code=200 if ready else 503)
 
     related_route.mount(app)
-    search_route.mount(app, slot.current)
+    # One per app; a second search surface (the MCP ``search``, M10-7) takes this same object.
+    bound = SearchBound(settings.searches_max, settings.api_run_timeout_seconds / 4)
+    search_route.mount(app, slot.current, bound.slot)
     return app

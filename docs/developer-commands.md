@@ -516,6 +516,7 @@ its pooled connection (M12-10). Settings:
 | `BRAIN_API_RATE_LIMIT_CLIENTS` | 10000 | Client keys kept in memory (least recently used, only idle keys are evicted) |
 | `BRAIN_API_TRUSTED_PROXIES` | empty | Networks (JSON list, at most 64) whose `X-Forwarded-For` is read |
 | `BRAIN_API_RUN_TIMEOUT_SECONDS` | 10 | Hold bound of one run: borrow, snapshot, scope and read (503 past it) |
+| `BRAIN_API_SEARCHES_MAX` | half of `BRAIN_DATABASE_POOL_MAX`, at least 1 | Searches that hold a pooled connection at once; 1 to `BRAIN_DATABASE_POOL_MAX` - 1 |
 
 - **Per process.** Limits are kept in each process, so N replicas allow N times the rate. An ingress may add its own limit, and
   an attack spread over many IPv6 /64 prefixes is the ingress's job.
@@ -541,6 +542,13 @@ its pooled connection (M12-10). Settings:
   (`brain.api.request_metrics`) are for operators; no route of the caller-facing app serves the metrics.
 - **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
   the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
+- **Search bound (M10-13).** A search waits for its engines while its run holds a connection. At most
+  `BRAIN_API_SEARCHES_MAX` searches per process (N replicas: N times as many) hold one, so slow engines leave the rest of the
+  pool to other reads. With a pool of 1 nothing can be kept free. A search over the bound, after authentication and the rate
+  limit, waits for a slot, first come first served, without a connection, for at most a quarter of
+  `BRAIN_API_RUN_TIMEOUT_SECONDS` (the hold bound starts once it has the slot). Then it is answered with the fixed
+  `503 unavailable` of any failed run, and the log has the class name `SearchesBusy`. One client can hold every slot while the
+  engines are slow, so other clients' searches get 503; every other read keeps working.
 
 ## Search over HTTP (M10-3)
 

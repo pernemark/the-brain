@@ -102,6 +102,8 @@ class Settings(
         default_factory=list, max_length=64
     )
     api_run_timeout_seconds: Seconds = Field(default=10.0, ge=1, le=300)
+    # Searches that hold a pooled connection at once in one process (M10-13): see `searches_max`.
+    api_searches_max: Count | None = Field(default=None, ge=1)
 
     # The operator app (M12-1, `brain.operations`): its own listener, the service identities that
     # are operators (names checked when the app is built), the scrape's bound, window and cache.
@@ -211,7 +213,14 @@ class Settings(
             raise ValueError("database_pool_min must not exceed database_pool_max")
         if self.operator_http_port == self.http_port:
             raise ValueError("operator_http_port must differ from http_port")
+        if (self.api_searches_max or 1) > max(1, self.database_pool_max - 1):
+            raise ValueError("api_searches_max must leave one pool connection free")
         return self
+
+    @property
+    def searches_max(self) -> int:
+        """``api_searches_max``, or half of the pool (at least 1)."""
+        return self.api_searches_max or max(1, self.database_pool_max // 2)
 
     @field_validator("content_store_endpoint")
     @classmethod
