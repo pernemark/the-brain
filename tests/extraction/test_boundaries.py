@@ -39,8 +39,12 @@ IO_ALLOWED: dict[str, tuple[str, ...]] = {
         "brain.core.job_registry.AFTER_RUN",
         "brain.core.job_types.Job",
         "brain.core.pipeline_trigger.trigger_payload",
+        "brain.core.content_store.BlobNotFound",
+        "brain.core.content_store.ContentIntegrityError",
+        "logging",
     ),
     "extraction_store.py": ("psycopg",),
+    "extraction_stalls.py": ("psycopg",),
     # M07-4: the one module that talks to the Tika service.
     "tika_extractor.py": ("httpx", "logging", "brain.core.library_logs.quiet_library_logs"),
     "records.py": (

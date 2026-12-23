@@ -397,10 +397,38 @@ than 20 000 distinct trigrams. The tests need `BRAIN_TEST_ZOEKT_URL` and `BRAIN_
 | `BRAIN_TIKA_ENDPOINT` | unset | Base URL of the Apache Tika server (`http` or `https`, no credentials, query or fragment). Unset: there is no `tika` adapter. Compose sets `http://tika:9998` on the worker |
 
 The adapter is the last candidate for PDF, Word, PowerPoint, OpenDocument text and presentations, RTF, EPUB and e-mail. It reads
-`GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`. A Tika that is down, busy or of another version fails the
-`extract` job, which is retried; nothing is recorded. The settings of `scripts/dev/tika/tika-config.json` and of the `tika` service are
+`GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`. A Tika that is down, busy or of another version sets the
+revision aside (see "Extraction stalls" below): no extraction record is written, the job goes on, and it is retried while the outage is
+young. The settings of `scripts/dev/tika/tika-config.json` and of the `tika` service are
 part of the adapter's record key: after changing one, follow the rule at `TIKA_SETTINGS_DIGEST` in `src/brain/extraction/tika_policy.py`.
 The tests against the server need `BRAIN_TEST_TIKA_URL` (see the stand-ins below).
+
+## Extraction stalls (M07-10)
+
+A revision the `extract` job cannot extract now is set aside: a row in `extraction_stalls`, a warning `extraction_stalled`
+(`revision_id`, `reason`, `attempts`) and no extraction record. The job goes on. Every later run tries it again, after the revisions
+with no stall, oldest attempt first; the row is deleted once the problem has ended. An adapter that could not be used for three
+revisions in a row is not asked again in that run. The job fails, to be retried, only while a service stall is young (fewer than 5
+attempts) and it has attempts left; then it completes, so that indexing runs.
+
+List the stalls of current revisions of live assets (read-only; the output is for operators, not for users):
+
+```sql
+SELECT s.id AS source_id, s.name AS source, t.revision_id, t.reason, t.extractor, t.attempts, t.first_at, t.last_at
+FROM extraction_stalls t
+JOIN assets a ON a.id = t.asset_id AND a.current_revision_id = t.revision_id
+JOIN asset_revisions r ON r.id = t.revision_id
+JOIN sources s ON s.id = a.source_id
+WHERE a.deleted_at IS NULL AND r.crawl_status = 'fetched'
+ORDER BY s.name, s.id, t.first_at, t.revision_id;
+```
+
+| `reason` | Meaning and what to do |
+|---|---|
+| `service_unavailable` | The service behind the adapter in `extractor` could not be used for this revision. Check that it is up and of the pinned version. A document that stalls while others pass is one the service fails on every time |
+| `blob_missing` | The stored source blob is gone. Restore it in the object store, or let the connector fetch a new revision |
+| `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
+| `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled |
 
 ## API limits and the run hold bound
 
@@ -445,7 +473,7 @@ its pooled connection (M12-10). Settings:
 ## Operator metrics
 
 The operator app (`brain.operations`, M12-1) is a separate app on its own listener. It serves `GET /metrics` (Prometheus text
-format 0.0.4) and `GET /healthz`, nothing else. Settings:
+format 0.0.4) and `GET /healthz`, nothing else (the console routes, below, only when a process passes the connector types). Settings:
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -473,6 +501,36 @@ curl -H "Authorization: Bearer <token>" http://127.0.0.1:8081/metrics
 - **What is exported.** Source ids, connector types, run kinds and statuses, job kinds and states, counts, ages and the scrape
   duration. Never a source's name, a configuration value, an error class (other than the count of abandoned runs) or any
   item, content or permission data.
+
+## Console API (M13-5)
+
+The operator app also has the console's two read routes when it is built with `create_operator_app(..., connector_types=...)`:
+
+| Route | Answer |
+|---|---|
+| `GET /api/sources` | Every source, removed ones too, with its state, next runs, credential state and latest runs |
+| `GET /api/sources/{id}` | One source with its settings, references and newest 50 runs; 404 for any other value |
+
+- **No process serves them yet.** `python -m brain.operations` passes no types and keeps its two routes; the console's process is
+  M13-7. The writes are M13-6. The JSON is in `docs/work/M13-9.md` (decisions 23 and 24), and the tests check every answer against it.
+- **Who may call them.** Operators only, through the same check as `/metrics`: the same 401, 403 and 503, and
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` bounds the catalog read. The 404 is given only after the check. Nothing is cached.
+- **Names, never values.** A credential entered in the console is shown as `console:<field>`, a reserved name that is not the
+  source's own as `console:(not usable)`, and a file the operator placed by its name.
+- **Settings the catalog would refuse** can only be in a row written with SQL. A value under a `*_ref` key that is no secret name,
+  and any value under a key such as `password`, is shown as null. **A limit:** a token of only letters, digits, `_`, `.` and `-`
+  pasted under a `*_ref` key has the form of a name. The catalog accepts it, and operators see it as the name of a placed file.
+  Replace it, and rotate the token at its source.
+- **Credential state** is the first that applies: `not_needed`, `missing`, `outdated`, `unapproved`, `ready`. It does not say that
+  a placed file exists. A platform secret's name (`database_password`) can never be approved: the state stays `unapproved`, or is
+  `outdated` first when the source was approved for other settings.
+- **`BRAIN_SOURCE_SECRETS_DIR` unset, unusable or too slow** (5 seconds): the routes still answer, with `credential_entry` false
+  and a source with an entered credential `missing`. When it is set but could not be read, `credential directory not readable` is
+  logged with the class name, and `credentials_left` of a removed source is true, since nothing proves that the files are gone.
+- **Before you unset the directory, delete the files in it.** Without the setting the platform looks nowhere, so `credentials_left` is
+  false although files may remain.
+- **A hung directory** (a dead mount) holds one thread of the process, and later requests wait at most 5 seconds each. At shutdown a
+  waiting request is answered within that time and the process then ends without waiting for the thread.
 
 ## Retiring a collection
 
