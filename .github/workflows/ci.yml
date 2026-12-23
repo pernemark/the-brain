@@ -234,9 +234,10 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # Measured (M13-11): the slowest shard job is `memmix` (one test), up to 9.5 minutes in `main`
-    # runs of 2026-12-23. 25 minutes is more than twice that; a shard over 15 minutes means the map
-    # needs rebalancing (scripts/dev/ci-shards.toml), not a longer limit.
+    # Measured (M13-11): with the nine shards the jobs of the first run of PR #406 took 5.0 to 10.5
+    # minutes (`core` slowest). Runners vary: `memmix` (one test) took up to 10.0 in `main` runs of
+    # 2026-12-23. 25 minutes is more than twice 12, the limit for a shard job; a shard over 15
+    # minutes means the map needs rebalancing (scripts/dev/ci-shards.toml), not a longer limit.
     timeout-minutes: 25
     strategy:
       fail-fast: false

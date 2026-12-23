@@ -13,10 +13,11 @@
 # `uv run pytest --durations=0` and move directories between shards so that the slowest shard job
 # stays well under its `timeout-minutes` in .github/workflows/ci.yml (at least twice the slowest
 # shard, at most 30) and under 15 minutes. Seconds of test time on the runner (M13-11, `main` runs
-# of 2026-12-23): connectors/web/test_pass_memory.py about 460 to 700 (the slowest shard, `memmix`,
-# holds up to about 470 of it in one test), GitHub 430 to 690 (of it the cycle files 125 to 280),
-# the other connectors 200 to 250, extraction 160 to 230, search 370 to 450, core 240 to 420,
-# console 140 to 190, everything else 290 to 420; a shard job adds about 90 to 140 s of set-up.
+# of 2026-12-23 and the first run of PR #406): connectors/web/test_pass_memory.py about 460 to 700
+# (of it up to 475 in the one test of `memmix`), GitHub 390 to 690 (of it the cycle files 125 to
+# 280), the other connectors 200 to 250, extraction 160 to 230, search 370 to 450, core 240 to 480
+# (`core` was the slowest shard job of that run, 10.5 minutes), console 140 to 190, everything else
+# 290 to 420; a shard job adds about 90 to 140 s of set-up.
 #
 # Run one shard locally with the BRAIN_TEST_* services up (docs/developer-commands.md):
 #   uv run pytest <paths> <--ignore=...>
@@ -33,7 +34,7 @@ slug = "memurl"
 paths = ["tests/connectors/web/test_pass_memory.py"]
 deselect = ["tests/connectors/web/test_pass_memory.py::test_the_mixed_worst_case"]
 
-# GitHub's five cycle test files (about 130 to 280 s), listed one by one.
+# GitHub's five cycle test files (about 125 to 280 s), listed one by one.
 [[shard]]
 slug = "ghcyc"
 paths = [
@@ -44,7 +45,7 @@ paths = [
   "tests/connectors/github/test_returning_cycles.py",
 ]
 
-# The rest of the GitHub connector (about 230 to 420 s). A new file there lands here.
+# The rest of the GitHub connector (about 190 to 420 s). A new file there lands here.
 [[shard]]
 slug = "github"
 paths = ["tests/connectors/github"]
@@ -56,7 +57,7 @@ ignore = [
   "tests/connectors/github/test_returning_cycles.py",
 ]
 
-# The other connectors without the web memory tests, and extraction (about 370 to 450 s).
+# The other connectors without the web memory tests, and extraction (about 370 to 460 s).
 [[shard]]
 slug = "conn"
 paths = [
@@ -73,7 +74,7 @@ ignore = ["tests/connectors/web/test_pass_memory.py"]
 slug = "search"
 paths = ["tests/search"]
 
-# The core (about 250 to 430 s).
+# The core (about 240 to 480 s).
 [[shard]]
 slug = "core"
 paths = ["tests/core"]
@@ -83,7 +84,7 @@ paths = ["tests/core"]
 slug = "page"
 paths = ["tests/console"]
 
-# Everything else (about 330 to 420 s).
+# Everything else (about 290 to 420 s).
 [[shard]]
 slug = "rest"
 paths = [
