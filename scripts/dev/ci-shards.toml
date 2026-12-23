@@ -34,7 +34,8 @@ slug = "memurl"
 paths = ["tests/connectors/web/test_pass_memory.py"]
 deselect = ["tests/connectors/web/test_pass_memory.py::test_the_mixed_worst_case"]
 
-# GitHub's five cycle test files (about 125 to 280 s), listed one by one.
+# Five of GitHub's cycle test files (about 125 to 280 s), listed one by one. A newer one,
+# test_inventory_cycles.py (about 40 s), stays in `github` until the next rebalancing.
 [[shard]]
 slug = "ghcyc"
 paths = [
