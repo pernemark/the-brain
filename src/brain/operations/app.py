@@ -12,7 +12,7 @@ A scrape of ``/metrics``:
    then the caller must be a ``service`` whose name is exactly in ``BRAIN_OPERATOR_IDENTITIES``
    (403 otherwise).
 2. One pooled connection and one ``REPEATABLE READ READ ONLY`` snapshot with ``SET LOCAL
-   statement_timeout`` (``brain.operations.read_snapshot``), always rolled back; an
+   statement_timeout`` (``brain.operations.operator_read``), always rolled back; an
    ``asyncio.timeout`` of the same length bounds the whole read. Inside it, the stored service
    identity must be enabled (403 otherwise), then the catalog metrics are read
    (``brain.operations.catalog_metrics``) and every collector is called.
@@ -30,13 +30,12 @@ opened in its lifespan, never in :func:`create_operator_app`, so building the ap
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI, Request, Response
@@ -48,13 +47,13 @@ from brain.core.identity import CallerAuthenticator
 from brain.core.log import request_id_var
 from brain.operations import catalog_metrics, operator_access
 from brain.operations.exposition_calc import render
-from brain.operations.read_snapshot import Connection, read_snapshot
+from brain.operations.operator_read import ConnectionFactory, OperatorReads
+from brain.operations.read_snapshot import Connection
 
 REQUEST_ID_HEADER = "X-Request-ID"
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 _REQUEST_ID_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
 
-ConnectionFactory = Callable[[], AbstractAsyncContextManager[Connection]]
 Collector = Callable[[], Iterable[object]]
 Clock = Callable[[], datetime]
 
@@ -141,17 +140,13 @@ class _Scrape:
     def __init__(
         self,
         settings: Settings,
-        authenticator: CallerAuthenticator | None,
+        reads: OperatorReads,
         collectors: Sequence[Collector],
-        connections: ConnectionFactory,
         clock: Clock,
     ) -> None:
-        self.operators = operator_access.operator_names(settings.operator_identities)
-        self.authenticator = authenticator
+        self.reads = reads
         self.collectors = tuple(collectors)
-        self.connections = connections
         self.clock = clock
-        self.timeout = settings.operator_timeout_seconds
         self.window = settings.operator_run_window_seconds
         self.cache = _Cache(settings.operator_metrics_cache_seconds)
 
@@ -177,30 +172,7 @@ class _Scrape:
 
     async def metrics(self, authorization: list[str]) -> str:
         """The exposition body for an operator, or a fixed 401, 403 or 503."""
-        name = await operator_access.authenticate_operator(
-            self.authenticator, authorization, self.operators
-        )
-        refused: int | None = None
-        error = ""
-        try:
-            async with asyncio.timeout(self.timeout):
-                async with (
-                    self.connections() as conn,
-                    read_snapshot(conn, timeout_seconds=self.timeout),
-                ):
-                    try:
-                        await operator_access.confirm_operator(conn, name)
-                    except Exception as exc:
-                        refused = getattr(exc, "status_code", None)  # 403 or 503, logged there
-                        raise
-                    return await self._read(conn, self.clock())
-        except Exception as exc:
-            error = type(exc).__name__
-        if refused == 403:
-            raise operator_access.refusal(403) from None
-        if refused == 503:
-            raise operator_access.refusal(503) from None
-        raise operator_access.unavailable(error) from None
+        return await self.reads.read(authorization, lambda conn: self._read(conn, self.clock()))
 
 
 def create_operator_app(
@@ -223,7 +195,8 @@ def create_operator_app(
     if connections is None:
         pool = _Pool(settings)
         connections = pool.connection
-    scrape = _Scrape(settings, authenticator, collectors, connections, clock or _utc_now)
+    reads = OperatorReads(settings, authenticator, connections)
+    scrape = _Scrape(settings, reads, collectors, clock or _utc_now)
     app = FastAPI(
         title="The Brain operator",
         docs_url=None,
