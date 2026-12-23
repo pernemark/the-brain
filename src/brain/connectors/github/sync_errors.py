@@ -57,6 +57,7 @@ class ScopeMismatch(_Fixed):
 
 
 REPOSITORY_GONE = "the record of a listed GitHub repository is gone"
+REPOSITORY_DENIED = "the record of a listed GitHub repository is denied"
 MIRROR_MOVED = "a GitHub repository no longer answers to the name its mirror was fetched from"
 MIRROR_NOT_READY = "the Git mirror of a GitHub repository is not there yet"
 REVISION_MISMATCH = "a GitHub item is not at the revision its listing gave"
@@ -68,6 +69,14 @@ class RepositoryGone(_Fixed):
     and ``discover`` leaves its items out, so it never leaves the connector."""
 
     text = REPOSITORY_GONE
+
+
+class RepositoryDenied(_Fixed):
+    """A repository of the inventory whose own record answered 403 twice in this call while its
+    organisation answered (``docs/work/M05-23.md`` decision 1). ``changes`` passes over it and
+    ``discover`` lists what the catalog holds of it, so it never leaves the connector."""
+
+    text = REPOSITORY_DENIED
 
 
 class MirrorMoved(_Fixed):

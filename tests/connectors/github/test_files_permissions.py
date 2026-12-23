@@ -31,6 +31,7 @@ from tests.connectors.github.git_support import git, git_run  # noqa: F401
 from tests.connectors.github.presence_support import file_ref, mirrored, spy_store
 from tests.connectors.github.sync_support import (
     API,
+    LISTED,
     Served,
     answer,
     collaborator,
@@ -81,9 +82,13 @@ def no_credentials(_source: Source, _settings: Any) -> Any:
     raise AssertionError("permissions asked for a Git credential")
 
 
+def listed(external_id: str) -> ItemRef:
+    return ItemRef(external_id, source_revision=LISTED)
+
+
 def form_ref(value: str, built: Served) -> ItemRef:
     """The ref of ``value``; the repository item's has the revision its listing gives (M05-18)."""
-    return repo_ref(1001, built) if value == "repo/1001" else ItemRef(value)
+    return repo_ref(1001, built) if value == "repo/1001" else listed(value)
 
 
 async def test_same_evidence_as_repository() -> None:
@@ -137,7 +142,7 @@ async def test_deleted_file_is_gone(tmp_path: Path, value: str) -> None:
     held = {b"a.md": b"a\n", b"dir/inner.md": b"i\n"}
     built = await mirrored(tmp_path, [ok(repo_url(1001), record(1001))], {1001: held})
     with pytest.raises(ItemGone) as raised:
-        await built.connector.permissions(built.source, ItemRef(value))
+        await built.connector.permissions(built.source, listed(value))
     assert type(raised.value) is ItemGone
     assert raised.value.__cause__ is None
     assert raised.value.__context__ is None
@@ -180,7 +185,7 @@ async def test_cannot_tell_is_unknown(
         built = git_run(tmp_path, exchanges)
     else:
         built = await mirrored(tmp_path, exchanges, {1001: PRESENT})
-    ref = ItemRef(DIGEST) if case == "tree-too-many" else file_ref("a.md")
+    ref = listed(DIGEST) if case == "tree-too-many" else file_ref("a.md")
 
     async def fails(*_args: Any, **_kwargs: Any) -> Any:
         raise MirrorFailed("too_many" if case == "tree-too-many" else "git")
@@ -211,7 +216,7 @@ async def test_gone_and_denied_first(
     touched = spy_store(monkeypatch)
     expected = ItemGone if status == 404 else ItemDenied
     with pytest.raises(expected) as raised:
-        await built.connector.permissions(built.source, ItemRef(value))
+        await built.connector.permissions(built.source, listed(value))
     if status == 403:
         assert not isinstance(raised.value, ItemGone)
     assert touched == []
@@ -226,7 +231,7 @@ async def test_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value:
     built = await mirrored(tmp_path, exchanges, {1001: PRESENT}, git_credentials=no_credentials)
     touched = spy_store(monkeypatch, READS)
     try:
-        await built.connector.permissions(built.source, ItemRef(value))
+        await built.connector.permissions(built.source, listed(value))
     except ItemGone:
         assert value.endswith("gone.md")
     assert touched[:2] == ["open", "head"]
@@ -272,7 +277,7 @@ async def test_id_selects_repository(tmp_path: Path) -> None:
         ("repo/1001/file/repo/1002", [7, 8]),  # a later segment never chooses the repository
         ("repo/1002/file/1001", [70, 80]),
     ):
-        evidence = await built.connector.permissions(built.source, ItemRef(value))
+        evidence = await built.connector.permissions(built.source, listed(value))
         assert evidence.principal_strings() == [f"github:user/github.com/{n}" for n in users]
     built.transport.assert_all_used()
 
@@ -293,7 +298,7 @@ UNKNOWN = [
 async def test_unknown_forms(value: str) -> None:
     built = run([])
     with pytest.raises(PermissionUnknown) as raised:
-        await built.connector.permissions(built.source, ItemRef(value))
+        await built.connector.permissions(built.source, listed(value))
     assert str(raised.value) == fail.ITEM_ID
     assert raised.value.__cause__ is None
     assert raised.value.__context__ is None
@@ -307,8 +312,8 @@ async def test_no_cache_between_calls(tmp_path: Path) -> None:
     second = permission_exchanges(1001, value, [collaborator(7)], [])
     files = {1001: {b"a.md": b"a\n", b"b.md": b"b\n"}}
     built = await mirrored(tmp_path, ReplayTransport([*first, *second]), files)
-    before = await built.connector.permissions(built.source, ItemRef("repo/1001/file/a.md"))
-    after = await built.connector.permissions(built.source, ItemRef("repo/1001/file/b.md"))
+    before = await built.connector.permissions(built.source, listed("repo/1001/file/a.md"))
+    after = await built.connector.permissions(built.source, listed("repo/1001/file/b.md"))
     assert before.principal_strings() == ["github:user/github.com/7", "github:user/github.com/8"]
     assert after.principal_strings() == ["github:user/github.com/7"]
     assert len(built.urls()) == 6
@@ -334,7 +339,7 @@ async def test_thread_forms_bound(kind: str) -> None:
     ]
     built = run(exchanges)
     with pytest.raises(PermissionUnknown) as raised:
-        await built.connector.permissions(built.source, ItemRef(f"repo/1001/{kind}/5"))
+        await built.connector.permissions(built.source, listed(f"repo/1001/{kind}/5"))
     assert str(raised.value) == fail.THREAD
     assert built.urls() == [repo_url(1001), f"{API}/repositories/1001/{resource}/5"]
     assert not any("collaborators" in url for url in built.urls())

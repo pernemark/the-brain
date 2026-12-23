@@ -227,12 +227,13 @@ async def test_ordinary_edit_is_served_and_known() -> None:
 
 # --- criterion 7 -----------------------------------------------------------------------------
 
-REVISIONS = [None, "git:" + "a" * 40, repos.revision(PUBLIC), f"state:{DIGEST}"]
+# M05-23: without a revision these forms get no evidence (test_denied_repository.py)
+REVISIONS = ["git:" + "a" * 40, repos.revision(PUBLIC), f"state:{DIGEST}"]
 
 
 @pytest.mark.usefixtures("git")
 @pytest.mark.parametrize("revision", REVISIONS)
-async def test_other_forms_compare_nothing(tmp_path: Path, revision: str | None) -> None:
+async def test_other_forms_compare_nothing(tmp_path: Path, revision: str) -> None:
     forms = [f"{ID}/file/a.md", f"{ID}/commit/{'c' * 40}", f"{ID}/tree"]
     exchanges = [exchange for _ in forms for exchange in fixture("private_repository.json")]
     built = await mirrored(tmp_path, ReplayTransport(exchanges), {1001: {b"a.md": b"a\n"}})
@@ -245,7 +246,7 @@ async def test_other_forms_compare_nothing(tmp_path: Path, revision: str | None)
 
 @pytest.mark.parametrize("revision", REVISIONS)
 @pytest.mark.parametrize("kind", ["issue", "pull"])
-async def test_threads_compare_nothing(kind: str, revision: str | None) -> None:
+async def test_threads_compare_nothing(kind: str, revision: str) -> None:
     exchanges, settings = bound_exchanges(kind)
     built = run(exchanges, settings=settings)
     ref = ItemRef(f"repo/101/{kind}/5", source_revision=revision)

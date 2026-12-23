@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import pytest
 
-from brain.connectors.github import CHANGES_PER_BATCH, changes_pass, pass_policy
+from brain.connectors.github import CHANGES_PER_BATCH, change_keys, changes_pass, pass_policy
 from brain.connectors.github import git_path_policy as paths
 from brain.core.connector_api import (
     MAX_KEY_BYTES,
@@ -195,7 +195,7 @@ async def test_a_repeated_id_chains_to_the_first(tmp_path: Path) -> None:
     source_id = uuid4()
     one = Change("deleted", "repo/1/file/a", "gh1:one")
     two = Change("deleted", "repo/1/file/a", "gh1:two")
-    chained = await changes_pass.chain_keys(KnownItems(source_id, view), [one, two], [0, 1])
+    chained = await change_keys.chain_keys(KnownItems(source_id, view), [one, two], [0, 1])
     first = expected("gh1:one", None)
     assert [c.change_key for c in chained] == [first, expected("gh1:two", first)]
     assert view.lookups == [("repo/1/file/a",)]

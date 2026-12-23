@@ -92,17 +92,17 @@ def test_a_refusal_shows_at_its_field(
 
 
 def test_a_timeout(page: Page, stub: Stub, fake: FakeConsole) -> None:
-    """The limit is 30 seconds, and 150 for the connection test; the clock is not waited for."""
+    """A write waits 60 seconds, the connection test 150; the clock is not waited for."""
     page.js(
         "(() => { const real = window.setTimeout; window.limits = [];"
-        " window.setTimeout = (run, ms, ...rest) => { if (ms === 30000 || ms === 150000)"
+        " window.setTimeout = (run, ms, ...rest) => { if (ms === 60000 || ms === 150000)"
         " { window.limits.push([ms, run]); return 0; } return real(run, ms, ...rest); }; })()"
     )
     operator = Operator(page, stub, fake)
     operator.sign_in()
     operator.detail(fake.row("team-share"))
     for text, path, limit in (
-        ("Sync now", ".*/sync", 30000),
+        ("Sync now", ".*/sync", 60000),
         ("Test connection", ".*/test", 150000),
     ):
         gate = stub.hold("POST", path)
@@ -113,7 +113,7 @@ def test_a_timeout(page: Page, stub: Stub, fake: FakeConsole) -> None:
         page.wait(
             "[...document.querySelectorAll('.toast-text')].filter(e => e.textContent"
             ".startsWith('No answer came in time.')).length === $0",
-            1 if limit == 30000 else 2,
+            1 if limit == 60000 else 2,
         )
         gate.release()
     operator.idle()

@@ -110,7 +110,12 @@ function tick() {
 
 whenExpired(expired);
 window.addEventListener("hashchange", () => { if (window.location.hash !== shown) route(); });
-// A page kept by the browser for "Back" would keep the token with it.
-window.addEventListener("pagehide", () => { if (currentSession() !== null) leave(); });
+// A page kept by the browser for "Back" would keep the token with it, a typed one too. The sign-in
+// card stays usable for when the page comes back.
+window.addEventListener("pagehide", () => {
+  if (currentSession() !== null) { leave(); return; }
+  card?.clear();
+  signOut();
+});
 setInterval(tick, REFRESH);
 askToSignIn();

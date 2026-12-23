@@ -18,6 +18,7 @@ from brain.testing.fake_fetch import Exchange, load_exchanges
 from tests.connectors.github.rest_support import ok
 from tests.connectors.github.sync_support import (
     API,
+    LISTED,
     ORG,
     ORG_ID,
     StubClient,
@@ -223,7 +224,7 @@ def thread_stub(
 
 
 def ref(kind: str, number: int, repository_id: int = ALPHA) -> ItemRef:
-    return ItemRef(f"repo/{repository_id}/{kind}/{number}")
+    return ItemRef(f"repo/{repository_id}/{kind}/{number}", source_revision=LISTED)
 
 
 async def fetch(connector: GitHubConnector, source: Source, kind: str, number: int) -> Any:

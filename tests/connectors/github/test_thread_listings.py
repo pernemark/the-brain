@@ -19,6 +19,7 @@ from brain.connectors.github import (
 )
 from brain.connectors.github import thread_policy as threads_policy
 from brain.connectors.github.inventory import Repository
+from brain.connectors.github.sync_config_policy import parse_settings
 from brain.connectors.github.thread_listings import Tally, repository_threads
 from tests.connectors.github.sync_support import (
     API,
@@ -217,7 +218,8 @@ async def test_bound() -> None:
     """A stub client: the bound itself is accepted, one more thread is incomplete, in one
     listing and across two repositories."""
     accepted = thread_stub([no_git(repo(ALPHA))], {ALPHA: (_minimal(1, MAX_THREADS), ())})
-    listed = await repository_threads(accepted, Repository(ALPHA, no_git(repo(ALPHA))))
+    entry = Repository(ALPHA, no_git(repo(ALPHA)))
+    listed = await repository_threads(accepted, parse_settings(config()), entry)
     assert len(listed) == MAX_THREADS
     Tally().add(MAX_THREADS)  # the discover tally accepts the bound itself
     small = thread_stub([no_git(repo(ALPHA))], {ALPHA: (_minimal(1, 3), ())})
