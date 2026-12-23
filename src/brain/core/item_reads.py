@@ -9,11 +9,13 @@ returns what the revision needs without the bytes. Which outcome is which (M02-8
   the reason ``max_item_bytes``;
 * any other ``ContractViolation`` is ``failed`` with ``contract_violation``;
 * ``ItemDenied`` is ``denied``; ``ItemGone`` is ``gone`` (the caller applies a deletion);
+* ``RateLimited`` is let through: a limit of the whole source says nothing about the item, so it is
+  never recorded as one of these (``docs/work/M12-20.md`` decision 3);
 * any other ``ConnectorError`` is ``failed`` with its class name (never its text).
 
 An exception from ``put`` is not caught: every store failure is whole-batch (M02-9 2).
-``read_permissions`` turns ``PermissionUnknown`` into ``unknown`` and any other error into
-``error`` (D5); neither carries principals. Cancellation is never caught.
+``read_permissions`` lets ``RateLimited`` through too, turns ``PermissionUnknown`` into ``unknown``
+and any other error into ``error`` (D5); neither carries principals. Cancellation is never caught.
 
 No database connection is held here (``put`` opens its own for the ledger row).
 """
@@ -36,6 +38,7 @@ from brain.core.connector_api import (
     ItemTooLarge,
     PermissionEvidence,
     PermissionUnknown,
+    RateLimited,
     Source,
 )
 from brain.core.content_store import ContentIntegrityError, ContentStore
@@ -109,6 +112,8 @@ async def fetch_item(
 ) -> Fetch:
     try:
         item = await connector.fetch(source, ref)
+    except RateLimited:
+        raise
     except ItemTooLarge:  # before ContractViolation: it is one
         return Fetch(SKIPPED, reason=reasons.MAX_ITEM_BYTES)
     except ContractViolation:
@@ -130,6 +135,8 @@ async def read_permissions(
 ) -> Read:
     try:
         evidence = await connector.permissions(source, ref)
+    except RateLimited:
+        raise
     except PermissionUnknown:
         return Read(UNKNOWN, read_clock(clock))
     except Exception:  # any other failure of the read is error evidence (criterion 5)
