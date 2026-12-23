@@ -2,6 +2,8 @@
 
 A revision has one vector per space, made from the text of its stored extraction and tagged with
 that record's ``extraction_id``. The scan is exact, over the current revisions of live assets.
+An extraction result that cannot be read now is not a revision without text: it raises
+:class:`ResultUnreadable`, and nothing is written or deleted for the revision (M09-15).
 Embedding calls run outside any database transaction. No access decision is taken.
 """
 
@@ -22,10 +24,21 @@ EMBEDDING_MIN = 0.75
 PAGE = 1000
 
 
-def text_of(document: Document | None, limit: int) -> str | None:
-    """The element texts in order, joined by newlines and cut; ``None`` if nothing is left."""
+class ResultUnreadable(Exception):
+    """The stored result of an ``extracted`` record is missing, damaged or does not decode."""
+
+
+async def read_document(content: ContentStore, record: RevisionExtraction) -> Document:
+    """The document of an ``extracted`` record. A store that cannot be reached raises its own
+    error, never :class:`ResultUnreadable`."""
+    document = await load_document(content, record)
     if document is None:
-        return None
+        raise ResultUnreadable
+    return document
+
+
+def text_of(document: Document, limit: int) -> str | None:
+    """The element texts in order, joined by newlines and cut; ``None`` if nothing is left."""
     text = "\n".join(element.text for element in document.elements)[:limit]
     return text if text.strip() else None
 
@@ -38,7 +51,9 @@ async def ensure_vector(
     record: RevisionExtraction | None,
 ) -> tuple[float, ...] | None:
     """The revision's vector in the embedder's space, made if missing or made from another
-    record. ``None``, and no stored vector, for a revision without an extracted text."""
+    record. ``None``, and no stored vector, for a revision without an extracted text.
+    :class:`ResultUnreadable`, and the stored vectors as they were, if its text is needed and
+    cannot be read."""
     if record is None or record.outcome != "extracted" or record.extraction_id is None:
         await store.delete_vectors(conn, subject.revision_id)
         return None
@@ -46,7 +61,7 @@ async def ensure_vector(
     stored = await store.vector_of(conn, subject.revision_id, space.key)
     if stored is not None and stored[0] == record.extraction_id:
         return calc.unpack(stored[1])
-    text = text_of(await load_document(content, record), embedder.max_text_chars)
+    text = text_of(await read_document(content, record), embedder.max_text_chars)
     if text is None:
         await store.delete_vectors(conn, subject.revision_id)
         return None
@@ -75,18 +90,11 @@ async def nearest(
     return top.ranked(), compared
 
 
-async def claims_for(
-    content: ContentStore,
-    record: RevisionExtraction,
-    asset_id: UUID,
-    space_key: str,
-    found: list[tuple[UUID, float]],
+def claims_for(
+    document: Document, asset_id: UUID, space_key: str, found: list[tuple[UUID, float]]
 ) -> list[Claim]:
     """The claims for the ``found`` assets, anchored at the first element of the subject."""
-    if not found:
-        return []
-    document = await load_document(content, record)
-    if document is None or not document.elements:
+    if not found or not document.elements:
         return []
     anchor = document.elements[0].anchor
     return [

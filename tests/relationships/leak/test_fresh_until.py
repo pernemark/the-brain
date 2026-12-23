@@ -76,8 +76,8 @@ def test_none_for_empty() -> None:
 
 
 NAMERS = {"related_types.py", "traversal.py"}
-# M09-14, Architect ruling: the one module with a logger. A further one needs a ruling.
-LOGGERS = {"link_job.py"}
+# M09-14 and M09-15, Architect rulings: the modules with a logger. A further one needs a ruling.
+LOGGERS = {"link_job.py", "infer_job.py"}
 WALK = {"related_types", "traversal", "graph_calc"}
 WALK_IMPORTERS = {"traversal.py", "graph_calc.py"}
 _LOG_ROOTS = ("logging", "brain.core.log")
@@ -168,6 +168,9 @@ def test_fresh_until_is_named_only_where_it_is_made() -> None:
         ("link_job.py", '_log.warning("x", extra={"fields": {"v": r.fresh_until}})', "logged"),
         ("link_job.py", "self._logger.info(r.fresh_until)", "logged"),
         ("link_job.py", "print(r.fresh_until)", "logged"),
+        ("infer_job.py", "from brain.relationships import traversal", "walk"),
+        ("infer_job.py", '_log.warning("x", extra={"fields": {"v": r.fresh_until}})', "logged"),
+        ("embedding_inference.py", "import logging", "logger"),
     ],
 )
 def test_the_guard_refuses(name: str, source: str, refusal: str) -> None:
