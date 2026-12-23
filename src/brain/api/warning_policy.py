@@ -5,8 +5,9 @@ Four codes, always in this order: ``stale``, ``inferred``, ``scope_incomplete``,
 the whole answer and are carried once, at the top of the envelope. Item warnings (``stale``,
 ``inferred``) belong to one result.
 
-- ``scope_incomplete``: the run's scope was narrowed to what the caller may use, so the answer may
-  miss sources the caller asked for.
+- ``scope_incomplete``: the answer may miss something. The run's scope was narrowed to what the
+  caller may use, so it may miss sources the caller asked for; or what it shows rests on a source
+  whose latest pass was partial or that has finished none (M10-11).
 - ``permission_unverified``: the run is a service run. Its results were decided for an unattended
   service identity and its source scope (spec section 5), not for any person's entitlement;
   whoever passes them on to a person must check that person's access. It never means uncertain
