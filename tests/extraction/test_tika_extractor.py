@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -385,3 +386,38 @@ async def test_an_adapters_own_bound_or_a_corrupt_file_moves_on(first: str, worl
     await world.run(source, Adapter(fails=first), second)
     assert len(second.calls) == 1
     assert (await world.links())[revision][:2] == ("extracted", None)
+
+
+class Poisoned(FakeTika):
+    """Answers 500 for one content, every time."""
+
+    def __init__(self, poison: bytes) -> None:
+        super().__init__()
+        self.poison = poison
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.status = 500 if request.method == "PUT" and request.content == self.poison else 200
+        return super().handle(request)
+
+
+async def test_a_document_that_always_gets_500_does_not_hold_up_its_source(world: World) -> None:
+    source = await world.source()
+    contents: dict[UUID, bytes] = {}
+    for name in "abc":
+        _, revision = await world.add(source, name, CONTENT + name.encode(), media_type=PDF)
+        contents[revision] = CONTENT + name.encode()
+    before, middle, after = sorted(contents)
+    adapter = Poisoned(contents[middle]).adapter()
+
+    for attempt in range(1, 6):
+        if attempt < 5:  # young, with attempts left
+            with pytest.raises(ExtractorUnavailable):
+                await world.run(source, adapter, attempts=attempt)
+        else:
+            await world.run(source, adapter, attempts=attempt)
+        assert set(await world.links()) == {before, after}
+        assert await world.stalls() == {middle: ("service_unavailable", "tika", attempt)}
+
+    await world.run(source, adapter)  # STALL_RETRIES reached: completes at its first attempt
+    assert await world.stalls() == {middle: ("service_unavailable", "tika", 6)}
+    assert await world.rows("SELECT count(*) FROM extractions") == [(2,)]
