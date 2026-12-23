@@ -15,6 +15,7 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -31,6 +32,7 @@ ORG, ORG2 = "synthetic-org", "synthetic-org-2"
 ORG_IDS = {ORG: 500, ORG2: 600}
 ALPHA, BETA, GAMMA, DELTA, EPSILON, ETA, ZETA = 1001, 1002, 1003, 1004, 1005, 1006, 2001
 PAGE = 2  # entries per page, so that every listing of three or more pages
+FETCHING: ContextVar[bool] = ContextVar("fetching", default=False)  # set while ``fetch`` runs
 Json = Any
 Answer = tuple[int, Json]
 
@@ -87,6 +89,9 @@ class GitHubModel:
         }
         self.tick = 0
         self.record_403: set[int] = set()
+        # listed, while the record and everything under it answers 404: always, or in ``fetch``
+        self.record_404: set[int] = set()
+        self.fetch_404: set[int] = set()
         self.teams_404: set[int] = set()
         self.broken_listing: str | None = None  # its second page answers 404
         self.minted: list[str] = []
@@ -145,7 +150,9 @@ class GitHubModel:
         if found is None:
             return 404, {}
         repo = self.repos.get(int(found.group(1)))
-        if repo is None:
+        if repo is None or repo.id in self.record_404:
+            return 404, {}
+        if repo.id in self.fetch_404 and FETCHING.get():
             return 404, {}
         return self._repository(repo, found.group(2) or "")
 
