@@ -586,9 +586,9 @@ brain_ingestion_waiting_age_seconds > 3600                                      
 
 An `incremental` run also records a deletion when a changed item is found gone at fetch.
 
-## Console API (M13-5)
+## Console API (M13-5, M13-6)
 
-The operator app also has the console's two read routes when it is built with `create_operator_app(..., connector_types=...)`:
+The operator app also has the console's routes when it is built with `create_operator_app(..., connector_types=...)`. The reads:
 
 | Route | Answer |
 |---|---|
@@ -596,7 +596,7 @@ The operator app also has the console's two read routes when it is built with `c
 | `GET /api/sources/{id}` | One source with its settings, references and newest 50 runs; 404 for any other value |
 
 - **No process serves them yet.** `python -m brain.operations` passes no types and keeps its two routes; the console's process is
-  M13-7. The writes are M13-6. The JSON is in `docs/work/M13-9.md` (decisions 23 and 24), and the tests check every answer against it.
+  M13-7. The JSON is in `docs/work/M13-9.md` (decisions 23 and 24), and the tests check every answer against it.
 - **Who may call them.** Operators only, through the same check as `/metrics`: the same 401, 403 and 503, and
   `BRAIN_OPERATOR_TIMEOUT_SECONDS` bounds the catalog read. The 404 is given only after the check. Nothing is cached.
 - **Names, never values.** A credential entered in the console is shown as `console:<field>`, a reserved name that is not the
@@ -615,6 +615,43 @@ The operator app also has the console's two read routes when it is built with `c
   false although files may remain.
 - **A hung directory** (a dead mount) holds one thread of the process, and later requests wait at most 5 seconds each. At shutdown a
   waiting request is answered within that time and the process then ends without waiting for the thread.
+
+### Console writes (M13-6)
+
+| Request | What it does |
+|---|---|
+| `POST /api/sources` | Adds a source, switched off |
+| `PUT /api/sources/{id}` | Replaces the settings and both schedules; the switch stays |
+| `PUT /api/sources/{id}/credentials/{field}` | Stores a credential that the settings name as `console:<field>` |
+| `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
+| `POST /api/sources/{id}/test` | One dry run, at most 135 seconds; one at a time in the process, another one is 503 |
+| `POST /api/sources/{id}/enable`, `/disable` | The switch; repeating is no error |
+| `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
+| `DELETE /api/sources/{id}` | Removes the source for good, then its credential files |
+
+- **After a 503 the outcome can be unknown.** Send the request again: a write that did happen is then refused as `changed` or
+  `name_taken`, or repeating it is no error. `disable` and `DELETE` commit before their answer is read, so they hold although the
+  answer is a 503.
+- **Time.** The body, the transactions of a request together, and each use of the credential directory have a limit of their own:
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` for the first two, 5 seconds for the last. The page waits 30 seconds, so keep that setting at its
+  default of 10 or below.
+- **A volume that hangs while a credential is written** keeps the row of that one source locked, and one database connection, until
+  the volume answers: its requests are 503, every other source works, and credentials of other sources cannot be stored
+  meanwhile (409 `credential_entry_off`). Restarting the console ends it. If the process or its connection dies in that moment, a
+  file can appear after a removal; nothing can read it, and repeating the `DELETE` removes it.
+- **A changed source and its credential.** Storing a credential removes an approval that is for other settings, also when the store
+  then fails: approve again. A running job, or a test, that started before the change keeps the old address and reads the file when
+  it needs it, so it can send the new credential to the old address. If you do not trust the old address, wait until the run has ended.
+- A credential that the settings no longer name stays on disk, unreadable, until the source is removed.
+- **A test can stop the console** when a secrets volume hangs while the connector reads its secret, since that read is on the event
+  loop. The credential directory is listed first, with a time limit, so this is rare. Restart the console.
+- **A test of a dead file share** ends in time, but its thread stays until the share answers or the process ends.
+- **An address with a user name or password in it** (`https://user:...@host`) is refused in the settings, by the command below too. Other
+  shapes of a pasted secret are not found.
+- **Log.** `console write` (action, source id, changed or not) after each commit, `console write refused` with the code, `console write
+  not stored` when an audit record of onboarding came from a transaction that was then not committed, and `outdated approval removed`.
+- **Database rights** of the process (M12-11): `SELECT` on what `/metrics` and the dry run read, `INSERT` and `UPDATE` on `sources`, `INSERT`,
+  `UPDATE` and `DELETE` on `source_secret_bindings`, `INSERT` on `jobs`.
 
 ## Source onboarding
 

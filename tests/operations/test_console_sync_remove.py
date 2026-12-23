@@ -168,30 +168,21 @@ async def test_a_removal_takes_the_sources_own_files_and_no_other(bench: Bench) 
     assert await bench.rows("SELECT * FROM sources ORDER BY id") == before
 
 
-class CommitFails:
-    """The connection is lost when the transaction of a write commits."""
-
-    def __init__(self, inner: Any) -> None:
-        self._inner = inner
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
-
-    async def execute(self, query: Any, params: Any = None) -> Any:
-        found = await self._inner.execute(query, params)
-        if "SET enabled = false, removed_at" in str(query):
-            pid = self._inner.info.backend_pid
-            async with ActiveConnections(self._inner.info.dsn)() as other:
-                await other.execute("SELECT pg_terminate_backend(%s)", (pid,))
-        return found
-
-
-async def test_no_file_goes_before_the_commit(bench: Bench, monkeypatch: Any) -> None:
+async def test_no_file_goes_before_the_commit(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = await bench.ready("wiki", on=True)
-    broken = bench.rebuilt(connections=ActiveConnections(bench.url, wrap=CommitFails))
+    await bench.rows(
+        "CREATE FUNCTION fail() RETURNS trigger LANGUAGE plpgsql AS "
+        "$$BEGIN RAISE EXCEPTION 'synthetic'; END$$"
+    )
+    await bench.rows(  # at the commit, after every statement of the removal
+        "CREATE CONSTRAINT TRIGGER fail AFTER UPDATE ON sources "
+        "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail()"
+    )
     calls: list[Any] = []
     monkeypatch.setattr(source_secrets, "delete_all", lambda *a: calls.append(a))
-    response = await broken.send("DELETE", f"/{source['id']}")
+    response = await bench.send("DELETE", f"/{source['id']}")
     assert response.status_code == 503
     assert calls == []
     assert bench.file(source).exists()
