@@ -73,6 +73,7 @@ services:
     environment:
       BRAIN_DATABASE_HOST: postgres
       BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
+      BRAIN_ZOEKT_URL: http://zoekt:6070
     # Long form: the container sees /run/secrets/database_password and the two content_store_*
     # files (the names the service reads), while the generated files under secrets/ keep their
     # names, one file per secret.
@@ -181,6 +182,8 @@ services:
       BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
       BRAIN_TIKA_ENDPOINT: http://tika:9998
       BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
+      BRAIN_ZOEKT_URL: http://zoekt:6070
+      BRAIN_ZOEKT_SPOOL_DIR: /data/spool
     secrets:
       - source: postgres_password
         target: database_password

@@ -3,6 +3,7 @@
 - the **source** lock: one index job per source at a time writes (M08-3);
 - the **index** lock: every index job holds it shared, a rebuild exclusively, so no job writes
   while the index is rebuilt. Anything else that writes to the index takes it shared too;
+- the **code** lock: one code index job per source at a time (M08-5); it is apart from the others;
 - the **create** lock: only one job creates a missing index;
 - the **rebuild** lock: one rebuild or check at a time.
 
@@ -24,6 +25,7 @@ from brain.search.search_errors import IndexBusy, RebuildBusy
 
 LOCK_TIMEOUT_SECONDS: Final = 30.0
 _SOURCE_DOMAIN: Final = b"brain-search-index\x00"
+_CODE_DOMAIN: Final = b"brain-code-index\x00"
 
 
 def _key(domain: bytes) -> int:
@@ -74,6 +76,10 @@ async def _waited(conn: ledger.Conn, key: int, seconds: float) -> AsyncIterator[
 
 def source_lock(conn: ledger.Conn, source_id: UUID) -> contextlib.AbstractAsyncContextManager[None]:
     return _waited(conn, lock_key(source_id), LOCK_TIMEOUT_SECONDS)
+
+
+def code_lock(conn: ledger.Conn, source_id: UUID) -> contextlib.AbstractAsyncContextManager[None]:
+    return _waited(conn, _key(_CODE_DOMAIN + source_id.bytes), LOCK_TIMEOUT_SECONDS)
 
 
 def create_lock(conn: ledger.Conn) -> contextlib.AbstractAsyncContextManager[None]:
