@@ -24,6 +24,8 @@
 #     - its volumes are not exactly its row of `mounts`: each entry is compared as the whole rendered
 #       object; a named volume by its top-level key, a bind as the repository root plus a fixed
 #       relative path, read-only; or it has a tmpfs target that is not in its row;
+#     - its secrets are not exactly its row of `secrets`: each entry is compared as the whole rendered
+#       object, so a mode, uid or gid fails too (M08-17);
 #   the hardened services named in `hardened` (their lists are below, each name documented in compose.yaml):
 #     - no `cap_drop: [ALL]`, no `no-new-privileges`, or (the `read_only` list) a writable root file
 #       system;
@@ -34,11 +36,13 @@
 #     - a top-level key other than name, networks, secrets, services and volumes;
 #     - a top-level `networks` other than absent or exactly the default network
 #       {"default": {"name": "<project>_default", "ipam": {}}} (no external, driver or other name);
-#     - a service named in the mount table but not in the key table, or the reverse (the tables
-#       themselves; M08-12);
+#     - a service named in the mount table but not in the key table or the secrets table, or the
+#       reverse (the tables themselves; M08-12, M08-17);
 #     - a top-level volume not in `mounts`, or one that is anything but {name: <project>_<key>}
 #       (external, driver, driver_opts, another name), or two keys with one name;
-#     - a top-level secret whose file is not directly under <repository root>/secrets/.
+#     - a top-level secret whose file is not directly under <repository root>/secrets/, that is not in
+#       `secret_files`, or that is anything but {name: <project>_<key>, file: <its file there>}: a second
+#       name for the server key, or a CA key, fails.
 # The repository root is this script's ../.. (physical path, `pwd -P`). A pinned tag starts with a
 # version (digits and dots, an optional leading "v") with at least three numeric parts, or fewer for
 # the images in `short_version` below, or is a @sha256 digest. So `latest`, `main`, `3` and `3.2` are
@@ -62,9 +66,10 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 short_version='{"postgres":2,"chrislusf/seaweedfs":2,"quay.io/samba.org/samba-server":2}'
 
 # The hardened services, by name. cap_drop ALL and no-new-privileges: every service that has them in
-# compose.yaml. The image of the others (postgres, opensearch, s3) needs root or its own capabilities.
-hardened='["brain","s3-init","migrate","worker","git-mirrors-init","spool-init","samba","tika","zoekt","zoekt-index","zoekt-indexer","opensearch-secure"]'
-# Of those, the ones whose root file system is read-only (samba's and
+# compose.yaml. The image of postgres and s3 needs root or its own capabilities; opensearch-plain keeps
+# the settings the backend tests always used.
+hardened='["opensearch","brain","s3-init","migrate","worker","git-mirrors-init","spool-init","samba","tika","zoekt","zoekt-index","zoekt-indexer","opensearch-secure"]'
+# Of those, the ones whose root file system is read-only (samba's, opensearch's and
 # opensearch-secure's must stay writable: they write their configuration at start-up).
 read_only='["brain","s3-init","migrate","worker","git-mirrors-init","spool-init","tika","zoekt","zoekt-index","zoekt-indexer"]'
 # Capabilities a service may add; a service not listed adds none. Each is commented in compose.yaml.
@@ -86,6 +91,7 @@ mounts='{
                                 ["bind", "scripts/zoekt-indexer", "/etc/zoekt-indexer", true]], "tmpfs": []},
   "postgres":      {"volumes": [["volume", "postgres-data", "/var/lib/postgresql/data", false]], "tmpfs": []},
   "opensearch":    {"volumes": [["volume", "opensearch-data", "/usr/share/opensearch/data", false]], "tmpfs": []},
+  "opensearch-plain":  {"volumes": [], "tmpfs": []},
   "opensearch-secure": {"volumes": [], "tmpfs": []},
   "s3":            {"volumes": [["volume", "s3-data", "/data", false]], "tmpfs": ["/tmp"]},
   "samba":         {"volumes": [["bind", "scripts/dev/samba", "/etc/samba-dev", true],
@@ -96,6 +102,47 @@ mounts='{
   "zoekt-indexer": {"volumes": [["bind", "scripts/zoekt-indexer", "/etc/zoekt-indexer", true],
                                 ["volume", "zoekt-spool", "/data/spool", false],
                                 ["volume", "zoekt-index", "/data/index", false]], "tmpfs": ["/tmp"]}
+}'
+
+# The secrets allowlist (M08-17 decision 5): per service, its exact secrets as [source, target], the
+# target as Compose renders it. Only `opensearch` gets the server certificate and key; `worker` and
+# `brain` get the CA certificate and the password; the CA's key is no secret of the stack at all.
+secrets='{
+  "brain":         [["postgres_password", "database_password"],
+                    ["s3_access_key", "content_store_access_key"], ["s3_secret_key", "content_store_secret_key"],
+                    ["opensearch_password", "search_password"], ["opensearch_ca", "search_ca.pem"]],
+  "s3-init":       [["s3_access_key", "content_store_access_key"], ["s3_secret_key", "content_store_secret_key"]],
+  "migrate":       [["postgres_password", "database_password"]],
+  "worker":        [["postgres_password", "database_password"],
+                    ["s3_access_key", "content_store_access_key"], ["s3_secret_key", "content_store_secret_key"],
+                    ["opensearch_password", "search_password"], ["opensearch_ca", "search_ca.pem"]],
+  "git-mirrors-init": [],
+  "spool-init":    [],
+  "postgres":      [["postgres_password", "/run/secrets/postgres_password"]],
+  "opensearch":    [["opensearch_password", "/run/secrets/opensearch_password"],
+                    ["opensearch_ca", "/usr/share/opensearch/config/tls/ca.pem"],
+                    ["opensearch_server", "/usr/share/opensearch/config/tls/server.pem"],
+                    ["opensearch_server_key", "/usr/share/opensearch/config/tls/server-key.pem"]],
+  "opensearch-plain":  [],
+  "opensearch-secure": [],
+  "s3":            [["s3_config", "/run/secrets/s3_config"]],
+  "samba":         [["smb_password", "/run/secrets/smb_password"]],
+  "tika":          [],
+  "zoekt":         [],
+  "zoekt-index":   [],
+  "zoekt-indexer": []
+}'
+# Every top-level secret, by key, and its file in secrets/.
+secret_files='{
+  "postgres_password": "postgres_password",
+  "s3_access_key": "s3_access_key",
+  "s3_secret_key": "s3_secret_key",
+  "s3_config": "s3_config.json",
+  "smb_password": "smb_password",
+  "opensearch_password": "opensearch_password",
+  "opensearch_ca": "opensearch_ca.pem",
+  "opensearch_server": "opensearch_server.pem",
+  "opensearch_server_key": "opensearch_server_key.pem"
 }'
 
 # The service keys each service may have (M08-10 decision 6). A key outside its set fails whatever
@@ -116,8 +163,10 @@ keys='{
                  "security_opt","user","volumes"],
   "postgres":   ["command","cpus","entrypoint","environment","healthcheck","image","mem_limit","networks","ports",
                  "secrets","volumes"],
-  "opensearch": ["command","cpus","entrypoint","environment","healthcheck","image","mem_limit","networks","ports",
-                 "volumes"],
+  "opensearch": ["cap_drop","command","cpus","entrypoint","environment","healthcheck","image","mem_limit",
+                 "networks","secrets","security_opt","volumes"],
+  "opensearch-plain": ["command","cpus","entrypoint","environment","healthcheck","image","mem_limit","networks",
+                       "ports","profiles"],
   "opensearch-secure": ["cap_drop","command","cpus","entrypoint","environment","healthcheck","image","mem_limit",
                         "networks","profiles","security_opt"],
   "s3":    ["command","cpus","entrypoint","healthcheck","image","mem_limit","networks","ports","secrets","tmpfs",
@@ -138,6 +187,7 @@ group_add_allowed='{"zoekt-indexer":["0"]}'
 
 violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened" --argjson ro "$read_only" \
   --argjson capok "$cap_allowed" --argjson mounts "$mounts" --argjson keys "$keys" \
+  --argjson secrets "$secrets" --argjson files "$secret_files" \
   --argjson groupok "$group_add_allowed" --arg root "$root" '
   def secretish: test("PASSWORD|PASSWD|PASSPHRASE|PASS($|_)|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY"; "i");
   def file_secret($k; $v): ($k | endswith("_FILE")) and ($v | test("^/run/secrets/[^/]")) and ($v | contains("..") | not);
@@ -178,6 +228,8 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
           then empty else "configuration: top-level networks must be only the default network" end ]
       + [ (($mounts | keys) - ($keys | keys))[] | "\(.): in the mount table with no key set" ]
       + [ (($keys | keys) - ($mounts | keys))[] | "\(.): has a key set but is not in the mount table" ]
+      + [ (($mounts | keys) - ($secrets | keys))[] | "\(.): in the mount table with no row of secrets" ]
+      + [ (($secrets | keys) - ($mounts | keys))[] | "\(.): has a row of secrets but is not in the mount table" ]
       + [ ($cfg.volumes // {}) | to_entries[] | .key as $k
           | if ([$mounts[] | .volumes[] | select(.[0] == "volume") | .[1]] | index($k)) == null
             then "volume \($k): not in the mount table"
@@ -191,6 +243,11 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
                    or ($f | ltrimstr($root + "/secrets/") | test("^[^/]+$") | not)
                    or ($f | ltrimstr($root + "/secrets/") | IN(".", "..")))
           | "secret \($k): file is not directly under <root>/secrets/" ]
+      + [ ($cfg.secrets // {}) | to_entries[] | .key as $k
+          | if $files[$k] == null then "secret \($k): not in the table of secret files"
+            elif .value != {"name": "\($project)_\($k)", "file": ($root + "/secrets/" + $files[$k])}
+            then "secret \($k): must be exactly {name: <project>_\($k), file: secrets/\($files[$k])}"
+            else empty end ]
       + [ $cfg.services | to_entries[] | .key as $n | .value as $s
           | ((($s.restart // "") == "no") or (($s.profiles // []) | length > 0)) as $tool
           | ($mounts[$n] // null) as $row
@@ -236,6 +293,17 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
                     + [ if ($have | length) != ($want | length) then "\($n): mounts are not exactly its allowlist" else empty end ]
                     + [ ($s.tmpfs // [])[] | select(. as $t | $row.tmpfs | index($t) | not)
                         | "\($n): tmpfs target is not on its allowlist" ] ) | .[]
+                end ]
+            + [ if $row == null then empty
+                else
+                  (($secrets[$n] // []) | map({"source": .[0], "target": .[1]})) as $want
+                  | ($s.secrets // []) as $have
+                  | ( [ $have[] | . as $v | select(any($want[]; . == $v) | not)
+                        | "\($n): secret \(.source? // "?") is not on its allowlist" ]
+                    + [ $want[] | . as $w | select(any($have[]; . == $w) | not)
+                        | "\($n): secret \(.source) is missing or differs from its allowlist" ]
+                    + [ if ($have | length) != ($want | length) then "\($n): secrets are not exactly its allowlist" else empty end ] )
+                    | .[]
                 end ]
             + [ ($s.environment // {}) | to_entries[]
                 | select((.key | secretish) and (file_secret(.key; .value // "") | not))
