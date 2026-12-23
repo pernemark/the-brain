@@ -53,8 +53,8 @@ batch ends at the last reported position (``complete=False``). A pass that reach
 **Chained keys** (``docs/work/M05-12.md``): before a batch is returned, the keys of its changes
 from Git lists are chained to each item's last key, and the key of its repository and thread changes
 is chosen from the item's entry (``pass_policy.repository_key``, ``docs/work/M05-16.md``): one
-``source.known`` read per batch with a change (:func:`chain_keys`). A view that cannot answer
-fails the call: no batch is returned, never an unchained key.
+``source.known`` read per batch with a change (``change_keys.chain_keys``). A view that cannot
+answer fails the call: no batch is returned, never an unchained key.
 
 **A returned repository** (``docs/work/M05-17.md``) is one whose entry in that read is ``deleted``
 when the batch reports it. A batch that ends before its Git list ends at the ``:full`` form, as the
@@ -66,17 +66,17 @@ is served and the suffix dropped.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from brain.connectors.github import pass_policy as checkpoints
 from brain.connectors.github import repository_policy as repos
+from brain.connectors.github.change_keys import chain_keys
 from brain.connectors.github.git_auth import GitCredentials
 from brain.connectors.github.git_items import GitList, resumed_list, synced_heads
 from brain.connectors.github.git_target_policy import target
 from brain.connectors.github.inventory import Repository, RestApi
 from brain.connectors.github.kept_inventory import BatchInventory, EntryStale, KeptInventory
-from brain.connectors.github.pass_policy import Position, chained_key, repository_key
+from brain.connectors.github.pass_policy import Position
 from brain.connectors.github.sync_config_policy import SyncSettings
 from brain.connectors.github.sync_errors import RepositoryGone
 from brain.connectors.github.thread_listings import (
@@ -91,7 +91,6 @@ from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
     KnownItem,
-    KnownItems,
     Source,
 )
 
@@ -129,7 +128,7 @@ class _Batch:
 
 
 def repository_change(described: repos.Described) -> Change:
-    """M05-3's repository change with its base key; :func:`chain_keys` gives the reported one."""
+    """M05-3's repository change with its base key; ``chain_keys`` gives the reported one."""
     return Change(
         kind="added",
         external_id=described.external_id,
@@ -228,38 +227,6 @@ class _Pass:
             reached = checkpoints.thread_checkpoint(repository.id, thread.id.number)
             batch.report_state(thread_change(thread_facts(full, web_origin, thread)), reached)
         return False
-
-
-async def chain_keys(
-    known: KnownItems,
-    changes: list[Change],
-    git: Sequence[int],
-    states: Sequence[int] = (),
-    entries: dict[str, KnownItem] | None = None,
-) -> list[Change]:
-    """``changes`` with the key of each change at an index in ``git`` chained and of each at an
-    index in ``states`` chosen by ``repository_key``, after one ``lookup`` of their ids (none when
-    both are empty), whose answer is added to ``entries``. A second Git change of one id chains to
-    the first one's new key; a batch reports a repository or a thread at most once."""
-    indexes = sorted({*git, *states})
-    if not indexes:
-        return changes
-    found = await known.lookup(list(dict.fromkeys(changes[index].external_id for index in indexes)))
-    if entries is not None:
-        entries.update(found)
-    last = {external_id: entry.change_key for external_id, entry in found.items()}
-    chained = list(changes)
-    for index in states:
-        change = changes[index]
-        entry = found.get(change.external_id)
-        key = repository_key(change.change_key, change.source_revision, entry)
-        chained[index] = replace(change, change_key=key)
-    for index in git:
-        change = changes[index]
-        key = chained_key(change.change_key, last.get(change.external_id))
-        chained[index] = replace(change, change_key=key)
-        last[change.external_id] = key
-    return chained
 
 
 async def changes_batch(

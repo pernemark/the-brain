@@ -67,6 +67,7 @@ SYNC_STDLIB = PURE_STDLIB
 # client only, no log records; ``git_auth`` takes the platform clock and sleep as defaults.
 GIT_MODULES = frozenset(
     {
+        "change_keys.py",
         "changes_pass.py",
         "git_auth.py",
         "git_items.py",

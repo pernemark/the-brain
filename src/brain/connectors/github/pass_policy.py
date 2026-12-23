@@ -24,7 +24,7 @@ A file or commit change key is chained (``docs/work/M05-12.md`` decision 1, amen
 decision 8). Its base is ``gh1:`` and the SHA-256 hex digest of the canonical JSON (no
 whitespace, ASCII) of ``[kind, external_id, source_revision or null, new head or null]``. The
 reported key is ``gh2:`` and the same digest of ``[base, previous]``, where ``previous`` is the
-item's last change key or null (``changes_pass.chain_keys``). So a replay of the same
+item's last change key or null (``change_keys.chain_keys``). So a replay of the same
 ``(old, new)`` over the same catalog state gives the same keys, and a branch returning to an
 earlier head gives a new one, which the engine does not skip as a replay. ``previous`` is only
 hashed: it may be in any of the engine's key forms and up to the key bound.
