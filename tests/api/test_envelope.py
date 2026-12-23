@@ -129,6 +129,29 @@ def test_refused_inputs_have_one_fixed_text(build_args: Any) -> None:
     assert str(caught.value) == "the envelope input is not valid"
 
 
+@pytest.mark.parametrize("kind", ["user", "service"])
+def test_partial_adds_scope_incomplete_once(kind: str) -> None:
+    unverified = ["permission_unverified"] if kind == "service" else []
+    for narrowed in (False, True):
+        made = env.build(context(kind, narrowed), [], partial=True)
+        assert list(made.warnings) == ["scope_incomplete", *unverified]
+    assert list(env.build(context(kind), [], partial=False).warnings) == unverified
+
+
+def test_partial_must_be_a_bool() -> None:
+    with pytest.raises(env.InvalidEnvelope):
+        env.build(context(), [], partial=1)  # type: ignore[arg-type]
+
+
+def test_a_body_over_the_limit_is_too_large(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(env, "MAX_BODY_BYTES", 5)
+    with pytest.raises(env.TooLarge):
+        env.encode({"format": 1})
+    with pytest.raises(env.InvalidEnvelope) as caught:
+        env.encode({"a": float("nan")})
+    assert type(caught.value) is env.InvalidEnvelope
+
+
 def test_more_must_be_a_bool() -> None:
     with pytest.raises(env.InvalidEnvelope):
         env.build(context(), [], more=1)  # type: ignore[arg-type]
@@ -266,6 +289,34 @@ ALLOWED: dict[str, frozenset[str]] = {
             "brain.core.exact_types",
             "brain.extraction.anchors",
             "brain.permissions.views",
+        }
+    ),
+    "related_query_policy": frozenset({"brain.relationships.vocabulary_policy"}),
+    "related_calc": frozenset(
+        {
+            "brain.api.envelope",
+            "brain.api.citation_policy",
+            "brain.api.warning_policy",
+            "brain.extraction.anchors",
+            "brain.permissions.revision_facts",
+            "brain.relationships.graph_calc",
+            "brain.relationships.related_types",
+            "brain.relationships.vocabulary_policy",
+        }
+    ),
+    "related_route": frozenset(
+        {
+            "brain.api.envelope",
+            "brain.api.related_calc",
+            "brain.api.related_query_policy",
+            "brain.api.refusals",
+            "brain.api.run_headers",
+            "brain.api.run_identity",
+            "brain.api.run_reads",
+            "brain.permissions.revision_facts",
+            "brain.permissions.source_notes",
+            "brain.relationships.traversal",
+            "brain.relationships.related_types",
         }
     ),
 }
