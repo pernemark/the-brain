@@ -233,12 +233,18 @@ async def complete(conn: psycopg.AsyncConnection[Any], job: Job, *, clock: Clock
 
 
 async def fail(
-    conn: psycopg.AsyncConnection[Any], job: Job, error: str, *, clock: Clock = utc_now
+    conn: psycopg.AsyncConnection[Any],
+    job: Job,
+    error: str,
+    *,
+    retry_after: int | None = None,
+    clock: Clock = utc_now,
 ) -> Job:
     """Record a failed attempt and release the lease; LeaseLost if not the holder.
 
     With attempts left the job becomes ``failed`` and runs again at
-    ``retry_policy.next_run_after(attempts, now, job.id)``; with none left it becomes ``dead``.
+    ``retry_policy.next_run_after(attempts, now, job.id, retry_after)``; with none left it becomes
+    ``dead``. ``retry_after`` is the wait in seconds a rate-limited source asked for, if any.
     ``error`` is stored cut to 2000 characters. It must already be safe to store (a class name and
     fixed text): this function cannot tell a payload value from a message.
     """
@@ -260,7 +266,7 @@ async def fail(
         "run_after = %(retry)s, updated_at = %(now)s",
         now,
         error=text,
-        retry=next_run_after(job.attempts, now, job.id),
+        retry=next_run_after(job.attempts, now, job.id, retry_after),
     )
 
 

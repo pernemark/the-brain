@@ -5,16 +5,20 @@
 it inside its own transaction. For one state of the catalog the caller supplies one snapshot, or
 holds the source row's lock.
 
-**Directory.** :class:`CredentialDirectory` reads the files off the event loop, after the caller's
-connection is back in the pool. A directory on a dead mount can block a read for ever, so:
+**Directory.** :class:`CredentialDirectory` works in the directory off the event loop, for the
+write API too (``docs/work/M13-6.md`` decision 14). A directory on a dead mount can block an
+operation for ever, so:
 
-- there is at most one thread at a time, started for one read and gone after it. While a read
-  hangs, later requests wait for it on the event loop, not in a queue of a thread pool;
-- a request waits at most :data:`directory_timeout_seconds` in all, then answers without the
-  directory. One that gave up while waiting leaves nothing behind;
-- the thread is a daemon, and nothing waits for it at shutdown: a hung read never keeps the process
-  from ending. It only reads names, so ending it in the middle loses nothing. (A pool's thread, the
-  loop's default one included, is joined at exit and would hang the shutdown.)
+- there is at most one thread at a time, started for one operation and gone after it. While one
+  hangs, later requests wait for it on the event loop, not in a queue of a thread pool. So a
+  removal of files always runs after an earlier store has ended;
+- a request waits at most :data:`directory_timeout_seconds` in all for a listing or a removal of
+  files, then goes on without the result. One that gave up while waiting leaves nothing behind.
+  A store has no bound here: its caller holds a row lock until the thread has ended;
+- the thread is a daemon, and nothing waits for it at shutdown: a hung operation never keeps the
+  process from ending. A listing loses nothing then, and what a store or a removal leaves is
+  removed by the next removal. (A pool's thread, the loop's default one included, is joined at
+  exit and would hang the shutdown.)
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from uuid import UUID
 from brain.config import Settings
 from brain.core import source_secrets
 from brain.core.catalog import source_overview, sources
+from brain.core.secret_refs import Secret
 from brain.core.source_secrets import Held
 from brain.operations.console_answer_calc import RUNS_LIMIT, Directory, SourceFacts
 from brain.operations.read_snapshot import Connection
@@ -60,14 +65,12 @@ async def read_source(
 
 
 class CredentialDirectory:
-    """The app's one way to read ``BRAIN_SOURCE_SECRETS_DIR``. Its ``repr`` shows no path."""
+    """The app's one way into ``BRAIN_SOURCE_SECRETS_DIR``. Its ``repr`` shows no path."""
 
     def __init__(self, settings: Settings) -> None:
-        self._configured = settings.source_secrets_dir is not None
+        self.configured = settings.source_secrets_dir is not None
         # A function, not the settings: no `repr` of what this object holds shows the path.
-        self._held: Callable[[Sequence[UUID]], _Found] = lambda ids: source_secrets.held(
-            settings, ids
-        )
+        self._settings: Callable[[], Settings] = lambda: settings
         self._slot = asyncio.Semaphore(1)
 
     def __repr__(self) -> str:
@@ -76,42 +79,76 @@ class CredentialDirectory:
     async def read(self, source_ids: Sequence[UUID]) -> Directory:
         """What the directory holds for ``source_ids``, from one listing. Never raises for a
         directory that is unset, unusable or too slow; the last two are logged by class name."""
-        if not self._configured:
+        if not self.configured:
             return Directory(configured=False, held=None)
-        found, error = None, ""
+        held: _Found | None = None
         try:
             async with asyncio.timeout(directory_timeout_seconds):
-                found, error = await self._in_thread(source_ids)
+                held = await self._in_thread(
+                    lambda: source_secrets.held(self._settings(), source_ids)
+                )
         except Exception as exc:
-            error = type(exc).__name__
-        if found is None:
-            _log.warning("credential directory not readable", extra={"fields": {"error": error}})
-        return Directory(configured=True, held=found)
+            fields = {"error": type(exc).__name__}
+            _log.warning("credential directory not readable", extra={"fields": fields})
+        return Directory(configured=True, held=held)
 
-    async def _in_thread(self, source_ids: Sequence[UUID]) -> tuple[_Found | None, str]:
-        """The result, or None and the class name of the failure. The slot is held until the
+    async def remove(self, source_id: UUID) -> bool:
+        """Remove the source's files; True when nothing is left, which only a removal that
+        returned normally proves. Without a configured directory there is no such file."""
+        if not self.configured:
+            return True
+        try:
+            async with asyncio.timeout(directory_timeout_seconds):
+                await self._in_thread(
+                    lambda: source_secrets.delete_all(self._settings(), source_id)
+                )
+        except Exception as exc:
+            fields = {"error": type(exc).__name__, "source_id": str(source_id)}
+            _log.warning("source credentials not removed", extra={"fields": fields})
+            return False
+        return True
+
+    async def store(
+        self, source_id: UUID, field: str, value: Secret, begun: Callable[[], None]
+    ) -> None:
+        """Store the credential; raises as ``source_secrets.store``. ``begun`` is called once the
+        slot is held, just before the thread starts: from then on this must not be cancelled,
+        since nothing can stop the thread."""
+        await self._in_thread(
+            lambda: source_secrets.store(self._settings(), source_id, field, value), begun
+        )
+
+    async def _in_thread[T](
+        self, work: Callable[[], T], begun: Callable[[], None] = lambda: None
+    ) -> T:
+        """What ``work`` gives or raises, from a thread of its own. The slot is held until the
         thread ends, also when the request that started it has given up."""
         await self._slot.acquire()
         loop = asyncio.get_running_loop()
-        answer: asyncio.Future[tuple[_Found | None, str]] = loop.create_future()
+        answer: asyncio.Future[T] = loop.create_future()
 
-        def finish(found: _Found | None, error: str) -> None:
+        def finish(result: tuple[T] | None, error: BaseException | None) -> None:
             self._slot.release()
-            if not answer.done():
-                answer.set_result((found, error))
+            if answer.done():
+                return
+            if result is not None:
+                answer.set_result(result[0])
+            else:
+                answer.set_exception(error or RuntimeError())
 
-        def work() -> None:
-            found, error = None, "BaseException"
+        def run() -> None:
+            result, error = None, None
             try:
-                found = self._held(source_ids)
+                result = (work(),)
             except Exception as exc:
-                error = type(exc).__name__
+                error = exc.with_traceback(None)  # its frames hold the credential
             finally:
                 with suppress(RuntimeError):  # the loop is closed: the process is ending
-                    loop.call_soon_threadsafe(finish, found, error)
+                    loop.call_soon_threadsafe(finish, result, error)
 
         try:
-            threading.Thread(target=work, name=THREAD_NAME, daemon=True).start()
+            begun()
+            threading.Thread(target=run, name=THREAD_NAME, daemon=True).start()
         except BaseException:
             self._slot.release()
             raise

@@ -136,10 +136,18 @@ async def test_two_concurrent_ticks_enqueue_once(engine_url: str) -> None:
 async def test_a_later_due_time_is_a_new_job_and_a_long_pause_is_not_a_backlog(
     conn: AConn,
 ) -> None:
+    """Changed by M12-20 decision 7: each job is done before the next due time, which a job still
+    in the queue would hold (``test_scheduler_holds.py``)."""
+
+    async def finish() -> None:
+        await conn.execute("UPDATE jobs SET state = 'succeeded' WHERE state = 'queued'")
+
     source_id = await add(conn, "later", reconcile=None)
     await scheduler.tick(conn, NOW, WIDE)
+    await finish()
     await scheduler.tick(conn, NOW + timedelta(minutes=5), WIDE)
     assert len(await queued(conn)) == 2
+    await finish()
     await scheduler.tick(conn, NOW + timedelta(days=3), WIDE)  # nothing ran for three days
     keys = [row[1] for row in await queued(conn)]
     assert len(keys) == 3  # one more, for the latest due time only

@@ -147,8 +147,20 @@ def test_the_routes_are_there_only_when_the_types_are_passed() -> None:
         app = create_operator_app(settings(), connector_types=types)
         found = routes(app)
         assert {path: found.pop(path) for path in plain} == plain
-        assert found == {LIST: {"GET"}, f"{LIST}/{{source_id:operator_rest}}": {"GET"}}
-        assert len(app.routes) == 4
+        # One route per method: the last one listed is the one a dict of paths keeps.
+        assert set(found) == {LIST, f"{LIST}/{{source_id:operator_rest}}"}
+        served = sorted(
+            (route.path, *sorted(route.methods or ()))
+            for route in app.routes
+            if isinstance(route, APIRoute) and route.path not in plain
+        )
+        rest = f"{LIST}/{{source_id:operator_rest}}"
+        assert served == [
+            (LIST, "GET"),
+            (LIST, "POST"),
+            *((rest, method) for method in ("DELETE", "GET", "POST", "PUT")),
+        ]
+        assert len(app.routes) == 8
 
 
 def test_the_caller_facing_app_has_no_console_route() -> None:
@@ -157,8 +169,8 @@ def test_the_caller_facing_app_has_no_console_route() -> None:
     assert not [r for r in app.routes if getattr(r, "path", "").startswith("/api")]
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH", "HEAD"])
-async def test_only_get_is_served(method: str) -> None:
+@pytest.mark.parametrize("method", ["PATCH", "HEAD", "OPTIONS"])
+async def test_a_method_the_contract_does_not_have_is_not_served(method: str) -> None:
     app = create_operator_app(settings(), connector_types=["web"])
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

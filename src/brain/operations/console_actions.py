@@ -1,0 +1,168 @@
+"""What every writing request of the console shares (``docs/work/M13-6.md`` decisions 6 to 8, 21).
+
+:class:`Ask` is one request that passed the check and whose body was parsed. :class:`Actions` has
+its transaction, the comparison of the digest under the row lock, the answer and the log records;
+the requests themselves are in ``console_writes``, ``console_credentials`` and ``console_dry_run``.
+
+An operation gives an :data:`Answer` or raises ``onboard_source.Refused``. The route turns that
+into the answer and logs it, once.
+
+**Records.** ``console write`` after the commit of a write; ``console write not stored`` when a
+transaction ended without a commit although onboarding had already written its own audit record.
+They hold the action, the source id and a class name, never a name, a setting or a digest.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable, Collection
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Final
+from uuid import UUID
+
+from brain.config import Settings
+from brain.core.catalog.sources import Source
+from brain.operations.console_answer_calc import SourceFacts, detail_answer
+from brain.operations.console_body_policy import CHANGED
+from brain.operations.console_reads import CredentialDirectory, read_source
+from brain.operations.console_settings_policy import settings_digest
+from brain.operations.onboard_source import NOT_FOUND, Refused, locked
+from brain.operations.operator_read import Budget, Operator, OperatorReads
+from brain.operations.read_snapshot import Connection
+
+Answer = tuple[int, dict[str, Any]]
+OK: Final = 200
+
+_log = logging.getLogger("brain.operations.console")
+
+
+class Ask:
+    """One request: who asks for what, and what its records say."""
+
+    def __init__(
+        self,
+        operator: Operator,
+        action: str,
+        source_id: UUID | None,
+        field: str | None,
+        body: dict[str, Any],
+        budget: Budget,
+        started: float,
+    ) -> None:
+        self.operator = operator
+        self.action = action
+        self.source_id = source_id
+        self.field = field
+        self.body = body
+        self.budget = budget
+        self.started = started  # the event loop's clock when the request passed phase one
+        self.audited = False  # onboarding wrote its audit record in the open transaction
+
+    def __repr__(self) -> str:
+        return f"<Ask {self.action}>"
+
+    @property
+    def id(self) -> UUID:
+        if self.source_id is None:
+            raise LookupError("the request names no source")
+        return self.source_id
+
+    def log(self, level: int, message: str, **fields: object) -> None:
+        held: dict[str, object] = {"action": self.action, **fields}
+        if self.source_id is not None:
+            held["source_id"] = str(self.source_id)
+        _log.log(level, message, extra={"fields": held})
+
+    def not_stored(self, error: str) -> None:
+        """The transaction ended without a commit, or nobody can say that it was committed."""
+        if self.audited:
+            self.log(logging.WARNING, "console write not stored", error=error)
+
+
+@dataclass(frozen=True, repr=False)
+class Done:
+    """What a write's transaction leaves for its answer."""
+
+    changed: bool
+    now: datetime
+    facts: SourceFacts | None = None
+
+    def __repr__(self) -> str:
+        return "<Done>"
+
+
+class Actions:
+    """What the operations need; built once per app. Holds no caller and no part of a request."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        reads: OperatorReads,
+        connector_types: Collection[str],
+        clock: Callable[[], datetime],
+        directory: CredentialDirectory,
+    ) -> None:
+        # A function, not the settings: no `repr` of what this object holds shows a path.
+        self.settings: Callable[[], Settings] = lambda: settings
+        self.settings_named = settings.embeddings_credential_ref
+        self.reads = reads
+        self.connector_types = connector_types
+        self.clock = clock
+        self.directory = directory
+
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__}>"
+
+    async def unchanged(self, conn: Connection, ask: Ask) -> Source:
+        """The live source, its row locked, whose settings are those the operator saw. The digest
+        is computed from the locked row and compared before anything else."""
+        row = await locked(conn, ask.id)
+        current = settings_digest(
+            row.connector_type, row.config, row.schedule, row.reconcile_schedule
+        )
+        if ask.body["expected_digest"] != current:
+            raise Refused(CHANGED, CHANGED)
+        return row
+
+    async def done(self, conn: Connection, source_id: UUID, *, changed: bool = True) -> Done:
+        """The facts of the answer, as this transaction leaves them."""
+        facts = await read_source(conn, source_id, settings_named=self.settings_named)
+        if facts is None:
+            raise LookupError("the source has no row")
+        return Done(changed, self.clock(), facts)
+
+    async def write(
+        self,
+        ask: Ask,
+        action: Callable[[Connection], Awaitable[Done]],
+        budget: Budget | None = None,
+    ) -> Done:
+        """``action`` in one transaction, and its record once that is committed."""
+        found = await self.reads.write(
+            ask.operator, action, budget or ask.budget, failed=ask.not_stored
+        )
+        if isinstance(found, Refused):
+            ask.not_stored("Refused")
+            raise found
+        ask.log(logging.INFO, "console write", changed=found.changed)
+        return found
+
+    async def facts(self, ask: Ask) -> tuple[datetime, SourceFacts]:
+        """The source, a removed one too, in a snapshot of its own."""
+
+        async def action(conn: Connection) -> tuple[datetime, SourceFacts | None]:
+            found = await read_source(conn, ask.id, settings_named=self.settings_named)
+            return self.clock(), found
+
+        now, facts = await self.reads.read_as(ask.operator, action, ask.budget)
+        if facts is None:
+            raise Refused(NOT_FOUND, NOT_FOUND)
+        return now, facts
+
+    async def detail(self, now: datetime, facts: SourceFacts | None, *, status: int = OK) -> Answer:
+        """``DetailAnswer``. The directory is read here: no transaction is open any more."""
+        if facts is None:
+            raise LookupError("the answer has no source")
+        directory = await self.directory.read([facts.overview.id])
+        return status, detail_answer(facts, now, directory)

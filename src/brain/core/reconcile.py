@@ -21,6 +21,13 @@ so the per-run change keys ``reconcile:<run>:<kind>`` replay as no-ops):
 6. the source's pass note (``brain.core.coverage``: ``Discovery.partial``), in a transaction that
    holds the checkpoint lock. The flag changes no other write.
 
+A rate limit of the source (``RateLimited``, ``docs/work/M12-20.md`` decision 5) in ``fetch`` or
+``permissions()`` ends the reads, not the writes: the units already read are written, then steps 4
+and 5 as always (the listing is complete), and then the error is raised, so there is no pass note
+and the run ends ``failed``. Of the listed items not reached, those a retired collection holds or
+hides are still written as below; the others are not written, counted ``left_out``, and never
+missing. In ``discover`` it fails the run before anything is written.
+
 Everything reconcile writes comes from the snapshot's comparison under the lock: an item a sync
 changed since is left to that sync, counted ``skipped_concurrent`` and logged once per run with
 the source id and the count only. A write that raises rolls its transaction back and the run fails
@@ -29,7 +36,7 @@ failure record raised, ``error`` evidence is written after the rollback on every
 poison item is hidden at once.
 
 A listed item of a retired collection (``brain.core.catalog.retired_reads``, M12-13) counts as
-listed and is neither fetched, read nor written: ``_unit`` asks without a lock, only to save the
+listed and is neither fetched, read nor written: ``_held`` asks without a lock, only to save the
 fetch, and ``write_unit`` decides under the lock. They are counted ``retired``, and logged once per
 run with the source id and the count only.
 
@@ -47,7 +54,7 @@ from collections.abc import Sequence
 from brain.core import coverage, engine_finish, engine_source, known_binding
 from brain.core.catalog import checkpoints, retired_reads, runs, snapshot, sources
 from brain.core.catalog.snapshot import AssetState
-from brain.core.connector_api import Discovery, Source
+from brain.core.connector_api import Discovery, RateLimited, Source
 from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
 from brain.core.engine_counts import Counts, log_refused
@@ -128,9 +135,22 @@ async def _run(
     await _collections(env, w, discovery)
     size = env.settings.sync_batch_size
     listed = list(discovery.items)
+    limit: RateLimited | None = None
     for found in _slices(listed, size):
-        units = [await _unit(env, w, connector, source, before, item) for item in found]
-        await _write(env, w, totals, units)
+        units: list[Unit] = []
+        for item in found:
+            unit = await _held(env, w, before, item)
+            if unit is None and limit is None:
+                try:
+                    unit = await _unit(env, connector, source, before, item)
+                except RateLimited as error:
+                    limit = error
+            if unit is None:
+                totals.add("left_out")
+            else:
+                units.append(unit)
+        if units:
+            await _write(env, w, totals, units)
     refused = [entry for entry in checked.refused_items if entry.external_id is not None]
     if len(checked.refused_items) > len(refused):  # no id: nothing written, counted refused
         totals.add("refused", len(checked.refused_items) - len(refused))
@@ -147,6 +167,8 @@ async def _run(
     missing = sorted(ext for ext, state in before.items() if state.live and ext not in names)
     for gone in _slices(missing, size):
         await _write(env, w, totals, [Unit(ext, before[ext], delete=True) for ext in gone])
+    if limit is not None:  # after every write that needs no read
+        raise limit
     await _pass_note(env, w, checked.partial)
 
 
@@ -170,9 +192,18 @@ async def _collections(env: Env, w: Writer, discovery: Discovery) -> None:
             w.collections[collection.external_id] = stored.id
 
 
+async def _held(
+    env: Env, w: Writer, before: dict[str, AssetState], item: DiscoveredItem
+) -> Unit | None:
+    """The unit of an item a retired collection holds or hides, which is not read; else None."""
+    ext = item.ref.external_id
+    async with env.connect() as conn:
+        hold = await retired_reads.hold_of(conn, w.source_id, ext, item.collection_id, lock=False)
+    return None if hold is None else Unit(ext, before.get(ext), item, held=True)
+
+
 async def _unit(
     env: Env,
-    w: Writer,
     connector: BoundConnector,
     source: Source,
     before: dict[str, AssetState],
@@ -180,10 +211,6 @@ async def _unit(
 ) -> Unit:
     ext = item.ref.external_id
     old = before.get(ext)
-    async with env.connect() as conn:
-        hold = await retired_reads.hold_of(conn, w.source_id, ext, item.collection_id, lock=False)
-    if hold is not None:
-        return Unit(ext, old, item, held=True)
     ingest = needs_ingest(old, item)
     fetch = None
     if ingest and item.status == "available":
