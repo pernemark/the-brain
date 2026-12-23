@@ -38,8 +38,10 @@ async def not_reached(
     totals: Counts,
     before: dict[str, AssetState],
     items: Sequence[DiscoveredItem],
+    name: str,
 ) -> list[Unit]:
-    """What ``held`` gives for each of ``items``, asked once for all; the others are left out."""
+    """What ``held`` gives for each of ``items``, asked once for all; the others are not written,
+    and counted ``name``."""
     named = [(item.ref.external_id, item.collection_id) for item in items]
     async with env.connect() as conn:
         holds = await retired_reads.holds_of(conn, w.source_id, named)
@@ -49,7 +51,7 @@ async def not_reached(
         if hold is not None
     ]
     if len(units) < len(items):
-        totals.add("left_out", len(items) - len(units))
+        totals.add(name, len(items) - len(units))
     return units
 
 

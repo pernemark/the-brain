@@ -4,10 +4,11 @@ permissions (criterion 9; amendments M01-9 1, M02-8 11, M02-11 10).
 Order of one run (a retried job reuses its ``sync_runs`` row, found by the job's idempotency key,
 so the per-run change keys ``reconcile:<run>:<kind>`` replay as no-ops):
 
-1. the snapshot of the source's assets, in one statement of its own short transaction (before
-   ``discover``);
+1. the snapshot of the source's assets and of the age of their evidence, in one ``REPEATABLE READ``
+   transaction (before ``discover``);
 2. ``discover``; the collections are written in a transaction that holds the checkpoint lock;
-3. the listed items, in slices of ``BRAIN_SYNC_BATCH_SIZE``: for each slice first the reads
+3. the listed items, the oldest evidence first (``brain.core.reconcile_order_calc``), in slices of
+   ``BRAIN_SYNC_BATCH_SIZE``: for each slice first the reads
    (``fetch`` with ``put`` for the items that need content or whose stored content is not
    confirmed (M12-22), ``permissions()`` for every item), with no database connection held, then
    one write transaction that takes the source's ``sync_checkpoints`` lock first and writes each
@@ -29,6 +30,10 @@ and the run ends ``failed``. Of the listed items not reached, those a retired co
 hides (asked once per slice from there on, ``docs/work/M05-21.md`` decision 5) are still written as
 below; the others are not written, counted ``left_out``, and never
 missing. In ``discover`` it fails the run before anything is written.
+
+The items read for this job already (**covered**, ``docs/work/M05-22.md`` decisions 2 and 3) come
+last. A limit at one of them does not fail the run: every other item has been read. Those not read
+again keep what they have and are counted ``kept``, and the run ends as one that met no limit.
 
 Everything reconcile writes comes from the snapshot's comparison under the lock: an item a sync
 changed since is left to that sync, counted ``skipped_concurrent`` and logged once per run with
@@ -52,19 +57,23 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from datetime import datetime
 
 from brain.core import coverage, engine_finish, engine_source, known_binding
-from brain.core.catalog import checkpoints, runs, snapshot, sources
+from brain.core.catalog import checkpoints, evidence, runs, snapshot, sources
 from brain.core.connector_api import Discovery, RateLimited, Source
 from brain.core.engine_counts import Counts, log_refused
 from brain.core.engine_env import Env, job_source
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 from brain.core.known_binding import BoundConnector
+from brain.core.reconcile_order_calc import in_order
 from brain.core.reconcile_read import held, not_reached, read_unit, refused_unit
 from brain.core.reconcile_write import Unit, Writer, write_unit
 
 logger = logging.getLogger(__name__)
+
+_SNAPSHOT = b"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
 
 
 def _slices[T](items: Sequence[T], size: int) -> list[Sequence[T]]:
@@ -97,6 +106,7 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
                 known_binding.own_connection(env.connect),
             ),
             engine_source.source_for(loaded, env.settings),
+            job.created_at,
         )
     except Exception as error:
         if writer.identified is not None:
@@ -132,28 +142,39 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
 
 
 async def _run(
-    env: Env, w: Writer, totals: Counts, connector: BoundConnector, source: Source
+    env: Env,
+    w: Writer,
+    totals: Counts,
+    connector: BoundConnector,
+    source: Source,
+    job_created_at: datetime,
 ) -> None:
     async with env.connect() as conn, conn.transaction():
+        await conn.execute(_SNAPSHOT)
         before = await snapshot.source_state(conn, w.source_id)
+        read_before = await evidence.current_of_source(conn, w.source_id)
     checked = await connector.discover(source)
     discovery = checked.discovery
     await _collections(env, w, discovery)
     size = env.settings.sync_batch_size
-    listed = list(discovery.items)
+    order = in_order(discovery.items, before, read_before, job_created_at)
     limit: RateLimited | None = None
-    for found in _slices(listed, size):
+    unread = "left_out"
+    for start in range(0, len(order.items), size):
+        found = order.items[start : start + size]
         units: list[Unit] = []
         for index, item in enumerate(found):
             if limit is not None:  # nothing is read any more
-                units += await not_reached(env, w, totals, before, found[index:])
+                units += await not_reached(env, w, totals, before, found[index:], unread)
                 break
             unit = await held(env, w, before, item)
             try:
                 unit = unit or await read_unit(env, connector, source, before, item, w.meter)
             except RateLimited as error:
                 limit = error
-                totals.add("left_out")
+                if start + index >= order.covered_from:
+                    unread = "kept"
+                totals.add(unread)
             else:
                 units.append(unit)
         if units:
@@ -169,12 +190,12 @@ async def _run(
             len(checked.refused_items) + len(checked.refused_collections),
             checked.refused_fields(),
         )
-    names = {item.ref.external_id for item in listed}
+    names = {item.ref.external_id for item in order.items}
     names.update(entry.external_id for entry in refused if entry.external_id is not None)
     missing = sorted(ext for ext, state in before.items() if state.live and ext not in names)
     for gone in _slices(missing, size):
         await _write(env, w, totals, [Unit(ext, before[ext], delete=True) for ext in gone])
-    if limit is not None:  # after every write that needs no read
+    if limit is not None and unread != "kept":  # after every write that needs no read
         raise limit
     await _pass_note(env, w, checked.partial)
 

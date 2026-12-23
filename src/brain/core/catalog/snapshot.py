@@ -16,6 +16,8 @@ row is deleted, a purge, M12). Coverage is not compared: every write of it goes 
 Evidence-only writes log none and need none: reconcile records the evidence it read whatever else
 changed (``docs/work/M02-5.md``, amendment M02-11 10 d), but for an item whose current evidence is
 another row than here and is ``error`` (``evidence``, and ``docs/work/M05-21.md`` decision 1).
+The age and the status of that evidence are not here: only ``evidence`` may read them, and reconcile
+asks it in one ``REPEATABLE READ`` transaction with ``source_state`` (``docs/work/M05-22.md``).
 
 This module decides nothing about who may see content.
 """

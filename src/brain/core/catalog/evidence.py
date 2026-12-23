@@ -35,6 +35,14 @@ class RecordedEvidence:
     is_current: bool
 
 
+@dataclass(frozen=True)
+class CurrentEvidence:
+    """The status and the age of an asset's current evidence; never its principals."""
+
+    status: str
+    read_at: datetime
+
+
 def validated_principals(principals: Collection[str]) -> list[str]:
     """The single hook for the principal rules (``brain.core.principals.parse_principal``).
 
@@ -122,6 +130,20 @@ async def _write(
         # The driver's text echoes the failing row, principals included: say nothing of it.
         raise CatalogError("the database rejected the evidence") from None
     return RecordedEvidence(evidence_id, is_current)
+
+
+async def current_of_source(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID
+) -> dict[UUID, CurrentEvidence]:
+    """Status and ``read_at`` of the current evidence of every live asset of the source, by asset
+    id. An asset without evidence is not in it."""
+    cursor = await conn.execute(
+        "SELECT a.id, e.status, e.read_at FROM assets a "
+        "JOIN permission_evidence e ON e.id = a.current_evidence_id "
+        "WHERE a.source_id = %s AND a.deleted_at IS NULL",
+        (source_id,),
+    )
+    return {UUID(str(row[0])): CurrentEvidence(row[1], row[2]) for row in await cursor.fetchall()}
 
 
 async def is_error(conn: psycopg.AsyncConnection[Any], evidence_id: UUID) -> bool:
