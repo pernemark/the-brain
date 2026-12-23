@@ -1,0 +1,11 @@
+{
+  "request": "PUT api/sources/{id}",
+  "status": 409,
+  "body": {
+    "error": {
+      "code": "removed",
+      "field": null,
+      "message": "This source is removed."
+    }
+  }
+}

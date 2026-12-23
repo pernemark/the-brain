@@ -620,6 +620,20 @@ skipped when the variable is unset. Keep the list in your own environment, never
 BRAIN_FORBIDDEN_TERMS="term1,term2" python3 -m pytest scripts/agents/tests -q
 ```
 
+## Console page (M13-9)
+
+The operator console's page is static files in `src/brain/console/` (no Python, no build step). Its tests in `tests/console/` drive the Chrome of
+the machine through `--remote-debugging-pipe` with the standard library only, against a stub of the API on `127.0.0.1`. They need no service.
+
+```bash
+uv run pytest tests/console                  # about 2.5 minutes; skipped without Chrome locally, failed in CI
+BRAIN_TEST_CHROME=/path/to/chrome uv run pytest tests/console   # a Chrome or Chromium that is not on PATH
+uv run python -m tests.console.serve         # open the page against the stub: prints its address and a synthetic token
+```
+
+`tests/console/contract/` holds one example per answer of the console API (`docs/work/M13-9.md`, decisions 23 and 24), and
+`tests.console.contract_check.problems(request, status, body)` checks an answer against that contract. M13-5 and M13-6 run it on their real answers.
+
 ## Queue maintenance (M12-9)
 
 The worker process (`engine.serve`) runs a maintenance loop: it marks `sync_runs` rows that no live job attempt owns as `failed` (`counts.error_class` `RunAbandoned`), and deletes finished jobs (`succeeded`, `dead`) past their window, in batches of 1000. The newest job of each scheduler key (sync and reconcile, per source) and the jobs of a still-open pipeline run are kept. `sync_runs` rows are never deleted. Settings:

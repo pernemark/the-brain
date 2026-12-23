@@ -1,0 +1,11 @@
+{
+  "request": "PUT api/sources/{id}/credentials/{field}",
+  "status": 422,
+  "body": {
+    "error": {
+      "code": "invalid",
+      "field": "value",
+      "message": "This value cannot be stored."
+    }
+  }
+}

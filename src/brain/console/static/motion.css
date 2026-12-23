@@ -1,0 +1,123 @@
+/* The five named transitions of the console, and the rule for reduced motion. */
+
+/* Toggle squash: the leading edge of the knob goes first, the other one catches up. */
+.switch { transition: background .3s; }
+.switch::before { transition: left .26s var(--ease-edge), right .26s var(--ease-edge) .14s; }
+.switch:checked::before { transition: right .26s var(--ease-edge), left .26s var(--ease-edge) .14s; }
+
+/* Tab pill glide. */
+.tabs label { transition: color .15s; }
+.tabs[data-dir="right"]::before { transition: right .28s var(--ease-out), left .34s var(--ease-pop) .1s; }
+.tabs[data-dir="left"]::before { transition: left .28s var(--ease-out), right .34s var(--ease-pop) .1s; }
+
+/* Skeleton handoff: the last pass of the shimmer wipes the content in. */
+@property --p { syntax: "<percentage>"; inherits: true; initial-value: -20%; }
+.handoff { display: grid; grid-template-columns: minmax(0, 1fr); }
+.handoff > * { grid-area: 1 / 1; }
+.skeleton { position: relative; display: flex; flex-direction: column; gap: 16px; }
+.skeleton-card { display: grid; gap: 12px; padding: 24px 20px; border-radius: 16px; background: var(--surface); }
+.skeleton i { height: 18px; border-radius: 6px; background: var(--muted); }
+.skeleton .is-short { width: 40%; }
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, #fff0 calc(var(--p) - 14%), var(--shine) var(--p), #fff0 calc(var(--p) + 14%));
+}
+.handoff.is-loading { animation: sweep 1.4s linear infinite; }
+.handoff.is-arriving { animation: reveal .6s var(--ease-edge) both; }
+.handoff.is-arriving .content { mask-image: linear-gradient(100deg, #000 calc(var(--p) - 14%), #0000 var(--p)); }
+.handoff.is-arriving .skeleton { mask-image: linear-gradient(100deg, #0000 calc(var(--p) - 14%), #000 var(--p)); pointer-events: none; }
+@keyframes sweep { from { --p: -20%; } to { --p: 120%; } }
+@keyframes reveal { from { --p: -20%; } to { --p: 120%; } }
+
+/* Hold to confirm: the fill shows how long is left; letting go drains it. */
+.hold {
+  position: relative;
+  min-height: 48px;
+  padding: 12px 40px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--failed-text);
+  background: var(--hold-back);
+  font: inherit;
+  font-weight: 600;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  transition: scale .2s var(--ease-pop), background .15s, color .15s;
+}
+.hold::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--hold-fill);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform .45s var(--ease-edge);
+}
+.hold span { position: relative; }
+.hold.is-holding { color: var(--bad-text); scale: .97; }
+.hold.is-holding::before { transform: scaleX(1); transition: transform var(--hold) linear; }
+.hold.is-done { color: var(--removed-text); background: var(--removed); scale: 1.03; }
+
+/* Toast stack: a pile of at most three, which opens into a list under the pointer or the focus. */
+.toasts {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 10;
+  width: min(380px, calc(100vw - 32px));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+.toasts li {
+  --n: 0;
+  --y: 0px;
+  position: absolute;
+  inset: auto 0 0;
+  z-index: calc(9 - var(--n));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  max-height: 60vh;
+  padding: 10px 18px;
+  border-radius: 12px;
+  color: var(--toast-text);
+  background: var(--toast);
+  box-shadow: inset 0 0 0 1px var(--toast-line), 0 8px 28px #0003;
+  transform-origin: top;
+  translate: 0 calc(var(--n) * -8px);
+  scale: calc(1 - var(--n) * .05);
+  transition: translate .4s var(--ease-out), scale .4s var(--ease-out), opacity .25s;
+}
+.toasts .is-failure { box-shadow: inset 5px 0 0 var(--danger), inset 0 0 0 1px var(--toast-line), 0 8px 28px #0003; }
+.toasts :focus-visible { outline-color: var(--toast-text); }
+.toasts .is-here { pointer-events: auto; }
+.toasts li::after { content: ""; position: absolute; inset: -8px 0; z-index: -1; }
+.toast-text { max-height: calc(60vh - 24px); overflow-y: auto; transition: opacity .2s; }
+.dismiss { flex: none; padding-inline: 14px; color: var(--toast-text); background: none; text-decoration: underline; }
+.toasts:not(:hover, :focus-within) li:not(:first-child) { height: var(--front, 52px); min-height: 0; overflow: hidden; }
+.toasts:not(:hover, :focus-within) li:not(:first-child) > * { opacity: 0; }
+.toasts li:nth-child(n + 4) { visibility: hidden; }
+.toasts li:nth-child(n + 4), .toasts li.is-leaving { opacity: 0; pointer-events: none; }
+.toasts:is(:hover, :focus-within) li { translate: 0 var(--y); scale: 1; transition-delay: calc(var(--n) * 40ms); }
+@starting-style { .toasts li { translate: 0 60px; opacity: 0; } }
+@media (max-width: 600px) { .toasts { right: 16px; bottom: 16px; } }
+
+/* States change at once; only the fill of the hold stays, because it shows how long is left. */
+@media (prefers-reduced-motion: reduce) {
+  .fx, .fx *, .fx::before, .fx::after, .fx *::before, .fx *::after {
+    animation-duration: .01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    transition-delay: 0s !important;
+  }
+  .hold.is-holding::before { transition-duration: var(--hold) !important; }
+}
