@@ -7,6 +7,7 @@ after being known, a burst of changes across pages, and a delete and re-add with
 M02-12 adds an item over the source's ``max_item_bytes``, whose ``fetch`` must raise
 ``ItemTooLarge`` (``too_large``), and a final step that leaves an item deleted, so the last
 ``discover`` pass checks ``discover-live`` and the item's ``deleted-not-present``.
+M12-20 adds the pair of calls that turns a rate limit of the whole source on and off.
 Synthetic data only.
 """
 
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 from brain.core.connector_api import Source
 from brain.testing.connector_contract import Scenario, Step
+from brain.testing.connector_contract_limit import LimitSwitch
 from brain.testing.fake_connector import FakeBackend, make_source
 
 READERS = "fake:group/readers"
@@ -126,4 +128,5 @@ def standard_scenario(backend: FakeBackend, source: Source | None = None) -> Sce
             too_large=too_large,
         ),
     ]
-    return Scenario(source, steps)
+    limit = LimitSwitch(lambda: backend.limit(60), backend.unlimit)
+    return Scenario(source, steps, rate_limit=limit)

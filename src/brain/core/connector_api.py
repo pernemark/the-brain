@@ -49,6 +49,14 @@ I/O, which raises :class:`LocalRootRefused` (fixed text) unless the path is cano
 or under an allowed root; the default (:func:`no_local_roots`) allows nothing. A connector never
 constructs a :class:`LocalRoots` (architecture rule ``local-roots-construct``).
 
+Rate limits (``docs/work/M12-20.md``): a limit on the source as a whole that ends a contract call
+leaves it as a bare :class:`RateLimited`, with the seconds until a retry can work if the source
+gives them. It is never turned into another error, an ``ExceptionGroup``,
+:class:`PermissionUnknown`, :class:`ItemGone`, a shorter listing or a partial result, and it wins
+over an earlier error that a read was only made to explain. Clean-up the call owes is still done
+first. A limit on one part of the source that the others do not share (one host of a web crawl) is
+not this error.
+
 A variable holding a :class:`PermissionEvidence` is named ``evidence``.
 """
 
@@ -71,6 +79,7 @@ from brain.core.connector_errors import (
     LocalRootRefused,
     MirrorFailed,
     PermissionUnknown,
+    RateLimited,
     RegistryError,
     ResponseTooLarge,
     SecretUnavailable,
@@ -188,6 +197,7 @@ __all__ = [
     "PermissionUnknown",
     "PinnedTarget",
     "Principal",
+    "RateLimited",
     "Registry",
     "RegistryError",
     "ResponseTooLarge",
