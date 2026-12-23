@@ -28,7 +28,7 @@ from brain.connectors.confluence.access_model import (
 )
 from brain.connectors.confluence.client import Client, Unrequestable
 from brain.connectors.confluence.paging_policy import PageRefused, offset_page
-from brain.core.connector_api import Source
+from brain.core.connector_api import RateLimited, Source
 
 Clock = Callable[[], datetime]
 MAX_GROUPS = 50
@@ -45,11 +45,14 @@ class StateReads(Protocol):
 
 
 async def guarded[T](call: Awaitable[T]) -> T:
-    """A ``PermissionReads`` call. Whatever it raises (``ItemGone`` and ``ItemDenied`` included,
-    which only the item's own read may give) is ``PermissionUnknown``, with no cause or context."""
+    """A ``PermissionReads`` call. A ``RateLimited`` passes: it is a limit of the source as a
+    whole (M06-9). Whatever else it raises (``ItemGone`` and ``ItemDenied`` included, which only
+    the item's own read may give) is ``PermissionUnknown``, with no cause or context."""
     failed = False
     try:
         return await call
+    except RateLimited:
+        raise
     except Exception:
         failed = True
     assert failed
