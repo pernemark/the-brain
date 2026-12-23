@@ -1,9 +1,11 @@
 """M09-13 criteria 2 and 8: reviews survive a new revision under the registered handlers, run
-through the worker. Real PostgreSQL and the embeddings stand-in; synthetic data only."""
+through the worker. M09-14 criterion 10, M09-15 criteria 5 and 8: set-aside revisions. Real
+PostgreSQL and the embeddings stand-in; synthetic data only."""
 
 from __future__ import annotations
 
 import dataclasses
+import logging
 from collections.abc import AsyncIterator
 from uuid import UUID
 
@@ -11,8 +13,9 @@ import psycopg
 import pytest
 
 from brain.core.content_store import hash_bytes
+from brain.core.embeddings import Embedder
 from brain.core.engine_env import Env
-from brain.relationships import link_job, store
+from brain.relationships import infer_job, link_job, store
 from brain.testing import services
 from brain.testing.postgres import temporary_database
 from tests.relationships import pipeline_corpus as corpus
@@ -136,3 +139,57 @@ async def test_a_set_aside_revision_does_not_stop_inference(
     await world.env.store.put(content.encode(), "text/plain")
     await world.run("sync", "orders")
     assert await inferred(corpus.POM)
+
+
+async def test_a_set_aside_subject_does_not_fail_the_infer_job(
+    world: PipelineWorld, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """M09-15 criteria 5 and 8: the infer job completes at its first attempt, with no error."""
+    real = infer_job._infer_source
+    path = f"{corpus.ORDERS_REPO}/CANARYPATH/CANARYTITLE.md"
+    lost: list[tuple[str, bytes]] = []
+
+    async def lose_then_infer(env: Env, embedder: Embedder | None, source_id: UUID) -> None:
+        if not lost:  # after the link job, before the infer job reads the result
+            ((result,),) = await world.rows(
+                "SELECT e.result_hash FROM assets a JOIN revision_extractions l "
+                "ON l.revision_id = a.current_revision_id "
+                "JOIN extractions e ON e.id = l.extraction_id WHERE a.external_id = %s",
+                path,
+            )
+            lost.append((result, await env.store.get(result)))
+            await env.store.delete(result)
+        await real(env, embedder, source_id)
+
+    async def inferred(external_id: str) -> bool:
+        return bool(
+            await world.rows(
+                "SELECT 1 FROM relationship_inferences i JOIN assets a "
+                "ON a.current_revision_id = i.revision_id WHERE a.id = %s",
+                await world.asset(external_id),
+            )
+        )
+
+    monkeypatch.setattr(infer_job, "_infer_source", lose_then_infer)
+    readme = corpus.README_ITEM
+    world.put("orders", dataclasses.replace(readme, path=path, content="# CANARYCONTENT\n"))
+    world.put("orders", dataclasses.replace(readme, content=readme.content + "\nMore.\n"))
+    ((seen,),) = await world.rows("SELECT clock_timestamp()")
+    caplog.set_level(logging.INFO)
+    caplog.clear()
+    await world.run("sync", "orders")
+    assert await world.rows(
+        "SELECT state, attempts, last_error FROM jobs WHERE created_at > %s "
+        "AND kind = 'infer_relationships'",
+        seen,
+    ) == [("succeeded", 1, None)]
+    assert await inferred(corpus.README)
+    assert not await inferred(path)
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages.count("inference_set_aside") == 1
+    logged = " ".join(str(r.__dict__) for r in caplog.records).lower()
+    assert "canary" not in logged
+
+    await world.env.store.put(lost[0][1], "text/plain")
+    await world.run("sync", "orders")
+    assert await inferred(path)

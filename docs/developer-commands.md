@@ -489,6 +489,16 @@ SELECT e.result_hash FROM revision_extractions l JOIN extractions e ON e.id = l.
 WHERE l.revision_id = '<revision_id of the warning>';
 ```
 
+## Inference set aside (M09-15)
+
+A revision that the `infer_relationships` job cannot infer now, because its extraction result cannot be read, is set aside: a
+warning `inference_set_aside` (`source_id`, `revision_id`, `reason`) once per revision and run, and nothing written or removed for
+it. Its candidates and their reviews stay as they were, of both methods, and can be out of date until the repair. The job infers
+the others and completes. The revision stays pending: the first run after the problem has ended infers it, with no repair step. The
+one `reason` is `result_unreadable`, with the meaning, the check and the remedy of that reason in "Link parsing set aside" above.
+Without an embedder no result is read, so nothing is set aside. A content store, an embedder or a database that cannot be used
+still fails the job.
+
 ## API limits and the run hold bound
 
 The caller-facing API (`brain.api`) limits each client before the authenticator is called, and bounds how long a run may hold
