@@ -200,7 +200,7 @@ The owner asked on 2026-12-22 for a user interface to add sources, check the las
 | M13-10 | #359 | `infra` | M01-10, M13-9 | - | a CI shard of its own for the console page tests (added 2026-12-23) |
 | M13-11 | #389 | `infra` | M13-10 | - | split `tests-conn` and move the extraction tests out of `tests-rest` (added 2026-12-23 from recorded follow-ups; prepared the same day, `tests/search` moves too, `docs/work/M13-11.md`) |
 | M13-12 | #444 | `console` | M13-9 | yes | page fixes from the reviews, the credential hint, longer waits for writes (split out of M13-7 on 2026-12-23, prepared the same day, `docs/work/M13-12.md`) |
-| M13-13 | #463 | `infra` | M13-8 | yes | the console end to end in the running stack, the evidence for M13's "done when" (added 2026-12-23 by the M13-8 prepare; `docs/work/M13-plan.md`, "Evidence for the milestone"; prepared the same day, `docs/work/M13-13.md`; with a synthetic issue tracker, since Confluence content is invisible until the owner's answer; its pull request opens after M13-14, issue #465, has released `ci.yml`) |
+| M13-13 | #463 | `infra` | M13-8 | yes | the console end to end in the running stack, the evidence for M13's "done when" (added 2026-12-23 by the M13-8 prepare; `docs/work/M13-plan.md`, "Evidence for the milestone"; prepared the same day, `docs/work/M13-13.md`; with a synthetic issue tracker, since Confluence content is invisible until the owner's answer; not to be started before M13-14, issue #465, has merged; that is not in `depends` yet, since PR #466 with that item was not merged) |
 
 ## Evidence
 

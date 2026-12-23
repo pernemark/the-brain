@@ -114,7 +114,7 @@ Added 2026-12-23 with the prepare of M13-8. The "done when" of the spec amendmen
 
 M13-13 needs three things that M13-8 does not have:
 
-- **A source that answers:** a small synthetic Jira server, in a container that only the test's Compose override adds. The test drives the real connector, not a fake one registered for it. *Changed 2026-12-23 by the prepare of M13-13:* it was a Confluence server, but the registered Confluence connector has no source for space view grants, so its content is invisible to everybody until the owner settles that. The Jira connector gives a group as evidence.
+- **A source that answers:** a small synthetic Jira server, in a container that only the test's Compose override adds, and that is up before the first connection test, so that a refusal is one. The test drives the real connector, not a fake one registered for it. *Changed 2026-12-23 by the prepare of M13-13:* it was a Confluence server, but the registered Confluence connector has no source for space view grants, so its content is invisible to everybody until the owner settles that. The Jira connector gives a group as evidence.
 - **The operator's permission for an internal host.** `BRAIN_FETCH_ALLOW` names a source by its id, so the test saves the draft, sets the entry in `console` and `worker` through the override, starts them again, and goes on in the same tab.
 - **Chrome and the page's test driver** (`tests/console/`) in the job `compose-smoke`.
 
