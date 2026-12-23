@@ -141,9 +141,13 @@ async def search(
     passages: dict[UUID, DocumentHit] = {hit.asset.id: hit for hit in found.hits}
     matches: dict[UUID, CodeCandidate] = {one.asset.id: one for one in files.ranked}
     order = fused_assets([[(asset, 0) for asset in ranked] for ranked in (passages, matches)])
-    facts = await revision_facts.current(
-        conn, subject, scope, order, freshness=freshness, cache=cache
-    )
+    # Code search gives more candidates the more repositories there are: read in pieces (M08-14).
+    facts: dict[UUID, revision_facts.RevisionFacts] = {}
+    for first in range(0, len(order), revision_facts.MAX_ASSETS):
+        piece = order[first : first + revision_facts.MAX_ASSETS]
+        facts |= await revision_facts.current(
+            conn, subject, scope, piece, freshness=freshness, cache=cache
+        )
     if usable is not None:
         facts = {asset: known for asset, known in facts.items() if usable(known)}
     partial = bool(await source_notes.partial_sources(conn, subject, scope, scope.sources))

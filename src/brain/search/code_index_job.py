@@ -2,8 +2,9 @@
 
 Level-triggered and idempotent (``brain.core.job_registry``): for every repository of the source it
 compares the snapshot of the catalog's current files with the newest manifest and with what Zoekt
-serves, and when they differ it writes a new archive to the indexer's spool. A shard that is older
-than the catalog, whatever the reason, is replaced by the next run. Until then its files map to
+serves, and when they differ, or the shards do not hold exactly the manifest's files, it writes a
+new archive to the indexer's spool (M08-14). A shard that is older than the catalog or missing,
+whatever the reason, is replaced by the next run. Until then its files map to
 revisions that are no longer current, which ``verify_hits`` drops.
 
 The manifest is written before its archive reaches the spool, and both while the source's row is
@@ -45,6 +46,7 @@ class _Repository:
     source_id: UUID
     key: str
     served: frozenset[str]
+    complete: bool  # the shards hold the files of the newest manifest, and nothing else
     listed: bool
     force: bool  # archive again, even what Zoekt already serves (a reindex)
 
@@ -53,9 +55,10 @@ class _Repository:
         return query.repository_name(self.source_id, self.key)
 
     async def is_done(self, files: list[CodeFile]) -> bool:
-        """Whether ``files`` are what Zoekt serves and the newest manifest describes."""
+        """Whether ``files`` are what Zoekt serves, all of them, and the newest manifest
+        describes."""
         snapshot = items.snapshot_id(files)
-        if self.served != {snapshot}:
+        if self.served != {snapshot} or not self.complete:
             return False
         return await manifest.is_newest(self.conn, self.source_id, self.key, snapshot, files)
 
@@ -110,11 +113,26 @@ async def index_code(
         async with index_locks.code_lock(conn, source_id):
             spool = Spool(directory)
             keys = spool.pending(source_id) | await manifest.repositories(conn, source_id)
-            served = await client.snapshots(source_id)
-            for key in sorted(keys | set(served)):
-                versions = served.get(key, frozenset())
+            names = {key: query.repository_name(source_id, key) for key in keys}
+            newest = await manifest.newest(conn, source_id)
+            # Every answer of Zoekt is read before anything is spooled or removed.
+            held = await client.shards(names.values())
+            asked = {names[key]: newest[key][0] for key in newest.keys() & names.keys()}
+            at_newest = await client.documents_at(asked)
+            unknown = await client.unknown(source_id, set(names.values()))
+            for key in sorted(keys | unknown):
+                name = query.repository_name(source_id, key)
+                shards = held.get(name)
+                # A missing shard shows in the first count, a left-over one in the second.
+                complete = (
+                    key in newest
+                    and shards is not None
+                    and at_newest.get(name) == shards.documents == newest[key][1]
+                )
+                versions = frozenset[str]() if shards is None else shards.versions
+                listed = shards is not None or key in unknown
                 repository = _Repository(
-                    env, conn, spool, source_id, key, versions, listed=key in served, force=force
+                    env, conn, spool, source_id, key, versions, complete, listed, force
                 )
                 await repository.update()
 

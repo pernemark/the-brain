@@ -352,8 +352,7 @@ async def test_the_restriction_is_that_of_the_query_filter(
     match = c.file_match(c.repository_name(source, 1), snapshot, "a.txt")
     tapped = c.scripted(c.answer(match))
     assert await code.find("needle", source, other, transport=tapped) == EMPTY
-    (sent,) = tapped.exchanges  # the list, and no search
-    assert (sent.path, sent.request["Q"]) == ("/api/list", f"r:^brain-({other})-r[0-9]+$")
+    assert tapped.exchanges == []  # the narrowed filter has no repository with a manifest
 
 
 # --- limits --------------------------------------------------------------------------------------

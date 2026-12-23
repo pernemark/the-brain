@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
@@ -35,6 +36,25 @@ MATCHES_PER_FILE: Final = 1000
 # Above the files of any shard. Without it, Zoekt derives a limit from the size of the corpus and
 # leaves files out.
 _NO_MATCH_LIMIT: Final = 10_000_000
+# Repositories one request names, so that none grows with their number (M08-14 decision 4).
+GROUP: Final = 500
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Shards:
+    """What Zoekt's list says of one repository: the snapshots it serves, and the files all its
+    shards hold."""
+
+    versions: frozenset[str]
+    documents: int
+
+    def __repr__(self) -> str:
+        return "<Shards>"
+
+
+def _groups(names: Iterable[str]) -> list[list[str]]:
+    ordered = sorted(names)
+    return [ordered[first : first + GROUP] for first in range(0, len(ordered), GROUP)]
 
 
 def _options(files: int) -> dict[str, Any]:
@@ -115,11 +135,19 @@ class ZoektClient:
 
     async def candidates(self, text: str, asked: Mapping[str, str]) -> list[answers.FileMatch]:
         """The files that hold ``text`` in the repositories ``asked``, by name, each at its
-        snapshot, in Zoekt's order, at most ``CANDIDATE_BUDGET``. The answer holds no content.
+        snapshot: for each ``GROUP`` of them, in Zoekt's order, at most ``CANDIDATE_BUDGET``. The
+        answers hold no content. All requests share one deadline, and one that fails fails all.
         **Only for repositories the caller may read in full**: the time and any error depend on
         their content."""
-        body = {"Q": query.names_query(text, asked), "Opts": _options(CANDIDATE_BUDGET)}
-        return answers.file_matches(await self._call("/api/search", body), CANDIDATE_BUDGET)
+        deadline = self.deadline()
+        found: list[answers.FileMatch] = []
+        for group in _groups(asked):
+            part = {name: asked[name] for name in group}
+            body = {"Q": query.names_query(text, part), "Opts": _options(CANDIDATE_BUDGET)}
+            answer = await self._call("/api/search", body, deadline)
+            matches = answers.file_matches(answer, CANDIDATE_BUDGET)
+            found += [match for match in matches if match.repository in part]
+        return found
 
     async def lines(
         self, text: str, file: answers.FileMatch, deadline: float
@@ -132,18 +160,42 @@ class ZoektClient:
         body = {"Q": asked, "Opts": options}
         return answers.matching_lines(await self._call("/api/search", body, deadline), file)
 
-    async def served(self, sources: Iterable[str]) -> dict[str, frozenset[str]]:
-        """The repositories Zoekt holds for ``sources``, by name, each with the snapshots it
-        serves."""
-        answer = await self._call("/api/list", {"Q": query.restriction(sources)})
-        return answers.versions(answer)
-
-    async def snapshots(self, source_id: UUID) -> dict[str, frozenset[str]]:
-        """The repositories Zoekt holds for a source, by mirror key, each with the snapshots it
-        serves."""
+    async def served(self, names: Iterable[str]) -> dict[str, frozenset[str]]:
+        """The repositories of ``names`` that Zoekt holds, each with the snapshots it serves.
+        All requests share one deadline, and one that fails fails all."""
+        deadline = self.deadline()
         found: dict[str, frozenset[str]] = {}
-        for name, held in (await self.served([str(source_id)])).items():
+        for group in _groups(names):
+            answer = await self._call("/api/list", {"Q": query.list_query(group)}, deadline)
+            held = answers.versions(answer)
+            found |= {name: held[name] for name in group if name in held}
+        return found
+
+    async def shards(self, names: Iterable[str]) -> dict[str, Shards]:
+        """What Zoekt holds of each repository of ``names`` that it holds at all."""
+        found: dict[str, Shards] = {}
+        for group in _groups(names):
+            answer = await self._call("/api/list", {"Q": query.list_query(group)})
+            held, counts = answers.versions(answer), answers.documents(answer)
+            found |= {name: Shards(held[name], counts[name]) for name in group if name in held}
+        return found
+
+    async def documents_at(self, asked: Mapping[str, str]) -> dict[str, int]:
+        """The files that the shards of each repository ``asked`` hold at its own snapshot."""
+        found: dict[str, int] = {}
+        for group in _groups(asked):
+            body = {"Q": query.snapshot_list_query({name: asked[name] for name in group})}
+            counts = answers.documents(await self._call("/api/list", body))
+            found |= {name: counts[name] for name in group if name in counts}
+        return found
+
+    async def unknown(self, source_id: UUID, known: Collection[str]) -> set[str]:
+        """The repositories Zoekt holds for a source beside those named ``known``, by mirror key.
+        The one request that names them all."""
+        body = {"Q": query.unknown_query(str(source_id), known)}
+        found: set[str] = set()
+        for name in answers.versions(await self._call("/api/list", body)):
             parsed = query.parse_name(name)
-            if parsed is not None and parsed[0] == source_id:
-                found[parsed[1]] = held
+            if parsed is not None and parsed[0] == source_id and name not in known:
+                found.add(parsed[1])
         return found

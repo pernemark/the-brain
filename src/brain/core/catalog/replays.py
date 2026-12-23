@@ -4,9 +4,10 @@
 keys, so an item written by an earlier attempt and changed at the source since stays as that attempt
 wrote it (``docs/work/M12-20.md`` decision 5). ``holds`` compares the five values a change sets,
 each as ``apply_change`` would set it: a path, title, link or collection the change leaves unset
-keeps the stored value and is no difference. The revision is the exception, and fails closed: a
-change that carries none never holds, and the current revision must have the same source revision
-**and** the same content hash.
+keeps the stored value and is no difference. An empty title says that there is none: a difference
+from a stored text, and none from ``NULL`` or an empty text (``docs/work/M12-23.md``). The revision
+is the exception, and fails closed: a change that carries none never holds, and the current revision
+must have the same source revision **and** the same content hash.
 
 A read. The caller holds the asset's row lock (``apply_change`` took it in the same transaction).
 This module decides nothing about who may see content.
@@ -21,7 +22,8 @@ import psycopg
 from brain.core.catalog.assets import Change
 
 _CURRENT = (
-    "SELECT a.path, a.title, a.canonical_url, a.collection_id, r.source_revision, r.content_hash "
+    "SELECT a.path, coalesce(a.title, ''), a.canonical_url, a.collection_id, "
+    "r.source_revision, r.content_hash "
     "FROM assets a JOIN asset_revisions r ON r.id = a.current_revision_id AND r.asset_id = a.id "
     "WHERE a.source_id = %s AND a.external_id = %s"
 )

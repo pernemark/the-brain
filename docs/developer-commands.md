@@ -415,6 +415,10 @@ blob id) to the Zoekt indexer as a tar archive in the spool, and `brain.search.c
 no authentication and returns every file to any caller: keep it on the internal network, and give the spool and index to the
 worker and the indexer only.
 
+The job also asks Zoekt how many files each repository's shards hold, and archives a repository again when a shard is missing or
+left over (M08-14). Until the source's next `code_index` job, such a repository can miss files in search. No request to Zoekt
+names more than 500 repositories, except the job's one request for repositories it does not know.
+
 A caller's search covers only repositories of which they may read **every** indexed file. One file that is hidden from them, deleted
 since the last index run or of unknown permission evidence keeps its whole repository out of their results. A shard whose branch is
 not its snapshot (made before the indexer set it) is not searched until the next `code_index` job of its source has replaced it. A
@@ -992,8 +996,9 @@ docker compose down -v                           # stop and delete the stack's d
   volume at `/data/spool`, each as a dot file renamed into place. `zoekt-indexer` runs `scripts/zoekt-indexer/indexer.sh /data/spool
   /data/index` in the pinned Zoekt image: every 2 s it deletes every entry that is a link, not a regular file or not a valid name,
   takes the newest request per name (on a tie a `.delete` beats a `.tar`), runs `zoekt-archive-index -incremental=false -disable_ctags
-  -name <name> -branch <snapshot> -commit <snapshot> -index /data/index <file>` (timeout 600 s, output discarded) or deletes
-  `<name>_v*.zoekt` and their `.meta`, and deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
+  -name <name> -branch <snapshot> -commit <snapshot> -index /data/index/.staging <file>` (timeout 600 s, output discarded), renames
+  the new shards into `/data/index` and then deletes every other `<name>_v*` file there (M08-14); a `.delete` deletes every
+  `<name>_v*` file. Then it deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
   with a validated name. Before every pass it checks the spool (a directory, not a link, writable, no sticky bit, nothing for
   others) and exits 1 otherwise. `spool-init` (one-shot, root with no capability) runs `indexer.sh --init /data/spool`: `chmod 2770`,
   then it requires owner 0, group 0, mode 2770, else exits 1, and neither the worker nor the indexer starts. The indexer runs as the

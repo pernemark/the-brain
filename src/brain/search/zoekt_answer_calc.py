@@ -1,9 +1,9 @@
 """What a Zoekt answer says, by exact types (``docs/work/M08-5.md`` decisions 6 and 7). Pure.
 
 An answer that does not have the expected form is ``CodeIndexRejected`` as a whole, and one that
-Zoekt cut short is ``CodeIndexUnavailable``: it would look complete. Other counts, scores and
-statistics are not read. No ``repr`` here holds a
-path, a name or text.
+Zoekt cut short is ``CodeIndexUnavailable``: it would look complete. Besides the number of files
+of a listed repository (``documents``), other counts, scores and statistics are not read. No
+``repr`` here holds a path, a name or text.
 """
 
 from __future__ import annotations
@@ -134,6 +134,19 @@ def matching_lines(answer: object, wanted: FileMatch) -> tuple[CodeLines, ...] |
                 lines.append(_lines(chunk, content))
         return tuple(lines) if lines or by_name else None
     return None
+
+
+def documents(answer: object) -> dict[str, int]:
+    """Of a list answer: the files each repository's matching shards hold, added up. Only the
+    index job reads this: a count depends on files a caller may not see."""
+    found: dict[str, int] = {}
+    for entry in _items(_whole(answer, "List"), "Repos"):
+        name = _field(_field(entry, "Repository", dict), "Name", str)
+        count = _field(_field(entry, "Stats", dict), "Documents", int)
+        if count < 0:
+            raise CodeIndexRejected
+        found[name] = found.get(name, 0) + count
+    return found
 
 
 def versions(answer: object) -> dict[str, frozenset[str]]:
