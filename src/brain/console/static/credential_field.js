@@ -3,6 +3,8 @@
 import { identify, make, setText, within } from "./dom.js";
 import { FieldError } from "./field_error.js";
 
+const ALOUD = "A screen reader may read this value aloud.";
+
 function labelOf(field) {
   if (field === "token") return "Access token";
   const text = field.replaceAll("_", " ");
@@ -34,9 +36,10 @@ export class CredentialField {
     this.input = input;
     this.entered = make("span", "entered");
     this.hint = make("p", "hint");
-    this.error = new FieldError(input, identify(this.hint));
+    const aloud = make("p", "hint", ALOUD);
+    this.error = new FieldError(input, `${identify(this.hint)} ${identify(aloud)}`);
     within(this.element, within(make("div", "label-line"), label, this.entered), input, this.hint,
-      this.error.element);
+      aloud, this.error.element);
     this.setStored(stored);
   }
 

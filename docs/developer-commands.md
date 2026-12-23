@@ -687,8 +687,10 @@ The operator app also has the console's routes when it is built with `create_ope
   `name_taken`, or repeating it is no error. `disable` and `DELETE` commit before their answer is read, so they hold although the
   answer is a 503.
 - **Time.** The body, the transactions of a request together, and each use of the credential directory have a limit of their own:
-  `BRAIN_OPERATOR_TIMEOUT_SECONDS` for the first two, 5 seconds for the last. The page waits 30 seconds, so keep that setting at its
-  default of 10 or below.
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` for the first two, 5 seconds for the last. With the defaults the slowest write takes up to 40 seconds.
+  The page waits 60 seconds for a write, 30 for a read and 150 for the connection test, so keep that setting at 15 or below.
+- **A `DELETE` whose answer did not come** holds when it reached the server, and can be repeated: a second one is no error and tries
+  the credential files again.
 - **A volume that hangs while a credential is written** keeps the row of that one source locked, and one database connection, until
   the volume answers: its requests are 503, every other source works, and credentials of other sources cannot be stored
   meanwhile (409 `credential_entry_off`). Restarting the console ends it. If the process or its connection dies in that moment, a
@@ -1068,7 +1070,7 @@ The operator console's page is static files in `src/brain/console/` (no Python, 
 the machine through `--remote-debugging-pipe` with the standard library only, against a stub of the API on `127.0.0.1`. They need no service.
 
 ```bash
-uv run pytest tests/console                  # about 2.5 minutes; skipped without Chrome locally, failed in CI
+uv run pytest tests/console                  # about 4 minutes; skipped without Chrome locally, failed in CI
 BRAIN_TEST_CHROME=/path/to/chrome uv run pytest tests/console   # a Chrome or Chromium that is not on PATH
 uv run python -m tests.console.serve         # open the page against the stub: prints its address and a synthetic token
 ```
