@@ -88,31 +88,31 @@ class CatalogValueRefused(Exception):
     """A catalog value is outside what a label may hold (fail closed: the scrape is 503)."""
 
 
-def _text(value: object) -> str:
+def text_value(value: object) -> str:
     if type(value) is not str or not value:
         raise CatalogValueRefused("a catalog value is not a non-empty string")
     return value
 
 
-def _source(value: object) -> str:
+def source_value(value: object) -> str:
     if type(value) is not UUID:
         raise CatalogValueRefused("a source id is not a UUID")
     return str(value)
 
 
-def _member(value: object, allowed: frozenset[str] | tuple[str, ...]) -> str:
+def member_value(value: object, allowed: frozenset[str] | tuple[str, ...]) -> str:
     if type(value) is not str or value not in allowed:
         raise CatalogValueRefused("a catalog value is outside its fixed set")
     return value
 
 
-def _age(now: datetime, then: object) -> float:
+def age_seconds(now: datetime, then: object) -> float:
     if not isinstance(then, datetime):
         raise CatalogValueRefused("a catalog time is not a timestamp")
     return max(0.0, (now - then).total_seconds())
 
 
-async def _rows(conn: Connection, query: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
+async def query_rows(conn: Connection, query: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
     cursor = await conn.execute(query, params)
     return [tuple(row) for row in await cursor.fetchall()]
 
@@ -120,16 +120,18 @@ async def _rows(conn: Connection, query: str, params: dict[str, Any]) -> list[tu
 async def _run_samples(conn: Connection, now: datetime, since: datetime) -> list[Sample]:
     found: list[Sample] = []
     oldest: dict[tuple[tuple[str, str], ...], float] = {}
-    rows = await _rows(conn, _RUNS, {"since": since, "abandoned": ABANDONED})
+    rows = await query_rows(conn, _RUNS, {"since": since, "abandoned": ABANDONED})
     for source_id, connector, kind, status, runs, abandoned, started in rows:
-        pair = (("source_id", _source(source_id)), ("connector_type", _text(connector)))
-        labels = (*pair, ("kind", _member(kind, RUN_KINDS)))
-        found.append((SYNC_RUNS, (*labels, ("status", _member(status, RUN_STATUSES))), runs))
+        pair = (("source_id", source_value(source_id)), ("connector_type", text_value(connector)))
+        labels = (*pair, ("kind", member_value(kind, RUN_KINDS)))
+        found.append((SYNC_RUNS, (*labels, ("status", member_value(status, RUN_STATUSES))), runs))
         if status == "failed":
             found.append((RUNS_ABANDONED, labels, abandoned))
         if started is not None:
             # One age per source: its oldest running run, whatever the kind.
-            age = _age(now, started)  # the floor at 0 is _age's alone, not a default here
+            age = age_seconds(
+                now, started
+            )  # the floor at 0 is age_seconds' alone, not a default here
             oldest[pair] = max(age, oldest.get(pair, age))
     found.extend((RUNNING_OLDEST, pair, age) for pair, age in oldest.items())
     return found
@@ -137,15 +139,15 @@ async def _run_samples(conn: Connection, now: datetime, since: datetime) -> list
 
 async def _last_success(conn: Connection) -> list[Sample]:
     found: list[Sample] = []
-    for source_id, connector, kind, finished in await _rows(
+    for source_id, connector, kind, finished in await query_rows(
         conn, _LAST_SUCCESS, {"kinds": list(RUN_KINDS)}
     ):
         if not isinstance(finished, datetime):
             raise CatalogValueRefused("a catalog time is not a timestamp")
         labels = (
-            ("source_id", _source(source_id)),
-            ("connector_type", _text(connector)),
-            ("kind", _member(kind, RUN_KINDS)),
+            ("source_id", source_value(source_id)),
+            ("connector_type", text_value(connector)),
+            ("kind", member_value(kind, RUN_KINDS)),
         )
         found.append((LAST_SUCCESS, labels, finished.timestamp()))
     return found
@@ -153,20 +155,23 @@ async def _last_success(conn: Connection) -> list[Sample]:
 
 async def _job_samples(conn: Connection, now: datetime) -> list[Sample]:
     found: list[Sample] = []
-    for kind, state, count in await _rows(conn, _JOBS, {}):
-        labels = (("kind", _text(kind)), ("state", _member(state, JOB_STATES)))
+    for kind, state, count in await query_rows(conn, _JOBS, {}):
+        labels = (("kind", text_value(kind)), ("state", member_value(state, JOB_STATES)))
         found.append((JOBS, labels, count))
-    for kind, oldest in await _rows(conn, _JOBS_DUE, {"now": now}):
-        found.append((JOBS_OLDEST_DUE, (("kind", _text(kind)),), _age(now, oldest)))
+    for kind, oldest in await query_rows(conn, _JOBS_DUE, {"now": now}):
+        found.append((JOBS_OLDEST_DUE, (("kind", text_value(kind)),), age_seconds(now, oldest)))
     return found
 
 
 async def _source_samples(conn: Connection) -> list[Sample]:
     found: list[Sample] = []
-    for connector, enabled, count in await _rows(conn, _SOURCES, {}):
+    for connector, enabled, count in await query_rows(conn, _SOURCES, {}):
         if type(enabled) is not bool:
             raise CatalogValueRefused("a source's enabled flag is not a boolean")
-        labels = (("connector_type", _text(connector)), ("enabled", "true" if enabled else "false"))
+        labels = (
+            ("connector_type", text_value(connector)),
+            ("enabled", "true" if enabled else "false"),
+        )
         found.append((SOURCES, labels, count))
     return found
 
