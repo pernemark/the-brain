@@ -45,7 +45,8 @@ class ExtractorSetupError(ExtractionError):
 
 class ExtractorUnavailable(ExtractionError):
     """The service behind an adapter cannot be used now (M07-4 decision 4). Not a property of the
-    content: the guard passes it through unrecorded and the job fails, to be retried."""
+    content: the guard passes it through unrecorded. The job sets the revision aside, and fails, to
+    be retried, only while the outage is young (M07-10)."""
 
     def __init__(self) -> None:
         super().__init__("ExtractorUnavailable: the extraction service is unavailable")

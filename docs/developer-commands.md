@@ -388,10 +388,38 @@ than 20 000 distinct trigrams. The tests need `BRAIN_TEST_ZOEKT_URL` and `BRAIN_
 | `BRAIN_TIKA_ENDPOINT` | unset | Base URL of the Apache Tika server (`http` or `https`, no credentials, query or fragment). Unset: there is no `tika` adapter. Compose sets `http://tika:9998` on the worker |
 
 The adapter is the last candidate for PDF, Word, PowerPoint, OpenDocument text and presentations, RTF, EPUB and e-mail. It reads
-`GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`. A Tika that is down, busy or of another version fails the
-`extract` job, which is retried; nothing is recorded. The settings of `scripts/dev/tika/tika-config.json` and of the `tika` service are
+`GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`. A Tika that is down, busy or of another version sets the
+revision aside (see "Extraction stalls" below): no extraction record is written, the job goes on, and it is retried while the outage is
+young. The settings of `scripts/dev/tika/tika-config.json` and of the `tika` service are
 part of the adapter's record key: after changing one, follow the rule at `TIKA_SETTINGS_DIGEST` in `src/brain/extraction/tika_policy.py`.
 The tests against the server need `BRAIN_TEST_TIKA_URL` (see the stand-ins below).
+
+## Extraction stalls (M07-10)
+
+A revision the `extract` job cannot extract now is set aside: a row in `extraction_stalls`, a warning `extraction_stalled`
+(`revision_id`, `reason`, `attempts`) and no extraction record. The job goes on. Every later run tries it again, after the revisions
+with no stall, oldest attempt first; the row is deleted once the problem has ended. An adapter that could not be used for three
+revisions in a row is not asked again in that run. The job fails, to be retried, only while a service stall is young (fewer than 5
+attempts) and it has attempts left; then it completes, so that indexing runs.
+
+List the stalls of current revisions of live assets (read-only; the output is for operators, not for users):
+
+```sql
+SELECT s.id AS source_id, s.name AS source, t.revision_id, t.reason, t.extractor, t.attempts, t.first_at, t.last_at
+FROM extraction_stalls t
+JOIN assets a ON a.id = t.asset_id AND a.current_revision_id = t.revision_id
+JOIN asset_revisions r ON r.id = t.revision_id
+JOIN sources s ON s.id = a.source_id
+WHERE a.deleted_at IS NULL AND r.crawl_status = 'fetched'
+ORDER BY s.name, s.id, t.first_at, t.revision_id;
+```
+
+| `reason` | Meaning and what to do |
+|---|---|
+| `service_unavailable` | The service behind the adapter in `extractor` could not be used for this revision. Check that it is up and of the pinned version. A document that stalls while others pass is one the service fails on every time |
+| `blob_missing` | The stored source blob is gone. Restore it in the object store, or let the connector fetch a new revision |
+| `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
+| `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled |
 
 ## API limits and the run hold bound
 
