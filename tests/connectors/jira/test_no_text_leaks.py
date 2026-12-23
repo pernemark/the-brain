@@ -6,6 +6,7 @@ holds a unique canary ``JIRA-CANARY-<n>``; hosts are under ``example.test``.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import itertools
 import logging
@@ -27,7 +28,7 @@ from brain.connectors.jira import (
 )
 from brain.connectors.jira.access_policy import Needed
 from brain.connectors.jira.checkpoint_policy import first_pass
-from brain.connectors.jira.client import Client
+from brain.connectors.jira.client import Client, Waits
 from brain.connectors.jira.config import parse_config
 from brain.connectors.jira.connector import UNDOCUMENTED, JiraConnector, platform_clock
 from brain.connectors.jira.items import Built, comment_item, issue_item
@@ -283,7 +284,8 @@ async def _package_values(site: FakeSite) -> list[object]:
     """The connector, the config, the client and the package's values made from the site."""
     the_source = source(serve(site), KEY)
     config = parse_config(the_source.config)
-    client = Client(the_source, config, "discover", 10)
+    waits = Waits(platform_clock, asyncio.sleep)
+    client = Client(the_source, config, "discover", waits, 10)
     info = checked_project(site.projects[0], KEY)
     assert info is not None
     built = issue_item(info, site.issues[0])
@@ -293,6 +295,7 @@ async def _package_values(site: FakeSite) -> list[object]:
     found += [
         config,
         client,
+        waits,
         info,
         built,
         skip,
