@@ -136,6 +136,7 @@ def state(**changes: Any) -> AssetState:
         "last_change": "changed",
         "path": "docs/doc.txt",
         "collection": None,
+        "coverage": "indexed",
     }
     return AssetState(**(base | changes))
 
@@ -152,7 +153,7 @@ def test_changed_compares_id_deletion_revision_and_change_count() -> None:
     assert changed(base, state(id=base.id, current_revision_id=uuid4(), changes=3))
     assert changed(base, state(id=base.id, current_revision_id=base.current_revision_id, changes=4))
     assert changed(base, state(id=base.id, current_revision_id=None, changes=3))
-    # Evidence and the display fields are not part of it.
+    # Evidence, coverage and the display fields are not part of it.
     assert not changed(
         base,
         state(
@@ -161,6 +162,7 @@ def test_changed_compares_id_deletion_revision_and_change_count() -> None:
             changes=3,
             revision_status="failed",
             last_change="failed",
+            coverage="stale",
         ),
     )
 

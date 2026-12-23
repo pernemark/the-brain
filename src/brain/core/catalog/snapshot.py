@@ -12,8 +12,9 @@ statement, after the lock is held, so the counts it returns are those of the las
 the asset id, ``deleted_at``, ``current_revision_id`` and the number of ``asset_changes`` rows.
 Every such write goes through ``assets.apply_change`` or ``failures.record_failed``, and both log
 a change row; change rows are only ever added (the one way they go is the cascade when an asset
-row is deleted, a purge, M12). Evidence-only writes log none and need none: reconcile records the
-evidence it read whatever else changed (``docs/work/M02-5.md``, amendment M02-11 10 d).
+row is deleted, a purge, M12). Coverage is not compared: every write of it goes with a change row.
+Evidence-only writes log none and need none: reconcile records the evidence it read whatever else
+changed (``docs/work/M02-5.md``, amendment M02-11 10 d).
 
 This module decides nothing about who may see content.
 """
@@ -33,10 +34,11 @@ _STATE = (
     "r.crawl_status, r.source_revision, "
     "(SELECT c.kind FROM asset_changes c WHERE c.asset_id = a.id "
     " ORDER BY c.seq DESC LIMIT 1), "
-    "k.external_id "
+    "k.external_id, v.state "
     "FROM assets a LEFT JOIN asset_revisions r "
     "ON r.id = a.current_revision_id AND r.asset_id = a.id "
-    "LEFT JOIN collections k ON k.id = a.collection_id AND k.source_id = a.source_id"
+    "LEFT JOIN collections k ON k.id = a.collection_id AND k.source_id = a.source_id "
+    "LEFT JOIN coverage_items v ON v.asset_id = a.id"
 )
 
 
@@ -44,7 +46,8 @@ _STATE = (
 class AssetState:
     """One asset as read. ``revision_status`` and ``revision_source`` describe its current revision
     (None when it has none); ``last_change`` is the kind of its latest logged change;
-    ``collection`` is the external id of its stored collection (None when it has none)."""
+    ``collection`` is the external id of its stored collection (None when it has none);
+    ``coverage`` is the state of its coverage row (None when it has none)."""
 
     id: UUID
     external_id: str
@@ -56,6 +59,7 @@ class AssetState:
     last_change: str | None
     path: str
     collection: str | None
+    coverage: str | None
 
     @property
     def live(self) -> bool:
@@ -74,6 +78,7 @@ def _state(row: tuple[Any, ...]) -> AssetState:
         row[8],
         row[4],
         row[9],
+        row[10],
     )
 
 
