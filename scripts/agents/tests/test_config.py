@@ -132,6 +132,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M12-26 was added flagged the same day, rule (a), as M12-22; M08-19 is not flagged.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
+# M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).
 SECURITY_CRITICAL_FROM_M04 = {
     "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M04-20", "M04-21",
     "M04-23", "M04-24", "M04-25", "M05-1",
@@ -141,7 +142,7 @@ SECURITY_CRITICAL_FROM_M04 = {
     "M08-10", "M08-11", "M08-16", "M08-17", "M08-18", "M09-10", "M09-11", "M09-14", "M09-15", "M09-16", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M12-1", "M12-3", "M12-6", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
     "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
-    "M13-12",
+    "M13-12", "M13-13",
 }
 
 
