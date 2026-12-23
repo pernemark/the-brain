@@ -16,10 +16,11 @@
 # Seconds of test time per shard on the runner, summed from the JUnit artifacts of three `main` runs
 # and two runs of M13-14 on 2026-12-23: the slowest are `conn`, `ghcyc` and `search` (up to about
 # 530), then `rest` (515). The first run of these twelve shards took at most 10.9 minutes for a
-# shard job (`conn`). Single parts that cannot be split: the mixed worst case of connectors/web/test_pass_memory.py (up to about 475),
-# connectors/github/test_shared_evidence.py (130 to 260) and extraction/test_adapter_runtime.py (up
-# to about 180). Twelve shards: with eleven the average shard was about 460 s of tests, so a slow
-# runner took a job past 12 minutes however the files were laid out.
+# shard job (`conn`). Single parts that cannot be split: the mixed worst case of
+# connectors/web/test_pass_memory.py (up to about 475), connectors/github/test_shared_evidence.py
+# (130 to 260) and extraction/test_adapter_runtime.py (up to about 180). Twelve shards: with eleven
+# the average shard was about 460 s of tests, so a slow runner took a job past 12 minutes however
+# the files were laid out.
 # Tests that must not share one pytest process: tests/api before tests/search/leak turns three
 # cases of leak/test_matrix.py red, so tests/search/leak stays out of the shard with tests/api.
 #
