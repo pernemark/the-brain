@@ -125,15 +125,18 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # can delete an item or replace its evidence.
 # M09-14 was flagged on 2026-12-23 by an Architect ruling during its implementation
 # (docs/work/M09-14.md, amendment on the log guard), rule (d): it changes a leak suite's test.
+# Added flagged the same day from recorded follow-ups: M06-9 and M06-10 (rule (a): when a failed permission
+# read counts as evidence), M12-23 (rule (a): which replayed item gets `error` evidence), M09-15 and M09-16
+# (rule (d): both change M09-11's leak suite). M10-12, M10-13 and M12-24 are not flagged.
 SECURITY_CRITICAL_FROM_M04 = {
     "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M04-20", "M04-21",
     "M04-23", "M04-24", "M04-25", "M05-1",
     "M05-2", "M05-3", "M05-4", "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M05-11", "M05-13",
     "M05-14", "M05-16", "M05-17", "M05-18",
-    "M05-19", "M05-20", "M05-21", "M05-22", "M05-23", "M06-1", "M06-2", "M06-5", "M06-6", "M08-2", "M08-4", "M08-5", "M08-7",
-    "M08-10", "M08-11", "M08-16", "M08-17", "M08-18", "M09-10", "M09-11", "M09-14", "M10-1", "M10-4",
+    "M05-19", "M05-20", "M05-21", "M05-22", "M05-23", "M06-1", "M06-2", "M06-5", "M06-6", "M06-9", "M06-10", "M08-2", "M08-4", "M08-5", "M08-7",
+    "M08-10", "M08-11", "M08-16", "M08-17", "M08-18", "M09-10", "M09-11", "M09-14", "M09-15", "M09-16", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M12-1", "M12-3", "M12-6", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
-    "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-9",
+    "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-9",
 }
 
 
