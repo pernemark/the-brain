@@ -17,12 +17,15 @@ import traceback
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
 from brain.core.log import JsonFormatter
+from brain.core.pipeline_trigger import trigger_key
+from brain.operations import ingestion_metrics
 from tests.operations.support import (
     NOW,
     AConn,
@@ -101,8 +104,33 @@ async def seed(conn: AConn) -> list[str]:
         job_key=job_key,
     )
     await run(conn, src, "backfill", "succeeded", NOW - timedelta(hours=2), job_key=marks[11])
+    await pipeline_jobs(conn, src, marks)
     await operator(conn, description=desc)
     return marks
+
+
+async def pipeline_jobs(conn: AConn, src: UUID, marks: list[str]) -> None:
+    """The backfill run's jobs, with canaries in their payload and error, and a second run whose
+    job is dead: every ingestion family (M12-2) is exported from these rows."""
+    payload, error, job_key = canary(), canary(), canary()
+    marks.extend((payload, error, job_key))
+    await run(conn, src, "incremental", "succeeded", NOW - timedelta(minutes=3), job_key=job_key)
+    cursor = await conn.execute("SELECT id, kind FROM sync_runs WHERE status = 'succeeded'")
+    ids = {kind: run_id for run_id, kind in await cursor.fetchall()}
+    for kind, state, run_id in (
+        ("index", "succeeded", ids["backfill"]),
+        ("code_index", "succeeded", ids["backfill"]),
+        ("index", "dead", ids["incremental"]),
+    ):
+        await job(
+            conn,
+            kind,
+            state,
+            NOW - timedelta(minutes=2),
+            key=trigger_key(kind, run_id),
+            payload={"source_id": str(src), "run_id": str(run_id), "extra": payload},
+            last_error=error,
+        )
 
 
 def held_texts(app: FastAPI) -> list[str]:
@@ -163,6 +191,8 @@ async def test_no_canary_leaves_through_any_answer_log_or_held_object(
     ]
     assert [a.status_code for a in answers] == [200, 401, 403, 503]
     assert "brain_sync_runs{" in answers[0].text  # the control: the seeded rows are read
+    for family in ingestion_metrics.FAMILIES:  # and the ingestion rows
+        assert f"{family.name}{{" in answers[0].text
     assert leaked(marks, [response_text(a) for a in answers]) == []
     assert any("InvalidTextRepresentation" in text for text in capture.texts)  # the control
     assert leaked(marks, capture.texts) == []

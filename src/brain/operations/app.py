@@ -17,7 +17,8 @@ A scrape of ``/metrics``:
    statement_timeout`` (``brain.operations.operator_read``), always rolled back; an
    ``asyncio.timeout`` of the same length bounds the whole read. Inside it, the stored service
    identity must be enabled (403 otherwise), then the catalog metrics are read
-   (``brain.operations.catalog_metrics``) and every collector is called.
+   (``brain.operations.catalog_metrics``, then ``brain.operations.ingestion_metrics``) and every
+   collector is called.
 3. The body is rendered (``brain.operations.exposition_calc``). Any failure in 2 or 3 is the one
    fixed 503: never a partial body.
 
@@ -47,7 +48,7 @@ from brain.config import Settings
 from brain.core.db import Database
 from brain.core.identity import CallerAuthenticator
 from brain.core.log import request_id_var
-from brain.operations import catalog_metrics, operator_access
+from brain.operations import catalog_metrics, ingestion_metrics, operator_access
 from brain.operations.console_routes import ConsoleReads, add_console_routes
 from brain.operations.exposition_calc import render
 from brain.operations.operator_read import ConnectionFactory, OperatorReads
@@ -163,11 +164,13 @@ class _Scrape:
             return cached
         started = time.perf_counter()
         catalog = list(await catalog_metrics.catalog_samples(conn, now, self.window))
+        catalog.extend(await ingestion_metrics.ingestion_samples(conn, now, self.window))
         collected: list[object] = []
         for collector in self.collectors:
             collected.extend(collector())
         catalog.append((catalog_metrics.SCRAPE_DURATION, (), time.perf_counter() - started))
-        body, dropped = render(catalog_metrics.FAMILIES, catalog, collected)
+        families = (*catalog_metrics.FAMILIES, *ingestion_metrics.FAMILIES)
+        body, dropped = render(families, catalog, collected)
         if dropped:
             _log.warning("metric samples dropped", extra={"fields": {"dropped": dropped}})
         self.cache.put(now, body)
