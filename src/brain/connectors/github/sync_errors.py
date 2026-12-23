@@ -58,7 +58,7 @@ class ScopeMismatch(_Fixed):
 
 MIRROR_MOVED = "a GitHub repository no longer answers to the name its mirror was fetched from"
 MIRROR_NOT_READY = "the Git mirror of a GitHub repository is not there yet"
-REVISION_MISMATCH = "a GitHub file is not at the revision its listing gave"
+REVISION_MISMATCH = "a GitHub item is not at the revision its listing gave"
 
 
 class MirrorMoved(_Fixed):
@@ -75,8 +75,9 @@ class MirrorNotReady(_Fixed):
 
 
 class RevisionMismatch(_Fixed):
-    """The content read is not the blob of the item's revision (or the revision is not a
-    ``git:`` object id): the item is failed, never gone, and the next listing brings the
-    current revision (``docs/work/M05-4.md`` decision 10)."""
+    """A file's content is not the blob of the item's revision (or the revision is not a ``git:``
+    object id), or a repository's record does not have the access facts its revision states: the
+    item is failed, never gone, and the next listing brings the current revision
+    (``docs/work/M05-4.md`` decision 10, ``docs/work/M05-18.md`` decision 3)."""
 
     text = REVISION_MISMATCH

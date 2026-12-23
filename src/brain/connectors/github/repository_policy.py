@@ -11,8 +11,10 @@ decisions 5 and 8). Pure: no I/O.
   (``name_unusable``, path ``repositories/<id>``, collection ``repository <id>``) and ``changes``
   leaves it out.
 - Canonical link: the web origin plus ``/<login>/<name>``.
-- Source revision: ``state:`` and the SHA-256 hex digest of the canonical JSON (sorted keys, ASCII,
-  no whitespace) of :data:`REVISION_FIELDS`, missing ones as ``null``.
+- Source revision: ``state:<digest>:<access digest>``, each the SHA-256 hex digest of the canonical
+  JSON (sorted keys, ASCII, no whitespace) of :data:`REVISION_FIELDS` and of :data:`ACCESS_FIELDS`,
+  missing ones as ``null``. The second states the facts ``evidence_policy`` reads from the record
+  and that can change; :func:`states_access` compares them (``docs/work/M05-18.md``).
 - The view (``fetch``): ``Repository``, ``Default branch``, ``Visibility`` and ``Archived`` lines,
   a blank line and the description; a value of another type is left out, NUL is dropped, a lone
   surrogate becomes U+FFFD, and the UTF-8 bytes are cut at a character boundary.
@@ -33,6 +35,7 @@ NAME_UNUSABLE = "name_unusable"
 _EXTERNAL_ID = re.compile(r"repo/([1-9][0-9]{0,18})")
 _NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
 _SURROGATE = re.compile("[\ud800-\udfff]")
+_REVISION = re.compile(r"state:[0-9a-f]{64}:([0-9a-f]{64})")
 REVISION_FIELDS = (
     ("id",),
     ("owner", "login"),
@@ -46,6 +49,7 @@ REVISION_FIELDS = (
     ("updated_at",),
     ("pushed_at",),
 )
+ACCESS_FIELDS = (("owner", "id"), ("visibility",), ("private",), ("disabled",))
 
 
 @dataclass(frozen=True, repr=False)
@@ -98,11 +102,22 @@ def _field(record: dict[str, object], keys: tuple[str, ...]) -> object:
     return value
 
 
-def revision(record: dict[str, object]) -> str:
-    """``state:`` and the digest of the record's revision fields (module docstring)."""
-    fields = {".".join(keys): _field(record, keys) for keys in REVISION_FIELDS}
+def _digest(record: dict[str, object], names: tuple[tuple[str, ...], ...]) -> str:
+    fields = {".".join(keys): _field(record, keys) for keys in names}
     text = json.dumps(fields, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
-    return "state:" + hashlib.sha256(text.encode("ascii")).hexdigest()
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def revision(record: dict[str, object]) -> str:
+    """The record's source revision (module docstring)."""
+    return f"state:{_digest(record, REVISION_FIELDS)}:{_digest(record, ACCESS_FIELDS)}"
+
+
+def states_access(source_revision: str | None, record: dict[str, object]) -> bool:
+    """``source_revision`` states exactly the access facts of ``record``. A revision of any other
+    form, the one without an access digest included, and None state none."""
+    found = None if source_revision is None else _REVISION.fullmatch(source_revision)
+    return found is not None and found.group(1) == _digest(record, ACCESS_FIELDS)
 
 
 def describe(record: dict[str, object], repository_id: int, web_origin: str) -> Described:

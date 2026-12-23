@@ -177,7 +177,7 @@ async def test_success_leaks_nothing(captured: io.StringIO) -> None:
     found = await built.connector.discover(built.source)
     batch = await built.connector.changes(built.source, None)
     item = await built.connector.fetch(built.source, ref(1001))
-    evidence = await built.connector.permissions(built.source, ref(1001))
+    evidence = await built.connector.permissions(built.source, ref(1001, built))
     assert DESCRIPTION.encode() in item.content  # the content holds it, as data
     for text in (repr(found), repr(batch), repr(item), str(item.ref)):
         _clean(text, (*DATA, ETAG.strip('"'), CONFIGURED))
@@ -208,7 +208,7 @@ def _fetch(built: Run) -> Awaitable[object]:
 
 
 def _permissions(built: Run) -> Awaitable[object]:
-    return built.connector.permissions(built.source, ref(1001))
+    return built.connector.permissions(built.source, ref(1001, built))
 
 
 def _page2(headers: tuple[tuple[str, str], ...]) -> list[Exchange]:

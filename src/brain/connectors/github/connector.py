@@ -25,7 +25,9 @@ secret.
 - ``permissions``: for a thread, ``thread_reads.thread_permissions`` (bound to its repository
   first); for every other known form, :func:`repository_permissions` of the repository the id
   names, with the read-only mirror check of ``presence_reads`` for a ``file`` or ``file-sha256``
-  id (``docs/work/M05-13.md`` decision 2); any other id is unknown, before any request.
+  id (``docs/work/M05-13.md`` decision 2), and for a ``repo`` id only when the ref's revision
+  states the access facts of the record read (``docs/work/M05-18.md`` decision 2);
+  any other id is unknown, before any request.
 
 The repository view and repository content are untrusted data: no URL in them is followed.
 """
@@ -181,7 +183,12 @@ class GitHubConnector:
         if item.form == "file" or item.form == "digest":
             presence = Presence(source.mirrors, item, item_ref.external_id)
         return await repository_permissions(
-            client, settings, item.repository_id, now=self._now, presence=presence
+            client,
+            settings,
+            item.repository_id,
+            now=self._now,
+            presence=presence,
+            listed=item_ref if item.form == "repo" else None,
         )
 
 

@@ -32,6 +32,7 @@ from tests.connectors.github.sync_support import (
     org_object,
     org_url,
     record,
+    ref,
     repo_team,
     repo_url,
     repos_url,
@@ -247,7 +248,7 @@ async def test_no_name_in_any_request() -> None:
     )
     fetched = await built.connector.fetch(built.source, ItemRef("repo/1001"))
     assert fetched.canonical_url == "https://github.com/synthetic-org/.github"
-    evidence = await built.connector.permissions(built.source, ItemRef("repo/1001"))
+    evidence = await built.connector.permissions(built.source, ref(1001, built))
     assert evidence.principal_strings() == ["github:team/github.com/10", "github:user/github.com/7"]
     built.transport.assert_all_used()
     for url in built.urls():

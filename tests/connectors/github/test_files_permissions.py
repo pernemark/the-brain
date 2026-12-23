@@ -31,6 +31,7 @@ from tests.connectors.github.git_support import git, git_run  # noqa: F401
 from tests.connectors.github.presence_support import file_ref, mirrored, spy_store
 from tests.connectors.github.sync_support import (
     API,
+    Served,
     answer,
     collaborator,
     fixture,
@@ -40,6 +41,7 @@ from tests.connectors.github.sync_support import (
     repo_url,
     run,
 )
+from tests.connectors.github.sync_support import ref as repo_ref
 from tests.connectors.github.test_git_path_policy import DOT_SEGMENTS, NON_CANONICAL
 from tests.connectors.github.test_thread_permissions import bound_exchanges
 from tests.connectors.github.thread_support import ALPHA
@@ -79,12 +81,17 @@ def no_credentials(_source: Source, _settings: Any) -> Any:
     raise AssertionError("permissions asked for a Git credential")
 
 
+def form_ref(value: str, built: Served) -> ItemRef:
+    """The ref of ``value``; the repository item's has the revision its listing gives (M05-18)."""
+    return repo_ref(1001, built) if value == "repo/1001" else ItemRef(value)
+
+
 async def test_same_evidence_as_repository() -> None:
     exchanges = [exchange for _ in OTHER_FORMS for exchange in fixture("private_repository.json")]
     built = run(ReplayTransport(exchanges))
     principals = []
     for count, value in enumerate(OTHER_FORMS, start=1):
-        evidence = await built.connector.permissions(built.source, ItemRef(value))
+        evidence = await built.connector.permissions(built.source, form_ref(value, built))
         principals.append(evidence.principal_strings())
         assert built.urls() == M05_3_SEQUENCE * count
     assert all(found == principals[0] for found in principals)
@@ -103,7 +110,7 @@ async def test_present_file_same_evidence(tmp_path: Path) -> None:
     assert paths.file_id(1001, NESTED) == FILE_FORMS[2]
     principals = []
     for count, value in enumerate(forms, start=1):
-        evidence = await built.connector.permissions(built.source, ItemRef(value))
+        evidence = await built.connector.permissions(built.source, form_ref(value, built))
         principals.append((evidence.principal_strings(), evidence.read_at))
         assert built.urls() == M05_3_SEQUENCE * count
     assert principals[0][0]
@@ -237,7 +244,7 @@ async def test_other_forms_read_no_mirror(monkeypatch: pytest.MonkeyPatch) -> No
     threads = [bound_exchanges(kind)[0] for kind in ("issue", "pull")]
     built = run([*exchanges, *threads[0], *threads[1]])  # the source has no_mirrors()
     for value in OTHER_FORMS:
-        await built.connector.permissions(built.source, ItemRef(value))
+        await built.connector.permissions(built.source, form_ref(value, built))
     for kind in ("issue", "pull"):
         evidence = await built.connector.permissions(built.source, thread_ref(kind, 5, ALPHA))
         assert evidence.principal_strings()
