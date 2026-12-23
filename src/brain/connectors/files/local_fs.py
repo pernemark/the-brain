@@ -21,7 +21,7 @@ import errno
 import os
 import stat
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from brain.connectors.files import local_proc, mount_calc
 from brain.connectors.files.backend import (
@@ -216,3 +216,49 @@ def open_dir(
     if not stat.S_ISDIR(status.st_mode) or not on_volume(fd, status, volume):
         raise Vanished
     return fd, status
+
+
+def found_entry(
+    parent: int, name: str, listed: os.stat_result, volume: Volume, *, listing: bool
+) -> Entry:
+    """The entry ``name`` of ``parent``, ``lstat``-ed as ``listed``, with ``same_volume`` as its
+    mount says (``docs/work/M04-21.md``, amendment items 2 and 3).
+
+    A directory or a regular file on the root's ``st_dev`` is opened with ``O_PATH``, never for
+    reading, and checked on that descriptor, closed again here: :class:`Vanished` when the name no
+    longer gives what was ``lstat``-ed. Anything else is not opened and keeps the ``st_dev`` rule.
+    When the open fails otherwise, a file that is :class:`Unreadable` is not on the volume and any
+    other error is raised; a directory of a ``listing`` keeps the ``st_dev`` rule, because
+    :func:`open_dir` checks its mount, or reports the error, before anything in it is listed."""
+    entry = entry_of(listed, name, volume.dev)
+    if not entry.same_volume or entry.kind not in ("directory", "file"):
+        return entry
+    o_path = getattr(os, "O_PATH", None)
+    if type(o_path) is not int:
+        raise BackendFailure
+    flags = o_path | os.O_NOFOLLOW | os.O_CLOEXEC
+    if entry.kind == "directory":
+        flags |= os.O_DIRECTORY
+    scope = Descriptors()
+    try:
+        failure: type[BackendError] | None = None
+        try:
+            fd = scope.open(component(name), flags, dir_fd=parent)
+        except (Unreadable, BackendFailure) as error:
+            failure = type(error)
+        if failure is not None:
+            if listing and entry.kind == "directory":
+                return entry
+            if entry.kind == "file" and failure is Unreadable:
+                return replace(entry, same_volume=False)
+            raise failure()
+        status = syscall(os.fstat, fd)
+        if (status.st_dev, status.st_ino, kind_of(status.st_mode)) != (
+            listed.st_dev,
+            listed.st_ino,
+            entry.kind,
+        ):
+            raise Vanished
+        return replace(entry, same_volume=on_volume(fd, status, volume))
+    finally:
+        scope.close_all()

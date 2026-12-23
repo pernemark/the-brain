@@ -290,8 +290,8 @@ def test_a_descriptor_that_is_not_the_root_is_refused(tmp_path: Path) -> None:
     try:
         assert local_listing.list_directory(root, ()) != ()
         for wrong in (
-            local_fs.Root(other, root.dev, root.ino),
-            local_fs.Root(root.fd, root.dev + 1, root.ino),
+            local_fs.Root(other, root.dev, root.ino, mnt=root.mnt),
+            local_fs.Root(root.fd, root.dev + 1, root.ino, mnt=root.mnt),
         ):
             with pytest.raises(BackendFailure):
                 local_listing.list_directory(wrong, ())

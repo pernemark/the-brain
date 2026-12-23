@@ -267,6 +267,8 @@ must be on the covering root's device and mount (a bind mount of the same filesy
 the root is "root unavailable". **Nested roots:** when the list holds both `/srv` and `/srv/share` and `/srv/share` is a
 separate mount, a root under `/srv/share` is refused, because its covering root is `/srv`. List only the inner root
 (`/srv/share`) for a share on its own mount; a root that is itself a mount point works when it is listed itself.
+**Below the root** (M04-21) a directory or file on another device or mount is listed `other_filesystem` and never read, a bind
+mount of the same filesystem and of a single file included. A mount id the platform cannot read counts as another mount.
 
 ## SMB file shares
 

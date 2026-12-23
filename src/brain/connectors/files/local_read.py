@@ -43,6 +43,7 @@ from brain.connectors.files.local_fs import (
     component,
     enter_root,
     entry_of,
+    found_entry,
     on_volume,
     open_dir,
     syscall,
@@ -134,8 +135,9 @@ def _unchanged(before: os.stat_result, after: os.stat_result) -> bool:
 
 
 def stat_entry(root: Root, names: tuple[str, ...]) -> Entry:
-    """Step 1, an ``lstat`` of the last name in its directory, and the re-lookup of step 5 for the
-    directories (``ShareBackend.stat_path``); nothing is opened but those directories."""
+    """Step 1, an ``lstat`` of the last name in its directory, its mount
+    (``local_fs.found_entry``), and the re-lookup of step 5 for the directories
+    (``ShareBackend.stat_path``); nothing is opened for reading but those directories."""
     if not names:
         raise Vanished
     for name in names:  # every name refused before any system call (M04-20 criterion 6)
@@ -149,8 +151,9 @@ def stat_entry(root: Root, names: tuple[str, ...]) -> Entry:
             parent, status = open_dir(scope, parent, name, volume)
             path.append((name, parent, status))
         found = syscall(os.stat, component(names[-1]), dir_fd=parent, follow_symlinks=False)
+        entry = found_entry(parent, names[-1], found, volume, listing=False)
         recheck(root_fd, path)
-        return entry_of(found, names[-1], volume.dev)
+        return entry
     finally:
         scope.close_all()
 
