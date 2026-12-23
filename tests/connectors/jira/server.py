@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
 from brain.connectors.jira.access_model import SecurityLevel, Site
+from brain.connectors.jira.access_reads import PermissionReads
 from brain.connectors.jira.connector import JiraConnector, Undocumented, factory
 from brain.connectors.jira.instance import instance_key
 from brain.connectors.jira.principal_policy import (
@@ -90,6 +91,12 @@ def reply(url: str, body: Json, status: int = 200, times: int = MANY) -> Exchang
 def status(url: str, code: int, times: int = MANY, media: str = "text/html") -> Exchange:
     body = b"<html>JIRA-CANARY-99 error page</html>"
     return Exchange("GET", url, code, (("Content-Type", media),), body, (), times)
+
+
+def limited(url: str, *headers: tuple[str, str]) -> Exchange:
+    """A 429 with ``headers``, its body and one more header holding a canary."""
+    canary = ("X-RateLimit-Node", "JIRA-CANARY-98")
+    return replace(status(url, 429), headers=(("Content-Type", "text/html"), canary, *headers))
 
 
 def paged(
@@ -296,14 +303,20 @@ class Reads:
         return Site(self.anonymous, self.site_at)
 
 
+async def no_sleep(seconds: float) -> None:
+    raise AssertionError("the connector slept in a test that expects no wait")
+
+
 def connector(
-    reads: Reads | None = None, clock: Callable[[], datetime] | None = None
+    reads: PermissionReads | None = None,
+    clock: Callable[[], datetime] | None = None,
+    sleep: Callable[[float], Awaitable[None]] = no_sleep,
 ) -> CheckedConnector:
     """The checked connector with a fixed clock; without ``reads``, the factory's reads."""
     registry = Registry()
     ticks = clock or (lambda: NOW)
-    given = Undocumented(ticks) if reads is None else reads
-    registry.register("jira", lambda: JiraConnector(given, ticks))
+    given: PermissionReads = Undocumented(ticks) if reads is None else reads
+    registry.register("jira", lambda: JiraConnector(given, ticks, sleep))
     return registry.get("jira")()
 
 
