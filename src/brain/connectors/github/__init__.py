@@ -60,7 +60,9 @@ Issues and pull requests (M05-8): ``repo/<id>/issue/<n>`` and ``repo/<id>/pull/<
 ``v3`` pass. ``fetch`` and ``permissions`` first bind the thread record to its repository by
 number, kind, ``base.repo.id`` or the exact ``repository_url`` (``thread_reads``), so a transferred
 issue never gets its old repository's content or evidence; the view is ``thread_view_policy``.
-A bound thread's evidence is its repository's, from :func:`repository_permissions` unchanged.
+A bound thread's evidence is its repository's, made from the record it was bound with. The items of
+a repository, other than the repository item itself, share one read of both for at most a minute
+(``kept_evidence``).
 """
 
 from __future__ import annotations

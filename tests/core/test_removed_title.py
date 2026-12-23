@@ -272,11 +272,13 @@ async def test_the_failure_record_of_a_reconcile_has_no_title(
 
 
 async def first_attempt(hold: HoldRig) -> None:
-    """``B1`` is written as ``changed``; then the limit is met at ``B2``."""
+    """``B1`` is written as ``changed``; then the limit is met at ``B2``, whose evidence is newer,
+    so that it is read later (M05-22)."""
+    hold.edit(B2)
+    await hold.rig.sync()
     limit = SourceLimit(hold)
     hold.connector.without_revision.add(B1)
-    hold.quietly(partial(hold.edit, B2))
-    limit.reset(("fetch", B2))
+    limit.reset(("fetch", B2), ("permissions", B2))
     await limited_reconcile(hold, "r1")
     assert (await log(hold, B1))[-1][1].endswith(":changed")
     limit.reset()

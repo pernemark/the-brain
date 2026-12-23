@@ -206,8 +206,8 @@ async def test_success_leaks_nothing(captured: io.StringIO) -> None:
             *_listings([_issue()], [_pull()]),
             *_fetching("issue", _issue(), _comments()),
             *_fetching("pull", _pull(), _comments(6)),
-            *_fetching("issue", _issue()),
             *_evidence(),
+            *_fetching("issue", _issue())[1:],
         ]
     )
     built = run(exchanges, settings=_settings(), reads=Reads(token=TOKEN))
@@ -364,13 +364,13 @@ FAILURES: dict[str, tuple[list[Exchange], Call, type[Exception]]] = {
         ApiUnavailable,
     ),
     "permissions-transferred": (
-        _fetching("issue", _issue(body=MOVED, repository_url=OTHER_URL)),
+        [*_evidence(), *_fetching("issue", _issue(body=MOVED, repository_url=OTHER_URL))[1:]],
         _permissions,
         PermissionUnknown,
     ),
     "permissions-thread-json": (
         [
-            ok(repo_url(RID), _repo()),
+            *_evidence(),
             Exchange(
                 "GET",
                 thread_url("issue", RID, 5),
@@ -383,13 +383,12 @@ FAILURES: dict[str, tuple[list[Exchange], Call, type[Exception]]] = {
         PermissionUnknown,
     ),
     "permissions-thread-403": (
-        [ok(repo_url(RID), _repo()), answer(thread_url("issue", RID, 5), 403, data=BODY_4XX)],
+        [*_evidence(), answer(thread_url("issue", RID, 5), 403, data=BODY_4XX)],
         _permissions,
         ItemDenied,
     ),
     "permissions-collaborators-403": (
         [
-            *_fetching("issue", _issue()),
             ok(repo_url(RID), _repo()),
             answer(collaborators_url(RID), 403, data=BODY_4XX),
         ],

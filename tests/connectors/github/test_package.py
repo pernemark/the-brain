@@ -63,6 +63,9 @@ REVEAL_FUNCTION = "load_key"
 # The connector's modules (M05-3): I/O through the client only, and no log records of their own.
 SYNC_MODULES = frozenset({"connector.py", "evidence_reads.py", "inventory.py", "sync_errors.py"})
 SYNC_STDLIB = PURE_STDLIB
+# What is kept of a repository's evidence (M05-22), and what it alone may import besides.
+KEPT_EVIDENCE = "kept_evidence.py"
+KEPT_STDLIB = frozenset({"collections", "contextlib"})
 # The Git modules (M05-4): the mirror store through ``source.mirrors`` and the API through the
 # client only, no log records; ``git_auth`` takes the platform clock and sleep as defaults.
 GIT_MODULES = frozenset(
@@ -72,6 +75,7 @@ GIT_MODULES = frozenset(
         "git_auth.py",
         "git_items.py",
         "item_fetch.py",
+        KEPT_EVIDENCE,
         "kept_inventory.py",
         "mirror_sync.py",
         "presence_reads.py",
@@ -397,6 +401,7 @@ def test_git_modules_import_only_connector_api_and_stdlib() -> None:
         for module in imported(tree):
             allowed = (
                 module in GIT_STDLIB
+                or (name == KEPT_EVIDENCE and module in KEPT_STDLIB)
                 or module in (CONNECTOR_API, OWN)
                 or module.startswith(OWN + ".")
             )
