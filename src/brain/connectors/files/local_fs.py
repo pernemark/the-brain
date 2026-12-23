@@ -21,13 +21,11 @@ import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from brain.connectors.files import backend as seam
 from brain.connectors.files.backend import (
     BackendError,
     BackendFailure,
     Entry,
     Kind,
-    TooLarge,
     Unreadable,
     Vanished,
 )
@@ -190,46 +188,3 @@ def open_dir(scope: Descriptors, parent: int, name: str, dev: int) -> tuple[int,
     if not stat.S_ISDIR(status.st_mode) or status.st_dev != dev:
         raise Vanished
     return fd, status
-
-
-def _names(fd: int) -> list[str]:
-    """The names in the directory ``fd``; :class:`TooLarge` past the entry limit."""
-    names: list[str] = []
-    too_many = False
-    try:
-        with os.scandir(fd) as listing:
-            for item in listing:
-                names.append(item.name)
-                if len(names) > seam.MAX_DIRECTORY_ENTRIES:
-                    too_many = True
-                    break
-    except OSError as error:
-        failure = classify(error.errno)
-    else:
-        if too_many:
-            raise TooLarge
-        return names
-    raise failure()
-
-
-def list_entries(fd: int, dev: int) -> tuple[Entry, ...]:
-    """Every entry of the directory ``fd``, each ``lstat``-ed in it (never followed)."""
-    entries: list[Entry] = []
-    for name in _names(fd):
-        try:
-            status = syscall(os.stat, component(name), dir_fd=fd, follow_symlinks=False)
-        except Vanished:
-            continue  # removed since it was listed
-        entries.append(entry_of(status, name, dev))
-    return tuple(entries)
-
-
-def list_directory(root: Root, names: tuple[str, ...]) -> tuple[Entry, ...]:
-    scope = Descriptors()
-    try:
-        fd, dev = enter_root(scope, root)
-        for name in names:
-            fd, _ = open_dir(scope, fd, name, dev)
-        return list_entries(fd, dev)
-    finally:
-        scope.close_all()

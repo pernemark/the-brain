@@ -27,7 +27,13 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
-from brain.connectors.files import local_access, local_fs, local_read, local_volume
+from brain.connectors.files import (
+    local_access,
+    local_fs,
+    local_listing,
+    local_read,
+    local_volume,
+)
 from brain.connectors.files.backend import BackendFailure, Entry, FileRead, ItemAccess
 from brain.connectors.files.errors import ConfigError, RootUnavailable
 
@@ -61,7 +67,7 @@ class LocalBackend:
         return time.time_ns()
 
     async def list_directory(self, path: tuple[str, ...]) -> tuple[Entry, ...]:
-        return await _in_thread(local_fs.list_directory, self._opened(), tuple(path))
+        return await _in_thread(local_listing.list_directory, self._opened(), tuple(path))
 
     async def read_file(self, path: tuple[str, ...], file_id: int, max_bytes: int) -> FileRead:
         root = self._opened()

@@ -1,0 +1,64 @@
+"""The listing of one directory for the local backend (blocking; ``docs/work/M04-6.md`` criterion
+4), on the contained descriptors of ``local_fs``: the names of the directory's own descriptor, at
+most ``backend.MAX_DIRECTORY_ENTRIES``, each looked up in it and never followed.
+"""
+
+from __future__ import annotations
+
+import os
+
+from brain.connectors.files import backend as seam
+from brain.connectors.files.backend import Entry, TooLarge, Vanished
+from brain.connectors.files.local_fs import (
+    Descriptors,
+    Root,
+    classify,
+    component,
+    enter_root,
+    entry_of,
+    open_dir,
+    syscall,
+)
+
+
+def _names(fd: int) -> list[str]:
+    """The names in the directory ``fd``; :class:`TooLarge` past the entry limit."""
+    names: list[str] = []
+    too_many = False
+    try:
+        with os.scandir(fd) as listing:
+            for item in listing:
+                names.append(item.name)
+                if len(names) > seam.MAX_DIRECTORY_ENTRIES:
+                    too_many = True
+                    break
+    except OSError as error:
+        failure = classify(error.errno)
+    else:
+        if too_many:
+            raise TooLarge
+        return names
+    raise failure()
+
+
+def list_entries(fd: int, dev: int) -> tuple[Entry, ...]:
+    """Every entry of the directory ``fd``, each ``lstat``-ed in it (never followed)."""
+    entries: list[Entry] = []
+    for name in _names(fd):
+        try:
+            status = syscall(os.stat, component(name), dir_fd=fd, follow_symlinks=False)
+        except Vanished:
+            continue  # removed since it was listed
+        entries.append(entry_of(status, name, dev))
+    return tuple(entries)
+
+
+def list_directory(root: Root, names: tuple[str, ...]) -> tuple[Entry, ...]:
+    scope = Descriptors()
+    try:
+        fd, dev = enter_root(scope, root)
+        for name in names:
+            fd, _ = open_dir(scope, fd, name, dev)
+        return list_entries(fd, dev)
+    finally:
+        scope.close_all()

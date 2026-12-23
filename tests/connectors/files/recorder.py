@@ -1,13 +1,14 @@
 """A recorder of the local backend's file system calls (``docs/work/M04-6.md`` criterion 4).
 
-It stands in for the ``os`` module of ``local_fs`` and ``local_read`` and checks every call as it is
-made. Allowed: ``open`` of ``/`` (``O_DIRECTORY | O_NOFOLLOW``), the first step of opening the root
-one component at a time; ``dup`` of a descriptor; ``open`` of one raw component relative to a
-directory descriptor with ``O_NOFOLLOW`` and either ``O_DIRECTORY`` or ``O_PATH``; ``open`` of
-``/proc/self/fd/<n>`` for an ``O_PATH`` descriptor the backend opened and ``fstat``-checked;
-``stat`` of one component relative to a descriptor without following links; ``scandir`` of a
-descriptor; ``read`` of a descriptor opened through ``/proc/self/fd``. Anything else (``lstat``,
-``readlink``, ``listdir`` or ``scandir`` of a path, a joined or absolute path) is a violation.
+It stands in for the ``os`` module of ``local_fs``, ``local_listing`` and ``local_read`` and checks
+every call as it is made. Allowed: ``open`` of ``/`` (``O_DIRECTORY | O_NOFOLLOW``), the first step
+of opening the root one component at a time; ``dup`` of a descriptor; ``open`` of one raw component
+relative to a directory descriptor with ``O_NOFOLLOW`` and either ``O_DIRECTORY`` or ``O_PATH``;
+``open`` of ``/proc/self/fd/<n>`` for an ``O_PATH`` descriptor the backend opened and
+``fstat``-checked; ``stat`` of one component relative to a descriptor without following links;
+``scandir`` of a descriptor; ``read`` of a descriptor opened through ``/proc/self/fd``. Anything
+else (``lstat``, ``readlink``, ``listdir`` or ``scandir`` of a path, a joined or absolute path) is
+a violation.
 
 For ``access`` (``docs/work/M04-7.md`` criterion 4) it also stands in for ``os`` in ``local_access``
 and ``local_proc``. ``listxattr``/``getxattr`` are allowed only on ``/proc/self/fd/<n>`` of a
