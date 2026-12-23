@@ -101,25 +101,33 @@ async def test_an_old_shard_that_an_interrupted_replacement_left(zoekt: CodeWorl
     await zoekt.until(source, {"r1": new})
     second = first.with_name(first.name.replace(".00000.", ".00001."))
     draft = second.with_suffix(".tmp")
-    shutil.copyfile(kept, draft)
-    draft.rename(second)
-    try:
-        await both_loaded(zoekt, old.name, {old.snapshot, new})
-        answered = 0
-        for _ in range(40):
-            tapped = q.Tapped()
-            for text in (",", "0,0"):
-                found = await zoekt.find(text, source, transport=tapped)
-                (listed,) = tapped.of("/api/list")[-1].answer["List"]["Repos"]
-                if listed["Repository"]["Branches"][0]["Version"] != new:
-                    # Zoekt names one of the two; the old one holds deleted files.
-                    assert found == EMPTY
-                    continue
+
+    async def listed_as_new() -> bool:
+        """One search for each text; whether Zoekt's list named the new snapshot for both."""
+        tapped = q.Tapped()
+        new_named = []
+        for text in (",", "0,0"):
+            found = await zoekt.find(text, source, transport=tapped)
+            (listed,) = tapped.of("/api/list")[-1].answer["List"]["Repos"]
+            new_named.append(listed["Repository"]["Branches"][0]["Version"] == new)
+            if new_named[-1]:
                 assert [hit.asset.id for hit in found.hits] == [old.assets["README.md"]]
-                answered += 1
-            for done in tapped.of("/api/search"):
-                assert done.answer["Result"]["ContentBytesLoaded"] <= sum(map(len, files.values()))
-        assert answered > 0
+            else:
+                assert found == EMPTY  # the old one holds deleted files
+        for done in tapped.of("/api/search"):
+            assert done.answer["Result"]["ContentBytesLoaded"] <= sum(map(len, files.values()))
+        return all(new_named)
+
+    try:
+        async with asyncio.timeout(90):
+            # Zoekt names one of the two, by an order that is made anew when a shard is loaded.
+            while True:
+                shutil.copyfile(kept, draft)
+                draft.rename(second)
+                await both_loaded(zoekt, old.name, {old.snapshot, new})
+                if await listed_as_new():
+                    break
+                await asyncio.sleep(0.5)
     finally:
         second.unlink(missing_ok=True)
 
