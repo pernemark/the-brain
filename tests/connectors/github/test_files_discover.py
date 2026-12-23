@@ -16,9 +16,9 @@ from brain.connectors.github import ApiUnavailable, MirrorMoved, RateLimited
 from brain.connectors.github import git_path_policy as paths
 from brain.core import git_object_policy
 from brain.core.connector_api import (
+    Discovery,
     FetchFailed,
     ItemDenied,
-    ItemGone,
     ItemTooLarge,
     MirrorFailed,
     MirrorStore,
@@ -50,6 +50,11 @@ from tests.connectors.github.sync_support import (
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 FILES = {b"README.md": b"# synthetic\n", b"src/a.py": b"a = 1\n"}
+
+
+def left_out(found: Discovery) -> bool:
+    """The gone repository has its collection and no item (M05-19 decision 3)."""
+    return [c.external_id for c in found.collections] == ["repo/1001"] and not found.items
 
 
 async def one(tmp_path: Path, files: dict[bytes, Any] | None = None, name: str = "r") -> Path:
@@ -144,7 +149,6 @@ RAISED: dict[str, type[Exception]] = {
     "name": MirrorMoved,
     "login": MirrorMoved,
     "owner-id": MirrorMoved,
-    "404": ItemGone,
     "403": ItemDenied,
     "timeout": FetchFailed,
     "500": ApiUnavailable,
@@ -162,10 +166,13 @@ async def test_post_sync_check(tmp_path: Path, case: str) -> None:
     else:
         transport = ReplayTransport([*org_exchanges([value]), *check])
     built = git_run(tmp_path, transport, remotes_of(tmp_path, 1001))
-    with pytest.raises(Exception) as raised:  # noqa: PT011 - the class is checked below
-        await built.connector.discover(built.source)
-    assert type(raised.value) is RAISED[case]
-    assert not isinstance(raised.value, ItemTooLarge)
+    if case == "404":
+        assert left_out(await built.connector.discover(built.source))
+    else:
+        with pytest.raises(Exception) as raised:  # noqa: PT011 - the class is checked below
+            await built.connector.discover(built.source)
+        assert type(raised.value) is RAISED[case]
+        assert not isinstance(raised.value, ItemTooLarge)
     assert await built.mirror(1001) is None
     assert transport.urls_asked().count(repo_url(1001)) >= 1
 
@@ -426,9 +433,12 @@ async def test_unrelated_then_check(
         transport = ReplayTransport([*exchanges, *check])
     recorder.install(monkeypatch)
     built = git_run(tmp_path, transport, remotes_of(tmp_path, 1001), source_id=source_id)
-    expected: type[BaseException] = asyncio.CancelledError if check is None else RAISED[case]
-    with pytest.raises(expected):
-        await built.connector.discover(built.source)
+    if case == "404":
+        assert left_out(await built.connector.discover(built.source))
+    else:
+        expected: type[BaseException] = asyncio.CancelledError if check is None else RAISED[case]
+        with pytest.raises(expected):
+            await built.connector.discover(built.source)
     assert recorder.related == [True, True]  # the refused sync, then the fresh one
     assert await built.mirror(1001) is None
     asked = transport.urls_asked().count(repo_url(1001))

@@ -6,7 +6,8 @@ checkpoint row is locked. What happens to a change:
 * a key already logged on the asset is a replay: nothing is read or written (D8), counted
   ``replayed``;
 * ``deleted`` is applied (an observed deletion is never skipped, D13); so is ``ItemGone`` from
-  ``fetch``, under the key ``gone:<change_key>``, derived from the event so a replay is a no-op;
+  ``fetch``, under a key derived from the event (see ``_gone_key``): a replay is a no-op, but an
+  item found gone again after a restore is deleted again (M12-16);
 * any other kind: ``fetch`` (stored with ``put``), then ``permissions()`` whatever ``fetch`` did
   (a revocation is never missed because the content could not be read), then in the item's savepoint
   the collection, ``apply_change`` with the revision and the evidence of that read (also for an
@@ -16,16 +17,15 @@ checkpoint row is locked. What happens to a change:
   carries a source revision, and ``error`` evidence (none on a deleted asset).
 
 Coverage (M02-6): the item's coverage events are written in the same savepoint as the catalog
-change that causes them, only when the change was applied: a replayed key (also a replayed
-``gone:<key>``, which finds its key logged and applies nothing) and an ``ignored`` change cause no
-transition; a deletion removes the row; the failure record gives ``failed`` with its reason code.
+change that causes them, only when the change was applied: a replayed key (also that of an
+``ItemGone`` already applied) and an ``ignored`` change cause no transition; a deletion removes the
+row; the failure record gives ``failed`` with its reason code.
 The batch transaction, which holds the source's checkpoint lock, commits them with the checkpoint.
 
 ``ctx.identified`` names the item whose deletion or failure record is running: if either raises, the
 batch rolls back with its checkpoint and the engine writes ``error`` evidence for that item after
-the
-rollback (M02-8 9). Nothing else is caught here: a store error, a database error and cancellation
-all roll the batch back.
+the rollback (M02-8 9). Nothing else is caught here: a store error, a database error and
+cancellation all roll the batch back.
 
 A change the guard refused (its text failed the one predicate) goes to ``handle_refused``: a
 refused ``deleted`` is still applied and any other refused kind goes to the failure record, under
@@ -42,13 +42,15 @@ Reason codes are class names or fixed codes, never exception text.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
-from brain.core.catalog import assets, evidence, retired_reads, snapshot
+from brain.core.catalog import assets, evidence, known, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError
 from brain.core.connector_api import Change, CheckedConnector, Source
 from brain.core.connector_refusals import RefusedChange
@@ -92,7 +94,9 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
     fetch = await fetch_item(connector, ctx.source, change.ref, ctx.store)
     if fetch.status == GONE:
         ctx.counts.add("gone")
-        await _delete(ctx, conn, change.external_id, change.path, f"gone:{change.change_key}")
+        ctx.identified = change.external_id  # before the key is read: a failure there hides it too
+        key = await _gone_key(ctx, conn, change)
+        await _delete(ctx, conn, change.external_id, change.path, key)
         return
     read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
     item = Counts()  # merged only when the item's savepoint committed
@@ -171,6 +175,26 @@ async def _retired(
         ctx.identified = None
     ctx.counts.add("retired")
     return True
+
+
+async def _gone_key(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> str:
+    """The key of the deletion of an item ``fetch`` just found gone (``docs/work/M12-16.md`` 2).
+
+    ``gone:<change_key>``; but when that is logged and the asset is live, it was restored since and
+    this is a new deletion: ``gone-again:`` and a digest of the change key and the asset's last
+    logged key. Each restore logs a key, so each cycle derives a new one, from the event and the
+    catalog alone. The caller holds the checkpoint lock.
+    """
+    key = f"gone:{change.change_key}"
+    if not await snapshot.key_logged(conn, ctx.source_id, change.external_id, key):
+        return key
+    held = (await known.lookup(conn, ctx.source_id, [change.external_id]))[change.external_id]
+    if held.deleted:
+        return key  # a replay: ``apply_change`` finds the key and changes nothing
+    text = json.dumps(
+        [change.change_key, held.change_key], ensure_ascii=True, separators=(",", ":")
+    )
+    return "gone-again:" + hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
 async def _delete(

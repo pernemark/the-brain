@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from brain.core import item_writes, reconcile_write
-from brain.core.catalog import assets, evidence, runs
+from brain.core.catalog import assets, evidence, runs, snapshot
 from brain.core.catalog.errors import InvalidInput
 from brain.core.connector_api import ConnectorError, ItemGone
 from brain.testing.fake_connector import revision_of
@@ -49,17 +49,15 @@ async def rewind(rig: Rig) -> None:
     )
 
 
-# --- a replayed deletion key (R5: counted ``deleted``, it applied nothing) --------------------
+# --- a deletion found by fetch, again (M12-16) -------------------------------------------------
 
 
-async def test_a_replayed_gone_key_does_not_remove_the_row_of_a_live_asset(rig: Rig) -> None:
-    """``gone:<key>`` is derived from the event, so a replay finds its key logged and applies
-    nothing; the asset a reconcile restored since stays live and indexed.
-    Mutation: record the ``deleted`` event whatever ``applied`` says (the live asset loses its
-    row and the sum rule breaks)."""
+async def gone_then_restored(rig: Rig) -> None:
+    """Event 1 of x is found gone at ``fetch`` (a tombstone under ``gone:event-1``), a reconcile
+    restores x, and the checkpoint is forgotten, so the next sync lists event 1 again."""
     rig.add("x", b"one", "g")
     rig.connector.fail_fetch["x"] = ItemGone("gone")
-    await rig.sync()  # event 1: ItemGone, applied as gone:event-1 (a tombstone)
+    await rig.sync()
     assert await states(rig) == {}
     del rig.connector.fail_fetch["x"]
     await rig.reconcile()  # the source lists x: restored and indexed
@@ -67,8 +65,35 @@ async def test_a_replayed_gone_key_does_not_remove_the_row_of_a_live_asset(rig: 
     assert await states(rig) == {"x": INDEXED}
     rig.connector.fail_fetch["x"] = ItemGone("gone again")
     await rewind(rig)
-    await rig.sync()  # event 1 again: its fetch is gone, gone:event-1 is already logged
-    assert (await rig.asset("x"))[2] is False  # a replay changes nothing
+
+
+async def test_a_gone_event_listed_again_after_a_restore_removes_the_asset_and_its_row(
+    rig: Rig,
+) -> None:
+    """Mutation: apply the second deletion under ``gone:<change_key>`` (x stays live)."""
+    await gone_then_restored(rig)
+    await rig.sync()
+    assert (await rig.asset("x"))[2] is True
+    assert await states(rig) == {}
+    assert (await check(rig))["total"] == 0
+
+
+async def test_a_deletion_whose_key_is_logged_does_not_remove_the_row_of_a_live_asset(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second line behind the key checks of ``ingest_item``: they are made to miss the logged
+    key (patched, said so: under the checkpoint lock no real sequence does), so ``apply_change``
+    finds it and applies nothing, and the coverage follows the catalog.
+    Mutation: record the ``deleted`` event whatever ``applied`` says (the live asset loses its
+    row and the sum rule breaks)."""
+    await gone_then_restored(rig)
+
+    async def missed(*args: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(snapshot, "key_logged", missed)
+    await rig.sync()
+    assert (await rig.asset("x"))[2] is False
     assert await states(rig) == {"x": INDEXED}
     assert (await check(rig))["total"] == 1
 
