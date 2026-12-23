@@ -18,6 +18,9 @@ from brain.connectors.files import FileShareConnector, connector
 
 PACKAGE = Path(package.__file__).parent
 SECRET_CALLS = ("secret", "secrets", "read")
+# ``docs/work/M04-20.md`` decision 4: the SMB backend reads its two credential secrets with
+# ``source.secret(...)`` on each contract call; no other module reads a secret.
+SECRET_READER = "smb_backend.py"
 
 
 def _trees() -> dict[str, ast.Module]:
@@ -40,10 +43,26 @@ def test_no_factory_no_register_no_logging() -> None:
             elif isinstance(node, ast.Name | ast.Attribute):
                 label = node.id if isinstance(node, ast.Name) else node.attr
                 assert label not in ("ConnectorFactory", "register", "getLogger"), name
-                # No secret is read: no ``source.secret(...)`` or ``source.secrets``.
+                # No secret is read outside the SMB backend, which only calls
+                # ``source.secret(...)``: no ``source.secrets`` or ``source.read`` anywhere.
                 if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                    assert not (node.value.id == "source" and node.attr in SECRET_CALLS), name
+                    allowed = ("secret",) if name == SECRET_READER else ()
+                    banned = node.value.id == "source" and node.attr in SECRET_CALLS
+                    assert not (banned and node.attr not in allowed), name
     assert package.__all__ == ["FileShareConnector"]
+
+
+def test_only_the_smb_backend_reads_a_secret() -> None:
+    readers = {
+        name
+        for name, tree in _trees().items()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "source"
+        and node.attr in SECRET_CALLS
+    }
+    assert readers == {SECRET_READER}
 
 
 def test_every_module_stays_under_the_line_cap() -> None:

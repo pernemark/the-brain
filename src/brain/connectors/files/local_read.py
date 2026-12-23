@@ -135,6 +135,8 @@ def stat_entry(root: Root, names: tuple[str, ...]) -> Entry:
     directories (``ShareBackend.stat_path``); nothing is opened but those directories."""
     if not names:
         raise Vanished
+    for name in names:  # every name refused before any system call (M04-20 criterion 6)
+        component(name)
     scope = Descriptors()
     try:
         root_fd, dev = enter_root(scope, root)
