@@ -372,10 +372,15 @@ Exit codes: `0` success (`check`: ok); `1` a failure (the error's class name on 
 the switch; `2` usage or settings; `3` another rebuild or check runs, or index jobs kept the index too long; `4` `check`
 found the index not ok.
 
+A keyword query has at most 255 terms (words plus what the analyzer makes of them: 127 words, 254 ideographs), because the node
+refuses more than 1 024 clauses. A longer text is searched by its longest start within that; the vector request still embeds all of
+it, and the caller is not told (M08-6).
+
 ## Code search (M08-5)
 
 The `code_index` job gives each repository's current files (the catalog's live, fetched revisions, read from the Git mirror by
-blob id) to the Zoekt indexer as a tar archive in the spool, and `brain.search.code_search.search_code` searches them. Zoekt has
+blob id) to the Zoekt indexer as a tar archive in the spool, and `brain.search.code_search.search_code` searches them;
+`brain.search.combined_search.search` merges its results with the document search (M08-6). Zoekt has
 no authentication and returns every file to any caller: keep it on the internal network, and give the spool and index to the
 worker and the indexer only.
 
@@ -383,6 +388,10 @@ A caller's search covers only repositories of which they may read **every** inde
 since the last index run or of unknown permission evidence keeps its whole repository out of their results. A shard whose branch is
 not its snapshot (made before the indexer set it) is not searched until the next `code_index` job of its source has replaced it. A
 search that Zoekt could not finish in 10 s is an error, never a partial answer.
+
+Without `BRAIN_ZOEKT_URL` the combined search still covers every item, because every file is also in the document index, and it
+does not mark its answer as incomplete. What is lost is a way to match: literal matching inside code, matching lines and their line
+anchors.
 
 | Variable | Default | Meaning |
 |---|---|---|

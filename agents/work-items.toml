@@ -1152,11 +1152,13 @@ shared = ["migrations/"]
 title = "fix(relationships): inference keeps candidates and reviews across revisions"
 
 # From the M07-10 prepare: the same stall in link_relationships. M09-13 is in the same lane.
+# Also links lost when an extraction result cannot be read; no migration (docs/work/M09-14.md).
 [[item]]
 key = "M09-14"
 issue = 387
 lane = "relationships"
 depends = ["M09-8", "M07-10", "M09-13"]
+shared = ["docs/developer-commands.md"]
 title = "fix(relationships): one revision with a missing source blob does not hold up link parsing"
 
 # ---- M10 -------------------------------------------------------------------------------
@@ -1494,11 +1496,14 @@ depends = ["M12-1", "M12-2"]
 shared = ["migrations/"]
 title = "feat(core): job time and fetched bytes per source, shown as operator metrics"
 
+# Flagged by its prepare (docs/work/M12-22.md), rule (a): the new fetch can delete an item or replace its
+# evidence with `error`. After M12-20, which changes the same modules.
 [[item]]
 key = "M12-22"
 issue = 401
 lane = "core"
-depends = ["M12-15"]
+depends = ["M12-15", "M12-20"]
+security_critical = true
 title = "fix(core): reconcile fetches an item again while its coverage is stale"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
