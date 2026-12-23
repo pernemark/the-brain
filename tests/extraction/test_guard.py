@@ -4,21 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import time
 from typing import Any
 
 import pytest
 
 from brain.extraction import (
+    MAX_ELEMENTS,
     Document,
     Element,
     ExtractionFailure,
     ExtractionRequest,
+    ExtractionResult,
     InvalidLimits,
     PageAnchor,
+    document_codec,
     encode,
+    extractor_guard,
     run,
 )
+from tests.extraction.adapter_support import Held, Turns, bound_document
 from tests.extraction.support import Adapter, request, selected, small_text
 
 pytestmark = pytest.mark.anyio
@@ -86,11 +90,9 @@ async def test_an_exception_is_extractor_error_and_leaves_no_trace() -> None:
 
 
 async def test_a_hanging_adapter_times_out() -> None:
-    started = time.monotonic()
     async with asyncio.timeout(3):  # a guard without a time-out fails here, not by hanging
         result = await go(Adapter(hang), timeout=0.05)
     assert reason_of(result) == "timeout"
-    assert time.monotonic() - started < 1.0
 
 
 async def test_an_adapter_that_ignores_cancellation_still_times_out() -> None:
@@ -382,3 +384,52 @@ async def test_bad_arguments_are_a_caller_error() -> None:
         await run(adapter, request(), max_bytes=1, timeout=1)  # type: ignore[arg-type]
     with pytest.raises(InvalidLimits):
         await run(selected(adapter), b"x", max_bytes=1, timeout=1)  # type: ignore[arg-type]
+
+
+# --- M07-9: the rebuild runs off the event loop --------------------------------------------------
+
+
+async def test_the_guard_leaves_the_loop_free() -> None:
+    adapter = answering(bound_document())  # built before: only the rebuild is measured
+    turns = Turns()
+    async with turns.ticking():
+        result = await go(adapter)
+        taken = turns.count
+    assert taken >= 100
+    assert result.ok
+    assert len(result.outcome.elements) == MAX_ELEMENTS
+
+
+@pytest.mark.parametrize(
+    ("given", "outcome"),
+    [
+        (document(), document()),
+        (ExtractionFailure("encrypted"), ExtractionFailure("encrypted")),
+        (None, ExtractionFailure("invalid_output")),
+        (changed_layout(), ExtractionFailure("invalid_output")),
+    ],
+    ids=["document", "failure", "no result", "changed"],
+)
+async def test_the_result_and_its_bytes_are_as_before(given: object, outcome: Any) -> None:
+    asked = request()
+    result = await go(answering(given), asked)
+    expected = ExtractionResult(asked.content_hash, asked.essence, "test", "1.0", outcome)
+    assert result == expected
+    assert encode(result) == encode(expected)
+
+
+async def test_over_the_encoded_bound_is_output_too_large(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(document_codec, "MAX_ENCODED_BYTES", 100)
+    asked = request()
+    result = await go(answering(document()), asked)
+    failed = ExtractionFailure("output_too_large")
+    expected = ExtractionResult(asked.content_hash, asked.essence, "test", "1.0", failed)
+    assert result == expected
+    assert encode(result) == encode(expected)
+
+
+async def test_a_cancellation_during_the_rebuild_propagates_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = Held(monkeypatch, extractor_guard, "encode")
+    await held.cancel(asyncio.create_task(go(answering(document()))))

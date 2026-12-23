@@ -83,3 +83,19 @@ What `brain.config` imports (paragraph 8 of the M09-1 amendment). The Git mirror
 ### 2026-12-22 (M13-2)
 
 The credentials the operator enters in the console (`docs/work/M13-2.md` decision 12). `source-secrets-write`: only `brain.operations`, `brain.testing` and the module itself import `brain.core.source_secrets` (store, list, delete), or reach it through `brain.core` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. The rule `file-secret-reader` also covers `read_source_secret_file`, the reader of such a credential, named in `brain.core.secret_refs` only, and `open_source_secrets`, which opens the directory, named in `brain.core.source_secret_dir`, `brain.core.secret_refs` and `brain.core.source_secrets` only.
+
+### 2026-12-22 (M13-3)
+
+The operator listener's token (`docs/work/M13-3.md` decision 9). `operator-token`: only `brain.worker`, the composition root, and the module itself import `brain.core.operator_token`, or reach it through `brain.core` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. `brain.operations` receives an authenticator from its caller, and `brain.api` and `brain.mcp` never get this one, so the caller-facing API does not accept the operator token. The secret's name in `PLATFORM_SECRET_NAMES` (`brain.core.secret_binding_policy`) is the one string allowed.
+
+### 2026-12-23 (M13-4)
+
+Removed sources and the operator's overview (`docs/work/M13-4.md` decision 9). `source-overview`: only `brain.operations` and `brain.testing` import `brain.core.catalog.source_overview` (the names and state of every source, whatever the caller may see) or `brain.core.catalog.source_removal` (removes a source), or reach either through `brain.core.catalog` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. The two modules do not import each other. `secret-bindings-write` has one exception: `brain.core.catalog.source_removal` may import `unbind`, and neither `bind` nor the module.
+
+### 2026-12-23 (M10-3)
+
+The embeddings rule gets one more path (`docs/work/M10-3.md` decision 7). `embeddings-wire`: `api/search_engines.py` may import `brain.core.http_embedder`, because the read API's process builds its own query embedder there (one attempt, a time-out within the run's hold bound). No other module of `brain.api` names the adapter, and the wire format stays where it was.
+
+### 2026-12-23 (M12-3)
+
+The operator's gap report (`docs/work/M12-3.md` decision 4). `source-overview` gets a third module: only `brain.operations` and `brain.testing` reach `brain.core.catalog.gap_counts` (the unfiltered counts and reason codes of a source per collection, items nobody may see included), in every form the rule knows, and the three modules do not import each other. `coverage-counts` does not change: the raw counts stay in `brain.core`, and `gap_counts` holds no name with that word. Callers get the filtered counts of `brain.permissions.views` (rule 2).

@@ -3,7 +3,8 @@
 Each contract method checks the source config first, then works through one :class:`Client`
 that lives for that call only. Log records hold fixed text, counts, reason codes and HTTP status
 codes only, never a title, key, name, id, URL, path, principal, token or content. A value that is
-never requested (empty, ``.`` or ``..``) ends the call with the method's own error.
+never requested (empty, ``.`` or ``..``) ends the call with the method's own error. A limit of the
+source as a whole leaves every method as the contract's ``RateLimited`` (M06-9).
 
 The factory :func:`factory` builds the connector with :data:`UNDOCUMENTED` reads and the platform
 clock: the public Data Center REST reference documents no source of space view grants or user
@@ -13,8 +14,9 @@ is emitted, until the owner settles where they are read from (fail closed, spec 
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from brain.connectors.confluence import CONNECTOR_TYPE, access_reads, content, sync
@@ -23,7 +25,7 @@ from brain.connectors.confluence.access_model import UserState
 from brain.connectors.confluence.access_policy import AccessResult
 from brain.connectors.confluence.access_reads import BUDGET, PermissionReads, SpaceGrants
 from brain.connectors.confluence.checkpoint_policy import CheckpointRefused, first_pass, parse
-from brain.connectors.confluence.client import Client, Unrequestable
+from brain.connectors.confluence.client import Client, Clock, Method, Sleep, Unrequestable
 from brain.connectors.confluence.config import ConfluenceConfig, parse_config
 from brain.connectors.confluence.errors import ConfluenceError
 from brain.connectors.confluence.principal_policy import NAMESPACE
@@ -38,6 +40,7 @@ from brain.core.connector_api import (
     ItemRef,
     PermissionEvidence,
     PermissionUnknown,
+    RateLimited,
     Source,
 )
 
@@ -51,7 +54,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger("brain.connectors.confluence")
-Clock = Callable[[], datetime]
 
 
 def platform_clock() -> datetime:
@@ -82,20 +84,26 @@ class ConfluenceConnector:
     connector_type = CONNECTOR_TYPE
     principal_namespaces = frozenset({NAMESPACE})
 
-    __slots__ = ("_clock", "_reads")
+    __slots__ = ("_clock", "_reads", "_sleep")
 
-    def __init__(self, reads: PermissionReads, clock: Clock) -> None:
+    def __init__(self, reads: PermissionReads, clock: Clock, sleep: Sleep = asyncio.sleep) -> None:
         self._reads = reads
         self._clock = clock
+        self._sleep = sleep
 
     def __repr__(self) -> str:
         return "<ConfluenceConnector>"
+
+    def _client(
+        self, source: Source, config: ConfluenceConfig, method: Method, budget: int | None = None
+    ) -> Client:
+        return Client(source, config, method, budget, clock=self._clock, sleep=self._sleep)
 
     async def discover(self, source: Source) -> Discovery:
         config = parse_config(source.config)
         failed = False
         try:
-            found, tally = await sync.discover(Client(source, config, "discover"), config)
+            found, tally = await sync.discover(self._client(source, config, "discover"), config)
         except Unrequestable:
             failed = True
         if failed:
@@ -114,7 +122,7 @@ class ConfluenceConnector:
             refused = True
         if refused:
             raise ConfluenceError("malformed")
-        client = Client(source, config, "changes")
+        client = self._client(source, config, "changes")
         failed = False
         try:
             batch, tally = await change_listing.changes(client, config, state, now)
@@ -133,7 +141,7 @@ class ConfluenceConnector:
 
     async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
         config = parse_config(source.config)
-        client = Client(source, config, "fetch")
+        client = self._client(source, config, "fetch")
         limit = source.limits.max_item_bytes
         failed = False
         try:
@@ -149,12 +157,14 @@ class ConfluenceConnector:
         result: AccessResult | None = None
         try:
             config = _config_or_unknown(source)
-            client = Client(source, config, "permissions", BUDGET)
+            client = self._client(source, config, "permissions", BUDGET)
             result = await access_reads.permissions(
                 client, config, self._reads, source, item_ref.external_id, self._clock
             )
         except (ItemGone, ItemDenied, PermissionUnknown) as error:
             failure = type(error)(*error.args)
+        except RateLimited:
+            raise  # a limit of the source says nothing about the item (M06-9)
         except Exception:
             failure = PermissionUnknown("a Confluence permission value could not be read")
         if failure is not None:

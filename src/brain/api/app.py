@@ -1,9 +1,13 @@
-"""FastAPI application factory: liveness and readiness, the run identity and the read settings.
+"""FastAPI application factory: liveness and readiness, the run identity, the read settings and the
+read routes (``brain.api.related_route``, ``brain.api.search_route``).
 
 Without an injected ``connections`` factory, runs borrow from the service's connection pool
 (``brain.core.db.Database``). The pool is built, opened and closed in the app's lifespan, never in
 :func:`create_app`, so building the app reads no secret; before startup, after shutdown, or when
 the pool could not be built, every run is 503.
+
+The clients of ``search`` (``brain.api.search_engines``) are opened and closed in the same lifespan,
+unless the caller of :func:`create_app` gives them.
 """
 
 from __future__ import annotations
@@ -13,18 +17,21 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from brain.api import related_route, search_route
 from brain.api.rate_limiter import RateLimiter
 from brain.api.refusals import invalid_request
 from brain.api.request_metrics import UNMATCHED, RequestMetrics
 from brain.api.run_identity import ConnectionFactory, RunIdentityConfig, install
 from brain.api.run_reads import ReadSettings
+from brain.api.search_bound import SearchBound
+from brain.api.search_engines import EngineSlot, SearchEngines
 from brain.api.snapshot import Connection
 from brain.config import Settings
 from brain.core.db import Database
@@ -32,6 +39,7 @@ from brain.core.health import Check, default_checks, run_checks
 from brain.core.identity import CallerAuthenticator, MappingProvider
 from brain.core.log import request_id_var
 from brain.permissions import evaluator
+from brain.search.search_readiness import search_checks
 
 REQUEST_ID_HEADER = "X-Request-ID"
 _REQUEST_ID_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
@@ -104,19 +112,24 @@ def create_app(
     mapping_provider: MappingProvider | None = None,
     connections: ConnectionFactory | None = None,
     metrics: RequestMetrics | None = None,
+    engines: SearchEngines | None = None,
 ) -> FastAPI:
-    """Build the app. ``checks`` default to ``default_checks(settings)``.
+    """Build the app. ``checks`` default to ``default_checks(settings)`` and, when the deployment
+    set ``search_url``, the check ``search`` (``brain.search.search_readiness``).
 
     ``authenticator`` and ``mapping_provider`` are the identity adapters of the run identity
     (``brain.api.run_identity``); the mechanism is a deployment decision, and without an
     authenticator every run is refused (401). ``connections`` defaults to the service's pool,
-    opened in the lifespan. No route here returns content (M10).
+    opened in the lifespan. The routes that return data run as a caller.
 
     Every run is rate limited before authentication by a limiter built from ``settings``; there is
-    no switch that turns it off. ``metrics`` is the request recorder (a new one by default): a
-    composition root passes its own to read ``samples()``. No route here serves them.
+    no switch that turns it off. ``engines`` are the clients of ``search``, for tests; by default
+    the lifespan opens them from the settings. ``metrics`` is the request recorder (a new one by
+    default): a composition root passes its own to read ``samples()``. No route here serves them.
     """
-    readiness: Mapping[str, Check] = default_checks(settings) if checks is None else checks
+    readiness: Mapping[str, Check] = (
+        {**default_checks(settings), **search_checks(settings)} if checks is None else checks
+    )
     pool: _Pool | None = None
     factory: ConnectionFactory
     if connections is None:
@@ -124,12 +137,22 @@ def create_app(
         factory = pool.connection
     else:
         factory = connections
+    slot = EngineSlot(settings, engines)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with AsyncExitStack() as stack:  # closed in reverse order
+            if pool is not None:
+                await stack.enter_async_context(pool.lifespan(app))
+            await stack.enter_async_context(slot.lifespan())
+            yield
+
     app = FastAPI(
         title="The Brain",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        lifespan=None if pool is None else pool.lifespan,
+        lifespan=lifespan,
     )
     recorder = RequestMetrics() if metrics is None else metrics
     config = RunIdentityConfig(
@@ -202,4 +225,8 @@ def create_app(
         }
         return JSONResponse(body, status_code=200 if ready else 503)
 
+    related_route.mount(app)
+    # One per app; a second search surface (the MCP ``search``, M10-7) takes this same object.
+    bound = SearchBound(settings.searches_max, settings.api_run_timeout_seconds / 4)
+    search_route.mount(app, slot.current, bound.slot)
     return app

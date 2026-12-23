@@ -1,8 +1,11 @@
 """Concurrent and repeated maintenance (M12-9 criterion 10). Real PostgreSQL, four connections.
 Synthetic data only.
 
-Mutation: drop ``SKIP LOCKED`` from the purge pick (test (a): the batches wait for each other's
-locks and skip rows another batch deleted, so the total is short of 3000)."""
+Four runs at once delete each job and sweep each run once. Dropping ``SKIP LOCKED`` from the
+purge pick does not turn that test red (a blocked ``FOR UPDATE`` skips the deleted rows and
+``LIMIT`` reads on); ``tests/core/test_job_retention.py::
+test_rows_locked_by_another_transaction_are_skipped_not_waited_for`` catches it
+(``docs/work/M12-17.md`` decision 7)."""
 
 from __future__ import annotations
 

@@ -1,0 +1,21 @@
+{
+  "request": "POST api/sources/{id}/test",
+  "status": 200,
+  "body": {
+    "now": "2026-12-22T14:39:00Z",
+    "report": {
+      "passed": false,
+      "failed_call": "collections",
+      "failed_code": "secret-unavailable",
+      "collections": null,
+      "items": {},
+      "refused": {},
+      "changes": {},
+      "complete": null,
+      "next_checkpoint": null,
+      "sampled": null,
+      "outcomes": {},
+      "fetched_bytes": null
+    }
+  }
+}

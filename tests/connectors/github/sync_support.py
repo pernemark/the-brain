@@ -11,10 +11,11 @@ import json
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from uuid import uuid4
 
 from brain.connectors.github import GitHubClient, GitHubConnector, Listing
+from brain.connectors.github import repository_policy as repos
 from brain.connectors.github.rest_values import ApiObject, NotModified
 from brain.core.connector_api import ItemRef, KnownItems, Source, SourceLimits
 from brain.testing.connector_contract_known import KitView
@@ -34,6 +35,7 @@ TWO_ORGS: tuple[tuple[str, int], ...] = ((ORG, ORG_ID), (ORG2, ORG2_ID))
 START = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 BAD = ("X-Synthetic", "dropped\x01value")  # fails the layer's header rules: dropped and counted
 DENIED_NO_HEADERS = 403  # a 403 with no rate-limit headers: as if the layer dropped them
+LISTED = "state:" + "0" * 64  # a revision, as a listing gives an item one (M05-23)
 REPOS_QUERY = "type=all&sort=created&direction=asc&per_page=100"
 
 
@@ -272,8 +274,33 @@ def run(
     return Run(transport, source, connector, ticks, reads, clock)
 
 
-def ref(repository_id: int) -> ItemRef:
-    return ItemRef(f"repo/{repository_id}")
+class Served(Protocol):
+    """A rig with a replayed API (``Run``, ``git_support.GitRig``)."""
+
+    transport: ReplayTransport
+
+
+def ref(repository_id: int, given: Served | StubClient | None = None) -> ItemRef:
+    """The repository item's ref; with ``given``, at the revision of the record the test serves
+    next for it, as a listing of that same state gives it (``permissions`` needs one, M05-18)."""
+    value: object = None
+    if isinstance(given, StubClient):
+        value = given.objects.get(("repositories", repository_id))
+    elif given is not None:
+        path = f"/repositories/{repository_id}"
+        for exchange in given.transport.exchanges:
+            if exchange.used < exchange.times and exchange.url.endswith(path):
+                value = _decoded(exchange.body)
+                break
+    found = repos.revision(value) if isinstance(value, dict) else None
+    return ItemRef(f"repo/{repository_id}", source_revision=found)
+
+
+def _decoded(body: object) -> object:
+    try:
+        return json.loads(body) if isinstance(body, bytes) else None
+    except ValueError:
+        return None
 
 
 class StubClient:

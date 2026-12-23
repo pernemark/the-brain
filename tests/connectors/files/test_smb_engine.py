@@ -144,5 +144,7 @@ async def test_a_scheduled_sync_and_reconcile_over_smb(
         seen = await _visible(world)
         assert seen == ({"a2.txt", "d/b.txt", "keep.txt"}, {"narrow.txt"}, set())
         await world.step("reconcile")
-        assert await world.state() == after
+        # reconcile changes nothing further; each read is a new evidence row (M05-21)
+        without = test_scheduled._without_evidence
+        assert without(await world.state()) == without(after)
         assert await _visible(world) == seen

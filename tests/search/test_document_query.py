@@ -257,3 +257,19 @@ def test_an_unusable_document_gives_no_text(doc: Any) -> None:
 def test_a_multi_get_of_the_wrong_length_is_rejected(docs: Any) -> None:
     with pytest.raises(IndexRejected):
         answers.stored({"docs": docs}, [Candidate(A, R, 1)])
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"_id": "a:1", "error": {"type": "index_closed_exception", "reason": "canary"}},
+        {"error": None},
+        {**DOC, "error": {}},
+    ],
+)
+def test_a_multi_get_entry_with_an_error_is_unavailable(entry: Any) -> None:
+    """A closed or deleted index answers 200 with such entries: it is not "not there"."""
+    wanted = [Candidate(A, R, 1), Candidate(A, R, 1)]
+    with pytest.raises(IndexUnavailable) as caught:
+        answers.stored({"docs": [DOC, entry]}, wanted)
+    assert str(caught.value) == IndexUnavailable.text

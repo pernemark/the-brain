@@ -479,12 +479,12 @@ async def test_a_new_method_version_reinfers_every_subject(
     source, a, b = await _two_methods(world)
     model = embedder()
     await world.infer(source, model)
-    monkeypatch.setattr(infer_job, "METHOD_VERSION", 2)
+    monkeypatch.setattr(infer_job, "METHOD_VERSION", 4)
     await world.infer(source, model)
     for doc in (a, b):
         found = await world.inference(doc[1])
         assert found is not None
-        assert found[3] == 2
+        assert found[3] == 4
 
 
 async def test_no_embedder_removes_embedding_evidence(world: InferWorld) -> None:
@@ -794,7 +794,7 @@ async def test_registration_builds_without_connecting(settings: Settings) -> Non
     async with contextlib.AsyncExitStack() as resources:
         handlers = await registry.job_handlers(env, resources)
     (entry,) = [h for h in handlers if h.kind == "infer_relationships"]
-    assert entry.after == "extract" == infer_job.JOB_AFTER
+    assert entry.after == "link_relationships" == infer_job.JOB_AFTER
 
 
 def test_the_only_new_importer_of_the_http_embedder_is_the_registry() -> None:
@@ -805,9 +805,10 @@ def test_the_only_new_importer_of_the_http_embedder_is_the_registry() -> None:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.ImportFrom) and node.module == "brain.core.http_embedder"
     }
-    # The others are M08-1's (the readiness check), M11-5's (the evaluation entry point) and
-    # M08-9's (the rebuild command).
+    # The others are M08-1's (the readiness check), M11-5's (the evaluation entry point),
+    # M08-9's (the rebuild command) and M10-3's (the read API's query embedder).
     assert importers == {
+        "api/search_engines.py",
         "worker/registry.py",
         "core/health.py",
         "evaluation/embedding_main.py",

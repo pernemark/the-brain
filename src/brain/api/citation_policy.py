@@ -1,8 +1,10 @@
 """The citation of one result (D4): source link, revision, capture time and anchor (pure).
 
-A citation's link is the revision's captured ``canonical_url``, else the asset's; it must pass the
-connector contract's link check. An item with no link that passes cannot be cited and is not
-returned (:func:`cite` gives ``None``). A link that fails is never replaced by the other one.
+A citation of the asset's current revision links to the asset's ``canonical_url``, else the one
+captured with the revision: the asset's follows a rename that leaves the revision as it is (M10-12).
+A citation of any other revision links to the captured one, else the asset's. The chosen link must
+pass the connector contract's link check. An item with no link that passes cannot be cited and is
+not returned (:func:`cite` gives ``None``). A link that fails is never replaced by the other one.
 """
 
 from __future__ import annotations
@@ -46,8 +48,9 @@ def captured_text(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def _link(revision_link: object, asset_link: object) -> str | None:
-    chosen = asset_link if revision_link is None else revision_link
+def _link(revision_link: object, asset_link: object, current: bool) -> str | None:
+    first, other = (asset_link, revision_link) if current else (revision_link, asset_link)
+    chosen = other if first is None else first
     if chosen is None:
         return None
     try:
@@ -74,9 +77,11 @@ def cite(
     revision_id: object,
     captured_at: object,
     anchor: object,
+    current: bool,
 ) -> Citation | None:
-    """The citation, or ``None`` when neither link passes the check; ``InvalidCitation`` for any
-    other input that is not what it should be."""
+    """The citation, or ``None`` when there is no link or the chosen one fails the check;
+    ``InvalidCitation`` for any other input that is not what it should be. ``current`` says
+    whether ``revision_id`` is the asset's current revision."""
     if not _revision_ok(source_revision) or not isinstance(source_revision, str):
         raise InvalidCitation("the revision label is not valid")
     if not is_exactly(revision_id, UUID) or not isinstance(revision_id, UUID):
@@ -92,7 +97,7 @@ def cite(
         if not is_exactly(anchor, *_ANCHORS) or not isinstance(anchor, _ANCHORS):
             raise InvalidCitation("the anchor is not valid")
         text = anchor_text(anchor)
-    link = _link(revision_link, asset_link)
+    link = _link(revision_link, asset_link, current)
     if link is None:
         return None
     return Citation(link, source_revision, revision_id, captured_at.astimezone(UTC), text)

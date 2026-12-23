@@ -29,7 +29,7 @@ async def _evidence(*collaborators: int, api: str = API) -> PermissionEvidence:
     entries = [collaborator(n) for n in collaborators]
     exchanges = permission_exchanges(1001, record(1001), entries, [], api=api)
     built = run(exchanges, settings=config(api_url=api))
-    return await built.connector.permissions(built.source, ref(1001))
+    return await built.connector.permissions(built.source, ref(1001, built))
 
 
 async def test_collaborator_sees_then_removed() -> None:

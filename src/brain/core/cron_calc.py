@@ -176,10 +176,12 @@ def previous_at_or_before(expression: str, t: datetime) -> datetime:
 
 
 def longest_gap(expression: str, start: datetime, days: int = 366) -> timedelta:
-    """The longest time between two consecutive due times in the ``days`` days from ``start``.
+    """The longest time from a due time in the ``days`` days from ``start`` to the next one, which
+    may lie after the span.
 
     Computed from the matching days and the times of one day, so a minutely schedule costs no more
-    than a yearly one. Fewer than two due times in the span give the whole span.
+    than a yearly one. No due time in the span gives the whole span. ``InvalidCron`` of
+    :func:`next_after` passes through.
     """
     schedule = parse(expression)
     first = _utc(start).replace(hour=0, minute=0)
@@ -190,15 +192,15 @@ def longest_gap(expression: str, start: datetime, days: int = 366) -> timedelta:
         if (day := first + timedelta(days=offset)).month in schedule.months
         and schedule.day_matches(day)
     ]
-    span = timedelta(days=days)
-    if not matching or (len(matching) == 1 and len(times) < 2):
-        return span
+    if not matching:
+        return timedelta(days=days)
     inner = max((b - a for a, b in pairwise(times)), default=0)
     longest = timedelta(minutes=inner)
     for earlier, later in pairwise(matching):
         across = (later - earlier) + timedelta(minutes=times[0] - times[-1])
         longest = max(longest, across)
-    return longest
+    last = matching[-1] + timedelta(minutes=times[-1])
+    return max(longest, next_after(expression, last) - last)
 
 
 __all__ = [

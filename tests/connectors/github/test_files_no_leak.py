@@ -59,6 +59,7 @@ from tests.connectors.github.git_support import (
 )
 from tests.connectors.github.rest_support import Reads
 from tests.connectors.github.sync_support import (
+    LISTED,
     answer,
     collaborator,
     collaborators_url,
@@ -278,13 +279,18 @@ async def test_failures_leak_nothing(
         texts += [batch.next_checkpoint.value, repr(markers[0].reason)]
         clean(repr(found), SECRET)
         clean(repr(batch), SECRET)
+    elif case == "check-404":  # left out (M05-19 decision 3): its collection's label names it
+        found = await built.connector.discover(built.source)
+        assert [c.external_id for c in found.collections] == [f"repo/{REPOSITORY}"]
+        assert not found.items
+        assert await built.mirror(REPOSITORY) is None
+        clean(repr(found), (*SECRET, *CONTENT_CANARIES))
     else:
         call = calls.get(case, lambda: built.connector.discover(built.source))
         with pytest.raises(Exception) as raised:  # noqa: PT011 - the class is checked below
             await call()
         expected: dict[str, type[Exception]] = {
             "moved": MirrorMoved,
-            "check-404": ItemGone,
             "sync-fails": MirrorFailed,
             "token-missing": SecretUnavailable,
             "mismatch": RevisionMismatch,
@@ -345,7 +351,7 @@ async def test_deleted_path_leaks_nothing(tmp_path: Path, captured: io.StringIO,
     records = api(value(default_branch="main")) if case == "branch-missing" else api(value())
     chosen = uuid4() if case == "no-mirror" else source_id
     built = leak_run(tmp_path, records, source_id=chosen)
-    bare = ItemRef(last_ref.external_id)
+    bare = ItemRef(last_ref.external_id, source_revision=LISTED)
     calls: dict[str, Callable[[], Awaitable[object]]] = {
         "fetch-none": lambda: built.connector.fetch(built.source, bare),
         "fetch-last": lambda: built.connector.fetch(built.source, last_ref),

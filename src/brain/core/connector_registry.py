@@ -10,7 +10,8 @@ factory whose connectors are wrapped in :class:`CheckedConnector`, so the core n
 connector's output on its word: evidence outside the registered namespaces, a fetch that returns
 another item or a forged content hash, a result of the wrong type, or a result that does not
 survive being built again from its fields (``brain.core.connector_rebuild``) is a
-:class:`ContractViolation`; content over ``max_item_bytes`` is :class:`ItemTooLarge`; and any other
+:class:`ContractViolation`; content over ``max_item_bytes`` is :class:`ItemTooLarge`; a
+:class:`RateLimited` is replaced by the core's own, holding only its number; and any other
 exception becomes a :class:`ConnectorError` with fixed text. Every result handed on is a new
 instance, never the connector's own. Nothing here turns a failure into evidence: every error path
 raises.
@@ -38,6 +39,7 @@ from brain.core.connector_errors import (
     ConnectorError,
     ContractViolation,
     ItemTooLarge,
+    RateLimited,
     RegistryError,
 )
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
@@ -103,6 +105,17 @@ def checked_namespaces(namespaces: object) -> frozenset[str]:
     return namespaces
 
 
+def _retry_after(error: RateLimited) -> object:
+    """The number the connector's error holds, or None if reading it raises: a subclass may have
+    made it a property, and an error that cannot be read is still a limit."""
+    try:
+        return error.retry_after
+    except BaseException as raised:
+        if guard_exceptions.propagates(raised, guard_exceptions.cancelling()):
+            raise
+    return None
+
+
 class CheckedConnector:
     """A registered connector, with every result checked against the contract."""
 
@@ -125,7 +138,9 @@ class CheckedConnector:
         return self._namespaces
 
     async def _guard(self, call: Callable[[], Awaitable[T]], too_large: ConnectorError) -> T:
-        """``await call()``; ``ConnectorError`` passes, ``ItemTooLarge`` becomes ``too_large``.
+        """``await call()``; ``ConnectorError`` passes, ``ItemTooLarge`` becomes ``too_large``, and
+        ``RateLimited``, subclasses included, a new one of exactly the core's class that holds only
+        the connector's ``retry_after``, checked again (it may have been altered).
 
         Any other ``Exception`` becomes a fixed-text ``ConnectorError``: the original text may carry
         principals, paths or secrets, so it is raised outside the ``except`` block and is neither
@@ -138,8 +153,11 @@ class CheckedConnector:
         ``ConnectorError`` instead of closing quietly; nothing in the core closes one that way.
         """
         replacement: ConnectorError
+        limit: RateLimited | None = None
         try:
             return await call()
+        except RateLimited as error:
+            limit = error
         except ItemTooLarge:
             replacement = too_large  # its message may carry a size or another value
         except ConnectorError:
@@ -148,6 +166,9 @@ class CheckedConnector:
             if guard_exceptions.propagates(error, guard_exceptions.cancelling()):
                 raise
             replacement = ConnectorError("the connector failed")
+        if limit is not None:  # read outside the ``except`` block, so nothing is the context
+            replacement = RateLimited(_retry_after(limit))
+            limit = None  # the raised error's traceback keeps this frame, not the connector's error
         raise replacement from None
 
     def _check_source(self, source: Source) -> None:

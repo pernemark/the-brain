@@ -1,0 +1,121 @@
+// Start, sign-in and sign-out, the routes in the hash, and the 30-second refresh.
+
+import { busy, currentSession, signOut, validId, whenExpired } from "./api.js";
+import { closeDialog, dialogOpen } from "./confirm_dialog.js";
+import { openDetail } from "./detail_view.js";
+import { make, within } from "./dom.js";
+import { openForm } from "./form_view.js";
+import { PageHeader } from "./page_header.js";
+import { signInCard } from "./sign_in.js";
+import { openSources } from "./sources_view.js";
+import { clearToasts } from "./toasts.js";
+
+const REFRESH = 30_000;
+const app = document.getElementById("app");
+const main = document.getElementById("main");
+const header = new PageHeader(document.getElementById("band"), leave);
+let view = null;
+let shown = ""; // the hash of the view that is open
+let card = null; // the sign-in card, when it is shown
+let modal = null; // the dialog around it, over a view whose session ended
+
+const shell = {
+  header,
+  main,
+  go(hash) {
+    if (window.location.hash === hash) route();
+    else window.location.hash = hash;
+  },
+  /** The open view is now the one of `hash`: the address changes and the view stays. */
+  renamed(hash) {
+    shown = hash;
+    window.history.replaceState(null, "", hash);
+  },
+};
+
+function viewOf(hash) {
+  if (hash === "#/add") return openForm(shell, null);
+  const [start, area, id, action, ...more] = hash.split("/");
+  if (start === "#" && area === "sources" && validId(id) && more.length === 0) {
+    if (action === undefined) return openDetail(shell, id);
+    if (action === "edit") return openForm(shell, id);
+  }
+  return openSources(shell);
+}
+
+function route() {
+  if (currentSession() === null) return;
+  view?.close();
+  closeDialog();
+  shown = window.location.hash;
+  view = viewOf(shown);
+  window.scrollTo(0, 0);
+  header.heading.focus();
+}
+
+/** The first card, with nothing else in the page. */
+function askToSignIn() {
+  header.open({ signedIn: false });
+  header.set("The Brain", "Operator console", "Sign in");
+  card = signInCard("The token is kept in memory only. Reloading the page asks for it again.",
+    () => { card = null; route(); });
+  main.replaceChildren(card.element);
+  card.input.focus();
+}
+
+/** "Sign out": end the session, then take everything it loaded out of the page. */
+function leave() {
+  signOut();
+  view?.close();
+  view = null;
+  shown = "";
+  closeDialog();
+  clearToasts();
+  window.history.replaceState(null, "", "#/");
+  askToSignIn();
+}
+
+/** The server ended the session: ask again over the view, which keeps its text and stays inert. */
+function expired() {
+  view?.expire();
+  clearToasts();
+  if (modal !== null) return;
+  const before = document.activeElement;
+  const dialog = make("dialog", "dialog sign-in-dialog");
+  dialog.setAttribute("closedby", "none");
+  dialog.setAttribute("aria-label", "Sign in");
+  card = signInCard("Your sign-in ended. Nothing that was under way is repeated.", () => {
+    card = null;
+    modal = null;
+    app.inert = false;
+    dialog.close();
+    dialog.remove();
+    if (shown !== window.location.hash) route();
+    else if (before?.isConnected) before.focus();
+  });
+  modal = dialog;
+  dialog.addEventListener("cancel", (event) => event.preventDefault());
+  dialog.addEventListener("close", () => { if (modal === dialog) dialog.showModal(); });
+  document.body.append(within(dialog, card.element));
+  app.inert = true;
+  dialog.showModal();
+  card.input.focus();
+}
+
+function tick() {
+  if (document.hidden || currentSession() === null || view === null || view.refresh === null) return;
+  if (busy() || dialogOpen() || view.blocked()) return;
+  view.refresh();
+}
+
+whenExpired(expired);
+window.addEventListener("hashchange", () => { if (window.location.hash !== shown) route(); });
+// A page kept by the browser for "Back" would keep the token with it, a typed one too. The sign-in
+// card stays usable for when the page comes back.
+window.addEventListener("pagehide", () => {
+  if (currentSession() !== null) { leave(); return; }
+  card?.clear();
+  signOut();
+});
+setInterval(tick, REFRESH);
+askToSignIn();

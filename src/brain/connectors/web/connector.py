@@ -3,11 +3,13 @@
 ``changes`` runs one pass per epoch in ``batch_pages`` steps (checkpoint ``web1:<epoch>:<pos>``,
 ``checkpoint_policy``); a fresh instance replays the pass's first steps without reporting them.
 ``discover`` runs one whole pass and lists what it may (``listing_policy``); after a transient
-failure it raises ``CrawlIncomplete``. ``fetch`` returns a body ``changes`` held or reads the page
-again. ``permissions`` gives ``public`` only for a URL in normal form, in the current scope,
-allowed by robots, whose latest observation on this instance (by the pass, ``fetch`` or
-``permissions``) is an anonymous 2xx answer; a newer request always replaces an older observation
-(decision 10). Every other case raises ``PermissionUnknown``, ``ItemGone`` or ``ItemDenied``.
+failure it raises ``CrawlIncomplete``. A ``Discovery`` and every ``ChangeBatch`` are ``partial``
+when the pass so far is not complete (``report_calc``; M04-22). ``fetch`` returns a body
+``changes`` held or reads the page again. ``permissions`` gives ``public`` only for a URL in
+normal form, in the current scope, allowed by robots, whose latest observation on this instance
+(by the pass, ``fetch`` or ``permissions``) is an anonymous 2xx answer; a newer request always
+replaces an older observation (decision 10). Every other case raises ``PermissionUnknown``,
+``ItemGone`` or ``ItemDenied``.
 
 State lives on the instance for one source and its settings: the pass in progress, the site (polite
 fetcher and robots rules) of the latest pass or call, the observations of that pass (one per step,
@@ -132,27 +134,28 @@ class WebConnector:
             run = _Run(epoch, await self._start(source, settings))
             while run.crawl.position < position:
                 if await self._step(run.crawl) is None:
-                    return self._finished(epoch, [])
+                    return self._finished(epoch, [], run.crawl)
             self._run = run
         changes: list[connector_api.Change] = []
         for _ in range(settings.batch_pages):
             outcome = await self._step(run.crawl)
             if outcome is None:
-                return self._finished(epoch, changes)
+                return self._finished(epoch, changes, run.crawl)
             change = listing_policy.change_of(outcome, epoch)
             if change is not None:
                 changes.append(change)
             self._hold(outcome)
         next_checkpoint = checkpoint_policy.checkpoint_of(epoch, run.crawl.position)
-        return connector_api.ChangeBatch(changes, next_checkpoint, False)
+        partial = not run.crawl.report().complete
+        return connector_api.ChangeBatch(changes, next_checkpoint, False, partial=partial)
 
     def _finished(
-        self, epoch: int, changes: list[connector_api.Change]
+        self, epoch: int, changes: list[connector_api.Change], crawl: Pass
     ) -> connector_api.ChangeBatch:
         self._run = None
-        return connector_api.ChangeBatch(
-            changes, checkpoint_policy.checkpoint_of(epoch + 1, 0), True
-        )
+        following = checkpoint_policy.checkpoint_of(epoch + 1, 0)
+        partial = not crawl.report().complete
+        return connector_api.ChangeBatch(changes, following, True, partial=partial)
 
     def _hold(self, outcome: PageOutcome) -> None:
         content = outcome.content
@@ -171,7 +174,8 @@ class WebConnector:
             listed = listing_policy.listing_of(outcome)
             if listed is not None:
                 items.append(listed)
-        if crawl.report().transient:
+        report = crawl.report()
+        if report.transient:
             raise CrawlIncomplete
         for url, reason in crawl.uncrawled():
             if url.text not in self._observed:
@@ -181,7 +185,8 @@ class WebConnector:
             if item.collection_id is not None and item.collection_id not in collections:
                 origin = item.collection_id
                 collections[origin] = connector_api.DiscoveredCollection(origin, origin)
-        return connector_api.Discovery(list(collections.values()), items)
+        listed_collections = list(collections.values())
+        return connector_api.Discovery(listed_collections, items, partial=not report.complete)
 
     def _url(self, item_ref: connector_api.ItemRef, settings: WebSettings) -> WebUrl | None:
         """The URL of ``item_ref`` when its id is a URL in normal form within the scope."""

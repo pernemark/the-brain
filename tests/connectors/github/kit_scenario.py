@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from brain.core.connector_api import MAX_TITLE_BYTES, SecretReader, Source, SourceLimits
 from brain.testing.connector_contract import Scenario, Step
+from brain.testing.connector_contract_limit import LimitSwitch
 from brain.testing.fake_fetch import FAKE_PUBLIC_ADDRESS, replay_fetcher
 from brain.testing.fake_git import local_mirrors
 from tests.connectors.github.org_fake import (
@@ -248,12 +249,28 @@ def _step(world: World, expected: World, plan: Plan) -> Step:
     )
 
 
+def limit_switch(transport: OrgTransport) -> LimitSwitch:
+    """The limit answers every request, the installation token's included, while it is on."""
+
+    def limit(on: bool) -> Callable[[], None]:
+        return lambda: setattr(transport, "limited", (lambda _url: True) if on else None)
+
+    return LimitSwitch(limit(True), limit(False))
+
+
 def scenario(
-    world: World, built: Source, plans: tuple[Plan, ...] = PLANS, *, snapshot: bool = True
+    world: World,
+    built: Source,
+    plans: tuple[Plan, ...] = PLANS,
+    *,
+    snapshot: bool = True,
+    transport: OrgTransport | None = None,
 ) -> Scenario:
+    """With ``transport``, the kit also turns on a rate limit of the whole source at the end."""
     scratch = World(GitHubModel(), world.remotes)  # never pushes: only its model changes
     steps = []
     for plan in plans:
         plan.apply(scratch)
         steps.append(_step(world, scratch, plan))
-    return Scenario(built, steps, snapshot=snapshot)
+    switch = None if transport is None else limit_switch(transport)
+    return Scenario(built, steps, snapshot=snapshot, rate_limit=switch)

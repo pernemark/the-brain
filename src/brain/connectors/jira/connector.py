@@ -8,10 +8,14 @@ codes only, never a key, name, path or body. A value that is never requested (em
 The factory :func:`factory` builds the connector with :data:`UNDOCUMENTED` reads and the platform
 clock: an issue or comment with a security level stays invisible, and nothing is ``public``,
 until the owner settles where level holders and the anonymous setting are read from.
+
+A rate limit of the source that ends a call leaves it as the contract's ``RateLimited``: no method
+catches it here, one raised by the injected reads included (``docs/work/M06-10.md``).
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -22,7 +26,7 @@ from brain.connectors.jira.access_model import SecurityLevel, Site
 from brain.connectors.jira.access_reads import BUDGET, PermissionReads
 from brain.connectors.jira.changes import REQUEST_BUDGET
 from brain.connectors.jira.checkpoint_policy import CheckpointRefused, first_pass, parse
-from brain.connectors.jira.client import Client, Unrequestable
+from brain.connectors.jira.client import Client, Sleep, Unrequestable, Waits
 from brain.connectors.jira.config import JiraConfig, parse_config
 from brain.connectors.jira.errors import JiraError
 from brain.connectors.jira.principal_policy import NAMESPACE
@@ -82,19 +86,25 @@ class JiraConnector:
     connector_type = CONNECTOR_TYPE
     principal_namespaces = frozenset({NAMESPACE})
 
-    __slots__ = ("_clock", "_reads")
+    __slots__ = ("_clock", "_reads", "_sleep")
 
-    def __init__(self, reads: PermissionReads, clock: Clock) -> None:
+    def __init__(self, reads: PermissionReads, clock: Clock, sleep: Sleep = asyncio.sleep) -> None:
         self._reads = reads
         self._clock = clock
+        self._sleep = sleep
 
     def __repr__(self) -> str:
         return "<JiraConnector>"
 
+    def _waits(self) -> Waits:
+        """The waits of one contract call: made once in each, for all of its clients."""
+        return Waits(self._clock, self._sleep)
+
     async def discover(self, source: Source) -> Discovery:
         config = parse_config(source.config)
         try:
-            found, tally = await sync.discover(Client(source, config, "discover"), config)
+            client = Client(source, config, "discover", self._waits())
+            found, tally = await sync.discover(client, config)
         except Unrequestable:
             raise JiraError("unrequestable") from None
         logger.info(
@@ -120,8 +130,9 @@ class JiraConnector:
             refused = True
         if refused:
             raise JiraError("malformed")
-        projects = Client(source, config, "changes")
-        client = Client(source, config, "changes", REQUEST_BUDGET)
+        waits = self._waits()
+        projects = Client(source, config, "changes", waits)
+        client = Client(source, config, "changes", waits, REQUEST_BUDGET)
         try:
             batch, tally = await change_listing.changes(projects, client, config, state, now)
         except Unrequestable:
@@ -141,7 +152,7 @@ class JiraConnector:
 
     async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
         config = parse_config(source.config)
-        client = Client(source, config, "fetch")
+        client = Client(source, config, "fetch", self._waits())
         limit = source.limits.max_item_bytes
         try:
             return await content.fetch(client, config, item_ref, self._clock, limit)
@@ -150,7 +161,7 @@ class JiraConnector:
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         config = _config_or_unknown(source)
-        client = Client(source, config, "permissions", BUDGET)
+        client = Client(source, config, "permissions", self._waits(), BUDGET)
         failed = False
         try:
             result = await access_reads.permissions(

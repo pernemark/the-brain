@@ -17,6 +17,7 @@ from brain.core.content_store import BlobNotFound, ContentIntegrityError, Conten
 from brain.extraction.document import Document
 from brain.extraction.document_codec import decode
 from brain.extraction.errors import DocumentDecodeError
+from brain.extraction.slices import off_loop
 
 EXTRACTION_MEDIA_TYPE = "application/vnd.brain.extraction+json"
 
@@ -65,7 +66,7 @@ async def load_document(store: ContentStore, record: RevisionExtraction) -> Docu
     if record.outcome != "extracted" or record.result_hash is None:
         return None
     try:
-        outcome = decode(await store.get(record.result_hash)).outcome
+        outcome = (await off_loop(decode, await store.get(record.result_hash))).outcome
     except (BlobNotFound, ContentIntegrityError, DocumentDecodeError):
         return None
     return outcome if type(outcome) is Document else None

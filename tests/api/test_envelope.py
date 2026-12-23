@@ -129,6 +129,29 @@ def test_refused_inputs_have_one_fixed_text(build_args: Any) -> None:
     assert str(caught.value) == "the envelope input is not valid"
 
 
+@pytest.mark.parametrize("kind", ["user", "service"])
+def test_partial_adds_scope_incomplete_once(kind: str) -> None:
+    unverified = ["permission_unverified"] if kind == "service" else []
+    for narrowed in (False, True):
+        made = env.build(context(kind, narrowed), [], partial=True)
+        assert list(made.warnings) == ["scope_incomplete", *unverified]
+    assert list(env.build(context(kind), [], partial=False).warnings) == unverified
+
+
+def test_partial_must_be_a_bool() -> None:
+    with pytest.raises(env.InvalidEnvelope):
+        env.build(context(), [], partial=1)  # type: ignore[arg-type]
+
+
+def test_a_body_over_the_limit_is_too_large(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(env, "MAX_BODY_BYTES", 5)
+    with pytest.raises(env.TooLarge):
+        env.encode({"format": 1})
+    with pytest.raises(env.InvalidEnvelope) as caught:
+        env.encode({"a": float("nan")})
+    assert type(caught.value) is env.InvalidEnvelope
+
+
 def test_more_must_be_a_bool() -> None:
     with pytest.raises(env.InvalidEnvelope):
         env.build(context(), [], more=1)  # type: ignore[arg-type]
@@ -144,12 +167,12 @@ def test_reprs_show_no_source_text() -> None:
 GOLDEN = (
     '{"format":1,"warnings":["permission_unverified"],"evidence":"untrusted","results":['
     '{"asset":"00000000-0000-0000-0000-000000000101","source":"00000000-0000-4000-8000-0000000000a0",'
-    '"path":"docs/item-1.md","title":"Ítem <1>","citation":{"link":"https://example.test/rev-1",'
+    '"path":"docs/item-1.md","title":"Ítem <1>","citation":{"link":"https://example.test/item-1",'
     '"revision":"v1","revision_id":"00000000-0000-4000-8000-0000000000b1",'
     '"captured_at":"2026-01-02T03:04:05.678901Z","anchor":"lines=10-24"},"warnings":[],'
     '"content":"line \\"x\\"\u2028 å"},'
     '{"asset":"00000000-0000-0000-0000-000000000102","source":"00000000-0000-4000-8000-0000000000a0",'
-    '"path":"docs/item-2.md","title":null,"citation":{"link":"https://example.test/item-2",'
+    '"path":"docs/item-2.md","title":null,"citation":{"link":"https://example.test/rev-2",'
     '"revision":"v2","revision_id":"00000000-0000-4000-8000-0000000000b2",'
     '"captured_at":"2026-01-02T03:04:05.678901Z","anchor":null},"warnings":["stale","inferred"],'
     '"content":null}],"more":true}'
@@ -168,6 +191,7 @@ def test_golden_body() -> None:
         2,
         asset=dataclasses.replace(item(2).asset, title=None),
         revision_id=REV2,
+        revision_link="https://example.test/rev-2",
         inferred=True,
         content=None,
     )
@@ -266,6 +290,65 @@ ALLOWED: dict[str, frozenset[str]] = {
             "brain.core.exact_types",
             "brain.extraction.anchors",
             "brain.permissions.views",
+        }
+    ),
+    "related_query_policy": frozenset({"brain.relationships.vocabulary_policy"}),
+    "cited_calc": frozenset(
+        {
+            "brain.api.citation_policy",
+            "brain.api.envelope",
+            "brain.extraction.anchors",
+            "brain.permissions.revision_facts",
+        }
+    ),
+    "related_calc": frozenset(
+        {
+            "brain.api.cited_calc",
+            "brain.api.envelope",
+            "brain.api.citation_policy",
+            "brain.api.warning_policy",
+            "brain.permissions.revision_facts",
+            "brain.relationships.graph_calc",
+            "brain.relationships.related_types",
+            "brain.relationships.vocabulary_policy",
+        }
+    ),
+    "search_query_policy": frozenset({"brain.search.document_query_policy"}),
+    "search_engines": frozenset(
+        {
+            "brain.config",
+            "brain.core.embeddings",
+            "brain.core.http_embedder",
+            "brain.core.library_logs",
+            "brain.search.opensearch_client",
+            "brain.search.zoekt_client",
+        }
+    ),
+    "search_route": frozenset(
+        {
+            "brain.api.cited_calc",
+            "brain.api.envelope",
+            "brain.api.refusals",
+            "brain.api.run_reads",
+            "brain.api.search_engines",
+            "brain.api.search_query_policy",
+            "brain.search.combined_search",
+        }
+    ),
+    "related_route": frozenset(
+        {
+            "brain.api.cited_calc",
+            "brain.api.envelope",
+            "brain.api.related_calc",
+            "brain.api.related_query_policy",
+            "brain.api.refusals",
+            "brain.api.run_headers",
+            "brain.api.run_identity",
+            "brain.api.run_reads",
+            "brain.permissions.revision_facts",
+            "brain.permissions.source_notes",
+            "brain.relationships.traversal",
+            "brain.relationships.related_types",
         }
     ),
 }

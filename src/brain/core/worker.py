@@ -22,6 +22,10 @@ traceback, ``__cause__`` or ``__context__`` (a connector's ``ConnectorError`` te
 error may carry a value), and only when it passes the rule the guards use
 (``engine_reasons.is_class_name``), else ``Exception``. Log calls pass no ``exc_info``.
 
+A failure that is exactly the core's ``RateLimited`` (``docs/work/M12-20.md`` decision 6) hands its
+``retry_after`` to ``jobs.fail``, so the retry does not come before the source's limit ends. The
+attempt counts like any other. No other error is timed by an attribute it may carry.
+
 What a handler's ``BaseException`` does is decided by ``guard_exceptions.propagates`` in the runner
 task, with one worker rule: a bare ``CancelledError`` the handler task raised while the runner is
 not cancelling is the handler's own failure, recorded as ``CancelledError``. An ``Exception``, an
@@ -37,6 +41,9 @@ propagates.
 followers are enqueued there, ``brain.core.engine_pipeline``): if ``complete`` raises ``LeaseLost``
 it is not called; if it raises, the transaction rolls back and the job is failed with the error's
 class name in a new transaction.
+
+The transaction that completes or fails a job also adds the attempt's time to its source's totals
+(``brain.core.job_costs``).
 
 Stopping: when ``stop_event`` is set no new job is leased; jobs already running finish and are
 completed or failed first, then ``run`` returns. Cancelling ``run`` is different: ``CancelledError``
@@ -58,7 +65,8 @@ from uuid import uuid4
 
 import psycopg
 
-from brain.core import guard_exceptions, jobs
+from brain.core import guard_exceptions, job_costs, jobs
+from brain.core.connector_errors import RateLimited
 from brain.core.engine_counts import class_name
 from brain.core.job_types import Clock, InvalidJob, Job, LeaseLost, check_lease_seconds, utc_now
 
@@ -137,6 +145,7 @@ async def _complete(cfg: _Config, job: Job) -> None:
                 except Exception as exc:
                     hook_error = exc
                     raise
+            await job_costs.record(conn, job, "succeeded", cfg.clock)  # last: locks a shared row
     except Exception:
         if hook_error is None:
             raise
@@ -145,18 +154,21 @@ async def _complete(cfg: _Config, job: Job) -> None:
         await _fail(cfg, job, failure_text(hook_error))
 
 
-async def _fail(cfg: _Config, job: Job, error: str) -> None:
-    async with cfg.connect() as conn:
-        await jobs.fail(conn, job, error, clock=cfg.clock)
+async def _fail(cfg: _Config, job: Job, error: str, retry_after: int | None = None) -> None:
+    async with cfg.connect() as conn, conn.transaction():
+        await jobs.fail(conn, job, error, retry_after=retry_after, clock=cfg.clock)
+        await job_costs.record(conn, job, "failed", cfg.clock)
 
 
-async def _finish(cfg: _Config, job: Job, error: str | None) -> None:
+async def _finish(
+    cfg: _Config, job: Job, error: str | None, retry_after: int | None = None
+) -> None:
     """Complete the job (``error`` None) or fail it; a lost lease or outage leaves it to expiry."""
     try:
         if error is None:
             await _complete(cfg, job)
         else:
-            await _fail(cfg, job, error)
+            await _fail(cfg, job, error, retry_after)
     except LeaseLost:
         _log(logging.WARNING, "lease lost before the job was recorded", job)
     except Exception as exc:
@@ -193,7 +205,8 @@ async def _process(cfg: _Config, job: Job) -> None:
         await _finish(cfg, job, None)
     else:
         _log(logging.WARNING, "job failed", job, error)
-        await _finish(cfg, job, failure_text(error))
+        wait = error.retry_after if type(error) is RateLimited else None
+        await _finish(cfg, job, failure_text(error), wait)
 
 
 async def _idle(stop_event: asyncio.Event, seconds: float) -> None:

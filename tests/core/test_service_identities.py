@@ -7,6 +7,7 @@ and platform principals written around the module. Synthetic values only.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID, uuid4
@@ -304,3 +305,81 @@ async def test_deleting_an_identity_removes_its_rows(aconn: AConn) -> None:
 def test_repr_hides_principals() -> None:
     identity = ServiceIdentity("svc", frozenset({P("fake:group/sentinel-4")}), frozenset())
     assert "sentinel" not in repr(identity)
+
+
+# --- M13-7: the operator's three functions ------------------------------------------------------
+
+
+async def test_add_stores_only_what_is_not_there(aconn: AConn) -> None:
+    name = fresh_name()
+    assert await si.add(aconn, name, description="synthetic") is True
+    assert await si.state(aconn, name) == si.IdentityState(True, 0, 0)
+    assert (await si.load(aconn, name)).principals == frozenset()
+    await si.upsert(aconn, name, description="other", enabled=False)
+    assert await si.add(aconn, name) is False
+    assert await si.state(aconn, name) == si.IdentityState(False, 0, 0)
+    cursor = await aconn.execute(
+        "SELECT description FROM service_identities WHERE name = %s", (name,)
+    )
+    assert await cursor.fetchone() == ("other",)
+    with pytest.raises(InvalidServiceIdentity):
+        await si.add(aconn, "Not A Name")
+
+
+async def test_state_counts_what_a_disabled_identity_holds(aconn: AConn) -> None:
+    name = fresh_name()
+    assert await si.state(aconn, name) is None
+    assert await si.state(aconn, "Not A Name\x00") is None
+    await si.upsert(aconn, name, enabled=False)
+    await si.set_principals(aconn, name, ["fake:group/a", "fake:group/b"])
+    await si.set_sources(aconn, name, [await new_source(aconn)])
+    found = await si.state(aconn, name)
+    assert found == si.IdentityState(False, 2, 1)
+    assert found is not None
+    assert not found.empty
+    assert not si.IdentityState(True, 1, 0).empty
+    assert not si.IdentityState(True, 0, 1).empty
+
+
+async def test_a_locked_state_needs_a_transaction_and_reads_after_the_lock(
+    aconn: AConn, migrated_database_url: str
+) -> None:
+    name = fresh_name()
+    await si.upsert(aconn, name)
+    with pytest.raises(si.ServiceIdentityError, match="inside a transaction"):
+        await si.state(aconn, name, lock=True)
+    async with await psycopg.AsyncConnection.connect(
+        migrated_database_url, autocommit=True
+    ) as other:
+        async with aconn.transaction():
+            await si.set_principals(aconn, name, ["fake:group/a"])
+
+            async def locked() -> si.IdentityState | None:
+                async with other.transaction():
+                    return await si.state(other, name, lock=True)
+
+            waits = asyncio.create_task(locked())
+            query = "SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = %s"
+            async with asyncio.timeout(15):
+                while True:
+                    cursor = await aconn.execute(query, (other.info.backend_pid,))
+                    if await cursor.fetchone() == (True,):
+                        break
+                    await asyncio.sleep(0.01)
+                    await aconn.execute("SELECT pg_stat_clear_snapshot()")
+        assert await waits == si.IdentityState(True, 1, 0)
+
+
+async def test_set_enabled_changes_the_flag_alone(aconn: AConn) -> None:
+    name = fresh_name()
+    assert await si.set_enabled(aconn, name, True) is False
+    assert await si.state(aconn, name) is None
+    await si.upsert(aconn, name)
+    await si.set_principals(aconn, name, ["fake:group/a"])
+    assert await si.set_enabled(aconn, name, True) is False
+    assert await si.set_enabled(aconn, name, False) is True
+    assert await si.state(aconn, name) == si.IdentityState(False, 1, 0)
+    with pytest.raises(UnknownServiceIdentity):
+        await si.load(aconn, name)
+    with pytest.raises(InvalidServiceIdentity):
+        await si.set_enabled(aconn, name, 1)  # type: ignore[arg-type]

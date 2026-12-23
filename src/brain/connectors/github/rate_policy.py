@@ -8,19 +8,18 @@ The clock is the platform's, passed in (``now``, seconds since the epoch).
 - A header value is plain decimal, no sign, at most 12 digits; any other value counts as absent.
 
 A wait of at most :data:`MAX_WAIT_SECONDS` is slept, at most :data:`MAX_WAITS` times per client
-call. A longer wait, or one more, is given up: the client raises ``RateLimited`` with the wait
-(capped at a day) and the next scheduled run carries on (D3).
+call. A longer wait, or one more, is given up: the client raises the contract's ``RateLimited`` with
+the wait (capped at a day), and the job that met it runs again after that (``docs/work/M05-21.md``).
 """
 
 from __future__ import annotations
 
 import re
 
-from brain.connectors.github.rest_errors import MAX_RETRY_AFTER
-
 MAX_WAIT_SECONDS = 60
 MAX_WAITS = 3
 DEFAULT_WAIT = 60
+MAX_RETRY_AFTER = 86_400
 _DECIMAL = re.compile(r"[0-9]{1,12}")
 
 

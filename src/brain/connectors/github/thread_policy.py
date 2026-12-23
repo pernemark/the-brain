@@ -14,7 +14,8 @@
 - Source revision: ``state:`` and the SHA-256 hex digest of the canonical JSON (sorted keys, ASCII,
   no whitespace) of :data:`ISSUE_FIELDS` (and for a pull request :data:`PULL_FIELDS`), missing ones
   as ``null``. Each is in both a listing entry and the object record.
-- Change key: ``<external id>:<revision>``.
+- Change key: ``<external id>:<revision>``, the base of the reported key, which follows the known
+  item (``pass_policy.repository_key``, ``docs/work/M05-17.md`` decision 1).
 """
 
 from __future__ import annotations

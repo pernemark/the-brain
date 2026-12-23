@@ -18,7 +18,7 @@ from brain.extraction import Document, ExtractionFailure, ExtractionRequest, Ext
 from brain.extraction.html_extractor import HtmlExtractor
 from brain.extraction.markdown_extractor import MarkdownExtractor
 from brain.extraction.text_extractors import CodeExtractor, TextExtractor
-from tests.extraction.adapter_support import encoded, result_of
+from tests.extraction.adapter_support import SliceClock, encoded, result_of
 from tests.extraction.shapes import KIB, MIB, shapes
 
 pytestmark = pytest.mark.anyio
@@ -53,33 +53,38 @@ async def test_the_loop_is_free_during_an_extraction(name: str) -> None:
 
     ticker = asyncio.create_task(tick())
     try:
-        result = await result_of(adapter(), content, media_type)
+        # the adapter alone: the guard's rebuild runs in a thread and would supply turns
+        document = await adapter().extract(ExtractionRequest(content, media_type))
     finally:
         ticker.cancel()
-    assert result.ok
+    assert type(document) is Document
     assert turns >= 100
 
 
 @pytest.mark.parametrize("name", list(ADAPTERS))
-async def test_a_time_out_stops_the_extraction(name: str) -> None:
+async def test_a_time_out_stops_the_extraction(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     adapter, media_type = ADAPTERS[name]
     content = long_input(name)
-    started = time.perf_counter()
-    result = await result_of(adapter(), content, media_type, timeout=0.05)
-    assert time.perf_counter() - started < 1
+    clock = SliceClock(monkeypatch)
+    await adapter().extract(ExtractionRequest(content, media_type))
+    whole = clock.slices
+    assert whole >= 100
+    result = await result_of(adapter(), content, media_type, timeout=5)
     assert result.outcome == ExtractionFailure("timeout")
+    assert clock.slices - whole <= 8
 
 
 async def seconds(name: str, content: bytes, runs: int) -> float:
-    """The fastest of ``runs`` extractions through the adapter as a whole, slicing included."""
+    """The fastest of ``runs`` extractions through the adapter as a whole, slicing included, in
+    CPU time of this thread (no adapter works in another), which leaves out waiting for a core."""
     adapter, media_type = ADAPTERS[name]
     request = ExtractionRequest(content, media_type)
     best = float("inf")
     for _ in range(runs):
         gc.collect()
-        started = time.perf_counter()
+        started = time.thread_time()
         document = await adapter().extract(request)
-        best = min(best, time.perf_counter() - started)
+        best = min(best, time.thread_time() - started)
         assert type(document) is Document
         if best >= 10:
             break  # already too slow: no need to run it again

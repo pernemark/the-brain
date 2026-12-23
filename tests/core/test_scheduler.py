@@ -136,10 +136,18 @@ async def test_two_concurrent_ticks_enqueue_once(engine_url: str) -> None:
 async def test_a_later_due_time_is_a_new_job_and_a_long_pause_is_not_a_backlog(
     conn: AConn,
 ) -> None:
+    """Changed by M12-20 decision 7: each job is done before the next due time, which a job still
+    in the queue would hold (``test_scheduler_holds.py``)."""
+
+    async def finish() -> None:
+        await conn.execute("UPDATE jobs SET state = 'succeeded' WHERE state = 'queued'")
+
     source_id = await add(conn, "later", reconcile=None)
     await scheduler.tick(conn, NOW, WIDE)
+    await finish()
     await scheduler.tick(conn, NOW + timedelta(minutes=5), WIDE)
     assert len(await queued(conn)) == 2
+    await finish()
     await scheduler.tick(conn, NOW + timedelta(days=3), WIDE)  # nothing ran for three days
     keys = [row[1] for row in await queued(conn)]
     assert len(keys) == 3  # one more, for the latest due time only
@@ -209,6 +217,19 @@ async def test_a_weekly_reconcile_under_a_one_day_window_warns_and_still_enqueue
     }
     assert {j.kind for j in scheduled} == {"sync", "reconcile"}  # still scheduled
     assert len(await queued(conn)) == 2
+
+
+async def test_a_schedule_whose_long_gap_crosses_the_end_of_the_span_warns(
+    conn: AConn, caplog: pytest.LogCaptureFixture
+) -> None:
+    source_id = await add(conn, "yearly", reconcile="0 0,1 1 1 *")
+    june = datetime(2030, 6, 1, 12, 0, tzinfo=UTC)
+    with caplog.at_level(logging.WARNING, logger="brain.core.scheduler"):
+        await scheduler.tick(conn, june, Freshness(2 * DAY))
+    found = warnings(caplog, "reconcile schedule cannot meet the permission freshness window")
+    assert [(fields(r)["source_id"], fields(r)["reconcile_gap_seconds"]) for r in found] == [
+        (str(source_id), 364 * DAY + 23 * 3600)
+    ]
 
 
 async def test_a_per_type_override_of_zero_warns_for_every_source_of_that_type(

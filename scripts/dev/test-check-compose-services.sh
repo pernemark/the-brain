@@ -18,22 +18,24 @@ good_template='
   "name": "brain",
   "networks": {"default": {"name": "brain_default", "ipam": {}}},
   "services": {
-    "brain": {"cap_drop":["ALL"],"cpus":1,"command":null,"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"opensearch":{"condition":"service_healthy"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":8000,"published":"8000","protocol":"tcp"}]},
+    "brain": {"cap_drop":["ALL"],"cpus":1,"command":null,"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"},{"source":"opensearch_password","target":"search_password"},{"source":"opensearch_ca","target":"search_ca.pem"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"opensearch":{"condition":"service_healthy"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":8000,"published":"8000","protocol":"tcp"}]},
     "migrate": {"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"268435456","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"postgres":{"condition":"service_healthy"}}},
-    "opensearch": {"cpus":2,"command":null,"entrypoint":null,"environment":{},"image":"opensearchproject/opensearch:3.10.1","mem_limit":"1610612736","networks":{"default":null},"volumes":[{"type":"volume","source":"opensearch-data","target":"/usr/share/opensearch/data","volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":9200,"published":"9200","protocol":"tcp"}]},
+    "opensearch": {"cap_drop":["ALL"],"security_opt":["no-new-privileges:true"],"secrets":[{"source":"opensearch_password","target":"/run/secrets/opensearch_password"},{"source":"opensearch_ca","target":"/usr/share/opensearch/config/tls/ca.pem"},{"source":"opensearch_server","target":"/usr/share/opensearch/config/tls/server.pem"},{"source":"opensearch_server_key","target":"/usr/share/opensearch/config/tls/server-key.pem"}],"cpus":2,"command":null,"entrypoint":["/bin/bash","-c","true"],"environment":{},"image":"opensearchproject/opensearch:3.10.1","mem_limit":"1610612736","networks":{"default":null},"volumes":[{"type":"volume","source":"opensearch-data","target":"/usr/share/opensearch/data","volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
+    "opensearch-plain": {"profiles":["test"],"cpus":2,"command":null,"entrypoint":null,"environment":{},"image":"opensearchproject/opensearch:3.10.1","mem_limit":"1610612736","networks":{"default":null},"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":9200,"published":"9200","protocol":"tcp"}]},
+    "opensearch-secure": {"profiles":["test"],"cap_drop":["ALL"],"cpus":2,"command":null,"entrypoint":null,"environment":{"DISABLE_SECURITY_PLUGIN":"false"},"image":"opensearchproject/opensearch:3.10.1","mem_limit":"1610612736","networks":{"default":null},"security_opt":["no-new-privileges:true"],"healthcheck":{"test":["CMD-SHELL","true"],"interval":"5s"}},
     "postgres": {"cpus":1,"command":null,"entrypoint":null,"environment":{"POSTGRES_PASSWORD_FILE":"/run/secrets/postgres_password"},"image":"postgres:16.16-bookworm","mem_limit":"536870912","networks":{"default":null},"secrets":[{"source":"postgres_password","target":"/run/secrets/postgres_password"}],"volumes":[{"type":"volume","source":"postgres-data","target":"/var/lib/postgresql/data","volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":5432,"published":"5432","protocol":"tcp"}]},
     "s3": {"cpus":1,"command":["true"],"entrypoint":["/bin/sh","-c","install -m 0400 -o seaweed -g seaweed /run/secrets/s3_config /tmp/s3_config.json && exec /entrypoint.sh \"$$@\"","s3-entrypoint"],"image":"chrislusf/seaweedfs:4.58","mem_limit":"536870912","networks":{"default":null},"secrets":[{"source":"s3_config","target":"/run/secrets/s3_config"}],"tmpfs":["/tmp"],"volumes":[{"type":"volume","source":"s3-data","target":"/data","volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":8333,"published":"8333","protocol":"tcp"}]},
     "s3-init": {"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{},"image":"brain:dev","mem_limit":"134217728","networks":{"default":null},"read_only":true,"secrets":[{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"s3":{"condition":"service_healthy"}}},
     "samba": {"cap_add":["CHOWN","FOWNER","SETUID","SETGID","DAC_OVERRIDE"],"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":["/etc/samba-dev/entrypoint.sh"],"image":"quay.io/samba.org/samba-server:v0.10","mem_limit":"536870912","networks":{"default":null},"secrets":[{"source":"smb_password","target":"/run/secrets/smb_password"}],"security_opt":["no-new-privileges:true"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/dev/samba","target":"/etc/samba-dev","read_only":true,"bind":{}},{"type":"volume","source":"samba-share","target":"/share","volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":445,"published":"1445","protocol":"tcp"}]},
     "spool-init": {"restart":"no","cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"bind","source":"@ROOT@/scripts/zoekt-indexer","target":"/etc/zoekt-indexer","read_only":true,"bind":{}}]},
     "tika": {"cap_drop":["ALL"],"cpus":2,"command":["true"],"entrypoint":null,"environment":{"JDK_JAVA_OPTIONS":"-Xmx256m"},"image":"apache/tika:4.3.0","mem_limit":"1073741824","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp:size=128m"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/dev/tika","target":"/etc/tika","read_only":true,"bind":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":9998,"published":"9998","protocol":"tcp"}]},
-    "worker": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}}],"build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"migrate":{"condition":"service_completed_successfully"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"},"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
+    "worker": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"},{"source":"opensearch_password","target":"search_password"},{"source":"opensearch_ca","target":"search_ca.pem"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}}],"build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"migrate":{"condition":"service_completed_successfully"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"},"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
     "git-mirrors-init": {"restart":"no","cap_add":["CHOWN","FOWNER"],"cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"brain:dev","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"volumes":[{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}}]},
     "zoekt": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"536870912","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"volumes":[{"type":"volume","source":"zoekt-index","target":"/data/index","read_only":true,"volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":6070,"published":"6070","protocol":"tcp"}]},
     "zoekt-index": {"profiles":["tools"],"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{},"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"536870912","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"volumes":[{"type":"volume","source":"zoekt-index","target":"/data/index","volume":{}}]},
     "zoekt-indexer": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"group_add":["0"],"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"1073741824","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/zoekt-indexer","target":"/etc/zoekt-indexer","read_only":true,"bind":{}},{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"zoekt-index","target":"/data/index","volume":{}}],"depends_on":{"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}}
   },
-  "secrets": {"postgres_password":{"name":"brain_postgres_password","file":"@ROOT@/secrets/postgres_password"},"s3_access_key":{"name":"brain_s3_access_key","file":"@ROOT@/secrets/s3_access_key"},"s3_config":{"name":"brain_s3_config","file":"@ROOT@/secrets/s3_config.json"},"s3_secret_key":{"name":"brain_s3_secret_key","file":"@ROOT@/secrets/s3_secret_key"},"smb_password":{"name":"brain_smb_password","file":"@ROOT@/secrets/smb_password"}},
+  "secrets": {"postgres_password":{"name":"brain_postgres_password","file":"@ROOT@/secrets/postgres_password"},"s3_access_key":{"name":"brain_s3_access_key","file":"@ROOT@/secrets/s3_access_key"},"s3_config":{"name":"brain_s3_config","file":"@ROOT@/secrets/s3_config.json"},"s3_secret_key":{"name":"brain_s3_secret_key","file":"@ROOT@/secrets/s3_secret_key"},"smb_password":{"name":"brain_smb_password","file":"@ROOT@/secrets/smb_password"},"opensearch_ca":{"name":"brain_opensearch_ca","file":"@ROOT@/secrets/opensearch_ca.pem"},"opensearch_password":{"name":"brain_opensearch_password","file":"@ROOT@/secrets/opensearch_password"},"opensearch_server":{"name":"brain_opensearch_server","file":"@ROOT@/secrets/opensearch_server.pem"},"opensearch_server_key":{"name":"brain_opensearch_server_key","file":"@ROOT@/secrets/opensearch_server_key.pem"}},
   "volumes": {"git-mirrors":{"name":"brain_git-mirrors"},"opensearch-data":{"name":"brain_opensearch-data"},"postgres-data":{"name":"brain_postgres-data"},"s3-data":{"name":"brain_s3-data"},"samba-share":{"name":"brain_samba-share"},"zoekt-index":{"name":"brain_zoekt-index"},"zoekt-spool":{"name":"brain_zoekt-spool"}}
 }
 '
@@ -100,6 +102,27 @@ expect fail "port on a LAN address" "$(mutate '.services.samba.ports[0].host_ip 
 expect fail "port on ::" "$(mutate '.services.samba.ports[0].host_ip = "::"')" "samba: port 445"
 expect fail "a port on the worker" "$(mutate '.services.worker.ports = [{"mode": "ingress", "host_ip": "127.0.0.1", "target": 9000, "published": "9000", "protocol": "tcp"}]')" "worker: key ports is not in its key set"
 
+# The secured OpenSearch stand-in (M08-11) publishes nothing here; its loopback port, certificates and
+# password file are the test-services override's, which this check does not read.
+secure_port='{"mode": "ingress", "target": 9200, "published": "9200", "protocol": "tcp"}'
+for address in 0.0.0.0 192.0.2.10 ::; do
+  expect fail "opensearch-secure published on $address" "$(mutate ".services[\"opensearch-secure\"].ports = [$secure_port + {\"host_ip\": \"$address\"}]")" "opensearch-secure: port 9200 is not published on 127.0.0.1"
+done
+expect fail "opensearch-secure published on all interfaces" "$(mutate ".services[\"opensearch-secure\"].ports = [$secure_port]")" "opensearch-secure: port 9200 is not published on 127.0.0.1"
+expect fail "opensearch-secure published on loopback" "$(mutate ".services[\"opensearch-secure\"].ports = [$secure_port + {\"host_ip\": \"127.0.0.1\"}]")" "opensearch-secure: key ports is not in its key set"
+expect fail "the admin password in a variable" "$(mutate '.services["opensearch-secure"].environment.OPENSEARCH_INITIAL_ADMIN_PASSWORD = "x"')" "opensearch-secure: environment variable OPENSEARCH_INITIAL_ADMIN_PASSWORD"
+
+# The stack's own OpenSearch (M08-17) publishes nothing; the plain node of the tests, loopback only.
+for address in 127.0.0.1 0.0.0.0; do
+  expect fail "opensearch published on $address" "$(mutate ".services.opensearch.ports = [$secure_port + {\"host_ip\": \"$address\"}]")" "opensearch: key ports is not in its key set"
+done
+expect fail "opensearch-plain published on all interfaces" "$(mutate 'del(.services["opensearch-plain"].ports[0].host_ip)')" "opensearch-plain: port 9200 is not published on 127.0.0.1"
+for address in 0.0.0.0 192.0.2.10 ::; do
+  expect fail "opensearch-plain published on $address" "$(mutate ".services[\"opensearch-plain\"].ports[0].host_ip = \"$address\"")" "opensearch-plain: port 9200 is not published on 127.0.0.1"
+done
+expect fail "opensearch-plain with the stack's volume" "$(mutate '.services["opensearch-plain"].volumes = .services.opensearch.volumes')" "opensearch-plain: mount at /usr/share/opensearch/data is not on its allowlist"
+expect fail "the password in a variable of opensearch" "$(mutate '.services.opensearch.environment.OPENSEARCH_INITIAL_ADMIN_PASSWORD = "x"')" "opensearch: environment variable OPENSEARCH_INITIAL_ADMIN_PASSWORD"
+
 # Limits.
 expect fail "no memory limit" "$(mutate 'del(.services.zoekt.mem_limit)')" "zoekt: no memory limit"
 expect fail "memory limit 0" "$(mutate '.services.zoekt.mem_limit = 0')" "zoekt: no memory limit"
@@ -139,7 +162,7 @@ expect fail "tika adds any capability" "$(mutate '.services.tika.cap_add = ["CHO
 expect fail "brain adds SYS_ADMIN" "$(mutate '.services.brain.cap_add = ["SYS_ADMIN"]')" "brain: adds capability SYS_ADMIN"
 expect fail "spool-init adds CHOWN" "$(mutate '.services["spool-init"].cap_add = ["CHOWN"]')" "spool-init: adds capability CHOWN"
 expect pass "samba with a smaller cap_add" "$(mutate '.services.samba.cap_add = ["CHOWN"]')"
-for svc in tika samba zoekt-index brain s3-init migrate worker git-mirrors-init spool-init zoekt zoekt-indexer; do
+for svc in tika samba zoekt-index brain s3-init migrate worker git-mirrors-init spool-init zoekt zoekt-indexer opensearch opensearch-secure; do
   expect fail "$svc without cap_drop" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].cap_drop)')" "$svc: cap_drop does not include ALL"
   expect fail "$svc without no-new-privileges" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].security_opt)')" "$svc: no-new-privileges is not set"
 done
@@ -243,6 +266,29 @@ expect fail "a secret file climbing out of secrets/" "$(mutate '.secrets.postgre
 expect fail "a secret file in a subdirectory of secrets/" "$(mutate '.secrets.postgres_password.file = ($root + "/secrets/sub/x")')" "secret postgres_password"
 expect fail "a secret from the environment" "$(mutate '.secrets.postgres_password = {"name": "brain_postgres_password", "environment": "X"}')" "secret postgres_password"
 
+# Secrets: each service's exact row, and each top-level secret its own file (M08-17).
+server_key='{"source": "opensearch_server_key", "target": "server_key"}'
+for svc in worker brain; do
+  expect fail "the server key in $svc" "$(mutate ".services[\"$svc\"].secrets += [$server_key]")" "$svc: secret opensearch_server_key is not on its allowlist"
+done
+for name in opensearch_ca opensearch_password; do
+  expect fail "$name in migrate" "$(mutate ".services.migrate.secrets += [{\"source\": \"$name\", \"target\": \"$name\"}]")" "migrate: secret $name is not on its allowlist"
+done
+# The key set of a service without secrets has no such key, so both rules refuse it.
+expect fail "the CA certificate in tika" "$(mutate '.services.tika.secrets = [{"source": "opensearch_ca", "target": "ca.pem"}]')" "tika: secret opensearch_ca is not on its allowlist"
+expect fail "the server key in opensearch-secure" "$(mutate ".services[\"opensearch-secure\"].secrets = [$server_key]")" "opensearch-secure: secret opensearch_server_key is not on its allowlist"
+expect fail "a secret with another target" "$(mutate '(.services.worker.secrets[] | select(.source == "opensearch_password")).target = "database_password_2"')" "worker: secret opensearch_password is not on its allowlist"
+expect fail "the server key at the CA certificate's target" "$(mutate '(.services.worker.secrets[] | select(.source == "opensearch_ca")).source = "opensearch_server_key"')" "worker: secret opensearch_server_key is not on its allowlist"
+expect fail "a secret with a mode" "$(mutate '.services.worker.secrets[0].mode = "0444"')" "worker: secret postgres_password is not on its allowlist"
+expect fail "a secret missing from the worker" "$(mutate '.services.worker.secrets |= map(select(.source != "opensearch_ca"))')" "worker: secret opensearch_ca is missing"
+expect fail "opensearch without any secret" "$(mutate 'del(.services.opensearch.secrets)')" "opensearch: secret opensearch_server_key is missing"
+expect fail "a secret twice" "$(mutate '.services.worker.secrets += [.services.worker.secrets[0]]')" "worker: secrets are not exactly its allowlist"
+# shellcheck disable=SC2016 # $root is a jq variable, not a shell one
+expect fail "a CA key at top level" "$(mutate '.secrets.opensearch_ca_key = {"name": "brain_opensearch_ca_key", "file": ($root + "/secrets/opensearch_ca_key.pem")}')" "secret opensearch_ca_key: not in the table of secret files"
+# shellcheck disable=SC2016 # $root is a jq variable, not a shell one
+expect fail "the CA certificate's name on the server key's file" "$(mutate '.secrets.opensearch_ca.file = ($root + "/secrets/opensearch_server_key.pem")')" "secret opensearch_ca: must be exactly"
+expect fail "an external secret" "$(mutate '.secrets.opensearch_ca.external = true')" "secret opensearch_ca: must be exactly"
+
 # Fail closed.
 expect fail "no services" '{"name": "brain", "services": {}}'
 expect fail "no services key" '{}'
@@ -269,10 +315,13 @@ tables_case() { # tables_case <description> <table variable> <row> <message>
   fi
   rm -rf "$dir"
 }
-tables_case "a service in the mount table with no key set" mounts '"ghost": {"volumes": [], "tmpfs": []},' \
-  "ghost: in the mount table with no key set"
+tables_case "a service in the mount table with no key set and no secrets" mounts '"ghost": {"volumes": [], "tmpfs": []},' \
+  "ghost: in the mount table with no key set
+ghost: in the mount table with no row of secrets"
 tables_case "a service with a key set and no mount row" keys '"ghost": [],' \
   "ghost: has a key set but is not in the mount table"
+tables_case "a service with a row of secrets and no mount row" secrets '"ghost": [],' \
+  "ghost: has a row of secrets but is not in the mount table"
 
 # The messages name the rule and never print a value.
 sentinel="hunter2-sentinel-$$"

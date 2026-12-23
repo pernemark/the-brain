@@ -172,13 +172,21 @@ class World:
         )
         return {row[0]: (row[1], row[2], row[3]) for row in found}
 
-    async def run(self, source: UUID, *adapters: Extractor) -> None:
+    async def run(self, source: UUID, *adapters: Extractor, attempts: int = 1) -> None:
         handler = extract_job.build_handler(self.env, Extractors(tuple(adapters)))
-        await handler(job(source))
+        await handler(job(source, attempts=attempts))
+
+    async def stalls(self) -> dict[UUID, tuple[str, str | None, int]]:
+        """revision id -> (reason, extractor, attempts)."""
+        found = await self.rows(
+            "SELECT revision_id, reason, extractor, attempts FROM extraction_stalls"
+        )
+        return {row[0]: (row[1], row[2], row[3]) for row in found}
 
 
-def job(source: UUID, payload: dict[str, Any] | None = None) -> Job:
+def job(source: UUID, payload: dict[str, Any] | None = None, *, attempts: int = 1) -> Job:
+    """A leased ``extract`` job at its ``attempts``-th of 5 attempts."""
     now = datetime.now(UTC)
     body = {"source_id": str(source), "run_id": str(uuid4())} if payload is None else payload
     key = json.dumps(body)
-    return Job(uuid4(), "extract", body, key, "running", 1, 5, now, "w", now, None, now, now)
+    return Job(uuid4(), "extract", body, key, "running", attempts, 5, now, "w", now, None, now, now)

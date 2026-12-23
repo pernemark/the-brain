@@ -39,6 +39,31 @@ there, and the secrets in `BRAIN_SECRETS_DIR` still work.
 - The files are not encrypted by the platform; the volume's encryption is the deployment's. Deleting one does not erase the
   medium: revoke a credential by rotating it at its source.
 
+## Operator token (M13-3)
+
+The operator listener accepts one bearer token, the content of the file `operator_token` in `BRAIN_SECRETS_DIR`
+(`brain.core.operator_token`; the console process, "Operator console" below, accepts it, and nothing else does).
+
+```bash
+(umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_token")            # create
+(umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_token.new") &&
+  mv "$BRAIN_SECRETS_DIR/operator_token.new" "$BRAIN_SECRETS_DIR/operator_token"     # rotate
+```
+
+- 32 to 4096 characters of `A-Z a-z 0-9 . _ ~ + / -`, then optional `=`; one trailing newline is removed. Always use a random
+  value: the length check does not prove that a token is hard to guess. The process's user must be able to read the file.
+- The file is read on every request, so a new token works, and the old one stops, at the next request, without a restart.
+  Deleting the file locks everyone out. Where the file is mounted alone (not its directory), a rename outside is not seen until
+  the mount is renewed.
+- A missing, empty, unreadable, short, long or malformed file refuses every request. The log then has one warning, `operator token
+  not usable`, with `reason` `unavailable` (missing, unreadable, not UTF-8 or empty), `malformed` (length or characters) or `slow`.
+- `slow`: the file could not be read within 4 seconds, its turn included. One thread reads at a time, and each request reads for
+  itself, so on a slow secrets volume sign-ins wait for each other and a few requests a second, with any token, can keep the
+  operator out. They are refused, never let in. When the volume answers again the next request works, without a restart.
+- The token alone gives no access. `BRAIN_OPERATOR_IDENTITIES` must list `operator`, and the service identity `operator` must exist,
+  enabled and empty: no principals and no sources (`python -m brain.operations.operator_identity add operator`, below).
+- The name is a platform secret: no source can bind or read it.
+
 ## Database and migrations
 
 The service reads PostgreSQL settings from `BRAIN_DATABASE_HOST` (default `127.0.0.1`), `BRAIN_DATABASE_PORT` (5432),
@@ -104,7 +129,8 @@ that leases jobs and dispatches them by kind to handlers (`async def handler(job
   with `FOR UPDATE SKIP LOCKED`; a lease that is not renewed expires and the job is leased again, so handlers must be idempotent (D8).
   `heartbeat`, `complete` and `fail` work only for the current holder (same worker, same attempt, lease not expired), else `LeaseLost`.
 - A failed job runs again after an exponential backoff with deterministic jitter (30 s doubling to 1 h) until `max_attempts` (default 5),
-  then it is `dead`. `last_error` is the exception's class name (or `no handler`), never its text, payload or traceback.
+  then it is `dead`. A job that ended with the connector contract's `RateLimited` waits at least the `retry_after` it carries, plus up to
+  60 s (M12-20), and until it has run the scheduler adds no job of that kind for the source. `last_error` is the exception's class name (or `no handler`), never its text, payload or traceback.
 - Every time comes from an injected clock that returns exactly a `datetime` with `tzinfo` `timezone.utc`; tests never sleep.
 - `worker.run(connect, handlers, stop_event, concurrency=1, ...)`: `connect` gives a connection per call (for example
   `Database.connection`); a handler holds none while it runs, but the heartbeat takes one for a statement every
@@ -340,17 +366,35 @@ endpoint; with the optional `BRAIN_EMBEDDINGS_QUERY_PREFIX` and `BRAIN_EMBEDDING
 Tests need no service: `brain.testing.embeddings_stand_in.EmbeddingsStandIn` serves the same interface on `127.0.0.1` with
 scripted faults, and `tests/core/test_embedder_contract.py` runs one contract against the fake and the adapter over it.
 
-## Search index (M08-3)
+## Search index (M08-3, M08-11, M12-19)
 
-The `index` job writes each source's documents to OpenSearch (`brain.search`). There is no credential or TLS setting yet: with
-its security plugin on, or outside a private network, OpenSearch is not supported.
+The `index` job writes each source's documents to OpenSearch (`brain.search`). The index holds the content and the permission
+fields of every source, so an OpenSearch that anything else can reach needs its security plugin on, `https` and a user here.
+
+The password is the file `search_password` in `BRAIN_SECRETS_DIR` (fixed name, never a variable or a setting). It is read when
+the client is built: with a user name set, a missing or empty file stops the worker's start (`job_registration`; the type,
+`MissingSecret`, at `DEBUG`) and `rebuild_index`. It is a platform secret: no source can bind or read a file of that name.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BRAIN_SEARCH_URL` | `http://127.0.0.1:9200` | `http` or `https` base URL; no user, path, query or fragment |
+| `BRAIN_SEARCH_URL` | `http://127.0.0.1:9200` | Base URL; no user, path, query or fragment. `https`, unless the host is `localhost`, in `127.0.0.0/8` or `::1` (so a Compose service name such as `http://opensearch:9200` is refused) |
+| `BRAIN_SEARCH_USERNAME` | unset | User for Basic authentication (1 to 128 printable ASCII characters, no `:`). Needs an `https` URL, on loopback too. Unset: no `Authorization` header. Set: the password is the secret file `search_password` (above) |
+| `BRAIN_SEARCH_CA_FILE` | unset | Absolute path of a PEM file with the CA of the OpenSearch certificate, trusted beside the system store. Needs an `https` URL. The certificate and its host name are always verified; no setting turns that off |
 | `BRAIN_SEARCH_INDEX` | `brain-documents` | Alias of the document index (`[a-z][a-z0-9-]{0,62}`); each physical index is `<alias>-m1-<space key or kw>-g<UTC time><6 hex>`, never reused |
 | `BRAIN_SEARCH_TIMEOUT_SECONDS` | `30` | Each request (more than 0, at most 300) |
 | `BRAIN_SEARCH_INDEX_REPLICAS` | `1` | Replicas of an index the service creates (0 to 5; 0 on a single node) |
+
+**Readiness (M12-19).** `/readyz` has a `search` check when the deployment sets `BRAIN_SEARCH_URL`, whatever its value. Without
+the variable, readiness does not cover search. The check asks for the alias `BRAIN_SEARCH_INDEX` with a client of its own (each
+request 3 s, or `BRAIN_SEARCH_TIMEOUT_SECONDS` if that is lower; 5 s in all) and reads `search_password` each time, so a corrected file needs no restart.
+It fails for a node that cannot be reached, a certificate that is not trusted, a missing or refused password, and a missing permission. An alias that does not
+exist yet is ready, if the node then lists the indexes `<alias>-m*` (`200`): a server that answers `404` to everything is not ready. It
+does not check the index itself: use `rebuild_index check`. The log has the class of the error only.
+
+`/readyz` needs no authentication, and each check logs in to OpenSearch. Requests that arrive while a check runs share it, so one process
+has at most one login on its way, but there is no cache: with a wrong password, calls one after the other are each a refused login, and an
+OpenSearch set to block after failed logins can then block this user or address, for the worker too. Keep `/readyz` for the orchestrator (do not
+publish it at the entry proxy).
 
 ### Rebuilding the document index (M08-9)
 
@@ -391,6 +435,67 @@ Exit codes: `0` success (`check`: ok); `1` a failure (the error's class name on 
 the switch; `2` usage or settings; `3` another rebuild or check runs, or index jobs kept the index too long; `4` `check`
 found the index not ok.
 
+### Reindexing one source (M12-4)
+
+```bash
+python -m brain.worker.reindex --source NAME [--json]
+```
+
+It queues a `reindex` job for the worker and prints `source`, `source_id` and `job_id`; it does not wait. It reads the
+worker's settings and opens the database only. The job writes every document of the source again from the catalog and
+content store (permission fields and vectors included), deletes the documents that no ledger entry describes, and archives
+every code repository of the source again for Zoekt. No source system is called and no resync is needed.
+
+Use it when one source's search results are wrong or incomplete: documents written without vectors because the embeddings
+service failed, an index or ledger that was changed or partly lost, or a code search that misses a repository although the
+`code_index` jobs succeed. Use `rebuild_index rebuild` instead for all sources, and after a change of the embeddings model or
+the mapping: `reindex` fails there with `IndexStale` and writes nothing.
+
+Cost: every chunk of the source is embedded again and every file of its repositories is read. Documents stay searchable
+meanwhile. The job holds the source's index lock, so the source's own `index` jobs may wait, fail with `IndexBusy` and be
+retried; with attempts used up, the next run's job does the work. When a stopped or failed job is retried, its documents go
+on where they were; its code is not resumed, and every repository is archived again. A second request queues a second job.
+While a rebuild runs, a queued job leaves the documents to the rebuild (it logs `index_deferred`) and still archives the
+code. A reindex does not clear `brain_ingestion_waiting_age_seconds` left by a dead index job; the index job of the source's
+next successful run does.
+
+Exit codes: `0` queued; `1` another error (the class name on stderr); `2` usage or settings; `3` refused: `refused: unknown
+source`, `refused: the source is disabled` (a removed one too) or `refused: the index is being rebuilt`.
+
+A keyword query has at most 255 terms (words plus what the analyzer makes of them: 127 words, 254 ideographs), because the node
+refuses more than 1 024 clauses. A longer text is searched by its longest start within that; the vector request still embeds all of
+it, and the caller is not told (M08-6).
+
+## Code search (M08-5)
+
+The `code_index` job gives each repository's current files (the catalog's live, fetched revisions, read from the Git mirror by
+blob id) to the Zoekt indexer as a tar archive in the spool, and `brain.search.code_search.search_code` searches them;
+`brain.search.combined_search.search` merges its results with the document search (M08-6). Zoekt has
+no authentication and returns every file to any caller: keep it on the internal network, and give the spool and index to the
+worker and the indexer only.
+
+The job also asks Zoekt how many files each repository's shards hold, and archives a repository again when a shard is missing or
+left over (M08-14). Until the source's next `code_index` job, such a repository can miss files in search. No request to Zoekt
+names more than 500 repositories, except the job's one request for repositories it does not know.
+
+A caller's search covers only repositories of which they may read **every** indexed file. One file that is hidden from them, deleted
+since the last index run or of unknown permission evidence keeps its whole repository out of their results. A shard whose branch is
+not its snapshot (made before the indexer set it) is not searched until the next `code_index` job of its source has replaced it. A
+search that Zoekt could not finish in 10 s is an error, never a partial answer.
+
+Without `BRAIN_ZOEKT_URL` the combined search still covers every item, because every file is also in the document index, and it
+does not mark its answer as incomplete. What is lost is a way to match: literal matching inside code, matching lines and their line
+anchors.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_ZOEKT_URL` | unset | Base URL of the Zoekt web server (`http` or `https`, no credentials, query or fragment). Unset: no code is indexed and a code search is empty. Compose sets `http://zoekt:6070` on `brain` and `worker` |
+| `BRAIN_ZOEKT_SPOOL_DIR` | unset | Absolute path of the indexer's spool, on the worker only. Unset: no code is indexed. Compose sets `/data/spool` on `worker` |
+
+Left out of the index: a file over 1 MiB or `BRAIN_MAX_ITEM_BYTES`, a path that is not UTF-8, a file whose blob the mirror lacks, and
+what would take an archive over 1 GiB. Zoekt itself indexes only the path of a file with a NUL byte, of fewer than 3 bytes or of more
+than 20 000 distinct trigrams. The tests need `BRAIN_TEST_ZOEKT_URL` and `BRAIN_TEST_ZOEKT_SPOOL_DIR` (see the stand-ins below).
+
 ## Tika extraction (M07-4)
 
 | Variable | Default | Meaning |
@@ -398,10 +503,67 @@ found the index not ok.
 | `BRAIN_TIKA_ENDPOINT` | unset | Base URL of the Apache Tika server (`http` or `https`, no credentials, query or fragment). Unset: there is no `tika` adapter. Compose sets `http://tika:9998` on the worker |
 
 The adapter is the last candidate for PDF, Word, PowerPoint, OpenDocument text and presentations, RTF, EPUB and e-mail. It reads
-`GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`. A Tika that is down, busy or of another version fails the
-`extract` job, which is retried; nothing is recorded. The settings of `scripts/dev/tika/tika-config.json` and of the `tika` service are
+`GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`. A Tika that is down, busy or of another version sets the
+revision aside (see "Extraction stalls" below): no extraction record is written, the job goes on, and it is retried while the outage is
+young. The settings of `scripts/dev/tika/tika-config.json` and of the `tika` service are
 part of the adapter's record key: after changing one, follow the rule at `TIKA_SETTINGS_DIGEST` in `src/brain/extraction/tika_policy.py`.
 The tests against the server need `BRAIN_TEST_TIKA_URL` (see the stand-ins below).
+
+## Extraction stalls (M07-10)
+
+A revision the `extract` job cannot extract now is set aside: a row in `extraction_stalls`, a warning `extraction_stalled`
+(`revision_id`, `reason`, `attempts`) and no extraction record. The job goes on. Every later run tries it again, after the revisions
+with no stall, oldest attempt first; the row is deleted once the problem has ended. An adapter that could not be used for three
+revisions in a row is not asked again in that run. The job fails, to be retried, only while a service stall is young (fewer than 5
+attempts) and it has attempts left; then it completes, so that indexing runs.
+
+List the stalls of current revisions of live assets (read-only; the output is for operators, not for users):
+
+```sql
+SELECT s.id AS source_id, s.name AS source, t.revision_id, t.reason, t.extractor, t.attempts, t.first_at, t.last_at
+FROM extraction_stalls t
+JOIN assets a ON a.id = t.asset_id AND a.current_revision_id = t.revision_id
+JOIN asset_revisions r ON r.id = t.revision_id
+JOIN sources s ON s.id = a.source_id
+WHERE a.deleted_at IS NULL AND r.crawl_status = 'fetched'
+ORDER BY s.name, s.id, t.first_at, t.revision_id;
+```
+
+| `reason` | Meaning and what to do |
+|---|---|
+| `service_unavailable` | The service behind the adapter in `extractor` could not be used for this revision. Check that it is up and of the pinned version. A document that stalls while others pass is one the service fails on every time |
+| `blob_missing` | The stored source blob is gone. Restore it in the object store, or let the connector fetch a new revision |
+| `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
+| `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled |
+
+## Link parsing set aside (M09-14)
+
+A revision that the `link_relationships` job cannot parse now is set aside: a warning `link_parse_set_aside` (`source_id`,
+`revision_id`, `reason`) once per revision and run, and nothing written for it. The job parses the others and completes. The
+revision stays pending, so every later run tries it again, and the first run after the problem has ended records its links: there
+is no repair step, table or counter. Until then a new revision shows no links of its own. A content store that cannot be reached
+and a database error still fail the job.
+
+| `reason` | Meaning and what to do |
+|---|---|
+| `blob_missing` | The stored source blob is gone, or has no `content_objects` row. **Both** the object and its row must be back (database and bucket from a backup): this job reads the recorded size first and reads no blob without one, unlike `extract`. Otherwise let the connector fetch a new revision |
+| `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup, or let the connector fetch a new revision |
+| `result_unreadable` | The revision's extraction result cannot be used. See "Extraction stalls" first. With no stall for the revision, check the object `sha256/<first two characters>/<result_hash>` (query below). **Gone, or not matching its hash**, while its `content_objects` row stays, which the `extract` job does not see: restore the object. **There and matching its hash**: it does not decode (written in a format this release does not read), and restoring it does not help. It stays set aside until a release that reads it is deployed, or the revision gets another extraction (a new adapter version, or new content at the source) |
+
+```sql
+SELECT e.result_hash FROM revision_extractions l JOIN extractions e ON e.id = l.extraction_id
+WHERE l.revision_id = '<revision_id of the warning>';
+```
+
+## Inference set aside (M09-15)
+
+A revision that the `infer_relationships` job cannot infer now, because its extraction result cannot be read, is set aside: a
+warning `inference_set_aside` (`source_id`, `revision_id`, `reason`) once per revision and run, and nothing written or removed for
+it. Its candidates and their reviews stay as they were, of both methods, and can be out of date until the repair. The job infers
+the others and completes. The revision stays pending: the first run after the problem has ended infers it, with no repair step. The
+one `reason` is `result_unreadable`, with the meaning, the check and the remedy of that reason in "Link parsing set aside" above.
+Without an embedder no result is read, so nothing is set aside. A content store, an embedder or a database that cannot be used
+still fails the job.
 
 ## API limits and the run hold bound
 
@@ -417,6 +579,7 @@ its pooled connection (M12-10). Settings:
 | `BRAIN_API_RATE_LIMIT_CLIENTS` | 10000 | Client keys kept in memory (least recently used, only idle keys are evicted) |
 | `BRAIN_API_TRUSTED_PROXIES` | empty | Networks (JSON list, at most 64) whose `X-Forwarded-For` is read |
 | `BRAIN_API_RUN_TIMEOUT_SECONDS` | 10 | Hold bound of one run: borrow, snapshot, scope and read (503 past it) |
+| `BRAIN_API_SEARCHES_MAX` | half of `BRAIN_DATABASE_POOL_MAX`, at least 1 | Searches that hold a pooled connection at once; 1 to `BRAIN_DATABASE_POOL_MAX` - 1 |
 
 - **Per process.** Limits are kept in each process, so N replicas allow N times the rate. An ingress may add its own limit, and
   an attack spread over many IPv6 /64 prefixes is the ingress's job.
@@ -442,6 +605,391 @@ its pooled connection (M12-10). Settings:
   (`brain.api.request_metrics`) are for operators; no route of the caller-facing app serves the metrics.
 - **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
   the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
+- **Search bound (M10-13).** A search waits for its engines while its run holds a connection. At most
+  `BRAIN_API_SEARCHES_MAX` searches per process (N replicas: N times as many) hold one, so slow engines leave the rest of the
+  pool to other reads. With a pool of 1 nothing can be kept free. A search over the bound, after authentication and the rate
+  limit, waits for a slot, first come first served, without a connection, for at most a quarter of
+  `BRAIN_API_RUN_TIMEOUT_SECONDS` (the hold bound starts once it has the slot). Then it is answered with the fixed
+  `503 unavailable` of any failed run, and the log has the class name `SearchesBusy`. One client can hold every slot while the
+  engines are slow, so other clients' searches get 503; every other read keeps working.
+
+## Search over HTTP (M10-3)
+
+`GET /search?query=<text>&limit=<n>` answers as the caller: the documents and code files that match and that the caller may see,
+best first, each with its citation and the first matching passage or lines. `query` is required (1 to 512 characters, no control
+characters, searched as sent); `limit` is 1 to 50, default 10. Any other parameter is a `400`. The sources to search are those of
+`X-Brain-Sources`; there is no filter parameter. A failure of either index is a `503`, never a partial answer.
+
+**The query string can hold what the caller is working on.** The service logs the path without it; a proxy in front of the
+service may log the whole address, and should not.
+
+The process opens its own clients at start-up from the settings of the search index (`BRAIN_SEARCH_*`, the `search_password`
+secret), `BRAIN_ZOEKT_URL` and, when `BRAIN_EMBEDDINGS_ENDPOINT` is set, `BRAIN_EMBEDDINGS_*`. If one cannot be built (a missing
+password file, a bad CA file), the log has `search engines unavailable` with the class name, `/search` is `503` until a restart
+and everything else works. The query embedder tries once, within at most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and never
+longer than `BRAIN_EMBEDDINGS_TIMEOUT_SECONDS`; without an answer the search goes on with keywords.
+
+## Operator metrics
+
+The operator app (`brain.operations`, M12-1) is a separate app on its own listener. It serves `GET /metrics` (Prometheus text
+format 0.0.4) and `GET /healthz`, nothing else (the console's page and routes only in the console process, below). Settings:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `BRAIN_OPERATOR_HTTP_HOST` | `127.0.0.1` | Address the operator listener binds to (keep it on loopback, see below) |
+| `BRAIN_OPERATOR_HTTP_PORT` | 8081 | Port of the operator listener; must differ from `BRAIN_HTTP_PORT` |
+| `BRAIN_OPERATOR_IDENTITIES` | empty | Service identities that are operators (JSON list of service names, at most 32) |
+| `BRAIN_OPERATOR_TIMEOUT_SECONDS` | 10 | Bound of one scrape: borrow, snapshot, operator check and queries (1 to 120; 503 past it) |
+| `BRAIN_OPERATOR_RUN_WINDOW_SECONDS` | 86400 | Run metrics count runs started in this window (3600 to 2592000) |
+| `BRAIN_OPERATOR_METRICS_CACHE_SECONDS` | 15 | Reuse of a rendered answer (0 to 300; 0 turns the cache off) |
+
+```sh
+uv run python -m brain.operations
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:8081/metrics
+```
+
+- **Operators only.** The token must authenticate a service identity named in `BRAIN_OPERATOR_IDENTITIES` and still stored and
+  enabled. A missing or bad token is `401`, any other caller `403`, a failed read `503`, each with a fixed body. `python -m
+  brain.operations` passes no authenticator, so every request there is `401`; the console process (below) passes one and serves
+  `/metrics` too.
+- **Operator-wide.** An operator sees every source's id and counts, whatever its read entitlement. Give an operator identity no
+  principals and no sources, so the same credential reads nothing through the read API (documented, not enforced).
+- **Not for callers.** The operator port is for the deployment's monitoring only; callers use the API port.
+- **No limit before authentication.** The operator listener has none (M12-10's limiter lives in `brain.api`). Setting
+  `BRAIN_OPERATOR_HTTP_HOST` to an address other than loopback before M12-11's network policy is in place exposes an
+  unthrottled way to probe credentials. Keep it on loopback until then.
+- **What is exported.** Source ids, connector types, run kinds and statuses, job kinds and states, counts, ages and the scrape
+  duration. Never a source's name, a configuration value, an error class (other than the count of abandoned runs) or any
+  item, content or permission data.
+
+### Ingestion lag (M12-2)
+
+Five gauges, labelled `source_id`, `connector_type` and `kind` (the run kind: `backfill`, the first sync of a source, then
+`incremental`, and `reconcile`). Enabled sources only: a disabled or removed source has no sample. The run window is
+`BRAIN_OPERATOR_RUN_WINDOW_SECONDS`.
+
+| Family | Value |
+|---|---|
+| `brain_ingestion_observed_timestamp_seconds` | Start of the most recently started successful run, no window. Absent if the kind never succeeded |
+| `brain_ingestion_lag_seconds` | Of the latest started successful run in the window whose `index` job succeeded: run start to job end |
+| `brain_ingestion_lag_max_seconds` | The greatest such value in the window |
+| `brain_ingestion_code_lag_seconds` | As `brain_ingestion_lag_seconds`, for the `code_index` job (code search) |
+| `brain_ingestion_waiting_age_seconds` | Age of the earliest successful run in the window still waiting to be indexed. Absent if none |
+
+**What they bound.** The time of a change at a source is not known. A change made before a run started has been observed when that
+run ends, so `time() - observed` is how old the platform's view is, and the lag is how long the platform needs from a run's start
+to searchable. A deletion or revocation is effective on every surface in the transaction that records it (D13), so for it the
+observed value is the whole lag, for a run kind that can see it (table below). The index job only removes documents afterwards.
+
+A run is **waiting** if its `extract` or `index` job exists and has not succeeded (a `dead` one included), unless a run of the
+source that finished at or after it has a succeeded `index` job. A run with neither job is not waiting (purged, or no pipeline).
+
+**What they do not bound.**
+
+- A pass that missed part of a source (a partial web crawl, an entry skipped between two pages) still counts as observed.
+- A change made while a run is running may be seen only by the next run.
+- An `index` job that is deferred because an index rebuild holds the index **ends `succeeded`**. The lag then reads low and the run
+  is not counted as waiting, although the documents are written later by the rebuild's catch-up.
+- Code search: the lag ends when the archive is spooled and the `code_index` job completes; the indexer needs a few seconds more.
+- A window longer than `BRAIN_JOB_RETENTION_SUCCEEDED_SECONDS` loses the lag of older runs, and a run whose covering job was
+  purged may show as waiting again.
+
+**Example alerts.** Choose thresholds above the source's schedule. A kind that never succeeded has no series, so also alert on an
+expected series being absent.
+
+```promql
+time() - brain_ingestion_observed_timestamp_seconds{kind="reconcile"} > 2 * 86400   # deletions and revocations not observed
+brain_ingestion_waiting_age_seconds > 3600                                          # observed but not becoming searchable
+```
+
+**Which run kind observes what** (read from the connectors and the core; `backfill` observes all content that exists then).
+`reconcile` lists every item and reads the permissions of each listed one, so it observes all three for every type.
+
+| Connector | New or changed content | Deletion | Revocation |
+|---|---|---|---|
+| `confluence` | `incremental`, `reconcile` | `reconcile` | `reconcile` (a restriction change makes no new version) |
+| `files` | `incremental`, `reconcile` | `incremental`, `reconcile` | `incremental`, `reconcile` (the file's and its directories' permissions are read on every pass) |
+| `github` | `incremental`, `reconcile` | files: `incremental`, `reconcile`; repositories, issues, pull requests, history lost to a rewrite: `reconcile` | `reconcile`; `incremental` only for an item it reports as changed |
+| `jira` | `incremental`, `reconcile` | `reconcile` | `reconcile`; `incremental` only when the issue's or comment's `updated` time or content changed |
+| `web` | `incremental`, `reconcile` | `incremental` for a URL the pass still requests (gone, denied, `noindex`, redirect); else `reconcile` | the same as a deletion: a page that starts asking for sign-in is denied |
+
+An `incremental` run also records a deletion when a changed item is found gone at fetch.
+
+### Job time and fetched bytes (M12-21)
+
+Per source that is not removed, disabled sources included (a removed source has no sample). Labels: `source_id`,
+`connector_type` and `kind`; the first two families also have `state`, `succeeded` or `failed` (a `dead` job's last
+attempt is `failed`). Values start with the upgrade: earlier jobs were not recorded and earlier runs have 0 bytes.
+
+| Family | Type | Value |
+|---|---|---|
+| `brain_job_attempts_total` | counter | Job attempts that ended; `kind` is the job kind |
+| `brain_job_attempt_seconds_total` | counter | Their time, from the lease to the end (not the wait in the queue) |
+| `brain_sync_fetched_bytes` | gauge | Content bytes fetched by runs started in the run window; `kind` is the run kind |
+
+**What they leave out.**
+
+- An attempt whose lease was lost or expired, or whose worker was cancelled or killed: its end is not known. A worker killed
+  by a heavy item shows as `dead` jobs, not here.
+- A job whose payload names no source, and an attempt whose record could not be written (log `job cost not recorded`).
+- Embedding time on its own: it is inside the job kinds `index` and `infer_relationships`. Extraction is the kind `extract`.
+- Bytes of listings, permission reads and Git transfers, and what the platform stores. The bytes are the length of the content
+  `fetch` returned, also when the batch then rolled back or the store already had it. A killed worker loses what it fetched
+  since the run row was last written.
+- Money, budgets and alerts: these values are their input. The clock is the wall clock, so a step of it makes one attempt
+  too long or too short (never below 0).
+
+```promql
+sum by (source_id) (increase(brain_job_attempt_seconds_total[1d])) / 3600   # worker hours per source and day
+```
+
+## Operator console (M13-7)
+
+`python -m brain.worker.console` serves the console's page, its API and `/metrics` on the operator listener
+(`BRAIN_OPERATOR_HTTP_HOST` and `BRAIN_OPERATOR_HTTP_PORT`). In a deployment with a console it takes the place of
+`python -m brain.operations`. It runs no job: the worker does.
+
+From nothing, with the database settings and `database_password` in `BRAIN_SECRETS_DIR` as for the worker:
+
+```bash
+uv run python -m brain.core.migrate upgrade                                    # the tables
+(umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_token")      # the token to sign in with
+export BRAIN_OPERATOR_IDENTITIES='["operator"]'                                # the name the token signs in as
+export BRAIN_SOURCE_SECRETS_DIR=/absolute/path/of/an/existing/directory        # optional: credentials typed in the page
+uv run python -m brain.operations.operator_identity add operator               # its service identity, enabled and empty
+uv run python -m brain.worker.console                                          # then open http://127.0.0.1:8081/
+```
+
+- **What it needs of the worker's settings.** A connection test runs the connector in this process: give it the worker's own
+  `BRAIN_SECRETS_DIR` files of the sources, `BRAIN_LOCAL_ROOTS` and the mounts of the file shares, `BRAIN_GIT_MIRROR_DIR` with write access (the
+  mirror locks are files there; without it a test of a GitHub source fails with a fixed code), every `BRAIN_FETCH_*` setting, the
+  same `BRAIN_EMBEDDINGS_CREDENTIAL_REF`, and egress to the sources. `BRAIN_SOURCE_SECRETS_DIR` must be writable here and is read-only
+  for the worker.
+- **It starts without** a token file, a database, a directory or an identity: each request answers for that with 401, 403 or 503. When
+  `BRAIN_OPERATOR_IDENTITIES` does not list `operator` it logs `console has no operator` once.
+- **Keep it on loopback** or an internal network, as "Operator metrics" says. The page itself needs no token and holds no data.
+- **Exit codes.** 0 an orderly stop, on SIGTERM or SIGINT, also when a store of a credential hangs; 1 an error, or a stop that took 9
+  seconds; 2 a refused start (an argument, a setting, the CA bundle, a connector registration, an invalid operator name, a file of the
+  page, or an address that cannot be listened on), with fixed text on stderr that names the setting and no value. A signal during
+  the imports ends the process with the signal's own status.
+- **Stop time over 10 seconds, then a kill.** A request has 5 seconds to finish at a stop, and the process ends itself after at most 9. A
+  secret that a connector reads from a hung volume during a connection test, or a reader of the log that hangs, blocks the signals
+  too; only SIGKILL ends that.
+- **A store that hangs at a stop.** The last record, `console_stopped`, has the number of tasks still running (`tasks`). The source's row stays
+  locked until the process is gone, so on a local file system no file can appear after a later removal or change. Two rests stay:
+  a database connection that is lost while the process lives on, and **a network file system**, where the rename can still arrive after
+  the process has ended. So after `console_stopped` with a task still running, after a kill, or after a lost connection: store the
+  source's credential again before you approve its settings or switch it on.
+
+### The operator identity
+
+```bash
+uv run python -m brain.operations.operator_identity add operator       # enabled and empty; repeating it is no error
+uv run python -m brain.operations.operator_identity show operator      # state, numbers of principals and sources, listed or not
+uv run python -m brain.operations.operator_identity disable operator   # locks the operator out at the next request
+uv run python -m brain.operations.operator_identity enable operator
+```
+
+- **Who can run it.** Whoever has the deployment's settings and the database password: it has no login.
+- `add` and `enable` take only a name in `BRAIN_OPERATOR_IDENTITIES`, and refuse an identity that holds principals or sources. `add`
+  refuses a disabled one: somebody locked it out, so use `enable`. The command never removes a principal or a source.
+- `disable` and `show` take any service identity, since switching off is the emergency stop. **A mistaken `disable` of an identity that is no
+  operator is not undone by `enable`**: that needs the name in `BRAIN_OPERATOR_IDENTITIES` while the identity is empty, or SQL.
+- Exit codes: 0 success, 2 usage, 3 refused (`not_listed`, `unknown`, `disabled`, `not_empty`), 1 anything else. `--json` prints one
+  object. An unknown name is always refused, so a mistyped `disable` never looks like success.
+
+## Console API (M13-5, M13-6)
+
+The console process ("Operator console", above) serves these routes: `create_operator_app(..., connector_types=...)` adds them. The reads:
+
+| Route | Answer |
+|---|---|
+| `GET /api/sources` | Every source, removed ones too, with its state, next runs, credential state and latest runs |
+| `GET /api/sources/{id}` | One source with its settings, references and newest 50 runs; 404 for any other value |
+
+- `python -m brain.operations` passes no types and keeps its two routes. The JSON is in `docs/work/M13-9.md` (decisions 23 and 24), and the tests check every answer against it.
+- **Who may call them.** Operators only, through the same check as `/metrics`: the same 401, 403 and 503, and
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` bounds the catalog read. The 404 is given only after the check. Nothing is cached.
+- **Names, never values.** A credential entered in the console is shown as `console:<field>`, a reserved name that is not the
+  source's own as `console:(not usable)`, and a file the operator placed by its name.
+- **Settings the catalog would refuse** can only be in a row written with SQL. A value under a `*_ref` key that is no secret name,
+  and any value under a key such as `password`, is shown as null. **A limit:** a token of only letters, digits, `_`, `.` and `-`
+  pasted under a `*_ref` key has the form of a name. The catalog accepts it, and operators see it as the name of a placed file.
+  Replace it, and rotate the token at its source.
+- **Settings that cannot be read at all** (a number of over 4300 digits, or one too large for a float) can only be written with SQL too.
+  That source is listed with the credential state `outdated`, its detail is 503, and `source settings not readable` is logged with its
+  id. Every other source works. It can be switched off in the list; its page does not load, so to remove it repair the row with
+  SQL or send the `DELETE` by hand. Both hold although their answer is 503.
+- **Credential state** is the first that applies: `not_needed`, `missing`, `outdated`, `unapproved`, `ready`. It does not say that
+  a placed file exists. A platform secret's name (`database_password`) can never be approved: the state stays `unapproved`, or is
+  `outdated` first when the source was approved for other settings.
+- **`BRAIN_SOURCE_SECRETS_DIR` unset, unusable or too slow** (5 seconds): the routes still answer, with `credential_entry` false
+  and a source with an entered credential `missing`. When it is set but could not be read, `credential directory not readable` is
+  logged with the class name, and `credentials_left` of a removed source is true, since nothing proves that the files are gone.
+- **Before you unset the directory, delete the files in it.** Without the setting the platform looks nowhere, so `credentials_left` is
+  false although files may remain.
+- **A hung directory** (a dead mount) holds one thread of the process, and later requests wait at most 5 seconds each. At shutdown a
+  waiting request is answered within that time and the process then ends without waiting for the thread.
+
+### Console writes (M13-6)
+
+| Request | What it does |
+|---|---|
+| `POST /api/sources` | Adds a source, switched off |
+| `PUT /api/sources/{id}` | Replaces the settings and both schedules; the switch stays |
+| `PUT /api/sources/{id}/credentials/{field}` | Stores a credential that the settings name as `console:<field>` |
+| `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
+| `POST /api/sources/{id}/test` | One dry run, at most 135 seconds; one at a time in the process, another one is 503 |
+| `POST /api/sources/{id}/enable`, `/disable` | The switch; repeating is no error |
+| `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
+| `DELETE /api/sources/{id}` | Removes the source for good, then its credential files |
+
+- **After a 503 the outcome can be unknown.** Send the request again: a write that did happen is then refused as `changed` or
+  `name_taken`, or repeating it is no error. `disable` and `DELETE` commit before their answer is read, so they hold although the
+  answer is a 503.
+- **Time.** The body, the transactions of a request together, and each use of the credential directory have a limit of their own:
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` for the first two, 5 seconds for the last. With the defaults the slowest write takes up to 40 seconds.
+  The page waits 60 seconds for a write, 30 for a read and 150 for the connection test, so keep that setting at 15 or below.
+- **A `DELETE` whose answer did not come** holds when it reached the server, and can be repeated: a second one is no error and tries
+  the credential files again.
+- **A volume that hangs while a credential is written** keeps the row of that one source locked, and one database connection, until
+  the volume answers: its requests are 503, every other source works, and credentials of other sources cannot be stored
+  meanwhile (409 `credential_entry_off`). Restarting the console ends it ("A store that hangs at a stop", above). If the connection dies
+  in that moment, or the volume is a network file system, a file can appear after a removal; nothing can read it, and repeating the
+  `DELETE` removes it.
+- **A changed source and its credential.** Storing a credential removes an approval that is for other settings, also when the store
+  then fails: approve again. A running job, or a test, that started before the change keeps the old address and reads the file when
+  it needs it, so it can send the new credential to the old address. If you do not trust the old address, wait until the run has ended.
+- A credential that the settings no longer name stays on disk, unreadable, until the source is removed.
+- **A test can stop the console** when a secrets volume hangs while the connector reads its secret, since that read is on the event
+  loop. The credential directory is listed first, with a time limit, so this is rare. Restart the console.
+- **A test of a dead file share** ends in time, but its thread stays until the share answers or the process ends.
+- **A key path of the settings** (`config.sites[0].token_ref`) has at most 512 characters, by the command below too. A stored source with a
+  longer one keeps working and must be shortened at its next edit.
+- **An address with a user name or password in it** (`https://user:...@host`) is refused in the settings, by the command below too. Other
+  shapes of a pasted secret are not found.
+- **Log.** `console write` (action, source id, changed or not) after each commit, `console write refused` with the code, `console write
+  not stored` when an audit record of onboarding came from a transaction that was then not committed, and `outdated approval removed`.
+- **Database rights** of the process (M12-11): `SELECT` on what `/metrics` and the dry run read, `INSERT` and `UPDATE` on `sources`, `INSERT`,
+  `UPDATE` and `DELETE` on `source_secret_bindings`, `INSERT` on `jobs`.
+
+## Source onboarding
+
+A source is added with `python -m brain.worker.onboard` (M12-8). Write a definition file (TOML, at most 64 KiB):
+
+```toml
+name = "team-wiki"
+connector_type = "confluence"          # a registered type: confluence, files, github, jira, web
+schedule = "*/30 * * * *"              # optional: five-field cron, UTC
+reconcile_schedule = "0 2 * * *"       # optional; without it, permission evidence runs out
+
+[config]                               # the connector's own settings; no secret values, only names
+base_url = "https://wiki.example.org"
+token_ref = "team_wiki_token"          # the name of a file in BRAIN_SECRETS_DIR
+spaces = ["TEAM"]
+```
+
+```bash
+uv run python -m brain.worker.onboard check wiki.toml                 # validate; writes nothing
+uv run python -m brain.worker.onboard add wiki.toml                   # create the source, disabled; prints the digest
+uv run python -m brain.worker.onboard show team-wiki                  # digest, referenced names and their places, binding
+uv run python -m brain.worker.onboard bind team-wiki --digest D --secret team_wiki_token   # exactly these names
+uv run python -m brain.worker.onboard dry-run team-wiki               # drive the connector once; prints counts
+uv run python -m brain.worker.onboard enable team-wiki                # switch it on
+uv run python -m brain.worker.onboard update team-wiki wiki.toml      # new configuration or schedules
+uv run python -m brain.worker.onboard unbind team-wiki                # its connector reads no secret from the next job on
+```
+
+- **Who can run it.** Whoever has the deployment's settings and the database password: it has no login. Anyone who can run it decides
+  which secret files a source's connector reads.
+- **Run it with the worker's settings and secrets directory.** `BRAIN_EMBEDDINGS_CREDENTIAL_REF` and `BRAIN_FETCH_ALLOW` must be the
+  worker's exact values: the refusal of the embeddings credential follows the first, and the egress of a dry run follows the tool's own
+  `BRAIN_FETCH_ALLOW`, not the worker's. For a dry run the same holds for `BRAIN_LOCAL_ROOTS` (file shares), `BRAIN_GIT_MIRROR_DIR` (GitHub:
+  the dry run fills the source's mirror there), `BRAIN_SOURCE_SECRETS_DIR` and the other `BRAIN_FETCH_*` settings.
+- **`update` voids the binding** when the configuration changed: the source stays enabled, and from the next job on its connector reads
+  no secret until you bind again with the new digest. A change of only the schedules keeps the binding.
+- **`bind`** takes the digest that `add`, `update` or `show` printed, so it binds only what you reviewed. A platform secret (the database
+  password, a content store key, the embeddings credential and so on) is refused by name, in a definition too.
+- **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
+- **`dry-run`** works on a disabled source too. It calls `discover`, reads one page of changes from the beginning, and reads the evidence and
+  content of the first `--sample` items (default 5, at most 20) within `--timeout` seconds (default 120, at most 900). It stores nothing in
+  the database, the content store or the index, and prints counts and fixed codes only, never a title, path or error text. It passes when
+  no call failed and every sampled item was readable.
+- **Output.** `key: value` lines on stdout, or one JSON object with `--json`; a refusal is `refused: <why>`. Log records go to stderr. Secret
+  names are printed for you to review; they are never logged. A value is never printed.
+- **A limit of `check`.** It applies the platform's own rules. A connector checks its settings when it runs, so use the dry run for that.
+- **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
+  1 anything else, with fixed text on stderr.
+
+## Retiring a collection
+
+`python -m brain.operations.retire` (M12-5) is the operator's command that hides a whole collection and can show it again.
+
+```sh
+uv run python -m brain.operations.retire list SOURCE [--after ID] [--limit N]   # 1 to 1000, default 100
+uv run python -m brain.operations.retire show SOURCE COLLECTION
+uv run python -m brain.operations.retire retire SOURCE COLLECTION
+uv run python -m brain.operations.retire reinstate SOURCE COLLECTION
+```
+
+- **Who can run it.** It needs the deployment's settings and the database password (the `BRAIN_DATABASE_*` settings and the
+  secret `database_password`), has no login of its own and has no network listener. Whoever can run it is the operator.
+- **Exact names.** `SOURCE` is the source's name and `COLLECTION` the collection's external id, matched exactly (no case
+  folding, prefix or pattern). Put `--` before a value that starts with `-`, or write `--after=ID`.
+- **Retiring** hides every item of the collection from every caller and service identity, on every surface, in the transaction
+  that records it. Nothing is deleted, and the operator counts keep the collection's items (marked retired).
+- **Reinstating** shows the items again where their permission evidence is still fresh. After a long retirement nothing shows
+  until a reconcile of the source has refreshed the evidence; the command does not start one.
+- **Syncs** of the source go on, but skip a retired collection: its items are neither fetched, read nor written, and deletions
+  the source reports still apply. A live item the source reports under a retired collection is hidden too.
+- **Copies.** Index documents of retired items are never served and leave the index when it is refreshed or rebuilt. Stored
+  copies are removed only by the purge under the retention policy (M12-6, not built yet).
+- **A whole source** is not retired: disable it (`sources.enabled`; the onboarding command enables only, the console of M13-6 will do both).
+- **Output.** `key: value` lines on stdout (`list`: one collection per line, fields separated by TAB, then `next: ID` when a
+  further page exists); `--json` prints one JSON object. Control, invisible and bidirectional characters and the backslash in
+  names and ids are printed escaped (`\x1b`, `\u202e`, `\\`); to pass such an id back, take the raw value from `--json`.
+- **Exit codes.** 0 success, also when nothing changed (`changed: false`); 2 usage; 3 `refused: unknown source` or
+  `refused: unknown collection`; 1 any other failure. After a failure the state is not reported: run `show`.
+- **Logs** go to stderr as JSON, so stdout holds the result alone. Each change writes one record (`collection retired` or
+  `collection reinstated`, with the source and collection ids only).
+
+## Finding gaps
+
+`python -m brain.operations.gaps` (M12-3) shows, per source and collection, how many items are in each state, why, and what
+extraction and indexing left out.
+
+```sh
+uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeout-seconds N]   # N: 1 to 120, default 60
+```
+
+- **For operators only.** The numbers are not filtered by permission: a denied or failed item is a gap that nobody may see. It
+  needs the deployment's settings and the database password, as `brain.operations.retire` does, and has no login and no
+  listener. Do not pass its output on to users. It names no item: to look at one, use the source itself.
+- **`SOURCE`** is the exact name of a source (no case folding or pattern). Without it, every source that is not removed is
+  shown; a removed one only when named (`state: removed`).
+- **Per source**: `name` (`source` in the lines), `state` (`on`, `off`, `draft`, `removed`), `last_pass` (when the latest sync or
+  reconcile finished) and `partial` (that pass did not observe the whole source). Both are `-` (`null`) if none has finished.
+- **Per collection** that has a live item: its external id and name (`-` for the items without one), `retired`, the items in the
+  states `discovered`, `indexed` (fetched and stored), `stale`, `denied`, `skipped` and `failed`, `total` (the live items) and
+  `without_state` (live items in none of the six; it should be 0). Deleted items count nowhere.
+- **`reason` lines** say why items are `stale`, `denied`, `skipped` or `failed`. A reason is shown only when it is a code (letters,
+  digits and `_`, at most 100). `other` counts every other text a connector gave, and the reasons after the 50 most frequent
+  of a collection and state. No answer to a user holds a reason.
+- **`gap` lines** count live items whose current revision was fetched. An item can be in several:
+
+| `gap` | Meaning |
+|---|---|
+| `not_extracted` | The extract job has made nothing of the revision yet, or set it aside ("Extraction stalls") |
+| `no_extractor` | No extractor takes the media type |
+| `extraction_failed` | The extraction failed; `code` says how |
+| `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
+| `index_incomplete` | Vectors or chunks are missing; `code` says why |
+
+- **`--only-gaps`** leaves out the collections whose every item is `indexed` and that have no `gap` line.
+- **Output.** Lines on stdout, fields separated by TAB, one block per source; `--json` prints one object, `{"sources": [...]}`.
+  Names are escaped in the lines as for `retire`; `--json` gives them back unchanged.
+- **Snapshot.** All numbers of a run are from one read-only snapshot. `--timeout-seconds` bounds each statement, not the run.
+- **Exit codes.** 0 success, with or without gaps; 2 usage; 3 `refused: unknown source`; 1 any other failure. Logs go to stderr.
 
 ## Container image
 
@@ -465,9 +1013,9 @@ docker compose down -v                           # stop and delete the stack's d
 ```
 
 - `make-dev-secrets.sh` creates `secrets/postgres_password`, `s3_access_key`, `s3_secret_key`, `s3_config.json` and
-  `smb_password` (the one login account of the Samba stand-in; 32 random alphanumeric characters; mode 0600, directory 0700) and keeps any file that already exists. Delete a file to rotate it. It prints nothing
+  `smb_password` (the one login account of the Samba stand-in; 32 random alphanumeric characters; mode 0600, directory 0700) and the four `opensearch_*` files (mode 0444; see "The search index" below), and keeps any file that already exists. Delete a file to rotate it. It prints nothing
   secret. Compose mounts these as `secrets:` files under `/run/secrets` (`brain` sees `postgres_password` as
-  `database_password`). It never writes through a symlink: if `secrets/` or one of the five files is a symlink (or not a
+  `database_password`). It never writes through a symlink: if `secrets/` or one of these files is a symlink (or not a
   regular file) it exits non-zero naming the path, before writing anything, and leaves the link alone; new files are written
   to a temporary file in `secrets/` and renamed into place. Delete the link yourself if you want the script to create a file there.
 - Compose does not change the owner of a mounted file, so `brain` runs as your own user ID (`BRAIN_UID`, group 0).
@@ -479,8 +1027,8 @@ docker compose down -v                           # stop and delete the stack's d
   content store bucket and exits 0; `brain` starts after it. `migrate` is a one-shot that runs `python -m brain.core.migrate upgrade`
   from the image (idempotent) and exits 0.
 - `worker` (M08-10) is `python -m brain.worker` from the same image, user, read-only root and secrets as `brain`, with no published
-  port and only `BRAIN_DATABASE_HOST`, `BRAIN_CONTENT_STORE_ENDPOINT`, `BRAIN_TIKA_ENDPOINT` and `BRAIN_GIT_MIRROR_DIR` set. It starts
-  after `postgres`, `s3` and `tika` are healthy and `s3-init`, `migrate`, `spool-init` and `git-mirrors-init` exited 0. Its healthcheck checks that PID 1 is `python -m brain.worker` (it has no HTTP
+  port and only `BRAIN_DATABASE_HOST`, `BRAIN_CONTENT_STORE_ENDPOINT`, `BRAIN_TIKA_ENDPOINT`, `BRAIN_GIT_MIRROR_DIR`, `BRAIN_ZOEKT_URL`, `BRAIN_ZOEKT_SPOOL_DIR`, `BRAIN_SEARCH_URL`, `BRAIN_SEARCH_USERNAME` and `BRAIN_SEARCH_CA_FILE` set. It starts
+  after `postgres`, `opensearch`, `s3` and `tika` are healthy and `s3-init`, `migrate`, `spool-init` and `git-mirrors-init` exited 0. Its healthcheck checks that PID 1 is `python -m brain.worker` (it has no HTTP
   endpoint; readiness through the job heartbeat is M12's); a worker that refuses to start exits 2, so `up --wait` fails.
 - **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker` only, at `/data/git-mirrors`, and
   `BRAIN_GIT_MIRROR_DIR=/data/git-mirrors` points the mirror store there (the GitHub connector and the code index job use it). The
@@ -489,25 +1037,73 @@ docker compose down -v                           # stop and delete the stack's d
   nothing into the volume. No other service mounts it, the indexer included. The volume has no size bound of its own
   (`BRAIN_GIT_MAX_MIRROR_BYTES` bounds each mirror; a quota is the deployment's). `scripts/dev/smoke-git-mirrors.sh` checks all of
   this on the running stack and syncs a synthetic repository in the worker.
+- **A changed `BRAIN_UID`** leaves the mirrors already in the volume owned by the old user, so the worker cannot read them: the
+  init sets the owner of the mount point only. To recover, stop and remove `worker` and `git-mirrors-init`, remove the volume
+  `<project>_git-mirrors` (`brain_git-mirrors` unless you chose another project name), then `up` with the new `BRAIN_UID`. The new
+  user must be able to read the files in `secrets/`:
+
+  ```bash
+  docker compose rm --stop --force worker git-mirrors-init
+  docker volume rm brain_git-mirrors
+  BRAIN_UID=<new user id> docker compose up -d --wait
+  ```
+
+  This deletes only the mirrors (never use `docker compose down -v` for this: it deletes every volume). The next sync clones them
+  again, and file changes of that sync may appear only after the next reconcile (M05-11 decision 4).
 - **The Zoekt archive indexer** (M08-10; the spool contract is `docs/work/M08-5.md` decision 3). The worker writes index requests
   `<name>.<snapshot>.tar` and removal requests `<name>.delete` (`<name>` is `brain-<source UUID>-r<id>`) into the `zoekt-spool`
   volume at `/data/spool`, each as a dot file renamed into place. `zoekt-indexer` runs `scripts/zoekt-indexer/indexer.sh /data/spool
   /data/index` in the pinned Zoekt image: every 2 s it deletes every entry that is a link, not a regular file or not a valid name,
   takes the newest request per name (on a tie a `.delete` beats a `.tar`), runs `zoekt-archive-index -incremental=false -disable_ctags
-  -name <name> -branch brain -commit <snapshot> -index /data/index <file>` (timeout 600 s, output discarded) or deletes
-  `<name>_v*.zoekt` and their `.meta`, and deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
+  -name <name> -branch <snapshot> -commit <snapshot> -index /data/index/.staging <file>` (timeout 600 s, output discarded), renames
+  the new shards into `/data/index` and then deletes every other `<name>_v*` file there (M08-14); a `.delete` deletes every
+  `<name>_v*` file. Then it deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
   with a validated name. Before every pass it checks the spool (a directory, not a link, writable, no sticky bit, nothing for
   others) and exits 1 otherwise. `spool-init` (one-shot, root with no capability) runs `indexer.sh --init /data/spool`: `chmod 2770`,
   then it requires owner 0, group 0, mode 2770, else exits 1, and neither the worker nor the indexer starts. The indexer runs as the
   image's user plus group 0 (`group_add`), so it reads and deletes the worker's group-0 files. Only `spool-init`, `worker` and
   `zoekt-indexer` mount the spool; only `zoekt-indexer` and the `zoekt-index` tool write the index (`zoekt` mounts it read-only).
   `docker compose logs zoekt-indexer` shows what it did.
-  `brain` 8000; `postgres` 16 on 5432 (user `brain`, database `brain`); `opensearch` 3.x single node on 9200 with the
-  security plugin off (acceptable only because it is loopback-only); `s3` (SeaweedFS) on 8333. Each has a
+  `brain` 8000; `postgres` 16 on 5432 (user `brain`, database `brain`); `opensearch` 3.x single node, no published
+  port (see "The search index" below); `s3` (SeaweedFS) on 8333. Each has a
   healthcheck and `brain` starts only when the other three are healthy. `samba`, `tika` and `zoekt` (below) start with the
   rest; only the worker waits for one of them (`tika`). The licence (Apache-2.0) and maintenance statements about
   SeaweedFS, and the reasons against MinIO, are as understood when this was written, not re-verified; re-check them before anyone
   relies on them (for example before production, M12).
+- **The search index** (M08-17). `opensearch` runs with its security plugin on and TLS on 9200, and publishes no port. `worker` and
+  `brain` reach it at `https://opensearch:9200` as the user `admin`, with the CA certificate and the password as mounted files. M08-18
+  defines a smaller role. The node has no other account: the image's demo installer, which adds six accounts whose password
+  is their name, never runs, and the healthcheck passes only when `admin` can log in and is the node's one account.
+
+  | File in `secrets/` | Mode | Mounted in |
+  |---|---|---|
+  | `opensearch_password` | 0444 | `opensearch`, `worker`, `brain` |
+  | `opensearch_ca.pem` | 0444 | `opensearch`, `worker`, `brain` |
+  | `opensearch_server.pem` (names `opensearch`, `localhost`, `127.0.0.1`; 365 days) | 0444 | `opensearch` |
+  | `opensearch_server_key.pem` | 0444 | `opensearch` |
+
+  They are 0444 because the image reads them as its own user; the 0700 directory `secrets/` keeps other users of the machine out. The CA's
+  private key is not kept. `make-dev-secrets.sh` needs `openssl`. **In a checkout from before M08-17, run it again** before the next `up`: it
+  adds these files and keeps the others.
+  - **New certificates.** The script makes the three certificate files again when one is missing, they do not fit together, or they end
+    within 30 days. Compose does not recreate a container because only a secret's file changed, so then run
+    `BRAIN_UID=$(id -u) docker compose up -d --wait --force-recreate opensearch worker brain`.
+  - **A volume of the plain node** (from before M08-17) works: the first secured start adds the accounts and keeps the indexes.
+  - **A new password, or an unhealthy `opensearch`.** The accounts are stored in the volume `<project>_opensearch-data` at the first secured
+    start, and later starts use those. So after a new `opensearch_password` the node answers 401 and stays unhealthy. The same holds for a
+    volume with any other account in it, such as one that was once secured with the demo accounts. A restart or a new container does not
+    help, and such a volume must not stay in use, because its demo passwords are public: **remove the volume.**
+
+    ```bash
+    docker compose rm --stop --force opensearch
+    docker volume rm brain_opensearch-data        # <project>_opensearch-data
+    BRAIN_UID=$(id -u) docker compose up -d --wait --force-recreate opensearch worker brain
+    ```
+
+    This deletes only the index. The `index` job after each source's next sync writes that source again from the catalog and the content
+    store; `docker compose exec worker python -m brain.worker.reindex --source NAME` does it at once. (`rebuild_index rebuild` ends with `IndexRejected` on a secured node for now: see the follow-up in `docs/status.md`.) Never use
+    `docker compose down -v` for this: it deletes every volume.
+  - An `index` job that fails with `IndexRejected` on a disk that is over 90 % full: OpenSearch then blocks new indexes. Free some space.
 - The dev stack is for local work only. Its credentials are generated on your machine, and the CI service containers
   use different, fixed synthetic ones.
 - Troubleshooting (issue #30): if `up` failed with "address already in use" for a published port, free the port, then run
@@ -520,6 +1116,7 @@ without Docker; `test-compose-config.sh` needs the `docker compose` plugin, but 
 
 ```bash
 scripts/dev/test-check-pinned-images.sh && scripts/dev/test-check-containers.sh && scripts/dev/test-make-dev-secrets.sh
+scripts/dev/test-check-secret-leaks.sh                                    # the secret check, with stub docker and git
 scripts/dev/test-check-compose-services.sh                                # the configuration check, on synthetic JSON
 scripts/dev/test-compose-config.sh                                        # every profile is rendered and checked
 scripts/dev/test-check-jvm-heaps.sh                                       # Tika's forked-JVM heap check, on a fake /proc tree
@@ -532,12 +1129,14 @@ docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh --limit
 scripts/dev/check-build-context.sh                                       # the build context holds no secrets/ or .env* file
 scripts/dev/smoke-zoekt-indexer.sh                                       # the running stack: a synthetic request indexed, found, removed
 scripts/dev/smoke-git-mirrors.sh                                         # the running stack: the mirror volume, a synthetic sync, the init's refusals
+scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
 ```
 
 `compose-config.sh` is `docker compose --profile '*' config` of the repository (set `COMPOSE_FILE` for other files): every
 profile, so a service under any of them is checked. `check-pinned-images.sh` treats a registry port as a port, not a tag: `localhost:5000/img` is unpinned, `registry.example:5000/team/img:1.2`
 and `name@sha256:<digest>` are pinned. `check-containers.sh` allows a `*_FILE` variable that points under `/run/secrets` and nothing else
-that matches the pattern; its message names the variable and never prints the value. `check-build-context.sh` plants sentinel files in
+that matches the pattern; its message names the variable and never prints the value. It also fails on input with no JSON value and
+on an entry that is not a container. `check-build-context.sh` plants sentinel files in
 `secrets/` and as `.env.<random>`, builds `scripts/dev/context-probe.Dockerfile` (it copies the whole context) with the repository's
 `.dockerignore`, and fails if a sentinel or any top-level entry outside the allow-list is in it.
 
@@ -570,24 +1169,31 @@ and never a value, when any service has an image without an exact version tag or
 listed in the script), a published port not on `127.0.0.1`, `privileged`, `volumes_from`, `devices`, a `host`, `service:` or `container:` value of `pid`, `ipc`, `network_mode`, `userns_mode`, `uts` or `cgroup`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
 `/run/secrets` is allowed), a `-full` image tag (Tika's OCR and GIS extras), a capability added outside the list in the script (only `samba` adds `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`, and `git-mirrors-init` adds `CHOWN` and `FOWNER`), or, for the
 hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, or a writable root file system (the services that are read-only in `compose.yaml`); or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit.
-It also holds three **allowlists** (M08-10 decision 6), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`. A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). The mount table and the key sets name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every secret file is directly under `secrets/`. **A new service, mount or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
+It also holds **allowlists** (M08-10 decision 6, M08-17 decision 5), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`. A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). Each service's secrets must be exactly its row of the secrets table (source and target; no `mode`, `uid` or `gid`), so the server key of `opensearch` cannot reach another service. The mount table, the key sets and the secrets table name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every top-level secret is in the table of secret files and exactly `{name: <project>_<key>, file: secrets/<its file>}`. **A new service, mount, secret or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
 
-**Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika`, `zoekt` and `zoekt-indexer` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
+**Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika`, `zoekt`, `zoekt-indexer` and `opensearch-secure` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
 fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600), the Zoekt index directory and the indexer's spool (mode 0700), and prints the `BRAIN_TEST_*` variables below. `zoekt` and
 `zoekt-indexer` run as your own user and group there, so what your tests write into the spool and the index is readable and removable by both; the indexer needs no `spool-init` and no image build. On a shared machine, agents use it
 with a suffix of their own instead of `docker compose up` with the default project (which clashes on fixed ports and names), and run `down` when done:
 
+The plain OpenSearch of the backend tests is `opensearch-plain` (M08-17; profile `test`): security plugin off, plain http on `127.0.0.1:9200`, no volume. `docker compose up` does not start it; naming it does (see "Backend tests against real services").
+
+`opensearch-secure` (M08-11; it has the image's demo accounts, so for tests only; profile `test`, so `docker compose up` never starts it, and it has no port in `compose.yaml`) is the pinned `opensearch` image with the security plugin on
+and TLS on 9200, at most 1.5 GiB and 2 CPUs. The script makes, with `openssl`, a synthetic CA and a certificate for `localhost` and `127.0.0.1`, and a random password for the user `admin`,
+in the same temporary directory (files 0444, because the image runs as its own user; the 0700 directory keeps others out), and removes them on `down`. The password reaches the image through the
+entrypoint, which reads the file, so it is not in `docker inspect`. It starts in about 30 s to 2 minutes, and is the slowest of the services.
+
 ```bash
 eval "$(scripts/dev/test-services.sh up mytask)"   # project brain-mytask; or without a suffix for a random one (printed on a # line)
-scripts/dev/check-test-env.sh                      # every variable is set (the spool a 0700 directory of yours), Tika, Zoekt and an SMB login answer
+scripts/dev/check-test-env.sh                      # every variable is set (the spool a 0700 directory of yours), Tika, Zoekt, an SMB and a secured OpenSearch login answer
 uv run pytest
 scripts/dev/test-services.sh down mytask           # removes the containers, volumes, network and the temporary directory
 ```
 
 `smoke-stand-ins.sh` (the behaviour of the three services on the running dev stack: login, write, wrong password, anonymous, guest and SMB1 refused, an NT ACL for a synthetic group set and read back;
 Tika's version and text extraction, no `/pipes`, no fetch header, the heap limits (`scripts/dev/tika/check-jvm-heaps.sh` in the container: every forked JVM, found by its first argument ending in `/java`, has exactly `-Xmx512m`, and at least one exists; the server has `-Xmx256m`); a synthetic Git repository indexed with `zoekt-index` and found through the published port, and an absent identifier not found),
-`check-secret-leaks.sh` (the generated Samba password is in no tracked file, `docker compose config`, `docker inspect` or log, the `tools` profile included; reports found or not found, never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs), `smoke-zoekt-indexer.sh` (the spool is 2770 group 0 in the worker; a synthetic request written in the worker by the M08-5 rule, with group 0, is indexed within 60 s and found in `brain-<uuid>-r<id>` at its snapshot through Zoekt's port, and a `.delete` removes it; `brain` has no `/data/spool`; `zoekt` cannot write `/data/index`) and `smoke-test-services.sh` (two
-`test-services.sh` runs at once: different ports, passwords and spools, both answer, each indexer indexes and removes a request the host user writes into its spool, `check-test-env.sh` fails without the spool variable, both leave nothing behind) are the `compose-smoke` steps for these services.
+`check-secret-leaks.sh` (the generated Samba password, or the secret file given as its argument, is in no tracked file, `docker compose config`, `docker inspect` or log, every profile included; reports found, not found or check failed per place (a failed command is never "not found"), never the value. Known limit: the one-shot `zoekt-index` runs are `docker compose run --rm`, so their log is gone before the check runs), `smoke-zoekt-indexer.sh` (the spool is 2770 group 0 in the worker; a synthetic request written in the worker by the M08-5 rule, with group 0, is indexed within 60 s and found in `brain-<uuid>-r<id>` at its snapshot through Zoekt's port, and a `.delete` removes it; `brain` has no `/data/spool`; `zoekt` cannot write `/data/index`) and `smoke-test-services.sh` (two
+`test-services.sh` runs at once: different ports, passwords and spools, both answer, each indexer indexes and removes a request the host user writes into its spool, `check-test-env.sh` fails without the spool variable, the password of each `opensearch-secure` is in neither its `docker inspect` nor its log, both leave nothing behind) are the `compose-smoke` steps for these services.
 
 ## Backend test shards in CI (M01-10)
 
@@ -597,14 +1203,14 @@ CI runs the backend tests as parallel shard jobs (`tests-<slug>`), each with its
 ```bash
 python3 scripts/dev/ci_shards.py matrix              # the shard matrix the workflow reads (JSON)
 uv run python scripts/dev/ci_shards.py check         # every test id is in exactly one shard (collection only, no services)
-uv run pytest tests/connectors/github tests/api      # run one shard: its `paths` from the map (with the BRAIN_TEST_* services below)
+uv run pytest tests/search                           # run one shard: its `paths` from the map (with the BRAIN_TEST_* services below)
 uv run python -m pytest scripts/dev/test_ci_shards.py -q   # tests of the check
 ```
 
 ## Backend tests against real services
 
 ```bash
-BRAIN_UID=$(id -u) docker compose up -d --wait postgres opensearch s3
+BRAIN_UID=$(id -u) docker compose up -d --wait postgres opensearch-plain s3   # opensearch-plain: 127.0.0.1:9200, plain http
 eval "$(scripts/dev/test-env.sh)" && uv run pytest
 ```
 
@@ -643,6 +1249,10 @@ built by hand from some other string is not checked, so take the URL from `servi
 | `BRAIN_TEST_ZOEKT_URL` | Base URL of the Zoekt web server (`GET /healthz`, `POST /api/search`) |
 | `BRAIN_TEST_ZOEKT_INDEX_DIR` | A host directory the tests may write index shards into, which that Zoekt web server serves (from `test-services.sh` only) |
 | `BRAIN_TEST_ZOEKT_SPOOL_DIR` | The spool of that run's `zoekt-indexer` (mode 0700, yours): requests written into it by the M08-5 rule are indexed into `BRAIN_TEST_ZOEKT_INDEX_DIR` or removed from it (from `test-services.sh` only) |
+| `BRAIN_TEST_OPENSEARCH_SECURE_URL` | `https` base URL of the OpenSearch with its security plugin on (this and the next three from `test-services.sh` only) |
+| `BRAIN_TEST_OPENSEARCH_SECURE_CA_FILE` | PEM file of the synthetic CA that signed its certificate (`localhost`, `127.0.0.1`) |
+| `BRAIN_TEST_OPENSEARCH_SECURE_USERNAME` | Its user (`admin`) |
+| `BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE` | Path of a file holding that user's password; the password itself is never in a variable |
 
 Agent framework:
 
@@ -659,6 +1269,20 @@ skipped when the variable is unset. Keep the list in your own environment, never
 ```bash
 BRAIN_FORBIDDEN_TERMS="term1,term2" python3 -m pytest scripts/agents/tests -q
 ```
+
+## Console page (M13-9)
+
+The operator console's page is static files in `src/brain/console/` (no Python, no build step). Its tests in `tests/console/` drive the Chrome of
+the machine through `--remote-debugging-pipe` with the standard library only, against a stub of the API on `127.0.0.1`. They need no service.
+
+```bash
+uv run pytest tests/console                  # about 4 minutes; skipped without Chrome locally, failed in CI
+BRAIN_TEST_CHROME=/path/to/chrome uv run pytest tests/console   # a Chrome or Chromium that is not on PATH
+uv run python -m tests.console.serve         # open the page against the stub: prints its address and a synthetic token
+```
+
+`tests/console/contract/` holds one example per answer of the console API (`docs/work/M13-9.md`, decisions 23 and 24), and
+`tests.console.contract_check.problems(request, status, body)` checks an answer against that contract. M13-5 and M13-6 run it on their real answers.
 
 ## Queue maintenance (M12-9)
 

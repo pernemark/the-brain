@@ -56,9 +56,27 @@ class ScopeMismatch(_Fixed):
     text = SCOPE_MISMATCH
 
 
+REPOSITORY_GONE = "the record of a listed GitHub repository is gone"
+REPOSITORY_DENIED = "the record of a listed GitHub repository is denied"
 MIRROR_MOVED = "a GitHub repository no longer answers to the name its mirror was fetched from"
 MIRROR_NOT_READY = "the Git mirror of a GitHub repository is not there yet"
-REVISION_MISMATCH = "a GitHub file is not at the revision its listing gave"
+REVISION_MISMATCH = "a GitHub item is not at the revision its listing gave"
+
+
+class RepositoryGone(_Fixed):
+    """A repository of the inventory whose own record, ``GET /repositories/{id}``, answered 404 or
+    410 in this call (``docs/work/M05-19.md`` decision 1). ``changes`` passes over the repository
+    and ``discover`` leaves its items out, so it never leaves the connector."""
+
+    text = REPOSITORY_GONE
+
+
+class RepositoryDenied(_Fixed):
+    """A repository of the inventory whose own record answered 403 twice in this call while its
+    organisation answered (``docs/work/M05-23.md`` decision 1). ``changes`` passes over it and
+    ``discover`` lists what the catalog holds of it, so it never leaves the connector."""
+
+    text = REPOSITORY_DENIED
 
 
 class MirrorMoved(_Fixed):
@@ -75,8 +93,9 @@ class MirrorNotReady(_Fixed):
 
 
 class RevisionMismatch(_Fixed):
-    """The content read is not the blob of the item's revision (or the revision is not a
-    ``git:`` object id): the item is failed, never gone, and the next listing brings the
-    current revision (``docs/work/M05-4.md`` decision 10)."""
+    """A file's content is not the blob of the item's revision (or the revision is not a ``git:``
+    object id), or a repository's record does not have the access facts its revision states: the
+    item is failed, never gone, and the next listing brings the current revision
+    (``docs/work/M05-4.md`` decision 10, ``docs/work/M05-18.md`` decision 3)."""
 
     text = REVISION_MISMATCH

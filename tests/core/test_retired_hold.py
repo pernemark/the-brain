@@ -1,6 +1,7 @@
 """M12-13 criteria 1 to 7, 9 (the hold), 10 and 11: sync and reconcile leave a retired
 collection's items alone. Synthetic data only (``tests/core/retired_support.py``: made-up source
 and collection names, items with ``HELD-CANARY-<n>`` and ``LIVE-CANARY-<n>``); real PostgreSQL.
+The tests that name M12-15 belong to ``docs/work/M12-15.md`` (criteria 4 and 7).
 
 ``docs/work/M12-13.md`` lists the mutations each test catches. The only direct SQL writes are in
 :func:`test_missing_row_holds`, on a database of its own.
@@ -32,6 +33,7 @@ from tests.core.retired_support import (
     B2,
     LOOSE,
     NEW,
+    OTHER_SRC,
     HoldRig,
     ext,
     hold_rig,
@@ -278,6 +280,41 @@ async def test_renamed_items_are_new_content(hold: HoldRig) -> None:
     assert await hold.seen_by(renamed) == ALL
 
 
+async def test_deleted_item_named_elsewhere_stays_deleted(hold: HoldRig) -> None:
+    """M12-15 criterion 7: a restore would move the item out of the retired collection."""
+    collection = await hold.collection_id("A")
+    hold.rig.backend.delete(A1)
+    await hold.rig.sync()
+    await hold.retire()
+    before = await hold.contents([A1])
+    hold.add(A1, "B", "public")
+    for run in (hold.rig.sync, hold.rig.reconcile):
+        hold.forget_reads()
+        await run()
+        assert A1 not in hold.reads()
+        assert await hold.deleted(A1)
+        assert await hold.stored_in(A1) == collection
+        assert await hold.contents([A1]) == before
+        await assert_held(hold, A1)
+
+
+async def test_retired_namesake_in_another_source_holds_nothing(hold: HoldRig) -> None:
+    """M12-15 criterion 7: the other source's ``A`` is retired, this one's is not."""
+    async with await hold.connect() as conn:
+        other = await collection_states.find(conn, OTHER_SRC, "A")
+        assert other is not None
+        assert await collection_states.retire(conn, other.id) is not None
+    for run in (hold.rig.sync, hold.rig.reconcile):
+        revision = hold.edit(A1, f"edited for {run.__name__}")
+        if run == hold.rig.reconcile:
+            hold.rig.backend.events.pop()  # only the reconcile sees it
+        await run()
+        counts = await hold.counts()
+        assert (counts["changed"], "retired" in counts) == (1, False)
+        assert await hold.rig.current_revision(A1) == (revision, "fetched")
+        assert await hold.seen_by(A1) == ALL
+
+
 # ---- criterion 6: a retire or reinstate while the engine works ----------------------------------
 
 
@@ -350,6 +387,29 @@ async def test_retire_during_write_reconcile_checks_again(hold: HoldRig) -> None
     assert (await hold.counts())["retired"] == 3
 
 
+async def test_retire_during_write_reconcile_waits_for_the_retire(hold: HoldRig) -> None:
+    """M12-15 criterion 7: the check in ``write_unit`` waits for an uncommitted retire."""
+    collection = await hold.collection_id("A")
+    before = await hold.contents(A_ITEMS)
+    hold.quietly(lambda: hold.edit(A1))
+    pause = Pause()
+    hold.connector.hooks["permissions_read"] = pause
+    task = asyncio.create_task(hold.rig.reconcile())
+    await asyncio.wait_for(pause.reached.wait(), 20)
+    try:
+        async with await hold.connect() as conn, conn.transaction():
+            assert await collection_states.retire(conn, collection) is not None
+            pause.release()
+            await hold.wait_for_blocked("FROM collections%FOR NO KEY UPDATE")
+            assert not task.done()
+    finally:
+        pause.release()
+    await asyncio.wait_for(task, 20)
+    assert hold.connector.fetched == [A1]  # read before the retire, and not written
+    assert await hold.contents(A_ITEMS) == before
+    assert (await hold.counts())["retired"] == 2
+
+
 async def test_retire_during_write_gone_item_is_deleted(hold: HoldRig) -> None:
     """Reconcile's own fetch found the item gone before the retire: an observed deletion (D13)."""
     collection = await hold.collection_id("A")
@@ -387,6 +447,19 @@ async def test_retire_during_write_reinstated_before_the_write(hold: HoldRig) ->
 
 
 # ---- criterion 7: after a reinstate -------------------------------------------------------------
+
+
+async def test_reinstate_then_reconcile_moves(hold: HoldRig) -> None:
+    """M12-15 criterion 4: a held move with nothing else changed is applied after a reinstate."""
+    await hold.retire()
+    hold.relist(A1, "B")
+    await hold.rig.reconcile()
+    assert await hold.stored_in(A1) == await hold.collection_id("A")
+    await assert_held(hold, A1)
+    await hold.reinstate()
+    await hold.rig.reconcile()
+    assert await hold.stored_in(A1) == await hold.collection_id("B")
+    assert await hold.seen_by(A1) == ALL
 
 
 async def test_reinstate_then_reconcile_repairs(hold: HoldRig) -> None:

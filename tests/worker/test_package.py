@@ -21,6 +21,10 @@ FILES = (
     "connectors.py",
     "registry.py",
     "rebuild_index.py",
+    "command_output.py",
+    "reindex.py",
+    "onboard.py",
+    "console.py",
 )
 
 

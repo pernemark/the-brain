@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import pytest
 
-from brain.connectors.github import CHANGES_PER_BATCH, changes_pass, pass_policy
+from brain.connectors.github import CHANGES_PER_BATCH, change_keys, changes_pass, pass_policy
 from brain.connectors.github import git_path_policy as paths
 from brain.core.connector_api import (
     MAX_KEY_BYTES,
@@ -147,7 +147,8 @@ async def test_one_lookup_with_exactly_the_git_ids(tmp_path: Path) -> None:
     listed = await built.connector.changes(source, first.next_checkpoint)
     git_ids = [c.external_id for c in listed.changes if is_git(c)]
     assert len(listed.changes) > len(git_ids) == 3  # two threads share the batch
-    assert view.lookups[1:] == [tuple(git_ids)]
+    ids = tuple(c.external_id for c in listed.changes)
+    assert view.lookups[1:] == [ids]  # the Git ids and the threads' (M05-17)
     assert all(c.change_key.startswith("gh2:") for c in listed.changes if is_git(c))
 
 
@@ -158,7 +159,10 @@ async def test_no_lookup_of_threads_without_git_changes(tmp_path: Path) -> None:
     view = Counting()
     batches = await drain(built.connector, viewed(built.source, view))
     changes = [c for batch in batches for c in batch.changes]
-    assert view.lookups == [(f"repo/{REPO}",)]  # the repository change's (M05-16)
+    assert view.lookups == [  # the repository change's (M05-16), then the threads' (M05-17)
+        (f"repo/{REPO}",),
+        (f"repo/{REPO}/issue/1", f"repo/{REPO}/pull/2"),
+    ]
     assert [c.external_id for c in changes] == [
         f"repo/{REPO}",
         f"repo/{REPO}/issue/1",
@@ -191,7 +195,7 @@ async def test_a_repeated_id_chains_to_the_first(tmp_path: Path) -> None:
     source_id = uuid4()
     one = Change("deleted", "repo/1/file/a", "gh1:one")
     two = Change("deleted", "repo/1/file/a", "gh1:two")
-    chained = await changes_pass.chain_keys(KnownItems(source_id, view), [one, two], [0, 1])
+    chained = await change_keys.chain_keys(KnownItems(source_id, view), [one, two], [0, 1])
     first = expected("gh1:one", None)
     assert [c.change_key for c in chained] == [first, expected("gh1:two", first)]
     assert view.lookups == [("repo/1/file/a",)]

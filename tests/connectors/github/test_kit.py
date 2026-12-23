@@ -52,8 +52,9 @@ def _mirrors(tmp_path: Path) -> Path:
 async def test_kit_token_mode(world: World, tmp_path: Path) -> None:
     transport = OrgTransport(world.model)
     built = source(transport, world.remotes, _mirrors(tmp_path), token_settings(), Reads().reader())
-    report = await run_contract(github.factory, scenario(world, built))
+    report = await run_contract(github.factory, scenario(world, built, transport=transport))
     assert report.steps == len(PLANS)
+    assert report.rate_limited == 4
     assert report.left_deleted >= 1
     assert report.too_large >= 1
     assert report.permission_unknown >= 1
@@ -146,12 +147,14 @@ async def test_kit_app_mode(world: World, tmp_path: Path) -> None:
         return made[-1]
 
     with captured_logs() as logs:
-        report = await run_contract(make, scenario(world, built, APP_PLANS))
+        report = await run_contract(make, scenario(world, built, APP_PLANS, transport=transport))
+    assert report.rate_limited == 4
     assert report.left_deleted >= 1
     assert report.too_large >= 1
     assert report.fetched > 0
     posts = [hop for hop in transport.sent if hop.method == "POST"]
-    assert len(posts) == len(world.model.minted) == len(used)  # one per instance
+    # one per instance, and one for each of the four calls that the limit refused
+    assert len(posts) - report.rate_limited == len(world.model.minted) == len(used)
     assert len(transport.sent) > 5 * len(posts)  # not one per call
     text = " ".join(seen) + logs.getvalue()
     assert not [token for token in world.model.minted if token in text]

@@ -1,0 +1,222 @@
+"""The SQL of the code index: the live files of a repository, and the manifest that says which
+asset revision each file of a snapshot is (``docs/work/M08-5.md`` decision 4).
+
+Nothing here decides access. A file is mapped only by the whole key ``(source, repository,
+snapshot, path)``. Except where a function says that it runs in the caller's transaction, each is
+one short transaction of its own.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+from uuid import UUID
+
+import psycopg
+
+from brain.search import code_items_policy as items
+from brain.search.code_items_policy import CodeFile
+
+Conn = psycopg.AsyncConnection[Any]
+
+KEPT_SNAPSHOTS: Final = 2
+_CURRENT = (
+    "FROM assets a JOIN asset_revisions r ON r.id = a.current_revision_id AND r.asset_id = a.id "
+    "AND r.crawl_status = 'fetched' "
+)
+_LIVE = "WHERE a.source_id = %(source)s AND a.deleted_at IS NULL "
+_REPOSITORIES = (
+    "SELECT DISTINCT 'r' || split_part(a.external_id, '/', 2) "
+    f"{_CURRENT}{_LIVE} AND a.external_id ~ '^repo/[1-9][0-9]{{0,18}}/file/' "
+    "UNION SELECT repo_key FROM code_index_snapshots WHERE source_id = %(source)s"
+)
+_FILES = (
+    "SELECT a.external_id, r.source_revision, a.id, r.id, o.size "
+    f"{_CURRENT}LEFT JOIN content_objects o ON o.content_hash = r.content_hash "
+    f"{_LIVE} AND starts_with(a.external_id, %(prefix)s)"
+)
+_NEWEST = (
+    "SELECT snapshot FROM code_index_snapshots WHERE source_id = %s AND repo_key = %s "
+    "ORDER BY created_at DESC, snapshot LIMIT 1"
+)
+_NEWEST_EACH = (
+    "SELECT DISTINCT ON (repo_key) repo_key, snapshot, files FROM code_index_snapshots "
+    "WHERE source_id = %s ORDER BY repo_key, created_at DESC, snapshot"
+)
+_INDEXED = (
+    "SELECT DISTINCT source_id, repo_key FROM code_index_snapshots "
+    "WHERE source_id = ANY(%s::uuid[])"
+)
+_ROWS = (
+    "SELECT path, asset_id, revision_id FROM code_index_files "
+    "WHERE source_id = %s AND repo_key = %s AND snapshot = %s"
+)
+_UPSERT = (
+    "INSERT INTO code_index_snapshots (source_id, repo_key, snapshot, created_at, files) "
+    "VALUES (%s, %s, %s, clock_timestamp(), %s) ON CONFLICT (source_id, repo_key, snapshot) "
+    "DO UPDATE SET created_at = excluded.created_at"
+)
+_FORGET = "DELETE FROM code_index_files WHERE source_id = %s AND repo_key = %s AND snapshot = %s"
+_INSERT = (
+    "INSERT INTO code_index_files (source_id, repo_key, snapshot, path, asset_id, revision_id) "
+    "SELECT %s, %s, %s, f.path, f.asset_id, f.revision_id "
+    "FROM unnest(%s::text[], %s::uuid[], %s::uuid[]) AS f (path, asset_id, revision_id)"
+)
+_RETAIN = (
+    "DELETE FROM code_index_snapshots WHERE source_id = %(source)s AND repo_key = %(repo)s "
+    "AND snapshot NOT IN (SELECT snapshot FROM code_index_snapshots "
+    "WHERE source_id = %(source)s AND repo_key = %(repo)s "
+    "ORDER BY created_at DESC, snapshot LIMIT %(kept)s)"
+)
+_SERVED = (
+    "SELECT k.source_id, k.repo_key, k.snapshot, s.files, f.path, f.asset_id, f.revision_id, "
+    "a.current_revision_id "
+    "FROM unnest(%s::uuid[], %s::text[], %s::char(64)[]) AS k (source_id, repo_key, snapshot) "
+    "JOIN code_index_snapshots s ON s.source_id = k.source_id AND s.repo_key = k.repo_key "
+    "AND s.snapshot = k.snapshot "
+    "JOIN code_index_files f ON f.source_id = k.source_id AND f.repo_key = k.repo_key "
+    "AND f.snapshot = k.snapshot "
+    "JOIN assets a ON a.id = f.asset_id"
+)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SnapshotKey:
+    """One snapshot of one repository."""
+
+    source_id: UUID
+    repo_key: str
+    snapshot: str
+
+    def __repr__(self) -> str:
+        return "<SnapshotKey>"
+
+
+@dataclass(frozen=True, slots=True)
+class Row:
+    """One archived file: its asset, the revision archived, and the asset's current revision."""
+
+    asset_id: UUID
+    archived: UUID
+    current: UUID | None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Manifest:
+    """What the archive of a snapshot held: each path that still has a row, and the number of
+    files archived."""
+
+    files: int
+    rows: dict[str, Row]
+
+    def __repr__(self) -> str:
+        return "<Manifest>"
+
+
+async def repositories(conn: Conn, source_id: UUID) -> set[str]:
+    """The repositories of the source with a live file or a manifest."""
+    async with conn.transaction():
+        cursor = await conn.execute(_REPOSITORIES.encode(), {"source": source_id})
+        return {str(row[0]) for row in await cursor.fetchall()}
+
+
+async def newest(conn: Conn, source_id: UUID) -> dict[str, tuple[str, int]]:
+    """By repository of the source, its newest manifest: the snapshot and the number of files."""
+    async with conn.transaction():
+        cursor = await conn.execute(_NEWEST_EACH.encode(), (source_id,))
+        return {str(row[0]): (str(row[1]), int(row[2])) for row in await cursor.fetchall()}
+
+
+async def indexed(conn: Conn, sources: Collection[str]) -> list[tuple[UUID, str]]:
+    """The repositories of ``sources`` that have a manifest. Reads on the given connection only."""
+    cursor = await conn.execute(_INDEXED.encode(), (list(sources),))
+    return [(UUID(str(row[0])), str(row[1])) for row in await cursor.fetchall()]
+
+
+async def live_files(conn: Conn, source_id: UUID, repo_key: str) -> list[CodeFile]:
+    """The files of the repository that can be indexed, in path order: live assets whose current
+    revision is fetched and names a blob, with a path an archive may hold."""
+    prefix = f"repo/{repo_key.removeprefix('r')}/file/"
+    async with conn.transaction():
+        cursor = await conn.execute(_FILES.encode(), {"source": source_id, "prefix": prefix})
+        rows = await cursor.fetchall()
+    found: list[CodeFile] = []
+    for external_id, revision, asset_id, revision_id, size in rows:
+        code = items.code_id(items.CONNECTOR_TYPE, external_id, revision)
+        name = None if code is None else items.archive_name(code.path)
+        if code is None or name is None:
+            continue
+        ids = UUID(str(asset_id)), UUID(str(revision_id))
+        found.append(CodeFile(code.escaped, name, code.blob_sha, *ids, size))
+    return items.in_order(found)
+
+
+async def is_newest(
+    conn: Conn, source_id: UUID, repo_key: str, snapshot: str, files: Sequence[CodeFile]
+) -> bool:
+    """Whether the newest manifest of the repository is ``snapshot`` and holds ``files``."""
+    async with conn.transaction():
+        newest = await (await conn.execute(_NEWEST.encode(), (source_id, repo_key))).fetchone()
+        if newest is None or newest[0] != snapshot:
+            return False
+        cursor = await conn.execute(_ROWS.encode(), (source_id, repo_key, snapshot))
+        rows = {(row[0], UUID(str(row[1])), UUID(str(row[2]))) for row in await cursor.fetchall()}
+    return rows == {(file.escaped, file.asset_id, file.revision_id) for file in files}
+
+
+async def hold_source(conn: Conn, source_id: UUID) -> bool:
+    """In the caller's transaction: hold the enabled source against its purge (M12-6) until the
+    transaction ends. False when it is gone or disabled."""
+    cursor = await conn.execute(
+        "SELECT 1 FROM sources WHERE id = %s AND enabled FOR KEY SHARE", (source_id,)
+    )
+    return await cursor.fetchone() is not None
+
+
+async def write(
+    conn: Conn, source_id: UUID, repo_key: str, snapshot: str, files: Sequence[CodeFile]
+) -> None:
+    """In the caller's transaction: make ``snapshot``, with ``files``, the newest manifest of the
+    repository, and delete all but the two newest."""
+    key = (source_id, repo_key, snapshot)
+    await conn.execute(_UPSERT.encode(), (*key, len(files)))
+    await conn.execute(_FORGET.encode(), key)
+    columns = (
+        [file.escaped for file in files],
+        [file.asset_id for file in files],
+        [file.revision_id for file in files],
+    )
+    await conn.execute(_INSERT.encode(), (*key, *columns))
+    kept = {"source": source_id, "repo": repo_key, "kept": KEPT_SNAPSHOTS}
+    await conn.execute(_RETAIN.encode(), kept)
+
+
+async def forget(conn: Conn, source_id: UUID, repo_key: str) -> None:
+    """In the caller's transaction: delete every manifest of the repository."""
+    await conn.execute(
+        "DELETE FROM code_index_snapshots WHERE source_id = %s AND repo_key = %s",
+        (source_id, repo_key),
+    )
+
+
+async def served(conn: Conn, keys: Sequence[SnapshotKey]) -> dict[SnapshotKey, Manifest]:
+    """The manifests of exactly these snapshots, by path as the archive names it. One that does
+    not exist, or lost every row, is left out. Reads on the given connection only."""
+    if not keys:
+        return {}
+    columns = (
+        [key.source_id for key in keys],
+        [key.repo_key for key in keys],
+        [key.snapshot for key in keys],
+    )
+    cursor = await conn.execute(_SERVED.encode(), columns)
+    found: dict[SnapshotKey, Manifest] = {}
+    async for source_id, repo_key, snapshot, files, path, asset_id, archived, now in cursor:
+        key = SnapshotKey(UUID(str(source_id)), repo_key, snapshot)
+        manifest = found.setdefault(key, Manifest(files, {}))
+        name = items.name_of(path)
+        if name is not None:
+            current = None if now is None else UUID(str(now))
+            manifest.rows[name] = Row(UUID(str(asset_id)), UUID(str(archived)), current)
+    return found

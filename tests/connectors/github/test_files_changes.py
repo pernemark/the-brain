@@ -40,6 +40,7 @@ from brain.core.connector_api import (
     ItemGone,
     MirrorFailed,
     MirrorStore,
+    PermissionUnknown,
     Registry,
     Source,
 )
@@ -66,6 +67,7 @@ from tests.connectors.github.sync_support import (
     org_object,
     org_url,
     record,
+    repo_url,
     repos_url,
 )
 from tests.connectors.github.thread_support import issue, pull, threads
@@ -441,12 +443,10 @@ async def test_resume_in_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     recorder.install(monkeypatch)
     built = rig(tmp_path, [record(1001)], uuid4())
     batches = await drain(built.connector, built.source)
-    assert [len(batch.changes) for batch in batches] == [1, 500, 500, 202]
-    assert [batch.complete for batch in batches] == [False, False, False, True]
+    assert [len(batch.changes) for batch in batches] == [1, *[100] * 12, 2]
+    assert [batch.complete for batch in batches] == [False] * 13 + [True]
     assert [batch.next_checkpoint.value for batch in batches] == [
-        f"v3:git:1001:-:{head}:0",
-        f"v3:git:1001:-:{head}:500",
-        f"v3:git:1001:-:{head}:1000",
+        *(f"v3:git:1001:-:{head}:{done}" for done in range(0, 1201, 100)),
         "v3:start",
     ]
     assert recorder.keys() == ["r1001"]
@@ -465,8 +465,7 @@ async def test_resume_deleted_branch(tmp_path: Path) -> None:
     _bare(path, "update-ref", "-d", "refs/heads/main")
     batches = await drain(built.connector, built.source)
     assert [batch.next_checkpoint.value for batch in batches] == [
-        f"v3:git:1001:{old}:-:0",
-        f"v3:git:1001:{old}:-:500",
+        *(f"v3:git:1001:{old}:-:{done}" for done in range(0, 700, 100)),
         "v3:start",
     ]
     deleted = [c.external_id for c in flat(batches) if c.kind == "deleted"]
@@ -553,10 +552,15 @@ async def test_resume_after_lost_commit(tmp_path: Path, monkeypatch: pytest.Monk
     await built.store.remove("r1001")
     recorder = SyncRecorder()
     recorder.install(monkeypatch)
-    batches = await drain(built.connector, built.source, f"v3:git:1001:{old}:{new}:1")
+    # the Git part is over for this pass (M05-19 decision 4)
+    (rest,) = await drain(built.connector, built.source, f"v3:git:1001:{old}:{new}:1")
+    assert not rest.changes
+    assert recorder.keys() == []
+    batches = await drain(built.connector, built.source)  # the next pass
     assert recorder.keys() == ["r1001"]
     assert batches[0].next_checkpoint == Checkpoint(f"v3:git:1001:-:{new}:0")
     assert summary(flat(batches)) == [
+        ("added", "repo/1001"),
         ("added", fid(1001, b"a.md")),
         ("added", fid(1001, b"b.md")),
         ("added", f"repo/1001/commit/{old}"),
@@ -909,7 +913,8 @@ def _org_of(values: list[dict[str, Any]], times: int) -> list[Exchange]:
 
 async def test_one_sync_per_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Decision 3: a synthetic organisation of 120 repositories takes at least 120 batches per
-    pass, and every batch reads the inventory (the organisation and its two listing pages)."""
+    pass. The inventory (the organisation and its two listing pages) is read once (M05-20
+    criterion 1), and the entry of every repository but the first is confirmed."""
     count = 120
     await repository(tmp_path / "shared.git", [{b"a.md": b"a\n"}])
     values = [record(n) for n in range(1001, 1001 + count)]
@@ -930,7 +935,10 @@ async def test_one_sync_per_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert len(batches) == count + 1 >= count
     asked = built.urls()
     inventory = [url for url in asked if url == org_url() or url.startswith(repos_url())]
-    assert len(inventory) == len(batches) * 3 == 363
+    assert len(inventory) == 3
+    records = [url for url in asked if url in {repo_url(value["id"]) for value in values}]
+    assert len(records) == (count - 1) + count  # the confirmations and the checks
+    assert len(asked) == 482 == len(inventory) + len(records) + 2 * count
     assert len(set(checked)) == count
 
 
@@ -980,7 +988,8 @@ async def test_digest_kept_when_present(tmp_path: Path) -> None:
 
 async def test_symlink_turn_is_gone_everywhere(tmp_path: Path) -> None:
     """A usable path that turns into a symlink is still ``deleted``, and ``fetch`` and
-    ``permissions`` both answer ``ItemGone`` for it."""
+    ``permissions`` both answer ``ItemGone`` for it. The deletion's own ref has no revision: it
+    gets no evidence either (M05-23)."""
     path = tmp_path / "1001.git"
     await repository(path, [{b"x.md": b"x\n", b"a.md": b"a\n"}])
     built = rig(tmp_path, [record(1001)], uuid4())
@@ -990,8 +999,8 @@ async def test_symlink_turn_is_gone_everywhere(tmp_path: Path) -> None:
     changes = flat(await drain(built.connector, built.source))
     (deleted,) = [change for change in changes if change.external_id == fid(1001, b"x.md")]
     assert deleted.kind == "deleted"
-    for ref in (deleted.ref, added.ref):
+    for ref, refusal in ((deleted.ref, PermissionUnknown), (added.ref, ItemGone)):
         with pytest.raises(ItemGone):
             await built.connector.fetch(built.source, ref)
-        with pytest.raises(ItemGone):
+        with pytest.raises(refusal):
             await built.connector.permissions(built.source, ref)

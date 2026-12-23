@@ -6,7 +6,8 @@ checkpoint row is locked. What happens to a change:
 * a key already logged on the asset is a replay: nothing is read or written (D8), counted
   ``replayed``;
 * ``deleted`` is applied (an observed deletion is never skipped, D13); so is ``ItemGone`` from
-  ``fetch``, under the key ``gone:<change_key>``, derived from the event so a replay is a no-op;
+  ``fetch``, under a key derived from the event (see ``ingest_writes.gone_key``): a replay is a
+  no-op, but an item found gone again after a restore is deleted again (M12-16);
 * any other kind: ``fetch`` (stored with ``put``), then ``permissions()`` whatever ``fetch`` did
   (a revocation is never missed because the content could not be read), then in the item's savepoint
   the collection, ``apply_change`` with the revision and the evidence of that read (also for an
@@ -16,16 +17,15 @@ checkpoint row is locked. What happens to a change:
   carries a source revision, and ``error`` evidence (none on a deleted asset).
 
 Coverage (M02-6): the item's coverage events are written in the same savepoint as the catalog
-change that causes them, only when the change was applied: a replayed key (also a replayed
-``gone:<key>``, which finds its key logged and applies nothing) and an ``ignored`` change cause no
-transition; a deletion removes the row; the failure record gives ``failed`` with its reason code.
+change that causes them, only when the change was applied: a replayed key (also that of an
+``ItemGone`` already applied) and an ``ignored`` change cause no transition; a deletion removes the
+row; the failure record gives ``failed`` with its reason code.
 The batch transaction, which holds the source's checkpoint lock, commits them with the checkpoint.
 
 ``ctx.identified`` names the item whose deletion or failure record is running: if either raises, the
 batch rolls back with its checkpoint and the engine writes ``error`` evidence for that item after
-the
-rollback (M02-8 9). Nothing else is caught here: a store error, a database error and cancellation
-all roll the batch back.
+the rollback (M02-8 9). Nothing else is caught here: a store error, a database error and
+cancellation all roll the batch back.
 
 A change the guard refused (its text failed the one predicate) goes to ``handle_refused``: a
 refused ``deleted`` is still applied and any other refused kind goes to the failure record, under
@@ -37,24 +37,29 @@ read nor written, refused or not, and is counted ``retired``; only its deletion 
 item of another collection that the source now names under a retired one gets ``error`` evidence
 and nothing else, so no older grant stays current.
 
+A rate limit in ``fetch`` or ``permissions()`` (``docs/work/M12-20.md`` decisions 3 and 4) is kept
+in ``ctx.limit``: the batch reads no more, and nothing is recorded for the item that met it. From
+there on a change that needs a read is left out, and every other entry gets what it gets above
+(a replay, a deletion, a failure record, a retired collection's hold), except that a deletion or a
+refused change of an item with an entry left out before it only hides the item
+(``ingest_writes.hide``). ``brain.core.ingest`` commits the batch without its checkpoint.
+
 Reason codes are class names or fixed codes, never exception text.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
-from uuid import UUID
 
 import psycopg
 
-from brain.core.catalog import assets, evidence, retired_reads, snapshot
+from brain.core.catalog import assets, snapshot
 from brain.core.catalog.errors import CatalogError
-from brain.core.connector_api import Change, CheckedConnector, Source
+from brain.core.connector_api import Change, RateLimited
 from brain.core.connector_refusals import RefusedChange
-from brain.core.content_store import ContentStore
 from brain.core.engine_counts import Counts
 from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
+from brain.core.ingest_writes import Context, delete, gone_key, hide, retired
 from brain.core.item_reads import GONE, Fetch, Read, fetch_item, read_permissions
 from brain.core.item_writes import (
     behind_source,
@@ -64,19 +69,8 @@ from brain.core.item_writes import (
     record_read,
     revision_for,
 )
-from brain.core.job_types import Clock, read_clock
+from brain.core.job_types import read_clock
 from brain.core.known_binding import BoundConnector, in_batch
-
-
-@dataclass
-class Context:
-    source_id: UUID
-    connector: CheckedConnector
-    source: Source
-    store: ContentStore
-    clock: Clock
-    counts: Counts
-    identified: str | None = None
 
 
 async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> None:
@@ -84,15 +78,31 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
         ctx.counts.add("replayed")
         return
     if change.kind == "deleted":
-        await _delete(ctx, conn, change.external_id, change.path, change.change_key)
+        if change.external_id in ctx.left_out:
+            await hide(ctx, conn, change.external_id)
+            return
+        await delete(ctx, conn, change.external_id, change.path, change.change_key)
         return
-    if await _retired(ctx, conn, change.external_id, change.collection_id):
+    if await retired(ctx, conn, change.external_id, change.collection_id):
         return
+    if ctx.limit is not None:
+        ctx.leave_out(change.external_id)
+        return
+    try:
+        await _read_and_apply(ctx, conn, change)
+    except RateLimited as error:  # only a read raises it, so nothing of the item is written
+        ctx.limit = error
+        ctx.leave_out(change.external_id)
+
+
+async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> None:
     connector = BoundConnector(ctx.connector, in_batch(conn))
-    fetch = await fetch_item(connector, ctx.source, change.ref, ctx.store)
+    fetch = await fetch_item(connector, ctx.source, change.ref, ctx.store, ctx.meter)
     if fetch.status == GONE:
         ctx.counts.add("gone")
-        await _delete(ctx, conn, change.external_id, change.path, f"gone:{change.change_key}")
+        ctx.identified = change.external_id  # before the key is read: a failure there hides it too
+        key = await gone_key(ctx, conn, change)
+        await delete(ctx, conn, change.external_id, change.path, key)
         return
     read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
     item = Counts()  # merged only when the item's savepoint committed
@@ -116,7 +126,8 @@ async def handle_refused(
     read and goes to the failure record with ``contract_violation``, no title, the change's path
     if it passed or else the stored asset's (no stored asset: no asset, counted ``refused``), and
     its collection only if its id passed. The record's ``error`` evidence hides a stored asset.
-    An item of a retired collection gets no failure record (see ``_retired``).
+    An item of a retired collection gets no failure record (see ``retired``), and one with an entry
+    left out before this one is only hidden (see ``hide``).
     """
     external_id, key = entry.external_id, entry.key
     if external_id is None or key is None:
@@ -125,10 +136,14 @@ async def handle_refused(
     if await snapshot.key_logged(conn, ctx.source_id, external_id, key):
         ctx.counts.add("replayed")
         return
-    if entry.kind == "deleted":
-        await _delete(ctx, conn, external_id, entry.path, key)
+    left_out = external_id in ctx.left_out
+    if entry.kind == "deleted" and not left_out:
+        await delete(ctx, conn, external_id, entry.path, key)
         return
-    if await _retired(ctx, conn, external_id, entry.collection_id):
+    if entry.kind != "deleted" and await retired(ctx, conn, external_id, entry.collection_id):
+        return
+    if left_out:
+        await hide(ctx, conn, external_id)
         return
     path = entry.path
     if path is None:
@@ -152,41 +167,6 @@ async def handle_refused(
     )
     ctx.identified = None
     ctx.counts.add("failed")
-
-
-async def _retired(
-    ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str, named: str | None
-) -> bool:
-    """Whether the item is left alone because a collection is retired: held, or hidden with
-    ``error`` evidence (M12-13 decisions 1 and 2). The collection rows stay locked until the batch
-    commits."""
-    hold = await retired_reads.hold_of(conn, ctx.source_id, external_id, named, lock=True)
-    if hold is None:
-        return False
-    if hold == retired_reads.HIDDEN:
-        ctx.identified = external_id
-        state = await snapshot.lock_asset(conn, ctx.source_id, external_id)
-        assert state is not None  # live under the checkpoint lock
-        await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))
-        ctx.identified = None
-    ctx.counts.add("retired")
-    return True
-
-
-async def _delete(
-    ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str, path: str | None, key: str
-) -> None:
-    ctx.identified = external_id
-    async with conn.transaction():
-        applied = await assets.apply_change(
-            conn, assets.Change(ctx.source_id, external_id, "deleted", key, path=path)
-        )
-        if applied.applied and applied.asset_id is not None:  # not a replayed key (D8)
-            await record_outcome(
-                conn, applied.asset_id, "deleted", "gone", None, read_clock(ctx.clock)
-            )
-    ctx.identified = None
-    ctx.counts.add(applied.kind if applied.kind is not None else "replayed")
 
 
 async def _apply(

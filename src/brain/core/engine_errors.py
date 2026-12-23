@@ -22,7 +22,8 @@ class BatchTooLarge(EngineError):
 
 
 class NoProgress(EngineError):
-    """The connector says it has more changes but returned none and the same checkpoint."""
+    """The connector said it has more changes and did not move the checkpoint, in two batches in a
+    row."""
 
     def __init__(self) -> None:
         super().__init__("the connector made no progress")

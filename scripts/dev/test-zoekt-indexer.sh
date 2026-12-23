@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests of scripts/zoekt-indexer/indexer.sh (M08-10 criteria 5 and 6), with a stub
+# Tests of scripts/zoekt-indexer/indexer.sh (M08-10 criteria 5 and 6, M08-14 criterion 10), with a stub
 # zoekt-archive-index and stub shard files in a temporary directory. No Docker; needs bash, a POSIX
 # sh (dash if installed, else sh; INDEXER_SHELL overrides), GNU or busybox coreutils and grep.
 # Every name and file here is synthetic. Run it as a non-root user: root passes every write check, and
@@ -31,7 +31,8 @@ fail() {
 ok() { echo "ok: $*"; }
 
 # The stub records each call (one argument per line) and prints a canary path on both streams,
-# which the indexer must never log.
+# which the indexer must never log. It writes STUB_SHARDS shards (default 1) into its -index
+# directory, then ends with STUB_RC, or is stopped by a signal with STUB_STOP=1.
 canary="canary-archive-path-$$/do-not-log"
 mkdir "$work/bin"
 cat >"$work/bin/zoekt-archive-index" <<'STUB'
@@ -42,6 +43,21 @@ cat >"$work/bin/zoekt-archive-index" <<'STUB'
 } >>"$STUB_LOG"
 echo "building shard for $STUB_CANARY"
 echo "warning in $STUB_CANARY" >&2
+prev=""
+for a in "$@"; do
+  case "$prev" in
+    -index) out="$a" ;;
+    -name) repo="$a" ;;
+  esac
+  prev="$a"
+done
+i=0
+while [ "$i" -lt "${STUB_SHARDS:-1}" ]; do
+  echo "new shard $i" >"$out/${repo}_v16.0000$i.zoekt"
+  : >"$out/${repo}_v16.0000$i.zoekt.123.tmp"
+  i=$((i + 1))
+done
+[ "${STUB_STOP:-}" != 1 ] || kill -TERM $$
 exit "${STUB_RC:-0}"
 STUB
 chmod 0755 "$work/bin/zoekt-archive-index"
@@ -70,6 +86,7 @@ new_case() {
 run() {
   rc=0
   (cd "$c" && env PATH="$work/bin:$PATH" STUB_LOG="$c/stub.log" STUB_RC="${STUB_RC:-0}" STUB_CANARY="$canary" \
+    STUB_SHARDS="${STUB_SHARDS:-1}" STUB_STOP="${STUB_STOP:-}" \
     ZOEKT_INDEXER_ALIVE="$c/alive" "$shell" "$indexer" "$@") >"$c/log" 2>&1 || rc=$?
   cat "$c/log" >>"$all_logs"
 }
@@ -86,14 +103,15 @@ arg:-disable_ctags
 arg:-name
 arg:$name
 arg:-branch
-arg:brain
+arg:$snap
 arg:-commit
 arg:$snap
 arg:-index
-arg:$index
+arg:$index/.staging
 arg:$spool/$name.$snap.tar"
 if [ "$rc" -eq 0 ] && [ "$(cat "$c/stub.log")" = "$expected" ] && [ ! -e "$spool/$name.$snap.tar" ] &&
-  has_log "indexed $name.$snap.tar" && [ -f "$c/alive" ]; then
+  has_log "indexed $name.$snap.tar" && [ -f "$c/alive" ] && [ -f "$index/${name}_v16.00000.zoekt" ] &&
+  [ ! -e "$index/.staging" ]; then
   ok "5.1 a valid .tar request is indexed once with exactly the decision 3 arguments, then deleted"
 else
   fail "5.1 a valid .tar request (rc=$rc, calls=$(calls))"
@@ -107,6 +125,113 @@ if [ "$rc" -eq 0 ] && [ "$(calls)" -eq 1 ] && [ ! -e "$spool/$name.$snap.tar" ] 
   ok "5.2 a failed index still deletes the request and logs index_failed"
 else
   fail "5.2 a failed index (rc=$rc, calls=$(calls))"
+fi
+
+# --- M08-14 10: the indexer publishes the shards itself ----------------------------------------
+# listing <dir>: every entry of the index with the checksum of each file.
+listing() { (cd "$1" && find . | sort && find . -type f -exec cksum {} + | sort); }
+gapped() { # gapped <dir>: old shards of the name, one behind a gap, with .meta and .tmp; neighbours
+  local f
+  for f in "${name}_v16.00000.zoekt" "${name}_v16.00000.zoekt.meta" "${name}_v16.00003.zoekt" \
+    "${name}_v16.00003.zoekt.meta" "${name}_v16.00001.zoekt.9.tmp" "${name}_v15.00000.zoekt" \
+    "${name2}_v16.00000.zoekt" "${name2}_v16.00000.zoekt.meta" "${other}_v16.00000.zoekt"; do
+    echo "old $f" >"$1/$f"
+  done
+}
+entries() { (cd "$1" && find . -mindepth 1 | sed 's|^\./||' | sort | tr '\n' ' '); }
+request() { printf 'synthetic archive\n' >"$spool/$name.$snap.tar"; }
+
+new_case
+gapped "$index"
+request
+STUB_SHARDS=2 run --once "$spool" "$index"
+wanted="$(printf '%s\n' "${name}_v16.00000.zoekt" "${name}_v16.00001.zoekt" "${name2}_v16.00000.zoekt" \
+  "${name2}_v16.00000.zoekt.meta" "${other}_v16.00000.zoekt" | sort | tr '\n' ' ')"
+if [ "$rc" -eq 0 ] && [ "$(entries "$index")" = "$wanted" ] &&
+  [ "$(cat "$index/${name}_v16.00000.zoekt")" = "new shard 0" ] && has_log "indexed $name.$snap.tar" &&
+  [ -z "$(ls -A "$spool")" ]; then
+  ok "10 the new shards are in place; old ones, also behind a gap, .meta and .tmp are gone"
+else
+  fail "10 publishing (rc=$rc, index: $(entries "$index"))"
+fi
+
+# untouched <what> <log line>: the index is byte-identical, no .staging is left, the request is gone.
+untouched() {
+  if [ "$rc" -eq 0 ] && [ "$(calls)" -eq 1 ] && [ "$(listing "$index")" = "$before" ] &&
+    [ -z "$(ls -A "$spool")" ] && has_log "$2"; then
+    ok "10 the index is byte-identical: $1"
+  else
+    fail "10 $1 (rc=$rc, index: $(entries "$index"))"
+  fi
+}
+for how in fails stopped nothing; do
+  new_case
+  gapped "$index"
+  request
+  before="$(listing "$index")"
+  case "$how" in
+    fails) STUB_RC=3 run --once "$spool" "$index" ;;
+    stopped) STUB_STOP=1 run --once "$spool" "$index" ;;
+    nothing) STUB_SHARDS=0 run --once "$spool" "$index" ;;
+  esac
+  untouched "the tool $how" "index_failed $name.$snap.tar"
+done
+
+new_case
+gapped "$index"
+rm -- "$index/${name}_v16.00000.zoekt"
+mkdir "$index/${name}_v16.00000.zoekt"
+request
+before="$(listing "$index")"
+run --once "$spool" "$index"
+untouched "a rename that fails ends as index_failed" "index_failed $name.$snap.tar status=publish"
+
+new_case
+mkdir "$index/${name}_v16.00007.zoekt"
+: >"$index/${name}_v16.00007.zoekt/inner"
+request
+run --once "$spool" "$index"
+if [ "$rc" -eq 0 ] && has_log "index_failed $name.$snap.tar status=publish" && [ ! -e "$index/.staging" ]; then
+  ok "10 a deletion that fails ends as index_failed"
+else
+  fail "10 a failing deletion (rc=$rc)"
+fi
+
+new_case
+mkdir "$index/.staging"
+echo stale >"$index/.staging/${name}_v16.00005.zoekt"
+request
+run --once "$spool" "$index"
+if [ "$rc" -eq 0 ] && [ "$(entries "$index")" = "${name}_v16.00000.zoekt " ] && has_log "indexed $name.$snap.tar"; then
+  ok "10 a left-over .staging directory is emptied before use and removed"
+else
+  fail "10 a left-over .staging (rc=$rc, index: $(entries "$index"))"
+fi
+
+new_case
+mkdir "$c/elsewhere"
+echo outside >"$c/elsewhere/${name}_v16.00005.zoekt"
+ln -s "$c/elsewhere" "$index/.staging"
+before="$(listing "$c/elsewhere")"
+request
+run --once "$spool" "$index"
+if [ "$rc" -eq 0 ] && [ "$(entries "$index")" = "${name}_v16.00000.zoekt " ] &&
+  [ "$(listing "$c/elsewhere")" = "$before" ] && has_log "indexed $name.$snap.tar"; then
+  ok "10 a link named .staging is removed, never followed"
+else
+  fail "10 a .staging link (rc=$rc, index: $(entries "$index"))"
+fi
+
+new_case
+gapped "$index"
+: >"$spool/$name.delete"
+run --once "$spool" "$index"
+wanted="$(printf '%s\n' "${name2}_v16.00000.zoekt" "${name2}_v16.00000.zoekt.meta" "${other}_v16.00000.zoekt" |
+  sort | tr '\n' ' ')"
+if [ "$rc" -eq 0 ] && [ "$(entries "$index")" = "$wanted" ] && has_log "removed $name.delete"; then
+  ok "10 a .delete removes shards behind a gap, .meta and .tmp"
+else
+  fail "10 .delete behind a gap (rc=$rc, index: $(entries "$index"))"
 fi
 
 # --- 5.3 a .delete request --------------------------------------------------------------------
@@ -168,7 +293,7 @@ touch -d @1700000000 "$spool/$name.delete"
 run --once "$spool" "$index"
 if [ "$rc" -eq 0 ] && [ "$(calls)" -eq 1 ] && grep -qx "arg:$spool/$name.$snap.tar" "$c/stub.log" &&
   [ -e "$index/${name}_v16.00000.zoekt" ] && [ -z "$(ls -A "$spool")" ]; then
-  ok "5.4 a .delete older than a .tar: the archive is indexed, no shard removed, both files gone"
+  ok "5.4 a .delete older than a .tar: the archive is indexed and not removed, both files gone"
 else
   fail "5.4 .delete older than .tar (rc=$rc, calls=$(calls))"
 fi

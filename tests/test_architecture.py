@@ -868,9 +868,10 @@ def reaches_the_view_class(node: ast.AST, bound: dict[str, str]) -> bool:
 
 
 # M08-1 criterion 14: the embeddings wire format lives in one module and the HTTP adapter is built
-# only by the composition root (`worker/`), the readiness registration, the local stand-in and
-# `evaluation/embedding_main.py` (M11-5). The `evaluation` row of the package table does not lift
-# this rule: `evaluation` may import `core`, but the adapter is named only in these paths.
+# only by the composition root (`worker/`), the readiness registration, the local stand-in,
+# `evaluation/embedding_main.py` (M11-5) and `api/search_engines.py` (M10-3). The `evaluation` row
+# of the package table does not lift this rule: `evaluation` may import `core`, but the adapter is
+# named only in these paths.
 WIRE_LITERAL = "v1/embeddings"
 WIRE_MODULES = ("brain.core.http_embedder", "brain.core.embeddings_wire")
 WIRE_LITERAL_PATHS = (("core", "embeddings_wire.py"), ("testing", "embeddings_stand_in.py"))
@@ -880,6 +881,7 @@ WIRE_IMPORT_PATHS = (
     ("core", "health.py"),
     ("testing", "embeddings_stand_in.py"),
     ("evaluation", "embedding_main.py"),  # M11-5: the one entry point that builds the adapter
+    ("api", "search_engines.py"),  # M10-3: the read API's own query embedder
 )
 
 
@@ -1150,6 +1152,7 @@ BINDINGS_TABLE = "source_secret_bindings"
 BINDINGS_PATH = ("core", "catalog", "secret_bindings.py")
 BINDINGS_WRITERS = ("brain.operations", "brain.testing")  # M12-8's package, ahead of it
 BINDINGS_READER = "brain.core.engine_source"  # may import `get` only
+BINDINGS_REMOVER = "brain.core.catalog.source_removal"  # of the writers, `unbind` only (M13-4)
 BINDINGS_BARRED = ("brain.api", "brain.permissions", "brain.extraction", "brain.connectors")
 BINDINGS_WRITES = ("bind", "unbind")
 BINDINGS_STRING = re.compile(r"[\w.]*secret_bindings[\w.]*")
@@ -1173,6 +1176,8 @@ def binding_import_problem(module: str, ref: str) -> str | None:
         return f"imports {ref}"
     if module == BINDINGS_READER:
         return None if ref == f"{BINDINGS_MODULE}.get" else f"imports {ref} (only get)"
+    if module == BINDINGS_REMOVER and ref == f"{BINDINGS_MODULE}.unbind":
+        return None
     if ref == BINDINGS_MODULE or ref.rpartition(".")[2] in (*BINDINGS_WRITES, "*"):
         return f"imports {ref}"
     return None
@@ -1180,7 +1185,8 @@ def binding_import_problem(module: str, ref: str) -> str | None:
 
 def check_secret_bindings(root: Path) -> list[Violation]:
     """``bind`` and ``unbind`` are reached only by the module itself, ``brain.operations`` and
-    ``brain.testing``; the engine imports ``get`` alone; ``api``, ``permissions``, ``extraction``
+    ``brain.testing``, and ``unbind`` by the removal of a source; the engine imports ``get`` alone;
+    ``api``, ``permissions``, ``extraction``
     and the connectors import nothing of it; nobody reaches it through ``brain.core.catalog``
     (a ``*`` import, the ``secret_bindings`` attribute or a string naming it) or by a dynamic
     import without a literal name; only the module itself names its table."""
@@ -1257,6 +1263,110 @@ def check_source_secrets(root: Path) -> list[Violation]:
                 and SOURCE_SECRETS_STRING.fullmatch(node.value)
             ):
                 add(node.lineno, "a string naming source_secrets")
+    return found
+
+
+# M13-3 decision 9: only the composition root builds the operator token authenticator.
+OPERATOR_TOKEN_MODULE = "brain.core.operator_token"
+OPERATOR_TOKEN_USER = "brain.worker"
+OPERATOR_TOKEN_STRING = re.compile(r"([\w.]*\.)?operator_token(\.[\w.]*)?")
+PLATFORM_NAMES_MODULE = "brain.core.secret_binding_policy"
+
+
+def platform_name_strings(tree: ast.Module) -> set[int]:
+    """The string nodes inside the value of ``PLATFORM_SECRET_NAMES`` (by ``id``)."""
+    return {
+        id(node)
+        for statement in tree.body
+        if isinstance(statement, ast.AnnAssign)
+        and isinstance(statement.target, ast.Name)
+        and statement.target.id == "PLATFORM_SECRET_NAMES"
+        and statement.value is not None
+        for node in ast.walk(statement.value)
+        if isinstance(node, ast.Constant)
+    }
+
+
+def check_operator_token(root: Path) -> list[Violation]:
+    """``brain.core.operator_token`` is reached only by ``brain.worker`` and itself: nobody else
+    imports it or a name in it, reaches it through ``brain.core`` (a ``*`` import, the
+    ``operator_token`` attribute or a string naming it), or has a dynamic import without a literal
+    name. The secret's name in ``PLATFORM_SECRET_NAMES`` is the one such string allowed."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if any(under(module, ok) for ok in (OPERATOR_TOKEN_MODULE, OPERATOR_TOKEN_USER)):
+            continue
+        allowed = platform_name_strings(tree) if module == PLATFORM_NAMES_MODULE else set()
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "operator-token", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif ref.name == "brain.core.*" or under(ref.name, OPERATOR_TOKEN_MODULE):
+                add(ref.line, f"imports {ref.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "operator_token":
+                add(node.lineno, "attribute operator_token")
+            elif isinstance(node, ast.Name) and node.id == "operator_token":
+                add(node.lineno, "name operator_token")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in allowed
+                and OPERATOR_TOKEN_STRING.fullmatch(node.value)
+            ):
+                add(node.lineno, "a string naming operator_token")
+    return found
+
+
+# M13-4 decision 9: only the operator's path sees every source or removes one. M12-3 decision 4:
+# only it reads the unfiltered counts and reasons of a source.
+SOURCE_OVERVIEW_MODULES = (
+    "brain.core.catalog.gap_counts",
+    "brain.core.catalog.source_overview",
+    "brain.core.catalog.source_removal",
+)
+SOURCE_OVERVIEW_USERS = ("brain.operations", "brain.testing")
+SOURCE_OVERVIEW_NAMES = ("gap_counts", "source_overview", "source_removal")
+SOURCE_OVERVIEW_STRING = re.compile(
+    r"([\w.]*\.)?(gap_counts|source_overview|source_removal)(\.[\w.]*)?"
+)
+
+
+def check_source_overview(root: Path) -> list[Violation]:
+    """``source_overview``, ``source_removal`` and ``gap_counts`` are reached only by
+    ``brain.operations``, ``brain.testing`` and, each, itself: nobody else imports one or a name in
+    it, reaches it through ``brain.core.catalog`` (a ``*`` import, the attribute or a string naming
+    it), or has a dynamic import without a literal name."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if any(under(module, user) for user in SOURCE_OVERVIEW_USERS):
+            continue
+        barred = [name for name in SOURCE_OVERVIEW_MODULES if name != module]
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "source-overview", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif ref.name == "brain.core.catalog.*" or any(under(ref.name, b) for b in barred):
+                add(ref.line, f"imports {ref.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in SOURCE_OVERVIEW_NAMES:
+                add(node.lineno, f"attribute {node.attr}")
+            elif isinstance(node, ast.Name) and node.id in SOURCE_OVERVIEW_NAMES:
+                add(node.lineno, f"name {node.id}")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and SOURCE_OVERVIEW_STRING.fullmatch(node.value)
+            ):
+                add(node.lineno, "a string naming a source-overview module")
     return found
 
 
@@ -1796,6 +1906,8 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "embeddings-wire": check_embeddings_wire,
     "secret-bindings-write": check_secret_bindings,
     "source-secrets-write": check_source_secrets,
+    "operator-token": check_operator_token,
+    "source-overview": check_source_overview,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
     "packages": check_packages,
@@ -2371,6 +2483,8 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "core/ingest.py": "from brain.core.catalog.secret_bindings import bind\n",
             "core/other.py": "from brain.core.secret_refs import file_secret_reader\n",
             "worker/s.py": "from brain.core.source_secrets import store\n",
+            "api/ov.py": "from brain.core.catalog.source_overview import overview\n",
+            "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
             "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
             "config.py": "from brain.core.engine import Engine\n",
             "mcp/f.py": "from brain.testing import fake_fetch\n",
@@ -3295,6 +3409,13 @@ def test_embeddings_rule_fails_on_a_relative_import_inside_core(tmp_path: Path) 
     assert [v.path for v in check_embeddings_wire(root)] == ["brain/core/other.py"]
 
 
+def test_embeddings_rule_gives_the_read_api_one_module(tmp_path: Path) -> None:
+    source = "from brain.core.http_embedder import HttpEmbedder\n"
+    files = {"api/search_engines.py": source, "api/search_route.py": source}
+    shown = [v.path for v in check_embeddings_wire(build_tree(tmp_path, files))]
+    assert shown == ["brain/api/search_route.py"]
+
+
 def test_embeddings_rule_allows_the_adapter_its_users_and_the_port(tmp_path: Path) -> None:
     files = {
         "core/http_embedder.py": "from brain.core import embeddings_wire\n",
@@ -3454,6 +3575,32 @@ def test_secret_bindings_rule_does_not_allow_lookalike_paths(tmp_path: Path) -> 
     }
 
 
+REMOVAL_FILE = "core/catalog/source_removal.py"
+
+
+def test_secret_bindings_rule_lets_the_removal_import_unbind_only(tmp_path: Path) -> None:
+    """M13-4 criterion 11."""
+    good = "from brain.core.catalog.secret_bindings import unbind\n"
+    (tmp_path / "good").mkdir()
+    assert check_secret_bindings(build_tree(tmp_path / "good", {REMOVAL_FILE: good})) == []
+    for i, bad in enumerate(
+        (
+            "from brain.core.catalog.secret_bindings import bind\n",
+            "from brain.core.catalog.secret_bindings import bind, unbind\n",
+            "from brain.core.catalog.secret_bindings import *\n",
+            "from brain.core.catalog import secret_bindings\n",
+            "import brain.core.catalog.secret_bindings\n",
+            "from .secret_bindings import bind\n",
+        )
+    ):
+        (tmp_path / str(i)).mkdir()
+        assert check_secret_bindings(build_tree(tmp_path / str(i), {REMOVAL_FILE: bad})), bad
+    (tmp_path / "other").mkdir()
+    others = {"core/catalog/sources.py": good, "core/catalog/source_removal2.py": good}
+    shown = {v.path for v in check_secret_bindings(build_tree(tmp_path / "other", others))}
+    assert shown == {f"brain/{path}" for path in others}
+
+
 READER_BAD = {
     "call": (
         "from brain.core.secret_refs import file_secret_reader\nfile_secret_reader(s, bound=b)\n"
@@ -3577,6 +3724,145 @@ def test_source_secrets_rule_does_not_allow_lookalike_paths(tmp_path: Path) -> N
     root = build_tree(tmp_path, {"operations_x/a.py": source, "core/source_secrets2.py": source})
     shown = {v.path for v in check_source_secrets(root)}
     assert shown == {"brain/operations_x/a.py", "brain/core/source_secrets2.py"}
+
+
+# --- M13-4 criterion 11: only the operator's path sees every source or removes one --------------
+
+SOURCE_OVERVIEW_BAD = {
+    f"{name}: {form}": source.replace("from brain import core", "from brain.core import catalog")
+    .replace("core.source_secrets.store", "catalog.source_secrets.store")
+    .replace("getattr(core,", "getattr(catalog,")
+    .replace("..core.source_secrets", "..core.catalog.source_secrets")
+    .replace("brain.core.source_secrets", "brain.core.catalog.source_secrets")
+    .replace(
+        "from brain.core import source_secrets", "from brain.core.catalog import source_secrets"
+    )
+    .replace("from brain.core import *", "from brain.core.catalog import *")
+    .replace('"brain.core")', '"brain.core.catalog")')
+    .replace("source_secrets", name)
+    .replace("import store", f"import {function}")
+    .replace("import delete_all", f"import {function}")
+    .replace("import SourceSecretsUnavailable", f"import {other}")
+    for name, function, other in (
+        ("source_overview", "overview", "SourceOverview"),
+        ("source_removal", "remove", "remove, _LOCK"),
+        ("gap_counts", "read", "SourceGaps"),
+    )
+    for form, source in SOURCE_SECRETS_BAD.items()
+}
+
+
+@pytest.mark.parametrize("source", SOURCE_OVERVIEW_BAD.values(), ids=SOURCE_OVERVIEW_BAD.keys())
+@pytest.mark.parametrize(
+    "module",
+    [
+        "api/app.py",
+        "mcp/app.py",
+        "search/app.py",
+        "relationships/app.py",
+        "worker/app.py",
+        "permissions/app.py",
+        "connectors/app.py",
+        "core/app.py",
+    ],
+)
+def test_source_overview_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
+    found = check_source_overview(build_tree(tmp_path, {module: source}))
+    assert found
+    assert {v.rule for v in found} == {"source-overview"}
+
+
+def test_source_overview_rule_fails_on_a_connector_and_a_sibling(tmp_path: Path) -> None:
+    files = {
+        "connectors/github/x.py": "from ...core.catalog.source_overview import overview\n",
+        "core/catalog/sources.py": "from .source_removal import remove\n",
+        "core/catalog/runs.py": "from . import source_overview\n",
+        "core/catalog/source_overview.py": "from .source_removal import remove\n",
+        "core/catalog/source_removal.py": "from .source_overview import overview\n",
+        "core/catalog/source_overview2.py": "from .source_overview import overview\n",
+        "core/catalog/assets.py": "from .gap_counts import read\n",
+        "core/catalog/gap_counts.py": "from .source_overview import overview\n",
+        "operations_x/a.py": "from brain.core.catalog.source_removal import remove\n",
+    }
+    shown = {v.path for v in check_source_overview(build_tree(tmp_path, files))}
+    assert shown == {f"brain/{path}" for path in files}
+
+
+def test_source_overview_rule_allows_the_modules_the_operator_and_testing(tmp_path: Path) -> None:
+    uses = (
+        "from brain.core.catalog import gap_counts, source_overview, source_removal\n"
+        "from brain.core.catalog.gap_counts import SourceGaps, read\n"
+        "from brain.core.catalog.source_overview import overview, recent_runs\n"
+        "from brain.core.catalog.source_removal import remove\n"
+        "x = source_removal.remove\n"
+        "y = gap_counts.read\n"
+    )
+    files = {
+        "core/catalog/source_overview.py": '"""Named source_overview here."""\n',
+        "core/catalog/source_removal.py": "x = 1\n",
+        "core/catalog/gap_counts.py": "from brain.core.coverage import counts\n",
+        "operations/console.py": uses,
+        "operations/sub/more.py": uses,
+        "testing/console.py": uses,
+        "core/note.py": '"""The console uses source_overview for this."""\n',
+        "core/other.py": "from brain.core.catalog.sources import get\n",
+    }
+    assert check_source_overview(build_tree(tmp_path, files)) == []
+
+
+# --- M13-3 criterion 9: only the composition root reaches the operator token authenticator ------
+
+OPERATOR_TOKEN_BAD = {
+    form: source.replace("source_secrets", "operator_token")
+    .replace("import store", "import OperatorTokenAuthenticator")
+    .replace("import delete_all", "import OPERATOR_NAME")
+    .replace("import SourceSecretsUnavailable", "import OPERATOR_TOKEN_SECRET")
+    for form, source in SOURCE_SECRETS_BAD.items()
+}
+
+
+@pytest.mark.parametrize("source", OPERATOR_TOKEN_BAD.values(), ids=OPERATOR_TOKEN_BAD.keys())
+@pytest.mark.parametrize("package", ["api", "mcp", "operations", "testing", "core", "evaluation"])
+def test_operator_token_rule_fails_on(tmp_path: Path, package: str, source: str) -> None:
+    root = build_tree(tmp_path, {f"{package}/app.py": source})
+    found = check_operator_token(root)
+    assert found
+    assert {v.rule for v in found} == {"operator-token"}
+
+
+@pytest.mark.parametrize("source", OPERATOR_TOKEN_BAD.values(), ids=OPERATOR_TOKEN_BAD.keys())
+def test_operator_token_rule_allows_the_composition_root(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"worker/console.py": source, "worker/sub/more.py": source})
+    assert check_operator_token(root) == []
+
+
+def test_operator_token_rule_allows_the_module_and_the_secret_name_only(tmp_path: Path) -> None:
+    names = 'PLATFORM_SECRET_NAMES: frozenset[str] = frozenset({"operator_token"})\n'
+    files = {
+        "core/operator_token.py": 'OPERATOR_TOKEN_SECRET = "operator_token"\n',
+        "core/secret_binding_policy.py": names,
+        "operations/app.py": '"""The operator_token file is read by the caller."""\n',
+    }
+    good = tmp_path / "good"
+    good.mkdir()
+    assert check_operator_token(build_tree(good, files)) == []
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    root = build_tree(
+        bad,
+        {
+            "core/secret_binding_policy.py": names + 'x = getattr(core, "operator_token")\n',
+            "core/other_policy.py": names,
+            "core/operator_token2.py": "from brain.core.operator_token import OPERATOR_NAME\n",
+            "worker_x/a.py": "from brain.core.operator_token import OPERATOR_NAME\n",
+        },
+    )
+    assert {(v.path, v.line) for v in check_operator_token(root)} == {
+        ("brain/core/secret_binding_policy.py", 2),
+        ("brain/core/other_policy.py", 1),
+        ("brain/core/operator_token2.py", 1),
+        ("brain/worker_x/a.py", 1),
+    }
 
 
 PLATFORM_BAD = {

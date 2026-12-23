@@ -1,0 +1,11 @@
+{
+  "request": "PUT api/sources/{id}",
+  "status": 422,
+  "body": {
+    "error": {
+      "code": "invalid",
+      "field": "settings",
+      "message": "settings.token_ref is not the name of a secret."
+    }
+  }
+}

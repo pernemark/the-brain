@@ -15,6 +15,7 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -28,9 +29,11 @@ from tests.connectors.github.sync_support import collaborator, record, repo_team
 from tests.connectors.github.thread_support import comment, issue, pull, pull_in_issues
 
 ORG, ORG2 = "synthetic-org", "synthetic-org-2"
-ORG_IDS = {ORG: 500, ORG2: 600}
+ELSEWHERE = "synthetic-org-9"  # not configured: where a repository is transferred to
+ORG_IDS = {ORG: 500, ORG2: 600, ELSEWHERE: 900}
 ALPHA, BETA, GAMMA, DELTA, EPSILON, ETA, ZETA = 1001, 1002, 1003, 1004, 1005, 1006, 2001
 PAGE = 2  # entries per page, so that every listing of three or more pages
+FETCHING: ContextVar[bool] = ContextVar("fetching", default=False)  # set while ``fetch`` runs
 Json = Any
 Answer = tuple[int, Json]
 
@@ -50,6 +53,8 @@ class Repo:
     visibility: str = "private"
     archived: bool = False
     disabled: bool = False
+    has_issues: bool = True
+    default_branch: str = "main"
     collaborators: list[int] = field(default_factory=list)
     teams: list[int] = field(default_factory=list)
     threads: dict[int, Thread] = field(default_factory=dict)
@@ -86,7 +91,18 @@ class GitHubModel:
         }
         self.tick = 0
         self.record_403: set[int] = set()
+        # listed, while the record and everything under it answers 404: always, or in ``fetch``
+        self.record_404: set[int] = set()
+        self.fetch_404: set[int] = set()
+        # listed, while the record and everything under it answers 403 (M05-23)
+        self.denied: set[int] = set()
         self.teams_404: set[int] = set()
+        # listed, while their own record answers 404: (repository id, number)
+        self.thread_404: set[tuple[int, int]] = set()
+        # fields of a repository changed in its listing entry and its record, or in the record only
+        self.changed: dict[int, dict[str, Any]] = {}
+        self.record_changed: dict[int, dict[str, Any]] = {}
+        self.once: dict[int, int] = {}  # the status of the record's next answer
         self.broken_listing: str | None = None  # its second page answers 404
         self.minted: list[str] = []
 
@@ -98,7 +114,7 @@ class GitHubModel:
         return f"2026-05-01T10:00:{self.tick:02d}Z"
 
     def record(self, repo: Repo) -> dict[str, Any]:
-        return record(
+        value = record(
             repo.id,
             repo.name,
             owner=repo.owner,
@@ -106,9 +122,12 @@ class GitHubModel:
             visibility=repo.visibility,
             archived=repo.archived,
             disabled=repo.disabled,
+            has_issues=repo.has_issues,
+            default_branch=repo.default_branch,
             updated_at=self.stamp(),
             pushed_at=self.stamp(),
         )
+        return value | self.changed.get(repo.id, {})
 
     # --- threads ------------------------------------------------------------------------------
 
@@ -143,7 +162,11 @@ class GitHubModel:
         if found is None:
             return 404, {}
         repo = self.repos.get(int(found.group(1)))
-        if repo is None:
+        if repo is None or repo.id in self.record_404:
+            return 404, {}
+        if repo.id in self.denied:
+            return 403, {}
+        if repo.id in self.fetch_404 and FETCHING.get():
             return 404, {}
         return self._repository(repo, found.group(2) or "")
 
@@ -158,7 +181,11 @@ class GitHubModel:
 
     def _repository(self, repo: Repo, rest: str) -> Answer | list[Json]:
         if rest == "":
-            return (403, {}) if repo.id in self.record_403 else (200, self.record(repo))
+            if repo.id in self.once:
+                return self.once.pop(repo.id), {}
+            if repo.id in self.record_403:
+                return 403, {}
+            return 200, self.record(repo) | self.record_changed.get(repo.id, {})
         if rest == "/collaborators":
             return [collaborator(user) for user in repo.collaborators]
         if rest == "/teams":
@@ -175,6 +202,8 @@ class GitHubModel:
         if found is None or int(found.group(2)) not in repo.threads:
             return 404, {}
         number = int(found.group(2))
+        if (repo.id, number) in self.thread_404:
+            return 404, {}
         if found.group(3):
             return self._comments(repo, number)
         return 200, self._thread(repo, number)
@@ -193,6 +222,8 @@ class OrgTransport(ReplayTransport):
         super().__init__([])
         self.model = model
         self.hook: Callable[[str], Awaitable[None]] | None = None
+        self.page = PAGE
+        self.limited: Callable[[str], bool] | None = None  # which requests meet the rate limit
 
     def _answer(self, hop: Hop) -> tuple[int, tuple[tuple[str, str], ...], bytes]:
         url = urlsplit(hop.url.text)
@@ -201,6 +232,9 @@ class OrgTransport(ReplayTransport):
             ("ETag", '"synthetic"'),
             ("x-ratelimit-remaining", "4999"),
         )
+        if self.limited is not None and self.limited(hop.url.text):  # a token request too
+            reset = str(int(time.time()) + 3600)
+            return 403, (*JSON, ("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", reset)), b"{}"
         if hop.method == "POST":
             if not re.fullmatch(r"/app/installations/2002/access_tokens", url.path):
                 return 404, headers, b"{}"
@@ -217,11 +251,11 @@ class OrgTransport(ReplayTransport):
         login = url.path.split("/")[2] if url.path.startswith("/orgs/") else None
         if page > 1 and login == self.model.broken_listing and url.path.endswith("/repos"):
             return 404, headers, b"{}"
-        if page * PAGE < len(found):
+        if page * self.page < len(found):
             kept = "&".join(f"{k}={v}" for k, v in query.items() if k != "page")
             target = f"https://{url.netloc}{url.path}?{kept}&page={page + 1}"
             headers += (("Link", f'<{target}>; rel="next"'),)
-        return 200, headers, json.dumps(found[(page - 1) * PAGE : page * PAGE]).encode()
+        return 200, headers, json.dumps(found[(page - 1) * self.page : page * self.page]).encode()
 
     async def send(self, hop: Hop) -> Replayed:
         await asyncio.sleep(0)

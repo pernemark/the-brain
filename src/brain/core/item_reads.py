@@ -1,19 +1,21 @@
 """What the engine reads for one item: its content (stored at once) and its permissions.
 
-``fetch_item`` calls ``fetch``, then ``put`` of the content (always: it never asks ``exists`` to
-skip
-``put``, which also completes a missing ledger row, and passes the connector's media type), and
-returns what the revision needs without the bytes. Which outcome is which (M02-8 3, M02-10 1):
+``fetch_item`` calls ``fetch``, adds the length of the content to the attempt's ``FetchMeter``, then
+``put`` of the content (always: it never asks ``exists`` to skip ``put``, which also completes a
+missing ledger row, and passes the connector's media type), and returns what the revision needs
+without the bytes. Which outcome is which (M02-8 3, M02-10 1):
 
 * ``ItemTooLarge`` (caught before ``ContractViolation``, which it subclasses) is ``skipped`` with
   the reason ``max_item_bytes``;
 * any other ``ContractViolation`` is ``failed`` with ``contract_violation``;
 * ``ItemDenied`` is ``denied``; ``ItemGone`` is ``gone`` (the caller applies a deletion);
+* ``RateLimited`` is let through: a limit of the whole source says nothing about the item, so it is
+  never recorded as one of these (``docs/work/M12-20.md`` decision 3);
 * any other ``ConnectorError`` is ``failed`` with its class name (never its text).
 
 An exception from ``put`` is not caught: every store failure is whole-batch (M02-9 2).
-``read_permissions`` turns ``PermissionUnknown`` into ``unknown`` and any other error into
-``error`` (D5); neither carries principals. Cancellation is never caught.
+``read_permissions`` lets ``RateLimited`` through too, turns ``PermissionUnknown`` into ``unknown``
+and any other error into ``error`` (D5); neither carries principals. Cancellation is never caught.
 
 No database connection is held here (``put`` opens its own for the ledger row).
 """
@@ -36,6 +38,7 @@ from brain.core.connector_api import (
     ItemTooLarge,
     PermissionEvidence,
     PermissionUnknown,
+    RateLimited,
     Source,
 )
 from brain.core.content_store import ContentIntegrityError, ContentStore
@@ -58,6 +61,23 @@ class ItemCalls(Protocol):
     async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem: ...
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence: ...
+
+
+@dataclass
+class FetchMeter:
+    """The bytes one attempt of a run fetched, and how many of them its run row holds (M12-21)."""
+
+    fetched: int = 0
+    written: int = 0
+
+    @property
+    def pending(self) -> int:
+        """What the next write of the run row adds."""
+        return self.fetched - self.written
+
+    def wrote(self, size: int) -> None:
+        """A write that added ``size`` bytes committed."""
+        self.written += size
 
 
 @dataclass(frozen=True)
@@ -105,10 +125,12 @@ def _content(item: FetchedItem, content_hash: str) -> Content:
 
 
 async def fetch_item(
-    connector: ItemCalls, source: Source, ref: ItemRef, store: ContentStore
+    connector: ItemCalls, source: Source, ref: ItemRef, store: ContentStore, meter: FetchMeter
 ) -> Fetch:
     try:
         item = await connector.fetch(source, ref)
+    except RateLimited:
+        raise
     except ItemTooLarge:  # before ContractViolation: it is one
         return Fetch(SKIPPED, reason=reasons.MAX_ITEM_BYTES)
     except ContractViolation:
@@ -119,6 +141,7 @@ async def fetch_item(
         return Fetch(GONE)
     except ConnectorError as error:
         return Fetch(FAILED, reason=reasons.reason_of(error))
+    meter.fetched += len(item.content)  # before the store: what was fetched counts
     blob = await store.put(item.content, item.media_type)
     if blob.content_hash != item.content_hash:
         raise ContentIntegrityError  # the store holds something else than was sent
@@ -130,6 +153,8 @@ async def read_permissions(
 ) -> Read:
     try:
         evidence = await connector.permissions(source, ref)
+    except RateLimited:
+        raise
     except PermissionUnknown:
         return Read(UNKNOWN, read_clock(clock))
     except Exception:  # any other failure of the read is error evidence (criterion 5)

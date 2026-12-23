@@ -1,4 +1,5 @@
-"""The issues and pull requests of one repository (``docs/work/M05-8.md`` decisions 2 and 3).
+"""The issues and pull requests of one repository (``docs/work/M05-8.md`` decisions 2 and 3,
+as ``docs/work/M05-19.md`` decision 1 and ``docs/work/M05-23.md`` decision 1 amend decision 2).
 
 For a repository whose record's ``disabled`` is not exactly ``True`` (the caller has already
 checked that its login and name are usable):
@@ -15,6 +16,11 @@ Fail closed (spec D5): a listing with ``complete`` not exactly ``True``, or with
 has no valid ``number``, and a number listed as both an issue and a pull request, are
 :class:`ListingInvalid`. A number listed twice in one listing keeps the last entry. Operational
 errors propagate unchanged. Nothing is kept between calls.
+
+A listing that answers gone or denied is followed by a read of the repository's record
+(``denied_repository.raise_unreadable``): when that says so too, the repository is gone
+(:class:`RepositoryGone`) or denied (``RepositoryDenied``), and no thread of it is returned. A rate
+limit there is raised in the place of :class:`ListingUnavailable`.
 """
 
 from __future__ import annotations
@@ -24,8 +30,10 @@ from dataclasses import dataclass
 
 from brain.connectors.github import thread_policy as threads
 from brain.connectors.github.api_config_policy import Query
+from brain.connectors.github.denied_repository import raise_unreadable
 from brain.connectors.github.inventory import Repository, RestApi
 from brain.connectors.github.records_policy import Listing
+from brain.connectors.github.sync_config_policy import Organisation, SyncSettings
 from brain.connectors.github.sync_errors import (
     ListingIncomplete,
     ListingInvalid,
@@ -66,16 +74,24 @@ class Tally:
         return "<Tally>"
 
 
-async def _entries(client: RestApi, repository_id: int, kind: Kind) -> Sequence[object]:
-    unavailable = False
+def _owner(repository: Repository, settings: SyncSettings) -> Organisation | None:
+    """The configured organisation the listing entry belongs to (``inventory`` checked it)."""
+    owner = repository.record.get("owner")
+    return settings.organisation(owner.get("id")) if type(owner) is dict else None
+
+
+async def _entries(
+    client: RestApi, settings: SyncSettings, repository: Repository, kind: Kind
+) -> Sequence[object]:
     listing: Listing | None = None
     try:
         listing = await client.get_listing(
-            ("repositories", repository_id, _RESOURCE[kind]), THREADS_QUERY
+            ("repositories", repository.id, _RESOURCE[kind]), THREADS_QUERY
         )
     except (ItemGone, ItemDenied):
-        unavailable = True
-    if unavailable or listing is None:
+        listing = None
+    if listing is None:
+        await raise_unreadable(client, _owner(repository, settings), repository.id)
         raise ListingUnavailable()
     if listing.complete is not True:
         raise ListingIncomplete()
@@ -104,9 +120,11 @@ def _base_repository(entry: dict[str, object]) -> object:
     return repo.get("id") if type(repo) is dict else None
 
 
-async def _listed(client: RestApi, repository: Repository, kind: Kind) -> dict[int, Thread]:
+async def _listed(
+    client: RestApi, settings: SyncSettings, repository: Repository, kind: Kind
+) -> dict[int, Thread]:
     found: dict[int, Thread] = {}
-    for entry in await _entries(client, repository.id, kind):
+    for entry in await _entries(client, settings, repository, kind):
         record, number = _number(entry)
         if kind == "issue" and "pull_request" in record:
             continue
@@ -123,14 +141,16 @@ def lists_threads(repository: Repository) -> bool:
     return repository.record.get("disabled") is not True
 
 
-async def repository_threads(client: RestApi, repository: Repository) -> tuple[Thread, ...]:
+async def repository_threads(
+    client: RestApi, settings: SyncSettings, repository: Repository
+) -> tuple[Thread, ...]:
     """Every issue and pull request of ``repository`` in number order (module docstring)."""
     if not lists_threads(repository):
         return ()
     issues: dict[int, Thread] = {}
     if repository.record.get("has_issues") is not False:
-        issues = await _listed(client, repository, "issue")
-    pulls = await _listed(client, repository, "pull")
+        issues = await _listed(client, settings, repository, "issue")
+    pulls = await _listed(client, settings, repository, "pull")
     if not issues.keys().isdisjoint(pulls.keys()):
         raise ListingInvalid()
     merged = {**issues, **pulls}

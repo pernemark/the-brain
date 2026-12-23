@@ -1,12 +1,16 @@
 """The Git part of one repository for ``discover`` and ``changes`` (``docs/work/M05-4.md``
-decisions 6, 8 and 9; ``docs/work/M05-10.md`` decisions 1 to 3).
+decisions 6, 8 and 9; ``docs/work/M05-10.md`` decisions 1 to 3;
+``docs/work/M05-19.md`` decisions 2 to 4; ``docs/work/M05-23.md`` decisions 3 and 4).
 
 - :func:`discovered_git`: the tree marker ``repo/<id>/tree`` (``skipped``, with its reason, at
   M05-3's repository revision) when the repository has a marker; nothing when the checked head is
   None (an empty repository, or the branch missing on the remote); otherwise every file and
   commit item at the head this call's own sync returned.
 - :func:`resumed_list`: the Git list of a ``changes`` pass, from the two SHAs of a ``v3:git:``
-  checkpoint (no sync; None when the mirror no longer holds them, so the caller syncs again).
+  checkpoint, the full one for a ``:full`` suffix (no sync; None when the mirror no longer holds
+  them, so the caller syncs again). Without a mirror the list is empty: the Git part is over for
+  this pass, and the next pass syncs with no ``old`` and lists every file. Within a run only
+  ``fetch`` and a failed sync remove a mirror, so a sync here could repeat without end.
 - :func:`synced_heads`: one checked sync of a ``changes`` pass, and only its heads: nothing is
   listed from it in the batch that synced (``docs/work/M05-11.md`` decision 1). The caller ends
   the batch at a checkpoint from which the next batch lists without a sync.
@@ -21,7 +25,10 @@ window is one ``Mirror.log`` read.
 
 ``MirrorFailed("too_many")`` and ``MirrorFailed("integrity")`` from a listing read (``tree``,
 ``changes`` or the window's ``log``) are markers (the repository's files are not listed); every
-other error raises, so no transient or credential failure shrinks a listing.
+other error raises, so no transient or credential failure shrinks a listing. ``RepositoryGone``
+from a sync propagates from :func:`discovered_git` (``discover`` leaves the repository's items out)
+and ends the Git part, as a marker does, in :func:`synced_heads`. ``RepositoryDenied`` propagates
+from both.
 """
 
 from __future__ import annotations
@@ -34,6 +41,8 @@ from brain.connectors.github.git_auth import GitCredentials
 from brain.connectors.github.git_target_policy import INTEGRITY, TOO_MANY, GitTarget
 from brain.connectors.github.inventory import Repository, RestApi
 from brain.connectors.github.mirror_sync import sync_checked
+from brain.connectors.github.sync_config_policy import SyncSettings
+from brain.connectors.github.sync_errors import RepositoryGone
 from brain.connectors.github.tree_listing import discovered, git_list
 from brain.core.connector_api import Change, DiscoveredItem, ItemRef, Mirror, MirrorFailed, Source
 
@@ -42,11 +51,13 @@ LISTING_MARKERS = frozenset({TOO_MANY, INTEGRITY})
 
 @dataclass(frozen=True, repr=False)
 class GitList:
-    """A repository's Git list for ``(old, new)``; empty with a marker reason."""
+    """A repository's Git list for ``(old, new)``, the full one with ``full``; empty with a marker
+    reason."""
 
     old: str | None
     new: str | None
     changes: list[Change]
+    full: bool = False
 
     def __repr__(self) -> str:
         return "<GitList>"
@@ -68,12 +79,13 @@ async def discovered_git(
     repository: Repository,
     found: GitTarget | str,
     credentials: GitCredentials,
-    web_origin: str,
+    settings: SyncSettings,
 ) -> list[DiscoveredItem]:
     """The Git part of ``repository`` in ``discover`` (module docstring)."""
+    web_origin = settings.web_origin
     if isinstance(found, str):
         return [marker(repository, web_origin, found)]
-    synced = await sync_checked(source, client, found, credentials)
+    synced = await sync_checked(source, client, found, credentials, settings)
     if isinstance(synced, str):
         return [marker(repository, web_origin, synced)]
     if synced.new is None:
@@ -88,34 +100,44 @@ async def discovered_git(
     return [marker(repository, web_origin, reason)]
 
 
-async def _listed(mirror: Mirror, found: GitTarget, old: str | None, new: str | None) -> GitList:
+async def _listed(
+    mirror: Mirror, found: GitTarget, old: str | None, new: str | None, full: bool
+) -> GitList:
     try:
-        return GitList(old, new, await git_list(mirror, found, old, new))
+        return GitList(old, new, await git_list(mirror, found, old, new, full=full), full)
     except MirrorFailed as error:
         if listing_marker(error) is None:
             raise
-    return GitList(old, new, [])
+    return GitList(old, new, [], full)
 
 
 async def resumed_list(
-    source: Source, found: GitTarget, old: str | None, new: str | None
+    source: Source, found: GitTarget, old: str | None, new: str | None, *, full: bool = False
 ) -> GitList | None:
-    """The Git list of a ``v3:git:`` resume, read without a sync; None when the mirror is gone
-    or no longer holds both SHAs as commits."""
+    """The Git list of a ``v3:git:`` resume, read without a sync: empty when there is no mirror,
+    None when the mirror no longer holds both SHAs as commits."""
     mirror = await source.mirrors.open(found.key)
     if mirror is None:
-        return None
+        return GitList(old, new, [], full)
     for sha in (old, new):
         if sha is not None and not await mirror.has_commit(sha):
             return None
-    return await _listed(mirror, found, old, new)
+    return await _listed(mirror, found, old, new, full)
 
 
 async def synced_heads(
-    source: Source, client: RestApi, found: GitTarget, credentials: GitCredentials
+    source: Source,
+    client: RestApi,
+    found: GitTarget,
+    credentials: GitCredentials,
+    settings: SyncSettings,
 ) -> tuple[str | None, str | None] | None:
-    """``(old, new)`` of a new checked sync; None when the sync gave a decision 9 marker."""
-    synced = await sync_checked(source, client, found, credentials)
+    """``(old, new)`` of a new checked sync; None when the sync gave a decision 9 marker or
+    found the repository gone."""
+    try:
+        synced = await sync_checked(source, client, found, credentials, settings)
+    except RepositoryGone:
+        return None
     if isinstance(synced, str):
         return None
     return synced.old, synced.new

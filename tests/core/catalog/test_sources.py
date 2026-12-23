@@ -7,9 +7,11 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from brain.core.catalog import sources
 from brain.core.catalog.errors import InvalidInput, SourceConflict
+from brain.core.catalog.source_removal import remove
 from tests.core.catalog.conftest import AConn
 
 pytestmark = pytest.mark.anyio
@@ -219,3 +221,31 @@ async def test_a_collection_of_an_unknown_source_is_refused(aconn: AConn) -> Non
 async def test_a_blank_collection_id_is_refused(aconn: AConn, source_id: UUID) -> None:
     with pytest.raises(InvalidInput):
         await sources.upsert_collection(aconn, source_id, " ", "C")
+
+
+async def test_disable_switches_off_a_live_source_once_whatever_its_settings_hold(
+    aconn: AConn,
+) -> None:
+    """M13-6 decision 17: a row the writer refuses can be switched off, unchanged otherwise."""
+    name = f"src-{uuid4()}"
+    source = await sources.upsert(aconn, name=name, connector_type="fake", config={"a": 1})
+    await aconn.execute(
+        "UPDATE sources SET config = %s, connector_type = 'gone' WHERE id = %s",
+        (Jsonb({"password": "synthetic"}), source.id),
+    )
+    assert await sources.disable(aconn, source.id) is True
+    off = await sources.get(aconn, source.id)
+    assert off is not None
+    assert (off.enabled, off.config) == (False, {"password": "synthetic"})
+    assert off.updated_at > source.updated_at
+    assert await sources.disable(aconn, source.id) is False
+    assert await sources.get(aconn, source.id) == off
+    assert await sources.disable(aconn, uuid4()) is False
+
+
+async def test_disable_leaves_a_removed_source_as_it_is(aconn: AConn) -> None:
+    source = await sources.upsert(aconn, name=f"src-{uuid4()}", connector_type="fake")
+    await remove(aconn, source.id)
+    gone = await sources.get(aconn, source.id)
+    assert await sources.disable(aconn, source.id) is False
+    assert await sources.get(aconn, source.id) == gone

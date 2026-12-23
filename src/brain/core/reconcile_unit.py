@@ -1,0 +1,79 @@
+"""One item of a reconcile write transaction, and the catalog change it writes (no I/O)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from uuid import UUID
+
+from brain.core.catalog import assets
+from brain.core.catalog.errors import InvalidInput
+from brain.core.catalog.revisions import RevisionInput
+from brain.core.catalog.snapshot import AssetState
+from brain.core.connector_refusals import RefusedItem
+from brain.core.connector_values import DiscoveredItem
+from brain.core.coverage_policy import reason_ok
+from brain.core.engine_counts import Counts
+from brain.core.engine_env import Env
+from brain.core.item_reads import Fetch, FetchMeter, Read
+from brain.core.item_writes import revision_for
+from brain.core.reconcile_calc import kind_for, run_key
+
+
+@dataclass
+class Unit:
+    """One item of a write transaction, with what reconcile read for it before the lock."""
+
+    external_id: str
+    old: AssetState | None
+    item: DiscoveredItem | None = None
+    fetch: Fetch | None = None
+    read: Read | None = None
+    ingest: bool = False
+    recheck: bool = False  # fetched only because its content is not confirmed (M12-22)
+    delete: bool = False
+    refused: RefusedItem | None = None
+    held: bool = False  # reconcile neither fetched nor read it: its collection was retired
+
+
+@dataclass
+class Writer:
+    env: Env
+    source_id: UUID
+    run_id: UUID
+    job_attempt: int
+    collections: dict[str, UUID] = field(default_factory=dict)
+    counts: Counts = field(default_factory=Counts)
+    identified: str | None = None
+    meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt
+
+
+def change_of(w: Writer, unit: Unit) -> assets.Change:
+    """The change a listed item that needs a write is applied as, under the run's key."""
+    item, fetch = unit.item, unit.fetch
+    assert item is not None
+    content = fetch.content if fetch is not None else None
+    kind = kind_for(unit.old)
+    revision: RevisionInput | None
+    if fetch is None:  # a skipped listing: the reason discover gave, under its revision
+        if item.source_revision is None and not reason_ok(item.reason):
+            # the same rule RevisionInput applies, so a listing without a revision fails as one
+            # with it does (per item) and never reaches the coverage rules as a whole-batch error
+            raise InvalidInput("a skipped listing needs a reason code")
+        revision = (
+            None
+            if item.source_revision is None
+            else RevisionInput(item.source_revision, "skipped", reason=item.reason)
+        )
+    else:
+        revision = revision_for(fetch, item.source_revision)
+    return assets.Change(
+        w.source_id,
+        unit.external_id,
+        kind,
+        run_key(w.run_id, kind),
+        path=content.path if content else item.path,
+        title=content.title or None if content else None,
+        canonical_url=content.canonical_url if content else None,
+        collection_id=w.collections.get(item.collection_id or ""),
+        revision=revision,
+    )

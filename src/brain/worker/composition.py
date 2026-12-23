@@ -89,13 +89,12 @@ def register_connectors(entries: Entries) -> None:
         connector_api.register(connector_type, factory)
 
 
-def _checks(settings: Settings, connectors: Entries) -> None:
-    """Steps 2 to 4. A failure is refused outside its ``except`` block (no chained original)."""
-    steps: tuple[tuple[str, Callable[[], object]], ...] = (
-        (POOL_TOO_SMALL, lambda: engine.check_pool(settings)),
-        (FETCH_CA_FILE, lambda: fetch_transport.tls_context(settings.fetch_ca_file)),
-        (CONNECTOR_REGISTRATION, lambda: register_connectors(connectors)),
-    )
+Step = tuple[str, Callable[[], object]]
+
+
+def _run_steps(steps: Iterable[Step]) -> None:
+    """Each step in order. A failure is refused outside its ``except`` block (no chained
+    original)."""
     for code, step in steps:
         try:
             step()
@@ -104,6 +103,23 @@ def _checks(settings: Settings, connectors: Entries) -> None:
         else:
             continue
         _refuse(code, *failed)
+
+
+def connector_checks(settings: Settings, connectors: Entries) -> None:
+    """Steps 3 and 4: what every process that calls connectors needs (``brain.worker.console``
+    too). :class:`StartupRefused` when one fails."""
+    _run_steps(
+        (
+            (FETCH_CA_FILE, lambda: fetch_transport.tls_context(settings.fetch_ca_file)),
+            (CONNECTOR_REGISTRATION, lambda: register_connectors(connectors)),
+        )
+    )
+
+
+def _checks(settings: Settings, connectors: Entries) -> None:
+    """Steps 2 to 4."""
+    _run_steps(((POOL_TOO_SMALL, lambda: engine.check_pool(settings)),))
+    connector_checks(settings, connectors)
 
 
 async def _registrations(

@@ -6,6 +6,7 @@ import pytest
 
 from brain.connectors.github import ApiObject, RateLimited
 from brain.connectors.github.rate_policy import MAX_WAIT_SECONDS, MAX_WAITS, seconds, wait_seconds
+from brain.core import connector_api
 from brain.testing.fake_fetch import Exchange
 
 from .rest_support import API, NOW, ok, rig
@@ -37,7 +38,8 @@ async def test_reset_an_hour_ahead_raises_without_sleeping() -> None:
     assert raised.value.retry_after == 3601
     assert type(raised.value.retry_after) is int
     assert built.clock.sleeps == []
-    assert str(raised.value) == "the GitHub API rate limit is exhausted; try again later"
+    assert type(raised.value) is connector_api.RateLimited  # the contract's own, not a subclass
+    assert vars(raised.value) == {"retry_after": 3601}
 
 
 async def test_retry_after_5_sleeps_5() -> None:

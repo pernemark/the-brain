@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from brain.connectors.github import changes_pass, pass_policy
+from brain.connectors.github import change_keys, pass_policy
 from brain.core.connector_api import (
     REFUSED_PREFIX,
     Change,
@@ -21,6 +21,7 @@ from brain.core.connector_api import (
 )
 from brain.core.connector_known import no_known_items
 from tests.connectors.github.git_support import (
+    checks,
     git,  # noqa: F401
     git_run,
     git_url,
@@ -139,7 +140,8 @@ async def test_git_and_repository_ids_share_one_lookup(tmp_path: Path) -> None:
     records = [record(1001), record(1002, disabled=True)]
     await repository(tmp_path / "1001.git", [{b"a.md": b"a\n"}])
     remotes = {git_url(name_of(1001)): tmp_path / "1001.git"}
-    built = git_run(tmp_path, served(*records), remotes, source_id=uuid4())
+    exchanges = [*served(*records), *checks(records[1])]  # the last: its confirmation (M05-20)
+    built = git_run(tmp_path, exchanges, remotes, source_id=uuid4())
     view = Counting()
     source = viewed(built.source, view)
     synced = await built.connector.changes(source, None)
@@ -156,7 +158,7 @@ async def test_git_and_repository_ids_share_one_lookup(tmp_path: Path) -> None:
 
 async def test_no_change_needs_no_view() -> None:
     changes: list[Change] = []
-    assert await changes_pass.chain_keys(KnownItems(), changes, []) == []
+    assert await change_keys.chain_keys(KnownItems(), changes, []) == []
 
 
 @pytest.mark.usefixtures("git")
