@@ -73,7 +73,9 @@ def check_zoekt(world: LeakWorld, asked: Asked, case: str) -> None:
         where = f"{case}, {item.condition}"
         name = item.shard.name
         known = CONDITIONS.get(item.condition)
-        expected = "kept out" if known is None else known.zoekt
+        # The list names the repositories with a manifest only (M08-14 decision 4), so the shard
+        # without one is never listed; that Zoekt serves it is checked by the caller.
+        expected = "unlisted" if known is None else known.zoekt
         assert listed.get(name) == (None if expected == "unlisted" else {item.shard.snapshot}), (
             where
         )
@@ -96,6 +98,10 @@ async def test_a_hidden_item_changes_nothing(
     assert problems(issued()) == []
     await controls(world)
     await world.hide()
+    for item in world.ghosts:
+        if item.shard is not None:  # the shard without a manifest: Zoekt does hold it
+            served = await world.both.code.served(item.source)
+            assert served[f"r{item.shard.repo}"] == {item.shard.snapshot}
 
     marks, ids = world.marks(), await world.hidden_ids()
     caplog.set_level(logging.DEBUG)
