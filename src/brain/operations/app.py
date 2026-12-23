@@ -1,6 +1,6 @@
 """The operator app: ``GET /metrics`` for operators and ``GET /healthz`` (M12-1 decisions 1 to 8),
-and the console's read routes when the composition root passes the connector types (M13-5,
-``brain.operations.console_routes``).
+and the console's routes when the composition root passes the connector types (M13-5,
+``brain.operations.console_routes``; M13-6, ``brain.operations.console_write_routes``).
 
 It is its own FastAPI app on its own listener (``python -m brain.operations``), never mounted on
 the caller-facing app, and it imports nothing from ``brain.api`` (``docs/work/M09-1.md`` decision
@@ -50,6 +50,7 @@ from brain.core.identity import CallerAuthenticator
 from brain.core.log import request_id_var
 from brain.operations import catalog_metrics, ingestion_metrics, operator_access
 from brain.operations.console_routes import ConsoleReads, add_console_routes
+from brain.operations.console_write_routes import ConsoleWriteRoutes, add_write_routes
 from brain.operations.exposition_calc import render
 from brain.operations.operator_read import ConnectionFactory, OperatorReads
 from brain.operations.read_snapshot import Connection
@@ -199,8 +200,9 @@ def create_operator_app(
     ``BRAIN_OPERATOR_IDENTITIES`` raises ``InvalidOperatorIdentities`` here, with fixed text.
 
     ``connector_types`` turns the console's routes on (M13-5): None leaves exactly the two routes
-    above; the registered types, also an empty collection, add ``GET /api/sources`` and
-    ``GET /api/sources/{id}``. A value that is no type name raises ``InvalidConnectorTypes``.
+    above; the registered types, also an empty collection, add the reads and the writes of
+    ``/api/sources`` (``docs/work/M13-9.md`` decision 24). A value that is no type name raises
+    ``InvalidConnectorTypes``.
     """
     pool: _Pool | None = None
     if connections is None:
@@ -249,6 +251,8 @@ def create_operator_app(
         return Response(body, media_type=CONTENT_TYPE)
 
     if connector_types is not None:
-        add_console_routes(app, ConsoleReads(settings, reads, connector_types, clock))
+        console = ConsoleReads(settings, reads, connector_types, clock)
+        add_console_routes(app, console)
+        add_write_routes(app, ConsoleWriteRoutes(settings, console))
 
     return app
