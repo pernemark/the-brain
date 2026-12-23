@@ -21,11 +21,15 @@ asset. With ``lock`` the collection rows are locked in ``id`` order to the end o
 at the strength an upsert of the same row takes later, so a retire or a reinstate either commits
 before the check or waits for the write. Without ``lock`` the answer only saves a fetch.
 
+``holds_of`` gives the answers of ``hold_of`` without a lock for many items in one statement, for
+items that are not read any more (``docs/work/M05-21.md`` decision 5).
+
 Every statement here is a read.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Literal
 from uuid import UUID
 
@@ -43,6 +47,25 @@ _COLLECTIONS = (
     "WHERE source_id = %s AND (id = %s::uuid OR external_id = %s::text) ORDER BY id"
 )
 _LOCKED = _COLLECTIONS + " FOR NO KEY UPDATE"
+_MANY = (
+    "SELECT a.collection_id IS NOT NULL, s.id IS NOT NULL AND s.retired_at IS NULL, "
+    "a.id IS NOT NULL AND a.deleted_at IS NULL, n.retired_at IS NOT NULL "
+    "FROM unnest(%(items)s::text[], %(named)s::text[]) WITH ORDINALITY AS i(item, named, place) "
+    "LEFT JOIN assets a ON a.source_id = %(source)s AND a.external_id = i.item "
+    "LEFT JOIN collections s ON s.source_id = %(source)s AND s.id = a.collection_id "
+    "LEFT JOIN collections n ON n.source_id = %(source)s AND n.external_id = i.named "
+    "ORDER BY i.place"
+)
+
+
+def _hold(*, stored: bool, stored_live: bool, live: bool, named_retired: bool) -> Hold | None:
+    """The rule. ``stored``: the asset is in a collection, and ``stored_live``: whose row is there
+    and not retired; ``live``: the asset is; ``named_retired``: the collection the source names."""
+    if stored and not stored_live:
+        return HELD  # retired, or its row is missing
+    if named_retired:
+        return HIDDEN if live else HELD
+    return None
 
 
 async def hold_of(
@@ -63,8 +86,26 @@ async def hold_of(
     query = _LOCKED if lock else _COLLECTIONS
     cursor = await conn.execute(query, (source_id, stored, named))
     rows = await cursor.fetchall()
-    if stored is not None and not any(row[0] == stored and not row[2] for row in rows):
-        return HELD  # retired, or its row is missing
-    if any(row[1] == named and row[2] for row in rows):
-        return HIDDEN if live else HELD
-    return None
+    return _hold(
+        stored=stored is not None,
+        stored_live=any(row[0] == stored and not row[2] for row in rows),
+        live=live,
+        named_retired=any(row[1] == named and row[2] for row in rows),
+    )
+
+
+async def holds_of(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, items: Sequence[tuple[str, str | None]]
+) -> list[Hold | None]:
+    """``hold_of``, without a lock, for each ``(external id, collection the source names)``, in the
+    order given."""
+    given = {
+        "source": source_id,
+        "items": [external_id for external_id, _ in items],
+        "named": [named for _, named in items],
+    }
+    cursor = await conn.execute(_MANY, given)
+    return [
+        _hold(stored=row[0], stored_live=row[1], live=row[2], named_retired=row[3])
+        for row in await cursor.fetchall()
+    ]

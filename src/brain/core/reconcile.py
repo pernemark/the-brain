@@ -26,7 +26,8 @@ A rate limit of the source (``RateLimited``, ``docs/work/M12-20.md`` decision 5)
 ``permissions()`` ends the reads, not the writes: the units already read are written, then steps 4
 and 5 as always (the listing is complete), and then the error is raised, so there is no pass note
 and the run ends ``failed``. Of the listed items not reached, those a retired collection holds or
-hides are still written as below; the others are not written, counted ``left_out``, and never
+hides (asked once per slice from there on, ``docs/work/M05-21.md`` decision 5) are still written as
+below; the others are not written, counted ``left_out``, and never
 missing. In ``discover`` it fails the run before anything is written.
 
 Everything reconcile writes comes from the snapshot's comparison under the lock: an item a sync
@@ -154,14 +155,15 @@ async def _run(
     limit: RateLimited | None = None
     for found in _slices(listed, size):
         units: list[Unit] = []
-        for item in found:
+        for index, item in enumerate(found):
+            if limit is not None:  # nothing is read any more
+                units += await _not_reached(env, w, totals, before, found[index:])
+                break
             unit = await _held(env, w, before, item)
-            if unit is None and limit is None:
-                try:
-                    unit = await _unit(env, connector, source, before, item, w.meter)
-                except RateLimited as error:
-                    limit = error
-            if unit is None:
+            try:
+                unit = unit or await _unit(env, connector, source, before, item, w.meter)
+            except RateLimited as error:
+                limit = error
                 totals.add("left_out")
             else:
                 units.append(unit)
@@ -216,6 +218,27 @@ async def _held(
     async with env.connect() as conn:
         hold = await retired_reads.hold_of(conn, w.source_id, ext, item.collection_id, lock=False)
     return None if hold is None else Unit(ext, before.get(ext), item, held=True)
+
+
+async def _not_reached(
+    env: Env,
+    w: Writer,
+    totals: Counts,
+    before: dict[str, AssetState],
+    items: Sequence[DiscoveredItem],
+) -> list[Unit]:
+    """What ``_held`` gives for each of ``items``, asked once for all; the others are left out."""
+    named = [(item.ref.external_id, item.collection_id) for item in items]
+    async with env.connect() as conn:
+        holds = await retired_reads.holds_of(conn, w.source_id, named)
+    units = [
+        Unit(item.ref.external_id, before.get(item.ref.external_id), item, held=True)
+        for item, hold in zip(items, holds, strict=True)
+        if hold is not None
+    ]
+    if len(units) < len(items):
+        totals.add("left_out", len(items) - len(units))
+    return units
 
 
 async def _unit(
