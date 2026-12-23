@@ -157,7 +157,7 @@ async def test_a_denied_listing_asks_nothing(tmp_path: Path, method: str) -> Non
 
 
 async def test_no_request_is_added(tmp_path: Path) -> None:
-    """Criterion 6: a pass and a listing in which nothing fails."""
+    """Criterion 6: a pass and a listing in which nothing fails (as M05-20 changes the pass)."""
     values = [record(REPO), record(NEXT)]
     built = git_run(tmp_path, listing(*values, times=4), await remotes(tmp_path))
     inventory = [org_url(), repos_url()]
@@ -175,10 +175,8 @@ async def test_no_request_is_added(tmp_path: Path) -> None:
     assert built.urls()[before:] == [
         *inventory,
         repo_url(REPO),
-        *inventory,
         *lists(REPO),
-        repo_url(NEXT),
-        *inventory,
+        *[repo_url(NEXT)] * 2,  # its confirmation (M05-20) and its check
         *lists(NEXT),
     ]
 

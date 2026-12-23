@@ -66,6 +66,7 @@ from tests.connectors.github.sync_support import (
     org_object,
     org_url,
     record,
+    repo_url,
     repos_url,
 )
 from tests.connectors.github.thread_support import issue, pull, threads
@@ -914,7 +915,8 @@ def _org_of(values: list[dict[str, Any]], times: int) -> list[Exchange]:
 
 async def test_one_sync_per_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Decision 3: a synthetic organisation of 120 repositories takes at least 120 batches per
-    pass, and every batch reads the inventory (the organisation and its two listing pages)."""
+    pass. The inventory (the organisation and its two listing pages) is read once (M05-20
+    criterion 1), and the entry of every repository but the first is confirmed."""
     count = 120
     await repository(tmp_path / "shared.git", [{b"a.md": b"a\n"}])
     values = [record(n) for n in range(1001, 1001 + count)]
@@ -935,7 +937,10 @@ async def test_one_sync_per_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert len(batches) == count + 1 >= count
     asked = built.urls()
     inventory = [url for url in asked if url == org_url() or url.startswith(repos_url())]
-    assert len(inventory) == len(batches) * 3 == 363
+    assert len(inventory) == 3
+    records = [url for url in asked if url in {repo_url(value["id"]) for value in values}]
+    assert len(records) == (count - 1) + count  # the confirmations and the checks
+    assert len(asked) == 482 == len(inventory) + len(records) + 2 * count
     assert len(set(checked)) == count
 
 
