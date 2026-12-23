@@ -1159,6 +1159,7 @@ issue = 387
 lane = "relationships"
 depends = ["M09-8", "M07-10", "M09-13"]
 shared = ["docs/developer-commands.md"]
+security_critical = true
 title = "fix(relationships): one revision with a missing source blob does not hold up link parsing"
 
 # ---- M10 -------------------------------------------------------------------------------
@@ -1183,6 +1184,9 @@ key = "M10-3"
 issue = 105
 lane = "api"
 # M08-9: `search_documents` answers `IndexStale` until the generation names exist (PR #314).
+# Prepare 2026-12-23 (docs/work/M10-3.md, decisions 3 and 7), authorised out of lane: one argument in
+# src/brain/search/combined_search.py with its test, and one path in tests/test_architecture.py with its
+# amendment of docs/adr/0003-package-boundaries.md.
 depends = ["M10-2", "M08-6", "M08-9", "M12-10", "M10-10", "M10-11"]
 title = "feat(api): search operation with filters and limit over permission-filtered search"
 

@@ -1,6 +1,9 @@
 """One revision to claims (M09-8 decisions 1 and 2): the file parser over its bytes and the text
 parser over its document. Parsers run off the event loop. Parsed content is data: nothing in it is
-fetched or opened (spec D11)."""
+fetched or opened (spec D11).
+
+A blob the parse needs that cannot be read now raises :class:`SetAsideError` (M09-14 decision 1):
+it is not a finding about the content."""
 
 from __future__ import annotations
 
@@ -9,7 +12,7 @@ import dataclasses
 from dataclasses import dataclass
 from uuid import UUID
 
-from brain.core.content_store import BlobNotFound
+from brain.core.content_store import BlobNotFound, ContentIntegrityError
 from brain.core.engine_env import Env
 from brain.extraction import extract_job
 from brain.extraction.document import Document
@@ -39,6 +42,15 @@ from brain.relationships.link_store import AConn, Pending
 _BOUNDS = {"maven": MAX_POM_BYTES, "openapi": MAX_OPENAPI_BYTES, "sql": MAX_SQL_BYTES}
 
 
+class SetAsideError(Exception):
+    """The revision cannot be parsed now; ``reason`` is ``blob_missing``, ``blob_damaged`` or
+    ``result_unreadable``."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 @dataclass(frozen=True, slots=True)
 class Outcome:
     """What one revision gives. ``refused`` is set only with ``file_parser``."""
@@ -58,14 +70,20 @@ class _Blob:
         self._content: bytes | None = None
 
     async def within(self, bound: int) -> bytes | None:
-        """The bytes, or ``None`` when they are over ``bound`` (then nothing is read)."""
+        """The bytes, or ``None`` when they are over ``bound`` (then nothing is read).
+        ``SetAsideError`` when the blob has no recorded size, is gone or is damaged."""
         size = await blob_size(self._conn, self._hash)
         if size is None:
-            raise BlobNotFound
+            raise SetAsideError("blob_missing")
         if size > bound:
             return None
         if self._content is None:
-            self._content = await self._env.store.get(self._hash)
+            try:
+                self._content = await self._env.store.get(self._hash)
+            except BlobNotFound:
+                raise SetAsideError("blob_missing") from None
+            except ContentIntegrityError:
+                raise SetAsideError("blob_damaged") from None
         return self._content
 
 
@@ -149,8 +167,12 @@ async def parse_revision(
     from_html = media_type is not None and essence_of(media_type) == "text/html"
     if from_html:
         document = await _raw_html(env, blob)
+    elif record is None:
+        document = None
     else:
-        document = None if record is None else await load_document(env.store, record)
+        document = await load_document(env.store, record)
+        if document is None and record.outcome == "extracted":
+            raise SetAsideError("result_unreadable")
     if document is not None:
         text = await asyncio.to_thread(parse_document, document, project_keys=project_keys)
         truncated = truncated or text.truncated

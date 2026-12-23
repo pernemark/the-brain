@@ -21,6 +21,7 @@ FILES = (
     "connectors.py",
     "registry.py",
     "rebuild_index.py",
+    "onboard.py",
 )
 
 
