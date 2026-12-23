@@ -1,0 +1,81 @@
+{
+  "request": "GET api/sources/{id}",
+  "status": 200,
+  "body": {
+    "now": "2026-12-22T14:39:00Z",
+    "credential_entry": true,
+    "source": {
+      "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c07",
+      "name": "team-share",
+      "connector_type": "files",
+      "state": "on",
+      "removed_at": null,
+      "schedule": "*/30 * * * *",
+      "reconcile_schedule": "0 2 * * *",
+      "next_sync_at": "2026-12-22T14:51:00Z",
+      "next_reconcile_at": "2026-12-23T02:00:00Z",
+      "credential_state": "ready",
+      "last_sync": {
+        "kind": "incremental",
+        "status": "failed",
+        "started_at": "2026-12-22T14:30:00Z",
+        "finished_at": "2026-12-22T14:30:02Z",
+        "error_class": "PermissionError"
+      },
+      "last_reconcile": {
+        "kind": "reconcile",
+        "status": "succeeded",
+        "started_at": "2026-12-22T02:00:00Z",
+        "finished_at": "2026-12-22T02:06:12Z",
+        "error_class": null
+      },
+      "last_sync_success_at": "2026-12-22T10:30:41Z",
+      "last_reconcile_success_at": "2026-12-22T02:06:12Z",
+      "settings": {
+        "backend": "local",
+        "root": "/srv/share",
+        "base_url": "https://files.example.org/",
+        "mount_ref": "share_mount"
+      },
+      "settings_digest": "ad3dc2eaaf95ad8ef2b8552018849bc0f878a3874e688f3b64c52fba03f02fa3",
+      "references": [
+        {
+          "name": "share_mount",
+          "stored": null
+        }
+      ],
+      "credentials_left": false,
+      "runs": [
+        {
+          "kind": "incremental",
+          "status": "failed",
+          "started_at": "2026-12-22T14:30:00Z",
+          "finished_at": "2026-12-22T14:30:02Z",
+          "error_class": "PermissionError"
+        },
+        {
+          "kind": "incremental",
+          "status": "failed",
+          "started_at": "2026-12-22T14:00:00Z",
+          "finished_at": "2026-12-22T14:00:02Z",
+          "error_class": "PermissionError"
+        },
+        {
+          "kind": "incremental",
+          "status": "succeeded",
+          "started_at": "2026-12-22T10:30:00Z",
+          "finished_at": "2026-12-22T10:30:41Z",
+          "error_class": null
+        },
+        {
+          "kind": "reconcile",
+          "status": "succeeded",
+          "started_at": "2026-12-22T02:00:00Z",
+          "finished_at": "2026-12-22T02:06:12Z",
+          "error_class": null
+        }
+      ],
+      "runs_limit": 50
+    }
+  }
+}
