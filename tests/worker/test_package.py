@@ -23,6 +23,7 @@ FILES = (
     "rebuild_index.py",
     "command_output.py",
     "reindex.py",
+    "onboard.py",
 )
 
 
