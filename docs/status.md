@@ -129,7 +129,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M09-11 | #101 | `relationships` | M09-10 | yes | leak suite for graph edges, endpoint titles, counts and caches |
 | M09-12 | #102 | `relationships` | M09-8, M09-9, M09-11 | - | related follows links across sources with conflicting evidence |
 | M09-13 | #331 | `relationships` | M09-8, M09-9 | - | inference keeps candidates and reviews across revisions (two confirmed M09-9 defects; `docs/work/M09-13.md`) |
-| M09-14 | #387 | `relationships` | M09-8, M07-10, M09-13 | - | a missing source blob no longer stalls link parsing, and an unreadable extraction result no longer drops links (added 2026-12-23 from recorded follow-ups; `docs/work/M09-14.md`) |
+| M09-14 | #387 | `relationships` | M09-8, M07-10, M09-13 | yes | a missing source blob no longer stalls link parsing, and an unreadable extraction result no longer drops links (added 2026-12-23 from recorded follow-ups; flagged the same day, rule (d): it changes a test of M09-11's leak suite; `docs/work/M09-14.md`) |
 | M10-1 | #103 | `api` | M03-4 | yes | pooled run identity and one-snapshot reads for the read operations |
 | M10-2 | #104 | `api` | M10-1 | - | result envelope with citations, anchors and D4 warnings |
 | M10-3 | #105 | `api` | M10-2, M08-6, M08-9, M12-10, M10-10, M10-11 | - | search operation with filters and limit over permission-filtered search |

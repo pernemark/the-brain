@@ -1159,6 +1159,7 @@ issue = 387
 lane = "relationships"
 depends = ["M09-8", "M07-10", "M09-13"]
 shared = ["docs/developer-commands.md"]
+security_critical = true
 title = "fix(relationships): one revision with a missing source blob does not hold up link parsing"
 
 # ---- M10 -------------------------------------------------------------------------------
