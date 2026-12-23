@@ -514,7 +514,8 @@ title = "fix(connector/files): items under a refused directory do not keep earli
 key = "M04-25"
 issue = 365
 lane = "connector/files"
-depends = ["M04-20"]
+# M04-24 changes the same walk and sweep, and its second evidence read is dearest over SMB.
+depends = ["M04-20", "M04-24"]
 security_critical = true
 title = "perf(connector/files): cache directory facts within one SMB pass"
 
@@ -1733,6 +1734,16 @@ depends = ["M13-10"]
 shared = [".github/workflows/ci.yml"]
 title = "ci: split the connector shard and move the extraction tests out of the rest shard"
 
+# From PR #457: `tests-rest` took 16.1 of its 25 minutes, and `tests-github` as long. M13-8 changes
+# ci.yml first.
+[[item]]
+key = "M13-14"
+issue = 465
+lane = "infra"
+depends = ["M13-8", "M13-11"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: rebalance the test shards after the console's process tests"
+
 # Split out of M13-7 by its prepare on 2026-12-23: the page fixes from the PR #347, #413 and #432
 # reviews need no server code, so they run beside it in the lane `console`.
 [[item]]
@@ -1745,11 +1756,12 @@ title = "fix(console): page fixes from the reviews, a credential hint and longer
 
 # From the prepare of M13-8 on 2026-12-23: the evidence for M13's "done when" (docs/work/M13-plan.md,
 # "Evidence for the milestone"). It needs a source that answers and a browser, so it is an item of its own.
+# M13-14 changes ci.yml first. compose.yaml: one comment (docs/work/M13-13.md, decision 9).
 [[item]]
 key = "M13-13"
 issue = 463
 lane = "infra"
-depends = ["M13-8"]
+depends = ["M13-8", "M13-14"]
 security_critical = true
-shared = [".github/workflows/ci.yml"]
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "test: the operator console end to end in the running development stack"

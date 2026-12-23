@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from brain.connectors.github import GitHubClient, GitHubConnector, Listing
 from brain.connectors.github import repository_policy as repos
+from brain.connectors.github.kept_evidence import EVIDENCE_MAX_AGE
 from brain.connectors.github.rest_values import ApiObject, NotModified
 from brain.core.connector_api import ItemRef, KnownItems, Source, SourceLimits
 from brain.testing.connector_contract_known import KitView
@@ -246,6 +247,10 @@ class Run:
     def urls(self) -> list[str]:
         return self.transport.urls_asked()
 
+    def later(self) -> None:
+        """Past the minute in which a repository's evidence is shared (M05-22)."""
+        self.clock.now += EVIDENCE_MAX_AGE + 1
+
 
 def run(
     exchanges: list[Exchange] | ReplayTransport,
@@ -270,7 +275,7 @@ def run(
     def client(built: Source) -> GitHubClient:
         return GitHubClient(built, clock=clock, sleep=clock.sleep)
 
-    connector = GitHubConnector(now=ticks, client_factory=client)
+    connector = GitHubConnector(now=ticks, client_factory=client, monotonic=clock)
     return Run(transport, source, connector, ticks, reads, clock)
 
 

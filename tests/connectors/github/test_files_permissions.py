@@ -96,6 +96,7 @@ async def test_same_evidence_as_repository() -> None:
     built = run(ReplayTransport(exchanges))
     principals = []
     for count, value in enumerate(OTHER_FORMS, start=1):
+        built.later()  # each reads for itself (M05-22)
         evidence = await built.connector.permissions(built.source, form_ref(value, built))
         principals.append(evidence.principal_strings())
         assert built.urls() == M05_3_SEQUENCE * count
@@ -115,6 +116,7 @@ async def test_present_file_same_evidence(tmp_path: Path) -> None:
     assert paths.file_id(1001, NESTED) == FILE_FORMS[2]
     principals = []
     for count, value in enumerate(forms, start=1):
+        built.later()  # each reads for itself (M05-22)
         evidence = await built.connector.permissions(built.source, form_ref(value, built))
         principals.append((evidence.principal_strings(), evidence.read_at))
         assert built.urls() == M05_3_SEQUENCE * count
@@ -249,8 +251,10 @@ async def test_other_forms_read_no_mirror(monkeypatch: pytest.MonkeyPatch) -> No
     threads = [bound_exchanges(kind)[0] for kind in ("issue", "pull")]
     built = run([*exchanges, *threads[0], *threads[1]])  # the source has no_mirrors()
     for value in OTHER_FORMS:
+        built.later()
         await built.connector.permissions(built.source, form_ref(value, built))
     for kind in ("issue", "pull"):
+        built.later()
         evidence = await built.connector.permissions(built.source, thread_ref(kind, 5, ALPHA))
         assert evidence.principal_strings()
     assert touched == []
@@ -277,6 +281,7 @@ async def test_id_selects_repository(tmp_path: Path) -> None:
         ("repo/1001/file/repo/1002", [7, 8]),  # a later segment never chooses the repository
         ("repo/1002/file/1001", [70, 80]),
     ):
+        built.later()  # each reads for itself (M05-22)
         evidence = await built.connector.permissions(built.source, listed(value))
         assert evidence.principal_strings() == [f"github:user/github.com/{n}" for n in users]
     built.transport.assert_all_used()
@@ -306,13 +311,14 @@ async def test_unknown_forms(value: str) -> None:
 
 
 @pytest.mark.usefixtures("git")
-async def test_no_cache_between_calls(tmp_path: Path) -> None:
+async def test_no_cache_after_the_minute(tmp_path: Path) -> None:
     value = record(1001)
     first = permission_exchanges(1001, value, [collaborator(7), collaborator(8)], [])
     second = permission_exchanges(1001, value, [collaborator(7)], [])
     files = {1001: {b"a.md": b"a\n", b"b.md": b"b\n"}}
     built = await mirrored(tmp_path, ReplayTransport([*first, *second]), files)
     before = await built.connector.permissions(built.source, listed("repo/1001/file/a.md"))
+    built.later()
     after = await built.connector.permissions(built.source, listed("repo/1001/file/b.md"))
     assert before.principal_strings() == ["github:user/github.com/7", "github:user/github.com/8"]
     assert after.principal_strings() == ["github:user/github.com/7"]
@@ -324,7 +330,7 @@ async def test_no_cache_between_calls(tmp_path: Path) -> None:
 async def test_thread_forms_bound(kind: str) -> None:
     """M05-8: the thread forms go to the thread binding, never straight to the repository's
     evidence. A record bound to another repository (an issue moved away with its number kept, or
-    a pull request of another base) is unknown, and no evidence request is made."""
+    a pull request of another base) is unknown. Its repository is read first, once (M05-22)."""
     moved: dict[str, Any] = {"id": 900_005, "number": 5, "state": "open"}
     if kind == "issue":
         moved["repository_url"] = f"{API}/repos/synthetic-org/synthetic-repo-1002"
@@ -333,13 +339,11 @@ async def test_thread_forms_bound(kind: str) -> None:
         moved["issue_url"] = f"{API}/repos/synthetic-org/synthetic-repo-1002/issues/5"
     resource = "issues" if kind == "issue" else "pulls"
     exchanges = [
-        ok(repo_url(1001), record(1001)),
-        ok(f"{API}/repositories/1001/{resource}/5", moved),
         *fixture("private_repository.json"),
+        ok(f"{API}/repositories/1001/{resource}/5", moved),
     ]
     built = run(exchanges)
     with pytest.raises(PermissionUnknown) as raised:
         await built.connector.permissions(built.source, listed(f"repo/1001/{kind}/5"))
     assert str(raised.value) == fail.THREAD
-    assert built.urls() == [repo_url(1001), f"{API}/repositories/1001/{resource}/5"]
-    assert not any("collaborators" in url for url in built.urls())
+    assert built.urls() == [*M05_3_SEQUENCE, f"{API}/repositories/1001/{resource}/5"]

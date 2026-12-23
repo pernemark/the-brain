@@ -106,7 +106,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M13-2 to M13-7 were added flagged on 2026-12-22 (docs/work/M13-plan.md): entered credentials and
 # the operator token (rule (b)), and the operator endpoints and source removal (rule (a)). M13-9, the
 # page split out of M13-7, takes both secrets from the operator (rule (b)). M13-10 (a CI shard) is not
-# flagged.
+# flagged, nor is M13-14 (the shard map).
 # Added flagged on 2026-12-23, all rule (a): M04-24 (which evidence a file keeps), M04-25 (cached
 # directory facts are part of the evidence), M05-19 and M05-20 (how repositories are observed as
 # gone, and the inventory their evidence comes from) and M12-16 (a skipped deletion leaves an item
@@ -323,8 +323,8 @@ def test_pr_body_is_populated_from_the_rest_payload():
 # they run (from the M04-9 Architect review); dropping it from one must turn this test red.
 # M08-10 adds the worker service and the Zoekt indexer (M08-5 prepare). M04-10's SMB part moved to
 # M04-20 on 2026-12-22; M08-11 (secured OpenSearch stand-in) and M08-12 (Git mirror volume) join.
-# M13-8 adds the console service and its volume.
-COMPOSE_USERS = ("M04-20", "M07-4", "M08-5", "M08-10", "M08-11", "M08-12", "M13-8")
+# M13-8 adds the console service and its volume; M13-13 corrects a comment there.
+COMPOSE_USERS = ("M04-20", "M07-4", "M08-5", "M08-10", "M08-11", "M08-12", "M13-8", "M13-13")
 
 
 def test_items_using_the_stand_ins_declare_compose_yaml():
