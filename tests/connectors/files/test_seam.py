@@ -12,6 +12,7 @@ PACKAGE = Path(package.__file__).parent
 LOCAL = {
     "local_backend",
     "local_fs",
+    "local_listing",
     "local_read",
     "local_access",
     "local_proc",

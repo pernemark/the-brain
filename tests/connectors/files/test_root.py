@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from brain.connectors.files import local_backend, local_fs, scan_calc
+from brain.connectors.files import local_backend, local_fs, local_listing, scan_calc
 from brain.connectors.files.backend import BackendFailure
 from brain.connectors.files.errors import ItemUnavailable, RootUnavailable
 from brain.core.connector_api import ConnectorError, ItemRef
@@ -288,13 +288,13 @@ def test_a_descriptor_that_is_not_the_root_is_refused(tmp_path: Path) -> None:
     root = local_fs.open_root(str(layout.root))
     other = os.open(layout.ancestor, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        assert local_fs.list_directory(root, ()) != ()
+        assert local_listing.list_directory(root, ()) != ()
         for wrong in (
-            local_fs.Root(other, root.dev, root.ino),
-            local_fs.Root(root.fd, root.dev + 1, root.ino),
+            local_fs.Root(other, root.dev, root.ino, mnt=root.mnt),
+            local_fs.Root(root.fd, root.dev + 1, root.ino, mnt=root.mnt),
         ):
             with pytest.raises(BackendFailure):
-                local_fs.list_directory(wrong, ())
+                local_listing.list_directory(wrong, ())
     finally:
         os.close(other)
         os.close(root.fd)

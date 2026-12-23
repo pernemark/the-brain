@@ -55,13 +55,13 @@ class Secured:
             **values,
         }
 
-    async def call(self, method: str, path: str) -> httpx.Response:
+    async def call(self, method: str, path: str, body: Any = None) -> httpx.Response:
         context = fetch_transport.tls_context(self.ca_file)
         auth = (self.username, self.password)
         async with httpx.AsyncClient(
             base_url=self.url, auth=auth, verify=context, trust_env=False, timeout=60
         ) as client:
-            return await client.request(method, path)
+            return await client.request(method, path, json=body)
 
     async def count(self, alias: str) -> int:
         await self.call("POST", f"/{alias}/_refresh")

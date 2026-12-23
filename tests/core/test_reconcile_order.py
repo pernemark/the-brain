@@ -45,7 +45,7 @@ from tests.core.limit_support import (
     run_sync,
 )
 from tests.core.retired_support import HoldRig, hold_rig
-from tests.core.test_reconcile_unconfirmed import STATES
+from tests.core.test_reconcile_hidden import CHECKED
 
 pytestmark = pytest.mark.anyio
 
@@ -96,6 +96,7 @@ TABLE: dict[str, tuple[AssetState | None, CurrentEvidence | None]] = {
     "to ingest since the job": (asset("to ingest since the job", revision_source="r0"), at(85)),
     "stale since the job": (asset("stale since the job", coverage="stale"), at(86)),
     "failed since the job": (asset("failed since the job", coverage="failed"), at(87)),
+    "denied since the job": (asset("denied since the job", revision_status="denied"), at(87.5)),
     "moved since the job": (asset("moved since the job", path="old.txt"), at(88)),
     "error, oldest": (asset("error, oldest"), at(5, "error")),
     "a second before": (asset("a second before"), at(60 - 1 / 60)),
@@ -112,6 +113,7 @@ EXPECTED = [
     "to ingest since the job",
     "stale since the job",
     "failed since the job",
+    "denied since the job",
     "moved since the job",
     # no live asset, or none with evidence
     "never held",
@@ -368,7 +370,7 @@ async def hidden_by_a_sync(hold: HoldRig, item: str) -> None:
     assert (await hold.rig.current_evidence(item))[0] == "error"
 
 
-NOT_COVERED = ("revision", "path", "collection", "error", "stale", "failed")
+NOT_COVERED = ("revision", "path", "collection", "error", "stale", "failed", "denied")
 
 
 @pytest.mark.parametrize("why", NOT_COVERED)
@@ -390,7 +392,7 @@ async def test_a_limit_at_an_item_that_is_not_covered_fails_the_run(
     elif why == "error":
         await hidden_by_a_sync(hold, item)
     else:
-        await STATES[why](hold, item)
+        await CHECKED[why](hold, item)
         assert (await state_of(hold.rig, item) or ("",))[0] == why
         assert (await hold.rig.current_evidence(item))[0] == "known"
     if why != "error":
