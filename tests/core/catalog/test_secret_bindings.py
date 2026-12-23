@@ -17,6 +17,7 @@ from brain.core.catalog.errors import InvalidInput
 from brain.core.catalog.secret_bindings import Binding, bind, get, unbind
 from brain.core.secret_binding_policy import config_digest
 from brain.core.source_secret_names_policy import source_secret_name
+from tests.core.catalog.removal_support import add_asset
 
 pytestmark = pytest.mark.anyio
 
@@ -195,9 +196,9 @@ async def test_an_upsert_of_a_new_configuration_keeps_the_row_and_makes_it_outda
 async def test_bind_racing_an_upsert_never_binds_a_digest_the_operator_did_not_state(
     aconn: AConn, connect: Callable[[], Awaitable[AConn]]
 ) -> None:
-    """The bind first: it holds the source row (``FOR UPDATE``) until it commits, so the upsert of
-    a new configuration on another connection waits, then commits; the binding keeps the digest
-    the operator stated and is outdated at once.
+    """The bind first: it holds the source row (``FOR NO KEY UPDATE``) until it commits, so the
+    upsert of a new configuration on another connection waits, then commits; the binding keeps the
+    digest the operator stated and is outdated at once.
 
     The bind runs inside an outer transaction (it then uses a savepoint), so its lock is held
     while the test watches the upsert. Mutation 7: without the lock the upsert does not wait."""
@@ -224,6 +225,22 @@ async def test_bind_racing_an_upsert_never_binds_a_digest_the_operator_did_not_s
     found = await get(aconn, row.id)
     assert found is not None
     assert found.config_digest == old != digest_of(changed)
+
+
+async def test_bind_does_not_wait_for_a_transaction_that_writes_the_sources_assets(
+    aconn: AConn, connect: Callable[[], Awaitable[AConn]]
+) -> None:
+    """M13-6 decision 15. Mutation: with ``FOR UPDATE`` the bind waits for the foreign key's lock
+    of a sync's open batch, which can last for minutes."""
+    row = await new_source(aconn)
+    syncing = await connect()
+    await aconn.execute("SET lock_timeout = '500ms'")
+    async with syncing.transaction():
+        await add_asset(syncing, row.id)
+        await bind(
+            aconn, row.id, ["a_token"], expected_config_digest=digest_of(row), settings_named=None
+        )
+        assert await stored(aconn, row.id) is not None
 
 
 async def test_bind_after_a_committed_upsert_is_refused(

@@ -7,6 +7,7 @@ import pytest
 
 from brain.testing import services
 from brain.testing.postgres import temporary_database
+from tests.operations.console_write_support import Bench, make_bench
 from tests.operations.onboard_support import Desk, clear_settings
 from tests.worker.support import restored_logging
 
@@ -36,3 +37,9 @@ def desk(
     clear_settings(monkeypatch)
     with restored_logging():
         yield Desk(db_url, tmp_path, monkeypatch, capsys)
+
+
+@pytest.fixture
+async def bench(db_url: str, aconn: psycopg.AsyncConnection[Any], tmp_path: Path) -> Bench:
+    """The console with its writes, on a database and directories of the test's own."""
+    return await make_bench(db_url, aconn, tmp_path)

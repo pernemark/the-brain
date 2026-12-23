@@ -14,7 +14,7 @@ from brain.config import Settings
 from brain.core import secret_binding_policy
 from brain.core.catalog import secret_bindings
 from brain.core.source_secret_names_policy import source_secret_name
-from brain.operations import onboard, onboard_calc
+from brain.operations import onboard, onboard_calc, onboard_checks
 from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import INVALID, NAME_TAKEN, NOT_READY, Refused
 from tests.operations.onboard_support import EMBED, Desk, bound
@@ -119,7 +119,7 @@ async def test_a_reconcile_schedule_slower_than_freshness_is_a_warning(desk: Des
     assert len(slow["warnings"]) == 1
     assert f"freshness window of {window} seconds" in slow["warnings"][0]
     none = await desk.ok("check", desk.file())
-    assert none["warnings"] == [onboard.NO_RECONCILE.format(window=f"{window} seconds")]
+    assert none["warnings"] == [onboard_checks.NO_RECONCILE.format(window=f"{window} seconds")]
     # The type's own window counts, as in the scheduler.
     desk.setting(f"permission_freshness__{desk.type}", "3600")
     hourly = desk.file(reconcile_schedule="0 */2 * * *")
