@@ -9,7 +9,7 @@ bound through the operator path ("Connector items" rule 19). Synthetic data only
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -31,6 +31,7 @@ from brain.permissions.permission_policy import Freshness
 from brain.testing.fake_content_store import FakeContentStore
 from brain.testing.fake_fetch import FAKE_PUBLIC_ADDRESS, replay_fetcher
 from brain.testing.fake_git import local_mirrors
+from tests.connectors.github.app_support import KEY_NAME, default_pem, sync_app_config
 from tests.connectors.github.kit_scenario import token_settings
 from tests.connectors.github.org_fake import GitHubModel, OrgTransport
 from tests.connectors.github.org_git import Remotes, build
@@ -82,14 +83,25 @@ class OrgRig(Rig):
 
 @asynccontextmanager
 async def org_rig(
-    url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    app: bool = False,
+    only: Collection[int] | None = None,
 ) -> AsyncIterator[OrgRig]:
+    """The rig with a personal token, or with ``app`` with a GitHub App installation; with
+    ``only``, over those repositories alone."""
     register_once()
     secrets, repositories, mirrors = (tmp_path / n for n in ("secrets", "remotes", "mirrors"))
     for directory in (secrets, repositories, mirrors):
-        directory.mkdir()
-    (secrets / SECRET_NAME).write_text(TOKEN, encoding="utf-8")
+        directory.mkdir(parents=True)
+    secret, value = (KEY_NAME, default_pem()) if app else (SECRET_NAME, TOKEN)
+    config = sync_app_config(token_settings()) if app else token_settings()
+    (secrets / secret).write_text(value, encoding="utf-8")
     model = GitHubModel()
+    if only is not None:
+        model.repos = {number: model.repos[number] for number in only}
     remotes = await build(model, repositories)
     transport = OrgTransport(model)
 
@@ -115,14 +127,14 @@ async def org_rig(
                 conn,
                 name=f"github-{uuid4().hex[:8]}",
                 connector_type="github",
-                config=token_settings(),
+                config=config,
                 schedule="*/5 * * * *",
                 reconcile_schedule="0 3 * * *",
             )
             await secret_bindings.bind(
                 conn,
                 created.id,
-                [SECRET_NAME],
+                [secret],
                 expected_config_digest=config_digest(created.connector_type, created.config),
                 settings_named=None,
             )

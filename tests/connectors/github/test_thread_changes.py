@@ -23,6 +23,7 @@ from tests.connectors.github.sync_support import (
     org_object,
     org_url,
     pulls_url,
+    repo_url,
     repos_url,
     run,
     stub_connector,
@@ -49,9 +50,10 @@ def served(
     listings: dict[int, tuple[list[dict[str, Any]], list[dict[str, Any]]]], times: int = 20
 ) -> list[Exchange]:
     """``synthetic-org`` listing one repository per key of ``listings`` (no Git part), and their
-    thread listings, each answered up to ``times`` times."""
+    thread listings and records (M05-20), each answered up to ``times`` times."""
     values = [no_git(repo(repository_id)) for repository_id in listings]
     found = [ok(org_url(), org_object(), times=times), ok(repos_url(), values, times=times)]
+    found += [ok(repo_url(value["id"]), value, times=times) for value in values]  # confirmed
     for repository_id, (issues, pulls) in listings.items():
         found += threads(repository_id, issues, pulls, times=times)
     return found
