@@ -54,8 +54,8 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M04-20 | #298 | `connector/files` | M04-10, M04-8, M04-9, M02-7, M02-12, M02-15, M04-1, M02-16, M04-16 | yes | SMB backend with SMB-style ACL mapping against Samba (M04-10's parts B to E and the PR #295 receive-guard amendment; `docs/work/M04-20.md`) |
 | M04-21 | #299 | `connector/files` | M04-10 | yes | refuse same-filesystem bind mounts inside the share root (PR #291 Security review note 2; `docs/work/M04-21.md`) |
 | M04-22 | #343 | `connector/web` | M04-5, M10-10 | - | web passes that miss part of the site are reported partial (the connector side of M10-10; `docs/work/M04-22.md`) |
-| M04-23 | #363 | `connector/files` | M04-8 | - | file-share tests no longer fail with ListingFailed now and then (added 2026-12-23 from recorded follow-ups) |
-| M04-24 | #364 | `connector/files` | M04-8 | yes | items under a refused directory do not keep earlier evidence (added 2026-12-23 from recorded follow-ups) |
+| M04-23 | #363 | `connector/files` | M04-8 | - | file-share tests no longer fail with ListingFailed now and then (added 2026-12-23 from recorded follow-ups; the cause is a race in the access read of directories, so the item is to be flagged security-critical before it starts; `docs/work/M04-23.md`) |
+| M04-24 | #364 | `connector/files` | M04-8 | yes | items under a refused directory do not keep earlier evidence (added 2026-12-23 from recorded follow-ups; `docs/work/M04-24.md`) |
 | M04-25 | #365 | `connector/files` | M04-20 | yes | cache directory facts within one SMB pass (added 2026-12-23 from recorded follow-ups) |
 | M05-1 | #62 | `connector/github` | M02-7, M02-12, M02-15 | yes | repository and team permission mapping to github: principals |
 | M05-2 | #63 | `connector/github` | M04-1, M02-7, M02-12, M02-15, M04-13 | yes | REST client over the guarded fetch layer with token auth |
