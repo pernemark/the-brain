@@ -30,6 +30,7 @@ from tests.connectors.github.sync_support import (
     config,
     ok,
     record,
+    ref,
     repo_url,
     run,
 )
@@ -207,5 +208,5 @@ async def test_ghes_host_is_derived() -> None:
         [ok(repo_url(1001, GHES_API), value)],
         settings=config(api_url=GHES_API, anonymous_public=False),
     )
-    evidence = await built.connector.permissions(built.source, ItemRef("repo/1001"))
+    evidence = await built.connector.permissions(built.source, ref(1001, built))
     assert evidence.principal_strings() == ["github:instance-users/ghes.example.test"]

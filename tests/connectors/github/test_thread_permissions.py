@@ -28,6 +28,7 @@ from tests.connectors.github.sync_support import (
     run,
     tree_team,
 )
+from tests.connectors.github.sync_support import ref as repo_ref
 from tests.connectors.github.test_thread_policy import REFUSED
 from tests.connectors.github.thread_support import (
     ALPHA,
@@ -85,7 +86,7 @@ async def test_equals_repository_evidence(kind: str, case: str) -> None:
     thread = await built.connector.permissions(built.source, ref(kind, 5))
     alone, settings = evidence_exchanges(case)
     plain = run(alone, settings=settings)
-    expected = await plain.connector.permissions(plain.source, ItemRef("repo/101"))
+    expected = await plain.connector.permissions(plain.source, repo_ref(ALPHA, plain))
     assert thread.principals == expected.principals
     assert thread.principal_strings() == expected.principal_strings()
     assert thread.read_at == expected.read_at == START

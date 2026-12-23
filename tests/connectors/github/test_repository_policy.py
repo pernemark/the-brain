@@ -174,13 +174,15 @@ def test_revision_stable_and_sensitive() -> None:
     reordered = dict(reversed(list(base.items())))
     assert repos.revision(base) == repos.revision(reordered)
     assert repos.revision(base).startswith("state:")
-    assert len(repos.revision(base)) == len("state:") + 64
+    assert len(repos.revision(base)) == len("state:") + 64 + len(":") + 64
     for field, value in REVISION_CHANGES.items():
         key = "owner" if field == "owner.login" else field
         assert repos.revision(base | {key: value}) != repos.revision(base), field
     for unlisted in ({"html_url": "https://example.test/x"}, {"stargazers_count": 9}):
         assert repos.revision(base | unlisted) == repos.revision(base)
-    assert repos.revision(base | {"owner": {**base["owner"], "id": 501}}) == repos.revision(base)
+    # The owner's id is an access fact only (M05-18): the first digest does not hold it.
+    moved = repos.revision(base | {"owner": {**base["owner"], "id": 501}})
+    assert moved.rpartition(":")[0] == repos.revision(base).rpartition(":")[0]
     missing = dict(base)
     del missing["pushed_at"]
     assert repos.revision(missing) == repos.revision(base | {"pushed_at": None})

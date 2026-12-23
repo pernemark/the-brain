@@ -9,7 +9,10 @@ unknown form are ``ItemGone`` before any request or store call. Then:
    item also ``disabled`` and a name starting with ``-`` (a default branch that is not a
    non-empty ``str`` is ``ItemGone`` without removal). A 403 stays ``ItemDenied``;
    ``ResponseTooLarge`` is ``ItemTooLarge``. Before an ``ItemGone`` of this step the mirror
-   ``r<id>`` is removed (``MirrorFailed("unavailable")`` from ``remove`` ignored).
+   ``r<id>`` is removed (``MirrorFailed("unavailable")`` from ``remove`` ignored). A repository
+   item ends here: a revision in its ref that does not state the record's access facts is
+   :class:`RevisionMismatch`, so content of one access state is never stored for another
+   (``docs/work/M05-18.md`` decision 3); a ref with no revision is served.
 2. ``open("r<id>")``; None is :class:`MirrorNotReady`.
 3. A file, presence first (the M05-13 amendment of decision 10): ``head(default branch)``
    (None or a refused branch: ``ItemGone``); ``read_path`` bounded by ``max_item_bytes`` (None:
@@ -215,6 +218,9 @@ async def fetch_item(
         raise await _gone(source, repository_id)
     limit = source.limits.max_item_bytes
     if item.form == "repo":
+        stated = ref.source_revision
+        if stated is not None and not repos.states_access(stated, record):
+            raise RevisionMismatch()
         return repository_item(record, described, limit, now())
     found = target(record, repository_id, settings.web_origin)
     if found == BRANCH_UNUSABLE:
