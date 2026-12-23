@@ -127,7 +127,7 @@ async def test_the_others_are_listed_and_written_as_always(
     assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
     text += "".join(JsonFormatter().format(record) for record in caplog.records)
     assert warned(caplog) == [bad["id"]]
-    assert "777" not in text
+    assert "7" * 20 not in text  # the stored number; a shorter run is in a time of the log too
     assert [await row_of(bench, each) for each in (bad, plain)] == before
 
 
