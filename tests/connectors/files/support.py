@@ -13,14 +13,17 @@ through a test-local ``Registry``/``CheckedConnector``, has no refused entry
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from brain.connectors.files import FileShareConnector, local_backend
+import pytest
+
+from brain.connectors.files import FileShareConnector, local_access, local_backend
 from brain.core import local_roots_policy
 from brain.core.connector_api import (
     Change,
@@ -302,3 +305,30 @@ def is_root() -> bool:
         except PermissionError:
             return False
         return True
+
+
+def mount_id_of(path: Path) -> int:
+    """The real mount id of ``path``, read here (never through a patched ``local_proc``)."""
+    fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+    try:
+        lines = Path(f"/proc/self/fdinfo/{fd}").read_text(encoding="ascii").splitlines()
+    finally:
+        os.close(fd)
+    (found,) = (line for line in lines if line.startswith("mnt_id:"))
+    return int(found.split()[1])
+
+
+def other_mechanism(
+    monkeypatch: pytest.MonkeyPatch, active: Callable[[], bool] = lambda: True
+) -> None:
+    """While ``active``, every regular file carries ``user.NTACL`` (another access-control
+    mechanism, ``docs/work/M04-7.md`` decision 5), with its times unchanged: unknown evidence."""
+    real = local_access.list_attributes
+
+    def list_attributes(link: str) -> list[str]:
+        names = real(link)
+        if active() and stat.S_ISREG(os.stat(link).st_mode):
+            return [*names, "user.NTACL"]
+        return names
+
+    monkeypatch.setattr(local_access, "list_attributes", list_attributes)
