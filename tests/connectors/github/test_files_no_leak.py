@@ -278,13 +278,18 @@ async def test_failures_leak_nothing(
         texts += [batch.next_checkpoint.value, repr(markers[0].reason)]
         clean(repr(found), SECRET)
         clean(repr(batch), SECRET)
+    elif case == "check-404":  # left out (M05-19 decision 3): its collection's label names it
+        found = await built.connector.discover(built.source)
+        assert [c.external_id for c in found.collections] == [f"repo/{REPOSITORY}"]
+        assert not found.items
+        assert await built.mirror(REPOSITORY) is None
+        clean(repr(found), (*SECRET, *CONTENT_CANARIES))
     else:
         call = calls.get(case, lambda: built.connector.discover(built.source))
         with pytest.raises(Exception) as raised:  # noqa: PT011 - the class is checked below
             await call()
         expected: dict[str, type[Exception]] = {
             "moved": MirrorMoved,
-            "check-404": ItemGone,
             "sync-fails": MirrorFailed,
             "token-missing": SecretUnavailable,
             "mismatch": RevisionMismatch,

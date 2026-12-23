@@ -56,9 +56,18 @@ class ScopeMismatch(_Fixed):
     text = SCOPE_MISMATCH
 
 
+REPOSITORY_GONE = "the record of a listed GitHub repository is gone"
 MIRROR_MOVED = "a GitHub repository no longer answers to the name its mirror was fetched from"
 MIRROR_NOT_READY = "the Git mirror of a GitHub repository is not there yet"
 REVISION_MISMATCH = "a GitHub item is not at the revision its listing gave"
+
+
+class RepositoryGone(_Fixed):
+    """A repository of the inventory whose own record, ``GET /repositories/{id}``, answered 404 or
+    410 in this call (``docs/work/M05-19.md`` decision 1). ``changes`` passes over the repository
+    and ``discover`` leaves its items out, so it never leaves the connector."""
+
+    text = REPOSITORY_GONE
 
 
 class MirrorMoved(_Fixed):
