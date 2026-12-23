@@ -53,8 +53,9 @@ The operator listener accepts one bearer token, the content of the file `operato
 - 32 to 4096 characters of `A-Z a-z 0-9 . _ ~ + / -`, then optional `=`; one trailing newline is removed. Always use a random
   value: the length check does not prove that a token is hard to guess. The process's user must be able to read the file.
 - The file is read on every request, so a new token works, and the old one stops, at the next request, without a restart.
-  Deleting the file locks everyone out. Where the file is mounted alone (not its directory), a rename outside is not seen until
-  the mount is renewed.
+  Deleting the file locks everyone out. **Where the file is mounted alone** (not its directory, as in the Compose stack), a rename
+  or a deletion outside is not seen: the process keeps the old token, and it works, until the mount is renewed by a restart of the
+  container. Emptying the file in place is seen at once.
 - A missing, empty, unreadable, short, long or malformed file refuses every request. The log then has one warning, `operator token
   not usable`, with `reason` `unavailable` (missing, unreadable, not UTF-8 or empty), `malformed` (length or characters) or `slow`.
 - `slow`: the file could not be read within 4 seconds, its turn included. One thread reads at a time, and each request reads for
@@ -709,10 +710,11 @@ uv run python -m brain.worker.console                                          #
 - **It starts without** a token file, a database, a directory or an identity: each request answers for that with 401, 403 or 503. When
   `BRAIN_OPERATOR_IDENTITIES` does not list `operator` it logs `console has no operator` once.
 - **Keep it on loopback** or an internal network, as "Operator metrics" says. The page itself needs no token and holds no data.
-- **Exit codes.** 0 an orderly stop, on SIGTERM or SIGINT, also when a store of a credential hangs; 1 an error, or a stop that took 9
+- **Exit codes.** 0 an orderly stop, on SIGTERM or SIGINT, also when a store of a credential hangs; 1 an error, a database pool that did not close, or a stop that took 9
   seconds; 2 a refused start (an argument, a setting, the CA bundle, a connector registration, an invalid operator name, a file of the
   page, or an address that cannot be listened on), with fixed text on stderr that names the setting and no value. A signal during
-  the imports ends the process with the signal's own status.
+  the imports ends the process with the signal's own status, but only when it is not PID 1: as PID 1 the signal is lost and the
+  process goes on. So a container needs an init (`init: true` in Compose).
 - **Stop time over 10 seconds, then a kill.** A request has 5 seconds to finish at a stop, and the process ends itself after at most 9. A
   secret that a connector reads from a hung volume during a connection test, or a reader of the log that hangs, blocks the signals
   too; only SIGKILL ends that.
@@ -950,11 +952,15 @@ files under `BRAIN_SECRETS_DIR` (default `/run/secrets`), never from environment
 ```bash
 scripts/dev/make-dev-secrets.sh                  # random dev secrets in secrets/ (git-ignored); safe to run again
 BRAIN_UID=$(id -u) docker compose up -d --wait   # every service; returns when all are healthy and the one-shots exited 0
-docker compose down -v                           # stop and delete the stack's data
+docker compose down -v                           # stop and delete the stack's data, the credentials typed in the console too
 ```
 
+**The operator console** is then at http://127.0.0.1:8081/. Sign in with the content of `secrets/operator_token`. More below
+("The console in the stack").
+
 - `make-dev-secrets.sh` creates `secrets/postgres_password`, `s3_access_key`, `s3_secret_key`, `s3_config.json` and
-  `smb_password` (the one login account of the Samba stand-in; 32 random alphanumeric characters; mode 0600, directory 0700) and the four `opensearch_*` files (mode 0444; see "The search index" below), and keeps any file that already exists. Delete a file to rotate it. It prints nothing
+  `smb_password` (the one login account of the Samba stand-in; 32 random alphanumeric characters; mode 0600, directory 0700), `operator_token`
+  (what signs you in to the console; the same form and mode) and the four `opensearch_*` files (mode 0444; see "The search index" below), and keeps any file that already exists. Delete a file to rotate it. It prints nothing
   secret. Compose mounts these as `secrets:` files under `/run/secrets` (`brain` sees `postgres_password` as
   `database_password`). It never writes through a symlink: if `secrets/` or one of these files is a symlink (or not a
   regular file) it exits non-zero naming the path, before writing anything, and leaves the link alone; new files are written
@@ -968,29 +974,71 @@ docker compose down -v                           # stop and delete the stack's d
   content store bucket and exits 0; `brain` starts after it. `migrate` is a one-shot that runs `python -m brain.core.migrate upgrade`
   from the image (idempotent) and exits 0.
 - `worker` (M08-10) is `python -m brain.worker` from the same image, user, read-only root and secrets as `brain`, with no published
-  port and only `BRAIN_DATABASE_HOST`, `BRAIN_CONTENT_STORE_ENDPOINT`, `BRAIN_TIKA_ENDPOINT`, `BRAIN_GIT_MIRROR_DIR`, `BRAIN_ZOEKT_URL`, `BRAIN_ZOEKT_SPOOL_DIR`, `BRAIN_SEARCH_URL`, `BRAIN_SEARCH_USERNAME` and `BRAIN_SEARCH_CA_FILE` set. It starts
-  after `postgres`, `opensearch`, `s3` and `tika` are healthy and `s3-init`, `migrate`, `spool-init` and `git-mirrors-init` exited 0. Its healthcheck checks that PID 1 is `python -m brain.worker` (it has no HTTP
+  port and only `BRAIN_DATABASE_HOST`, `BRAIN_CONTENT_STORE_ENDPOINT`, `BRAIN_TIKA_ENDPOINT`, `BRAIN_GIT_MIRROR_DIR`, `BRAIN_SOURCE_SECRETS_DIR`, `BRAIN_ZOEKT_URL`, `BRAIN_ZOEKT_SPOOL_DIR`, `BRAIN_SEARCH_URL`, `BRAIN_SEARCH_USERNAME` and `BRAIN_SEARCH_CA_FILE` set. It starts
+  after `postgres`, `opensearch`, `s3` and `tika` are healthy and `s3-init`, `migrate`, `spool-init`, `git-mirrors-init` and `source-credentials-init` exited 0. Its healthcheck checks that PID 1 is `python -m brain.worker` (it has no HTTP
   endpoint; readiness through the job heartbeat is M12's); a worker that refuses to start exits 2, so `up --wait` fails.
-- **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker` only, at `/data/git-mirrors`, and
+- **The console in the stack** (M13-8). `console` is `python -m brain.worker.console` ("Operator console" above) from the same image,
+  user and hardening as `worker`, published on `127.0.0.1:8081` only. Inside the stack it listens on every interface, so the other
+  containers reach it too, and need the token. **In a checkout from before M13-8, run `scripts/dev/make-dev-secrets.sh` again** before the
+  next `up`: it adds `secrets/operator_token` and keeps the others. Without that file `up` fails with "bind source path does not exist".
+  - **Two one-shots.** `operator-identity` runs `operator_identity add operator`, so a fresh stack has its operator. It exits 3, and the console does
+    not start, when the identity holds principals or sources. `source-credentials-init` gives the volume below to `${BRAIN_UID}:0` with
+    mode 2770 and exits 1 when the mount point is a link or not a directory, and then neither `console` nor `worker` starts.
+  - **The volume `source-credentials`** (`/data/source-credentials`, `BRAIN_SOURCE_SECRETS_DIR`) holds the credentials typed in the console: read-write in
+    `console`, read-only in `worker`, in no other service. They are not encrypted, and `docker compose down -v` deletes them.
+  - **The healthcheck is liveness only** (`GET /healthz`). `console` is healthy also with a missing token, a locked-out operator, no
+    database or an unusable volume: each request answers for that with 401, 403 or 503.
+  - **Rotate the token.** The container keeps the old file, and the old token works, until it is restarted:
+
+    ```bash
+    rm secrets/operator_token && scripts/dev/make-dev-secrets.sh
+    docker compose restart console
+    ```
+
+  - **Lock the operator out.** Deleting `secrets/operator_token` locks nobody out of a running console. These do:
+
+    ```bash
+    # at the next request; stays after an `up`
+    BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity python -m brain.operations.operator_identity disable operator
+    docker compose stop console              # until the next `up`
+    truncate -s 0 secrets/operator_token     # in place, at once; until the file is made again
+    ```
+
+    With a disabled operator the stack starts as usual, `operator-identity` says so in its log, and the console answers 403 to the right
+    token. The way back is on purpose a command of its own:
+
+    ```bash
+    BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity python -m brain.operations.operator_identity enable operator
+    ```
+
+  - **A lock-out lasts as long as the database volume.** It is a row in the database and the token is a file, so after `down -v` the
+    next `up` makes the identity again, enabled, and the same token works. **If the token leaked, rotate it before you run `enable`, and
+    before an `up` that follows a `down -v`.**
+  - **Settings of a connection test** must be equal in `worker` and `console`, or the test does not tell what a sync does:
+    `BRAIN_SOURCE_SECRETS_DIR`, `BRAIN_LOCAL_ROOTS`, `BRAIN_EMBEDDINGS_CREDENTIAL_REF`, `BRAIN_MAX_ITEM_BYTES`, every `BRAIN_GIT_*` and every `BRAIN_FETCH_*`.
+    `check-compose-services.sh` fails otherwise.
+  - `scripts/dev/smoke-console.sh` checks all of this on the running stack. It makes a new operator token and restarts services.
+- **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker` and `console` (M13-8: a connection test of a GitHub source uses the mirrors and their locks) only, at `/data/git-mirrors`, and
   `BRAIN_GIT_MIRROR_DIR=/data/git-mirrors` points the mirror store there (the GitHub connector and the code index job use it). The
   one-shot `git-mirrors-init` (the worker's image, root with only `CHOWN` and `FOWNER`) gives the mount point to
-  `${BRAIN_UID}:0` with mode 0700 and exits 1 if it is a link or not a directory, and then the worker does not start. It puts
+  `${BRAIN_UID}:0` with mode 0700 and exits 1 if it is a link or not a directory, and then neither starts. It puts
   nothing into the volume. No other service mounts it, the indexer included. The volume has no size bound of its own
   (`BRAIN_GIT_MAX_MIRROR_BYTES` bounds each mirror; a quota is the deployment's). `scripts/dev/smoke-git-mirrors.sh` checks all of
   this on the running stack and syncs a synthetic repository in the worker.
-- **A changed `BRAIN_UID`** leaves the mirrors already in the volume owned by the old user, so the worker cannot read them: the
-  init sets the owner of the mount point only. To recover, stop and remove `worker` and `git-mirrors-init`, remove the volume
+- **A changed `BRAIN_UID`** leaves the mirrors already in the volume owned by the old user, so `worker` and `console` cannot read them: the
+  init sets the owner of the mount point only. To recover, stop and remove `worker`, `console` and `git-mirrors-init`, remove the volume
   `<project>_git-mirrors` (`brain_git-mirrors` unless you chose another project name), then `up` with the new `BRAIN_UID`. The new
   user must be able to read the files in `secrets/`:
 
   ```bash
-  docker compose rm --stop --force worker git-mirrors-init
+  docker compose rm --stop --force worker console git-mirrors-init
   docker volume rm brain_git-mirrors
   BRAIN_UID=<new user id> docker compose up -d --wait
   ```
 
   This deletes only the mirrors (never use `docker compose down -v` for this: it deletes every volume). The next sync clones them
-  again, and file changes of that sync may appear only after the next reconcile (M05-11 decision 4).
+  again, and file changes of that sync may appear only after the next reconcile (M05-11 decision 4). The volume `source-credentials` needs
+  nothing: its files are read through their group, and a new value replaces a file.
 - **The Zoekt archive indexer** (M08-10; the spool contract is `docs/work/M08-5.md` decision 3). The worker writes index requests
   `<name>.<snapshot>.tar` and removal requests `<name>.delete` (`<name>` is `brain-<source UUID>-r<id>`) into the `zoekt-spool`
   volume at `/data/spool`, each as a dot file renamed into place. `zoekt-indexer` runs `scripts/zoekt-indexer/indexer.sh /data/spool
@@ -1070,13 +1118,14 @@ docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh --limit
 scripts/dev/check-build-context.sh                                       # the build context holds no secrets/ or .env* file
 scripts/dev/smoke-zoekt-indexer.sh                                       # the running stack: a synthetic request indexed, found, removed
 scripts/dev/smoke-git-mirrors.sh                                         # the running stack: the mirror volume, a synthetic sync, the init's refusals
+scripts/dev/smoke-console.sh                                             # the running stack: the console, its volume and mounts, lock-out, rotation, stops, leaks
 scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
 ```
 
 `compose-config.sh` is `docker compose --profile '*' config` of the repository (set `COMPOSE_FILE` for other files): every
 profile, so a service under any of them is checked. `check-pinned-images.sh` treats a registry port as a port, not a tag: `localhost:5000/img` is unpinned, `registry.example:5000/team/img:1.2`
-and `name@sha256:<digest>` are pinned. `check-containers.sh` allows a `*_FILE` variable that points under `/run/secrets` and nothing else
-that matches the pattern; its message names the variable and never prints the value. It also fails on input with no JSON value and
+and `name@sha256:<digest>` are pinned. `check-containers.sh` allows a `*_FILE` variable that points under `/run/secrets` and
+`BRAIN_SOURCE_SECRETS_DIR=/data/source-credentials` (this name with this value), and nothing else that matches the pattern; its message names the variable and never prints the value. It also fails on input with no JSON value and
 on an entry that is not a container. `check-build-context.sh` plants sentinel files in
 `secrets/` and as `.env.<random>`, builds `scripts/dev/context-probe.Dockerfile` (it copies the whole context) with the repository's
 `.dockerignore`, and fails if a sentinel or any top-level entry outside the allow-list is in it.
@@ -1102,13 +1151,13 @@ HTTP request) and `ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963` 
 tags, this tag is one build's timestamp and commit and does not move). Docker Hub is anonymous and rate-limited per address: a `429` on a pull means wait, not that the image is gone.
 
 **Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 384 MiB, `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
-`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 6400 MiB (the one-shots: `s3-init` 128 MiB, `migrate` 256 MiB, `spool-init` and `git-mirrors-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
+`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 384 MiB, `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 6784 MiB (the one-shots: `s3-init` 128 MiB, `migrate` and `operator-identity` 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
 `docker stats --no-stream` after a run shows the peak against each limit. `check-compose-services.sh` (needs `jq`; `test-check-compose-services.sh` runs it on synthetic JSON without Docker) fails, naming the service and the rule
 and never a value, when any service has an image without an exact version tag or digest (`latest`, `main`, `3` and `3.2` are floating; `postgres`, `chrislusf/seaweedfs` and `quay.io/samba.org/samba-server` are exact at two numbers,
 listed in the script), a published port not on `127.0.0.1`, `privileged`, `volumes_from`, `devices`, a `host`, `service:` or `container:` value of `pid`, `ipc`, `network_mode`, `userns_mode`, `uts` or `cgroup`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
-`/run/secrets` is allowed), a `-full` image tag (Tika's OCR and GIS extras), a capability added outside the list in the script (only `samba` adds `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`, and `git-mirrors-init` adds `CHOWN` and `FOWNER`), or, for the
+`/run/secrets` is allowed, and `BRAIN_SOURCE_SECRETS_DIR` with exactly `/data/source-credentials`), a `-full` image tag (Tika's OCR and GIS extras), a capability added outside the list in the script (only `samba` adds `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`, and `git-mirrors-init` and `source-credentials-init` add `CHOWN` and `FOWNER`), or, for the
 hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, or a writable root file system (the services that are read-only in `compose.yaml`); or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit.
-It also holds **allowlists** (M08-10 decision 6, M08-17 decision 5), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`. A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). Each service's secrets must be exactly its row of the secrets table (source and target; no `mode`, `uid` or `gid`), so the server key of `opensearch` cannot reach another service. The mount table, the key sets and the secrets table name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every top-level secret is in the table of secret files and exactly `{name: <project>_<key>, file: secrets/<its file>}`. **A new service, mount, secret or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
+It also holds **allowlists** (M08-10 decision 6, M08-17 decision 5), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`; `init` and `stop_grace_period` only on `console`, which must have exactly `true` and `15s`. The settings a connection test shares with the worker must be equal in `worker` and `console` ("The console in the stack"). A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). Each service's secrets must be exactly its row of the secrets table (source and target; no `mode`, `uid` or `gid`), so the server key of `opensearch` and the operator token of `console` cannot reach another service. The mount table, the key sets and the secrets table name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every top-level secret is in the table of secret files and exactly `{name: <project>_<key>, file: secrets/<its file>}`. **A new service, mount, secret or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
 
 **Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika`, `zoekt`, `zoekt-indexer` and `opensearch-secure` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
 fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600), the Zoekt index directory and the indexer's spool (mode 0700), and prints the `BRAIN_TEST_*` variables below. `zoekt` and

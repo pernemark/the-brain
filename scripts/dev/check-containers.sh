@@ -30,11 +30,13 @@ for arg in "$@"; do
   esac
 done
 
-# Names that match the pattern but hold no secret, with the reason. Keep this empty unless an image
-# sets such a variable itself; a name goes here only with a comment saying why.
-allow_names='[]'
+# Variables that match the pattern but hold no secret, each a name WITH its value: the same name with
+# another value still fails, and so does another name. A pair goes here only with a comment saying why.
+#   BRAIN_SOURCE_SECRETS_DIR  the directory of the entered source credentials in `worker` and `console`
+#                             (M13-8); the value is a path
+allow='[{"name": "BRAIN_SOURCE_SECRETS_DIR", "value": "/data/source-credentials"}]'
 
-violations="$(jq -rs --argjson readonly "$require_read_only" --argjson limits "$require_limits" --argjson allow "$allow_names" '
+violations="$(jq -rs --argjson readonly "$require_read_only" --argjson limits "$require_limits" --argjson allow "$allow" '
   def secretish: test("PASSWORD|PASSWD|PASSPHRASE|PASS($|_)|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY"; "i");
   def file_secret: (.name | test("_FILE$")) and (.value | test("^/run/secrets/[^/]")) and (.value | contains("..") | not);
   def container: type == "object" and (.Name | type) == "string" and (.Config | type) == "object"
@@ -47,7 +49,7 @@ violations="$(jq -rs --argjson readonly "$require_read_only" --argjson limits "$
         | "\($n): port \($p) is published on \(if .HostIp == "" then "0.0.0.0" else .HostIp end), not 127.0.0.1" ]
       + [ ($c.Config.Env // [])[]
         | (capture("^(?<name>[^=]*)=(?<value>.*)$")? // {name: ., value: ""})
-        | select((.name | secretish) and (file_secret | not) and ((.name as $x | $allow | index($x)) == null))
+        | select((.name | secretish) and (file_secret | not) and (. as $x | any($allow[]; . == $x) | not))
         | "\($n): environment variable \(.name) looks like a secret" ]
       + [ if $readonly and ($c.HostConfig.ReadonlyRootfs != true) then "\($n): root filesystem is not read-only" else empty end ]
       + [ if $limits and (($c.HostConfig.Memory // 0) <= 0) then "\($n): no memory limit" else empty end ]
