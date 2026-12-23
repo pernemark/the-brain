@@ -54,7 +54,8 @@ from brain.core.connector_refusals import RefusedChange
 from brain.core.engine_counts import Counts, log_refused
 from brain.core.engine_env import Env, job_source
 from brain.core.engine_errors import BatchTooLarge, NoProgress
-from brain.core.ingest_item import Context, handle, handle_refused
+from brain.core.ingest_item import handle, handle_refused
+from brain.core.ingest_writes import Context
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 

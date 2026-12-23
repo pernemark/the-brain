@@ -38,58 +38,28 @@ earlier write.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any
-from uuid import UUID
 
 import psycopg
 
 from brain.core.catalog import assets, evidence, retired_reads, snapshot
-from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
-from brain.core.catalog.revisions import RevisionInput
+from brain.core.catalog.errors import CatalogError, UnknownAsset
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_refusals import RefusedItem
-from brain.core.connector_values import DiscoveredItem
-from brain.core.coverage_policy import reason_ok
 from brain.core.engine_counts import Counts
-from brain.core.engine_env import Env
 from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
-from brain.core.item_reads import Fetch, Read
+from brain.core.item_reads import Read
 from brain.core.item_writes import (
     behind_source,
     record_failure,
     record_outcome,
     record_read,
-    revision_for,
 )
 from brain.core.job_types import read_clock
-from brain.core.reconcile_calc import DELETED, FAILED, kind_for, run_key
+from brain.core.reconcile_calc import DELETED, FAILED, run_key
+from brain.core.reconcile_unit import Unit, Writer, change_of
 
-
-@dataclass
-class Unit:
-    """One item of a write transaction, with what reconcile read for it before the lock."""
-
-    external_id: str
-    old: AssetState | None
-    item: DiscoveredItem | None = None
-    fetch: Fetch | None = None
-    read: Read | None = None
-    ingest: bool = False
-    delete: bool = False
-    refused: RefusedItem | None = None
-    held: bool = False  # ``_unit`` neither fetched nor read it: its collection was retired
-
-
-@dataclass
-class Writer:
-    env: Env
-    source_id: UUID
-    run_id: UUID
-    job_attempt: int
-    collections: dict[str, UUID] = field(default_factory=dict)
-    counts: Counts = field(default_factory=Counts)
-    identified: str | None = None
+__all__ = ["Unit", "Writer", "write_unit"]
 
 
 async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> None:
@@ -212,39 +182,11 @@ async def _write(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> N
 
 
 async def _apply(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, counts: Counts) -> None:
-    item = unit.item
+    item, fetch = unit.item, unit.fetch
     assert item is not None
-    fetch = unit.fetch
-    content = fetch.content if fetch is not None else None
-    kind = kind_for(unit.old)
-    revision: RevisionInput | None
-    if fetch is None:  # a skipped listing: the reason discover gave, under its revision
-        if item.source_revision is None and not reason_ok(item.reason):
-            # the same rule RevisionInput applies, so a listing without a revision fails as one
-            # with it does (per item) and never reaches the coverage rules as a whole-batch error
-            raise InvalidInput("a skipped listing needs a reason code")
-        revision = (
-            None
-            if item.source_revision is None
-            else RevisionInput(item.source_revision, "skipped", reason=item.reason)
-        )
-    else:
-        revision = revision_for(fetch, item.source_revision)
+    change = change_of(w, unit)
     behind = await behind_source(conn, w.source_id, unit.external_id, item.source_revision, fetch)
-    applied = await assets.apply_change(
-        conn,
-        assets.Change(
-            w.source_id,
-            unit.external_id,
-            kind,
-            run_key(w.run_id, kind),
-            path=content.path if content else item.path,
-            title=content.title or None if content else None,
-            canonical_url=content.canonical_url if content else None,
-            collection_id=w.collections.get(item.collection_id or ""),
-            revision=revision,
-        ),
-    )
+    applied = await assets.apply_change(conn, change)
     counts.add(applied.kind if applied.applied and applied.kind else "replayed")
     if fetch is not None:
         counts.add(fetch.status)
