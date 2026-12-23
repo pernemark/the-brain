@@ -24,6 +24,9 @@ entries of ``tree(new)`` are reported.
   never ``deleted`` while ``discover`` lists it: the M05-13 amendment), and ``deleted``
   otherwise. Files are sorted by raw path bytes, then ``added`` for each commit of
   the window from ``new`` back to (not including) ``old``, oldest first.
+- The full Git list (``full``, ``docs/work/M05-17.md`` decision 4; ``new`` not None): the same with
+  every other available file of ``tree(new)`` ``added`` too and the window not cut at ``old``, also
+  when ``old == new``. ``old`` still counts: the files the diff deletes are ``deleted``.
 """
 
 from __future__ import annotations
@@ -143,12 +146,14 @@ def _commit(found: GitTarget, info: CommitInfo, new: str) -> Change:
     )
 
 
-async def _files(mirror: Mirror, found: GitTarget, old: str | None, new: str) -> list[Change]:
+async def _files(
+    mirror: Mirror, found: GitTarget, old: str | None, new: str, full: bool
+) -> list[Change]:
     tree = {entry.path: entry for entry in await mirror.tree(new)}
-    if old is None:
-        touched = set(tree)
-    else:
-        touched = set()
+    touched: set[bytes] = set()
+    if old is None or full:
+        touched.update(path for path, entry in tree.items() if available(found, entry))
+    if old is not None and old != new:
         for change in await mirror.changes(old, new):
             touched.update(path for path in (change.old_path, change.new_path) if path is not None)
     listed: list[Change] = []
@@ -165,19 +170,20 @@ async def _files(mirror: Mirror, found: GitTarget, old: str | None, new: str) ->
 
 
 async def git_list(
-    mirror: Mirror, found: GitTarget, old: str | None, new: str | None
+    mirror: Mirror, found: GitTarget, old: str | None, new: str | None, *, full: bool = False
 ) -> list[Change]:
-    """The Git list of ``found`` for ``(old, new)`` (module docstring)."""
+    """The Git list of ``found`` for ``(old, new)``, the full one with ``full`` (module
+    docstring)."""
     if new is None:
         if old is None or not await mirror.has_commit(old):
             return []
         entries = sorted(await mirror.tree(old), key=lambda entry: entry.path)
         return [_deleted(found, entry.path, None) for entry in entries]
-    if old == new:
+    if old == new and not full:
         return []
     if old is not None and not await mirror.has_commit(old):
         old = None
-    listed = await _files(mirror, found, old, new)
-    commits = await window(mirror, new, old)
+    listed = await _files(mirror, found, old, new, full)
+    commits = await window(mirror, new, None if full else old)
     listed += [_commit(found, info, new) for info in reversed(commits)]
     return listed

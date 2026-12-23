@@ -50,6 +50,7 @@ class Repo:
     visibility: str = "private"
     archived: bool = False
     disabled: bool = False
+    has_issues: bool = True
     collaborators: list[int] = field(default_factory=list)
     teams: list[int] = field(default_factory=list)
     threads: dict[int, Thread] = field(default_factory=dict)
@@ -106,6 +107,7 @@ class GitHubModel:
             visibility=repo.visibility,
             archived=repo.archived,
             disabled=repo.disabled,
+            has_issues=repo.has_issues,
             updated_at=self.stamp(),
             pushed_at=self.stamp(),
         )
