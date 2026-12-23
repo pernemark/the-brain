@@ -97,6 +97,8 @@ class GitHubModel:
         # listed, while the record and everything under it answers 403 (M05-23)
         self.denied: set[int] = set()
         self.teams_404: set[int] = set()
+        # listed, while their own record answers 404: (repository id, number)
+        self.thread_404: set[tuple[int, int]] = set()
         # fields of a repository changed in its listing entry and its record, or in the record only
         self.changed: dict[int, dict[str, Any]] = {}
         self.record_changed: dict[int, dict[str, Any]] = {}
@@ -200,6 +202,8 @@ class GitHubModel:
         if found is None or int(found.group(2)) not in repo.threads:
             return 404, {}
         number = int(found.group(2))
+        if (repo.id, number) in self.thread_404:
+            return 404, {}
         if found.group(3):
             return self._comments(repo, number)
         return 200, self._thread(repo, number)
@@ -228,6 +232,9 @@ class OrgTransport(ReplayTransport):
             ("ETag", '"synthetic"'),
             ("x-ratelimit-remaining", "4999"),
         )
+        if self.limited is not None and self.limited(hop.url.text):  # a token request too
+            reset = str(int(time.time()) + 3600)
+            return 403, (*JSON, ("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", reset)), b"{}"
         if hop.method == "POST":
             if not re.fullmatch(r"/app/installations/2002/access_tokens", url.path):
                 return 404, headers, b"{}"
@@ -236,9 +243,6 @@ class OrgTransport(ReplayTransport):
         sent = None if hop.credential is None else authorization(hop.credential)
         if sent not in {f"Bearer {token}" for token in (TOKEN, *self.model.minted)}:
             return 401, headers, b"{}"
-        if self.limited is not None and self.limited(hop.url.text):
-            reset = str(int(time.time()) + 3600)
-            return 403, (*JSON, ("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", reset)), b"{}"
         found = self.model.get(url.path)
         if isinstance(found, tuple):
             return found[0], headers, json.dumps(found[1]).encode()

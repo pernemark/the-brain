@@ -11,10 +11,12 @@ at most three objects, and what they say decides:
 3. ``GET /repositories/{id}`` again: 403 is :class:`RepositoryDenied`, 404 or 410
    :class:`RepositoryGone`.
 
-When nothing is decided it returns, and the caller raises the error it already has. A rate limit
-met by read 2 or 3 is raised. A 403 has other causes than a denied repository (a rate limit without
-headers, a credential that lost its access), and three reads cannot exclude them all. So what
-follows from the answer only ever hides: nothing is deleted, and no evidence is given.
+When nothing is decided it returns, and the caller raises the error it already has. A rate limit met
+by any of the reads is raised in its place (``docs/work/M05-21.md`` decision 6): it says when a
+retry can work, and never that the repository is gone or denied. A 403 has other causes than a
+denied repository (a rate limit without headers, a credential that lost its access), and three reads
+cannot exclude them all. So what follows from the answer only ever hides: nothing is deleted, and no
+evidence is given.
 
 :func:`held_items` is what ``discover`` lists of a denied repository: each live item the catalog
 holds of it, ``skipped`` at its stored path. It names no source revision, so reconcile writes no
@@ -29,7 +31,6 @@ import logging
 from typing import Literal
 
 from brain.connectors.github import repository_policy as repos
-from brain.connectors.github import rest_errors
 from brain.connectors.github.inventory import RestApi, check_organisation
 from brain.connectors.github.sync_config_policy import Organisation
 from brain.connectors.github.sync_errors import RepositoryDenied, RepositoryGone
@@ -48,7 +49,6 @@ from brain.core.connector_api import (
 logger = logging.getLogger("brain.connectors.github")
 DENIED = "github repositories are denied"
 REASON = "repository_denied"
-RATE_LIMITS = (rest_errors.RateLimited, RateLimited)  # the client's own class, until M05-21
 
 
 async def _record(client: RestApi, repository_id: int) -> Literal["gone", "denied"] | None:
@@ -59,25 +59,17 @@ async def _record(client: RestApi, repository_id: int) -> Literal["gone", "denie
         return "gone"
     except ItemDenied:
         return "denied"
-    except RATE_LIMITS:
+    except RateLimited:
         raise
     except Exception:
         return None
     return None
 
 
-async def _first(client: RestApi, repository_id: int) -> Literal["gone", "denied"] | None:
-    """:func:`_record`, where a rate limit decides nothing (``docs/work/M05-19.md`` criterion 6)."""
-    try:
-        return await _record(client, repository_id)
-    except RATE_LIMITS:
-        return None
-
-
 async def _answers(client: RestApi, organisation: Organisation) -> bool:
     try:
         await check_organisation(client, organisation)
-    except RATE_LIMITS:
+    except RateLimited:
         raise
     except Exception:
         return False
@@ -93,7 +85,7 @@ async def raise_unreadable(
 ) -> None:
     """Raise what the repository's record says, or return (module docstring). ``denied``: the
     failure is the record's own 403."""
-    said = "denied" if denied else await _first(client, repository_id)
+    said = "denied" if denied else await _record(client, repository_id)
     if said == "denied":
         if organisation is None or not await _answers(client, organisation):
             return

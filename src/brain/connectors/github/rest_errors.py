@@ -6,7 +6,8 @@ value or a body byte. The client raises them outside any ``except`` block and ``
 none is chained to an error that could hold one.
 
 The fetch layer's ``FetchRefused``, ``FetchFailed`` and ``ResponseTooLarge`` are not wrapped:
-they already carry fixed text and propagate unchanged.
+they already carry fixed text and propagate unchanged. A rate limit is the contract's own
+``RateLimited`` (``docs/work/M05-21.md`` decision 6), which holds only the seconds to wait.
 """
 
 from __future__ import annotations
@@ -14,9 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from brain.core.connector_api import ConnectorError, ItemDenied, ItemGone
-
-MAX_RETRY_AFTER = 86_400
+from brain.core.connector_api import ConnectorError, ItemDenied, ItemGone, RateLimited
 
 CONFIG_REASONS: Mapping[str, str] = MappingProxyType(
     {
@@ -52,7 +51,6 @@ APP_AUTH_REASONS: Mapping[str, str] = MappingProxyType(
     }
 )
 AUTH_FAILED = "the GitHub API refused the configured credential"
-RATE_LIMITED = "the GitHub API rate limit is exhausted; try again later"
 API_UNAVAILABLE = "the GitHub API is unavailable"
 # The texts of the contract's ``ItemDenied`` and ``ItemGone`` when the client raises them.
 DENIED = "the GitHub API denies the configured credential this resource"
@@ -118,22 +116,6 @@ class ApiUnavailable(ConnectorError):
         return (type(self), ())
 
 
-class RateLimited(ConnectorError):
-    """A rate limit asks for a longer wait than the client sleeps (or for a fourth wait).
-    ``retry_after`` is the wait the API asked for, in whole seconds, at most a day."""
-
-    reason = "rate_limited"
-
-    def __init__(self, retry_after: int) -> None:
-        if type(retry_after) is not int or not 0 <= retry_after <= MAX_RETRY_AFTER:
-            raise ValueError("retry_after must be an int of seconds within a day")
-        super().__init__(RATE_LIMITED)
-        self.retry_after = retry_after
-
-    def __reduce__(self) -> str | tuple[object, ...]:
-        return (type(self), (self.retry_after,))
-
-
 def failure(kind: str) -> ConnectorError:
     """The error for a ``status_policy`` outcome that is not data (after the client's retries)."""
     if kind == "auth":
@@ -153,5 +135,7 @@ def log_reason(error: ConnectorError) -> str:
         return "denied"
     if isinstance(error, ItemGone):
         return "gone"
+    if isinstance(error, RateLimited):
+        return "rate_limited"
     reason = getattr(error, "reason", None)
     return reason if type(reason) is str and reason.isidentifier() else "error"

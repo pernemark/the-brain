@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 
 from brain.connectors.github import ListingUnavailable, sync_errors
-from brain.connectors.github import RateLimited as ClientRateLimited
 from brain.connectors.github import unknown_policy as fail
 from brain.core.connector_api import (
     MAX_KNOWN_PAGE,
@@ -25,6 +24,7 @@ from brain.core.connector_api import (
     KnownItemsUnavailable,
     MirrorFailed,
     PermissionUnknown,
+    RateLimited,
 )
 from brain.testing.fake_fetch import Exchange
 from tests.connectors.github.git_support import (
@@ -224,7 +224,7 @@ async def test_a_rate_limit_is_raised(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, way: str, case: str
 ) -> None:
     built = await rig(tmp_path, [*met(monkeypatch, method, way), *LIMITED[case]()])
-    with pytest.raises(ClientRateLimited) as raised:
+    with pytest.raises(RateLimited) as raised:
         await ask(built, method, way)
     assert raised.value.retry_after == 3601  # RESET, and the client's own second
     if way in SYNC_WAYS:  # the clean-up is done first
