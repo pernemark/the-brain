@@ -14,7 +14,7 @@ from brain.core.connector_values import DiscoveredItem
 from brain.core.coverage_policy import reason_ok
 from brain.core.engine_counts import Counts
 from brain.core.engine_env import Env
-from brain.core.item_reads import Fetch, Read
+from brain.core.item_reads import Fetch, FetchMeter, Read
 from brain.core.item_writes import revision_for
 from brain.core.reconcile_calc import kind_for, run_key
 
@@ -44,6 +44,7 @@ class Writer:
     collections: dict[str, UUID] = field(default_factory=dict)
     counts: Counts = field(default_factory=Counts)
     identified: str | None = None
+    meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt
 
 
 def change_of(w: Writer, unit: Unit) -> assets.Change:
