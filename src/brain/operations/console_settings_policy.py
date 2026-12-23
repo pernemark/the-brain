@@ -22,6 +22,14 @@ would refuse, or what is a name:
   of the referenced names, also in a row that something other than the writer wrote.
 
 Everything else is shown exactly as stored.
+
+**Back.** :func:`stored_settings` and :func:`stored_name` turn what the page sends into what is
+stored (``docs/work/M13-6.md`` decision 9). ``console:<field>`` is the source's own name; a
+malformed one and every name that starts with ``ui.``, the source's own too, is refused, so a
+request can never name a stored credential directly. Everything else is unchanged and left to the
+catalog. For every configuration that the catalog accepts and that holds no other source's name,
+turning the shown settings back gives the stored ones. A null stands only for what the catalog
+refuses, so it is refused too and never replaces a stored value.
 """
 
 from __future__ import annotations
@@ -35,10 +43,26 @@ from uuid import UUID
 from brain.core.catalog.errors import InvalidInput
 from brain.core.catalog.sources import REF_SUFFIX, check_config_key
 from brain.core.secret_names_policy import is_secret_name
-from brain.core.source_secret_names_policy import field_of, is_foreign
+from brain.core.source_secret_names_policy import (
+    field_of,
+    is_field,
+    is_foreign,
+    is_reserved,
+    source_secret_name,
+)
+from brain.operations.onboard_calc import ROOT
+from brain.operations.onboard_source import INVALID, Refused
 
 CONSOLE_PREFIX: Final = "console:"
 NOT_USABLE: Final = "console:(not usable)"
+CONSOLE_TEXT: Final = (
+    "`{where}` is no valid name of a credential entered here: it must be `console:` and then a "
+    "field of lower-case letters, digits and `_`, at most 64, that starts with a letter"
+)
+STORED_TEXT: Final = (
+    "`{where}` holds a name that starts with `ui.`: refer to a credential entered here as "
+    "`console:` and its field"
+)
 _ANY_NAME: Final = "x"  # a value every writable key accepts, so that only the key is judged
 
 
@@ -78,6 +102,39 @@ def _under(key: str, value: Any, source_id: UUID, hidden: bool) -> Any:
 def shown_settings(config: Mapping[str, Any], source_id: UUID) -> dict[str, Any]:
     """The stored configuration in the form the page sees; ``config`` is not changed."""
     return {key: _under(key, value, source_id, False) for key, value in config.items()}
+
+
+def stored_name(name: str, source_id: UUID, where: str, field: str = ROOT) -> str:
+    """The stored form of a name the page sends, or :class:`Refused` for ``field``, whose text
+    holds the place only."""
+    if is_reserved(name):
+        raise Refused(INVALID, STORED_TEXT.format(where=where), field=field)
+    if not name.startswith(CONSOLE_PREFIX):
+        return name
+    entered = name.removeprefix(CONSOLE_PREFIX)
+    if not is_field(entered):
+        raise Refused(INVALID, CONSOLE_TEXT.format(where=where), field=field)
+    return source_secret_name(source_id, entered)
+
+
+def _stored(value: Any, source_id: UUID, where: str) -> Any:
+    if isinstance(value, dict):
+        found = {}
+        for key, inner in value.items():
+            path = f"{where}.{key}"
+            named = isinstance(inner, str) and key.endswith(REF_SUFFIX)
+            found[key] = (stored_name if named else _stored)(inner, source_id, path)
+        return found
+    if isinstance(value, list):
+        return [_stored(each, source_id, f"{where}[{place}]") for place, each in enumerate(value)]
+    return value
+
+
+def stored_settings(settings: Mapping[str, Any], source_id: UUID) -> dict[str, Any]:
+    """The configuration to store for the settings the page sends; ``settings`` is not changed.
+    Its shape has been checked (``onboard_definition.check_shape``), so the walk is bounded."""
+    found: dict[str, Any] = _stored(dict(settings), source_id, ROOT)
+    return found
 
 
 def references(

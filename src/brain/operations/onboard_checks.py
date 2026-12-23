@@ -1,6 +1,7 @@
 """What onboarding checks about a definition without a database (``docs/work/M12-8.md`` decision 4):
-its shape, its connector type, both schedules and the platform secrets it names. What it warns
-about is the scheduler's own freshness rule."""
+its shape, its connector type, both schedules, addresses that hold a credential
+(``docs/work/M13-6.md`` decision 12) and the platform secrets it names. What it warns about is the
+scheduler's own freshness rule."""
 
 from __future__ import annotations
 
@@ -59,8 +60,13 @@ def validate(definition: Definition, settings: Settings, types: Collection[str])
         )
     _check_schedule(definition.schedule, "schedule")
     _check_schedule(definition.reconcile_schedule, "reconcile_schedule")
+    where = onboard_calc.credential_address(definition.config)
+    if where is not None:
+        text = onboard_calc.ADDRESS_TEXT.format(where=where)
+        raise Refused(INVALID, text, field=onboard_calc.ROOT)
     for name, paths in onboard_calc.key_paths(definition.config).items():
-        text = onboard_calc.platform_refusal(name, paths[0], settings.embeddings_credential_ref)
-        if text is not None:
-            raise Refused(INVALID, text, field=onboard_calc.ROOT)
+        named = settings.embeddings_credential_ref
+        refusal = onboard_calc.platform_refusal(name, paths[0], named)
+        if refusal is not None:
+            raise Refused(INVALID, refusal, field=onboard_calc.ROOT)
     return _freshness_warnings(definition, settings)

@@ -196,9 +196,9 @@ async def test_an_upsert_of_a_new_configuration_keeps_the_row_and_makes_it_outda
 async def test_bind_racing_an_upsert_never_binds_a_digest_the_operator_did_not_state(
     aconn: AConn, connect: Callable[[], Awaitable[AConn]]
 ) -> None:
-    """The bind first: it holds the source row (``FOR NO KEY UPDATE``) until it commits, so the upsert
-    of a new configuration on another connection waits, then commits; the binding keeps the digest
-    the operator stated and is outdated at once.
+    """The bind first: it holds the source row (``FOR NO KEY UPDATE``) until it commits, so the
+    upsert of a new configuration on another connection waits, then commits; the binding keeps the
+    digest the operator stated and is outdated at once.
 
     The bind runs inside an outer transaction (it then uses a savepoint), so its lock is held
     while the test watches the upsert. Mutation 7: without the lock the upsert does not wait."""

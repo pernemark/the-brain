@@ -20,7 +20,9 @@ from brain.operations.console_settings_policy import (
     references,
     settings_digest,
     shown_settings,
+    stored_settings,
 )
+from brain.operations.onboard_source import Refused
 from tests.console.contract_check import CONSOLE, _names
 
 A = UUID("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
@@ -193,3 +195,82 @@ def test_the_digest_is_never_the_binding_s() -> None:
 def test_a_number_that_is_not_json_is_refused() -> None:
     with pytest.raises(ValueError, match="JSON"):
         settings_digest("web", {"a": float("nan")}, None, None)
+
+
+# --- M13-6 decision 9: the way back ---------------------------------------------------------------
+
+NAMES = (OWN, source_secret_name(A, "k"), "a_file", "team.token-2", "console_file", "x")
+PLAIN = ("text", "console:token", "console:(not usable)", "ui.x", "", 0, 1.5, True, None)
+
+
+def writable(rng: random.Random, depth: int) -> dict[str, Any]:
+    """A configuration the writer accepts, with no reserved name but the source's own."""
+    found: dict[str, Any] = {}
+    for key in rng.sample(("url", "a_ref", "b_ref", "in", "list", "author"), rng.randrange(1, 6)):
+        if key.endswith("_ref"):
+            found[key] = rng.choice(NAMES)
+        elif depth and key == "in":
+            found[key] = writable(rng, depth - 1)
+        elif depth and key == "list":
+            found[key] = [writable(rng, depth - 1), [writable(rng, 0)], rng.choice(PLAIN)]
+        else:
+            found[key] = rng.choice(PLAIN)
+    return found
+
+
+def test_the_shown_settings_turn_back_into_the_stored_ones() -> None:
+    rng = random.Random(20261223)
+    seen: set[str] = set()
+    for _ in range(200):
+        config = writable(rng, 3)
+        for key, value in config.items():
+            sources.check_config_key(key, value)
+        shown = shown_settings(config, A)
+        kept = copy.deepcopy(shown)
+        assert stored_settings(shown, A) == config
+        assert shown == kept
+        seen |= {name for name in (OWN,) if name in str(config)}
+        assert OWN not in str(shown)
+    assert seen == {OWN}  # the control
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        NOT_USABLE,
+        "console:",
+        "console:Bad",
+        "console:1a",
+        "console: token",
+        "console:token\n",
+        "console:a.b",
+        "console:" + "a" * 65,
+        OWN,
+        OTHER,
+        "ui.",
+        "ui.x",
+    ],
+)
+def test_a_name_the_page_may_not_send_is_refused_by_its_place(name: str) -> None:
+    for config, where in (
+        ({"a_ref": name}, "config.a_ref"),
+        ({"in": {"a_ref": name}}, "config.in.a_ref"),
+        ({"list": [{}, {"a_ref": name}]}, "config.list[1].a_ref"),
+    ):
+        with pytest.raises(Refused) as found:
+            stored_settings(config, A)
+        assert (found.value.code, found.value.field) == ("invalid", "config")
+        assert f"`{where}`" in str(found.value)
+        assert name not in str(found.value) or name in ("console:", "ui.")
+    # Under any other key it is a text like any other.
+    assert stored_settings({"a": name, "in": [name]}, A) == {"a": name, "in": [name]}
+
+
+def test_the_null_of_a_hidden_value_is_not_stored() -> None:
+    """The page gets null for what the writer refuses; sent back, the writer refuses it again."""
+    for config in ({"token_ref": "pasted secret!"}, {"password": "x"}, {"Token_REF": "x"}):
+        back = stored_settings(shown_settings(config, A), A)
+        ((key, value),) = back.items()
+        assert value is None
+        with pytest.raises(InvalidInput):
+            sources.check_config_key(key, value)

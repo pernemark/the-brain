@@ -1,4 +1,4 @@
-"""Source onboarding over a connection: check, add, change, show, bind, unbind, enable
+"""Source onboarding over a connection: check, add, change, show, bind, unbind, enable, disable
 (``docs/work/M12-8.md`` decisions 4, 7, 8 and 11). The dry run is ``brain.operations.dry_run``.
 
 The operator's command (``brain.operations.onboard_commands``) and the console's write API (M13-6)
@@ -230,3 +230,14 @@ async def enable(conn: Conn, ref: Ref, settings: Settings) -> Shown:
             )
     _audit("source enabled", stored)
     return Shown(stored, shown.plan)
+
+
+async def disable(conn: Conn, ref: Ref) -> bool:
+    """Switch the source off; True when it was on. It never depends on the settings: they are not
+    checked, so a row that the catalog would refuse is switched off too (M13-6 decision 17)."""
+    async with conn.transaction():
+        row = await locked(conn, ref)
+        was_on = await sources.disable(conn, row.id)
+    if was_on:
+        _audit("source disabled", row)
+    return was_on

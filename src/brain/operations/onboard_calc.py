@@ -6,6 +6,8 @@
   this source's own (``docs/work/M13-2.md``). :func:`platform_refusal` and
   :func:`reserved_refusal` give the fixed text; the settings-named embeddings credential is asked
   first, so a deployment whose setting names ``database_password`` gets the embeddings text.
+- **An address with a credential in it.** :func:`credential_address` finds one; every operator
+  would see it. A heuristic: other shapes of a pasted secret are not found.
 - **The state of a binding.** :func:`plan` computes it with the same two functions as the engine
   (``effective_names``, ``binding_state``), so ``show`` and the enable gate cannot disagree with
   what a job would read.
@@ -14,6 +16,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -53,6 +56,11 @@ RESERVED_TEXT: Final = (
     "`{where}` holds a name that starts with `ui.`: such a name is a credential entered for one "
     "source, and not for this one"
 )
+ADDRESS_TEXT: Final = (
+    "`{where}` is an address that holds a user name or a password (`@` before the path): enter the "
+    "credential on its own and reference it"
+)
+_CREDENTIAL_ADDRESS: Final = re.compile(r"\s*[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*@")
 _FIXED_TEXTS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "database_password": DATABASE_TEXT,
@@ -108,6 +116,20 @@ def _walk(value: object, where: str, found: dict[str, list[str]]) -> None:
         assert isinstance(value, list | tuple)  # for the type checker: exact already
         for place, inner in enumerate(value):
             _walk(inner, f"{where}[{place}]", found)
+
+
+def credential_address(value: object, where: str = ROOT) -> str | None:
+    """The key path of the first text in ``value`` that is an address with user information, or
+    None. The guarded fetcher refuses such an address too."""
+    inner: list[tuple[object, str]] = []
+    if isinstance(value, str):
+        return where if _CREDENTIAL_ADDRESS.match(value) else None
+    if isinstance(value, Mapping):
+        inner = [(each, f"{where}.{key}") for key, each in value.items()]
+    elif isinstance(value, list):
+        inner = [(each, f"{where}[{place}]") for place, each in enumerate(value)]
+    found = (credential_address(each, path) for each, path in inner)
+    return next((path for path in found if path is not None), None)
 
 
 def platform_refusal(name: str, where: str, settings_named: str | None) -> str | None:

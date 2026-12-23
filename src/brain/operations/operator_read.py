@@ -1,32 +1,88 @@
-"""One operator read: the check, the snapshot, the bound and the fixed answers.
+"""One operator read or write: the check, the transaction, the bound and the fixed answers.
 
-Every route of the operator app that reads the catalog goes through :meth:`OperatorReads.read`
-(``docs/work/M13-5.md`` decision 2), so there is one operator check and one mapping of failures:
+Every route of the operator app that uses the catalog goes through :class:`OperatorReads`
+(``docs/work/M13-5.md`` decision 2, ``docs/work/M13-6.md`` decision 6), so there is one operator
+check and one mapping of failures:
 
-1. phase one (``operator_access.authenticate_operator``), with no connection borrowed: 401 or 403;
-2. one connection and one ``REPEATABLE READ READ ONLY`` snapshot (``read_snapshot``), the whole
-   bounded by ``BRAIN_OPERATOR_TIMEOUT_SECONDS``; inside it phase two
-   (``operator_access.confirm_operator``, 403), then the route's own read;
+1. phase one (:meth:`OperatorReads.authenticate`), with no connection borrowed: 401 or 403. It
+   gives an :class:`Operator`, which every transaction below asks for. A request with several
+   transactions authenticates once;
+2. one connection and one transaction: a ``REPEATABLE READ READ ONLY`` snapshot for a read
+   (``read_snapshot``), a READ COMMITTED transaction for a write (``write_transaction``). Inside
+   it, first, phase two (``operator_access.confirm_operator``, 403), then the route's own action;
 3. any other failure is the one fixed 503, logged by class name only and raised without a chained
-   exception.
+   exception. An ``HTTPException`` of the action is such a failure too.
+
+The transactions of one request share a :class:`Budget` of ``BRAIN_OPERATOR_TIMEOUT_SECONDS``.
+
+A write's action refuses by raising ``onboard_source.Refused``: everything is rolled back, and the
+refusal is given back as a value. After a 503 of a write nobody can say whether it was committed.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
+from typing import Protocol
 
 from brain.config import Settings
 from brain.core.identity import CallerAuthenticator
 from brain.operations import operator_access
+from brain.operations.onboard_source import Refused
 from brain.operations.read_snapshot import Connection, read_snapshot
+from brain.operations.write_transaction import write_transaction
 
 ConnectionFactory = Callable[[], AbstractAsyncContextManager[Connection]]
 
 
+class _Transaction(Protocol):
+    def __call__(
+        self, conn: Connection, *, timeout_seconds: int
+    ) -> AbstractAsyncContextManager[Connection]: ...
+
+
+@dataclass(frozen=True, repr=False)
+class Operator:
+    """A caller that passed phase one. Made by :meth:`OperatorReads.authenticate` only."""
+
+    name: str
+
+    def __repr__(self) -> str:
+        return "<Operator>"
+
+
+class Budget:
+    """The seconds that all transactions of one request may take together; None: no bound."""
+
+    def __init__(self, seconds: float | None) -> None:
+        self._left = seconds
+
+    @asynccontextmanager
+    async def spend(self) -> AsyncIterator[None]:
+        """``TimeoutError`` when what is left is used up inside the block."""
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        try:
+            async with asyncio.timeout(self._left):
+                yield
+        finally:
+            if self._left is not None:
+                self._left = max(0.0, self._left - (loop.time() - started))
+
+
+def _ignored(error: str) -> None:
+    pass
+
+
+def _plain(refused: Refused) -> Refused:
+    """The refusal without its traceback, whose frames hold the request."""
+    return Refused(refused.code, str(refused), field=refused.field, source_id=refused.source_id)
+
+
 class OperatorReads:
-    """What a checked read needs; built once per app. Holds no caller and no credential."""
+    """What a checked read or write needs; built once per app. Holds no caller, no credential."""
 
     def __init__(
         self,
@@ -42,31 +98,79 @@ class OperatorReads:
     def __repr__(self) -> str:
         return "<OperatorReads>"
 
+    def budget(self) -> Budget:
+        return Budget(self.timeout)
+
+    async def authenticate(self, authorization: list[str]) -> Operator:
+        """Phase one: a listed service caller, or the fixed 401 or 403. No connection."""
+        return Operator(
+            await operator_access.authenticate_operator(
+                self.authenticator, authorization, self.operators
+            )
+        )
+
     async def read[T](
         self, authorization: list[str], action: Callable[[Connection], Awaitable[T]]
     ) -> T:
         """``action`` on the snapshot's connection for an operator, or a fixed 401, 403 or 503."""
-        name = await operator_access.authenticate_operator(
-            self.authenticator, authorization, self.operators
-        )
+        return await self.read_as(await self.authenticate(authorization), action)
+
+    async def read_as[T](
+        self,
+        operator: Operator,
+        action: Callable[[Connection], Awaitable[T]],
+        budget: Budget | None = None,
+    ) -> T:
+        """:meth:`read` for a caller that passed phase one."""
+        found = await self._run(read_snapshot, operator, action, budget or self.budget(), _ignored)
+        if isinstance(found, Refused):  # the caller of a read refuses, with what was found
+            raise operator_access.unavailable("Refused")
+        return found
+
+    async def write[T](
+        self,
+        operator: Operator,
+        action: Callable[[Connection], Awaitable[T]],
+        budget: Budget,
+        failed: Callable[[str], None] = _ignored,
+    ) -> T | Refused:
+        """``action`` in one transaction. Its result once the commit has returned; its refusal,
+        with everything rolled back; or the fixed 403 or 503. ``failed`` gets the class name of
+        what else stopped it, a cancellation included."""
+        return await self._run(write_transaction, operator, action, budget, failed)
+
+    async def _run[T](
+        self,
+        transaction: _Transaction,
+        operator: Operator,
+        action: Callable[[Connection], Awaitable[T]],
+        budget: Budget,
+        failed: Callable[[str], None],
+    ) -> T | Refused:
         refused: int | None = None
         error = ""
         try:
-            async with asyncio.timeout(self.timeout):
-                async with (
-                    self.connections() as conn,
-                    read_snapshot(conn, timeout_seconds=self.timeout),
-                ):
-                    try:
-                        await operator_access.confirm_operator(conn, name)
-                    except Exception as exc:
-                        refused = getattr(exc, "status_code", None)  # 403 or 503, logged there
-                        raise
-                    return await action(conn)
+            async with (
+                budget.spend(),
+                self.connections() as conn,
+                transaction(conn, timeout_seconds=self.timeout),
+            ):
+                try:
+                    await operator_access.confirm_operator(conn, operator.name)
+                except Exception as exc:
+                    refused = getattr(exc, "status_code", None)  # 403 or 503, logged there
+                    raise
+                return await action(conn)
+        except Refused as exc:
+            return _plain(exc)
         except Exception as exc:
             error = type(exc).__name__
+        except BaseException as exc:
+            failed(type(exc).__name__)
+            raise
         if refused == 403:
             raise operator_access.refusal(403) from None
+        failed(error)
         if refused == 503:
             raise operator_access.refusal(503) from None
         raise operator_access.unavailable(error) from None
