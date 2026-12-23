@@ -58,6 +58,7 @@ async def test_kit_synthetic_reads() -> None:
     assert report.evidence > 0
     assert report.too_large >= 1
     assert report.permission_unknown >= 1
+    assert report.rate_limited == 4
     # The connector never reports ``deleted`` (decision 3): reconcile observes it.
     assert report.left_deleted == 0
     connector = checked(world.make_connector)

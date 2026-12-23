@@ -513,6 +513,7 @@ its pooled connection (M12-10). Settings:
 | `BRAIN_API_RATE_LIMIT_CLIENTS` | 10000 | Client keys kept in memory (least recently used, only idle keys are evicted) |
 | `BRAIN_API_TRUSTED_PROXIES` | empty | Networks (JSON list, at most 64) whose `X-Forwarded-For` is read |
 | `BRAIN_API_RUN_TIMEOUT_SECONDS` | 10 | Hold bound of one run: borrow, snapshot, scope and read (503 past it) |
+| `BRAIN_API_SEARCHES_MAX` | half of `BRAIN_DATABASE_POOL_MAX`, at least 1 | Searches that hold a pooled connection at once; 1 to `BRAIN_DATABASE_POOL_MAX` - 1 |
 
 - **Per process.** Limits are kept in each process, so N replicas allow N times the rate. An ingress may add its own limit, and
   an attack spread over many IPv6 /64 prefixes is the ingress's job.
@@ -538,6 +539,13 @@ its pooled connection (M12-10). Settings:
   (`brain.api.request_metrics`) are for operators; no route of the caller-facing app serves the metrics.
 - **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
   the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
+- **Search bound (M10-13).** A search waits for its engines while its run holds a connection. At most
+  `BRAIN_API_SEARCHES_MAX` searches per process (N replicas: N times as many) hold one, so slow engines leave the rest of the
+  pool to other reads. With a pool of 1 nothing can be kept free. A search over the bound, after authentication and the rate
+  limit, waits for a slot, first come first served, without a connection, for at most a quarter of
+  `BRAIN_API_RUN_TIMEOUT_SECONDS` (the hold bound starts once it has the slot). Then it is answered with the fixed
+  `503 unavailable` of any failed run, and the log has the class name `SearchesBusy`. One client can hold every slot while the
+  engines are slow, so other clients' searches get 503; every other read keeps working.
 
 ## Search over HTTP (M10-3)
 
@@ -788,6 +796,44 @@ uv run python -m brain.operations.retire reinstate SOURCE COLLECTION
   `refused: unknown collection`; 1 any other failure. After a failure the state is not reported: run `show`.
 - **Logs** go to stderr as JSON, so stdout holds the result alone. Each change writes one record (`collection retired` or
   `collection reinstated`, with the source and collection ids only).
+
+## Finding gaps
+
+`python -m brain.operations.gaps` (M12-3) shows, per source and collection, how many items are in each state, why, and what
+extraction and indexing left out.
+
+```sh
+uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeout-seconds N]   # N: 1 to 120, default 60
+```
+
+- **For operators only.** The numbers are not filtered by permission: a denied or failed item is a gap that nobody may see. It
+  needs the deployment's settings and the database password, as `brain.operations.retire` does, and has no login and no
+  listener. Do not pass its output on to users. It names no item: to look at one, use the source itself.
+- **`SOURCE`** is the exact name of a source (no case folding or pattern). Without it, every source that is not removed is
+  shown; a removed one only when named (`state: removed`).
+- **Per source**: `name` (`source` in the lines), `state` (`on`, `off`, `draft`, `removed`), `last_pass` (when the latest sync or
+  reconcile finished) and `partial` (that pass did not observe the whole source). Both are `-` (`null`) if none has finished.
+- **Per collection** that has a live item: its external id and name (`-` for the items without one), `retired`, the items in the
+  states `discovered`, `indexed` (fetched and stored), `stale`, `denied`, `skipped` and `failed`, `total` (the live items) and
+  `without_state` (live items in none of the six; it should be 0). Deleted items count nowhere.
+- **`reason` lines** say why items are `stale`, `denied`, `skipped` or `failed`. A reason is shown only when it is a code (letters,
+  digits and `_`, at most 100). `other` counts every other text a connector gave, and the reasons after the 50 most frequent
+  of a collection and state. No answer to a user holds a reason.
+- **`gap` lines** count live items whose current revision was fetched. An item can be in several:
+
+| `gap` | Meaning |
+|---|---|
+| `not_extracted` | The extract job has made nothing of the revision yet, or set it aside ("Extraction stalls") |
+| `no_extractor` | No extractor takes the media type |
+| `extraction_failed` | The extraction failed; `code` says how |
+| `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
+| `index_incomplete` | Vectors or chunks are missing; `code` says why |
+
+- **`--only-gaps`** leaves out the collections whose every item is `indexed` and that have no `gap` line.
+- **Output.** Lines on stdout, fields separated by TAB, one block per source; `--json` prints one object, `{"sources": [...]}`.
+  Names are escaped in the lines as for `retire`; `--json` gives them back unchanged.
+- **Snapshot.** All numbers of a run are from one read-only snapshot. `--timeout-seconds` bounds each statement, not the run.
+- **Exit codes.** 0 success, with or without gaps; 2 usage; 3 `refused: unknown source`; 1 any other failure. Logs go to stderr.
 
 ## Container image
 

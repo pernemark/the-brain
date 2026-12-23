@@ -6,7 +6,8 @@ borrowed), then borrows one connection, opens one snapshot (``brain.api.snapshot
 :class:`RunSnapshot` on that same connection. Identity, entitlement, scope and every read of the
 operation come from one ``REPEATABLE READ READ ONLY`` snapshot; the snapshot ends and the connection
 goes back to the pool before :func:`read_in_run` returns, so a route builds its whole answer from
-what ``read`` returned.
+what ``read`` returned. A route may give an ``admission`` around the borrow and the read
+(``search``: ``brain.api.search_bound``).
 
 Answers. The refusals of ``authenticate_run`` (429, 401, 400, 503) come first; then 403 for an
 unknown or disabled service identity; any other failure in the run (borrowing the connection, the
@@ -22,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Final
 
@@ -88,9 +90,17 @@ def _configured(request: Request) -> tuple[RunIdentityConfig, ReadSettings] | No
 
 
 async def read_in_run[T](
-    request: Request, response: Response, read: Callable[[RunSnapshot], Awaitable[T]]
+    request: Request,
+    response: Response,
+    read: Callable[[RunSnapshot], Awaitable[T]],
+    *,
+    admission: AbstractAsyncContextManager[None] | None = None,
 ) -> T:
-    """``read`` on one connection in one snapshot as the request's caller, or a fixed refusal."""
+    """``read`` on one connection in one snapshot as the request's caller, or a fixed refusal.
+
+    ``admission``, when given, is entered after authentication and the rate limit, before the
+    connection is borrowed, and left after the connection is given back; its failure to enter is
+    the run's 503. The hold bound starts once it is entered."""
     configured = _configured(request)
     if configured is None:
         raise _unavailable(_NO_CONFIG) from None
@@ -106,21 +116,22 @@ async def read_in_run[T](
     refused: int | None = None
     error = ""
     try:
-        # The hold bound (M12-10 decision 7): the borrow, the snapshot, the scope and the read, on
-        # the client side; every statement in the snapshot on the server side as well.
-        async with asyncio.timeout(config.run_timeout):
-            async with (
-                config.connections() as conn,
-                snapshot(conn, statement_timeout_ms=timeout_ms(config.run_timeout)),
-            ):
-                try:
-                    context = await scope_in(conn, run)
-                except HTTPException as exc:
-                    refused = exc.status_code  # 403 or 503, already logged by scope_in
-                    raise
-                snap = RunSnapshot(conn, context, settings.freshness, settings.cache)
-                result = await read(snap)
-        return result
+        async with admission or nullcontext():
+            # The hold bound (M12-10 decision 7): the borrow, the snapshot, the scope and the read,
+            # on the client side; every statement in the snapshot on the server side as well.
+            async with asyncio.timeout(config.run_timeout):
+                async with (
+                    config.connections() as conn,
+                    snapshot(conn, statement_timeout_ms=timeout_ms(config.run_timeout)),
+                ):
+                    try:
+                        context = await scope_in(conn, run)
+                    except HTTPException as exc:
+                        refused = exc.status_code  # 403 or 503, already logged by scope_in
+                        raise
+                    snap = RunSnapshot(conn, context, settings.freshness, settings.cache)
+                    result = await read(snap)
+            return result
     except Exception as exc:
         error = type(exc).__name__
         run_timed_out(config, exc)
