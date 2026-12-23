@@ -291,7 +291,12 @@ async def test_one_404_for_every_root_the_answer_cannot_show(w: World) -> None:
     await w.doc("gone")
     await w.doc("outside", source=other)
     await w.doc("nolink", linked=False)
-    await w.doc("badlink", revision_link="not a link")
+    await w.doc("badlink")
+    # The current revision is cited with the asset's link (M10-12), so the failing one is there.
+    await w.conn.execute(
+        "UPDATE assets SET canonical_url = 'not a link' WHERE id = %s",
+        (w.docs["badlink"].asset_id,),
+    )
     await w.record("nolink", w.claim("nolink", "alone"))
     await w.conn.execute(
         "UPDATE assets SET deleted_at = now() WHERE id = %s", (w.docs["gone"].asset_id,)
