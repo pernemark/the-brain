@@ -68,6 +68,7 @@ from brain.core.item_writes import (
     record_outcome,
     record_read,
     revision_for,
+    title_of,
 )
 from brain.core.job_types import read_clock
 from brain.core.known_binding import BoundConnector, in_batch
@@ -110,7 +111,7 @@ async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], chan
         async with conn.transaction():
             await _apply(ctx, conn, change, fetch, read, item)
     except CatalogError as error:
-        await _fail(ctx, conn, change, reason_of(error))
+        await _fail(ctx, conn, change, fetch, reason_of(error))
     else:
         ctx.counts.merge(item)
 
@@ -189,7 +190,7 @@ async def _apply(
             change.kind,
             change.change_key,
             path=content.path if content else change.path,
-            title=(content.title if content else None) or change.title,
+            title=title_of(content, change.title),
             canonical_url=content.canonical_url if content else None,
             collection_id=await collection_of(conn, ctx.source_id, change.collection_id),
             revision=revision_for(fetch, change.source_revision),
@@ -215,7 +216,7 @@ async def _apply(
 
 
 async def _fail(
-    ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change, reason: str
+    ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change, fetch: Fetch, reason: str
 ) -> None:
     assert change.path is not None  # every change that is not a deletion has a path
     ctx.identified = change.external_id
@@ -227,7 +228,7 @@ async def _fail(
         path=change.path,
         reason=reason,
         collection_external_id=change.collection_id,
-        title=change.title,
+        title=title_of(fetch.content, change.title),
         source_revision=change.source_revision,
         now=read_clock(ctx.clock),
     )

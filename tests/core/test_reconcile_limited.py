@@ -185,7 +185,7 @@ async def first_attempt(hold: HoldRig, limit: SourceLimit) -> None:
     limit.reset()
 
 
-CHANGES = ("content", "path", "collection", "title", "link", "hash")
+CHANGES = ("content", "path", "collection", "title", "no title", "link", "hash")
 
 
 @pytest.mark.parametrize("what", CHANGES)
@@ -196,7 +196,12 @@ async def test_a_replayed_write_never_shows_the_old_state_to_the_new_group(
     five values, or the content hash, out."""
     item = REVOKED
     hold.rig.backend.collection("C", "Collection C")
-    if what in ("title", "link", "hash"):  # a listing that names no revision is always fetched
+    if what in (
+        "title",
+        "no title",
+        "link",
+        "hash",
+    ):  # a listing that names no revision is always fetched
         hold.connector.without_revision.add(item)
     await first_attempt(hold, limit)
     before = await stored(hold, item)
@@ -217,6 +222,9 @@ async def test_a_replayed_write_never_shows_the_old_state_to_the_new_group(
     elif what == "title":
         show(hold, item, title="another title")
         expected["title"] = "another title"
+    elif what == "no title":  # removed at the source (M12-23)
+        show(hold, item, title="")
+        expected["title"] = None
     elif what == "link":
         show(hold, item, canonical_url="https://example.invalid/moved")
         expected["link"] = "https://example.invalid/moved"
@@ -254,7 +262,7 @@ async def test_a_replayed_write_with_no_revision_to_compare_hides_the_item(
     assert await hold.seen_by(REVOKED) == []
 
 
-@pytest.mark.parametrize("listing", ["with a revision", "without one", "without a title"])
+@pytest.mark.parametrize("listing", ["with a revision", "without one"])
 async def test_a_replayed_write_of_an_unchanged_item_records_the_new_evidence(
     hold: HoldRig, limit: SourceLimit, listing: str
 ) -> None:
@@ -262,9 +270,6 @@ async def test_a_replayed_write_of_an_unchanged_item_records_the_new_evidence(
         hold.connector.without_revision.add(REVOKED)
     await first_attempt(hold, limit)
     before = await stored(hold, REVOKED)
-    assert before["title"]
-    if listing == "without a title":
-        show(hold, REVOKED, title="")
     open_to_h(hold, REVOKED)
     await run_reconcile(hold, "r1", 2)
     assert await hold.seen_by(REVOKED) == ONLY_H

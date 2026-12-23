@@ -47,7 +47,9 @@ REPORTED_KINDS = ("added", "changed", "renamed", "deleted")
 
 @dataclass(frozen=True)
 class Change:
-    """One event a source reported. ``change_key`` identifies the event (a commit, an event id)."""
+    """One event a source reported. ``change_key`` identifies the event (a commit, an event id).
+
+    ``title``: ``None`` keeps the stored one, an empty text removes it (the column is ``NULL``)."""
 
     source_id: UUID
     external_id: str
@@ -238,8 +240,8 @@ async def _apply(conn: psycopg.AsyncConnection[Any], change: Change) -> AppliedC
             )
         )
         await conn.execute(
-            "UPDATE assets SET path = coalesce(%s, path), title = coalesce(%s, title), "
-            "canonical_url = coalesce(%s, canonical_url), "
+            "UPDATE assets SET path = coalesce(%s, path), "
+            "title = nullif(coalesce(%s, title), ''), canonical_url = coalesce(%s, canonical_url), "
             "collection_id = coalesce(%s, collection_id), "
             "current_revision_id = coalesce(%s, current_revision_id), "
             "deleted_at = CASE WHEN %s THEN now() WHEN %s THEN NULL ELSE deleted_at END "

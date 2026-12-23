@@ -3,6 +3,8 @@
 * ``revision_for`` builds the revision a fetch outcome records. A denied, skipped or failed
   observation carries the source revision the connector gave (never invented); without one there is
   no revision row (M02-8 12).
+* ``title_of`` is the title a change is written with: the fetched one alone when there is content,
+  also when it is empty (the item has none), else the one the source reported (M12-23).
 * ``record_read`` records one permission read: ``known`` evidence as given (its ``read_at`` may stay
   not current, which is counted), ``unknown`` and ``error`` through ``record_unreadable``, so a
   failed read never leaves an older grant current (D5, M01-9 4).
@@ -32,7 +34,7 @@ from brain.core.catalog import evidence, failures, revisions, snapshot, sources
 from brain.core.catalog.revisions import RevisionInput
 from brain.core.content_ledger import ConnectionProvider
 from brain.core.engine_counts import Counts, class_name
-from brain.core.item_reads import FETCHED, KNOWN, Fetch, Read
+from brain.core.item_reads import FETCHED, KNOWN, Content, Fetch, Read
 from brain.core.job_types import Clock, read_clock
 
 logger = logging.getLogger(__name__)
@@ -53,6 +55,12 @@ def revision_for(fetch: Fetch, source_revision: str | None) -> RevisionInput | N
     if source_revision is None:
         return None
     return RevisionInput(source_revision, fetch.status, reason=fetch.reason)
+
+
+def title_of(content: Content | None, reported: str | None) -> str | None:
+    """The title in the terms of ``assets.Change``: ``None`` keeps the stored one, an empty text
+    removes it. The reported title is older than the fetch, so content never falls back to it."""
+    return reported if content is None else content.title
 
 
 async def behind_source(

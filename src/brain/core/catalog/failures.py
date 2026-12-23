@@ -3,11 +3,11 @@
 ``record_failed`` is what the engine writes when ``apply_change`` raised a :class:`CatalogError`
 for an item that is not a deletion (the item's own savepoint was rolled back first). It does what
 ``apply_change`` does for a new item, minimally: it creates the asset if it does not exist (with the
-path, collection and title the change carries and no canonical URL, which comes only from a fetched
-item), records a ``failed`` revision with the reason code when the change carries a source revision
-that is not already stored as fetched (that revision becomes the current one, as every observed
-revision does), and logs the change's own key with kind ``failed``. If the asset is deleted, only
-the log row is written, and nothing revives it.
+path, collection and title the caller gives, an empty title as none, and no canonical URL, which
+comes only from a fetched item), records a ``failed`` revision with the reason code when the change
+carries a source revision that is not already stored as fetched (that revision becomes the current
+one, as every observed revision does), and logs the change's own key with kind ``failed``. If the
+asset is deleted, only the log row is written, and nothing revives it.
 
 A key already logged on the asset is a no-op: no second ``failed`` row and no second revision. The
 caller records ``error`` evidence (``evidence.record_unreadable``) after this, on every attempt,
@@ -69,7 +69,7 @@ async def record_failed(
             await conn.execute(
                 "INSERT INTO assets (source_id, collection_id, external_id, path, title) "
                 "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (source_id, external_id) DO NOTHING",
-                (source_id, collection_id, external_id, path, title),
+                (source_id, collection_id, external_id, path, title or None),
             )
             cursor = await conn.execute(
                 "SELECT id, deleted_at IS NOT NULL FROM assets "
