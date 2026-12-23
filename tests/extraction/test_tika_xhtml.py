@@ -19,6 +19,7 @@ from brain.extraction.extractor import ExtractionRequest, Extractors
 from brain.extraction.extractor_guard import run
 from brain.extraction.result import ExtractionFailure, ExtractionResult
 from brain.extraction.tika_xhtml import read_xhtml
+from tests.extraction.adapter_support import SliceClock
 from tests.extraction.tika_inputs import DOCX, PDF, PPTX, inputs
 from tests.extraction.tika_support import RECORDED, FakeTika, recorded, xhtml
 
@@ -303,12 +304,15 @@ async def test_the_loop_is_not_blocked() -> None:
     assert turns >= 100
 
 
-async def test_the_guard_times_the_reader_out() -> None:
+async def test_the_guard_times_the_reader_out(monkeypatch: pytest.MonkeyPatch) -> None:
     selected = Extractors((Reading(LARGE),)).candidates(PDF)[0]
-    started = time.monotonic()
-    result = await run(selected, ExtractionRequest(b"x", PDF), max_bytes=9, timeout=0.05)
+    clock = SliceClock(monkeypatch)
+    await read_xhtml(LARGE, PDF)
+    whole = clock.slices
+    assert whole >= 100
+    result = await run(selected, ExtractionRequest(b"x", PDF), max_bytes=9, timeout=5)
     assert result.outcome == ExtractionFailure("timeout")
-    assert time.monotonic() - started < 1.0
+    assert clock.slices - whole <= 8
 
 
 SHAPES = {
@@ -324,9 +328,9 @@ async def test_the_time_is_linear(shape: str) -> None:
         body = xhtml(SHAPES[shape](size))
         times = []
         for _ in range(3):
-            started = time.perf_counter()
+            started = time.thread_time()  # CPU time: waiting for a core does not count
             await read_xhtml(body, PDF)
-            times.append(time.perf_counter() - started)
+            times.append(time.thread_time() - started)
         return min(times)
 
     small = await cost(512 * 1024)

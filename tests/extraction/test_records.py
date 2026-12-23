@@ -11,8 +11,10 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from brain.extraction import records
+from brain.extraction import encode, records
 from brain.extraction.records import RevisionExtraction, extraction_for, load_document
+from brain.extraction.result import ExtractionResult
+from tests.extraction.adapter_support import Turns, bound_document
 from tests.extraction.job_support import Adapter, World
 
 pytestmark = pytest.mark.anyio
@@ -93,6 +95,25 @@ async def test_load_document_of_a_missing_or_unreadable_blob_is_none(world: Worl
     assert await load_document(world.store, record) is None
     await world.store.delete(record.result_hash)
     assert await load_document(world.store, record) is None
+
+
+async def test_load_document_leaves_the_loop_free_while_it_decodes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, record = await one(world)
+    assert record.result_hash is not None
+    big = bound_document()
+    result = ExtractionResult(record.result_hash, "text/plain", "fake", "1", big)
+    stored = await world.store.put(encode(result), records.EXTRACTION_MEDIA_TYPE)
+    turns = Turns()
+    taken = turns.during(monkeypatch, records, "decode")
+    async with turns.ticking():
+        loaded = await load_document(
+            world.store, dataclasses.replace(record, result_hash=stored.content_hash)
+        )
+    assert len(taken) == 1
+    assert taken[0] >= 100
+    assert loaded == big
 
 
 async def test_the_repr_holds_no_hash(world: World) -> None:

@@ -7,8 +7,9 @@ It bounds the input (``max_bytes``) and the time (``timeout``), turns every adap
 every invalid output into a recorded failure with a fixed reason code and nothing else (no
 exception class, text, traceback, content or path), and never returns the adapter's own objects:
 the result it builds is rebuilt from its canonical encoding, so a value the adapter changed after
-construction is validated again. The result's hash and media type come from the request, its
-extractor name and version from the values read at selection.
+construction is validated again. The rebuild runs in a thread and outside the time-out: its cost
+is bounded by the model's bounds, so it is never a ``timeout`` record. The result's hash and media
+type come from the request, its extractor name and version from the values read at selection.
 
 ``BaseException`` decision (as ``docs/work/M02-12.md`` criterion 9, with a failure record in place
 of the fixed-text error). A bare ``CancelledError``, ``KeyboardInterrupt`` or ``SystemExit``
@@ -38,6 +39,7 @@ from brain.extraction.errors import (
 )
 from brain.extraction.extractor import ExtractionRequest, SelectedExtractor
 from brain.extraction.result import ExtractionFailure, ExtractionResult
+from brain.extraction.slices import off_loop
 
 _PASS_THROUGH = (asyncio.CancelledError, KeyboardInterrupt, SystemExit)
 _EXITS = (KeyboardInterrupt, SystemExit)
@@ -175,7 +177,7 @@ async def run(
         return _stamp(selected, request, _failure("unsupported_media_type"))
     value, reason = await _call(selected, request, timeout)
     outcome = _failure(reason) if reason is not None else _checked_outcome(value)
-    result, reason = _rebuilt(_stamp(selected, request, outcome))
+    result, reason = await off_loop(_rebuilt, _stamp(selected, request, outcome))
     if result is not None:
         return result
     return _stamp(selected, request, _failure(reason))
