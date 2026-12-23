@@ -292,12 +292,20 @@ ALLOWED: dict[str, frozenset[str]] = {
         }
     ),
     "related_query_policy": frozenset({"brain.relationships.vocabulary_policy"}),
+    "cited_calc": frozenset(
+        {
+            "brain.api.citation_policy",
+            "brain.api.envelope",
+            "brain.extraction.anchors",
+            "brain.permissions.revision_facts",
+        }
+    ),
     "related_calc": frozenset(
         {
+            "brain.api.cited_calc",
             "brain.api.envelope",
             "brain.api.citation_policy",
             "brain.api.warning_policy",
-            "brain.extraction.anchors",
             "brain.permissions.revision_facts",
             "brain.relationships.graph_calc",
             "brain.relationships.related_types",
@@ -306,6 +314,7 @@ ALLOWED: dict[str, frozenset[str]] = {
     ),
     "related_route": frozenset(
         {
+            "brain.api.cited_calc",
             "brain.api.envelope",
             "brain.api.related_calc",
             "brain.api.related_query_policy",
