@@ -465,6 +465,38 @@ curl -H "Authorization: Bearer <token>" http://127.0.0.1:8081/metrics
   duration. Never a source's name, a configuration value, an error class (other than the count of abandoned runs) or any
   item, content or permission data.
 
+## Retiring a collection
+
+`python -m brain.operations.retire` (M12-5) is the operator's command that hides a whole collection and can show it again.
+
+```sh
+uv run python -m brain.operations.retire list SOURCE [--after ID] [--limit N]   # 1 to 1000, default 100
+uv run python -m brain.operations.retire show SOURCE COLLECTION
+uv run python -m brain.operations.retire retire SOURCE COLLECTION
+uv run python -m brain.operations.retire reinstate SOURCE COLLECTION
+```
+
+- **Who can run it.** It needs the deployment's settings and the database password (the `BRAIN_DATABASE_*` settings and the
+  secret `database_password`), has no login of its own and has no network listener. Whoever can run it is the operator.
+- **Exact names.** `SOURCE` is the source's name and `COLLECTION` the collection's external id, matched exactly (no case
+  folding, prefix or pattern). Put `--` before a value that starts with `-`, or write `--after=ID`.
+- **Retiring** hides every item of the collection from every caller and service identity, on every surface, in the transaction
+  that records it. Nothing is deleted, and the operator counts keep the collection's items (marked retired).
+- **Reinstating** shows the items again where their permission evidence is still fresh. After a long retirement nothing shows
+  until a reconcile of the source has refreshed the evidence; the command does not start one.
+- **Syncs** of the source go on, but skip a retired collection: its items are neither fetched, read nor written, and deletions
+  the source reports still apply. A live item the source reports under a retired collection is hidden too.
+- **Copies.** Index documents of retired items are never served and leave the index when it is refreshed or rebuilt. Stored
+  copies are removed only by the purge under the retention policy (M12-6, not built yet).
+- **A whole source** is not retired: disable it (`sources.enabled`, with the onboarding tool of M12-8 once it exists).
+- **Output.** `key: value` lines on stdout (`list`: one collection per line, fields separated by TAB, then `next: ID` when a
+  further page exists); `--json` prints one JSON object. Control, invisible and bidirectional characters and the backslash in
+  names and ids are printed escaped (`\x1b`, `\u202e`, `\\`); to pass such an id back, take the raw value from `--json`.
+- **Exit codes.** 0 success, also when nothing changed (`changed: false`); 2 usage; 3 `refused: unknown source` or
+  `refused: unknown collection`; 1 any other failure. After a failure the state is not reported: run `show`.
+- **Logs** go to stderr as JSON, so stdout holds the result alone. Each change writes one record (`collection retired` or
+  `collection reinstated`, with the source and collection ids only).
+
 ## Container image
 
 ```bash
