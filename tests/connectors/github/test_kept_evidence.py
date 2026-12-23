@@ -480,9 +480,11 @@ async def test_never_older_than_the_repository_item(
         assert lost(evidence)
 
 
-async def test_the_drop_at_a_repository_item_is_before_its_first_request(world: World) -> None:
-    """While the ``repo`` item is read, another task does not get the old pair. Mutation: the drop
-    done after its answer."""
+@pytest.mark.parametrize("name", ["repo item", "fetch repo", "fetch issue", "changes", "discover"])
+async def test_the_drop_is_before_the_first_request(world: World, name: str) -> None:
+    """While the call runs, another task does not get the old pair. Mutation: the drop done after
+    the call."""
+    url, call = OUTER[name]
     await world.read(COMMIT)
     world.revoke()
 
@@ -491,7 +493,7 @@ async def test_the_drop_at_a_repository_item_is_before_its_first_request(world: 
         assert spent == 3
         assert lost(evidence)
 
-    await _while(world, RECORD, world.read("repo"), inside)
+    await _while(world, RECORD if name == "repo item" else url, call(world), inside)
 
 
 @pytest.mark.parametrize("kind", [ISSUE, PULL])
