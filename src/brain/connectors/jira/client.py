@@ -11,21 +11,29 @@ Every path segment and query value is percent-encoded as a whole with nothing sa
 Statuses: 200 is the only success, and its media type must be ``application/json``; the body is
 parsed under :mod:`json_policy`. For the read of the item itself, 404 and 410 are ``ItemGone`` and
 401 and 403 ``ItemDenied``; any other failure of any read is the method's error: the connector's
-own :class:`JiraError` in ``discover``, ``changes`` and ``fetch`` (``JiraTransient`` for 429 and
-5xx), and :class:`PermissionUnknown` in ``permissions``. ``ResponseTooLarge`` (tested before
+own :class:`JiraError` in ``discover``, ``changes`` and ``fetch`` (``JiraTransient`` for a 5xx),
+and :class:`PermissionUnknown` in ``permissions``. ``ResponseTooLarge`` (tested before
 ``FetchFailed``, its base) is ``ItemTooLarge`` in ``fetch`` only. Every error is raised with fixed
 text and ``from None``. A request budget, where given, is a guard: past it the call raises.
+
+A 429 is a limit of the source as a whole and is decided before any other reading of the status,
+for every read of every method (``docs/work/M06-10.md``). :class:`Waits` sleeps a short wait and
+the request is sent again, each sending counted towards the budget; otherwise the call raises the
+contract's ``RateLimited``, never an error of its own.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Literal
 
 from brain.connectors.jira.config import JiraConfig
 from brain.connectors.jira.errors import JiraConfigError, JiraError, JiraTransient
 from brain.connectors.jira.items_policy import encoded, requestable
 from brain.connectors.jira.json_policy import JsonRefused, parse_json
+from brain.connectors.jira.retry_after_policy import retry_after
 from brain.core.connector_api import (
     ConnectorError,
     Credential,
@@ -36,6 +44,7 @@ from brain.core.connector_api import (
     ItemGone,
     ItemTooLarge,
     PermissionUnknown,
+    RateLimited,
     ResponseTooLarge,
     Source,
 )
@@ -46,23 +55,59 @@ API = "/rest/api/2/"
 API_MAX_BYTES = 16 * 1024 * 1024
 HEADERS = (("Accept", "application/json"),)
 Query = tuple[tuple[str, str], ...]
+Clock = Callable[[], datetime]
+Sleep = Callable[[float], Awaitable[None]]
+MAX_WAIT_SECONDS = 60
+MAX_WAITS = 3
 
 
 class Unrequestable(ValueError):
     """A value that is never requested (empty, ``.`` or ``..``)."""
 
 
+class Waits:
+    """The waits at a rate limit in one contract call, shared by every client of the call: at most
+    :data:`MAX_WAITS`, each of 1 to :data:`MAX_WAIT_SECONDS` seconds."""
+
+    __slots__ = ("_clock", "_left", "_sleep")
+
+    def __init__(self, clock: Clock, sleep: Sleep) -> None:
+        self._clock = clock
+        self._sleep = sleep
+        self._left = MAX_WAITS
+
+    def __repr__(self) -> str:
+        return f"<Waits {self._left} left>"
+
+    async def wait(self, response: HttpResponse) -> None:
+        """Sleep as long as the 429 ``response`` asks; raise ``RateLimited`` with its wait when
+        that is too long or not given, or when no wait is left."""
+        asked = retry_after(
+            response.header_values("retry-after"), response.header_values("date"), self._clock()
+        )
+        if asked is None or asked > MAX_WAIT_SECONDS or self._left == 0:
+            raise RateLimited(asked)
+        self._left -= 1
+        await self._sleep(max(asked, 1))
+
+
 class Client:
     """Requests for one contract call of one source; holds nothing beyond the call."""
 
-    __slots__ = ("_budget", "_config", "_credential", "_method", "_source", "requests")
+    __slots__ = ("_budget", "_config", "_credential", "_method", "_source", "_waits", "requests")
 
     def __init__(
-        self, source: Source, config: JiraConfig, method: Method, budget: int | None = None
+        self,
+        source: Source,
+        config: JiraConfig,
+        method: Method,
+        waits: Waits,
+        budget: int | None = None,
     ) -> None:
         self._source = source
         self._config = config
         self._method = method
+        self._waits = waits
         self._budget = budget
         self._credential: Credential | None = None
         self.requests = 0
@@ -80,7 +125,7 @@ class Client:
             url += "?" + "&".join(f"{encoded(k)}={encoded(v)}" for k, v in query)
         return url
 
-    def fail(self, reason: str, *, item: bool = False, status: int | None = None) -> ConnectorError:
+    def fail(self, reason: str, *, item: bool = False) -> ConnectorError:
         """The error of this method for ``reason`` (fixed text)."""
         if item and reason == "gone":
             return ItemGone("the Jira item does not exist")
@@ -91,7 +136,7 @@ class Client:
         if self._method == "permissions":
             return PermissionUnknown("a Jira permission read failed")
         if reason == "transient":
-            return JiraTransient("server_error" if status != 429 else "rate_limited")
+            return JiraTransient("server_error")
         known = {"gone": "status", "denied": "status", "too_large": "fetch"}
         return JiraError(known.get(reason, reason))
 
@@ -118,6 +163,19 @@ class Client:
             error = "fetch"
         raise self.fail(error) from None
 
+    async def _answer(self, url: str) -> HttpResponse:
+        """The response to ``url`` that is no 429, after the waits the source asked for."""
+        while True:
+            self.requests += 1
+            if self._budget is not None and self.requests > self._budget:
+                raise self.fail("budget") from None
+            response = await self._send(url)
+            if response.status != 200:
+                logger.info("jira answered", extra={"fields": {"status": response.status}})
+            if response.status != 429:
+                return response
+            await self._waits.wait(response)
+
     async def get(
         self,
         parts: tuple[str, ...],
@@ -134,14 +192,9 @@ class Client:
         ``project``: the read of a configured project outside ``permissions``, whose 404 or 410 is
         a config error.
         """
-        url = self.url(parts, query)
-        self.requests += 1
-        if self._budget is not None and self.requests > self._budget:
-            raise self.fail("budget") from None
-        response = await self._send(url)
+        response = await self._answer(self.url(parts, query))
         status = response.status
         if status != 200:
-            logger.info("jira answered", extra={"fields": {"status": status}})
             if missing and status == 404:
                 return None
             if project and status in (404, 410) and self._method != "permissions":
@@ -162,6 +215,6 @@ class Client:
             return self.fail("gone", item=item)
         if status in (401, 403):
             return self.fail("denied", item=item)
-        if status == 429 or 500 <= status <= 599:
-            return self.fail("transient", status=status)
+        if 500 <= status <= 599:
+            return self.fail("transient")
         return self.fail("status")

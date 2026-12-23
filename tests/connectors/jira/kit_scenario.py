@@ -15,10 +15,11 @@ from datetime import datetime, timedelta
 from brain.connectors.jira.connector import JiraConnector
 from brain.core.connector_api import MAX_TITLE_BYTES, Source
 from brain.testing.connector_contract import Scenario, Step
+from brain.testing.connector_contract_limit import LimitSwitch
 
 from .model import T0, Model
 from .server import group, source, user
-from .site import ALL_ITEMS, LiveTransport, SiteReads, live, small_site
+from .site import ALL_ITEMS, LiveTransport, SiteReads, SourceLimit, live, small_site
 
 LIMIT = 2 * MAX_TITLE_BYTES  # max_item_bytes of the scenario's source
 HOUR = timedelta(hours=1)
@@ -240,7 +241,8 @@ def scenario(
     """The steps of ``actions``, each stamped by ``stamp(step, name)`` (step 1-based).
 
     A kit step's expectations are fixed values taken after its action, so each step runs its
-    action on a scratch world first and then again on the real one."""
+    action on a scratch world first and then again on the real one. The limit answers every request
+    with 429 and a wait that the connector does not sleep (M06-10)."""
     steps = []
     scratch = World()
     for number, action in enumerate(actions, start=1):
@@ -263,7 +265,12 @@ def scenario(
                 too_large=frozenset(scratch.too_large),
             )
         )
-    return Scenario(world.source(), steps, snapshot=snapshot)
+
+    def limit(on: SourceLimit | None) -> Callable[[], None]:
+        return lambda: setattr(world.transport, "limit", on)
+
+    switch = LimitSwitch(limit(SourceLimit()), limit(None))
+    return Scenario(world.source(), steps, snapshot=snapshot, rate_limit=switch)
 
 
 def missing_comments(given: Scenario, actions: tuple[Action, ...] = ACTIONS) -> list[str]:

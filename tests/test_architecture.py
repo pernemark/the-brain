@@ -1309,21 +1309,25 @@ def check_operator_token(root: Path) -> list[Violation]:
     return found
 
 
-# M13-4 decision 9: only the operator's path sees every source or removes one.
+# M13-4 decision 9: only the operator's path sees every source or removes one. M12-3 decision 4:
+# only it reads the unfiltered counts and reasons of a source.
 SOURCE_OVERVIEW_MODULES = (
+    "brain.core.catalog.gap_counts",
     "brain.core.catalog.source_overview",
     "brain.core.catalog.source_removal",
 )
 SOURCE_OVERVIEW_USERS = ("brain.operations", "brain.testing")
-SOURCE_OVERVIEW_NAMES = ("source_overview", "source_removal")
-SOURCE_OVERVIEW_STRING = re.compile(r"([\w.]*\.)?source_(overview|removal)(\.[\w.]*)?")
+SOURCE_OVERVIEW_NAMES = ("gap_counts", "source_overview", "source_removal")
+SOURCE_OVERVIEW_STRING = re.compile(
+    r"([\w.]*\.)?(gap_counts|source_overview|source_removal)(\.[\w.]*)?"
+)
 
 
 def check_source_overview(root: Path) -> list[Violation]:
-    """``source_overview`` and ``source_removal`` are reached only by ``brain.operations``,
-    ``brain.testing`` and, each, itself: nobody else imports one or a name in it, reaches it through
-    ``brain.core.catalog`` (a ``*`` import, the attribute or a string naming it), or has a dynamic
-    import without a literal name."""
+    """``source_overview``, ``source_removal`` and ``gap_counts`` are reached only by
+    ``brain.operations``, ``brain.testing`` and, each, itself: nobody else imports one or a name in
+    it, reaches it through ``brain.core.catalog`` (a ``*`` import, the attribute or a string naming
+    it), or has a dynamic import without a literal name."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         module = module_name(root, path)
@@ -3694,6 +3698,7 @@ SOURCE_OVERVIEW_BAD = {
     for name, function, other in (
         ("source_overview", "overview", "SourceOverview"),
         ("source_removal", "remove", "remove, _LOCK"),
+        ("gap_counts", "read", "SourceGaps"),
     )
     for form, source in SOURCE_SECRETS_BAD.items()
 }
@@ -3706,6 +3711,7 @@ SOURCE_OVERVIEW_BAD = {
         "api/app.py",
         "mcp/app.py",
         "search/app.py",
+        "relationships/app.py",
         "worker/app.py",
         "permissions/app.py",
         "connectors/app.py",
@@ -3726,6 +3732,8 @@ def test_source_overview_rule_fails_on_a_connector_and_a_sibling(tmp_path: Path)
         "core/catalog/source_overview.py": "from .source_removal import remove\n",
         "core/catalog/source_removal.py": "from .source_overview import overview\n",
         "core/catalog/source_overview2.py": "from .source_overview import overview\n",
+        "core/catalog/assets.py": "from .gap_counts import read\n",
+        "core/catalog/gap_counts.py": "from .source_overview import overview\n",
         "operations_x/a.py": "from brain.core.catalog.source_removal import remove\n",
     }
     shown = {v.path for v in check_source_overview(build_tree(tmp_path, files))}
@@ -3734,14 +3742,17 @@ def test_source_overview_rule_fails_on_a_connector_and_a_sibling(tmp_path: Path)
 
 def test_source_overview_rule_allows_the_modules_the_operator_and_testing(tmp_path: Path) -> None:
     uses = (
-        "from brain.core.catalog import source_overview, source_removal\n"
+        "from brain.core.catalog import gap_counts, source_overview, source_removal\n"
+        "from brain.core.catalog.gap_counts import SourceGaps, read\n"
         "from brain.core.catalog.source_overview import overview, recent_runs\n"
         "from brain.core.catalog.source_removal import remove\n"
         "x = source_removal.remove\n"
+        "y = gap_counts.read\n"
     )
     files = {
         "core/catalog/source_overview.py": '"""Named source_overview here."""\n',
         "core/catalog/source_removal.py": "x = 1\n",
+        "core/catalog/gap_counts.py": "from brain.core.coverage import counts\n",
         "operations/console.py": uses,
         "operations/sub/more.py": uses,
         "testing/console.py": uses,
