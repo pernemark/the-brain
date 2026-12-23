@@ -8,10 +8,10 @@ so the per-run change keys ``reconcile:<run>:<kind>`` replay as no-ops):
    ``discover``);
 2. ``discover``; the collections are written in a transaction that holds the checkpoint lock;
 3. the listed items, in slices of ``BRAIN_SYNC_BATCH_SIZE``: for each slice first the reads
-   (``fetch`` with ``put`` for the items that need content or whose stored content is not
-   confirmed (M12-22), ``permissions()`` for every item), with no database connection held, then
-   one write transaction that takes the source's ``sync_checkpoints`` lock first and writes each
-   item (``brain.core.reconcile_write``);
+   (``fetch`` with ``put`` for the items that need content, whose stored content is not confirmed
+   (M12-22) or whose revision is ``denied`` (M12-26), ``permissions()`` for every item),
+   with no database connection held, then one write transaction that takes the source's
+   ``sync_checkpoints`` lock first and writes each item (``brain.core.reconcile_write``);
 4. the listed items the guard refused for their text (``docs/work/M02-15.md`` criterion 4 c), in
    write transactions of the same size: each counts as listed, is neither fetched nor read, and
    goes to the failure record with ``contract_violation`` and ``error`` evidence; one whose
