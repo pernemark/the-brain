@@ -1671,6 +1671,7 @@ lane = "infra"
 # M08-10: the Compose worker service, which mounts the source-credential volume read-only.
 # M13-12: the page's known faults are fixed before a stack serves it.
 depends = ["M13-7", "M13-12", "M08-10"]
+security_critical = true
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "build: Compose console service and the source-credential volume"
 
