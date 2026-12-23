@@ -105,7 +105,8 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # evidence bound to its revision.
 # M13-2 to M13-7 were added flagged on 2026-12-22 (docs/work/M13-plan.md): entered credentials and
 # the operator token (rule (b)), and the operator endpoints and source removal (rule (a)). M13-9, the
-# page split out of M13-7, takes both secrets from the operator (rule (b)).
+# page split out of M13-7, takes both secrets from the operator (rule (b)). M13-10 (a CI shard) is not
+# flagged.
 SECURITY_CRITICAL_FROM_M04 = {
     "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M04-20", "M04-21", "M05-1",
     "M05-2", "M05-3", "M05-4", "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M05-11", "M05-13",
