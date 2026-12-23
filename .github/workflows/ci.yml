@@ -25,6 +25,7 @@ jobs:
           set -euo pipefail
           scripts/dev/test-check-pinned-images.sh
           scripts/dev/test-check-containers.sh
+          scripts/dev/test-check-secret-leaks.sh
           scripts/dev/test-check-compose-services.sh
           scripts/dev/test-compose-config.sh
           scripts/dev/test-check-jvm-heaps.sh
