@@ -238,6 +238,7 @@ async def test_other_forms_compare_nothing(tmp_path: Path, revision: str) -> Non
     exchanges = [exchange for _ in forms for exchange in fixture("private_repository.json")]
     built = await mirrored(tmp_path, ReplayTransport(exchanges), {1001: {b"a.md": b"a\n"}})
     for form in forms:
+        built.later()  # each reads for itself (M05-22)
         ref = ItemRef(form, source_revision=revision)
         evidence = await built.connector.permissions(built.source, ref)
         assert "github:user/github.com/7" in evidence.principal_strings()

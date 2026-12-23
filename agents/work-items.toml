@@ -858,6 +858,8 @@ lane = "extraction"
 # PDF waits for the owner (layout models), so it is out (docs/work/M07-5.md, M07-5 prepare).
 depends = ["M07-2", "M07-3", "M07-8"]
 shared = ["pyproject.toml", "uv.lock", "Dockerfile", "compose.yaml", "docs/developer-commands.md"]
+# Rule (c): it parses untrusted files with libraries that read XML themselves (docs/work/M07-5.md, amendment).
+security_critical = true
 title = "feat(extraction): Docling extractor for Office documents, slides and sheets with anchors"
 
 [[item]]
@@ -1756,11 +1758,12 @@ title = "fix(console): page fixes from the reviews, a credential hint and longer
 
 # From the prepare of M13-8 on 2026-12-23: the evidence for M13's "done when" (docs/work/M13-plan.md,
 # "Evidence for the milestone"). It needs a source that answers and a browser, so it is an item of its own.
+# M13-14 changes ci.yml first. compose.yaml: one comment (docs/work/M13-13.md, decision 9).
 [[item]]
 key = "M13-13"
 issue = 463
 lane = "infra"
-depends = ["M13-8"]
+depends = ["M13-8", "M13-14"]
 security_critical = true
-shared = [".github/workflows/ci.yml"]
+shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "test: the operator console end to end in the running development stack"

@@ -154,11 +154,13 @@ class OpenSearchClient:
         return sorted(_parse(content))
 
     async def switch_alias(self, index: str, alias: str) -> None:
-        """Move ``alias`` to ``index`` alone, in one atomic request."""
-        actions = [
-            {"remove": {"index": "*", "alias": alias}},
-            {"add": {"index": index, "alias": alias}},
-        ]
+        """Move ``alias`` to ``index`` alone, in one atomic request.
+
+        Each index the alias names is removed by its own name: a pattern would cover the index of
+        the security plugin, and a secured node refuses that (``docs/work/M08-19.md``)."""
+        held = await self.alias_targets(alias)
+        actions = [{"remove": {"index": name, "alias": alias}} for name in held]
+        actions.append({"add": {"index": index, "alias": alias}})
         status, _ = await self._call("POST", "/_aliases", json.dumps({"actions": actions}).encode())
         if status != 200:
             raise IndexRejected

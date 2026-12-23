@@ -24,13 +24,14 @@ earlier write.
   write would have made it (``catalog.replays``); otherwise ``error`` evidence takes its place, and
   the next reconcile, whose keys are new, repairs the item. New principals never get to see the
   content, path, title, link or collection they were not given (``docs/work/M12-20.md`` 5).
-* An item fetched only because its coverage is ``stale`` or ``failed`` (``Unit.recheck``,
-  ``docs/work/M12-22.md``) is written, under the same key and rules, only when the fetch brought
-  content that is not behind the listing: the listed revision, or one never held. After anything
-  else it is **kept**: no change, revision or coverage row, counted ``unconfirmed``, and the read is
-  recorded, so its state and the warning ``stale`` stay until a later reconcile confirms it. If the
-  run's ``changed`` key is already logged, an earlier attempt wrote the item and nothing confirms
-  what it left: ``error`` evidence takes the place of the read.
+* An item fetched only because its coverage is ``stale`` or ``failed``, or its current revision
+  ``denied`` (``Unit.recheck``, ``docs/work/M12-22.md``, ``M12-26.md``) is written, under the same
+  key and rules, only when the fetch brought content that is not behind the listing: the listed
+  revision, or one never held. After anything else it is **kept**: no change, revision or coverage
+  row, counted ``unconfirmed``, and the read is recorded, so its state and the warning ``stale``
+  stay until a later reconcile confirms it. If the run's ``changed`` key is already logged, an
+  earlier attempt wrote the item and nothing confirms what it left: ``error`` evidence takes the
+  place of the read.
 * ``UnknownAsset`` is caught before any other ``CatalogError``: the item is counted
   ``skipped_concurrent`` and never goes to the failure record, which would create the asset again.
 * A deletion that raises is not sent to a failure record: it propagates, the write transaction
@@ -42,7 +43,7 @@ earlier write.
 * A missing-item ``deleted`` replayed on an asset a sync restored in between leaves it live: it
   gets ``error`` evidence and is counted ``replayed_live``.
 * A listed item of a retired collection (``retired_reads``, asked under the lock; M12-13) is
-  counted ``retired``. Held: nothing is written. Hidden, or held only when ``_held`` asked (so it
+  counted ``retired``. Held: nothing is written. Hidden, or held only when ``held`` asked (so it
   was not read; a reinstate committed since): ``error`` evidence if live and nothing else. A
   deletion the source reported is applied all the same (D13).
 * Coverage (M02-6): the events of a write go to ``brain.core.coverage`` in the item's savepoint,

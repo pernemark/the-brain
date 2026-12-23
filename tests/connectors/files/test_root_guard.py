@@ -60,12 +60,14 @@ async def test_an_empty_root_with_live_items(root: Path, clock: Clock) -> None:
 
 
 def _retype_root_mount(monkeypatch: pytest.MonkeyPatch, root: Path, fstype: str) -> None:
-    """The root's directory descriptor reports a synthetic mount of type ``fstype``."""
+    """Every descriptor on the root's mount reports a synthetic mount of type ``fstype``, so the
+    share is one mount still (``docs/work/M04-21.md``)."""
     real_mount_id, real_mountinfo = local_proc.mount_id, local_proc.mountinfo
-    root_ino = os.stat(root).st_ino
+    root_mount = support.mount_id_of(root)
 
     def mount_id(fd: int) -> int | None:
-        return SYNTHETIC_MOUNT if os.fstat(fd).st_ino == root_ino else real_mount_id(fd)
+        found = real_mount_id(fd)
+        return SYNTHETIC_MOUNT if found == root_mount else found
 
     def mountinfo() -> str | None:
         text = real_mountinfo()

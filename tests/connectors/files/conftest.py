@@ -15,6 +15,7 @@ from brain.connectors.files import (
     local_access,
     local_backend,
     local_fs,
+    local_listing,
     local_proc,
     local_read,
     local_volume,
@@ -92,7 +93,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch, root: Path) -> OsRecorder:
     4); the ``/proc`` allow-list is open only inside ``local_access.access``, and only for
     ``fdinfo`` inside ``local_volume.same_mount`` (M04-10 decision 3)."""
     recording = OsRecorder(os, str(root))
-    for module in (local_fs, local_read, local_access, local_proc, local_volume):
+    for module in (local_fs, local_listing, local_read, local_access, local_proc, local_volume):
         monkeypatch.setattr(module, "os", recording)
     original = local_access.access
     original_root = local_access.root_access

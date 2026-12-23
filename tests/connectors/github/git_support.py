@@ -22,6 +22,7 @@ import pytest
 
 from brain.connectors.github import GitHubClient, GitHubConnector
 from brain.connectors.github.git_auth import GitCredentialsFactory
+from brain.connectors.github.kept_evidence import EVIDENCE_MAX_AGE
 from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
@@ -110,6 +111,10 @@ class GitRig:
     def urls(self) -> list[str]:
         return self.transport.urls_asked()
 
+    def later(self) -> None:
+        """Past the minute in which a repository's evidence is shared (M05-22)."""
+        self.clock.now += EVIDENCE_MAX_AGE + 1
+
     async def mirror(self, repository_id: int) -> Mirror | None:
         return await self.store.open(f"r{repository_id}")
 
@@ -151,7 +156,10 @@ def git_run(
         built_connector = connector(client, ticks)
     else:
         built_connector = GitHubConnector(
-            now=ticks, client_factory=client, git_credentials=git_credentials
+            now=ticks,
+            client_factory=client,
+            git_credentials=git_credentials,
+            monotonic=clock,
         )
     return GitRig(
         transport, source, built_connector, ticks, reads, clock, store, root, served, view

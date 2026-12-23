@@ -4,10 +4,12 @@ Every access is relative to a directory file descriptor and names exactly one co
 before any system call (:func:`component`). The root is opened once per contract call, one
 component at a time from ``/`` (:func:`open_root`), so a symbolic link anywhere on its path, also
 one swapped in above the root while the call runs, is never followed; every step of the call then
-works on a duplicate of that descriptor whose ``(st_dev, st_ino)`` must be the root's
+works on a duplicate of that descriptor whose ``(st_dev, st_ino)`` and mount id must be the root's
 (:func:`enter_root`). Each further directory is opened with ``O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
-O_CLOEXEC`` from its parent's descriptor and ``fstat``-checked to be a directory on the root's
-volume. No path
+O_CLOEXEC`` from its parent's descriptor and checked, on that descriptor, to be a directory on the
+root's volume (:func:`on_volume`): the root's ``st_dev`` and the root's mount, so a bind mount of
+the same filesystem is refused too (``docs/work/M04-21.md``). A mount id that cannot be read never
+passes. No path
 string is joined, normalised or resolved here. Every ``OSError`` becomes a backend error raised
 outside the ``except`` block (:func:`syscall`), and every descriptor a call opens is closed before
 it returns (:class:`Descriptors`, in ``finally``).
@@ -19,15 +21,14 @@ import errno
 import os
 import stat
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from brain.connectors.files import backend as seam
+from brain.connectors.files import local_proc, mount_calc
 from brain.connectors.files.backend import (
     BackendError,
     BackendFailure,
     Entry,
     Kind,
-    TooLarge,
     Unreadable,
     Vanished,
 )
@@ -123,16 +124,33 @@ def entry_of(status: os.stat_result, name: str, dev: int) -> Entry:
 
 
 @dataclass(frozen=True)
+class Volume:
+    """The root's volume: its ``st_dev`` and its mount id (``None``, unknown, matches nothing)."""
+
+    dev: int
+    mnt: int | None
+
+
+def on_volume(fd: int, status: os.stat_result, volume: Volume) -> bool:
+    """Whether the open descriptor ``fd``, whose ``fstat`` is ``status``, is on ``volume``."""
+    return status.st_dev == volume.dev and mount_calc.same_mount(
+        volume.mnt, local_proc.mount_id(fd)
+    )
+
+
+@dataclass(frozen=True)
 class Root:
     """The root as one contract call opened it: a descriptor the call owns and its identity, and
     the descriptors of ``/`` and every directory above the root, held open for the call
-    (``ancestors``, ``/`` first; ``docs/work/M04-7.md`` criterion 4) with the root's ``path``."""
+    (``ancestors``, ``/`` first; ``docs/work/M04-7.md`` criterion 4) with the root's ``path`` and
+    mount id ``mnt``."""
 
     fd: int
     dev: int
     ino: int
     ancestors: tuple[int, ...] = ()
     path: str = ""
+    mnt: int | None = None  # unknown: every step on this root is refused
 
 
 def chain(scope: Descriptors, path: str) -> list[int]:
@@ -145,16 +163,17 @@ def chain(scope: Descriptors, path: str) -> list[int]:
 
 def open_root(path: str) -> Root:
     """The absolute ``path`` opened one component at a time from ``/``, each with
-    ``O_NOFOLLOW | O_DIRECTORY``; the caller releases it with :func:`close_root`. Any failure is
-    :class:`BackendFailure`."""
+    ``O_NOFOLLOW | O_DIRECTORY``; the caller releases it with :func:`close_root`. Any failure, an
+    unreadable mount id of the root included, is :class:`BackendFailure`."""
     scope = Descriptors()
     root: Root | None = None
     try:
         fds = chain(scope, path)
         status = syscall(os.fstat, fds[-1])
-        if stat.S_ISDIR(status.st_mode):
+        mnt = local_proc.mount_id(fds[-1])
+        if stat.S_ISDIR(status.st_mode) and mnt is not None:
             scope.fds.clear()  # every descriptor of the chain is handed over to the caller
-            root = Root(fds[-1], status.st_dev, status.st_ino, tuple(fds[:-1]), path)
+            root = Root(fds[-1], status.st_dev, status.st_ino, tuple(fds[:-1]), path, mnt)
     except BackendError:
         root = None
     finally:
@@ -173,63 +192,73 @@ def close_root(root: Root) -> None:
             continue
 
 
-def enter_root(scope: Descriptors, root: Root) -> tuple[int, int]:
+def enter_root(scope: Descriptors, root: Root) -> tuple[int, Volume]:
     """A duplicate of the root descriptor owned by ``scope``, and the root's volume. It must still
     be the directory the call opened (a descriptor number reused after a cancelled call is not)."""
     fd = scope.adopt(syscall(os.dup, root.fd))
     status = syscall(os.fstat, fd)
-    if not stat.S_ISDIR(status.st_mode) or (status.st_dev, status.st_ino) != (root.dev, root.ino):
+    volume = Volume(root.dev, root.mnt)
+    if (
+        not stat.S_ISDIR(status.st_mode)
+        or status.st_ino != root.ino
+        or not on_volume(fd, status, volume)
+    ):
         raise BackendFailure
-    return fd, root.dev
+    return fd, volume
 
 
-def open_dir(scope: Descriptors, parent: int, name: str, dev: int) -> tuple[int, os.stat_result]:
+def open_dir(
+    scope: Descriptors, parent: int, name: str, volume: Volume
+) -> tuple[int, os.stat_result]:
     """The directory ``name`` in ``parent``, checked to be a directory on the root's volume."""
     fd = scope.open(component(name), DIR_FLAGS, dir_fd=parent)
     status = syscall(os.fstat, fd)
-    if not stat.S_ISDIR(status.st_mode) or status.st_dev != dev:
+    if not stat.S_ISDIR(status.st_mode) or not on_volume(fd, status, volume):
         raise Vanished
     return fd, status
 
 
-def _names(fd: int) -> list[str]:
-    """The names in the directory ``fd``; :class:`TooLarge` past the entry limit."""
-    names: list[str] = []
-    too_many = False
-    try:
-        with os.scandir(fd) as listing:
-            for item in listing:
-                names.append(item.name)
-                if len(names) > seam.MAX_DIRECTORY_ENTRIES:
-                    too_many = True
-                    break
-    except OSError as error:
-        failure = classify(error.errno)
-    else:
-        if too_many:
-            raise TooLarge
-        return names
-    raise failure()
+def found_entry(
+    parent: int, name: str, listed: os.stat_result, volume: Volume, *, listing: bool
+) -> Entry:
+    """The entry ``name`` of ``parent``, ``lstat``-ed as ``listed``, with ``same_volume`` as its
+    mount says (``docs/work/M04-21.md``, amendment items 2 and 3).
 
-
-def list_entries(fd: int, dev: int) -> tuple[Entry, ...]:
-    """Every entry of the directory ``fd``, each ``lstat``-ed in it (never followed)."""
-    entries: list[Entry] = []
-    for name in _names(fd):
-        try:
-            status = syscall(os.stat, component(name), dir_fd=fd, follow_symlinks=False)
-        except Vanished:
-            continue  # removed since it was listed
-        entries.append(entry_of(status, name, dev))
-    return tuple(entries)
-
-
-def list_directory(root: Root, names: tuple[str, ...]) -> tuple[Entry, ...]:
+    A directory or a regular file on the root's ``st_dev`` is opened with ``O_PATH``, never for
+    reading, and checked on that descriptor, closed again here: :class:`Vanished` when the name no
+    longer gives what was ``lstat``-ed. Anything else is not opened and keeps the ``st_dev`` rule.
+    When the open fails otherwise, a file that is :class:`Unreadable` is not on the volume and any
+    other error is raised; a directory of a ``listing`` keeps the ``st_dev`` rule, because
+    :func:`open_dir` checks its mount, or reports the error, before anything in it is listed."""
+    entry = entry_of(listed, name, volume.dev)
+    if not entry.same_volume or entry.kind not in ("directory", "file"):
+        return entry
+    o_path = getattr(os, "O_PATH", None)
+    if type(o_path) is not int:
+        raise BackendFailure
+    flags = o_path | os.O_NOFOLLOW | os.O_CLOEXEC
+    if entry.kind == "directory":
+        flags |= os.O_DIRECTORY
     scope = Descriptors()
     try:
-        fd, dev = enter_root(scope, root)
-        for name in names:
-            fd, _ = open_dir(scope, fd, name, dev)
-        return list_entries(fd, dev)
+        failure: type[BackendError] | None = None
+        try:
+            fd = scope.open(component(name), flags, dir_fd=parent)
+        except (Unreadable, BackendFailure) as error:
+            failure = type(error)
+        if failure is not None:
+            if listing and entry.kind == "directory":
+                return entry
+            if entry.kind == "file" and failure is Unreadable:
+                return replace(entry, same_volume=False)
+            raise failure()
+        status = syscall(os.fstat, fd)
+        if (status.st_dev, status.st_ino, kind_of(status.st_mode)) != (
+            listed.st_dev,
+            listed.st_ino,
+            entry.kind,
+        ):
+            raise Vanished
+        return replace(entry, same_volume=on_volume(fd, status, volume))
     finally:
         scope.close_all()

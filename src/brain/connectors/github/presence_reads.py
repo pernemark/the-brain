@@ -1,11 +1,12 @@
 """Whether a file item is at the head of its repository's mirror, for ``permissions``
 (``docs/work/M05-13.md`` decision 2; the M05-13 amendment of ``docs/work/M05-4.md`` decision 11).
 
-:func:`check_presence` runs inside ``evidence_reads.repository_permissions``, after the one
+:func:`check_presence` runs inside ``evidence_reads.read_repository``, after the one
 ``GET /repositories/{id}`` and its owner check and before any listing, on that same record (never
-a second read). It reads only the mirror ``r<id>`` of the id's own repository, and only with
-``open``, ``head``, ``read_path`` and ``tree``: it never syncs, removes or writes a mirror and
-never asks for a Git credential.
+a second read); or, when the evidence is shared, on the record kept with it, at most a minute old
+(``docs/work/M05-22.md`` decision 6). It reads only the mirror ``r<id>`` of the id's own
+repository, and only with ``open``, ``head``, ``read_path`` and ``tree``: it never syncs, removes
+or writes a mirror and never asks for a Git credential.
 
 - The record's :func:`git_target_policy.target` gives the branch; a marker reason
   (``name_unusable``, ``disabled``, ``branch_unusable``) is unknown.

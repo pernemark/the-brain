@@ -19,7 +19,7 @@ directory backend (``local_backend``) is the first implementation and the SMB ba
   ``root_access`` the same for ``/`` down to the root. The SMB backend reports each node's NT
   security descriptor instead (:class:`NtItemAccess`, from the share root down);
 - ``stat_path`` reports the entry at a path as a listing would (never followed), under the same
-  containment, without opening it (``docs/work/M04-8.md`` decision 3).
+  containment, without opening it for reading (``docs/work/M04-8.md`` decision 3).
 
 Errors are the classes below. They carry no text and no arguments; the connector maps them.
 """
@@ -175,7 +175,7 @@ class ShareBackend(Protocol):
 
     async def stat_path(self, path: tuple[str, ...]) -> Entry:
         """The entry at ``path`` (raw names from the root) as ``list_directory`` would give it,
-        never following a link and opening nothing but the directories on the way.
+        never following a link and opening nothing for reading but the directories on the way.
         :class:`Vanished` when there is none or a directory on the way is gone or is not one (or
         a name containment refuses), :class:`Unreadable` when the platform may not search one."""
         ...
