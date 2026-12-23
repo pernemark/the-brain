@@ -83,3 +83,7 @@ What `brain.config` imports (paragraph 8 of the M09-1 amendment). The Git mirror
 ### 2026-12-22 (M13-2)
 
 The credentials the operator enters in the console (`docs/work/M13-2.md` decision 12). `source-secrets-write`: only `brain.operations`, `brain.testing` and the module itself import `brain.core.source_secrets` (store, list, delete), or reach it through `brain.core` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. The rule `file-secret-reader` also covers `read_source_secret_file`, the reader of such a credential, named in `brain.core.secret_refs` only, and `open_source_secrets`, which opens the directory, named in `brain.core.source_secret_dir`, `brain.core.secret_refs` and `brain.core.source_secrets` only.
+
+### 2026-12-22 (M13-3)
+
+The operator listener's token (`docs/work/M13-3.md` decision 9). `operator-token`: only `brain.worker`, the composition root, and the module itself import `brain.core.operator_token`, or reach it through `brain.core` (a `*` import, the attribute, a string naming it) or by a dynamic import without a literal name. `brain.operations` receives an authenticator from its caller, and `brain.api` and `brain.mcp` never get this one, so the caller-facing API does not accept the operator token. The secret's name in `PLATFORM_SECRET_NAMES` (`brain.core.secret_binding_policy`) is the one string allowed.
