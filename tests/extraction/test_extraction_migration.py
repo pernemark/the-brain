@@ -1,5 +1,5 @@
-"""Migrations 0012 and 0015: each constraint refuses what breaks it (M07-2 criterion 1, M07-3
-criterion 1)."""
+"""Migrations 0012, 0015 and 0022: each constraint refuses what breaks it (M07-2 criterion 1, M07-3
+criterion 1, M07-10 criterion 1)."""
 
 from __future__ import annotations
 
@@ -85,6 +85,7 @@ def test_it_is_the_next_migration() -> None:
     names = sorted(path.name for path in MIGRATIONS.glob("*.sql"))
     assert "0012_extraction_records.sql" in names
     assert "0015_extraction_limits.sql" in names
+    assert "0022_extraction_stalls.sql" in names
 
 
 @pytest.mark.parametrize(
@@ -238,3 +239,60 @@ def test_old_limit_failures_and_their_links_are_removed(tmp_path: Path) -> None:
             links = conn.execute("SELECT revision_id, extraction_id FROM revision_extractions")
             assert records == [(kept,)]
             assert links.fetchall() == [(revision, kept)]
+
+
+STALL = (
+    "INSERT INTO extraction_stalls (revision_id, asset_id, selection, reason, extractor, "
+    "attempts, first_at, last_at) VALUES (%s, %s, 's', %s, %s, %s, now(), now())"
+)
+
+
+@pytest.mark.parametrize(
+    ("constraint", "reason", "extractor", "attempts"),
+    [
+        ("extraction_stalls_reason_check", "corrupt", None, 1),
+        ("extraction_stalls_extractor_iff_service", "service_unavailable", None, 1),
+        ("extraction_stalls_extractor_iff_service", "blob_missing", "tika", 1),
+        ("extraction_stalls_attempts_check", "blob_damaged", None, 0),
+    ],
+)
+def test_each_stall_check(
+    pg_conn: Conn,
+    revisions: list[tuple[UUID, UUID]],
+    constraint: str,
+    reason: str,
+    extractor: str | None,
+    attempts: int,
+) -> None:
+    asset, revision = revisions[0]
+    refused(pg_conn, constraint, STALL, revision, asset, reason, extractor, attempts)
+
+
+def test_a_stall_names_a_revision_of_its_asset(
+    pg_conn: Conn, revisions: list[tuple[UUID, UUID]]
+) -> None:
+    (asset, _), (_, other) = revisions
+    missing = UUID(int=1)
+    refused(
+        pg_conn, "extraction_stalls_revision_fk", STALL, missing, asset, "blob_missing", None, 1
+    )
+    refused(
+        pg_conn,
+        "extraction_stalls_asset_revision_fk",
+        STALL,
+        other,
+        asset,
+        "blob_missing",
+        None,
+        1,
+    )
+
+
+def test_deleting_a_revision_deletes_its_stall(
+    pg_conn: Conn, revisions: list[tuple[UUID, UUID]]
+) -> None:
+    for asset, revision in revisions:
+        pg_conn.execute(STALL.encode(), (revision, asset, "blob_missing", None, 1))
+    pg_conn.execute("DELETE FROM asset_revisions WHERE id = %s", (revisions[0][1],))
+    left = pg_conn.execute("SELECT revision_id FROM extraction_stalls").fetchall()
+    assert left == [(revisions[1][1],)]

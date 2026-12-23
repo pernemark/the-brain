@@ -1343,9 +1343,14 @@ key = "M12-6"
 issue = 122
 lane = "operations"
 # M12-13: a purge never races a sync of a retired collection (docs/work/M12-5.md).
-# Its prepare adds M05-9 to depends if the purge needs the mirror key listing (docs/work/M05-9.md).
-depends = ["M12-5", "M12-13", "M08-3", "M05-7", "M08-5"]
-shared = ["src/brain/config.py"]
+# Prepare 2026-12-23 (docs/work/M12-6.md): rule (a), it writes decision facts of retired items
+# (docs/work/M12-12.md, decision 6). M05-9: the mirror key listing. M13-4: `removed_at`. M12-4: the
+# document sweep. M07-10: its repair of lost results.
+depends = [
+  "M12-5", "M12-13", "M08-3", "M05-7", "M08-5", "M05-9", "M13-4", "M12-4", "M07-10",
+]
+security_critical = true
+shared = ["src/brain/config.py", "migrations/"]
 title = "feat(operations): purge of deleted and retired content under a retention policy"
 
 [[item]]

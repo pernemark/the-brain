@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from brain.core import engine, job_registry
-from brain.core.content_store import BlobNotFound, BlobRef, ContentStoreUnavailable
+from brain.core.content_store import BlobRef, ContentStoreUnavailable
 from brain.core.job_types import InvalidJob
 from brain.extraction import extract_job, extractor_guard
 from brain.extraction.document import Document
@@ -365,18 +365,6 @@ async def test_an_unreachable_store_fails_the_job_on_put(
     monkeypatch.setattr(world.store, "put", put)
     with pytest.raises(ContentStoreUnavailable):
         await world.run(source, Adapter())
-    assert await world.links() == {}
-
-
-async def test_a_missing_source_blob_fails_the_job(world: World) -> None:
-    source = await world.source()
-    await world.add(source, "a")
-    [(content_hash,)] = await world.rows("SELECT content_hash FROM asset_revisions")
-    await world.store.delete(content_hash)
-
-    with pytest.raises(BlobNotFound) as caught:
-        await world.run(source, Adapter())
-    assert str(caught.value) == "blob not found"
     assert await world.links() == {}
 
 
