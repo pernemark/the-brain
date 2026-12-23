@@ -241,6 +241,18 @@ async def test_bind_after_a_committed_upsert_is_refused(
     assert await get(aconn, row.id) is None
 
 
+@pytest.mark.parametrize("name", ["database_password", "operator_token"])
+async def test_bind_refuses_a_platform_secret_the_configuration_references(
+    aconn: AConn, name: str
+) -> None:
+    row = await new_source(aconn, {**CONFIG, "credential_ref": name})
+    with pytest.raises(InvalidInput, match="platform secret"):
+        await bind(
+            aconn, row.id, [name], expected_config_digest=digest_of(row), settings_named=None
+        )
+    assert await get(aconn, row.id) is None
+
+
 async def test_bind_refuses_the_settings_named_credential(aconn: AConn) -> None:
     """The embeddings credential a setting names is a platform secret: never bound to a source."""
     row = await new_source(aconn)

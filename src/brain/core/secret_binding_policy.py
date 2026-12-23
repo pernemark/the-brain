@@ -42,9 +42,15 @@ from uuid import UUID
 from brain.core.source_secret_names_policy import is_foreign
 
 # Every name the platform reads with `brain.config.read_secret` (an architecture rule keeps this
-# complete): the database password and the content store's two keys. Never a source's secret.
+# complete): the database password, the content store's two keys and the operator listener's token
+# (`brain.core.operator_token`). Never a source's secret.
 PLATFORM_SECRET_NAMES: frozenset[str] = frozenset(
-    {"database_password", "content_store_access_key", "content_store_secret_key"}
+    {
+        "database_password",
+        "content_store_access_key",
+        "content_store_secret_key",
+        "operator_token",
+    }
 )
 MAX_BOUND_NAMES = 64
 
