@@ -1,0 +1,11 @@
+{
+  "request": "POST api/sources/{id}/approve",
+  "status": 422,
+  "body": {
+    "error": {
+      "code": "invalid",
+      "field": "references",
+      "message": "A reference is not in the settings."
+    }
+  }
+}

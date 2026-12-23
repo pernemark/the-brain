@@ -1,0 +1,43 @@
+{
+  "request": "PUT api/sources/{id}",
+  "status": 200,
+  "body": {
+    "now": "2026-12-22T14:39:00Z",
+    "credential_entry": true,
+    "source": {
+      "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c20",
+      "name": "new-wiki",
+      "connector_type": "confluence",
+      "state": "draft",
+      "removed_at": null,
+      "schedule": "30 6 * * *",
+      "reconcile_schedule": "0 2 * * *",
+      "next_sync_at": null,
+      "next_reconcile_at": null,
+      "credential_state": "missing",
+      "last_sync": null,
+      "last_reconcile": null,
+      "last_sync_success_at": null,
+      "last_reconcile_success_at": null,
+      "settings": {
+        "base_url": "https://wiki.example.org",
+        "token_ref": "console:token",
+        "spaces": [
+          {
+            "key": "ENG"
+          }
+        ]
+      },
+      "settings_digest": "69a5f1b60032b1d0f9aab65432ad1e2a69e8d823f75dbc30c1d1be679db72af8",
+      "references": [
+        {
+          "name": "console:token",
+          "stored": false
+        }
+      ],
+      "credentials_left": false,
+      "runs": [],
+      "runs_limit": 50
+    }
+  }
+}
