@@ -60,16 +60,18 @@ def decision(evidence: PermissionEvidence, *held: str, after: float = 60) -> Dec
 def bound(kind: str, users: list[int]) -> list[Exchange]:
     evidence = permission_exchanges(ALPHA, repo(ALPHA), [collaborator(n) for n in users], [])
     record = issue(5) if kind == "issue" else pull(5)
-    return [replace(evidence[0]), ok(thread_url(kind, ALPHA, 5), record), *evidence]
+    return [*evidence, ok(thread_url(kind, ALPHA, 5), record)]
 
 
 async def test_collaborator_sees_thread_until_removed() -> None:
-    built = run([*bound("issue", [7]), *bound("pull", [7]), *bound("issue", [8])])
+    shared = bound("pull", [7])[-1:]  # the repository is read once for both (M05-22)
+    built = run([*bound("issue", [7]), *shared, *bound("issue", [8])])
     issue_evidence = await built.connector.permissions(built.source, ref("issue", 5))
     pull_evidence = await built.connector.permissions(built.source, ref("pull", 5))
     for evidence in (issue_evidence, pull_evidence):
         assert decision(evidence, USER_7).visible
         assert decision(evidence, USER_8).reason == "no_grant"
+    built.later()
     removed = await built.connector.permissions(built.source, ref("issue", 5))  # 7 removed
     assert decision(removed, USER_7).reason == "no_grant"
     assert decision(removed, USER_8).visible
@@ -88,7 +90,7 @@ async def test_unbound_thread_is_unknown_evidence() -> None:
     ``unknown`` evidence, which the rule never shows."""
     moved = issue(5, name="beta")
     evidence = permission_exchanges(ALPHA, repo(ALPHA), [collaborator(7)], [])
-    built = run([replace(evidence[0]), ok(thread_url("issue", ALPHA, 5), moved), *evidence])
+    built = run([*evidence, ok(thread_url("issue", ALPHA, 5), moved)])
     registry = Registry()
     registry.register("github", lambda: built.connector)
     checked = registry.get("github")()

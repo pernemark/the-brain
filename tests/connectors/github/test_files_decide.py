@@ -66,6 +66,7 @@ async def test_file_evidence_decides(tmp_path: Path) -> None:
     built = await mirrored(tmp_path, exchanges, {1001: guide, 1002: guide})
     before = await built.connector.permissions(built.source, FILE_1001)
     assert decision(before, USER_7).visible
+    built.later()  # within the minute the read is shared (M05-22)
     after = await built.connector.permissions(built.source, FILE_1001)  # 7 removed upstream
     assert decision(after, USER_7).reason == "no_grant"
     assert decision(after, "github:user/github.com/8").visible

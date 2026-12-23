@@ -1,5 +1,5 @@
 """Binding a thread to its repository, its ``fetch`` and its ``permissions()``
-(``docs/work/M05-8.md`` decisions 4, 5 and 7).
+(``docs/work/M05-8.md`` decisions 4, 5 and 7; ``docs/work/M05-22.md`` decision 6).
 
 :func:`bound_thread`, in a fixed order:
 
@@ -15,6 +15,7 @@
 4. the thread's issue API URL: the issue's ``url`` or the pull request's ``issue_url``.
 
 Nothing is compared case-folded or normalised. A failed step 1 or 3 gives None (not bound).
+:func:`bind` is the same from the record of step 1 on.
 
 :func:`fetch_thread`: not bound is ``ItemGone``; 404 and 410 are ``ItemGone`` and 403 ``ItemDenied``
 (the client's own errors, unchanged); ``ResponseTooLarge`` is ``ItemTooLarge``. Then every page of
@@ -22,10 +23,14 @@ Nothing is compared case-folded or normalised. A failed step 1 or 3 gives None (
 entry that is not an object :class:`ListingInvalid`, and an entry whose ``issue_url`` is not exactly
 the bound thread's issue API URL :class:`ScopeMismatch` (never ``ItemGone``).
 
-:func:`thread_permissions`: ``read_at = now()`` before the first request; not bound, ``ApiError``
-and ``NotModified`` are ``PermissionUnknown`` (fixed text, no chain); ``ItemGone`` and
-``ItemDenied`` propagate; then :func:`repository_permissions` unchanged, with ``read_at`` as its
-clock. No principal comes from the thread. Nothing is kept between calls.
+:func:`thread_permissions` takes the repository's record and evidence together, those that
+``kept_evidence`` keeps or a new read of both, then reads the thread's own record and binds it with
+that repository record. If it does not bind with a **kept** one, the repository may have been
+renamed: both are read again (the kept pair is dropped first), and so is the thread's record, and
+only that answer counts, with its own evidence and ``read_at``. Not bound, ``ApiError`` and
+``NotModified`` are ``PermissionUnknown`` (fixed text, no chain); ``ItemGone`` and ``ItemDenied``
+propagate. Whatever it raises, the next item of the repository reads again. No principal comes from
+the thread.
 """
 
 from __future__ import annotations
@@ -37,9 +42,10 @@ from datetime import datetime
 from brain.connectors.github import repository_policy as repos
 from brain.connectors.github import thread_policy as threads
 from brain.connectors.github import unknown_policy as fail
-from brain.connectors.github.evidence_reads import repository_permissions
+from brain.connectors.github.evidence_reads import read_repository
 from brain.connectors.github.inventory import RestApi
 from brain.connectors.github.item_fetch import in_scope
+from brain.connectors.github.kept_evidence import KeptEvidence, Observed
 from brain.connectors.github.records_policy import Listing
 from brain.connectors.github.rest_errors import ApiError
 from brain.connectors.github.rest_values import ApiObject
@@ -107,7 +113,14 @@ async def bound_thread(
 ) -> BoundThread | None:
     """The thread bound to its repository, or None (module docstring)."""
     repository = await _object(client, ("repositories", thread.repository_id))
-    if repository is None or not in_scope(repository, thread.repository_id, settings):
+    return None if repository is None else await bind(client, settings, thread, repository)
+
+
+async def bind(
+    client: RestApi, settings: SyncSettings, thread: ThreadId, repository: dict[str, object]
+) -> BoundThread | None:
+    """The thread bound to the repository of the record ``repository``, or None."""
+    if not in_scope(repository, thread.repository_id, settings):
         return None
     described = repos.describe(repository, thread.repository_id, settings.web_origin)
     if not described.usable:
@@ -180,19 +193,50 @@ async def fetch_thread(
     )
 
 
-async def thread_permissions(
-    client: RestApi, settings: SyncSettings, thread: ThreadId, *, now: Clock
-) -> PermissionEvidence:
-    """The evidence of ``thread``: its repository's, once bound (module docstring)."""
-    read_at = now()
+async def _binds(
+    client: RestApi, settings: SyncSettings, thread: ThreadId, repository: dict[str, object]
+) -> bool:
     unreadable = False
     bound: BoundThread | None = None
     try:
-        bound = await bound_thread(client, settings, thread)
+        bound = await bind(client, settings, thread, repository)
     except ApiError:
         unreadable = True
     if unreadable:
         raise fail.unknown(fail.UNREADABLE)
-    if bound is None:
-        raise fail.unknown(fail.THREAD)
-    return await repository_permissions(client, settings, thread.repository_id, now=lambda: read_at)
+    return bound is not None
+
+
+async def thread_permissions(
+    kept: KeptEvidence,
+    source: Source,
+    client: RestApi,
+    settings: SyncSettings,
+    thread: ThreadId,
+    *,
+    now: Clock,
+) -> PermissionEvidence:
+    """The evidence of ``thread``: its repository's, once bound (module docstring)."""
+
+    async def read() -> Observed:
+        return await kept.read(
+            source,
+            thread.repository_id,
+            lambda: read_repository(client, settings, thread.repository_id, now=now),
+        )
+
+    try:
+        found = kept.get(source, thread.repository_id)
+        again = found is not None
+        if found is None:
+            found = await read()
+        binds = await _binds(client, settings, thread, found.record)
+        if not binds and again:
+            found = await read()
+            binds = await _binds(client, settings, thread, found.record)
+        if not binds:
+            raise fail.unknown(fail.THREAD)
+    except BaseException:  # cancellation included
+        kept.drop(thread.repository_id)
+        raise
+    return found.evidence

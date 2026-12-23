@@ -43,7 +43,7 @@ earlier write.
 * A missing-item ``deleted`` replayed on an asset a sync restored in between leaves it live: it
   gets ``error`` evidence and is counted ``replayed_live``.
 * A listed item of a retired collection (``retired_reads``, asked under the lock; M12-13) is
-  counted ``retired``. Held: nothing is written. Hidden, or held only when ``_held`` asked (so it
+  counted ``retired``. Held: nothing is written. Hidden, or held only when ``held`` asked (so it
   was not read; a reinstate committed since): ``error`` evidence if live and nothing else. A
   deletion the source reported is applied all the same (D13).
 * Coverage (M02-6): the events of a write go to ``brain.core.coverage`` in the item's savepoint,

@@ -286,8 +286,10 @@ async def test_an_item_the_first_attempt_created_is_written_normally_by_the_next
     listed = dict(hold.rig.backend.items)
     hold.quietly(partial(hold.add, new, "B", "g"))
     created = hold.rig.backend.items.pop(new)
-    hold.rig.backend.items = {new: created, **listed}  # listed first
-    limit.reset(("permissions", B1))
+    hold.rig.backend.items = {new: created, **listed}
+    after = "after-LIVE-CANARY-10"  # not held either, and listed later: read after ``new`` (M05-22)
+    hold.quietly(partial(hold.add, after, "B", "g"))
+    limit.reset(("permissions", after))
     await limited_reconcile(hold, "r1")
     assert await hold.seen_by(new) == ALL
     limit.reset()

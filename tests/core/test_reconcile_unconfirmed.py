@@ -422,7 +422,10 @@ async def test_a_sync_between_the_snapshot_and_the_write_wins(
 
 
 async def first_attempt(hold: HoldRig) -> None:
-    """``B1`` is written under the run's key; the attempt then ends at a limit at ``B2``."""
+    """``B1`` is written under the run's key; the attempt then ends at a limit at ``B2``, whose
+    evidence is newer, so that it is read later (M05-22)."""
+    hold.edit(B2)
+    await hold.rig.sync()
     limit = SourceLimit(hold)
     limit.reset(("fetch", B2), ("permissions", B2))
     await limited_reconcile(hold, "r1")

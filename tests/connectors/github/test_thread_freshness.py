@@ -1,6 +1,6 @@
 """M05-8 criterion 7: freshness, transfers and revocation of thread evidence (decision 7; D5,
-D13). Every call reads again: no conditional request and nothing kept between calls. Synthetic
-values only.
+D13). No conditional request, and nothing kept for longer than the minute of M05-22 (that minute
+is ``test_kept_evidence.py``). Synthetic values only.
 """
 
 from __future__ import annotations
@@ -59,10 +59,10 @@ def tagged(exchanges: list[Exchange]) -> list[Exchange]:
 
 
 def bound(kind: str, evidence: list[Exchange], thread: Any = None) -> list[Exchange]:
-    """The binding reads of thread 5 of repository 101 (its record as ``evidence`` gives it
-    first), then ``evidence``."""
+    """``evidence``, the reads of repository 101, then the record of its thread 5 (M05-22: both
+    are bound with the record that the evidence is made from)."""
     value = record_of(kind) if thread is None else thread
-    return [replace(evidence[0]), ok(thread_url(kind, ALPHA, 5), value), *evidence]
+    return [*evidence, ok(thread_url(kind, ALPHA, 5), value)]
 
 
 def private(collaborators: list[int], teams: tuple[int, ...] = ()) -> list[Exchange]:
@@ -107,11 +107,12 @@ async def test_no_conditional_requests(kind: str) -> None:
 
 
 @pytest.mark.parametrize("kind", KINDS)
-async def test_no_cache_between_calls(kind: str) -> None:
+async def test_no_cache_after_the_minute(kind: str) -> None:
     first = bound(kind, private([7, 8]))
     second = bound(kind, private([7]))
     built = run(ReplayTransport([*first, *second]))
     before = await built.connector.permissions(built.source, ref(kind, 5))
+    built.later()
     after = await built.connector.permissions(built.source, ref(kind, 5))
     assert before.principal_strings() == ["github:user/github.com/7", "github:user/github.com/8"]
     assert after.principal_strings() == ["github:user/github.com/7"]
@@ -167,6 +168,7 @@ async def test_revoked_between_calls(kind: str, before: Any, after: Any, lost: s
     first, second = before(), after()
     built = run(ReplayTransport([*bound(kind, first), *bound(kind, second)]))
     old = await built.connector.permissions(built.source, ref(kind, 5))
+    built.later()
     new = await built.connector.permissions(built.source, ref(kind, 5))
     assert lost in old.principal_strings()
     assert lost not in new.principal_strings()
@@ -185,11 +187,9 @@ async def test_transfer_private_to_public() -> None:
     exchanges = [
         ok(repo_url(ALPHA), repo(ALPHA)),
         ok(thread_url("issue", ALPHA, 5), moved),  # what the followed redirect answers
-        ok(repo_url(ALPHA), repo(ALPHA)),
-        ok(thread_url("issue", ALPHA, 5), moved),
+        *bound("issue", private([7]), moved),
         ok(repo_url(BETA), public),
         ok(thread_url("issue", BETA, 9), moved),
-        ok(repo_url(BETA), public),
     ]
     built = run(exchanges)
     with pytest.raises(ItemGone) as gone:

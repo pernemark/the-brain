@@ -1,12 +1,11 @@
 """M05-8 criterion 6: ``permissions()`` of issues and pull requests (decision 7; D5).
 
-A thread's evidence is its repository's, read by ``repository_permissions`` unchanged after the
-thread is bound. Synthetic values only.
+A thread's evidence is its repository's, read with the record that the thread is then bound with
+(``docs/work/M05-22.md`` decision 6). Synthetic values only.
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -71,8 +70,7 @@ def evidence_exchanges(case: str) -> tuple[list[Exchange], dict[str, Any]]:
 
 def bound_exchanges(kind: str, case: str = "private") -> tuple[list[Exchange], dict[str, Any]]:
     found, settings = evidence_exchanges(case)
-    head = [replace(found[0]), ok(thread_url(kind, ALPHA, 5), record_of(kind))]
-    return [*head, *found], settings
+    return [*found, ok(thread_url(kind, ALPHA, 5), record_of(kind))], settings
 
 
 CASES = ["private", "internal", "public-anonymous", "public-signed-in", "disabled"]
@@ -109,7 +107,9 @@ async def test_request_order(kind: str) -> None:
     built = run(exchanges)
     await built.connector.permissions(built.source, ref(kind, 5))
     assert built.urls() == [exchange.url for exchange in exchanges]
-    assert built.urls()[:3] == [repo_url(ALPHA), thread_url(kind, ALPHA, 5), repo_url(ALPHA)]
+    assert built.urls()[0] == repo_url(ALPHA)
+    assert built.urls()[-1] == thread_url(kind, ALPHA, 5)
+    assert built.urls().count(repo_url(ALPHA)) == 1
     assert not any("/comments" in url for url in built.urls())
 
 
@@ -137,23 +137,28 @@ UNBOUND: dict[str, tuple[str, Any, dict[str, Any] | None]] = {
 @pytest.mark.parametrize(("kind", "value", "repository"), UNBOUND.values(), ids=UNBOUND.keys())
 async def test_unbound_is_unknown(kind: str, value: Any, repository: Any) -> None:
     exchanges, _ = evidence_exchanges("private")
-    head = [ok(repo_url(ALPHA), repository or repo(ALPHA)), ok(thread_url(kind, ALPHA, 5), value)]
-    built = run([*head, *exchanges])
+    if repository is not None:
+        exchanges[0] = ok(repo_url(ALPHA), repository)
+    built = run([*exchanges, ok(thread_url(kind, ALPHA, 5), value)])
     with pytest.raises(PermissionUnknown) as raised:
         await built.connector.permissions(built.source, ref(kind, 5))
-    assert str(raised.value) == fail.THREAD
+    outside = repository is not None and repository["owner"]["id"] == 999
+    assert str(raised.value) == (fail.OUT_OF_SCOPE if outside else fail.THREAD)
     assert raised.value.__cause__ is None
     assert raised.value.__context__ is None
-    assert built.urls() in ([repo_url(ALPHA)], [repo_url(ALPHA), thread_url(kind, ALPHA, 5)])
+    asked = [exchange.url for exchange in exchanges]
+    if outside:
+        assert built.urls() == asked[:1]
+    else:  # an unusable name binds nothing, whatever the thread's record says
+        assert built.urls() in (asked, [*asked, thread_url(kind, ALPHA, 5)])
 
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("status", [404, 410, 403])
 async def test_thread_gone_and_denied(kind: str, status: int) -> None:
     for headers in ((), DROPPED_LIMIT):
-        built = run(
-            [ok(repo_url(ALPHA), repo(ALPHA)), answer(thread_url(kind, ALPHA, 5), status, headers)]
-        )
+        failure = answer(thread_url(kind, ALPHA, 5), status, headers)
+        built = run([*evidence_exchanges("private")[0], failure])
         expected = ItemDenied if status == 403 else ItemGone
         with pytest.raises(expected) as raised:
             await built.connector.permissions(built.source, ref(kind, 5))
@@ -180,7 +185,7 @@ async def test_api_error_unknown(kind: str, where: str, failure: Any) -> None:
     if where == "repository":
         exchanges = [failure(repo_url(ALPHA)), ok("https://other.test/repositories/101/issues/5")]
     else:
-        exchanges = [ok(repo_url(ALPHA), repo(ALPHA)), failure(thread_url(kind, ALPHA, 5))]
+        exchanges = [*evidence_exchanges("private")[0], failure(thread_url(kind, ALPHA, 5))]
         exchanges.append(ok("https://other.test/repositories/101/issues/5", issue(5)))
     built = run(exchanges)
     with pytest.raises(PermissionUnknown) as raised:
@@ -188,7 +193,7 @@ async def test_api_error_unknown(kind: str, where: str, failure: Any) -> None:
     assert str(raised.value) == fail.UNREADABLE
     assert raised.value.__cause__ is None
     assert raised.value.__context__ is None
-    assert not any("collaborators" in url for url in built.urls())
+    assert any("collaborators" in url for url in built.urls()) is (where == "thread")
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -198,7 +203,7 @@ async def test_operational_errors_propagate(kind: str, where: str) -> None:
     reset = (("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", str(int(NOW + 3600))))
 
     def failing(failure: Exchange) -> list[Exchange]:
-        head = [] if where == "repository" else [ok(repo_url(ALPHA), repo(ALPHA))]
+        head = [] if where == "repository" else evidence_exchanges("private")[0]
         return [*head, failure]
 
     built = run(failing(answer(url, 403, reset)))
@@ -234,6 +239,6 @@ async def test_no_principal_from_thread(kind: str) -> None:
     }
     value = record_of(kind, **people)
     found = permission_exchanges(ALPHA, repo(ALPHA), [collaborator(7)], [])
-    built = run([replace(found[0]), ok(thread_url(kind, ALPHA, 5), value), *found])
+    built = run([*found, ok(thread_url(kind, ALPHA, 5), value)])
     evidence = await built.connector.permissions(built.source, ref(kind, 5))
     assert evidence.principal_strings() == ["github:user/github.com/7"]

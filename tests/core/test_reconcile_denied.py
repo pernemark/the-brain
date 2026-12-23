@@ -23,7 +23,6 @@ from brain.core.item_reads import Read
 from brain.permissions import revision_facts
 from brain.testing.fake_connector import revision_of
 from tests.core.coverage_support import check, state_of
-from tests.core.engine_support import reconcile_between
 from tests.core.limit_support import (
     ALL,
     ONLY_H,
@@ -291,8 +290,12 @@ async def test_a_sync_between_the_snapshot_and_the_write_wins(hold: HoldRig, ans
         left.append(await kept_part(hold, B1))
         only_h(hold, B1)
 
-    hold.rig.backend.items = {B1: hold.rig.backend.items.pop(B1), **hold.rig.backend.items}
-    await reconcile_between(hold.rig, "permissions", between)
+    async def fetched_already(external_id: str) -> None:
+        if external_id == B1 and hold.connector.hooks.pop("permissions", None) is not None:
+            await between()
+
+    hold.connector.hooks["permissions"] = fetched_already
+    await hold.rig.reconcile()
     [(status, counts)] = [run[1:] for run in await hold.rig.runs() if run[0] == "reconcile"]
     assert (status, counts["skipped_concurrent"]) == ("succeeded", 1)
     assert "unconfirmed" not in counts
