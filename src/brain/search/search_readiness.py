@@ -1,4 +1,4 @@
-"""The readiness check of OpenSearch (``docs/work/M12-19.md``), joined in ``brain.api``.
+"""The readiness check of OpenSearch (``docs/work/M12-19.md``), joined to ``/readyz`` by the API.
 
 One check asks for the alias of the document index, on a client of its own that it closes: that
 proves the connection, the certificate, the password and the permission to read the alias. An alias
