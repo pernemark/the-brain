@@ -2,6 +2,7 @@
 
 import { CredentialField } from "./credential_field.js";
 import { make, setText } from "./dom.js";
+import { inSentence } from "./format.js";
 import { nameOf, valueProblem } from "./references.js";
 
 export const ENTRY_OFF = "This deployment takes no credential in the browser. It reads secret "
@@ -70,9 +71,9 @@ export class FormCredentials {
     });
     this.second.set.hidden = wanted.length === 0;
     fill(this.second.placed, found.names.filter((name) => !name.startsWith("console:"))
-      .map((name) => `${name}: a file placed by the operator`));
+      .map((name) => `${inSentence(name)}: a file placed by the operator`));
     setText(this.second.text, explain(found, this.entry));
-    fill(this.third.names, found.names);
+    fill(this.third.names, found.names.map(inSentence));
     this.third.listed.hidden = found.names.length === 0;
   }
 }

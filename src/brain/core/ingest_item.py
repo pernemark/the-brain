@@ -97,7 +97,7 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
 
 async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> None:
     connector = BoundConnector(ctx.connector, in_batch(conn))
-    fetch = await fetch_item(connector, ctx.source, change.ref, ctx.store)
+    fetch = await fetch_item(connector, ctx.source, change.ref, ctx.store, ctx.meter)
     if fetch.status == GONE:
         ctx.counts.add("gone")
         ctx.identified = change.external_id  # before the key is read: a failure there hides it too

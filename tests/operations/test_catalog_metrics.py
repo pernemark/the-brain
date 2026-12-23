@@ -175,8 +175,9 @@ async def test_every_value_equals_the_count_of_the_seeded_rows(db_url: str, acon
     found = exported(await scrape(db_url, aconn))
     duration = found.pop((cm.SCRAPE_DURATION, frozenset()))
     assert 0 <= duration < 10
-    # The ingestion families (M12-2) have their own suite.
-    found = {k: v for k, v in found.items() if not k[0].startswith("brain_ingestion_")}
+    # The ingestion families (M12-2) and the fetched bytes (M12-21) have their own suites.
+    own = ("brain_ingestion_", "brain_sync_fetched_")
+    found = {k: v for k, v in found.items() if not k[0].startswith(own)}
     assert found == expected(ids)
 
 

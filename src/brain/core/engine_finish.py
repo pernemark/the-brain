@@ -13,6 +13,9 @@ Fencing (M12-9): both writes name the attempt that owns the run (``runs.finish``
 logged as ``run not owned`` (run id only) and ignored. A ``succeeded`` write it refuses raises
 ``RunAbandoned`` inside the transaction, so the triggers are rolled back with it: a swept run never
 triggers.
+
+Both writes add the bytes the attempt fetched and has not yet written (M12-21): after a ``succeed``
+that rolls back, ``fail`` adds them once.
 """
 
 from __future__ import annotations
@@ -26,19 +29,34 @@ from brain.core.catalog import runs
 from brain.core.engine_counts import ERROR_CLASS, class_name
 from brain.core.engine_env import Env
 from brain.core.engine_errors import RunAbandoned
+from brain.core.item_reads import FetchMeter
 from brain.core.job_types import read_clock
 
 logger = logging.getLogger(__name__)
 
 
 async def fail(
-    env: Env, run_id: UUID, counts: Mapping[str, int | str], *, job_attempt: int
+    env: Env,
+    run_id: UUID,
+    counts: Mapping[str, int | str],
+    *,
+    job_attempt: int,
+    meter: FetchMeter,
 ) -> None:
     try:
+        fetched = meter.pending
         async with env.connect() as conn:
             owned = await runs.finish(
-                conn, run_id, "failed", counts, read_clock(env.clock), job_attempt=job_attempt
+                conn,
+                run_id,
+                "failed",
+                counts,
+                read_clock(env.clock),
+                job_attempt=job_attempt,
+                fetched_bytes=fetched,
             )
+            if owned:
+                meter.wrote(fetched)
         if not owned:
             logger.warning(
                 "run not owned",
@@ -56,17 +74,32 @@ async def succeed(
     after_run: tuple[str, ...],
     *,
     job_attempt: int,
+    meter: FetchMeter,
 ) -> None:
+    fetched = meter.pending
     try:
         async with env.connect() as conn, conn.transaction():
             owned = await runs.finish(
-                conn, run_id, "succeeded", counts, read_clock(env.clock), job_attempt=job_attempt
+                conn,
+                run_id,
+                "succeeded",
+                counts,
+                read_clock(env.clock),
+                job_attempt=job_attempt,
+                fetched_bytes=fetched,
             )
             if not owned:
                 raise RunAbandoned()
             await pipeline_trigger.enqueue_after_run(
                 conn, after_run, source_id, run_id, clock=env.clock
             )
-    except Exception as error:
-        await fail(env, run_id, {**counts, ERROR_CLASS: class_name(error)}, job_attempt=job_attempt)
+    except Exception as error:  # rolled back: the bytes are still pending
+        await fail(
+            env,
+            run_id,
+            {**counts, ERROR_CLASS: class_name(error)},
+            job_attempt=job_attempt,
+            meter=meter,
+        )
         raise
+    meter.wrote(fetched)

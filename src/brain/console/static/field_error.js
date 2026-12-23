@@ -3,10 +3,10 @@
 import { identify, make } from "./dom.js";
 
 export class FieldError {
-  /** `hintId` names the field's standing description, if it has one. */
-  constructor(input, hintId = "") {
+  /** `hintIds` names the field's standing descriptions, if it has any, with a blank between. */
+  constructor(input, hintIds = "") {
     this.input = input;
-    this.hintId = hintId;
+    this.hintIds = hintIds;
     this.element = make("p", "field-error");
     this.id = identify(this.element);
     this.clear();
@@ -16,7 +16,7 @@ export class FieldError {
     this.element.textContent = text;
     this.element.hidden = false;
     this.input.setAttribute("aria-invalid", "true");
-    this.input.setAttribute("aria-describedby", `${this.id} ${this.hintId}`.trim());
+    this.input.setAttribute("aria-describedby", `${this.id} ${this.hintIds}`.trim());
     this.input.focus();
   }
 
@@ -24,7 +24,7 @@ export class FieldError {
     this.element.textContent = "";
     this.element.hidden = true;
     this.input.removeAttribute("aria-invalid");
-    if (this.hintId !== "") this.input.setAttribute("aria-describedby", this.hintId);
+    if (this.hintIds !== "") this.input.setAttribute("aria-describedby", this.hintIds);
     else this.input.removeAttribute("aria-describedby");
   }
 }

@@ -1,6 +1,7 @@
 // One source: its state, its runs, and what the operator can do with it.
 
-import { Dropped, queueSync, readSource, removeSource, task, testSource } from "./api.js";
+import { Dropped, Failure, queueSync, readSource, removeSource, task, testSource }
+  from "./api.js";
 import { askRemoval, closeDialog, dialogOpen } from "./confirm_dialog.js";
 import { button, identify, isWaiting, link, make, setText, setWaiting, within } from "./dom.js";
 import { ago, inSentence } from "./format.js";
@@ -15,6 +16,13 @@ import { say, warn } from "./toasts.js";
 
 const REMOVAL = "Its content is hidden at once and its stored credential is deleted. Stored copies "
   + "stay until the retention purge. The name stays taken.";
+
+/** Tell why an action failed. An error of the page itself is no message: it goes on. */
+function told(error) {
+  if (error instanceof Dropped) return;
+  if (!(error instanceof Failure)) throw error;
+  warn(error.message);
+}
 
 /** The status card of a source that is not removed. */
 function statusCard(view, id, heading, answered) {
@@ -36,7 +44,8 @@ function statusCard(view, id, heading, answered) {
       setText(syncButton, "Sync queued");
       say(queued ? `A sync of ${name} is queued.` : `A sync of ${name} was already waiting.`);
     } catch (error) {
-      if (!(error instanceof Dropped)) warn(error.message);
+      setText(syncButton, "Sync now");
+      told(error);
     } finally {
       setWaiting(syncButton, false);
     }
@@ -44,12 +53,12 @@ function statusCard(view, id, heading, answered) {
   const testButton = button("secondary", "Test connection", async () => {
     if (isWaiting(testButton)) return;
     setWaiting(testButton, true);
-    report.running();
     try {
+      report.running();
       report.show(await testSource(task(view), id));
     } catch (error) {
       report.clear();
-      if (!(error instanceof Dropped)) warn(error.message);
+      told(error);
     } finally {
       setWaiting(testButton, false);
     }
@@ -110,8 +119,8 @@ export function openDetail(shell, id) {
   const read = (which) => readSource(which, id);
 
   async function remove(again) {
-    const name = inSentence(source.name);
     try {
+      const name = inSentence(source.name);
       const answer = await removeSource(task(), id);
       if (answer.source.state === "removed" && answer.source.credentials_left !== true) {
         if (!view.closed && !again) shell.go("#/");
@@ -127,7 +136,7 @@ export function openDetail(shell, id) {
       hold?.reset();
     } catch (error) {
       hold?.reset();
-      if (!(error instanceof Dropped)) warn(error.message);
+      told(error);
     }
   }
 
@@ -146,6 +155,7 @@ export function openDetail(shell, id) {
     if (status === null) {
       removedShape = "";
       status = statusCard(view, id, identify(shell.header.heading), (next, at) => {
+        if (status === null) return; // removed while the switch waited
         source = { ...next };
         view.now = at;
         status.update(source, at, false);
@@ -170,8 +180,11 @@ export function openDetail(shell, id) {
         const again = button("secondary", "Delete it again", async () => {
           if (isWaiting(again)) return;
           setWaiting(again, true);
-          await remove(true);
-          setWaiting(again, false);
+          try {
+            await remove(true);
+          } finally {
+            setWaiting(again, false);
+          }
         });
         within(card, make("p", "", "A stored credential could not be deleted."),
           within(make("div", "actions"), again));

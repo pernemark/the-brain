@@ -10,6 +10,9 @@ Ownership and fencing (M12-9). A run records the key and the attempt of the job 
 ``running`` and still owned by the caller's attempt, and say whether they did (``True``): a run the
 stale-run sweep marked ``failed``, or that a later attempt of a retried reconcile took over, is
 never overwritten by a late writer. The caller decides what a ``False`` means.
+
+``fetched_bytes`` (M12-21) is added to the run's column, never replaced, so the attempts of a
+retried reconcile add up; ``start`` leaves it alone.
 """
 
 from __future__ import annotations
@@ -68,13 +71,14 @@ async def set_counts(
     counts: Mapping[str, int | str],
     *,
     job_attempt: int,
+    fetched_bytes: int = 0,
 ) -> bool:
     """Replace the counts of a run this attempt still owns; ``False`` (nothing changed) if not."""
     async with conn.transaction():
         cursor = await conn.execute(
-            "UPDATE sync_runs SET counts = %s "
+            "UPDATE sync_runs SET counts = %s, fetched_bytes = fetched_bytes + %s "
             "WHERE id = %s AND status = 'running' AND job_attempt = %s",
-            (Jsonb(dict(counts)), run_id, job_attempt),
+            (Jsonb(dict(counts)), fetched_bytes, run_id, job_attempt),
         )
     return cursor.rowcount == 1
 
@@ -87,12 +91,14 @@ async def finish(
     now: datetime,
     *,
     job_attempt: int,
+    fetched_bytes: int = 0,
 ) -> bool:
     """End a run this attempt still owns; ``False`` (nothing changed) if swept or taken over."""
     async with conn.transaction():
         cursor = await conn.execute(
-            "UPDATE sync_runs SET status = %s, counts = %s, finished_at = %s "
+            "UPDATE sync_runs SET status = %s, counts = %s, finished_at = %s, "
+            "fetched_bytes = fetched_bytes + %s "
             "WHERE id = %s AND status = 'running' AND job_attempt = %s",
-            (status, Jsonb(dict(counts)), now, run_id, job_attempt),
+            (status, Jsonb(dict(counts)), now, fetched_bytes, run_id, job_attempt),
         )
     return cursor.rowcount == 1

@@ -42,6 +42,9 @@ followers are enqueued there, ``brain.core.engine_pipeline``): if ``complete`` r
 it is not called; if it raises, the transaction rolls back and the job is failed with the error's
 class name in a new transaction.
 
+The transaction that completes or fails a job also adds the attempt's time to its source's totals
+(``brain.core.job_costs``).
+
 Stopping: when ``stop_event`` is set no new job is leased; jobs already running finish and are
 completed or failed first, then ``run`` returns. Cancelling ``run`` is different: ``CancelledError``
 is never swallowed. The handlers and heartbeats are cancelled and awaited, then it is re-raised. The
@@ -62,7 +65,7 @@ from uuid import uuid4
 
 import psycopg
 
-from brain.core import guard_exceptions, jobs
+from brain.core import guard_exceptions, job_costs, jobs
 from brain.core.connector_errors import RateLimited
 from brain.core.engine_counts import class_name
 from brain.core.job_types import Clock, InvalidJob, Job, LeaseLost, check_lease_seconds, utc_now
@@ -142,6 +145,7 @@ async def _complete(cfg: _Config, job: Job) -> None:
                 except Exception as exc:
                     hook_error = exc
                     raise
+            await job_costs.record(conn, job, "succeeded", cfg.clock)  # last: locks a shared row
     except Exception:
         if hook_error is None:
             raise
@@ -151,8 +155,9 @@ async def _complete(cfg: _Config, job: Job) -> None:
 
 
 async def _fail(cfg: _Config, job: Job, error: str, retry_after: int | None = None) -> None:
-    async with cfg.connect() as conn:
+    async with cfg.connect() as conn, conn.transaction():
         await jobs.fail(conn, job, error, retry_after=retry_after, clock=cfg.clock)
+        await job_costs.record(conn, job, "failed", cfg.clock)
 
 
 async def _finish(

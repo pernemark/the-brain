@@ -14,6 +14,7 @@ from brain.core.connector_api import (
     ItemRef,
     ItemTooLarge,
     PermissionUnknown,
+    RateLimited,
 )
 from brain.testing.fake_fetch import Exchange
 
@@ -110,12 +111,19 @@ EXPECTED: dict[int, dict[str, type[Exception]]] = {
     403: {"discover": JiraError, "changes": JiraError, "fetch": ItemDenied},
     404: {"discover": JiraError, "changes": JiraError, "fetch": ItemGone},
     410: {"discover": JiraError, "changes": JiraError, "fetch": ItemGone},
-    429: {"discover": JiraTransient, "changes": JiraTransient, "fetch": JiraTransient},
+    429: {"discover": RateLimited, "changes": RateLimited, "fetch": RateLimited},
     500: {"discover": JiraTransient, "changes": JiraTransient, "fetch": JiraTransient},
     503: {"discover": JiraTransient, "changes": JiraTransient, "fetch": JiraTransient},
 }
-# In permissions(): only the item's own read gives ItemGone or ItemDenied.
-PERMISSIONS = {401: ItemDenied, 403: ItemDenied, 404: ItemGone, 410: ItemGone}
+# In permissions(): only the item's own read gives ItemGone or ItemDenied. A 429 with no valid
+# Retry-After is the contract's RateLimited in every method (M06-10).
+PERMISSIONS = {
+    401: ItemDenied,
+    403: ItemDenied,
+    404: ItemGone,
+    410: ItemGone,
+    429: RateLimited,
+}
 
 
 @pytest.mark.parametrize("code", sorted(EXPECTED))

@@ -60,7 +60,14 @@ from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
 from brain.core.engine_counts import Counts, log_refused
 from brain.core.engine_env import Env, job_source
-from brain.core.item_reads import ERROR, GONE, Read, fetch_item, read_permissions
+from brain.core.item_reads import (
+    ERROR,
+    GONE,
+    FetchMeter,
+    Read,
+    fetch_item,
+    read_permissions,
+)
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 from brain.core.known_binding import BoundConnector
@@ -104,7 +111,9 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
     except Exception as error:
         if writer.identified is not None:
             await hide_item(env.connect, env.clock, source_id, writer.identified)
-        await engine_finish.fail(env, run_id, totals.with_error(error), job_attempt=job.attempts)
+        await engine_finish.fail(
+            env, run_id, totals.with_error(error), job_attempt=job.attempts, meter=writer.meter
+        )
         raise
     if totals.get("skipped_concurrent"):
         logger.warning(
@@ -122,7 +131,13 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
             extra={"fields": {"source_id": str(source_id), "count": totals.get("retired")}},
         )
     await engine_finish.succeed(
-        env, source_id, run_id, totals.as_dict(), after_run, job_attempt=job.attempts
+        env,
+        source_id,
+        run_id,
+        totals.as_dict(),
+        after_run,
+        job_attempt=job.attempts,
+        meter=writer.meter,
     )
 
 
@@ -143,7 +158,7 @@ async def _run(
             unit = await _held(env, w, before, item)
             if unit is None and limit is None:
                 try:
-                    unit = await _unit(env, connector, source, before, item)
+                    unit = await _unit(env, connector, source, before, item, w.meter)
                 except RateLimited as error:
                     limit = error
             if unit is None:
@@ -209,13 +224,14 @@ async def _unit(
     source: Source,
     before: dict[str, AssetState],
     item: DiscoveredItem,
+    meter: FetchMeter,
 ) -> Unit:
     ext = item.ref.external_id
     old = before.get(ext)
     ingest, recheck = needs_ingest(old, item), unconfirmed(old, item)
     fetch = None
     if recheck or (ingest and item.status == "available"):
-        fetch = await fetch_item(connector, source, item.ref, env.store)
+        fetch = await fetch_item(connector, source, item.ref, env.store, meter)
         if fetch.status == GONE:  # treated like a missing item (no read, no evidence)
             return Unit(ext, old, item, fetch, delete=True)
     read = await read_permissions(connector, source, item.ref, env.clock)
@@ -237,5 +253,9 @@ async def _write(env: Env, w: Writer, totals: Counts, units: Sequence[Unit]) -> 
         for unit in units:
             await write_unit(w, conn, unit)
     totals.merge(w.counts)  # after the commit
+    fetched = w.meter.pending
     async with env.connect() as conn:
-        await runs.set_counts(conn, w.run_id, totals.as_dict(), job_attempt=w.job_attempt)
+        if await runs.set_counts(
+            conn, w.run_id, totals.as_dict(), job_attempt=w.job_attempt, fetched_bytes=fetched
+        ):
+            w.meter.wrote(fetched)

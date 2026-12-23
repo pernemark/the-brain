@@ -1,7 +1,7 @@
 // The result of a connection test: counts and fixed sentences only.
 
 import { make, setText } from "./dom.js";
-import { text } from "./format.js";
+import { inSentence, text } from "./format.js";
 
 const CAUSES = new Map([
   ["timeout", "The source did not answer in time."],
@@ -12,9 +12,29 @@ const CAUSES = new Map([
     + "credential."],
 ]);
 
+const MOST = 5;
+
 const count = (n, unit) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 
-/** `{passed, text}` of a report. */
+/** Highest count first, then by name in code-point order. */
+function byCount([a, m], [b, n]) {
+  if (m !== n) return n - m;
+  const [left, right] = [a, b].map((name) => Array.from(name, (each) => each.codePointAt(0)));
+  const place = left.findIndex((point, at) => point !== right[at]);
+  return place < 0 ? left.length - right.length : left[place] - (right[place] ?? -1);
+}
+
+/** What a passed test says about refused entries, or "". The counts are per field, and an entry
+ *  with two bad fields is in two of them: their sum is no number of entries. */
+function refusedText(refused) {
+  if (refused === null || typeof refused !== "object" || Array.isArray(refused)) return "";
+  const counts = Object.entries(refused).filter(([, n]) => Number.isInteger(n) && n > 0)
+    .sort(byCount).slice(0, MOST).map(([name, n]) => `${inSentence(name)} ${n}`);
+  return counts.length === 0 ? ""
+    : ` Some entries were refused and would not be synced (${counts.join(", ")}).`;
+}
+
+/** `{className, text}` of a report. */
 export function reportText(report) {
   if (report.passed === true) {
     const parts = [];
@@ -27,13 +47,15 @@ export function reportText(report) {
         .filter(Number.isInteger).reduce((sum, n) => sum + n, 0);
       parts.push(`${readable} of ${count(report.sampled, "sample item")} readable`);
     }
-    return { passed: true,
-      text: `Test passed${parts.length ? `: ${parts.join(", ")}` : ""}. Nothing was stored.` };
+    const refused = refusedText(report.refused);
+    return { className: refused === "" ? "report is-ok" : "report is-neutral",
+      text: `Test passed${parts.length ? `: ${parts.join(", ")}` : ""}.${refused}`
+        + " Nothing was stored." };
   }
   const code = report.failed_code;
   const cause = code === null || code === undefined ? "Some sampled items could not be read."
     : CAUSES.get(code) ?? text(code);
-  return { passed: false, text: `Test failed. ${cause}` };
+  return { className: "report is-bad", text: `Test failed. ${cause}` };
 }
 
 /** The place where a test's progress and result show, as a live region. */
@@ -48,7 +70,7 @@ export function reportBox() {
     running: () => put("Testing. This can take two minutes.", "report is-neutral"),
     show(report) {
       const result = reportText(report);
-      put(result.text, result.passed ? "report is-ok" : "report is-bad");
+      put(result.text, result.className);
     },
   };
 }
