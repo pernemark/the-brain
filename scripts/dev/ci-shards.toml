@@ -10,34 +10,34 @@
 # own, or the check fails.
 # Rebalance: `slug` is at most 6 characters (it names the stand-in project, `ci<run id>-<slug>`);
 # download the JUnit artifacts `junit-<slug>` of a run (each job uploads one) or run
-# `uv run pytest --durations=0` and move directories between shards so that the slowest shard job
-# stays well under its `timeout-minutes` in .github/workflows/ci.yml (at least twice the slowest
-# shard, at most 30) and under 15 minutes. Seconds of test time on the runner (M13-11, `main` runs
-# of 2026-12-23 and runs of PR #406): connectors/web/test_pass_memory.py about 460 to 700 (of it up
-# to 475 in the one test of `memmix`), GitHub 390 to 740 (of it the files of `ghcyc` 125 to 280),
-# the other connectors 200 to 300, extraction 160 to 260, search 360 to 450, core 250 to 600 (of it
-# the Git tests 85 to 110), relationships 105 to 190, console 140 to 190, the rest of what `rest`
-# held 190 to 450; a shard job adds about 90 to 140 s of set-up. Jobs over 12 minutes in PR #406:
-# `core` with the whole of tests/core (12.3), so ten shards with `extr`, and then `rest` with
-# relationships (12.7), so they are in `conn`.
+# `uv run pytest --durations=0` and move whole files between shards so that no shard job takes more
+# than 12 minutes (`timeout-minutes` in .github/workflows/ci.yml is 25). A shard job adds about 100
+# to 170 s of set-up to its test time, and runners vary by up to a factor of two.
+# Seconds of test time per shard on the runner, in this map (M13-14, three `main` runs and a pull
+# request run of 2026-12-23): the slowest are `github` (up to about 585), `search` (575), `core`
+# and `page` (545), `conn` (530) and `ghcyc` (525). Single parts that cannot be split: the mixed
+# worst case of connectors/web/test_pass_memory.py (up to about 475) and
+# extraction/test_adapter_runtime.py (up to about 180).
+# Tests that must not share one pytest process: tests/api before tests/search/leak turns three
+# cases of leak/test_matrix.py red, so tests/search/leak stays out of the shard with tests/api.
 #
 # Run one shard locally with the BRAIN_TEST_* services up (docs/developer-commands.md):
 #   uv run pytest <paths> <--ignore=...>
 
-# One slow file (5 tests, 426 to 699 s) is split by test: the mixed worst case (285 to 472 s) runs
-# alone.
+# One slow file (5 tests) is split by test: the mixed worst case (about 250 to 475 s) runs alone.
+# It and `memurl` measure memory, so no other test joins them.
 [[shard]]
 slug = "memmix"
 paths = ["tests/connectors/web/test_pass_memory.py::test_the_mixed_worst_case"]
 
-# The other tests of that file (about 130 to 240 s).
+# The other tests of that file (about 175 to 275 s).
 [[shard]]
 slug = "memurl"
 paths = ["tests/connectors/web/test_pass_memory.py"]
 deselect = ["tests/connectors/web/test_pass_memory.py::test_the_mixed_worst_case"]
 
-# Seven of GitHub's cycle test files, test_denied_repository.py and test_rate_limited.py (about 410
-# to 590 s), listed one by one.
+# Seven of GitHub's cycle test files and test_denied_repository.py (about 395 to 525 s), listed one
+# by one.
 [[shard]]
 slug = "ghcyc"
 paths = [
@@ -49,11 +49,9 @@ paths = [
   "tests/connectors/github/test_denied_cycles.py",
   "tests/connectors/github/test_inventory_cycles.py",
   "tests/connectors/github/test_denied_repository.py",
-  "tests/connectors/github/test_rate_limited.py",
 ]
 
-# The rest of the GitHub connector (about 450 to 580 s with test_shared_evidence.py, about 230 s).
-# A new file there lands here.
+# The rest of the GitHub connector (about 310 to 585 s). A new file there lands here.
 [[shard]]
 slug = "github"
 paths = ["tests/connectors/github"]
@@ -66,13 +64,12 @@ ignore = [
   "tests/connectors/github/test_denied_cycles.py",
   "tests/connectors/github/test_inventory_cycles.py",
   "tests/connectors/github/test_denied_repository.py",
-  "tests/connectors/github/test_rate_limited.py",
   "tests/connectors/github/test_rate_budget.py",
   "tests/connectors/github/test_kit.py",
   "tests/connectors/github/test_files_changes.py",
 ]
 
-# The other connectors without the web memory tests, and one search file (about 320 to 540 s).
+# The other connectors without the web memory tests, and one search file (about 375 to 530 s).
 [[shard]]
 slug = "conn"
 paths = [
@@ -84,8 +81,8 @@ paths = [
 ]
 ignore = ["tests/connectors/web/test_pass_memory.py"]
 
-# Search, without the four files that `rest` runs and the one that `conn` runs
-# (about 420 to 590 s). A new file lands here.
+# Search, without the four files that `rest` runs and the one that `conn` runs (about 425 to
+# 575 s). A new file lands here.
 [[shard]]
 slug = "search"
 paths = ["tests/search"]
@@ -97,9 +94,8 @@ ignore = [
   "tests/search/test_code_search.py",
 ]
 
-# Extraction, the core's Git tests with its two other slowest files, and three GitHub files (about
-# 330 to 520 s). Both core lists name files of tests/core one by one: a new file there lands in
-# `core`.
+# Extraction, and the core's Git tests with its two other slowest files (about 325 to 455 s). Both
+# lists name files of tests/core one by one: a new file there lands in `core`.
 [[shard]]
 slug = "extr"
 paths = [
@@ -121,15 +117,15 @@ paths = [
   "tests/core/test_git_url_policy.py",
   "tests/core/test_coverage_property.py",
   "tests/core/test_job_query_plans.py",
-  "tests/connectors/github/test_rate_budget.py",
-  "tests/connectors/github/test_kit.py",
-  "tests/connectors/github/test_files_changes.py",
 ]
 
-# The rest of the core (about 200 to 420 s).
+# The rest of the core, and one GitHub file (about 400 to 545 s).
 [[shard]]
 slug = "core"
-paths = ["tests/core"]
+paths = [
+  "tests/core",
+  "tests/connectors/github/test_rate_budget.py",
+]
 ignore = [
   "tests/core/test_git_api.py",
   "tests/core/test_git_bounds.py",
@@ -150,18 +146,23 @@ ignore = [
   "tests/core/test_job_query_plans.py",
 ]
 
-# The console page tests (about 170 to 190 s): they drive a browser and use no service. And
-# relationships (about 150 to 180 s).
+# The console page tests, which drive a browser, two GitHub files and relationships (about 425 to
+# 545 s).
 [[shard]]
 slug = "page"
-paths = ["tests/relationships", "tests/console"]
+paths = [
+  "tests/connectors/github/test_kit.py",
+  "tests/connectors/github/test_files_changes.py",
+  "tests/relationships",
+  "tests/console",
+]
 
-# The operator operations and the worker, whose tests start real processes (about 370 to 470 s).
+# The operator operations and the worker, whose tests start real processes (about 355 to 485 s).
 [[shard]]
 slug = "oper"
 paths = ["tests/operations", "tests/worker"]
 
-# Everything else, and four search files (about 390 to 500 s). tests/search/leak must not join
+# Everything else, and four search files (about 395 to 510 s). tests/search/leak must not join
 # tests/api in one pytest process.
 [[shard]]
 slug = "rest"
