@@ -21,6 +21,7 @@ good_template='
     "brain": {"cap_drop":["ALL"],"cpus":1,"command":null,"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"opensearch":{"condition":"service_healthy"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":8000,"published":"8000","protocol":"tcp"}]},
     "migrate": {"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"268435456","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"postgres":{"condition":"service_healthy"}}},
     "opensearch": {"cpus":2,"command":null,"entrypoint":null,"environment":{},"image":"opensearchproject/opensearch:3.10.1","mem_limit":"1610612736","networks":{"default":null},"volumes":[{"type":"volume","source":"opensearch-data","target":"/usr/share/opensearch/data","volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":9200,"published":"9200","protocol":"tcp"}]},
+    "opensearch-secure": {"profiles":["test"],"cap_drop":["ALL"],"cpus":2,"command":null,"entrypoint":null,"environment":{"DISABLE_SECURITY_PLUGIN":"false"},"image":"opensearchproject/opensearch:3.10.1","mem_limit":"1610612736","networks":{"default":null},"security_opt":["no-new-privileges:true"],"healthcheck":{"test":["CMD-SHELL","true"],"interval":"5s"}},
     "postgres": {"cpus":1,"command":null,"entrypoint":null,"environment":{"POSTGRES_PASSWORD_FILE":"/run/secrets/postgres_password"},"image":"postgres:16.16-bookworm","mem_limit":"536870912","networks":{"default":null},"secrets":[{"source":"postgres_password","target":"/run/secrets/postgres_password"}],"volumes":[{"type":"volume","source":"postgres-data","target":"/var/lib/postgresql/data","volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":5432,"published":"5432","protocol":"tcp"}]},
     "s3": {"cpus":1,"command":["true"],"entrypoint":["/bin/sh","-c","install -m 0400 -o seaweed -g seaweed /run/secrets/s3_config /tmp/s3_config.json && exec /entrypoint.sh \"$$@\"","s3-entrypoint"],"image":"chrislusf/seaweedfs:4.58","mem_limit":"536870912","networks":{"default":null},"secrets":[{"source":"s3_config","target":"/run/secrets/s3_config"}],"tmpfs":["/tmp"],"volumes":[{"type":"volume","source":"s3-data","target":"/data","volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":8333,"published":"8333","protocol":"tcp"}]},
     "s3-init": {"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{},"image":"brain:dev","mem_limit":"134217728","networks":{"default":null},"read_only":true,"secrets":[{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"s3":{"condition":"service_healthy"}}},
@@ -100,6 +101,16 @@ expect fail "port on a LAN address" "$(mutate '.services.samba.ports[0].host_ip 
 expect fail "port on ::" "$(mutate '.services.samba.ports[0].host_ip = "::"')" "samba: port 445"
 expect fail "a port on the worker" "$(mutate '.services.worker.ports = [{"mode": "ingress", "host_ip": "127.0.0.1", "target": 9000, "published": "9000", "protocol": "tcp"}]')" "worker: key ports is not in its key set"
 
+# The secured OpenSearch stand-in (M08-11) publishes nothing here; its loopback port, certificates and
+# password file are the test-services override's, which this check does not read.
+secure_port='{"mode": "ingress", "target": 9200, "published": "9200", "protocol": "tcp"}'
+for address in 0.0.0.0 192.0.2.10 ::; do
+  expect fail "opensearch-secure published on $address" "$(mutate ".services[\"opensearch-secure\"].ports = [$secure_port + {\"host_ip\": \"$address\"}]")" "opensearch-secure: port 9200 is not published on 127.0.0.1"
+done
+expect fail "opensearch-secure published on all interfaces" "$(mutate ".services[\"opensearch-secure\"].ports = [$secure_port]")" "opensearch-secure: port 9200 is not published on 127.0.0.1"
+expect fail "opensearch-secure published on loopback" "$(mutate ".services[\"opensearch-secure\"].ports = [$secure_port + {\"host_ip\": \"127.0.0.1\"}]")" "opensearch-secure: key ports is not in its key set"
+expect fail "the admin password in a variable" "$(mutate '.services["opensearch-secure"].environment.OPENSEARCH_INITIAL_ADMIN_PASSWORD = "x"')" "opensearch-secure: environment variable OPENSEARCH_INITIAL_ADMIN_PASSWORD"
+
 # Limits.
 expect fail "no memory limit" "$(mutate 'del(.services.zoekt.mem_limit)')" "zoekt: no memory limit"
 expect fail "memory limit 0" "$(mutate '.services.zoekt.mem_limit = 0')" "zoekt: no memory limit"
@@ -139,7 +150,7 @@ expect fail "tika adds any capability" "$(mutate '.services.tika.cap_add = ["CHO
 expect fail "brain adds SYS_ADMIN" "$(mutate '.services.brain.cap_add = ["SYS_ADMIN"]')" "brain: adds capability SYS_ADMIN"
 expect fail "spool-init adds CHOWN" "$(mutate '.services["spool-init"].cap_add = ["CHOWN"]')" "spool-init: adds capability CHOWN"
 expect pass "samba with a smaller cap_add" "$(mutate '.services.samba.cap_add = ["CHOWN"]')"
-for svc in tika samba zoekt-index brain s3-init migrate worker git-mirrors-init spool-init zoekt zoekt-indexer; do
+for svc in tika samba zoekt-index brain s3-init migrate worker git-mirrors-init spool-init zoekt zoekt-indexer opensearch-secure; do
   expect fail "$svc without cap_drop" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].cap_drop)')" "$svc: cap_drop does not include ALL"
   expect fail "$svc without no-new-privileges" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].security_opt)')" "$svc: no-new-privileges is not set"
 done

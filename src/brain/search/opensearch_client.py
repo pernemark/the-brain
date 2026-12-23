@@ -1,6 +1,8 @@
 """The calls to OpenSearch, over ``httpx``: the indexer's (``docs/work/M08-3.md`` 9) and the
 document query's (``docs/work/M08-4.md`` 8) and the rebuild's (``docs/work/M08-9.md`` 3).
 
+TLS is verified (host name too) against ``search_ca_file`` and the system store, and a configured
+user is sent as Basic authentication over ``https`` only (``docs/work/M08-11.md`` 3 and 4).
 No redirect is followed, no proxy of the environment is used, and a response is read with a bound.
 Errors have fixed text and never hold anything of a response: ``IndexUnavailable`` for a
 connection error, a time-out or a ``5xx``, ``IndexRejected`` for everything else unexpected.
@@ -15,7 +17,9 @@ from typing import Any, Final
 import httpx
 
 from brain.config import Settings
+from brain.core import fetch_transport
 from brain.search import bulk_calc
+from brain.search.search_credential import credential
 from brain.search.search_errors import IndexRejected, IndexUnavailable, SearchError
 
 MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
@@ -70,7 +74,8 @@ def _missing_ids(actions: list[bulk_calc.Action], answer: dict[str, Any]) -> set
 
 
 class OpenSearchClient:
-    """One connection pool to the configured node. Building it makes no request."""
+    """One connection pool to the configured node. Building it makes no request, but reads the CA
+    file and, with a user name set, the password file: ``MissingSecret`` if there is none."""
 
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
         self._client = httpx.AsyncClient(
@@ -79,6 +84,8 @@ class OpenSearchClient:
             follow_redirects=False,
             trust_env=False,
             headers={"Accept-Encoding": "identity"},
+            auth=credential(settings),
+            verify=fetch_transport.tls_context(settings.search_ca_file),
             transport=transport,
         )
 
