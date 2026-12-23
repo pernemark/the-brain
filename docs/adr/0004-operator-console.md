@@ -47,6 +47,7 @@ Merged and open work files say that bindings and onboarding have no HTTP surface
 - The operator listener has no request limit before authentication (M12-1). The token has at least 32 characters, so guessing a random one is not practical, but the listener stays on loopback or an internal network, and TLS comes from the deployment's proxy.
 - The console and the worker share a volume. A deployment that does not want this leaves the directory unset and supplies secret files itself.
 - Files in the directory are plain text at rest, as every mounted secret file is. Deleting one does not erase the medium; rotating the credential at its source is the revocation.
+- A typed credential is masked on screen but exposed to the accessibility tree, so a screen reader may read it aloud where others can hear it (added 2026-12-23, PR #347 reviews). Accepted: software that reads that tree already runs as the operator, and the value is there only until it is sent or cleared. M13-7 adds a hint at the field, tied to it with `aria-describedby` (`docs/work/M13-9.md`, decision 6).
 
 ## Amendments
 
