@@ -19,7 +19,7 @@ import logging
 import pytest
 
 from tests.search.combined_support import Both
-from tests.search.leak.canaries import everything, issued, leaks, problems
+from tests.search.leak.canaries import WORD, everything, issued, leaks, problems
 from tests.search.leak.oracle import Asked, by, variants
 from tests.search.leak.world import CONDITIONS, GHOSTS, PLACEMENTS, D, LeakWorld, Placement, build
 
@@ -105,6 +105,7 @@ async def test_a_hidden_item_changes_nothing(
         after = await by(both, name, *world.sources)
         logged = caplog.text + " ".join(str(record.__dict__) for record in caplog.records)
         assert "httpx" in {record.name for record in caplog.records}  # it is recorded at all
+        assert WORD not in logged, case  # nor what the caller searches for
         found = leaks(everything(after.value) + logged, marks, ids)
         assert sorted({marks.get(one) or str(one) for one in found}) == [], case
         judged = {facts.asset.id for facts in after.judged}
