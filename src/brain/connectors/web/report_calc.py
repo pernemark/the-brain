@@ -5,7 +5,8 @@ page reasons (``page_policy.PAGE_REASONS``). ``complete`` is false when the fron
 read was incomplete, or when a page was too large, refused or failed, a host was given up, a page's
 links were truncated or a URL was refused for the pass's URL budget. ``transient`` is true when a
 page fetch failed, a host was given up or a robots.txt was unreachable: such a pass observed no
-deletion (decision 7). The report is the input of a later carrier of ``scope_incomplete``.
+deletion (decision 7). ``not complete`` is the ``partial`` flag of the connector's
+``Discovery`` and ``ChangeBatch`` values, which gives callers ``scope_incomplete`` (M04-22).
 """
 
 from __future__ import annotations
