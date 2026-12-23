@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from brain.connectors.github import changes_pass, pass_policy
+from brain.connectors.github import change_keys, pass_policy
 from brain.core.connector_api import (
     REFUSED_PREFIX,
     Change,
@@ -158,7 +158,7 @@ async def test_git_and_repository_ids_share_one_lookup(tmp_path: Path) -> None:
 
 async def test_no_change_needs_no_view() -> None:
     changes: list[Change] = []
-    assert await changes_pass.chain_keys(KnownItems(), changes, []) == []
+    assert await change_keys.chain_keys(KnownItems(), changes, []) == []
 
 
 @pytest.mark.usefixtures("git")

@@ -1,5 +1,6 @@
 """One repository's sync and its post-sync check (``docs/work/M05-4.md`` decisions 6 and 9, as
-``docs/work/M05-10.md`` decisions 1 and 2 and ``docs/work/M05-19.md`` decision 1 amend them).
+``docs/work/M05-10.md`` decisions 1 and 2, ``docs/work/M05-19.md`` decision 1 and
+``docs/work/M05-23.md`` decision 1 amend them).
 
 :func:`sync_checked`:
 
@@ -28,10 +29,13 @@
 
 **A gone repository** (M05-19 decision 1) is one whose record itself answers 404 or 410:
 :class:`RepositoryGone`. That is the read of step 5, or, after a sync that failed with
-``MirrorFailed`` ``not_found`` or ``denied``, one read of the record (:func:`record_gone`): GitHub
-answers Git so too when the record is 404. Git's answer alone is never evidence: when that read
-gives anything else, an error included, the sync's own error is raised. The mirror is removed
-before either.
+``MirrorFailed`` ``not_found`` or ``denied``, one read of the record: GitHub answers Git so too
+when the record is 404. Git's answer alone is never evidence: when that read gives anything else, an
+error included, the sync's own error is raised. The mirror is removed before either.
+
+**A denied repository** (M05-23 decision 1) is :class:`RepositoryDenied`: the record of either read
+answered 403, and ``denied_repository.raise_unreadable`` then found the organisation readable and
+the record 403 again.
 
 From the moment the first ``sync`` is called until the check passes, every other outcome removes
 the mirror before the call raises or a marker is listed: any exception of either sync, of
@@ -59,6 +63,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from brain.connectors.github.denied_repository import raise_unreadable
 from brain.connectors.github.git_auth import GitCredentials
 from brain.connectors.github.git_target_policy import (
     BRANCH_UNUSABLE,
@@ -69,10 +74,12 @@ from brain.connectors.github.git_target_policy import (
 )
 from brain.connectors.github.inventory import RestApi
 from brain.connectors.github.rest_values import ApiObject
+from brain.connectors.github.sync_config_policy import SyncSettings
 from brain.connectors.github.sync_errors import MirrorMoved, MirrorNotReady, RepositoryGone
 from brain.core.connector_api import (
     Credential,
     InvalidValue,
+    ItemDenied,
     ItemGone,
     Mirror,
     MirrorFailed,
@@ -120,18 +127,6 @@ async def head_before(store: MirrorStore, found: GitTarget) -> str | None:
     return head if synced is None else synced
 
 
-async def record_gone(client: RestApi, repository_id: int) -> bool:
-    """One ``GET /repositories/{id}``: True only when it answers 404 or 410. An error of any other
-    kind is False, so the caller raises the error it already has."""
-    try:
-        await client.get_object(("repositories", repository_id))
-    except ItemGone:
-        return True
-    except Exception:
-        return False
-    return False
-
-
 async def check(client: RestApi, found: GitTarget) -> None:
     """The post-sync read (module docstring, step 5)."""
     answer = await client.get_object(("repositories", found.repository_id))
@@ -152,14 +147,19 @@ UNRELATED = "unrelated"
 ASK_THE_RECORD = frozenset({"not_found", "denied"})
 
 
-async def _gone(client: RestApi, found: GitTarget, error: BaseException, synced: bool) -> bool:
-    """The record says the repository is gone: the check's own answer after a sync that passed,
-    else one read after a sync that failed as Git does for a repository that is gone."""
-    if synced:
-        return isinstance(error, ItemGone)
-    if isinstance(error, MirrorFailed) and error.reason in ASK_THE_RECORD:
-        return await record_gone(client, found.repository_id)
-    return False
+async def _raise_unreadable(
+    client: RestApi, settings: SyncSettings, found: GitTarget, error: BaseException, synced: bool
+) -> None:
+    """Raise when the record says that the repository is gone or denied: the check's own answer
+    after a sync that passed, else the reads after a sync that failed as Git does for such a
+    repository."""
+    if synced and isinstance(error, ItemGone):
+        raise RepositoryGone()
+    denied = synced and isinstance(error, ItemDenied)
+    asks = isinstance(error, MirrorFailed) and error.reason in ASK_THE_RECORD
+    if denied or (asks and not synced):
+        owner = settings.organisation(found.owner_id)
+        await raise_unreadable(client, owner, found.repository_id, denied=denied)
 
 
 async def _sync(store: MirrorStore, found: GitTarget, credential: Credential) -> Heads:
@@ -169,7 +169,11 @@ async def _sync(store: MirrorStore, found: GitTarget, credential: Credential) ->
 
 
 async def sync_checked(
-    source: Source, client: RestApi, found: GitTarget, credentials: GitCredentials
+    source: Source,
+    client: RestApi,
+    found: GitTarget,
+    credentials: GitCredentials,
+    settings: SyncSettings,
 ) -> Synced | str:
     """The checked sync of ``found`` (module docstring), or a marker reason."""
     store = source.mirrors
@@ -209,8 +213,7 @@ async def sync_checked(
         marker = _marker(error) if heads is None else None
         if marker is not None:
             return marker
-        if await _gone(client, found, error, heads is not None):
-            raise RepositoryGone()
+        await _raise_unreadable(client, settings, found, error, heads is not None)
         raise error
     assert heads is not None  # for the type checker: no error means a sync returned
     mirror = await store.open(found.key)

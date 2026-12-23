@@ -59,6 +59,7 @@ from tests.connectors.github.git_support import (
 )
 from tests.connectors.github.rest_support import Reads
 from tests.connectors.github.sync_support import (
+    LISTED,
     answer,
     collaborator,
     collaborators_url,
@@ -350,7 +351,7 @@ async def test_deleted_path_leaks_nothing(tmp_path: Path, captured: io.StringIO,
     records = api(value(default_branch="main")) if case == "branch-missing" else api(value())
     chosen = uuid4() if case == "no-mirror" else source_id
     built = leak_run(tmp_path, records, source_id=chosen)
-    bare = ItemRef(last_ref.external_id)
+    bare = ItemRef(last_ref.external_id, source_revision=LISTED)
     calls: dict[str, Callable[[], Awaitable[object]]] = {
         "fetch-none": lambda: built.connector.fetch(built.source, bare),
         "fetch-last": lambda: built.connector.fetch(built.source, last_ref),

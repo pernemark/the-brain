@@ -15,6 +15,7 @@ from brain.core.connector_api import ItemRef, Mirror, MirrorStore
 from brain.testing.fake_fetch import Exchange, ReplayTransport
 from brain.testing.fake_git import Content
 from tests.connectors.github.git_support import GitRig, git_run, git_url, name_of, repository
+from tests.connectors.github.sync_support import LISTED
 
 Spy = list[str]
 
@@ -61,4 +62,4 @@ def spy_store(monkeypatch: Any, allowed: frozenset[str] = frozenset()) -> Spy:
 
 
 def file_ref(path: str, repository_id: int = 1001) -> ItemRef:
-    return ItemRef(f"repo/{repository_id}/file/{path}")
+    return ItemRef(f"repo/{repository_id}/file/{path}", source_revision=LISTED)

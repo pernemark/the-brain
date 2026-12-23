@@ -72,10 +72,15 @@ OTHER_ANSWERS: dict[str, Callable[[], list[Exchange]]] = {
     "200": lambda: [ok(repo_url(REPO), record(REPO))],
     "another-repository": lambda: [ok(repo_url(REPO), record(NEXT))],
     "another-owner": lambda: [ok(repo_url(REPO), record(REPO, owner_id=501))],
-    "403": lambda: [answer(repo_url(REPO), 403)],
+    # denied, and the organisation too (M05-23): nothing says which of the two it is
+    "403": lambda: [answer(repo_url(REPO), 403), answer(org_url(), 403)],
     "500": lambda: [answer(repo_url(REPO), 500, times=3)],
     "rate-limit": lambda: [answer(repo_url(REPO), 403, RESET)],
 }
+
+
+def last_url(case: str) -> str:
+    return org_url() if case == "403" else repo_url(REPO)
 
 
 @pytest.mark.parametrize("method", ["changes", "discover"])
@@ -92,7 +97,7 @@ async def test_git_alone_never_says_gone(
         await call(built, method, None)
     assert raised.value.reason == reason
     assert repo_url(REPO) in built.urls()
-    assert built.urls()[-1] == repo_url(REPO)  # nothing is asked after it
+    assert built.urls()[-1] == last_url(case)  # nothing is asked after it
 
 
 @pytest.mark.parametrize("reason", ["git", "busy", "storage"])
@@ -139,21 +144,9 @@ async def test_a_thread_listing_alone_never_says_gone(
         await call(built, method, AT_THREADS)
     assert raised.value.__cause__ is None
     assert raised.value.__context__ is None
-    assert built.urls()[-1] == repo_url(REPO)
+    assert built.urls()[-1] == last_url(case)
     built.transport.assert_all_used()
     assert (await built.mirror(REPO) is None) == (method == "changes")  # none was synced there
-
-
-@pytest.mark.parametrize("method", ["changes", "discover"])
-async def test_a_denied_listing_asks_nothing(tmp_path: Path, method: str) -> None:
-    exchanges = [*org_exchanges([record(REPO)]), *gone_listing("issues", 403)]
-    if method == "discover":
-        exchanges.append(ok(repo_url(REPO), record(REPO)))
-    exchanges.append(answer(repo_url(REPO), 404))
-    built = git_run(tmp_path, exchanges, await remotes(tmp_path))
-    with pytest.raises(ListingUnavailable):
-        await call(built, method, AT_THREADS)
-    assert built.urls()[-1] == issues_url(REPO)
 
 
 async def test_no_request_is_added(tmp_path: Path) -> None:
