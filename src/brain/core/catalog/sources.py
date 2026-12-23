@@ -214,6 +214,18 @@ async def lock_live(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> Sour
     return source
 
 
+async def disable(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> bool:
+    """Switch a live source off; True when it was on. The stored settings are neither read nor
+    checked, so a source whose row the writer would refuse can be switched off too. False, writing
+    nothing, for a source that is off or removed and for an unknown id."""
+    cursor = await conn.execute(
+        "UPDATE sources SET enabled = false, updated_at = now() "
+        "WHERE id = %s AND enabled AND removed_at IS NULL",
+        (source_id,),
+    )
+    return cursor.rowcount == 1
+
+
 async def list_enabled(conn: psycopg.AsyncConnection[Any]) -> list[Source]:
     """Every enabled source, by name."""
     cursor = await conn.execute(f"SELECT {_COLUMNS} FROM sources WHERE enabled ORDER BY name")
