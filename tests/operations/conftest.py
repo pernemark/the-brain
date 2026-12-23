@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -6,6 +7,8 @@ import pytest
 
 from brain.testing import services
 from brain.testing.postgres import temporary_database
+from tests.operations.onboard_support import Desk, clear_settings
+from tests.worker.support import restored_logging
 
 
 @pytest.fixture
@@ -20,3 +23,16 @@ async def aconn(db_url: str) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
     """An autocommit connection to the test's own database, for setting up rows."""
     async with await psycopg.AsyncConnection.connect(db_url, autocommit=True) as conn:
         yield conn
+
+
+@pytest.fixture
+def desk(
+    db_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> Iterator[Desk]:
+    """The onboarding command on a database, settings and a connector type of the test's own."""
+    clear_settings(monkeypatch)
+    with restored_logging():
+        yield Desk(db_url, tmp_path, monkeypatch, capsys)
