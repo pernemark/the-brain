@@ -695,6 +695,34 @@ depends = ["M05-11", "M05-6"]
 security_critical = true
 title = "fix(connector/github): a pass over many repositories stays within the hourly request budget"
 
+# From the PR #378 Architect review: GitHub adopts M12-20's rate-limit error. Rule (a).
+[[item]]
+key = "M05-21"
+issue = 381
+lane = "connector/github"
+depends = ["M12-20", "M05-19", "M05-20"]
+security_critical = true
+title = "feat(connector/github): a rate limit ends the run, and a batch fits one request budget"
+
+# From the PR #378 Architect review: collaborators and teams are read again for every item. Rule (a).
+[[item]]
+key = "M05-22"
+issue = 382
+lane = "connector/github"
+depends = ["M05-20", "M05-21"]
+security_critical = true
+title = "fix(connector/github): the evidence reads of a private repository stay within the budget"
+
+# From the PR #378 Architect review: M05-19 leaves 403 out. M12-20 first, since a 403 can be a rate
+# limit without its headers. Rule (a).
+[[item]]
+key = "M05-23"
+issue = 383
+lane = "connector/github"
+depends = ["M05-19", "M12-20"]
+security_critical = true
+title = "fix(connector/github): a listed repository whose record is 403 no longer stalls the source"
+
 # ---- M06 -------------------------------------------------------------------------------
 
 [[item]]
@@ -978,6 +1006,31 @@ depends = ["M08-12"]
 shared = [".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "build: close the recorded gaps of the container and secret-leak checks"
 
+# From the PR #348 reviews (M08-5). M12-4 adds the forced spooling that a repair can use.
+[[item]]
+key = "M08-14"
+issue = 384
+lane = "search"
+depends = ["M08-5", "M08-10", "M12-4"]
+title = "fix(search): an interrupted Zoekt shard replacement is repaired and the list call bounded"
+
+# From the PR #348 reviews (M08-5): the job's cost and two untested manifest conditions.
+[[item]]
+key = "M08-15"
+issue = 385
+lane = "search"
+depends = ["M08-5", "M08-14"]
+title = "perf(search): the code index job reads a source's files once and skips unchanged archives"
+
+# From the PR #348 reviews (M08-5). M08-7: the leak suite is there before the read changes. Rule (a).
+[[item]]
+key = "M08-16"
+issue = 386
+lane = "permissions"
+depends = ["M08-5", "M08-7"]
+security_critical = true
+title = "perf(permissions): set-based visibility read for the code search selection"
+
 # ---- M09 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1075,6 +1128,14 @@ lane = "relationships"
 depends = ["M09-8", "M09-9"]
 shared = ["migrations/"]
 title = "fix(relationships): inference keeps candidates and reviews across revisions"
+
+# From the M07-10 prepare: the same stall in link_relationships. M09-13 is in the same lane.
+[[item]]
+key = "M09-14"
+issue = 387
+lane = "relationships"
+depends = ["M09-8", "M07-10", "M09-13"]
+title = "fix(relationships): one revision with a missing source blob does not hold up link parsing"
 
 # ---- M10 -------------------------------------------------------------------------------
 
@@ -1236,7 +1297,9 @@ title = "feat(operations): coverage-gap report per source and collection"
 [[item]]
 key = "M12-4"
 issue = 120
-lane = "operations"
+# Lane `search` since its prepare (docs/work/M12-4.md, decision 1): a job in brain.search, and the
+# command in brain.worker, authorised out of lane.
+lane = "search"
 depends = ["M09-1", "M08-3", "M08-5", "M04-11", "M04-12", "M08-9"]
 shared = ["src/brain/worker/registry.py"]
 title = "feat(operations): reindex a source from the catalog and content store"
@@ -1378,6 +1441,16 @@ lane = "core"
 depends = ["M08-11"]
 title = "feat(core): readiness reports an unreachable OpenSearch"
 
+# From the PR #378 Architect review. Contract first; M05-21 adopts it for GitHub. Rule (a): it decides
+# when a failed read replaces permission evidence.
+[[item]]
+key = "M12-20"
+issue = 388
+lane = "core"
+depends = ["M12-17"]
+security_critical = true
+title = "feat(core): a rate limit in the connector contract ends the run instead of failing items"
+
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
 [[item]]
@@ -1471,3 +1544,12 @@ lane = "infra"
 depends = ["M01-10", "M13-9"]
 shared = [".github/workflows/ci.yml"]
 title = "ci: run the console page tests in a shard of their own"
+
+# From the PR #347 Architect review and M13-10: `tests-conn` takes 11 to 18 minutes.
+[[item]]
+key = "M13-11"
+issue = 389
+lane = "infra"
+depends = ["M13-10"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: split the connector shard and move the extraction tests out of the rest shard"
