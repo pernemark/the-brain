@@ -10,6 +10,7 @@ Fixtures: ``fixtures/sync/private_repository.json`` (M05-3) and
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -123,6 +124,19 @@ async def test_present_file_same_evidence(tmp_path: Path) -> None:
     assert principals[0][0]
     assert all(found[0] == principals[0][0] for found in principals)
     built.transport.assert_all_used()
+
+
+@pytest.mark.usefixtures("git")
+async def test_present_file_logs_no_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """M12-61 criterion 1: the presence check reads with a bound of one byte; a larger file is
+    present, which is no failure of the mirror."""
+    built = await mirrored(tmp_path, fixture("private_repository.json"), {1001: PRESENT})
+    caplog.set_level(logging.WARNING)
+    evidence = await built.connector.permissions(built.source, file_ref("a.md"))
+    assert evidence.principal_strings()
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
 @pytest.mark.usefixtures("git")
