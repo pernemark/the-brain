@@ -127,9 +127,9 @@ async def test_the_share_declaration_narrows_the_evidence(area: NtArea) -> None:
 async def test_a_descriptor_changed_between_the_two_readings_is_vanished(
     area: NtArea, wires: Wires
 ) -> None:
-    """The basic information after the descriptor shows another change time (a seam: the stand-in
-    answers a handle's facts as of its open). A file is read once; a directory is read again, and
-    is vanished only when the time moves in every read (``docs/work/M12-43.md``)."""
+    """The basic information after the descriptor shows another change time (a seam). A file is read
+    once; a directory is read again, and is vanished only when the time moves in every read
+    (``docs/work/M12-43.md``)."""
     area.file("f", GROUP)
     src = area.source()
     async with open_backend(src) as backend:
