@@ -50,6 +50,7 @@ ERROR_CODES: dict[str, tuple[int, type[BackendError]]] = {
 
 
 FACTS = ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_ctime_ns")
+MAX_FSTATS = 1000  # a read without a bound ends here
 
 
 class FaultyOs:
@@ -88,6 +89,8 @@ class FaultyOs:
         if status.st_ino != self.target or self.change is None:
             return status
         self.fstats += 1
+        if self.fstats > MAX_FSTATS:
+            pytest.fail("a node is read again without a bound")
         if self.fstats % 2:
             return status  # the first fstat of the node
         facts = {name: getattr(status, name) for name in (*FACTS, "st_mtime_ns")}
