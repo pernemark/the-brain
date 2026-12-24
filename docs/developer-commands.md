@@ -1345,15 +1345,15 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 | `permission_missing` | The item has no permission evidence at all. Nobody sees the item |
 
 - **What to do about a `permission_` line.** The items are stored and stay hidden until a sync or reconcile reads their
-  permissions. `permission_error`: check that the source answers, that its credential may read permissions, and the
-  `reason` lines; a pass that reads the permissions again clears the line. `permission_unknown`: look at the permissions in the source itself (for a file share,
-  a file whose owner or group has fewer rights than others, for example), mend them and sync. `permission_missing`:
-  queue a reconcile; if the line stays, it is a defect to report. The report names no item and no reason; the dry run of a source
-  counts them before it is switched on. An item whose content could not be read
-  either is not in these lines: it is in its state, `denied` or `failed`. A line that stays the same is not always a fault: a source can hold items whose rights
-  the platform does not calculate, and those stay hidden on purpose. Items with `known` permissions are not counted, even when these let
-  nobody in, nor are permissions that are too old (the scheduler warns of those). A retired collection has no `permission_` line.
-
+  permissions. `permission_error`: check that the source answers, that its credential may read permissions, and the `reason`
+  lines; a pass that reads the permissions again clears the line. `permission_unknown`: look at the permissions in the source
+  itself (for a file share, a file whose owner or group has fewer rights than others, for example), mend them and sync.
+  `permission_missing`: queue a reconcile; if the line stays, it is a defect to report. The report names no item and no
+  reason; the dry run of a source counts them before it is switched on. An item whose content could not be read either is not
+  in these lines: it is counted in its state, such as `denied`, `skipped` or `failed`. A line that stays the same is not
+  always a fault: a source can hold items whose rights the platform does not calculate, and those stay hidden on purpose.
+  Items with `known` permissions are not counted, even when these let nobody in, nor are permissions that are too old (the
+  scheduler warns of those). A retired collection has no `permission_` line.
 - **`--only-gaps`** leaves out the collections whose every item is `indexed` and that have no `gap` line.
 - **Output.** Lines on stdout, fields separated by TAB, one block per source; `--json` prints one object, `{"sources": [...]}`.
   Names are escaped in the lines as for `retire`; `--json` gives them back unchanged.
