@@ -31,7 +31,7 @@ from tests.api.leak.marks import named
 from tests.api.leak.oracle import Seen, Watch, alike, every_log, missing
 from tests.api.leak.surface import Question, Run, search
 from tests.api.leak.target import EVERYONE, EXTRA, add_target, groups, questions
-from tests.api.leak.world import ApiLeakWorld, App, serving
+from tests.api.leak.world import ApiLeakWorld, App, Serve, serving
 from tests.api.read_support import NOT_FOUND_BODY, query_text
 from tests.api.run_support import UNAVAILABLE_BODY
 from tests.search.leak.canaries import WORD
@@ -51,7 +51,11 @@ def quiet(answers: Sequence[Seen], case: str) -> None:
 
 
 async def engine_failures(
-    leak: ApiLeakWorld, run: Run, marks: Any, left_out: tuple[str, str] | None = None
+    leak: ApiLeakWorld,
+    run: Run,
+    marks: Any,
+    left_out: tuple[str, str] | None = None,
+    serve: Serve = serving,
 ) -> dict[str, Seen]:
     """The answer to one search for each failure of each request to an engine."""
     found: dict[str, Seen] = {}
@@ -62,7 +66,7 @@ async def engine_failures(
             for name, (answer, _) in FAILURES.items():
                 case = f"{engine}, {path}, {name}"
                 transport: dict[str, Any] = {engine: Failing(path, answer)}
-                async with serving(leak.both, **transport) as app:
+                async with serve(leak.both, **transport) as app:
                     groups(app, ALICE)
                     with every_log() as log:
                         watch = Watch(app.surface, log)

@@ -30,7 +30,7 @@ from tests.api.leak.target import (
     groups,
     questions,
 )
-from tests.api.leak.world import SERVICE, ApiLeakWorld, App, serving
+from tests.api.leak.world import SERVICE, ApiLeakWorld, App
 from tests.api.run_support import FORBIDDEN_BODY
 from tests.search.support import ALICE
 
@@ -104,7 +104,7 @@ async def test_a_change_shows_in_the_next_request(leak: ApiLeakWorld, app: App) 
             s.answer for s in shown[SERVED]
         ]
 
-    await _in_turn(leak, asked, before[CARL], shown[EVERYONE], hidden_marks)
+    await _in_turn(leak, asked, before[CARL], shown[EVERYONE], hidden_marks, app)
 
 
 async def _enabled(leak: ApiLeakWorld, value: bool) -> None:
@@ -118,6 +118,7 @@ async def _in_turn(
     without: list[Seen],
     whole: list[Seen],
     marks: Mapping[Mark, str],
+    app: App,
 ) -> None:
     """In a process with a cold cache: two callers in both orders, and one caller's wide scope
     before the narrow one, and after it."""
@@ -129,7 +130,7 @@ async def _in_turn(
         ("narrow, then wide", [(narrow, False), (EVERYONE, True), (narrow, False)]),
     ]
     for name, turns in orders:
-        async with serving(leak.both) as fresh:
+        async with app.serve(leak.both) as fresh:
             groups(fresh, ALICE, EXTRA)
             with every_log() as log:
                 watch = Watch(fresh.surface, log)
