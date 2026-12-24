@@ -19,7 +19,7 @@ from uuid import uuid4
 
 import pytest
 
-from brain.api.read_store import MAX_READ_BYTES
+from brain.api.read_store import MAX_SOURCE_BYTES
 from brain.core.s3_content_store import S3ContentStore
 from tests.api.item_support import FAKE, OTHERS, PLAIN, Item, ItemWorld, fake, item_world
 from tests.api.leak.marks import Mark
@@ -99,7 +99,7 @@ STATUSES: dict[str, Status] = {
     "no extractor": Status("unreadable", b"10\n", "application/x-unknown", other=PLAIN),
     "a failed extraction": Status("unreadable", b"no fake input", FAKE, other=PLAIN),
     "not text": Status("unreadable", b"\x00\xff\xfe\x00\x01", other=PLAIN),
-    "too large": Status("too_large", b"x" * (MAX_READ_BYTES + 1)),
+    "too large": Status("too_large", b"x" * (MAX_SOURCE_BYTES + 1)),
     "no such line": Status("no_such_range", b"11\n", params={"range": "lines=7"}),
     "no such slide": Status("no_such_range", DECK, FAKE, {"range": "slide=9"}),
 }

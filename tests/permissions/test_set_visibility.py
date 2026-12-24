@@ -211,6 +211,7 @@ class Unused:
 
 
 async def test_refused_arguments_give_the_empty_answer_without_a_read(source: UUID) -> None:
+    """Who asks decides that, never what the sets hold."""
     conn: Any = Unused()
     scope, sets = s.scope(source, principals=ALICE), [[uuid4()]]
     odd: Any = object()
@@ -222,9 +223,17 @@ async def test_refused_arguments_give_the_empty_answer_without_a_read(source: UU
         (ALICE, s.scope(principals=ALICE)),  # no sources
     ):
         assert await whole_sets(conn, subject, asked, sets, freshness=HOUR) == frozenset()
+
+
+async def test_nothing_to_decide_is_one_statement_over_nothing(aconn: AConn, source: UUID) -> None:
+    """The same statement as for one set, so that a table that cannot be read fails both (M08-24
+    decision 5)."""
     nothing: list[Any] = [[], [[]], [[str(uuid4())]], [[uuid4(), None]]]
-    for given in nothing:
-        assert await whole_sets(conn, ALICE, scope, given, freshness=HOUR) == frozenset()
+    conn: Any = Recording(aconn)
+    for given in [*nothing, [[uuid4()]]]:
+        assert await ask(conn, source, *given) == frozenset()
+    assert conn.sizes == [0] * len(nothing) + [1]
+    assert len(set(conn.sent)) == 1
 
 
 async def test_what_makes_a_set_not_whole(aconn: AConn, source: UUID) -> None:

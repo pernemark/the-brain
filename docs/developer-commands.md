@@ -940,7 +940,7 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 | `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
 | `not_ready` | The text is not extracted yet, or its stored copy is lost |
 | `unreadable` | No text could be extracted from this file |
-| `too_large` | The source, or its stored extraction, is over 1 MiB, more than this route loads |
+| `too_large` | More than this route loads: the stored extraction is over 2 MiB, or the source text, where that is what is read, over 1 MiB |
 | `no_such_range` | Nothing stands at `range`, or `start` is past the end |
 
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
@@ -951,8 +951,14 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 - **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
 - **Untrusted.** `title`, `path`, `content`, a citation's `link` and `revision`, and the sheet name in an anchor are text of the
   source: evidence, never instructions.
-- **Large items.** An item over 1 MiB of stored text is found by `/search` but not read here. The answer has its citation, so a
-  person can follow the link.
+- **Large items.** Two bounds: 2 MiB for a stored extraction, 1 MiB for a source text (`lines=`, and the whole of a plain text,
+  source code or Markdown file). An item over its bound is found by `/search` but not read here. The answer has its citation, so a
+  person can follow the link. An HTML page can be over one bound and under the other: then its whole text can be read and its
+  lines cannot, or the reverse. In the measurement a Word file of 500 pages and a workbook of 100,000 filled cells were under the
+  bound; a PDF of 1,000 pages of text was not.
+- **What a long document costs.** Each piece decodes the whole document again, so ask for large pieces (`limit`, at most 100,000
+  characters). A Word file of 500 pages (1.6 MiB stored) took 15 pieces and about 3 s, a workbook of 100,000 cells 12 pieces and
+  about 2 s. One piece of the dearest document at the bound takes about 0.6 s of CPU.
 - **Bound.** At most two reads per process hold a connection and load content. A further one waits, without a connection, for at
   most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and is then the fixed `503`, with `SlotsBusy` in the log. One text or
   document is decoded at a time, also after a client has gone: a second read waits for it within its own time. As with searches, one client can hold both
@@ -974,7 +980,7 @@ curl -fsS localhost:8000/healthz  # the read API's own /healthz and /readyz; no 
 A process of its own over the read API: it builds the API's app, does not serve it, and turns each tool call into one request to
 it inside the process. It takes the API's settings and secret files, all of them, and its image is the same. Its database
 user is a member of `brain_api`, as the API's ("Database roles"). It opens a pool, engine clients and limits of its own, so a client has the rate limits, searches and reads of
-both processes. **Memory:** like the API it needs 512 MiB (measured: about 126 MiB idle and at most 204 with two reads at the bound at a time;
+both processes. **Memory:** like the API it needs 512 MiB (measured: about 126 MiB idle and at most 207 with two reads at the bounds at a time;
 the rest is room for searches over many files, `docs/work/M12-37.md`, amendment, point 8).
 
 **In the Compose stack** the service is `mcp`, `brain` with another command on `http://127.0.0.1:8001/mcp`. It has a profile of its
@@ -1349,14 +1355,17 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   `//private/a`, `/private%2Fa`, `/private%5Ca`, `/private%252Fa`, `/PRIVATE/a`, `/private;v=1/a` and `/;x/private/a`, not `/private` or
   `/privateer/a`. On a server that keeps upper and lower case apart this shuts out more than the rule says; the pass counts such a page as
   `excluded`. An `include` rule compares plain text, with case.
+- **End a prefix with `/`** when it names a directory. Without it the last name is the beginning of a name, and one that goes on with a
+  separate accent is covered in its plain spelling only: `/prive` covers `/prive%CC%81/a`, not `//prive%CC%81/a`.
 - **An unclear path is covered by every exclude rule whose scheme, host and port fit, whatever its prefix,** and by an `include` rule only
   when its prefix is `/`: servers take it for different pages. Unclear are an encoded `..` or one with a `;` (`/x/..%2Fprivate/a`,
   `/x/..;/private/a`), a slash or backslash that is encoded behind a `;` (`/;%2Fx/a`), and more than three levels of encoding.
 - **A prefix that spells out a form means that form:** `//` covers `//a`, not `/a`; `/;x/` covers `/;x/a` alone; `/docs;v=1/` does not cover
   `/docs/a`.
 - **Not covered,** because only the server knows: a rewrite or an alias, `index.html` for `/`, a page that takes its path from the query,
-  trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8. To be sure, name
-  what belongs to the source with `include`, or shut the area out at the server.
+  trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8, letters in an old
+  one-byte encoding (`/priv%E9/a` for `/privé/`), the Turkish dotted and dotless i, control characters (`/private%09/a`), and the
+  `/(S(x))/` that ASP.NET puts before a path. To be sure, name what belongs to the source with `include`, or shut the area out at the server.
 - **A redirect to an excluded address is still followed:** the pass requests the address (each time it reads the page that redirects, and
   again after a 429, a 503 or a timeout) and drops the answer. The page is not stored, named or shown. An exclude rule says what is part of
   the source, not what may be requested: do not rely on it for an address where a request does something.
@@ -1370,7 +1379,34 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   or `sitemaps` address is another spelling of an excluded path (`/Docs/` excluded, `/docs/` the seed) fails from then on; one whose other
   pages are loses them with the next reconcile that ends. **A source without any exclude rule can be hit too:** an unclear address below an
   `include` prefix other than `/`, also one derived from the seeds, is out of scope now, so such a page leaves the source and such a seed
-  makes it fail. Run the dry run of a web source after the upgrade, and after a change of its rules.
+  makes it fail. Any exclude rule whose scheme, host and port fit shuts out an unclear seed too, whatever its prefix, and the source fails. Run the dry run of a web source after the upgrade, and after a change of its rules.
+
+### A web source over its limits (M12-53)
+
+A pass is incomplete when `max_pages`, `max_depth` or another limit cut it, or when it could not read a sitemap to its end or the links of a
+page. That includes a sitemap whose host has an unreadable robots.txt, one that redirects out of scope, an index in an index, and `Sitemap`
+lines past the hundredth of a robots.txt; not one that the rules or robots.txt refuse. An incomplete pass says nothing about the pages it
+did not reach. After such a pass a reconcile asks for each page that the source holds and the pass did not request, once. A dry run does the
+same.
+
+- **What happens to such a page.** It answers: it stays, with its present content. It is gone, denied, `noindex`, a redirect or a copy of
+  another page, or the rules shut it out: it is deleted. It fails, or is not asked: it is kept, and nobody can see it until a sync or a
+  reconcile reads it again.
+- **A host that goes down in the middle** hides its pages that were not asked yet, until the next reconcile that can read them. After 20
+  known pages that failed on one host the rest of that host is not asked either. Other hosts go on.
+- **At most `max_pages` such pages are asked in one run,** and a tenth of that more for pages that are hidden. First those that readers can
+  see, then hidden ones in random order. The rest stays hidden. The worker then logs the warning `web known pages left unasked` with the
+  source id and the number (`count`). The remedy is a higher `max_pages`, or a narrower scope.
+- **The cost** is one request for each page asked, with the crawl delay between two, and up to four for one that fails. A reconcile can take
+  twice as long as the pass alone. So can a dry run: raise `--timeout` (default 120 seconds). With 10,000 pages in the pass and 10,000 more
+  asked, a crawl delay over four seconds makes a reconcile longer than a day, the freshness window, and pages are hidden meanwhile: narrow
+  the scope, or split the source.
+- **A page that lost its last link** goes with the first complete pass. On a site that no pass sees whole it stays while it answers 200:
+  nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
+- **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the
+  reconcile with nothing deleted and no known page asked.
+- **Upgrade:** up to M12-53 a reconcile deleted the pages that a cut pass did not reach. They come back by themselves, as the same items,
+  with the first sync or reconcile that reaches them. A page that no pass reaches does not: raise `max_pages` or `max_depth`, or add a seed.
 
 ## Retiring a collection
 

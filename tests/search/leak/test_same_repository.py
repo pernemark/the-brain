@@ -84,13 +84,18 @@ async def test_the_answer_is_that_without_the_repository(both: Both) -> None:
                 again = await ask(both, "code", source, text="needle")
                 assert repository_name(source, 101) in again.code_queries()[0]
             await hide()
+            assert (await both.code.served(source))["r101"] == {snapshot}
             for (function, text), first in without.items():
                 where = f"{case}, {state}, {function}, {text}"
                 asked = await ask(both, function, source, text=text, embedder=None)
                 assert asked.value == first.value, where
                 assert everything(asked.value) == everything(first.value), where
                 assert leaks(everything(asked.value), [mark], [hidden]) == [], where
-                assert asked.listed()[mine.name] == {snapshot}, where
+                # Zoekt is asked whether it serves the repository only while the catalog keeps an
+                # earlier snapshot that may be read in full (M08-24): the first one, without any
+                # hidden file, until the second case takes its place.
+                kept = {snapshot} if case == next(iter(FILES)) else None
+                assert asked.listed().get(mine.name) == kept, where
                 assert not any(mine.name in query for query in asked.code_queries()), where
                 assert not any(snapshot in query for query in asked.code_queries()), where
 
@@ -112,6 +117,7 @@ async def test_heavy_hidden_files_elsewhere_are_not_read(both: Both) -> None:
     heavy = {f"needle/{canary('heavy')}/{n}.txt": HEAVY for n in range(6)}
     theirs = await both.files(source, 102, heavy, shown=set())
     await both.serve(mine, theirs)
+    assert (await both.code.served(source))["r102"] == {theirs.snapshot}
     size = sum(map(len, files.values()))
 
     def loaded(asked: q.Tapped) -> int:
@@ -122,7 +128,7 @@ async def test_heavy_hidden_files_elsewhere_are_not_read(both: Both) -> None:
         asked = await ask(both, function, source, text=text)
         assert everything(asked.value) == everything(first.value), text
         assert asked.value == first.value, text
-        assert asked.listed()[theirs.name] == {theirs.snapshot}
+        assert set(asked.listed()) == {mine.name}
         assert not any(theirs.name in query for query in asked.code_queries())
         assert loaded(asked.zoekt) <= size, text
     # The one who may read them does have Zoekt read them.

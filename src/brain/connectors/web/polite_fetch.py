@@ -115,6 +115,15 @@ class PoliteFetcher:
         """The fetch layer's ``User-Agent`` (``Fetcher.user_agent``)."""
         return self._source.fetcher.user_agent
 
+    def backoffs(self, host: str) -> int:
+        """The back-off events in a row on ``host`` up to now; an answer sets them back to 0."""
+        state = self._hosts.get(host)
+        return 0 if state is None else state.backoffs
+
+    def given_up(self, host: str) -> bool:
+        state = self._hosts.get(host)
+        return state is not None and state.given_up
+
     def _interval(self, host: str) -> float:
         return politeness_calc.interval(
             self._site.min_delay_seconds,

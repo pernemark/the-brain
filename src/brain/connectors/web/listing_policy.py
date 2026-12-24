@@ -68,8 +68,14 @@ def listing_of(outcome: PageOutcome) -> connector_api.DiscoveredItem | None:
     return None
 
 
+def available(url: WebUrl, revision: str) -> connector_api.DiscoveredItem:
+    """A page read in this run that became the item of its content (it was a duplicate)."""
+    return _listed(url, "available", revision, None)
+
+
 def uncrawled(url: WebUrl, reason: str) -> connector_api.DiscoveredItem:
-    """A URL a budget cut kept from the pass: ``skipped`` with that reason and no revision."""
+    """A URL that was not read: ``skipped`` with that reason (a budget cut, or for a known page
+    ``fetch_failed``) and no revision, so that a stored copy stays."""
     return _listed(url, "skipped", None, reason)
 
 
