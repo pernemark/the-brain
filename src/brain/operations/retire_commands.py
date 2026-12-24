@@ -27,7 +27,8 @@ UNKNOWN_SOURCE = "unknown_source"
 UNKNOWN_COLLECTION = "unknown_collection"
 REINSTATE_NOTE = (
     "items are visible again only where their permission evidence is fresh; "
-    "after a long retirement a reconcile of the source refreshes it"
+    "after a long retirement a reconcile of the source refreshes it; items that were purged "
+    "return only when the source is read again (nothing is purged within the retention window)"
 )
 
 

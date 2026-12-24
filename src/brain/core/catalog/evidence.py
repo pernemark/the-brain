@@ -38,6 +38,9 @@ from brain.core.utc_times import to_utc
 
 STATUSES = ("known", "unknown", "error")
 
+# Whether an asset ``a`` of the surrounding query has evidence, current or not (the purge asks).
+HAS_EVIDENCE = "EXISTS (SELECT 1 FROM permission_evidence p WHERE p.asset_id = a.id)"
+
 
 @dataclass(frozen=True)
 class RecordedEvidence:
@@ -245,3 +248,17 @@ async def record_unreadable(
     if type(status) is not str or status not in ("unknown", "error"):
         raise InvalidInput("unreadable evidence is unknown or error")
     return await _write(conn, asset_id, status, [], _checked_read_at(now), not_before_current=True)
+
+
+async def forget(conn: psycopg.AsyncConnection[Any], asset_ids: Collection[UUID]) -> None:
+    """In the caller's transaction: delete every evidence row of these purged assets and clear
+    their pointer (``docs/work/M12-6.md`` decision 5). No evidence means no access.
+
+    The caller holds the asset rows, and no revision names one of the rows any more."""
+    ids = list(asset_ids)
+    await conn.execute(
+        "UPDATE assets SET current_evidence_id = NULL "
+        "WHERE id = ANY(%s) AND current_evidence_id IS NOT NULL",
+        (ids,),
+    )
+    await conn.execute("DELETE FROM permission_evidence WHERE asset_id = ANY(%s)", (ids,))

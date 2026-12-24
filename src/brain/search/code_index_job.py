@@ -8,8 +8,9 @@ catalog or missing, whatever the reason, is replaced by the next run. Until then
 revisions that are no longer current, which ``verify_hits`` drops.
 
 The manifest is written before its archive reaches the spool, and both while the source's row is
-held against a purge (M12-6). This module decides nothing about access: the index holds the files
-of every live asset, whoever may see it.
+held, so that it cannot go. The purge (``code_purge``, M12-6) takes the source's code lock, so no
+job spools a file of a catalog it read before the purge. This module decides nothing about access:
+the index holds the files of every live asset, whoever may see it.
 """
 
 from __future__ import annotations
