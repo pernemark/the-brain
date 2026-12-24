@@ -101,8 +101,7 @@ ignore = [
   "tests/connectors/github/test_rate_limited.py",
 ]
 
-# The other connectors without the web memory tests and one SMB file, and two files of operations
-# (M12-36: the check of the database roles, and their rights taken away one by one).
+# The other connectors without the web memory tests and one SMB file.
 [[shard]]
 slug = "conn"
 paths = [
