@@ -1991,6 +1991,14 @@ lane = "api"
 depends = ["M10-13", "M10-7"]
 title = "fix(api): a frozen path to the database does not hold a run past its bound"
 
+# Early: every pull request waits for the slowest shard.
+[[item]]
+key = "M12-58"
+issue = 577
+lane = "infra"
+depends = ["M12-39"]
+title = "ci: tests take their database from a template, and the shards are balanced again"
+
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
 [[item]]
