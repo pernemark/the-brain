@@ -1190,7 +1190,7 @@ lane = "search"
 depends = ["M08-23", "M08-26"]
 title = "test(search): what the snapshot atoms cost in Zoekt"
 
-# Rule (a): which repositories a search asks about. Early: before a source with very many files; beside M08-23.
+# Rule (a): which repositories a search asks about. Early: before a source with very many files.
 [[item]]
 key = "M08-26"
 issue = 600
