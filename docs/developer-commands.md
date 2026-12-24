@@ -451,13 +451,23 @@ to every user (`"users": ["*"]`) adds that role's permissions to these.
 
 What the roles still allow:
 
-- A pattern covers every name that begins with `<alias>-m`. Two deployments on one cluster need aliases of which neither begins with
-  the other's `<alias>-m`.
-- `brain_index` can give its own indexes any free alias name. It cannot read or change another index, nor give one an alias.
+- `brain_index` can put its own indexes behind **any** alias name of the cluster, one that another application uses included, and as
+  the index that takes the alias's writes: OpenSearch checks the index of such a request, never the name of the alias. Whoever has this
+  credential can so add documents to that application's searches and receive (and read) what it writes next through its alias, and can
+  stop the index jobs and searches of another Brain deployment by joining its alias. No permission can be removed to prevent it.
+  **Give the platform an OpenSearch cluster of its own**, one per deployment. On a shared cluster, every other application would
+  have to use no alias at all, and to trust this worker.
+- `brain_index` cannot read, change or delete another index by its own name, nor change its aliases.
+- A pattern covers every name that begins with `<alias>-m`. Two deployments on one cluster, where that is accepted in spite of the
+  first point (a test system), need aliases of which neither begins with the other's `<alias>-m`.
 - A role on `<alias>` covers whatever the alias points to. So only the platform may move that alias: an administrator who points it at
   another index gives both users that index.
 - `brain_search` can read all content of the platform's index, whoever may see it. The platform decides permission, never
   OpenSearch, so this credential belongs in the API's process only.
+
+- Either user can open scroll contexts (`_search?scroll=`), which `indices:data/read/search` includes, but not close them. Enough of
+  them reach the node's limit (`search.max_open_scroll_context`, 500 by default), and then no user of the node can open a scroll until they
+  expire. A lower `search.max_keep_alive` makes them expire sooner. The platform itself uses no scroll.
 
 As any internal user, each can also change its own password through the security API.
 

@@ -328,6 +328,49 @@ async def test_neither_role_reaches_beyond_the_index(
     assert (await secured.call("GET", f"/{foreign}-new")).status_code == 404
 
 
+# --- what the roles still allow: docs/developer-commands.md says so -----------------------------
+
+
+async def test_the_worker_role_can_join_the_alias_of_another_application(
+    world: World, secured: Secured, foreign: str, tmp_path: Path
+) -> None:
+    """Accepted by the node: only the index of an alias action is checked, not the alias. If this
+    turns red with a new version, correct the documentation."""
+    taken = f"{foreign}-alias"
+    assert (await secured.call("PUT", f"/{foreign}/_alias/{taken}")).status_code == 200
+    own = f"{world.alias}-m1-own"
+    async with roles.account(secured, world.alias, ROLES[WORKER], tmp_path) as worker:
+        assert (await worker.call("PUT", f"/{own}", {})).status_code == 200
+        add = {"add": {"index": own, "alias": taken, "is_write_index": True}}
+        joined = await worker.call("POST", "/_aliases", {"actions": [add]})
+        assert joined.status_code == 200, joined.text
+        # The other application's next write through its alias is the platform's to read ...
+        written = await secured.call("PUT", f"/{taken}/_doc/2?refresh=true", {"body": "next"})
+        assert (written.status_code, written.json()["_index"]) == (201, own)
+        read = (await worker.call("POST", f"/{own}/_search", {})).json()["hits"]["hits"]
+        assert [hit["_source"] for hit in read] == [{"body": "next"}]
+        # ... and its search finds what is in the platform's index.
+        found = (await secured.call("GET", f"/{taken}/_search")).json()["hits"]["hits"]
+        assert {hit["_index"] for hit in found} == {foreign, own}
+        # Its index itself stays closed, by its name and by the alias.
+        for name in (foreign, taken):
+            assert _refused((await worker.call("POST", f"/{name}/_search", {})).json())
+
+
+@pytest.mark.parametrize("name", list(ROLES))
+async def test_either_role_can_open_a_scroll_and_not_close_it(
+    world: World, secured: Secured, tmp_path: Path, name: str
+) -> None:
+    own = f"{world.alias}-m1-own"
+    assert (await secured.call("PUT", f"/{own}/_doc/1?refresh=true", {})).status_code == 201
+    async with roles.account(secured, world.alias, ROLES[name], tmp_path) as user:
+        opened = await user.call("POST", f"/{own}/_search?scroll=1m", {})
+        assert opened.status_code == 200
+        held = {"scroll_id": opened.json()["_scroll_id"]}
+        assert _refused((await user.call("DELETE", "/_search/scroll", held)).json())
+    assert (await secured.call("DELETE", "/_search/scroll", held)).status_code == 200
+
+
 # --- the changed request ----------------------------------------------------------------------
 
 
