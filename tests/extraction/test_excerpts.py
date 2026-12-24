@@ -32,7 +32,7 @@ from brain.extraction import (
     text_for,
 )
 from tests.extraction.adapter_support import Turns, bound_document
-from tests.extraction.job_support import PLAIN, Adapter, World
+from tests.extraction.job_support import PLAIN, Adapter, World, document
 
 pytestmark = pytest.mark.anyio
 
@@ -223,6 +223,21 @@ async def test_which_types_have_source_text(
         assert await whole(world, revision, PageAnchor(1, 1)) == NoExcerpt("not_extracted")
     else:
         assert everything == NoExcerpt("not_extracted")
+
+
+async def test_the_text_of_an_older_document_is_given_too(world: World) -> None:
+    """A document of a format without source text: what is given is its own extraction."""
+    kind = "application/x-brain-fake"
+    source = await world.source()
+    _, first = await world.add(source, "item", document("alpha"), media_type=kind)
+    await world.run(source, Adapter(essences=(kind,)))
+    _, second = await world.add(source, "item", document("beta"), media_type=kind)
+    await world.run(source, Adapter(essences=(kind,)))
+
+    for revision, text in ((first, "alpha"), (second, "beta")):
+        found = await whole(world, revision)
+        assert isinstance(found, Excerpt)
+        assert found.text == text
 
 
 async def test_the_source_text_is_bounded_and_can_be_lost(world: World) -> None:
