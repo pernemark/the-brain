@@ -199,11 +199,11 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-37 | #513 | `operations` | M12-11, M10-7 | - | the MCP server in the Kubernetes manifests (split out of M12-11 on 2026-12-24; `docs/work/M12-37.md`) |
 | M12-38 | #524 | `core` | M12-32 | - | the bucket check pages the ledger through an index, with two missing tests (added 2026-12-24 from the PR #518 reviews; low priority; `docs/work/M12-38.md`) |
 | M12-39 | #525 | `infra` | M12-30, M12-34 | - | cancel superseded pull request runs, and rebalance the `core` shard (added 2026-12-24; `docs/work/M12-39.md`) |
-| M12-40 | #526 | `operations` | M13-6, M12-8, M12-36 | yes | a credential pasted as a secret name is refused (added 2026-12-24 from the M13 verification; `docs/work/M12-40.md`) |
+| M12-40 | #526 | `operations` | M13-6, M12-8 | yes | a credential pasted as a secret name is refused (added 2026-12-24 from the M13 verification; `docs/work/M12-40.md`) |
 | M12-41 | #527 | `console` | M13-12 | - | the message after switching a source on names the sync that starts now (added 2026-12-24 from the M13 verification; low priority; `docs/work/M12-41.md`) |
 | M12-42 | #528 | `references` | M09-17 | - | an unpaired `xmlns` in prose hides no links (added 2026-12-24 from the PR #521 reviews; low priority; `docs/work/M12-42.md`) |
 | M12-43 | #529 | `connector/files` | M04-25, M04-28 | yes | a busy SMB directory is read again instead of given up (added 2026-12-24 from M04-25's follow-ups; `docs/work/M12-43.md`) |
-| M12-44 | #530 | `connector/files` | M04-24, M10-10, M12-43 | - | a file share pass that could not list a directory is reported partial (added 2026-12-24 from M04-22's follow-ups; low priority; `docs/work/M12-44.md`) |
+| M12-44 | #530 | `connector/files` | M04-24, M10-10, M12-43 | - | a file share pass that leaves out part of the share is reported partial (added 2026-12-24 from M04-22's follow-ups; low priority; `docs/work/M12-44.md`) |
 
 
 ## Plan for M13

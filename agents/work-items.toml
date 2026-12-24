@@ -1806,7 +1806,7 @@ title = "ci: cancel superseded pull request runs and rebalance the core shard"
 key = "M12-40"
 issue = 526
 lane = "operations"
-depends = ["M13-6", "M12-8", "M12-36"]
+depends = ["M13-6", "M12-8"]
 security_critical = true
 title = "fix(operations): a credential pasted as a secret name is refused"
 
@@ -1841,7 +1841,7 @@ key = "M12-44"
 issue = 530
 lane = "connector/files"
 depends = ["M04-24", "M10-10", "M12-43"]
-title = "feat(connector/files): a pass that could not list a directory is reported partial"
+title = "feat(connector/files): a pass that leaves out part of a share is reported partial"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
