@@ -12,10 +12,17 @@ from uuid import UUID, uuid4
 import pytest
 
 from brain.extraction import encode, records
-from brain.extraction.records import RevisionExtraction, extraction_for, load_document
+from brain.extraction.records import (
+    RevisionExtraction,
+    any_extraction_for,
+    extraction_for,
+    load_document,
+    load_source,
+    source_for,
+)
 from brain.extraction.result import ExtractionResult
 from tests.extraction.adapter_support import Turns, bound_document
-from tests.extraction.job_support import Adapter, World
+from tests.extraction.job_support import PLAIN, Adapter, World, document
 
 pytestmark = pytest.mark.anyio
 
@@ -52,6 +59,57 @@ async def test_nothing_for_a_history_revision(world: World) -> None:
     _, new = await world.add(source, "a", b"layout lines\n", kind="changed")
     assert await read(world, revision) is None
     assert await read(world, new) is None  # not reached yet
+
+
+async def test_a_history_revision_has_its_own_record_and_source_when_asked_for(
+    world: World,
+) -> None:
+    """M10-4 decision 5: an older revision is answered by the reads that say so, and by nothing
+    of the current one; a deleted asset and a revision that is not fetched by none."""
+    source, old, record = await one(world)
+    _, new = await world.add(source, "a", b"layout lines\n", media_type="text/x-b", kind="changed")
+
+    async with world.connect() as conn:
+        assert await any_extraction_for(conn, old) == record
+        assert await any_extraction_for(conn, new) is None  # not reached yet
+        first, second = await source_for(conn, old), await source_for(conn, new)
+        assert await source_for(conn, uuid4()) is None
+    assert first is not None
+    assert second is not None
+    assert await load_source(world.store, first) == document("a")
+    assert await load_source(world.store, second) == b"layout lines\n"
+    assert (first.media_type, first.size) == (PLAIN, len(document("a")))
+    assert (second.media_type, second.size) == ("text/x-b", 13)
+    assert repr(first) == "<RevisionSource>"
+
+    await world.execute(
+        "UPDATE asset_revisions SET crawl_status = 'failed', content_hash = NULL, "
+        "reason = 'denied' WHERE id = %s",
+        new,
+    )
+    async with world.connect() as conn:
+        assert await source_for(conn, new) is None
+        assert await source_for(conn, old) == first
+    await world.delete(source, "a")
+    async with world.connect() as conn:
+        assert await any_extraction_for(conn, old) is None
+        assert await source_for(conn, old) is None
+
+
+async def test_a_source_blob_that_is_gone_or_damaged_is_none(world: World) -> None:
+    source = await world.source()
+    _, revision = await world.add(source, "a")
+    async with world.connect() as conn:
+        found = await source_for(conn, revision)
+    assert found is not None
+    world.store.overwrite(found.content_hash, b"damaged")
+    assert await load_source(world.store, found) is None
+    await world.store.delete(found.content_hash)
+    assert await load_source(world.store, found) is None
+    async with world.connect() as conn:
+        gone = await source_for(conn, revision)
+    assert gone is not None
+    assert gone.size is None
 
 
 async def test_nothing_for_a_revision_that_is_not_fetched(world: World) -> None:
@@ -169,7 +227,13 @@ def test_no_public_read_takes_a_hash() -> None:
         and inspect.isfunction(value)
         and value.__module__ == records.__name__
     ]
-    assert {f.__name__ for f in public} == {"extraction_for", "load_document"}
+    assert {f.__name__ for f in public} == {
+        "extraction_for",
+        "any_extraction_for",
+        "source_for",
+        "load_document",
+        "load_source",
+    }
     for function in public:
         for parameter in inspect.signature(function).parameters:
             assert "hash" not in parameter, function.__name__

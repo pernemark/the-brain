@@ -22,6 +22,9 @@ from brain.extraction import (
     excerpt_at,
     stands_at,
 )
+from brain.extraction.excerpt_calc import piece_of
+from brain.extraction.text_calc import element_text, split_text
+from tests.extraction.support import sample_documents
 
 WHOLE = 1_000_000
 
@@ -256,3 +259,46 @@ def test_a_start_or_limit_out_of_range_is_refused(bad: dict[str, Any]) -> None:
 
     with pytest.raises(ValueError, match=r"^start must be"):
         excerpt_at(PAGES, PageAnchor(1, 1), **given)
+
+
+# --- the whole document (M10-4 decision 4) --------------------------------------------------------
+
+
+@pytest.mark.parametrize("layout", list(sample_documents()))
+def test_without_an_anchor_the_whole_document_is_given(layout: str) -> None:
+    document = sample_documents()[layout]
+
+    found = excerpt_at(document, None, limit=WHOLE)
+
+    assert found is not None
+    assert found.text == "\n\n".join(element_text(element) for element in document.elements)
+    assert (found.anchor, found.next) == (None, None)
+    assert found.failures == document.part_failures
+    pieces, start = [], 0
+    while True:
+        piece = excerpt_at(document, None, start=start, limit=3)
+        assert piece is not None
+        assert len(piece.text) <= 3
+        assert (piece.anchor, piece.failures) == (None, document.part_failures)
+        pieces.append(piece.text)
+        if piece.next is None:
+            break
+        start = piece.next
+    assert "".join(pieces) == found.text
+    end = max(1, len(found.text))
+    assert excerpt_at(document, None, start=end, limit=3) is None
+
+
+def test_the_pieces_are_those_of_the_index() -> None:
+    chosen = random.Random(1)
+    text = "".join(chosen.choice(["ab", " ", "\n", "\U0001f333", "\r\n"]) for _ in range(400))
+    for limit in (1, 2, 7, 399, len(text) - 1, len(text), len(text) + 1):
+        made, start = [], 0
+        while (piece := piece_of(text, start, limit)) is not None:
+            made.append(piece[0])
+            if piece[1] is None:
+                break
+            start = piece[1]
+        assert made == list(split_text(text, limit))
+    assert piece_of("", 0, 1) == ("", None)
+    assert piece_of("", 1, 1) is None
