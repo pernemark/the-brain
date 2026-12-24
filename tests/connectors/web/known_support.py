@@ -33,7 +33,7 @@ from tests.core.engine_support import StepClock, make_job
 from tests.permissions.support import scope, user
 
 from .crawl_support import SITE, Page, SiteTransport, Web, settings_with, web
-from .site_support import urlset
+from .site_support import index, urlset
 
 OTHER = "https://other.test"
 BOTH = [{"host": "site.test"}, {"host": "other.test"}]
@@ -76,6 +76,11 @@ def addressed(pages: Mapping[str, Page]) -> dict[str, Page]:
 
 def sitemap(*paths: str) -> Page:
     body = urlset(*(f"{SITE}{path}" for path in paths))
+    return Page(200, (("Content-Type", "application/xml"),), body.encode())
+
+
+def sitemap_index(*paths: str) -> Page:
+    body = index(*(f"{SITE}{path}" for path in paths))
     return Page(200, (("Content-Type", "application/xml"),), body.encode())
 
 

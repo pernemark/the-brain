@@ -174,8 +174,9 @@ class KnownPages:
         sets the fetcher's count back; without such a page the count goes on."""
         pages = self._readable.get(host)
         if pages and self._crawl.site.polite.backoffs(host):
-            outcome = await self._read(self._url(pages[0]))
-            if outcome.kind not in READABLE:
+            url, rules = self._url(pages[0]), self._crawl.site.rules
+            await rules.load(url)  # again after its time to live, as for a known page
+            if rules.check(url) is not None or (await self._read(url)).kind not in READABLE:
                 pages.popleft()
 
     async def _read(self, url: WebUrl) -> PageOutcome:

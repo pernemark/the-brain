@@ -10,6 +10,7 @@ import asyncio
 import itertools
 import logging
 from collections.abc import Callable, Mapping
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -20,6 +21,7 @@ from brain.connectors.web.budget_calc import charge
 from brain.connectors.web.connector import WebConnector
 from brain.connectors.web.identity_policy import item_path, revision_of
 from brain.connectors.web.page_policy import CrawlIncomplete
+from brain.connectors.web.robots_policy import MAX_ROBOTS_SITEMAPS
 from brain.connectors.web.url_policy import WebUrl, normalise
 from brain.core import connector_api
 
@@ -36,7 +38,7 @@ from .crawl_support import (
     text,
     web,
 )
-from .known_support import BOTH, OTHER, ChangingTransport, changing, sitemap
+from .known_support import BOTH, OTHER, ChangingTransport, changing, sitemap, sitemap_index
 
 pytestmark = pytest.mark.anyio
 
@@ -84,7 +86,7 @@ def limit_urls(patch: pytest.MonkeyPatch) -> None:
 
 
 Case = tuple[dict[str, Page], dict[str, Any], Callable[[pytest.MonkeyPatch], None] | None, str]
-BIG = text("x" * 3000)
+BIG = text("x" * 6000)
 WAYS: dict[str, Case] = {
     "page_limit": ({"/": html("/cut", "/b")}, {"max_pages": 2}, None, "page_limit"),
     "too_deep": ({}, {"max_depth": 0}, None, "too_deep"),
@@ -109,6 +111,47 @@ WAYS: dict[str, Case] = {
     "sitemap_failed": ({"/map.xml": status(404)}, MAPS, None, "sitemap_failed"),
     "sitemap_too_large": ({"/map.xml": BIG}, MAPS, None, "sitemap_too_large"),
     "sitemap_invalid": ({"/map.xml": text("<urlset><url>")}, MAPS, None, "sitemap_invalid"),
+    "sitemap without robots.txt": (
+        {f"{OTHER}/map.xml": sitemap("/far"), f"{OTHER}/robots.txt": status(503)},
+        {"include": BOTH, "sitemaps": [{"url": f"{OTHER}/map.xml"}]},
+        None,
+        "sitemap_failed",
+    ),
+    "sitemap over the origins": (
+        {f"{OTHER}/map.xml": sitemap("/far")},
+        {"include": BOTH, "sitemaps": [{"url": f"{OTHER}/map.xml"}]},
+        limit_origins,
+        "sitemap_limit",
+    ),
+    "sitemap that redirects out of scope": (
+        {"/map.xml": redirect("https://third.test/map.xml")},
+        MAPS,
+        None,
+        "sitemap_failed",
+    ),
+    "sitemap index in an index": (
+        {
+            "/map.xml": sitemap_index("/two.xml"),
+            "/two.xml": sitemap_index("/three.xml"),
+            "/three.xml": sitemap("/far"),
+        },
+        MAPS,
+        None,
+        "sitemap_nested",
+    ),
+    "sitemap lines past the bound": (
+        {
+            "/robots.txt": text(
+                "User-agent: *\nAllow: /\n"
+                + "".join(f"Sitemap: {SITE}/{n}.xml\n" for n in range(MAX_ROBOTS_SITEMAPS + 1))
+            ),
+            **{f"/{n}.xml": sitemap("/cut") for n in range(MAX_ROBOTS_SITEMAPS)},
+            f"/{MAX_ROBOTS_SITEMAPS}.xml": sitemap("/far"),
+        },
+        {"max_sitemaps": MAX_ROBOTS_SITEMAPS + 1},
+        None,
+        "sitemap_limit",
+    ),
     "sitemap_truncated": (
         {"/map.xml": sitemap("/cut", "/far")},
         MAPS,
@@ -128,7 +171,7 @@ WAYS: dict[str, Case] = {
 async def test_each_way_a_pass_is_incomplete(way: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Criterion 2."""
     pages, config, patch, reason = WAYS[way]
-    w = site(pages, config, max_item_bytes=2000)
+    w = site(pages, config, max_item_bytes=5000)
     known = [f"{SITE}/", f"{SITE}/cut", FAR]
     w.view.add(*known)
     if patch is not None:
@@ -394,6 +437,22 @@ async def test_a_page_that_is_gone_is_not_asked_between_again() -> None:
     assert w.asked().count(f"{SITE}/b") == 2
     assert f"{SITE}/" not in listed(found)
     assert listed(found)[f"{SITE}/k2"] == ("skipped", "fetch_failed")
+
+
+async def test_a_page_that_robots_txt_disallows_by_now_is_not_asked_between() -> None:
+    """The rules of an origin are read again after their time to live, also for this request."""
+    w = site({"/far": status(503), "/far2": html(title="Far 2")})
+    w.view.add(FAR, f"{FAR}2")
+
+    def a_day_later() -> None:
+        w.clock.wall += timedelta(hours=25)
+        w.transport.pages[f"{SITE}/robots.txt"] = text("User-agent: *\nDisallow: /$\n")
+
+    changing(w).before[FAR] = a_day_later
+    found = await discover(w)
+    assert w.asked().count(f"{SITE}/") == 1
+    assert w.asked()[-2:] == [f"{SITE}/robots.txt", f"{FAR}2"]
+    assert listed(found)[f"{FAR}2"] == ("available", None)
 
 
 # --- politeness, cancellation, silence ---

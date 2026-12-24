@@ -1294,9 +1294,11 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 
 ### A web source over its limits (M12-53)
 
-A pass is incomplete when `max_pages`, `max_depth` or another limit cut it, or when it could not read a sitemap or the links of a page. It
-says nothing about the pages it did not reach. After such a pass a reconcile asks for each page that the source holds and the pass did not
-request, once. A dry run does the same.
+A pass is incomplete when `max_pages`, `max_depth` or another limit cut it, or when it could not read a sitemap to its end or the links of a
+page. That includes a sitemap whose host has an unreadable robots.txt, one that redirects out of scope, an index in an index, and `Sitemap`
+lines past the hundredth of a robots.txt; not one that the rules or robots.txt refuse. An incomplete pass says nothing about the pages it
+did not reach. After such a pass a reconcile asks for each page that the source holds and the pass did not request, once. A dry run does the
+same.
 
 - **What happens to such a page.** It answers: it stays, with its present content. It is gone, denied, `noindex`, a redirect or a copy of
   another page, or the rules shut it out: it is deleted. It fails, or is not asked: it is kept, and nobody can see it until a sync or a
@@ -1312,8 +1314,8 @@ request, once. A dry run does the same.
   the scope, or split the source.
 - **A page that lost its last link** goes with the first complete pass. On a site that no pass sees whole it stays while it answers 200:
   nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
-- **A passing failure in the pass itself** (429, 5xx, no answer, a robots.txt that cannot be read) still ends the reconcile with nothing
-  deleted and no known page asked.
+- **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the
+  reconcile with nothing deleted and no known page asked.
 - **Upgrade:** up to M12-53 a reconcile deleted the pages that a cut pass did not reach. They come back by themselves, as the same items,
   with the first sync or reconcile that reaches them. A page that no pass reaches does not: raise `max_pages` or `max_depth`, or add a seed.
 

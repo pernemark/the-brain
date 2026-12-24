@@ -42,6 +42,7 @@ class _Entry:
     verdict: str | None  # None: the rules decide; else the reason code of complete disallow
     rules: Rules
     sitemaps: tuple[str, ...]
+    sitemaps_ignored: int = 0  # the lines past ``MAX_ROBOTS_SITEMAPS``
 
 
 def _now() -> datetime:
@@ -123,7 +124,7 @@ class SiteRules:
             if parsed.unusable:
                 return self._entry(UNREACHABLE)
             rules = parsed.rules_for(self._token)
-            return _Entry(self._wall_clock(), None, rules, parsed.sitemaps)
+            return _Entry(self._wall_clock(), None, rules, parsed.sitemaps, parsed.sitemaps_ignored)
         if status in (401, 403):
             return self._entry(DISALLOWED)
         if 400 <= status < 500 and status != 429:
@@ -164,3 +165,10 @@ class SiteRules:
             raise connector_api.InvalidValue("origin_of must be a WebUrl")
         entry = self._entries.get(_origin(origin_of))
         return () if entry is None else entry.sitemaps
+
+    def sitemaps_ignored(self, origin_of: WebUrl) -> int:
+        """How many ``Sitemap`` lines of that robots.txt ``sitemaps`` leaves out, past its bound."""
+        if type(origin_of) is not WebUrl:
+            raise connector_api.InvalidValue("origin_of must be a WebUrl")
+        entry = self._entries.get(_origin(origin_of))
+        return 0 if entry is None else entry.sitemaps_ignored

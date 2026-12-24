@@ -69,6 +69,20 @@ async def test_a_page_that_a_cut_pass_did_not_reach_stays(start: Start, cut: str
         assert await e.shown() == ALL == await e.read_since(before)
 
 
+@pytest.mark.parametrize("code", [500, 503])
+async def test_a_sitemap_whose_origin_has_no_readable_robots_txt(start: Start, code: int) -> None:
+    """Criterion 1: ``/far`` stands only in the sitemap of another host."""
+    pages = {"/": html("/a", "/b"), "/a": html(title="A"), "/b": html(title="B")}
+    pages |= {"/far": html(title="Far"), f"{OTHER}/map.xml": sitemap("/far")}
+    config = {"include": BOTH, "sitemaps": [{"url": f"{OTHER}/map.xml"}]}
+    async with start(pages, config) as e:
+        await e.sync()
+        assert await e.shown() == {"/", "/a", "/b", "/far"}
+        e.put({f"{OTHER}/robots.txt": status(code), "/b": status(404)})
+        await e.reconcile()
+        assert await e.live() == await e.shown() == {"/", "/a", "/far"}
+
+
 SHUT = '<meta name="robots" content="noindex">'
 FAILED_PASS: dict[str, dict[str, Page]] = {
     "a page at 503": {"/a": status(503)},
