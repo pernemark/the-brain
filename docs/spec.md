@@ -162,12 +162,12 @@ Taken by the Architect. The sections above stand; this amendment adds to them.
 
 **Section 5, the connector interface, one optional call:**
 
-- `permissions_of(source, item_refs)`: for several items at once what `permissions` gives for one: each item's effective permission as normalised principals, with the time that item's was read.
+- `permissions_of(source, item_refs)`: for several items at once what `permissions` gives for one, that is, for each item its effective permission as normalised principals and the time at which this was read.
 
 What it does not change:
 
 - **D2.** The four calls of section 5 stay the interface that every source implements. The fifth is an optional speed-up. A connector without it is asked item by item with `permissions`, and nothing else differs. Adding a source type still never changes the core.
-- **Who sees what.** Nobody sees an item because a connector has the call, and with a connector that passes the kit nobody loses one. It gathers evidence and decides nothing. Each answer counts for the item it names alone; an item without a usable answer is unknown, or is asked by itself (D5).
+- **Who sees what.** Nobody sees an item because a connector has the call, and with a connector that passes the kit nobody loses one. It gathers evidence and decides nothing. Each answer counts for the item it names alone; an item without a usable answer is unknown, or is asked by itself (D5). The one exception is a rate limit of the source, as with the four calls: an item that has no answer by then is not reached. It keeps the evidence it has and is asked in a later run.
 - **The contract test kit** holds both ways to the same answers.
 - No component, external service, dependency or setting is added.
 
