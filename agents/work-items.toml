@@ -2007,6 +2007,14 @@ lane = "infra"
 depends = ["M12-39"]
 title = "ci: tests take their database from a template, and the shards are balanced again"
 
+# The map, by measured times. Split out of M12-58, which is the template alone.
+[[item]]
+key = "M12-65"
+issue = 595
+lane = "infra"
+depends = ["M12-58", "M10-8", "M12-53"]
+title = "ci: the test shards are balanced again"
+
 # Rule (a): which pages an exclude rule covers. From the PR #578 Security review; directly after M12-53.
 [[item]]
 key = "M12-59"
