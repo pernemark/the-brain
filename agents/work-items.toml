@@ -2017,26 +2017,26 @@ security_critical = true
 title = "fix(connector/web): two more spellings of an excluded page"
 
 [[item]]
+key = "M12-61"
+issue = 582
+lane = "core"
+depends = ["M05-13"]
+title = "fix(core): a file over the caller's bound is no failure of the Git mirror"
+
+[[item]]
 key = "M12-57"
 issue = 575
 lane = "core"
 depends = []
 title = "fix(core): the platform notices a dead database connection within about a minute"
 
-# Low priority, both.
+# Low priority.
 [[item]]
 key = "M12-60"
 issue = 585
 lane = "core"
 depends = ["M12-46", "M12-51"]
 title = "fix(core): a stopping worker takes no new job, and two weak tests"
-
-[[item]]
-key = "M12-61"
-issue = 582
-lane = "core"
-depends = ["M05-13"]
-title = "fix(core): a file over the caller's bound is no failure of the Git mirror"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
