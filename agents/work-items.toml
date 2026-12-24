@@ -2175,6 +2175,7 @@ key = "M12-76"
 issue = 623
 lane = "search"
 depends = ["M12-75"]
+security_critical = true
 title = "fix(search): a job that lost its lock deletes no live index and makes no second alias"
 
 # Low priority. From the measurements of M12-69.

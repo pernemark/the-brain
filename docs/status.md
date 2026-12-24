@@ -244,7 +244,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-73 | #619 | `connector/files` | M12-72 | yes | the rights of many files on one connection (third of three; added 2026-12-24; the work file follows from the figures of M12-71) |
 | M12-74 | #620 | `references` | M12-67 | - | a decoded character reference does not open a link (low priority; added 2026-12-24 from the PR #608 reviews; `docs/work/M12-74.md`) |
 | M12-75 | #622 | `search` | M12-4 | yes | a late write of an index job that lost its lock changes nothing, and what is wrong in an installation is written again (early, may be built beside M08-23; before M12-57; added 2026-12-24, found by M12-63; `docs/work/M12-75.md`) |
-| M12-76 | #623 | `search` | M12-75 | - | a job that lost its lock deletes no live index and makes no second alias (before M12-57; added 2026-12-24, found by M12-63; `docs/work/M12-76.md`) |
+| M12-76 | #623 | `search` | M12-75 | yes | a job that lost its lock deletes no live index and makes no second alias (before M12-57; added 2026-12-24, found by M12-63; `docs/work/M12-76.md`) |
 
 
 ## Plan for M13
