@@ -444,13 +444,13 @@ file, on a connection of its own. With `D` directories from the share root to th
 follows the round trip to the server. Files a day's window (24 h, the default) covers, one reconcile after another, as
 **measured on the stand-in under that load** (the fastest run is the better guess):
 
-| added to each answer | `D` = 2 | `D` = 5 |
-|---|---|---|
-| nothing (same host) | about 650,000 | about 500,000 |
-| 5 ms | about 90,000 | about 55,000 |
+| added to each answer | `D` = 2 | `D` = 5 | `D` = 7 |
+|---|---|---|---|
+| nothing (same host) | about 650,000 | 270,000 to 500,000 | 200,000 to 360,000 |
+| 5 ms | about 90,000 | about 55,000 | about 45,000 |
 
-Without the load the 5 ms row would be higher (computed, not measured: about 130,000 and 80,000), because a delayed answer
-also waited about 3 ms for a processor. Evidence older than the window hides an item, so each reconcile, and the pause
+Without the load the 5 ms row would be higher (computed, not measured: about 130,000, 80,000 and 60,000), because a delayed
+answer also waited for a processor. Evidence older than the window hides an item, so each reconcile, and the pause
 before the next, must fit in the window: **a share of 100,000 files does not fit in half the window at 5 ms a request**,
 measured or computed.
 
