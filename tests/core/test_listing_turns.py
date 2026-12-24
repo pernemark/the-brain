@@ -58,8 +58,8 @@ SHORT, LONG = 30, 2048
 # --- criterion 1: how long the loop is held -------------------------------------------------------
 
 
-PIECE = 0.15  # a turn is due after 0.05, and then the entry that is being read ends
-AFTER = 0.2  # of all the work: the end of the check and what is linear after it, in one go
+PIECE = 0.15  # a turn is due after 0.05 (the tests with the clock hold that), then an entry ends
+AFTER = 0.2  # of all the work: with many items, what is linear after the check, in one go
 
 
 @pytest.mark.parametrize(
@@ -69,8 +69,10 @@ async def test_a_long_listing_and_the_ordering_after_it_do_not_hold_the_loop(
     count: int, length: int
 ) -> None:
     """Neither limit depends on the machine: a slower one gives more pieces, not longer ones, and
-    what comes after the check is held against the whole. Mutations: no turn, which makes one
-    piece of it all; a turn after every 1,000 entries, a third of the long listing."""
+    what is linear after the check is held against the whole. That is next to nothing with the
+    long items, so there the last piece keeps the limit of the others. Mutations: no turn, which
+    makes one piece of it all; a turn after every 1,000 entries, a third of the long listing; no
+    turn in the last 15 % of the long listing."""
     listing = addressed(count, length)
     state = AssetState(
         uuid4(), "", None, uuid4(), 1, "fetched", None, "added", "", None, "indexed", uuid4()
@@ -85,7 +87,7 @@ async def test_a_long_listing_and_the_ordering_after_it_do_not_hold_the_loop(
     *pieces, last = held
     assert len(pieces) >= 5  # or there is nothing to measure here
     assert max(pieces) <= PIECE
-    assert last <= AFTER * sum(held)
+    assert last <= (PIECE if length == LONG else AFTER * sum(held))
 
 
 # --- criterion 6: when a turn is given ------------------------------------------------------------
