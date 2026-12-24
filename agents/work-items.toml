@@ -1495,6 +1495,9 @@ lane = "evaluation"
 depends = ["M11-1", "M11-2"]
 title = "test(evaluation): 20 replayable tasks with reviewer-marked essential sources"
 
+# For its work file: a run with the warning `scope_incomplete` measures half a search and counts as failed, not
+# as a low score (docs/work/M08-23.md, follow-ups). That is meant for a partial source too (Architect, 2026-12-24):
+# the corpus holds only sources that are read whole within their budgets.
 [[item]]
 key = "M11-4"
 issue = 115
@@ -2137,7 +2140,7 @@ title = "fix(operations): no edit or approval passes a credential that is still 
 key = "M12-57"
 issue = 575
 lane = "core"
-depends = ["M12-56", "M12-62", "M12-63", "M12-64", "M12-75", "M12-76"]
+depends = ["M12-56", "M12-62", "M12-63", "M12-64", "M12-75", "M12-76", "M12-78"]
 security_critical = true
 title = "fix(core): the platform and the server notice a dead database connection within minutes"
 
@@ -2194,6 +2197,14 @@ lane = "search"
 depends = ["M12-75"]
 security_critical = true
 title = "fix(search): a job that lost its lock deletes no live index and makes no second alias"
+
+# The third that M12-63's list ended in: before M12-57.
+[[item]]
+key = "M12-78"
+issue = 641
+lane = "search"
+depends = ["M12-63"]
+title = "fix(search): an older archive left in the spool is replaced by the next job and purge"
 
 # Low priority. From the measurements of M12-69.
 [[item]]
