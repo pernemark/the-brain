@@ -172,12 +172,12 @@ A person who works in the console does all of this at once, as today.
 
 The other rule that was weighed, that a new address drops the stored credential and the approval, does not hold: a public web source has neither, each connector has its own settings that decide what is read and who may see it, and the settings that a person had confirmed would be overwritten.
 
-A column `unconfirmed` of `sources` (M13-16) is true for a source that was added over MCP, until a person has written, confirmed or used its settings: an edit, a credential, an approval, a test or switching on, in the console or with a command, or any step of a request on it that a person confirmed. It is never set again. Every other source has it false, all of today's included.
+A column `unconfirmed` of `sources` (M13-16) is true for a source that was added over MCP, until a person has written, confirmed or used its settings: an edit, a credential, an approval, a test or switching on, in the console or with a command, or the confirmation of a request on it. No step of a request takes it away. It is never set again. Every other source has it false, all of today's included.
 
 - Over MCP the settings of a source are changed directly only while it is `unconfirmed`. After that every change of them is a request. So **the settings of a source that is not `unconfirmed` are always settings that a person wrote or confirmed**, whether it is on, off or without an approval. Switching off, changing the address and asking for an approval does not get around that.
 - Whether it is so is decided in the operation, under the row lock.
 - **The mark goes in one statement,** under the row lock and with the digest that the person sent, and that commits before anything is done with the settings. The connection test holds no lock while it runs, so for it the commit comes before the connector is built. Otherwise the mark could go from settings that the client wrote in between.
-- **The console's own buttons:** the client can change a draft while a person looks at it. So `enable` and `test` take `expected_digest`, as `credentials` and `approve` do. That is a gap on main today, between two operators, and M13-26 closes it before M13-17. And for a source that is `unconfirmed` the page first shows its settings, with the address, and asks; in the form before the first request that writes, whatever the person has changed there (added 2026-12-24, `docs/work/M13-17.md` decision 8). `onboard enable` and `onboard dry-run` refuse such a source without `--digest`, which `onboard show` gives. M13-17 brings this together with the first tool that writes.
+- **The console's own buttons:** the client can change a draft while a person looks at it. So `enable` and `test` take `expected_digest`, as `credentials` and `approve` do. That is a gap on main today, between two operators, and M13-26 closes it before M13-28. And for a source that is `unconfirmed` the page first shows its settings, with the address, and asks; in the form before the first request that writes, whatever the person has changed there (added 2026-12-24, `docs/work/M13-28.md` decision 5). `onboard enable` and `onboard dry-run` refuse such a source without `--digest`, which `onboard show` gives. M13-17 brings this together with the first tool that writes.
 
 ## What hostile text can still do
 
@@ -206,13 +206,15 @@ It cannot send a credential anywhere, make anything visible, read from a new add
 | change (`PUT /api/sources/{id}`) | `edit_source` | D while `unconfirmed`, or for schedules alone; else P | M13-17, M13-25 |
 | enter a credential (`PUT .../credentials/{field}`) | `set_up_source`, step `credentials` | P; typed in the console | M13-18, M13-19 |
 | approve (`POST .../approve`) | `set_up_source`, step `approve` | P | M13-18 |
-| test (`POST .../test`) | `test_source`; for an `unconfirmed` one `set_up_source`, step `test` | D; P | M13-18 |
+| test (`POST .../test`) | `test_source`; for an `unconfirmed` one `set_up_source`, step `test` | D; P | M13-29; M13-18 |
+| check settings without storing them (`POST /api/sources/check`, new) | `check_source` | R | M13-28, M13-17 |
+| take an approval away (`POST .../unapprove`, new) | `unapprove_source` | D | M13-17 |
 | switch on (`POST .../enable`) | `set_up_source`, step `enable` | P | M13-18 |
 | switch off (`POST .../disable`) | `disable_source` | D | M13-17 |
 | sync now (`POST .../sync`) | `sync_source` | D | M13-17 |
 | remove (`DELETE /api/sources/{id}`) | `remove_source` | P | M13-25 |
 | the numbers for monitoring (`GET /metrics`) | `get_metrics` | R | M13-15 |
-| the list of requests, one of them, take one's own back | `list_requests`, `get_request`, `withdraw_request` | R, R, D | M13-18 |
+| the list of requests, one of them, take one's own back | `list_requests`, `get_request`, `withdraw_request` | R, R, D | M13-29 |
 | confirm or reject a request | none | **exception 1** | M13-18, M13-19 |
 
 One `set_up_source` holds all the steps that a new source needs, in the order credentials, approve, test, enable, so that a person confirms once for each source.
@@ -227,7 +229,7 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `... show NAME` | `get_source` | R | M13-15 |
 | `... bind NAME --digest --secret` | `set_up_source`, step `approve` | P | M13-18 |
 | `... unbind NAME` | `unapprove_source` | D | M13-17 |
-| `... dry-run NAME --sample --timeout` | `test_source`; `set_up_source`, step `test`; with both options | D; P | M13-18 |
+| `... dry-run NAME --sample --timeout` | `test_source`; `set_up_source`, step `test`; with both options | D; P | M13-29; M13-18 |
 | `... enable NAME` | `set_up_source`, step `enable` | P | M13-18 |
 | `brain.operations.gaps [SOURCE] --only-gaps --timeout-seconds` | `list_gaps` | R | M13-20 |
 | `brain.operations.retire list SOURCE --after --limit` | `list_collections` | R | M13-20 |
@@ -250,6 +252,17 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `brain.evaluation.embedding_main SET_DIR OUT_DIR` | none | **exception 4** | - |
 | `brain.api`, `brain.mcp`, `brain.worker`, `brain.worker.console`, `brain.operations`, the request runner | none | **exception 5** | - |
 
+### Work without a command
+
+Added 2026-12-24 (first reviews of PR #660): what an operator does today with other means than a command of the platform. The test cannot find it, so the list is kept by hand.
+
+| Work | Tool | Kind | Item |
+|---|---|---|---|
+| the list of extraction stalls (SQL in `docs/developer-commands.md`) | `list_stalls` | R | M13-20 |
+| backup and restore of the database, the bucket and the directory of credentials | none | **exception 6** | - |
+| the hash of one revision's extraction result, to look at its object in the bucket by hand (SQL there) | none: the work is in the bucket itself; `check_content_store` and `repair_content_store` do what the platform can do about it | - | M13-22 |
+| login users of the database, their passwords, and who is connected (SQL there) | none | part of **exception 3** | - |
+
 ### No action
 
 A closed list of what the test finds and an operator does not do: the page and its files (`GET /`, `GET /static/{name}`), `/healthz` of the operator app, `/healthz` and `/readyz` of the read API, `POST /mcp` itself, `brain.extraction.docling_child`, which the worker starts and never a person, and the option `--json` of every command, since every answer here is JSON. `scripts/` is for building the product, not for running it.
@@ -271,10 +284,11 @@ It refuses every call until the owner has chosen how callers sign in ("Caller au
 | 3 | `migrate upgrade`, `database_roles apply` | they need the password of the owner of all tables. A server that held it would make every limit between the processes worthless. A running server also has only the migrations that are applied already | both run by themselves with each installation and update (`migrate` in Compose, the job `migrate` in Kubernetes). `check_database_roles` tells over MCP when something differs |
 | 4 | the evaluation of an embedding model | it reads a directory with a test set and writes a report beside it, on the machine of whoever compares models, with the settings of a model that the platform does not use yet | the command, on that machine |
 | 5 | starting and stopping the processes | the endpoint is in one of them | Compose or Kubernetes |
+| 6 | backup and restore | the platform has no command for it: they are made with the tools of the database, the bucket and the volumes. A process that could make one would have to read everything there is, passwords' files included; one that could restore would overwrite the very records that say what a person has confirmed, and has to run while the platform stands still | the deployment's own tools; what belongs together is in `docs/developer-commands.md` |
 
 Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not commands. No tool changes them.
 
-**The test that keeps this true** (M13-15): it finds every module under `src/brain` that can be run, every subcommand and option of it, every route of the operator app and of the read API, and every action behind the console's catch-all routes, and looks each up in the table of the code (`operator_tools_policy.py`): a tool, one of the five exceptions, or "no action". Something that is in neither the table nor served, or in the table and not served, is red. Until M13-24 a line may say `planned` with its item; M13-24 takes that word out of the code.
+**The test that keeps this true** (M13-15): it finds every module under `src/brain` that can be run, every subcommand and option of it, every route of the operator app and of the read API, and every action behind the console's catch-all routes, and looks each up in the table of the code (`operator_tools_policy.py`): a tool, one of the exceptions 1 to 5, or "no action". Something that is in neither the table nor served, or in the table and not served, is red. Until M13-24 a line may say `planned` with its item; M13-24 takes that word out of the code.
 
 ## Which process does what, with which rights
 
@@ -295,7 +309,7 @@ Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not co
 
 - A row of `operator_requests` (M13-16): the steps, at most four, with their arguments; the source and the digest of its settings; who asked and over what; until when; the state; who confirmed; the result. The steps never change.
 - **States:** `waiting` (for a person, 24 hours), `queued` (24 hours), `running`, `done`, `failed` (with a fixed code), `rejected`, `withdrawn`. Shown as `expired` when the time is over, and as `lost` when the process that ran it has gone; neither counts for a limit any more.
-- **Routes** beside `/api/sources`, on the same listener with the same check: `GET /api/requests`, `GET /api/requests/{number}`, `POST /api/requests/{number}/confirm`, `/reject` and `/withdraw`. `confirm`, `reject` and the route that stores a credential are for the door `console` alone. The rest of the contract is in the work file of M13-18.
+- **Routes** beside `/api/sources`, on the same listener with the same check: `GET /api/requests`, `GET /api/requests/{number}`, `POST /api/requests/{number}/confirm`, `/reject` and `/withdraw`. `confirm`, `reject` and the route that stores a credential are for the door `console` alone. The rest of the contract is in the work file of M13-18, for M13-29 too.
 - **Nothing is stored that the console would refuse:** the settings of an `edit` pass the console's whole check, secret-like keys and credentials in an address included, before the request is made. A refusal stores nothing. A secret that somebody pasted where no check finds it stays in the row, as it would in the source's settings: it is changed at its source.
 - **What is confirmed is what was shown.** The page reads the request and the source in one snapshot and offers the confirmation only when the digest of the source's settings is that of the request. `confirm` carries the digest that the page showed. It has to equal the request's and, under the row lock, the source's of that moment; else `changed`. For an `edit` the lines that change are shown against the settings of that digest.
 - **The settings are compared again at every step,** under the row lock, before it does anything: `approve`, `test` and `enable`, also in a request that needs nobody.
@@ -335,21 +349,37 @@ In the order in which they give the owner something.
 |---|---|---|---|---|
 | M13-27 | #650 | core: what an MCP edge needs apart from the SDK moves out of `brain.mcp`, without a change of behaviour | yes | M10-8 |
 | M13-15 | #628 | operations: the endpoint, its token and identity, the reading tools, the table and its test | yes | M13-27, M10-8, M13-13 |
-| M13-23 | #636 | operations: the endpoint in Compose and Kubernetes | yes | M13-15 |
-| M13-20 | #633 | operations: `list_gaps`, `list_collections`, `get_collection`, `get_operator`, `check_database_roles` | yes | M13-15 |
+| M13-23 | #636 | infra: the endpoint in Compose and Kubernetes | yes | M13-15 |
+| M13-20 | #633 | operations: `list_gaps`, `list_stalls`, `list_collections`, `get_collection`, `get_operator`, `check_database_roles` | yes | M13-15 |
 | M13-16 | #629 | core: the table of requests and its states, and the mark `unconfirmed` | yes | M12-36 |
 | M13-26 | #647 | operations: the console's own `enable` and `test` take `expected_digest` (a gap on main today) | yes | M12-62, M13-12 |
-| M13-17 | #630 | operations: the tools that write at once, the limits, the records; the page that shows a draft before it switches it on | yes | M13-15, M13-16, M13-26 |
-| M13-18 | #631 | operations: requests, their routes, `set_up_source` with its four steps, and `test_source` | yes | M13-17 |
-| M13-19 | #632 | console: the page of requests, built against the exact JSON in the work file of M13-18, as M13-9 was before its API | yes | M13-17 |
-| M13-25 | #642 | operations: what else a person confirms: `edit_source`, `remove_source`, `retire_collection`, `reinstate_collection`, `change_operator` | yes | M13-18, M13-20 |
-| M13-21 | #634 | worker: reindex, index check, rebuild | yes | M13-18, M12-76 |
-| M13-22 | #635 | operations: the runner with its deployment, purge, bucket check, making the bucket | yes | M13-18 |
+| M13-28 | #662 | operations: what a person is shown before settings that nobody has confirmed are used: the mark goes, `review`, the page's dialog, `--digest`, the route `check` | yes | M13-16, M13-26 |
+| M13-17 | #630 | operations: the six tools that write at once, what a client may change, the limits, the records | yes | M13-28, M13-15 |
+| M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17 |
+| M13-18 | #631 | operations: a person confirms or rejects; `set_up_source` with its four steps; what the page is given. Its work file holds the contract | yes | M13-29 |
+| M13-19 | #632 | console: the page of requests, built against the exact JSON in the work file of M13-18, as M13-9 was before its API | yes | M13-28 |
+| M13-25 | #642 | operations: what else a person confirms: `edit_source`, `remove_source`, `retire_collection`, `reinstate_collection`, `change_operator`, with what the page shows for them | yes | M13-18, M13-19, M13-20 |
+| M13-21 | #634 | worker: reindex, index check, rebuild, with what the page shows for them | yes | M13-18, M13-19, M12-76 |
+| M13-22 | #635 | operations: the runner with its deployment, purge, bucket check, making the bucket, with what the page shows for them | yes | M13-18, M13-19 |
 | M13-24 | #637 | infra: end to end, hostile text, leaks, no `planned` left | yes | all of them |
 
-What the owner has after which item: reading over MCP in a deployment after M13-23, with gaps and collections after M13-20; adding, syncing and switching off after M13-17; a whole new source, credential included, after M13-18 and M13-19; everything after M13-24.
+What the owner has after which item:
 
-- The items of the lane `operations` are built one after another. M12-62 has the lane when this is written, so M13-15 waits for it. M13-27 has the lane `core` and waits for nothing.
+| After | Over MCP |
+|---|---|
+| M13-15, M13-23 | reading the sources, their runs and the numbers, in a deployment |
+| M13-20 | reading gaps, stalls, collections, an operator identity, the role check |
+| M13-26, M13-28 | nothing new; the console and the commands are ready for a second writer |
+| M13-17 | checking and adding a source, changing a draft, switching off, syncing, taking an approval away |
+| M13-29 | testing the connection of a source that a person has confirmed |
+| M13-18 and M13-19 | a whole new source, credential included, with one confirmation in the console |
+| M13-25 | changing and removing a confirmed source, retiring collections, operator identities |
+| M13-21, M13-22 | the index; the purge and the bucket |
+| M13-24 | everything, proved end to end |
+
+M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, each into two pull requests that can be read whole: M13-28 is the first part of M13-17 and M13-29 the first of M13-18.
+
+- The items of the lane `operations` are built one after another: M13-26, M13-15, M13-20, M13-28, M13-17, M13-29, M13-18, M13-25, M13-22. When M13-16 has merged before M13-15 or M13-20 can start, M13-28 goes first. Beside them: M13-23 (lane `infra`) with M13-20, and M13-19 (lane `console`) as soon as M13-28 has merged.
 - Each item has one pull request; the merge gate lets no second one through.
 - `migrations/` is held until a pull request has merged, so M13-16 and M12-75 are built one after the other, M12-75 first.
 - The work file of M13-18 is written before M13-19 starts; it holds the contract. Until the routes are there, the page shows no Requests.

@@ -2396,15 +2396,16 @@ depends = ["M13-27", "M10-8", "M13-13"]
 security_critical = true
 title = "feat(operations): the operator MCP server with its reading tools and the parity table"
 
-# Early, so that the reading tools can be used in a deployment. The runner's deployment is in M13-22.
+# Early, so that the reading tools can be used in a deployment. In `infra`, so that it is built beside
+# M13-20; deploy/ and the manifest tests are authorised. The runner's deployment is in M13-22.
 [[item]]
 key = "M13-23"
 issue = 636
-lane = "operations"
+lane = "infra"
 depends = ["M13-15"]
 security_critical = true
 shared = ["compose.yaml"]
-title = "feat(operations): the operator MCP server in Compose and the manifests"
+title = "feat(infra): the operator MCP server in Compose and the manifests"
 
 [[item]]
 key = "M13-20"
@@ -2412,7 +2413,7 @@ issue = 633
 lane = "operations"
 depends = ["M13-15"]
 security_critical = true
-title = "feat(operations): gaps, collections, an operator identity and the role check, read over the API and MCP"
+title = "feat(operations): gaps, stalls, collections, operator identity and role check over MCP"
 
 [[item]]
 key = "M13-16"
@@ -2423,7 +2424,7 @@ security_critical = true
 shared = ["migrations/"]
 title = "feat(core): operator requests that wait for a person's confirmation"
 
-# Rules (a) and (b). A gap on main today, between two operators; it has to be closed before M13-17.
+# Rules (a) and (b). A gap on main today, between two operators; it has to be closed before M13-28.
 [[item]]
 key = "M13-26"
 issue = 647
@@ -2432,19 +2433,37 @@ depends = ["M12-62", "M13-12"]
 security_critical = true
 title = "fix(operations): the console switches on and tests only the settings the page has"
 
+# Rules (a) and (b). It decides when a person has confirmed settings; before a client can write any.
+[[item]]
+key = "M13-28"
+issue = 662
+lane = "operations"
+depends = ["M13-16", "M13-26"]
+security_critical = true
+title = "feat(operations): a person is shown settings that nobody has confirmed before they are used"
+
 [[item]]
 key = "M13-17"
 issue = 630
 lane = "operations"
-depends = ["M13-15", "M13-16", "M13-26"]
+depends = ["M13-28", "M13-15"]
 security_critical = true
 title = "feat(operations): operator MCP tools that write without a confirmation"
+
+# Rules (a) and (b). What needs a person is refused until M13-18. The contract is in docs/work/M13-18.md.
+[[item]]
+key = "M13-29"
+issue = 663
+lane = "operations"
+depends = ["M13-17"]
+security_critical = true
+title = "feat(operations): requests over MCP are asked for, listed, withdrawn and carried out"
 
 [[item]]
 key = "M13-18"
 issue = 631
 lane = "operations"
-depends = ["M13-17"]
+depends = ["M13-29"]
 security_critical = true
 title = "feat(operations): requests over MCP that a person confirms, and setting up a source with them"
 
@@ -2453,7 +2472,7 @@ title = "feat(operations): requests over MCP that a person confirms, and setting
 key = "M13-19"
 issue = 632
 lane = "console"
-depends = ["M13-17"]
+depends = ["M13-28"]
 security_critical = true
 title = "feat(console): the page of waiting requests, with credential fields and confirmation"
 
@@ -2461,7 +2480,7 @@ title = "feat(console): the page of waiting requests, with credential fields and
 key = "M13-25"
 issue = 642
 lane = "operations"
-depends = ["M13-18", "M13-20"]
+depends = ["M13-18", "M13-19", "M13-20"]
 security_critical = true
 title = "feat(operations): what else a person confirms over MCP: edit, remove, retire, reinstate, operators"
 
@@ -2470,7 +2489,7 @@ title = "feat(operations): what else a person confirms over MCP: edit, remove, r
 key = "M13-21"
 issue = 634
 lane = "worker"
-depends = ["M13-18", "M12-76"]
+depends = ["M13-18", "M13-19", "M12-76"]
 security_critical = true
 shared = ["src/brain/worker/registry.py"]
 title = "feat(worker): reindex, index check and index rebuild as operator requests"
@@ -2479,7 +2498,7 @@ title = "feat(worker): reindex, index check and index rebuild as operator reques
 key = "M13-22"
 issue = 635
 lane = "operations"
-depends = ["M13-18"]
+depends = ["M13-18", "M13-19"]
 security_critical = true
 shared = ["compose.yaml"]
 title = "feat(operations): a request runner for the purge and the bucket, with its deployment"
