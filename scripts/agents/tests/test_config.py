@@ -149,7 +149,8 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # that must not depend on a hidden repository), and M08-24 (rule (a): which repositories a search asks about)
 # was added flagged. M12-54 (rule (b): which names are taken for a
 # credential, as M12-40) and M12-55 (rule (a): which pages an exclude rule covers) were added flagged the same day.
-# M12-59 (rule (a), as M12-55) and M12-57 (when a lock that guards a stored credential ends) were added
+# M12-59 (rule (a), as M12-55), M12-57 (when a lock that guards a stored credential ends), M12-62 (rule (b):
+# which stored credential a job reads) and M12-63 (rule (b): what is stored after a lock is lost) were added
 # flagged the same day. M12-56 (when a run ends, as M10-13), M12-58,
 # M12-60, M12-61 and M08-25 are not flagged.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
@@ -166,7 +167,7 @@ SECURITY_CRITICAL_FROM_M04 = {
     "M08-10", "M08-11", "M08-16", "M08-17", "M08-18", "M08-23", "M08-24", "M09-10", "M09-11", "M09-14", "M09-15", "M09-16", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M10-14", "M12-1", "M12-3", "M12-6", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
     "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M12-28", "M12-36", "M12-40", "M12-43",
-    "M12-47", "M12-48", "M12-49", "M12-50", "M12-53", "M12-54", "M12-55", "M12-57", "M12-59", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
+    "M12-47", "M12-48", "M12-49", "M12-50", "M12-53", "M12-54", "M12-55", "M12-57", "M12-59", "M12-62", "M12-63", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
     "M13-12", "M13-13",
 }
 

@@ -2023,13 +2023,31 @@ lane = "core"
 depends = ["M05-13"]
 title = "fix(core): a file over the caller's bound is no failure of the Git mirror"
 
-# No work file yet: it follows with a later pull request, after the list of lock holders (issue #590) and the
-# credential that is stored late (issue #589). Both sides of the connection together (docs/status.md, "Follow-ups").
+# Rule (b): its entries say whether a credential can reach the wrong address. First of three: M12-63, M12-62, M12-57.
+[[item]]
+key = "M12-63"
+issue = 590
+lane = "core"
+depends = []
+security_critical = true
+title = "test(core): what a lock holder still writes after its database session has ended"
+
+# Rule (b): which stored credential a job reads.
+[[item]]
+key = "M12-62"
+issue = 589
+lane = "operations"
+depends = ["M12-36"]
+shared = ["migrations/"]
+security_critical = true
+title = "fix(operations): a credential that is stored late never reaches another address"
+
+# When a lock ends that guards a stored credential or a deletion. After M12-63 and M12-62.
 [[item]]
 key = "M12-57"
 issue = 575
 lane = "core"
-depends = ["M12-56"]
+depends = ["M12-56", "M12-62", "M12-63"]
 security_critical = true
 title = "fix(core): the platform and the server notice a dead database connection within minutes"
 
