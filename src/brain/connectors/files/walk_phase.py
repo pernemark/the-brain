@@ -252,6 +252,7 @@ async def walk_page(
     stats = WalkStats()
     stop = await _walk(backend, config, max_bytes, known, page, cursor, budget, stats)
     page.incomplete = page.incomplete or stats.incomplete
+    page.partial = stats.partial
     return stop
 
 

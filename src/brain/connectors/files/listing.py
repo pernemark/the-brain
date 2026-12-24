@@ -15,6 +15,9 @@ for ids that collide across volumes an ``available`` entry wins over a ``skipped
 Before the walk the root guard runs (``root_guard``, ``docs/work/M04-8.md`` decision 6): an empty or
 untrusted root while the source's known items hold a live item fails the call, so reconcile
 deletes nothing; a view that cannot answer fails it too.
+
+The result is ``partial`` when the walk left out entries of an unknown number
+(``WalkStats.partial``, ``docs/work/M12-44.md``); what is listed is the same either way.
 """
 
 from __future__ import annotations
@@ -69,7 +72,8 @@ async def discover(
 ) -> Discovery:
     await root_guard.check(backend, known)
     items: dict[str, DiscoveredItem] = {}
-    async with aclosing(walk(backend, (), WalkStats())) as visits:
+    stats = WalkStats()
+    async with aclosing(walk(backend, (), stats)) as visits:
         async for visit in visits:
             item = await _discovered(backend, config, max_bytes, visit)
             if item is None:
@@ -78,4 +82,4 @@ async def discover(
             if listed is None or (listed.status == "skipped" and item.status == "available"):
                 items[item.ref.external_id] = item
     collection = DiscoveredCollection(COLLECTION_ID, config.name)
-    return Discovery([collection], list(items.values()))
+    return Discovery([collection], list(items.values()), partial=stats.partial)
