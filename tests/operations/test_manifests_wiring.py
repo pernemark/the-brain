@@ -27,7 +27,7 @@ from tests.operations.manifest_support import (
 
 README = (DEPLOY / "README.md").read_text()
 # Service -> the component behind it.
-SERVICES = {name: name for name in ("api", "console", "metrics", "tika", "zoekt")}
+SERVICES = {name: name for name in ("api", "mcp", "console", "metrics", "tika", "zoekt")}
 ADDRESSES = {"BRAIN_ZOEKT_URL": "zoekt", "BRAIN_TIKA_ENDPOINT": "tika"}
 
 
