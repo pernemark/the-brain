@@ -49,6 +49,9 @@ ERROR_CODES: dict[str, tuple[int, type[BackendError]]] = {
 }
 
 
+FACTS = ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_ctime_ns")
+
+
 class FaultyOs:
     """``os`` for ``local_access``: ``call`` (``getxattr`` or ``listxattr``) raises ``OSError``
     with ``code`` for the descriptor of the file ``target`` names; ``fstat`` can be changed on its
@@ -87,10 +90,7 @@ class FaultyOs:
         self.fstats += 1
         if self.fstats % 2:
             return status  # the first fstat of the node
-        facts = {
-            name: getattr(status, name)
-            for name in ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_ctime_ns")
-        }
+        facts = {name: getattr(status, name) for name in (*FACTS, "st_mtime_ns")}
         field, value = self.change
         facts[field] = value(facts[field])
         return SimpleNamespace(**facts)

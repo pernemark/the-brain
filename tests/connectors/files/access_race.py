@@ -15,11 +15,11 @@ from pathlib import Path
 import pytest
 
 from brain.connectors.files import local_access
-from tests.connectors.files.acl_support import acl, set_acl
+from tests.connectors.files.acl_support import ATTRIBUTE, acl, set_acl
 
 FIRST_GROUP, SECOND_GROUP = 5001, 5002  # synthetic: granted ``x`` by the named entry of an ACL
 MAX_STEPS = 200  # a read without a bound ends here
-_MAX_TRIES = 10_000_000
+_MAX_TRIES = 1_000_000
 
 
 def closed_to_others(group: int) -> bytes:
@@ -56,7 +56,8 @@ def give_acl(directory: Path, group: int) -> None:
 
 
 class Race:
-    """``step(n)`` right after the ``n``-th read (from 1) of the ACL value of ``directory``."""
+    """``step(n)`` right after the ``n``-th read (from 1) of the ACL value of ``directory``, and
+    ``before(n)`` right before it."""
 
     def __init__(
         self, monkeypatch: pytest.MonkeyPatch, directory: Path, step: Callable[[int], None]
@@ -64,17 +65,20 @@ class Race:
         self.reads = 0
         self.links: set[str] = set()  # ``/proc/self/fd/<n>`` of the descriptors it was read on
         self.step = step
+        self.before: Callable[[int], None] = quiet
         inode = os.stat(directory).st_ino
         real = local_access.get_attribute
 
         def get_attribute(link: str) -> bytes | None:
+            if os.stat(link).st_ino != inode:
+                return real(link)
+            self.reads += 1
+            self.links.add(link)
+            if self.reads > MAX_STEPS:
+                pytest.fail("a directory is read again without a bound")
+            self.before(self.reads)
             value = real(link)
-            if os.stat(link).st_ino == inode:
-                self.reads += 1
-                self.links.add(link)
-                if self.reads > MAX_STEPS:
-                    pytest.fail("a directory is read again without a bound")
-                self.step(self.reads)
+            self.step(self.reads)
             return value
 
         monkeypatch.setattr(local_access, "get_attribute", get_attribute)
@@ -84,6 +88,38 @@ class Race:
         self.links.clear()
         if step is not None:
             self.step = step
+
+
+def swap(race: Race, directory: Path, kind: str, times: int, stirred: bool = False) -> None:
+    """In the first ``times`` reads the directory has other access while its ACL value is read, and
+    its own again before the last ``fstat``: ``strip`` takes the ACL away (mode 0700), ``chown``
+    gives another owner and an ACL naming another group. ``stirred``: an entry follows each."""
+    status, own = os.stat(directory), os.getxattr(directory, ATTRIBUTE)
+
+    def there() -> None:
+        if kind == "strip":
+            set_acl(directory, acl(7, 0, 0))
+        else:
+            os.chown(directory, 1234, -1)
+            set_acl(directory, closed_to_others(SECOND_GROUP))
+
+    def back() -> None:
+        set_acl(directory, own)
+        if kind == "chown":
+            os.chown(directory, status.st_uid, -1)
+
+    def before(n: int) -> None:
+        if n <= times:
+            moves(directory, there)
+
+    def step(n: int) -> None:
+        if n <= times:
+            moves(directory, back)
+            if stirred:
+                stir(directory)
+
+    race.before = before
+    race.restart(step)
 
 
 def constant(directory: Path) -> Callable[[int], None]:
@@ -104,6 +140,16 @@ def once(action: Callable[[], None], at: int = 1) -> Callable[[int], None]:
 def alternating(directory: Path) -> Callable[[int], None]:
     """The ACL changes between two values in every read, always under the same mode bits."""
     return lambda n: give_acl(directory, SECOND_GROUP if n % 2 else FIRST_GROUP)
+
+
+def alternating_and_stirred(directory: Path) -> Callable[[int], None]:
+    """The same, with an entry made and removed after each change."""
+
+    def step(n: int) -> None:
+        give_acl(directory, SECOND_GROUP if n % 2 else FIRST_GROUP)
+        stir(directory)
+
+    return step
 
 
 def quiet(_n: int) -> None:

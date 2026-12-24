@@ -14,10 +14,10 @@ Every node is read on its own descriptor, never by path:
    ``follow_symlinks=True`` (the magic link resolves to the descriptor's own file); ``fstat``
    again, a changed device, inode, mode, owner or group being :class:`Vanished`, and for a file a
    changed ``ctime`` too. A directory's ``ctime`` also moves with every entry made or removed in
-   it, so a directory of which only that moved is read again, at most :data:`MAX_READS` times
-   (``docs/work/M04-23.md`` decisions 1 and 2); then the mount id from the descriptor's own
-   ``fdinfo`` (once per node, however often it is read; for a node below the root, the read that
-   step 2 compared with the root's, ``docs/work/M04-21.md``);
+   it, so a directory of which only that moved is read again, at most :data:`MAX_READS` times in
+   all (:func:`_read_settled`; ``docs/work/M04-23.md`` and its amendments); then the
+   mount id from the descriptor's own ``fdinfo`` (once per node, however often it is read; for a
+   node below the root, the read that step 2 compared with the root's, ``docs/work/M04-21.md``);
 4. the M04-6 re-lookup of every segment from the root descriptor, then the chain from ``/``
    opened again component-wise, each ``(st_dev, st_ino)`` equal to the one read (else
    :class:`Vanished`);
@@ -61,7 +61,7 @@ ACL_ATTRIBUTE = "system.posix_acl_access"
 # Decision 5: attributes of an access-control mechanism the evidence does not model.
 OTHER_MECHANISMS = frozenset({"system.nfs4_acl", "system.richacl", "security.NTACL", "user.NTACL"})
 MAX_ACL_BYTES = 65536
-MAX_READS = 4  # of one directory in one call, without a pause between them
+MAX_READS = 8  # of one directory in one call, without a pause between them
 _NONE = (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP)
 _DENIED = (errno.EACCES, errno.EPERM)
 
@@ -114,6 +114,11 @@ class _Reading:
     other_mechanism: bool
     still: bool  # the two agree on ``ctime`` too
 
+    def by_entries(self) -> bool:
+        """Whether the last change of the directory was an entry made, removed or renamed: that
+        sets both times to one value; ``chmod``, ``chown`` and an ACL change move ``ctime`` only."""
+        return self.status.st_mtime_ns == self.status.st_ctime_ns
+
     def facts(self) -> tuple[tuple[int, ...], bytes | None, bool]:
         return _lasting(self.status), self.acl, self.other_mechanism
 
@@ -136,15 +141,20 @@ def _read_once(fd: int, kind: str) -> _Reading:
 
 
 def _read_settled(fd: int, kind: str) -> _Reading:
-    """The read of the node that counts (``docs/work/M04-23.md`` decisions 1, 2 and 4).
+    """The read of the node that counts (``docs/work/M04-23.md`` decisions 1, 2 and 4, as amended
+    on 2026-12-24).
 
     A read during which the ``ctime`` stood still counts. For a file any other is
-    :class:`Vanished`. For a directory, a read during which only the ``ctime`` moved counts when the
-    read before it gave the same facts: an ACL may change under the same mode bits, and the moved
-    ``ctime`` is then the only sign of it. So the ACL returned was in force when it was read, in
-    this call, with the mode, owner and group returned; a change after that moment, as one after
-    the call, is seen by the next pass. When no read counts, the error is
-    :class:`BackendFailure`: the evidence is unknown, never what it was before.
+    :class:`Vanished`. For a directory, a read during which only the ``ctime`` moved counts when it
+    ended in entry activity (:meth:`_Reading.by_entries`) and the read directly before it did too,
+    with the same facts. Equal facts alone prove nothing: access swapped and swapped back inside
+    both reads gives the same mixture twice, but leaves the ``ctime`` alone moved. A read that
+    ended in such a change is never accepted and never compared with. When no read counts, the
+    error is :class:`BackendFailure`: the evidence is unknown, never what it was before.
+
+    Limit: access facts that change around the ACL value in two reads in a row, each time with
+    entry activity after them and before the last ``fstat``, can give a mixture. The next pass that
+    reads the directory undisturbed corrects it.
     """
     previous: _Reading | None = None
     for _ in range(MAX_READS):
@@ -153,6 +163,9 @@ def _read_settled(fd: int, kind: str) -> _Reading:
             return reading
         if kind != "directory":
             raise Vanished
+        if not reading.by_entries():
+            previous = None
+            continue
         if previous is not None and previous.facts() == reading.facts():
             return reading
         previous = reading
