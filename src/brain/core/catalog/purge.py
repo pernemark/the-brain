@@ -105,7 +105,7 @@ async def list_sources(conn: Conn, cutoff: datetime) -> list[PurgeSource]:
     return [PurgeSource(*row) for row in rows]
 
 
-async def count_due(conn: Conn, cutoff: datetime) -> dict[Class, int]:
+async def count_due(conn: Conn, cutoff: datetime) -> dict[str, int]:
     """How many items of each class are due."""
     async with conn.transaction():
         rows = await (await conn.execute(_COUNT.encode(), {"cutoff": cutoff})).fetchall()

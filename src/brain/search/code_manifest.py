@@ -164,8 +164,9 @@ async def is_newest(
 
 
 async def hold_source(conn: Conn, source_id: UUID) -> bool:
-    """In the caller's transaction: hold the enabled source against its purge (M12-6) until the
-    transaction ends. False when it is gone or disabled."""
+    """In the caller's transaction: hold the row of the enabled source until the transaction ends.
+    False when it is gone or disabled. The purge (M12-6) does not wait for this row but for the
+    source's code lock."""
     cursor = await conn.execute(
         "SELECT 1 FROM sources WHERE id = %s AND enabled FOR KEY SHARE", (source_id,)
     )
