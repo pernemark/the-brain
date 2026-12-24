@@ -175,8 +175,9 @@ async def test_every_value_equals_the_count_of_the_seeded_rows(db_url: str, acon
     found = exported(await scrape(db_url, aconn))
     duration = found.pop((cm.SCRAPE_DURATION, frozenset()))
     assert 0 <= duration < 10
-    # The ingestion families (M12-2) and the fetched bytes (M12-21) have their own suites.
-    own = ("brain_ingestion_", "brain_sync_fetched_")
+    # The ingestion families (M12-2), the fetched bytes (M12-21) and the purge (M12-24) have their
+    # own suites.
+    own = ("brain_ingestion_", "brain_sync_fetched_", "brain_purge_")
     found = {k: v for k, v in found.items() if not k[0].startswith(own)}
     assert found == expected(ids)
 
@@ -209,7 +210,7 @@ async def test_the_absent_families_are_absent(db_url: str, aconn: AConn) -> None
 
 async def test_an_empty_catalog_has_no_job_or_run_samples(db_url: str, aconn: AConn) -> None:
     families = parse(await scrape(db_url, aconn))
-    assert set(families) == {cm.SCRAPE_DURATION}
+    assert set(families) == {cm.SCRAPE_DURATION, "brain_purge_policy_set"}
 
 
 async def test_last_success_is_the_most_recently_started_successful_run(

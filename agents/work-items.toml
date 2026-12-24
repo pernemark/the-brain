@@ -1721,7 +1721,7 @@ lane = "core"
 depends = ["M12-29"]
 title = "feat(core): check the bucket against the content ledger"
 
-# From the PR #489 reviews: a flaky purge test and two tests M12-6 lacks. M12-24 changes purge.py first.
+# From the PR #489 reviews: a flaky purge test, and tests that M12-6 and M12-24 lack. M12-24 changes purge.py first.
 [[item]]
 key = "M12-33"
 issue = 505
