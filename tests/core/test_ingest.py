@@ -167,14 +167,19 @@ async def test_a_connector_read_ahead_of_the_platform_clock_does_not_outlive_a_f
 
 
 async def test_a_stale_read_is_stored_not_current_and_counted(rig: Rig) -> None:
+    """The read lacks the group of the earlier grant, so the item is hidden (M12-28 decision 6)."""
     rig.add("a", b"one", "g")
     await rig.sync()
     rig.backend.change("a", b"two")
     rig.backend.set_permissions("a", [rig.principal("h")])
     rig.connector.read_at["a"] = read_clock(rig.clock) - timedelta(hours=2)  # older than the grant
     await rig.sync()
-    assert [row[0] for row in await rig.evidence_rows("a")] == ["known", "known"]  # stored
-    assert await rig.current_evidence("a") == ("known", [rig.principal("g")])  # the old grant stays
+    assert [row[:2] for row in await rig.evidence_rows("a")] == [
+        ("known", [rig.principal("h")]),  # stored
+        ("known", [rig.principal("g")]),
+        ("unknown", []),
+    ]
+    assert await rig.current_evidence("a") == ("unknown", [])
     assert (await rig.runs())[-1][2]["evidence_not_current"] == 1
 
 
