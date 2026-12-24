@@ -103,7 +103,7 @@ async def test_a_dry_run_then_a_run_as_text(world: PurgeWorld) -> None:
     assert CANARY not in done + log
     for event in ("purge_started", "purge_source", "purge_finished"):
         assert event in log
-    assert await world.traces() == []
+    assert await world.traces() == ["sources.name"]  # set above, and the operator's own word
 
 
 async def test_json(world: PurgeWorld) -> None:

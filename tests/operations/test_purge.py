@@ -175,10 +175,15 @@ async def test_nothing_of_the_item_is_left(world: PurgeWorld, how: str) -> None:
     assert len([key for key in await world.traces() if key.startswith("sha256/")]) == 2
     assert await world.documents_of(A_ONE)
     assert await columns_holding(world.url, A_ONE) >= KEPT_COLUMNS
+    asset = await world.id_of(A_ONE)
+    facts = ("asset_revisions", "permission_evidence", "coverage_items")
+    of_it = "SELECT count(*) > 0 FROM {} WHERE asset_id = %s"
+    assert [await world.rows(of_it.format(name), asset) for name in facts] == [[(True,)]] * 3
     await cut(world, how, A_ONE)
     await world.expire()
     await world.clean()
     assert await world.traces() == []
+    assert [await world.rows(of_it.format(name), asset) for name in facts] == [[(False,)]] * 3
     left = await columns_holding(world.url, A_ONE)
     assert left == (set() if how == "removed" else KEPT_COLUMNS)
 
