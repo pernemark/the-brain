@@ -1172,6 +1172,14 @@ depends = ["M08-22"]
 security_critical = true
 title = "fix(search): Zoekt is asked only about repositories the caller may read"
 
+# Measures only; decides whether the snapshot in the repository's name is worth an item.
+[[item]]
+key = "M08-25"
+issue = 586
+lane = "search"
+depends = ["M08-23"]
+title = "test(search): what the snapshot atoms cost in Zoekt"
+
 # ---- M09 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1912,12 +1920,12 @@ depends = ["M04-5"]
 security_critical = true
 title = "fix(connector/web): an exclude rule without a port covers every port"
 
-# Rule (a): when a page stops being public. Same lane as M12-47 and M12-53, after both.
+# Rule (a): when a page stops being public. Same lane as M12-47, M12-53 and M12-59, after them.
 [[item]]
 key = "M12-48"
 issue = 549
 lane = "connector/web"
-depends = ["M12-47", "M12-53"]
+depends = ["M12-47", "M12-53", "M12-59"]
 security_critical = true
 title = "fix(connector/web): a page that now redirects to a refused address goes with the pass that sees it"
 
@@ -1998,6 +2006,40 @@ issue = 577
 lane = "infra"
 depends = ["M12-39"]
 title = "ci: tests take their database from a template, and the shards are balanced again"
+
+# Rule (a): which pages an exclude rule covers. From the PR #578 Security review; directly after M12-53.
+[[item]]
+key = "M12-59"
+issue = 584
+lane = "connector/web"
+depends = ["M12-53"]
+security_critical = true
+title = "fix(connector/web): two more spellings of an excluded page"
+
+[[item]]
+key = "M12-61"
+issue = 582
+lane = "core"
+depends = ["M05-13"]
+title = "fix(core): a file over the caller's bound is no failure of the Git mirror"
+
+# No work file yet: it follows with a later pull request, after the list of lock holders (issue #590) and the
+# credential that is stored late (issue #589). Both sides of the connection together (docs/status.md, "Follow-ups").
+[[item]]
+key = "M12-57"
+issue = 575
+lane = "core"
+depends = ["M12-56"]
+security_critical = true
+title = "fix(core): the platform and the server notice a dead database connection within minutes"
+
+# Low priority.
+[[item]]
+key = "M12-60"
+issue = 585
+lane = "core"
+depends = ["M12-46", "M12-51"]
+title = "fix(core): a stopping worker takes no new job, and two weak tests"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 

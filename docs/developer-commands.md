@@ -294,12 +294,15 @@ the worker does not start (the message names `BRAIN_DATABASE_POOL_MAX` when the 
 started before and does not any more. Set `BRAIN_DATABASE_POOL_MAX` to at least `2 * (BRAIN_WORKER_CONCURRENCY + 1)` (so at
 least 4) or lower the concurrency; the defaults (10 and 1) fit.
 
-- One source has one running `sync` or `reconcile` at a time; its extraction and other jobs are not held.
+- In one worker process a source has one running `sync` or `reconcile` at a time; its extraction and other jobs are not held. Two
+  worker processes can run two of them at once. That is safe (their writes wait for each other), but a web source then gets two
+  requests at a time. Where that matters, run one worker and raise `BRAIN_WORKER_CONCURRENCY`.
 - A `reconcile` that has been due for an hour goes before further syncs of its source: they wait until it has run. Before that
   the syncs go on.
 - Two long syncs still hold up the sync of a third source (with the default of 1). Raising `BRAIN_WORKER_CONCURRENCY` is what
   helps then; its price is memory, since each further handler can be an extraction (`docs/work/M07-5.md`).
-- Web sources on one host take turns, request by request, so their passes take longer than one alone.
+- Web sources on one host take turns, request by request, so their passes take longer than one alone. This too holds in one
+  worker process.
 
 The `pool_too_small` message names `BRAIN_DATABASE_POOL_MAX` or `BRAIN_WORKER_CONCURRENCY`; the `fetch_ca_file` message names
 `BRAIN_FETCH_CA_FILE` only, never the path, the file's content or the TLS library's text.
