@@ -219,12 +219,13 @@ paths = [
   "tests/operations/test_purge_stopped.py",
 ]
 
-# The operator operations without two purge files (about 355 to 525 s), and two SMB files. A new file
-# of operations lands here.
+# The operator operations without two purge files (about 355 to 525 s). A new file of operations
+# lands here.
 [[shard]]
 slug = "oper"
 paths = [
   "tests/operations",
+  # Two SMB files (M12-43): `conn` is nearly full.
   "tests/connectors/files/test_smb_busy.py",
   "tests/connectors/files/test_smb_busy_engine.py",
 ]
