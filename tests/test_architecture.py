@@ -1855,7 +1855,6 @@ FORBIDDEN: dict[str, frozenset[str]] = {
 FORBIDDEN_ATTRIBUTES = frozenset(
     {"decide", "visible", "visible_until", "facts_for", "matches", "terms_for", "remaining"}
 )
-CALLER_PACKAGES = ("search", "api", "mcp", "relationships", "operations")
 
 
 def bindings(tree: ast.AST, package: str) -> dict[str, str]:
@@ -5649,6 +5648,9 @@ ALLOWED = {
         "class Search:\n    def visible(self):\n        return self.matches\n"
     ),
 }
+
+
+CALLER_PACKAGES = tuple(sorted(ALL_PACKAGES - set(ENTRY_POINT_ALLOWED)))
 
 
 @pytest.mark.parametrize("package", CALLER_PACKAGES)
