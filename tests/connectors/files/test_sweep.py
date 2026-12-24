@@ -162,7 +162,8 @@ async def test_an_item_listed_skipped_stays_while_its_id_is_at_its_path(
     root: Path, clock: Clock
 ) -> None:
     """A ``meta:`` item (``discover`` listed it ``skipped``) whose entry is a directory or has two
-    links is kept, as reconcile keeps it; with another id at its path it is deleted."""
+    links is kept, as reconcile keeps it, and reported once with unknown evidence
+    (``docs/work/M04-24.md`` decision 4); with another id at its path it is deleted."""
     os.mkdir(root / "dir")
     write(root, "two-links")
     os.link(root / "two-links", root / "second")
@@ -171,8 +172,13 @@ async def test_an_item_listed_skipped_stays_while_its_id_is_at_its_path(
     for name in ("dir", "two-links"):
         view.put(KnownItem(file_id(root / name), name, False, "meta:1:2:3", None))
     view.put(KnownItem("fid:1", "second", False, "meta:1:2:3", None))
-    found = await Passes(src, clock).run()
-    assert [(c.kind, c.external_id) for c in found] == [("deleted", "fid:1")]
+    passes = Passes(src, clock)
+    found = await passes.run()
+    assert sorted((c.kind, c.external_id) for c in found) == [
+        *sorted(("changed", file_id(root / name)) for name in ("dir", "two-links")),
+        ("deleted", "fid:1"),
+    ]
+    assert await passes.run() == []
 
 
 async def test_a_backend_failure_in_the_sweep_fails_the_call(
