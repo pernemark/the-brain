@@ -1,0 +1,114 @@
+# Run in this order, before the processes (deploy/README.md). A Job cannot be changed: delete it
+# before an upgrade applies the new one.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: migrate}
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: migrate}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: upgrade
+          image: brain:set-your-tag
+          args: [python, -m, brain.core.migrate, upgrade]
+          envFrom:
+            - configMapRef: {name: brain-database}
+            - configMapRef: {name: brain-migrate}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: secrets, mountPath: /run/secrets, readOnly: true}
+      containers:
+        - name: apply
+          image: brain:set-your-tag
+          args: [python, -m, brain.operations.database_roles, apply]
+          envFrom:
+            - configMapRef: {name: brain-database}
+            - configMapRef: {name: brain-migrate}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: secrets, mountPath: /run/secrets, readOnly: true}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: brain-database-owner
+                  items: [{key: database_password, path: database_password}]
+              - secret:
+                  name: brain-ca
+                  items: [{key: database_ca.pem, path: database_ca.pem}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: prepare-store
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: store}
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: prepare-store}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: ensure-bucket
+          image: brain:set-your-tag
+          args: [python, -m, brain.core.s3_content_store, ensure-bucket]
+          envFrom:
+            - configMapRef: {name: brain-store}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: secrets, mountPath: /run/secrets, readOnly: true}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: brain-store-writer
+                  items:
+                    - {key: content_store_access_key, path: content_store_access_key}
+                    - {key: content_store_secret_key, path: content_store_secret_key}

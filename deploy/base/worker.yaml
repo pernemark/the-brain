@@ -1,0 +1,116 @@
+# The worker: one replica, never two at once. It has no listener.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: processes}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: worker}
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: worker}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      # The worker lets running jobs finish and has no bound of its own for that. A job that still
+      # runs after this is killed, and runs again when its lease has expired.
+      terminationGracePeriodSeconds: 600
+      initContainers:
+        - name: spool-directory
+          image: brain:set-your-tag
+          args: [/bin/sh, /etc/shared-directory/shared-directory.sh, /data/spool/requests]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: zoekt-spool, mountPath: /data/spool}
+            - {name: shared-directory, mountPath: /etc/shared-directory, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: worker
+          image: brain:set-your-tag
+          args: [python, -m, brain.worker]
+          envFrom:
+            - configMapRef: {name: brain-database}
+            - configMapRef: {name: brain-store}
+            - configMapRef: {name: brain-search}
+            - configMapRef: {name: brain-sources}
+            - configMapRef: {name: brain-worker}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            # At least 1536 MiB with BRAIN_WORKER_CONCURRENCY 1, and 1400 MiB for each further
+            # handler (the extra runner for syncs is not one).
+            requests: {cpu: 250m, memory: 1536Mi}
+            limits: {memory: 1536Mi}
+          startupProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import sys; a = open('/proc/1/cmdline', 'rb').read().split(bytes(1)); sys.exit(a[1:3] != [b'-m', b'brain.worker'])"
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import sys; a = open('/proc/1/cmdline', 'rb').read().split(bytes(1)); sys.exit(a[1:3] != [b'-m', b'brain.worker'])"
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: secrets, mountPath: /run/secrets, readOnly: true}
+            - {name: git-mirrors, mountPath: /data/git-mirrors}
+            - {name: source-credentials, mountPath: /data/source-credentials, readOnly: true}
+            - {name: zoekt-spool, mountPath: /data/spool}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+        - name: shared-directory
+          configMap: {name: shared-directory}
+        - name: git-mirrors
+          persistentVolumeClaim: {claimName: git-mirrors}
+        - name: source-credentials
+          persistentVolumeClaim: {claimName: source-credentials}
+        - name: zoekt-spool
+          persistentVolumeClaim: {claimName: zoekt-spool}
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: brain-database-worker
+                  items: [{key: database_password, path: database_password}]
+              - secret:
+                  name: brain-store-writer
+                  items:
+                    - {key: content_store_access_key, path: content_store_access_key}
+                    - {key: content_store_secret_key, path: content_store_secret_key}
+              - secret:
+                  name: brain-search-writer
+                  items: [{key: search_password, path: search_password}]
+              - secret:
+                  name: brain-ca
+                  items:
+                    - {key: database_ca.pem, path: database_ca.pem}
+                    - {key: search_ca.pem, path: search_ca.pem}
+              - secret: {name: brain-embeddings, optional: true}
+              - secret: {name: brain-source-secrets, optional: true}

@@ -1,0 +1,13 @@
+# The indexer's script as a ConfigMap for deploy/base (M12-11): Kustomize takes no file from outside
+# its root, but it takes another kustomization. The script itself stays the one that Compose runs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: zoekt-indexer
+    files:
+      - indexer.sh
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    app.kubernetes.io/name: brain
+    brain.example/phase: setup
