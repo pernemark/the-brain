@@ -141,12 +141,16 @@ def upgrade(directory: Path, conninfo: str = "", **connect_kwargs: Any) -> list[
                 conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m brain.core.migrate")
-    sub = parser.add_subparsers(dest="command", required=True)
+def parser() -> argparse.ArgumentParser:
+    made = argparse.ArgumentParser(prog="python -m brain.core.migrate")
+    sub = made.add_subparsers(dest="command", required=True)
     up = sub.add_parser("upgrade", help="apply pending migrations")
     up.add_argument("--dir", type=Path, default=None, help="migrations directory")
-    args = parser.parse_args(argv)
+    return made
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parser().parse_args(argv)
     try:
         settings = Settings()
         applied = upgrade(args.dir or settings.migrations_dir, **connection_kwargs(settings))
