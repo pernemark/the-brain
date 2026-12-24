@@ -66,7 +66,7 @@ LINES = lines("one", "two")
         pytest.param(
             _sections(),
             ["section=1", "section=1", "section=1.1", "section=1.1"],
-            [0, 8, 33, 39],
+            [0, 8, 34, 40],
             "Orders\n\nEach order_id is unique.\n\nKeys\n\nColumns\nname\ttype\nid\tuuid",
             ["Orders", "Keys"],
             id="sections",
