@@ -21,6 +21,7 @@ DOCUMENTED = [
     "MAX_TABLE_CELLS",
     "PART_FAILURE_REASONS",
     "Anchor",
+    "Blobs",
     "Document",
     "DocumentDecodeError",
     "DocumentTooLarge",
@@ -60,6 +61,7 @@ DOCUMENTED = [
     "run",
     "section_paths",
     "stands_at",
+    "text_for",
 ]
 
 
