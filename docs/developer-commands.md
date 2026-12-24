@@ -103,8 +103,14 @@ BRAIN_UID=$(id -u) docker compose up -d --wait && curl -fsS localhost:8000/ready
 Blobs (the copies of what sources hold) are stored content-addressed in an S3-compatible bucket (`brain.core.content_store`,
 adapter `brain.core.s3_content_store`, in-memory `brain.testing.fake_content_store`). The object key is `sha256/<aa>/<hash>`
 (lower-case hex SHA-256 of the bytes), so a blob never changes, and `content_objects` (migration `0004`) has one row per blob.
-`ContentStore` has `put`, `get`, `exists` and `delete`; `get` checks the hash of what it read. Nothing calls `delete` yet:
-purging is an owner retention decision (spec D13).
+`ContentStore` has `put`, `get`, `exists` and `delete`; `get` checks the hash of what it read. Only the purge of
+unused blobs calls `delete` (`brain.core.content_purge`, M12-29), and no command or process runs that purge yet: purging is an owner
+retention decision (spec D13).
+
+`content_objects.stored_at` is the time of the last `put` (since migration `0024`). A `put` sets it on an existing row and commits,
+writes the object, then inserts the row or sets it again. The purge deletes a blob only when no revision and no extraction record
+refers to it and its `stored_at` is at least 24 hours old, holding the ledger row's lock from the check to the commit, so a `put` of
+the same bytes either makes the blob too young or waits and writes it again. A `delete` is one request and is not sent again.
 
 Settings: `BRAIN_CONTENT_STORE_ENDPOINT` (default `http://127.0.0.1:8333`; Compose sets `http://s3:8333`), `BRAIN_CONTENT_STORE_BUCKET`
 (default `brain-content`) and `BRAIN_CONTENT_STORE_REGION` (default `us-east-1`). The credentials are only the secret files
@@ -1225,7 +1231,7 @@ HTTP request) and `ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963` 
 tags, this tag is one build's timestamp and commit and does not move). Docker Hub is anonymous and rate-limited per address: a `429` on a pull means wait, not that the image is gone.
 
 **Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 384 MiB, `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
-`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 384 MiB, `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 6784 MiB (the one-shots: `s3-init` 128 MiB, `migrate` and `operator-identity` 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
+`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 1536 MiB (it parses Office files in a child process that may use up to 768 MiB; the other 768 MiB covers one answer being decoded at a time, as with the default `BRAIN_WORKER_CONCURRENCY` of 1, so raise the limit with it, M07-5), `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 7936 MiB (the one-shots: `s3-init` 128 MiB, `migrate` and `operator-identity` 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
 `docker stats --no-stream` after a run shows the peak against each limit. `check-compose-services.sh` (needs `jq`; `test-check-compose-services.sh` runs it on synthetic JSON without Docker) fails, naming the service and the rule
 and never a value, when any service has an image without an exact version tag or digest (`latest`, `main`, `3` and `3.2` are floating; `postgres`, `chrislusf/seaweedfs` and `quay.io/samba.org/samba-server` are exact at two numbers,
 listed in the script), a published port not on `127.0.0.1`, `privileged`, `volumes_from`, `devices`, a `host`, `service:` or `container:` value of `pid`, `ipc`, `network_mode`, `userns_mode`, `uts` or `cgroup`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under

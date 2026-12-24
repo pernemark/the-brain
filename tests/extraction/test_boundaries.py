@@ -18,7 +18,7 @@ from tests.test_architecture import IO_MODULES, under
 
 PACKAGE = "brain.extraction"
 ROOT = Path(__file__).resolve().parents[2] / "src" / "brain" / "extraction"
-ASYNCIO_MODULES = ("extractor_guard.py", "fake_extractor.py", "slices.py")
+ASYNCIO_MODULES = ("docling_extractor.py", "extractor_guard.py", "fake_extractor.py", "slices.py")
 FORBIDDEN_CALLS = ("open", "print", "input", "eval", "exec", "compile")
 DYNAMIC_IMPORTS = ("__import__", "import_module")
 ALLOWED_BRAIN = (
@@ -45,8 +45,13 @@ IO_ALLOWED: dict[str, tuple[str, ...]] = {
     ),
     "extraction_store.py": ("psycopg",),
     "extraction_stalls.py": ("psycopg",),
+    "extraction_purge.py": ("psycopg",),  # M12-29: it deletes records, never a blob
     # M07-4: the one module that talks to the Tika service.
     "tika_extractor.py": ("httpx", "logging", "brain.core.library_logs.quiet_library_logs"),
+    # M07-5: the child that parses Office files, and the limits it puts on itself.
+    "docling_child.py": ("os", "io", "docling", "docling_core", "PIL"),
+    "docling_extractor.py": ("os", "signal"),  # to kill the child's process group
+    "docling_sandbox.py": ("os", "socket"),
     "records.py": (
         "psycopg",
         "brain.core.content_store.BlobNotFound",
@@ -302,6 +307,9 @@ def test_the_failure_names_the_line(tmp_path: Path) -> None:
         ("records.py", "from brain.core.content_store import hash_bytes\n", True),
         ("records.py", "from brain.core.engine_env import Env\n", False),
         ("extraction_store.py", "import os\n", False),
+        ("extraction_purge.py", "import psycopg\n", True),
+        ("extraction_purge.py", "from brain.core.content_store import ContentStore\n", False),
+        ("extraction_purge.py", "from brain.permissions import evaluator\n", False),
     ],
 )
 def test_each_io_module_has_its_own_allowance(
@@ -330,7 +338,11 @@ def test_asyncio_is_imported_by_no_other_real_module() -> None:
 
 
 # M07-4 decision 1: the only module that may import each of these.
-PARSER_OR_NETWORK_OWNERS = {"tika_xhtml.py": "defusedxml", "tika_extractor.py": "httpx"}
+PARSER_OR_NETWORK_OWNERS = {
+    "tika_xhtml.py": "defusedxml",
+    "tika_extractor.py": "httpx",
+    "docling_sandbox.py": "socket",  # M07-5: it only refuses connections
+}
 
 
 def test_no_module_imports_an_html_or_xml_parser_or_the_network() -> None:
@@ -354,3 +366,24 @@ def test_no_module_imports_an_html_or_xml_parser_or_the_network() -> None:
         and not under(name, PARSER_OR_NETWORK_OWNERS.get(path.name, "-"))
     ]
     assert found == []
+
+
+def test_only_the_child_imports_docling_and_only_its_adapter_starts_a_process() -> None:
+    """M07-5 criterion 13, over all of ``src/brain``."""
+    libraries = ("docling", "docling_core", "docx", "pptx", "openpyxl")
+    importers, starters = set(), set()
+    for path in ROOT.parent.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if any(
+            name and under(name, library)
+            for name, _ in imported_names(tree)
+            for library in libraries
+        ):
+            importers.add(path.relative_to(ROOT.parent).as_posix())
+        if path.parent == ROOT and any(
+            isinstance(node, ast.Call) and called(node).startswith("create_subprocess")
+            for node in ast.walk(tree)
+        ):
+            starters.add(path.name)
+    assert importers == {"extraction/docling_child.py"}
+    assert starters == {"docling_extractor.py"}

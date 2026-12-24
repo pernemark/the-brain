@@ -6,17 +6,21 @@ Skips locally and fails in CI when the variables are missing. The contract itsel
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import secrets
 import traceback
+from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import httpx
+import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 
 from brain.api.app import create_app
-from brain.core.content_store import ContentStoreUnavailable
+from brain.core.content_store import ContentStoreUnavailable, hash_bytes
 from brain.core.health import run_checks
 from brain.core.s3_content_store import S3ContentStore, content_store_check
 from brain.core.s3_content_store import main as s3_main
@@ -106,12 +110,31 @@ async def test_a_ledger_failure_after_the_object_is_written_is_retried_by_the_ne
     s3_env: S3Env, migrated_database_url: str
 ) -> None:
     data = secrets.token_bytes(32)
+    opened = 0
+
+    @contextlib.asynccontextmanager
+    async def down_after_the_object() -> AsyncIterator[psycopg.AsyncConnection[Any]]:
+        nonlocal opened
+        opened += 1
+        async with (provider(migrated_database_url) if opened == 1 else broken_database)() as conn:
+            yield conn
+
     with pytest.raises(RuntimeError):
-        await S3ContentStore(s3_env.settings, broken_database).put(data, "text/plain")
+        await S3ContentStore(s3_env.settings, down_after_the_object).put(data, "text/plain")
+    content_hash = hash_bytes(data)
+    assert len(s3_env.backdoor.keys(content_hash)) == 1
+    assert await ledger_rows(migrated_database_url, content_hash) == []
     store = S3ContentStore(s3_env.settings, provider(migrated_database_url))
     ref = await store.put(data, "text/plain")
     assert len(await ledger_rows(migrated_database_url, ref.content_hash)) == 1
     assert len(s3_env.backdoor.keys(ref.content_hash)) == 1
+
+
+async def test_no_object_is_written_while_the_ledger_is_down(s3_env: S3Env) -> None:
+    data = secrets.token_bytes(32)
+    with pytest.raises(RuntimeError):
+        await S3ContentStore(s3_env.settings, broken_database).put(data, "text/plain")
+    assert s3_env.backdoor.keys(hash_bytes(data)) == []
 
 
 def test_ensure_bucket_command_creates_the_bucket(

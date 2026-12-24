@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from brain.config import Settings
+from brain.extraction.docling_extractor import DoclingExtractor
 from brain.extraction.extractor import Extractor, Extractors
 from brain.extraction.html_extractor import HtmlExtractor
 from brain.extraction.markdown_extractor import MarkdownExtractor
@@ -18,6 +19,7 @@ def production_extractors(settings: Settings) -> Extractors:
         CodeExtractor(),
         MarkdownExtractor(),
         HtmlExtractor(),
+        DoclingExtractor(),
     ]
     if settings.tika_endpoint is not None:
         adapters.append(TikaExtractor(settings.tika_endpoint))
