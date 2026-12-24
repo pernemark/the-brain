@@ -24,8 +24,9 @@ from brain.extraction.records import Blobs
 
 READS_MAX: Final = 2
 """Reads of one process that hold a connection and load content at once."""
-MAX_READ_BYTES: Final = 4 * 1024 * 1024
-"""The largest source or result blob that a read loads."""
+MAX_READ_BYTES: Final = 1024 * 1024
+"""The largest source or result blob that a read loads. Decoding needs up to about 70 times as much
+memory (the work file's amendment): raise it only with a new measurement."""
 
 _log = logging.getLogger("brain.api.read_store")
 

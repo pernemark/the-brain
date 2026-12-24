@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import subprocess
+import sys
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -23,7 +26,8 @@ from brain.api.read_store import MAX_READ_BYTES, READS_MAX, ReadOnlyStore, Store
 from brain.config import Settings
 from brain.core.content_store import ContentStoreUnavailable
 from brain.core.s3_content_store import S3ContentStore
-from brain.extraction import excerpts, records
+from brain.extraction import Document, Element, SheetAnchor, encode, excerpts, records
+from brain.extraction.result import ExtractionResult
 from brain.testing.fake_identity import FakeMappingProvider
 from tests.api.item_support import (
     FAKE,
@@ -43,6 +47,7 @@ from tests.extraction.adapter_support import Turns
 
 pytestmark = pytest.mark.anyio
 
+ROOT = Path(__file__).parents[2]
 HOLD_BOUND = 60.0  # seconds, of the tests that move the clock on
 MARGIN = 3.0  # seconds a loaded machine may take beyond a wait
 
@@ -309,17 +314,19 @@ async def test_a_failure_nobody_waits_for_is_not_logged(caplog: pytest.LogCaptur
 
 
 class Decoding:
-    """The decoding of stored documents, each held in its thread until ``release``. The wait is
-    bounded, so a decoding on the event loop fails the test instead of hanging it."""
+    """The decoding of documents and of source texts, each held in its thread until ``release``.
+    The wait is bounded, so a decoding on the event loop fails the test instead of hanging it."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.release = threading.Event()
         self.started = self.inside = self.peak = 0
-        lock = threading.Lock()
-        real = excerpts._stored_excerpt
+        self.lock = threading.Lock()
+        for name in ("_stored_excerpt", "_source_excerpt"):
+            monkeypatch.setattr(excerpts, name, self.holding(getattr(excerpts, name)))
 
+    def holding(self, real: Callable[..., Any]) -> Callable[..., Any]:
         def held(*args: Any, **kwargs: Any) -> Any:
-            with lock:
+            with self.lock:
                 self.started += 1
                 self.inside += 1
                 self.peak = max(self.peak, self.inside)
@@ -327,44 +334,37 @@ class Decoding:
                 self.release.wait(20)
                 return real(*args, **kwargs)
             finally:
-                with lock:
+                with self.lock:
                     self.inside -= 1
 
-        monkeypatch.setattr(excerpts, "_stored_excerpt", held)
+        return held
 
 
 async def one_document(w: ItemWorld) -> Item:
     return await w.item("doc", fake("layout lines", "at lines=1", "text one"), FAKE, extract=True)
 
 
-async def test_two_documents_are_never_decoded_at_once(
-    db_url: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("first", ["document", "text"])
+@pytest.mark.parametrize("second", ["document", "text"])
+async def test_no_two_are_ever_decoded_at_once(
+    db_url: str, monkeypatch: pytest.MonkeyPatch, first: str, second: str
 ) -> None:
-    """The amendment of decision 7: both fetch at once and both answer; source text needs no
-    turn."""
+    """The amendment: both blobs are fetched at once, both reads answer, a source text waits for
+    its turn as a document does."""
     async with item_world(db_url) as w:
-        item, plain = await one_document(w), await w.item("plain")
+        items = {"document": await one_document(w), "text": await w.item("plain")}
         decoding = Decoding(monkeypatch)
-        running = [asyncio.create_task(w.body(item)) for _ in range(2)]
+        running = [asyncio.create_task(w.body(items[first]))]
         try:
-            await until(lambda: len(w.store.gets) == 2 and decoding.started == 1)
+            await until(lambda: decoding.started == 1)
+            running.append(asyncio.create_task(w.body(items[second])))
+            await until(lambda: len(w.store.gets) == 2 and w.store.inside == 0)
             await asyncio.sleep(0.2)
             assert decoding.started == 1
-            decoding.release.set()
-            assert [body["status"] for body in await asyncio.gather(*running)] == ["ok", "ok"]
         finally:
             decoding.release.set()
+        assert [body["status"] for body in await asyncio.gather(*running)] == ["ok", "ok"]
         assert (decoding.started, decoding.peak) == (2, 1)
-
-        decoding.release.clear()
-        waiting = asyncio.create_task(w.body(item))
-        try:
-            await until(lambda: decoding.started == 3)
-            assert (await w.body(plain))["status"] == "ok"
-            assert not waiting.done()
-        finally:
-            decoding.release.set()
-        assert (await waiting)["status"] == "ok"
 
 
 async def test_a_read_that_left_keeps_its_turn_until_its_thread_ends(
@@ -432,7 +432,7 @@ async def test_the_loop_stays_free_while_a_document_at_the_bound_is_decoded(
     """12: a stored result just under ``MAX_READ_BYTES``, of many small elements."""
     async with item_world(db_url) as w:
         element = "text one small element of a large document"
-        item = await w.item("big", fake("layout lines", "at lines=1", *[element] * 30_000), FAKE)
+        item = await w.item("big", fake("layout lines", "at lines=1", *[element] * 7_500), FAKE)
         await w.extract()
         [(size,)] = await w.extraction.rows(
             "SELECT c.size FROM revision_extractions l JOIN extractions e "
@@ -448,3 +448,36 @@ async def test_the_loop_stays_free_while_a_document_at_the_bound_is_decoded(
         assert body["status"] == "ok"
         assert len(taken) == 1
         assert taken[0] >= 20
+
+
+def blank_sheet(rows: int) -> bytes:
+    """A stored result of one column of blank cells: of all documents, the one that needs most
+    memory for each byte. One character outside the Basic Multilingual Plane widens its text."""
+    cells = (("\U0001f333",), *((("",),) * (rows - 1)))
+    sheet = Element("sheet", SheetAnchor("S", 1, 1, rows, 1), None, "", rows=cells)
+    result = ExtractionResult("0" * 64, FAKE, "fake", "1", Document("sheets", (sheet,)))
+    return encode(result)
+
+
+def test_reads_at_the_bound_stay_in_the_memory_budget(tmp_path: Path) -> None:
+    """The amendment, points 5 and 7: ten pairs of the dearest document and a wide text, in a
+    process of their own. It goes red when ``MAX_READ_BYTES`` alone is raised."""
+    overhead = len(blank_sheet(2)) - 5  # each blank row is stored in five bytes: [""],
+    sheet = blank_sheet((MAX_READ_BYTES - overhead) // 5)
+    text = "\U0001f333\n".encode() + b"word word\n" * (MAX_READ_BYTES // 10 - 1)
+    for blob in (sheet, text):
+        assert MAX_READ_BYTES * 0.99 < len(blob) <= MAX_READ_BYTES
+    (tmp_path / "sheet").write_bytes(sheet)
+    (tmp_path / "text").write_bytes(text)
+
+    done = subprocess.run(
+        [sys.executable, "-m", "tests.api.read_memory", "sheet", "text", "10"],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "PYTHONPATH": str(ROOT)},
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert float(done.stdout) <= 128
