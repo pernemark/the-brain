@@ -121,7 +121,7 @@ def _check(url: str, **values: Any) -> Check:
 
 def _absent(path: str) -> tuple[int, bytes]:
     """What OpenSearch answers while the alias has no index."""
-    return MISSING if path == f"/_alias/{ALIAS}" else NONE
+    return MISSING if path == f"/{ALIAS}/_alias/{ALIAS}" else NONE
 
 
 def test_the_check_exists_only_when_the_deployment_set_the_url(
@@ -142,21 +142,23 @@ def test_the_check_shows_nothing_of_its_settings() -> None:
 async def test_an_alias_is_ready_with_one_request() -> None:
     async with node(lambda path: FOUND) as found:
         assert await _check(found.url)() is True
-        assert found.requests == [f"GET /_alias/{ALIAS}"]
+        assert found.requests == [f"GET /{ALIAS}/_alias/{ALIAS}"]
 
 
 @pytest.mark.anyio
 async def test_an_absent_alias_is_ready_when_the_node_lists_its_indexes() -> None:
     async with node(_absent) as found:
         assert await _check(found.url)() is True
-        assert found.requests == [f"GET /_alias/{ALIAS}", f"GET /{ALIAS}-m*/_alias"]
+        assert found.requests == [f"GET /{ALIAS}/_alias/{ALIAS}", f"GET /{ALIAS}-m*/_alias"]
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("second", [MISSING, (404, b"not found"), (200, b"<html>"), (403, b"{}")])
 async def test_a_404_alone_is_not_ready(second: tuple[int, bytes]) -> None:
     """Another server, or a proxy with no route, answers 404 to everything."""
-    async with node(lambda path: MISSING if path.startswith("/_alias") else second) as found:
+    async with node(
+        lambda path: MISSING if path.startswith(f"/{ALIAS}/_alias") else second
+    ) as found:
         with pytest.raises(IndexRejected):
             await _check(found.url)()
 
