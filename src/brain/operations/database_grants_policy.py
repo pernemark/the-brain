@@ -97,7 +97,13 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         API: _read(
             *("id", "asset_id", "source_revision", "canonical_url", "crawl_status", "fetched_at")
         ),
-        WORKER: _on(SELECT, INSERT, UPDATE),
+        WORKER: {
+            **_on(SELECT, INSERT),
+            UPDATE: (
+                *("crawl_status", "content_hash", "media_type", "owner", "canonical_url"),
+                *("fetched_at", "reason"),
+            ),
+        },
         CONSOLE: _read("id", "asset_id", "source_revision"),
         OPERATOR: _on(SELECT),
         PURGE: _on(SELECT, DELETE),
@@ -208,7 +214,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
             *("id", "relationship_id", "evidence_asset_id", "evidence_revision_id", "anchor"),
             *("method", "review_status", "qualifier", "score"),
         ),
-        WORKER: _on(*_CHANGED),
+        WORKER: {**_on(SELECT, INSERT, DELETE), UPDATE: ("score",)},
         PURGE: _on(SELECT, DELETE),
     },
     "relationship_inferences": {WORKER: _on(*_CHANGED)},

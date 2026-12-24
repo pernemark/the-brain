@@ -393,6 +393,7 @@ def test_apply_takes_back_what_is_its_own_to_give(site: Site) -> None:
     for made in (
         "GRANT USAGE ON TYPE public.sources TO {api}",
         "GRANT DELETE ON sources TO {api}",
+        "GRANT DELETE ON jobs TO {worker} WITH GRANT OPTION",
         "GRANT UPDATE (enabled) ON sources TO {api}",
         "ALTER DEFAULT PRIVILEGES FOR ROLE {owner} IN SCHEMA public"
         " GRANT SELECT ON TABLES TO {api}",
@@ -527,6 +528,13 @@ def test_nothing_is_expected_beyond_the_table() -> None:
     assert not expected(replace(function, server_made=False))
     assert not expected(replace(function, grantee="r"))
     assert not expected(replace(function, schema="public"))
+    own = replace(function, catalog="pg_class", schema="public", name="sources", column="id")
+    own = replace(own, kind="r", grantee="r", privilege="SELECT", server_made=False)
+    assert expected(own)
+    assert not expected(replace(own, grant_option=True))
+    assert not expected(replace(own, column="config"))
+    assert not expected(replace(own, privilege="UPDATE"))
+    assert not any(expected(replace(own, grantee=other)) for other in (None, "u"))
     schema = replace(function, catalog="pg_namespace", name="s", schema="s", privilege="USAGE")
     assert expected(schema)
     assert not expected(replace(schema, privilege="CREATE"))
@@ -546,6 +554,7 @@ def test_nothing_is_expected_beyond_the_table() -> None:
     opened = replace(view, catalog="pg_namespace", name="information_schema", privilege="USAGE")
     assert expected(opened)
     assert not expected(replace(opened, privilege="CREATE"))
+    assert not expected(replace(opened, privilege="OTHER"))
     kind = replace(function, catalog="pg_type", privilege="USAGE", server_made=False)
     assert expected(kind)
     assert not expected(replace(kind, grantee="u"))

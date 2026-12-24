@@ -240,8 +240,12 @@ async def purge_work(place: Place) -> AsyncIterator[Work]:
                 hashlib.sha256(stray + b"lost").hexdigest(),
             )
             checked = json.loads(await command(content_check.main, "--json"))
-            assert checked["adopted"] == 1, checked
-            assert checked["lost_unused"] == 1, checked
+            # More than one after a run that was refused half-way (``role_minimum``).
+            assert checked["adopted"] >= 1, checked
+            assert checked["lost_unused"] >= 1, checked
+            ledger = "SELECT content_hash FROM content_objects WHERE content_hash = ANY(%s)"
+            wanted = [hashlib.sha256(each).hexdigest() for each in (stray, stray + b"lost")]
+            assert await world.rows(ledger, wanted) == [(wanted[0],)]
 
         try:
             with process_environment(fields):

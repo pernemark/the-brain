@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import psycopg
 
 from brain.core.catalog import secret_bindings, sources
-from brain.core.connector_api import FetchedItem, ItemRef, Source
+from brain.core.connector_api import FetchedItem, ItemRef, ItemTooLarge, Source
 from brain.core.s3_content_store import S3ContentStore
 from brain.core.secret_binding_policy import config_digest
 from brain.operations.database_grants_policy import Role
@@ -37,13 +37,18 @@ CONFIG = {"credential_ref": SECRET}
 
 
 class Working(DeskConnector):
-    """Reads its credential and its known items, and gives markdown with a link of its own."""
+    """Reads its credential and its known items, and gives markdown with a link of its own. The item
+    ``big`` is too large while the test says so."""
+
+    too_large = True
 
     async def discover(self, source: Source) -> Any:
         await source.known.lookup(["a", "b"])
         return await super().discover(source)
 
     async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        if item_ref.external_id == "big" and self.too_large:
+            raise ItemTooLarge
         item = await super().fetch(source, item_ref)
         link = f"https://docs.example.org/{self.connector_type}/{item_ref.external_id}"
         return dataclasses.replace(item, media_type="text/markdown", canonical_url=link)
@@ -121,6 +126,10 @@ class Running:
         backend.add("a", "a.md", f"# One\n\n[b]({base}/b)\n".encode(), principals=[reader])
         backend.add("b", "b.md", b"# Two\n\ntext\n", principals=[reader], collection="A")
         backend.add("c", "c.md", b"# Three\n\ntext\n", principals=[reader])
+        backend.add("big", "big.md", b"# Big\n\ntext\n", principals=[reader])
+        shared = f"[one]({base}/c) and [two]({base}/a)\n".encode()
+        for name in ("d", "e"):  # each is a candidate of the other, with a score
+            backend.add(name, f"{name}.md", b"# Same\n\n" + shared, principals=[reader])
         source = await self.source()
         old_job, old_run = await self.leftovers(source)
         code = await self.code.source()
@@ -139,7 +148,7 @@ class Running:
         worker = asyncio.create_task(
             composition.run(settings, stop, connectors=((self.type, lambda: connector),))
         )
-        steps = asyncio.create_task(self.steps(backend, source, code, other))
+        steps = asyncio.create_task(self.steps(connector, backend, source, code, other))
         try:
             await asyncio.wait({worker, steps}, return_when=asyncio.FIRST_COMPLETED)
             assert not worker.done(), "the worker stopped early"
@@ -154,7 +163,9 @@ class Running:
         swept = await self.rows("SELECT status FROM sync_runs WHERE id = %s", old_run)
         assert swept == [("failed",)]
 
-    async def steps(self, backend: FakeBackend, source: UUID, code: UUID, other: str) -> None:
+    async def steps(
+        self, connector: Working, backend: FakeBackend, source: UUID, code: UUID, other: str
+    ) -> None:
         await self.trigger("extract", code)
         await self.trigger("code_index", code)
         kinds = ("extract", "link_relationships", "infer_relationships", "index", "code_index")
@@ -163,6 +174,11 @@ class Running:
         backend.set_permissions("c", [other])
         backend.delete("b")
         await self.code.delete(code, 1, b"one.txt")
+        connector.too_large = False
+        backend.rename("big", "larger.md")  # the same revision again, now with its content
+        # As after a release with another method: the same candidates are scored again.
+        inferences = "UPDATE relationship_inferences SET method_version = 1"
+        await self.rows(inferences)
         payload = {"source_id": str(source)}
         for kind in ("sync", "reconcile"):
             await enqueue(self.place.url, kind, f"{kind}-{uuid4()}", payload)
@@ -176,9 +192,22 @@ class Running:
     async def left(self, source: UUID, code: UUID, lost: UUID) -> None:
         """The state as it is after a run with the owner's rights."""
         items = "SELECT external_id, deleted_at IS NOT NULL FROM assets WHERE source_id = %s"
-        assert set(await self.rows(items, source)) == {("a", False), ("b", True), ("c", False)}
+        assert set(await self.rows(items, source)) == {
+            *((name, False) for name in ("a", "big", "c", "d", "e")),
+            ("b", True),
+        }
+        scored = (
+            "SELECT 1 FROM relationship_evidence e JOIN assets a ON a.id = e.evidence_asset_id "
+            "WHERE a.source_id = %s AND e.score IS NOT NULL"
+        )
+        assert await self.rows(scored, source)
+        read = (
+            "SELECT r.crawl_status FROM asset_revisions r JOIN assets a ON a.id = r.asset_id "
+            "WHERE a.source_id = %s AND a.external_id = 'big'"
+        )
+        assert await self.rows(read, source) == [("fetched",)]
         indexed = "SELECT count(*), sum(chunks) > 0 FROM search_index_entries WHERE source_id = %s"
-        assert await self.rows(indexed, source) == [(2, True)]
+        assert await self.rows(indexed, source) == [(5, True)]
         stalled = "SELECT attempts > 1 FROM extraction_stalls WHERE revision_id = %s"
         assert await self.rows(stalled, lost) == [(True,)]
         assert len(await self.rows("SELECT 1 FROM job_costs WHERE source_id = %s", source)) >= 7
