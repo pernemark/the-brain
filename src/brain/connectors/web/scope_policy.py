@@ -1,13 +1,20 @@
 """The scope decision for a normalised URL (pure; criterion 9 of ``docs/work/M04-2.md``, changed for
-exclude rules by ``docs/work/M12-47.md``).
+exclude rules by ``docs/work/M12-47.md`` and, for the path, by ``docs/work/M12-55.md``).
 
 A URL matches a rule when all of these hold: the rule's ``scheme`` is absent or equals the URL's;
 the rule's ``host`` is absent (an exclude rule only) or equals the URL's host, or ``subdomains``
 is true and the URL's host ends with a dot and the rule's host; the rule's ``port`` equals the URL's
 effective port (its port, or the scheme's default); and the URL's path starts with the rule's
-``path_prefix`` as a plain string prefix (``/guide/`` matches ``/guide/x`` and ``/guide/``, not
-``/guide`` or ``/guidelines``; the query plays no part). Hosts compare in normal form only: no
-``www.`` folding, no scheme upgrade.
+``path_prefix`` (``/guide/`` matches ``/guide/x`` and ``/guide/``, not ``/guide`` or
+``/guidelines``; the query plays no part). Hosts compare in normal form only: no ``www.`` folding,
+no scheme upgrade.
+
+The path too is compared on the side that lets in less (D5). An include rule compares plain text. An
+exclude rule covers a path when either the plain text or the *reading* (``path_policy.read_path``)
+begins with its prefix, so ``/private/`` covers ``//private/a``, ``/private%2Fa``, ``/PRIVATE/a``
+and ``/;x/private/a``. An *unclear* path (``/x/..%2Fprivate/a``), which servers take for different
+pages, is covered by every exclude rule that fits otherwise, and by an include rule only when its
+prefix is ``/``.
 
 A rule without ``port`` differs between the lists, each on the side that lets in less (D5): an
 include rule means the default port of the URL's scheme, an exclude rule every port. What an exclude
@@ -21,9 +28,11 @@ module's: an IP literal is in scope only when a rule names exactly that literal.
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 
-from brain.connectors.web import host_policy
+from brain.connectors.web import host_policy, path_policy
+from brain.connectors.web.path_policy import PathReading
 from brain.connectors.web.url_policy import SCHEMES, WebUrl
 from brain.core import connector_api
 
@@ -63,21 +72,36 @@ class ScopeRule:
         ):
             raise bad
 
-    def includes(self, url: WebUrl) -> bool:
-        """Whether the URL matches as an include rule: no ``port`` is the scheme's default port."""
-        return self._matches(url, host_policy.DEFAULT_PORTS[url.scheme])
+    @functools.cached_property
+    def _reading(self) -> PathReading:
+        """The reading of ``path_prefix``, once per rule; not a field, so equality is unchanged."""
+        return path_policy.read_path(self.path_prefix)
 
-    def excludes(self, url: WebUrl) -> bool:
-        """Whether the URL matches as an exclude rule: no ``port`` is every port."""
-        return self._matches(url, url.effective_port)
+    def includes(self, url: WebUrl, reading: PathReading) -> bool:
+        """Whether the URL matches as an include rule: no ``port`` is the scheme's default port.
+        ``reading`` is that of the URL's path."""
+        return (
+            self._fits(url, host_policy.DEFAULT_PORTS[url.scheme])
+            and url.path.startswith(self.path_prefix)
+            and (not reading.unclear or self.path_prefix == "/")
+        )
 
-    def _matches(self, url: WebUrl, unnamed_port: int) -> bool:
+    def excludes(self, url: WebUrl, reading: PathReading) -> bool:
+        """Whether the URL matches as an exclude rule: no ``port`` is every port. ``reading`` is
+        that of the URL's path."""
+        return self._fits(url, url.effective_port) and (
+            reading.unclear
+            or url.path.startswith(self.path_prefix)
+            or self._reading.covers(reading)
+        )
+
+    def _fits(self, url: WebUrl, unnamed_port: int) -> bool:
+        """Whether scheme, host and port match."""
         if self.scheme is not None and self.scheme != url.scheme:
             return False
         if self.host is not None and not self._host_matches(self.host, url.host):
             return False
-        wanted = self.port if self.port is not None else unnamed_port
-        return wanted == url.effective_port and url.path.startswith(self.path_prefix)
+        return (self.port if self.port is not None else unnamed_port) == url.effective_port
 
     def _host_matches(self, rule_host: str, host: str) -> bool:
         return host == rule_host or (self.subdomains and host.endswith("." + rule_host))
@@ -97,8 +121,9 @@ class Scope:
         """``None`` when the URL is in scope, else ``excluded`` or ``out_of_scope``."""
         if type(url) is not WebUrl:
             raise connector_api.InvalidValue("url must be a WebUrl")
-        if not any(rule.includes(url) for rule in self.include):
+        reading = path_policy.read_path(url.path)
+        if not any(rule.includes(url, reading) for rule in self.include):
             return "out_of_scope"
-        if any(rule.excludes(url) for rule in self.exclude):
+        if any(rule.excludes(url, reading) for rule in self.exclude):
             return "excluded"
         return None

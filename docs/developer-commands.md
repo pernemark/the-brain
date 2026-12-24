@@ -227,7 +227,7 @@ that leases jobs and dispatches them by kind to handlers (`async def handler(job
 - Every time comes from an injected clock that returns exactly a `datetime` with `tzinfo` `timezone.utc`; tests never sleep.
 - `worker.run(connect, handlers, stop_event, concurrency=1, ...)`: `connect` gives a connection per call (for example
   `Database.connection`); a handler holds none while it runs, but the heartbeat takes one for a statement every
-  `heartbeat_seconds`, so concurrency is bounded by the pool (M02-5: `BRAIN_DATABASE_POOL_MAX // 2`). Setting `stop_event` stops leasing and lets running jobs finish;
+  `heartbeat_seconds`, so concurrency is bounded by the pool (see "Runners and the pool" below). Setting `stop_event` stops leasing and lets running jobs finish;
   cancelling `run` cancels the handlers and re-raises `CancelledError`, and the job is leased again when its lease expires.
 
 ### Registering a job handler (M04-11)
@@ -286,6 +286,21 @@ leased, as `StartupRefused` with a fixed message and no chained exception (the o
 | 2 | a start-up refusal | `worker_startup_refused` (`code`: `pool_too_small`, `fetch_ca_file`, `connector_registration` or `job_registration`) |
 | 2 | invalid settings (stderr names the keys and fixed messages, never a value) or any argument (a usage line on stderr) | none |
 
+**Runners and the pool (M12-51).** The worker runs `BRAIN_WORKER_CONCURRENCY` handlers (1 by default) that take every kind, and
+always one more that takes `sync` jobs only, so that a long reconcile or extraction does not hold up the syncs of the other
+sources. Each needs two pool connections: `BRAIN_WORKER_CONCURRENCY + 1` must be at most `BRAIN_DATABASE_POOL_MAX // 2`, else
+the worker does not start (the message names `BRAIN_DATABASE_POOL_MAX` when the pool is under 4, otherwise
+`BRAIN_WORKER_CONCURRENCY`). **Upgrading:** a deployment with a pool of 2 or 3, or with a concurrency of exactly half its pool,
+started before and does not any more. Set `BRAIN_DATABASE_POOL_MAX` to at least `2 * (BRAIN_WORKER_CONCURRENCY + 1)` (so at
+least 4) or lower the concurrency; the defaults (10 and 1) fit.
+
+- One source has one running `sync` or `reconcile` at a time; its extraction and other jobs are not held.
+- A `reconcile` that has been due for an hour goes before further syncs of its source: they wait until it has run. Before that
+  the syncs go on.
+- Two long syncs still hold up the sync of a third source (with the default of 1). Raising `BRAIN_WORKER_CONCURRENCY` is what
+  helps then; its price is memory, since each further handler can be an extraction (`docs/work/M07-5.md`).
+- Web sources on one host take turns, request by request, so their passes take longer than one alone.
+
 The `pool_too_small` message names `BRAIN_DATABASE_POOL_MAX` or `BRAIN_WORKER_CONCURRENCY`; the `fetch_ca_file` message names
 `BRAIN_FETCH_CA_FILE` only, never the path, the file's content or the TLS library's text.
 
@@ -302,6 +317,10 @@ Registering (two shared files, one line per item; each item declares the file it
 
 `tests/worker/test_connector_registrations.py` and `tests/worker/test_job_registrations.py` scan the tree with `ast` and fail when a
 module with a factory or a `JOB_KIND` is not registered, or a registration names a module without one.
+
+A reconcile can wait for its turn: for an hour and more while syncs of its source go on (M12-51, "Runners and the pool"), and
+behind older jobs. A freshness window can be set under an hour for a connector type; a source of that type whose permissions only
+reconcile observes can then be hidden while its reconcile waits (fail closed), until the reconcile has run.
 
 `BRAIN_PERMISSION_FRESHNESS__confluence` (seconds, `permission_freshness` of the type) must not exceed the reconcile interval of
 any `confluence` source: restriction, space-permission and move changes make no new version, so only reconcile observes them.
@@ -877,7 +896,7 @@ curl -fsS localhost:8000/healthz  # the read API's own /healthz and /readyz; no 
 A process of its own over the read API: it builds the API's app, does not serve it, and turns each tool call into one request to
 it inside the process. It takes the API's settings and secret files, all of them, and its image is the same. Its database
 user is a member of `brain_api`, as the API's ("Database roles"). It opens a pool, engine clients and limits of its own, so a client has the rate limits, searches and reads of
-both processes. **Memory:** like the API it needs 384 MiB (measured: about 126 MiB idle and at most 201 with two reads at the bound at a time).
+both processes. **Memory:** like the API it needs 384 MiB (measured: about 126 MiB idle and at most 204 with two reads at the bound at a time).
 
 **Until an authenticator is chosen, it refuses every tool call with `401`**, as the API does. Listing the tools works with any
 well-formed token, because the list is a constant.
@@ -1237,23 +1256,39 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
   1 anything else, with fixed text on stderr.
 
-### Exclude rules of a web source (M12-47)
+### Exclude rules of a web source (M12-47, M12-55)
 
 `exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and
 `subdomains`. A page that a rule covers is not part of the source, whatever `include`, a link or a sitemap says.
 
 - **What a rule does not name, it does not limit.** Without `port` it covers every port, without `host` every host, without `scheme` both
   schemes. Write `port` to shut out one port only. In an `include` rule a missing `port` still means the default port of the scheme.
-- **`path_prefix` is a plain, case-sensitive prefix:** `/private/` covers `/private/a`, not `/private`, and not
-  `//private/a` or `/private%2Fa`, which many servers answer with the same page.
+- **`path_prefix` covers every spelling of its paths that servers commonly answer with the same page.** `/private/` covers `/private/a`,
+  `//private/a`, `/private%2Fa`, `/private%5Ca`, `/private%252Fa`, `/PRIVATE/a`, `/private;v=1/a` and `/;x/private/a`, not `/private` or
+  `/privateer/a`. On a server that keeps upper and lower case apart this shuts out more than the rule says; the pass counts such a page as
+  `excluded`. An `include` rule compares plain text, with case.
+- **An unclear path is covered by every exclude rule whose scheme, host and port fit, whatever its prefix,** and by an `include` rule only
+  when its prefix is `/`: servers take it for different pages. Unclear are an encoded `..` or one with a `;` (`/x/..%2Fprivate/a`,
+  `/x/..;/private/a`), a slash or backslash that is encoded behind a `;` (`/;%2Fx/a`), and more than three levels of encoding.
+- **A prefix that spells out a form means that form:** `//` covers `//a`, not `/a`; `/;x/` covers `/;x/a` alone; `/docs;v=1/` does not cover
+  `/docs/a`.
+- **Not covered,** because only the server knows: a rewrite or an alias, `index.html` for `/`, a page that takes its path from the query,
+  trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8. To be sure, name
+  what belongs to the source with `include`, or shut the area out at the server.
+- **A redirect to an excluded address is still followed:** the pass requests the address (each time it reads the page that redirects, and
+  again after a 429, a 503 or a timeout) and drops the answer. The page is not stored, named or shown. An exclude rule says what is part of
+  the source, not what may be requested: do not rely on it for an address where a request does something.
 - **Pages that are indexed already** stay visible until the next reconcile that ends, or until the permission freshness window ends. A
   sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
 - **A rule that covers a seed, or an address of `sitemaps`,** contradicts the settings: from then on every sync and reconcile fails
   (`WebConfigError`) and nothing is deleted. Storing the settings does not check this; the dry run does (`discover` fails with
   `connector-error`). A sitemap that robots.txt or a sitemap index names is only left out.
 - **Upgrade:** up to M12-47 an exclude rule without `port` covered the default port only. A stored source with such a rule and pages on
-  another port excludes more after the upgrade. Run the dry run of such a source after the upgrade, and of any source after a change of
-  its rules.
+  another port excludes more after the upgrade. Up to M12-55 `path_prefix` was a plain, case-sensitive prefix. A stored source whose seed
+  or `sitemaps` address is another spelling of an excluded path (`/Docs/` excluded, `/docs/` the seed) fails from then on; one whose other
+  pages are loses them with the next reconcile that ends. **A source without any exclude rule can be hit too:** an unclear address below an
+  `include` prefix other than `/`, also one derived from the seeds, is out of scope now, so such a page leaves the source and such a seed
+  makes it fail. Run the dry run of a web source after the upgrade, and after a change of its rules.
 
 ## Retiring a collection
 
@@ -1373,8 +1408,8 @@ uv run python -m brain.core.content_check [--json]
 
 ## Finding gaps
 
-`python -m brain.operations.gaps` (M12-3) shows, per source and collection, how many items are in each state, why, and what
-extraction and indexing left out.
+`python -m brain.operations.gaps` (M12-3) shows, per source and collection, how many items are in each state, why, what
+extraction and indexing left out, and how many items nobody can see because their permissions could not be read.
 
 ```sh
 uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeout-seconds N]   # N: 1 to 120, default 60
@@ -1393,7 +1428,7 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 - **`reason` lines** say why items are `stale`, `denied`, `skipped` or `failed`. A reason is shown only when it is a code (letters,
   digits and `_`, at most 100). `other` counts every other text a connector gave, and the reasons after the 50 most frequent
   of a collection and state. No answer to a user holds a reason.
-- **`gap` lines** count live items whose current revision was fetched. An item can be in several:
+- **`gap` lines** count live items whose current revision was fetched. An item can be in several; a count of zero has no line:
 
 | `gap` | Meaning |
 |---|---|
@@ -1402,7 +1437,20 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 | `extraction_failed` | The extraction failed; `code` says how |
 | `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
 | `index_incomplete` | Vectors or chunks are missing; `code` says why |
+| `permission_unknown` | The connector could not establish the permissions from what the source says, or a late read contradicts the current one. Nobody sees the item (M12-50) |
+| `permission_error` | The read of the permissions failed, or a change of the item could not be applied and the platform hid it. Nobody sees the item |
+| `permission_missing` | The item has no permission evidence at all. Nobody sees the item |
 
+- **What to do about a `permission_` line.** The items are stored and stay hidden until a sync or reconcile reads their
+  permissions. `permission_error`: check that the source answers, that its credential may read permissions, and the `reason`
+  lines; a pass that reads the permissions again clears the line. `permission_unknown`: look at the permissions in the source
+  itself (for a file share, a file whose owner or group has fewer rights than others, for example), mend them and sync.
+  `permission_missing`: queue a reconcile; if the line stays, it is a defect to report. The report names no item and no
+  reason; the dry run of a source counts them before it is switched on. An item whose content could not be read either is not
+  in these lines: it is counted in its state, such as `denied`, `skipped` or `failed`. A line that stays the same is not
+  always a fault: a source can hold items whose rights the platform does not calculate, and those stay hidden on purpose.
+  Items with `known` permissions are not counted, even when these let nobody in, nor are permissions that are too old (the
+  scheduler warns of those). A retired collection has no `permission_` line.
 - **`--only-gaps`** leaves out the collections whose every item is `indexed` and that have no `gap` line.
 - **Output.** Lines on stdout, fields separated by TAB, one block per source; `--json` prints one object, `{"sources": [...]}`.
   Names are escaped in the lines as for `retire`; `--json` gives them back unchanged.

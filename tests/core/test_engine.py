@@ -165,14 +165,14 @@ async def lease_until(rig: Rig, job_id: UUID) -> datetime:
     return found[0][0]
 
 
-async def test_a_heartbeat_runs_while_the_batch_is_open_with_a_pool_of_two(
+async def test_a_heartbeat_runs_while_the_batch_is_open_with_a_pool_of_four(
     engine_url: str,
 ) -> None:
     """A fetch that waits until a heartbeat has moved ``lease_until`` while the batch transaction
     is open; the batch commits and the job ends ``succeeded``, with no pool time-out.
     Mutation: the handler locks or updates its own ``jobs`` row inside the batch (it would block
     the heartbeat; here: the heartbeat could not get a connection)."""
-    async with make_rig(engine_url, pool_max=2) as small:
+    async with make_rig(engine_url, pool_max=4) as small:
         small.add("a", b"one", "g")
         ticks: asyncio.Queue[None] = asyncio.Queue()
         moved: list[bool] = []
@@ -278,21 +278,30 @@ def test_a_pool_of_one_connection_is_refused_by_name() -> None:
 def test_more_handlers_than_half_the_pool_is_refused_by_name() -> None:
     """Mutation: ignore the bound (``check_pool`` returns whatever was asked)."""
     with pytest.raises(PoolTooSmall, match="BRAIN_WORKER_CONCURRENCY"):
-        engine.check_pool(settings(database_pool_max=2, worker_concurrency=2))
+        engine.check_pool(settings(database_pool_max=4, worker_concurrency=2))
     with pytest.raises(PoolTooSmall, match="BRAIN_WORKER_CONCURRENCY"):
-        engine.check_pool(settings(database_pool_max=5, worker_concurrency=3))
+        engine.check_pool(settings(database_pool_max=5, worker_concurrency=2))
+    with pytest.raises(PoolTooSmall, match="BRAIN_WORKER_CONCURRENCY"):
+        engine.check_pool(settings(database_pool_max=10, worker_concurrency=5))
 
 
-def test_the_pool_rule_allows_half_the_pool_and_a_pool_of_two() -> None:
-    assert engine.check_pool(settings(database_pool_max=2, worker_concurrency=1)) == 1
-    assert engine.check_pool(settings(database_pool_max=5, worker_concurrency=2)) == 2
+@pytest.mark.parametrize("pool_max", [2, 3])
+def test_a_pool_under_four_is_refused_by_its_own_name(pool_max: int) -> None:
+    """Mutation: the extra runner is not counted for the pool."""
+    with pytest.raises(PoolTooSmall, match="BRAIN_DATABASE_POOL_MAX"):
+        engine.check_pool(settings(database_pool_max=pool_max))
+
+
+def test_the_pool_rule_allows_half_the_pool_and_a_pool_of_four() -> None:
+    assert engine.check_pool(settings(database_pool_max=4, worker_concurrency=1)) == 1
+    assert engine.check_pool(settings(database_pool_max=10, worker_concurrency=4)) == 4
     assert engine.check_pool(settings(database_pool_max=10)) == 1  # the default concurrency
 
 
 async def test_the_worker_and_the_service_refuse_to_start_on_a_small_pool(
     engine_url: str,
 ) -> None:
-    async with make_rig(engine_url, pool_max=2, worker_concurrency=2) as bad:
+    async with make_rig(engine_url, pool_max=4, worker_concurrency=2) as bad:
         for start in (engine.run_worker, engine.serve):
             with pytest.raises(PoolTooSmall):
                 await asyncio.wait_for(start(bad.env, asyncio.Event()), 5)
@@ -301,13 +310,13 @@ async def test_the_worker_and_the_service_refuse_to_start_on_a_small_pool(
             await asyncio.wait_for(engine.run_worker(bad.env, asyncio.Event()), 5)
 
 
-async def test_a_pool_of_two_completes_a_sync_of_several_items_and_two_syncs_in_turn(
+async def test_a_pool_of_four_completes_a_sync_of_several_items_and_two_syncs_in_turn(
     engine_url: str,
 ) -> None:
-    """With ``BRAIN_DATABASE_POOL_MAX=2`` one sync of several items with content completes, and
+    """With ``BRAIN_DATABASE_POOL_MAX=4`` one sync of several items with content completes, and
     two syncs queued together both complete through the worker (one handler at a time; the
     second waits for the first, no time-out)."""
-    async with make_rig(engine_url, pool_max=2) as small:
+    async with make_rig(engine_url, pool_max=4) as small:
         for index in range(6):
             small.add(f"i{index}", f"content {index}".encode(), "g")
         first = await enqueue(small, "sync", "sync:first")
