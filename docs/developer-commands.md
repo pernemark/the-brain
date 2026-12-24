@@ -104,8 +104,8 @@ Blobs (the copies of what sources hold) are stored content-addressed in an S3-co
 adapter `brain.core.s3_content_store`, in-memory `brain.testing.fake_content_store`). The object key is `sha256/<aa>/<hash>`
 (lower-case hex SHA-256 of the bytes), so a blob never changes, and `content_objects` (migration `0004`) has one row per blob.
 `ContentStore` has `put`, `get`, `exists` and `delete`; `get` checks the hash of what it read. Only the purge of
-unused blobs calls `delete` (`brain.core.content_purge`, M12-29), and no command or process runs that purge yet: purging is an owner
-retention decision (spec D13).
+unused blobs calls `delete` (`brain.core.content_purge`, M12-29), and only the purge command runs it ("Purging deleted content"):
+purging is an owner retention decision (spec D13).
 
 `content_objects.stored_at` is the time of the last `put` (since migration `0024`). A `put` sets it on an existing row and commits,
 writes the object, then inserts the row or sets it again. The purge deletes a blob only when no revision and no extraction record
@@ -1019,11 +1019,12 @@ uv run python -m brain.operations.retire reinstate SOURCE COLLECTION
 - **Retiring** hides every item of the collection from every caller and service identity, on every surface, in the transaction
   that records it. Nothing is deleted, and the operator counts keep the collection's items (marked retired).
 - **Reinstating** shows the items again where their permission evidence is still fresh. After a long retirement nothing shows
-  until a reconcile of the source has refreshed the evidence; the command does not start one.
+  until a reconcile of the source has refreshed the evidence; the command does not start one. Items that were purged return only
+  when the source is read again; within the retention window nothing is purged.
 - **Syncs** of the source go on, but skip a retired collection: its items are neither fetched, read nor written, and deletions
   the source reports still apply. A live item the source reports under a retired collection is hidden too.
 - **Copies.** Index documents of retired items are never served and leave the index when it is refreshed or rebuilt. Stored
-  copies are removed only by the purge under the retention policy (M12-6, not built yet).
+  copies are removed only by the purge, once the collection has been retired for the retention window ("Purging deleted content").
 - **A whole source** is not retired: disable it (`sources.enabled`; the onboarding command enables only, the console of M13-6 will do both).
 - **Output.** `key: value` lines on stdout (`list`: one collection per line, fields separated by TAB, then `next: ID` when a
   further page exists); `--json` prints one JSON object. Control, invisible and bidirectional characters and the backslash in
@@ -1032,6 +1033,44 @@ uv run python -m brain.operations.retire reinstate SOURCE COLLECTION
   `refused: unknown collection`; 1 any other failure. After a failure the state is not reported: run `show`.
 - **Logs** go to stderr as JSON, so stdout holds the result alone. Each change writes one record (`collection retired` or
   `collection reinstated`, with the source and collection ids only).
+
+## Purging deleted content
+
+`python -m brain.operations.purge` (M12-6) removes the stored copies of content whose retention window has passed (spec D13): text,
+titles, paths and URLs, index documents, code shards, Git mirrors, extraction results and blobs. **It cannot be undone.** What is
+purged comes back only if it still exists at its source and the source is read again.
+
+```sh
+export BRAIN_PURGE_RETENTION_SECONDS=2592000              # 30 days; an example, the window is the owner's decision
+uv run python -m brain.operations.purge --dry-run         # counts what is due, reads the catalog alone, changes nothing
+uv run python -m brain.operations.purge [--json]
+```
+
+- **The setting.** `BRAIN_PURGE_RETENTION_SECONDS`, from one day (86400) to 3650 days. It is unset by default, and then the command
+  refuses and nothing is ever purged. The window is measured by the database's clock. If this process's clock differs from it by more
+  than 300 s, the command refuses: one of the two is wrong.
+- **What is due.** An item that was deleted that long ago, every item of a collection retired that long ago, and every item of a
+  source removed that long ago. A live item is never due, whatever its permission evidence says, and disabling a source makes
+  nothing due. Blobs and extraction records that nothing refers to go after 24 hours, whatever the window.
+- **Who can run it, and where.** It has no login and no listener: whoever can run it with the deployment's settings and secrets
+  (database, content store, OpenSearch, Zoekt) is the operator. It needs the worker's Git mirrors (`BRAIN_GIT_MIRROR_DIR`) and Zoekt
+  spool (`BRAIN_ZOEKT_SPOOL_DIR`) mounted read-write; without a mirror directory or a spool setting that step does nothing.
+- **Scheduling.** Nothing in the platform starts it; the deployment does, once a day for example. Run `--dry-run` first after every
+  change of the window. One run at a time: a second one is refused. It can run beside the worker. A stopped run is finished by the next.
+- **Output.** `name: count` lines on stdout (`due name: count` with `--dry-run`), or one JSON object with `--json`. `waiting` counts
+  the repositories that Zoekt still serves until its indexer has worked; the next run should show 0. Each step that did not finish has
+  a line `busy: STEP source ID (CLASS)` or `failed: ...`, and the run goes on with the rest. Logs go to stderr. Neither holds a name,
+  a path or an error's text.
+- **Exit codes.** 0 done; 1 a step failed or was busy, for example during a rebuild of the document index (run it again); 2 usage or
+  settings; 3 `refused: no retention policy`, `refused: another purge is running` or `refused: the clocks disagree`, with nothing done.
+- **What stays.**
+  - The external id of a deleted or retired item, which can hold a path, with its collection: this is how the item is recognised
+    when it returns. The name of a removed source stays taken, and its sync runs stay.
+  - Live items that their source denies, or that nobody may see, with their titles, paths and copies. They stay invisible.
+  - The history of a live repository in its mirror, deleted files included, as at the source.
+  - The mirror of a retired repository that its source still lists: the next sync clones it again, and the next purge removes it again.
+  - Backups, older versions in a bucket with versioning, and deleted documents in OpenSearch segments until they merge. Their
+    retention is set where they are kept.
 
 ## Finding gaps
 
