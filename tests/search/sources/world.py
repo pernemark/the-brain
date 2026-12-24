@@ -57,7 +57,7 @@ Row = tuple[Any, ...]
 
 
 class World:
-    def __init__(self, url: str, settings: dict[str, Any], index: World | None = None) -> None:
+    def __init__(self, url: str, settings: dict[str, Any]) -> None:
         self.url = url
         self.values = settings
         self.alias: str = settings["search_index"]
