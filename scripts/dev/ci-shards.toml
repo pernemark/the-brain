@@ -154,6 +154,7 @@ paths = [
   "tests/operations/test_gap_permissions.py",
   "tests/search/sources",
 ]
+ignore = ["tests/mcp/leak"]  # `page` runs it (M10-8)
 
 # Extraction without the files of `office`, the core's Git tests and five other of its files, and two
 # search files. Both lists name files of tests/core one by one: a new file there
@@ -248,14 +249,16 @@ paths = [
   "tests/worker/test_console_end.py",
 ]
 
-# The console page tests, which drive a browser, relationships, one search file and a purge file of
-# operations (about 400 to 520 s).
+# The console page tests, which drive a browser, relationships, one search file, a purge file of
+# operations (about 400 to 520 s) and the leak suite of the MCP server (M10-8, about 2 minutes), for which
+# `srcs` has no room.
 [[shard]]
 slug = "page"
 paths = [
   "tests/search/test_code_index_repair.py",
   "tests/relationships",
   "tests/console",
+  "tests/mcp/leak",
   "tests/operations/test_purge_stopped.py",
 ]
 

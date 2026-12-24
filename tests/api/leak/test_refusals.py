@@ -17,7 +17,7 @@ from brain.core import service_identities
 from tests.api.leak.oracle import Seen, Watch, every_log, missing
 from tests.api.leak.surface import Question, Run, read, related, search
 from tests.api.leak.target import EVERYONE, EXTRA, SERVED, add_target, groups
-from tests.api.leak.world import NEVER, SERVICE, ApiLeakWorld, App, serving
+from tests.api.leak.world import NEVER, SERVICE, ApiLeakWorld, App
 from tests.api.limit_support import TOO_MANY_BODY
 from tests.api.read_support import INVALID_REQUEST_BODY
 from tests.api.run_support import (
@@ -129,7 +129,7 @@ async def test_every_refusal_is_one_answer(leak: ApiLeakWorld, app: App) -> None
         await one_answer(EVERYONE, 503, UNAVAILABLE_BODY)
 
     slow: dict[str, Any] = {"api_rate_limit_burst": 1, "api_rate_limit_per_second": 0.001}
-    async with serving(leak.both, **slow) as limited:
+    async with app.serve(leak.both, **slow) as limited:
         with every_log() as log:
             watch = Watch(limited.surface, log)
             watch.marks = marks
