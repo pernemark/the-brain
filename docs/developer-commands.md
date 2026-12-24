@@ -38,6 +38,9 @@ there, and the secrets in `BRAIN_SECRETS_DIR` still work.
   current configuration holds them. No symlink in the directory is followed.
 - The files are not encrypted by the platform; the volume's encryption is the deployment's. Deleting one does not erase the
   medium: revoke a credential by rotating it at its source.
+- **Backup and restore.** Back up the database and this directory together, and restore them together. If you cannot, restore the
+  database, and enter every credential again before you switch a source on. An older database beside a newer directory pairs an old
+  approved address with a newer credential of the same field, and the next sync sends that credential to the old address.
 
 ## Operator token (M13-3)
 
@@ -198,7 +201,8 @@ of its steps and lets the second work at that moment.
 
 | Lock and holder | What is still written, beside the next holder | Ending |
 | --- | --- | --- |
-| Row of the source, `console_credentials` | The credential file, also after the source was changed or removed | Issue #589, and `docs/work/M12-62.md` decision 5 |
+| Row of the source, `console_credentials` | The temporary file of a credential, which no reader reads; the store removes it when its session no longer answers, and nothing is put in place | `test_a_store_that_lost_its_session_before_the_sync_puts_nothing_in_place`, `test_a_store_on_a_frozen_path_puts_nothing_in_place`, `test_an_answer_that_was_held_up_on_its_way_is_an_old_one` |
+| The same, when the session ends during the rename, or within the last second before it | The credential file. The console refuses an edit and an approval until then; the command and another console process do not, and the next job can then send it to the new address | `test_edit_and_approval_wait_for_a_store_that_hangs_in_its_rename`; the rest accepted, `docs/work/M13-6.md`, amendment of M12-62 |
 | Run lock of the purge, `purge._alone` | The rest of the run: its steps have connections and locks of their own. It leaves no record of itself (exit 1) | `test_two_purges_at_once_purge_what_one_does` |
 | Row of a blob, `content_purge` | One delete; a `put` of the same bytes at that moment can lose its object | Accepted, `docs/work/M12-29.md` decision 4 |
 | Index lock and lock of the source: index job, `reindex`, the purge's documents, the sweep | The requests of one bulk call. The index refuses them over newer documents, by their version | `test_a_late_index_job`, `test_a_late_reindex_or_one_that_is_second`, `test_a_late_purge_of_an_item_that_is_back`, `test_the_documents_that_a_purge_took_stay_away`, `test_a_late_sweep` |
@@ -214,8 +218,9 @@ of its steps and lets the second work at that moment.
 | Checkpoint row: the purge's mirrors, and a sync's batch that then fails | The mirror of a repository that is there is gone, until the next sync. Until the code index job after it the repository can be missing from the code search, and a file deleted at the source before that sync stays visible until the next reconcile | Accepted (3), `test_a_late_removal_takes_a_mirror_until_the_next_sync` |
 | Checkpoint row, a failed sync or reconcile | `error` evidence, on a new connection: the item is hidden until its next permission read | Accepted (4) |
 
-"Accepted (n)" is point n of the amendment in `docs/work/M12-63.md`. The tests are the three files `test_lost_locks.py` in `tests/core/`, `tests/operations/` and `tests/search/`,
-and `test_late_writes.py`, `test_late_leftovers.py` and `test_late_refresh.py` in `tests/search/`.
+"Accepted (n)" is point n of the amendment in `docs/work/M12-63.md`. The tests are the three files `test_lost_locks.py` in `tests/core/`, `tests/operations/` and `tests/search/`, for the console
+`tests/operations/test_console_store_under_way.py`, and for the document index `test_late_writes.py`, `test_late_leftovers.py` and
+`test_late_refresh.py` in `tests/search/`.
 
 ## Content store
 
@@ -809,7 +814,8 @@ names more than 500 repositories, except the job's one request for repositories 
 A caller's search covers only repositories of which they may read **every** indexed file. One file that is hidden from them, deleted
 since the last index run or of unknown permission evidence keeps its whole repository out of their results. A shard whose branch is
 not its snapshot (made before the indexer set it) is not searched until the next `code_index` job of its source has replaced it. A
-search that Zoekt could not finish in 10 s is an error, never a partial answer.
+search that Zoekt could not finish in 10 s is an error of `search_code`, never a partial answer; the combined search then gives the
+documents alone and says that something may be missing (M08-23, "Search over HTTP").
 
 Without `BRAIN_ZOEKT_URL` the combined search still covers every item, because every file is also in the document index, and it
 does not mark its answer as incomplete. What is lost is a way to match: literal matching inside code, matching lines and their line
@@ -954,7 +960,16 @@ its pooled connection (M12-10). Settings:
 `GET /search?query=<text>&limit=<n>` answers as the caller: the documents and code files that match and that the caller may see,
 best first, each with its citation and the first matching passage or lines. `query` is required (1 to 512 characters, no control
 characters, searched as sent); `limit` is 1 to 50, default 10. Any other parameter is a `400`. The sources to search are those of
-`X-Brain-Sources`; there is no filter parameter. A failure of either index is a `503`, never a partial answer.
+`X-Brain-Sources`; there is no filter parameter. A failure of the document index is a `503`, never a partial answer.
+
+**Without the code index (M08-23).** When Zoekt cannot be reached, answers 5xx, takes too long or cuts its answer short, the
+documents that were found come as a `200` with the warning `scope_incomplete`; without any it is the `503`, so that a failure never
+looks like "nothing found". So a count of `503` does not show a stopped Zoekt. Look for `search without the code index`
+(logger `brain.search.combined_search`, `error` is `CodeIndexUnavailable`): one line for each such `200`, and `run read unavailable`
+with the same class name for each such `503`. A search that asks Zoekt nothing, because the caller may read no indexed repository
+in full, leaves neither. An answer of Zoekt that is wrong (`CodeIndexRejected`) stays a `503`. The requests to Zoekt must be over at
+three quarters of `BRAIN_API_RUN_TIMEOUT_SECONDS`, counted from the start of the run: over a very large scope, where choosing the
+repositories takes that long, the line comes although Zoekt runs.
 
 **The query string can hold what the caller is working on.** The service logs the path without it; a proxy in front of the
 service may log the whole address, and should not.
@@ -1332,6 +1347,12 @@ The console process ("Operator console", above) serves these routes: `create_ope
   meanwhile (409 `credential_entry_off`). Restarting the console ends it ("A store that hangs at a stop", above). If the connection dies
   in that moment, or the volume is a network file system, a file can appear after a removal; nothing can read it, and repeating the
   `DELETE` removes it.
+- **A database session that is lost while a credential is written** (M12-62) does not free the source for a change in the console: an
+  edit and an approval of it are 503 until the store has ended; `disable`, `DELETE`, a sync and the reads work. A store whose session
+  was lost before the file was put in place stores nothing and is 409 `credential_entry_off`: store the credential again. The command
+  below and another console process do not know of the store. So do not change and approve a source with the command while a store of
+  its credential hangs: the credential typed for the old address could then be stored for the new one, and the next sync sends it there.
+  On a dead path to the database a store can wait for minutes before it learns that its session is gone; restarting the console ends it.
 - **A changed source and its credential.** Storing a credential removes an approval that is for other settings, also when the store
   then fails: approve again. A running job, or a test, that started before the change keeps the old address and reads the file when
   it needs it, so it can send the new credential to the old address. If you do not trust the old address, wait until the run has ended.
@@ -1458,6 +1479,8 @@ same.
   nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
 - **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the
   reconcile with nothing deleted and no known page asked.
+- **Until M12-77** give a worker with large web sources `BRAIN_WORKER_CONCURRENCY` 1 (the default): several such reconciles at once can cost
+  one its lease. And add no site whose content you do not control: its robots.txt can hold up the worker for minutes.
 - **Upgrade:** up to M12-53 a reconcile deleted the pages that a cut pass did not reach. They come back by themselves, as the same items,
   with the first sync or reconcile that reaches them. A page that no pass reaches does not: raise `max_pages` or `max_depth`, or add a seed.
 
@@ -1686,7 +1709,8 @@ docker compose down -v                           # stop and delete the stack's d
     console starts and answers 403. `source-credentials-init` gives the volume below to `${BRAIN_UID}:0` with
     mode 2770 and exits 1 when the mount point is a link or not a directory, and then neither `console` nor `worker` starts.
   - **The volume `source-credentials`** (`/data/source-credentials`, `BRAIN_SOURCE_SECRETS_DIR`) holds the credentials typed in the console: read-write in
-    `console`, read-only in `worker`, in no other service. They are not encrypted, and `docker compose down -v` deletes them.
+    `console`, read-only in `worker`, in no other service. They are not encrypted, and `docker compose down -v` deletes them. Back it
+    up and restore it together with the database ("Entered source credentials", "Backup and restore").
   - **The healthcheck is liveness only** (`GET /healthz`). `console` is healthy also with a missing token, a locked-out operator, no
     database or an unusable volume: each request answers for that with 401, 403 or 503.
   - **Rotate the token.** The container keeps the old file, and the old token works, until it is restarted:

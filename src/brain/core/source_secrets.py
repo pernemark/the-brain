@@ -11,6 +11,10 @@ This module decides nothing about who may call it (an architecture rule keeps it
 source row's lock, so no two calls for one source overlap. Every function does blocking file
 operations: an async caller runs it in a thread.
 
+**Two steps** (``docs/work/M12-62.md`` decision 1). ``store`` writes and syncs a temporary file and
+renames it. The console, which can lose its lock while a volume hangs, asks it for the first step
+only, looks whether it still has the lock, and then calls ``put_in_place`` or ``drop``.
+
 Every operation is relative to an open descriptor of the directory, and none follows a symlink in
 it: ``store`` and ``delete_all`` replace or remove a link, never what it points to.
 
@@ -45,7 +49,17 @@ from brain.core.source_secret_names_policy import (
     temporary_name,
 )
 
-__all__ = ["Held", "SourceSecretsUnavailable", "delete_all", "held", "store", "stored_fields"]
+__all__ = [
+    "Held",
+    "SourceSecretsUnavailable",
+    "Written",
+    "delete_all",
+    "drop",
+    "held",
+    "put_in_place",
+    "store",
+    "stored_fields",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -90,9 +104,8 @@ def _write(descriptor: int, data: bytes) -> None:
         view = view[os.write(descriptor, view) :]
 
 
-def _replace(directory: int, temporary: str, name: str, data: bytes) -> None:
-    """Write ``temporary`` in full, then rename it over ``name``. Any failure up to the rename
-    removes ``temporary`` and leaves ``name`` as it was."""
+def _write_temporary(directory: int, temporary: str, data: bytes) -> None:
+    """Write ``temporary`` in full and sync it. Any failure removes it."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
     descriptor = os.open(temporary, flags, 0o600, dir_fd=directory)
     try:
@@ -102,15 +115,62 @@ def _replace(directory: int, temporary: str, name: str, data: bytes) -> None:
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
-        os.rename(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
     except BaseException:
         with suppress(OSError):
             os.unlink(temporary, dir_fd=directory)
         raise
-    os.fsync(directory)
 
 
-def store(settings: Settings, source_id: UUID, field: str, value: Secret) -> None:
+@dataclass(frozen=True, repr=False)
+class Written:
+    """A value that is written and synced in its temporary file, which no reader reads.
+    ``stored``: the fields the source holds once it is in place."""
+
+    source_id: UUID
+    temporary: str
+    name: str
+    stored: int
+
+    def __repr__(self) -> str:
+        return "<Written>"
+
+
+def _always() -> bool:
+    return True
+
+
+def put_in_place(settings: Settings, written: Written, still: Callable[[], bool] = _always) -> bool:
+    """Rename the temporary file over the name of its field. ``still`` is asked in this thread,
+    directly before the rename: when it says no, nothing is done and the result is False. A call
+    that raises or gives False leaves the temporary file, if there is one, to :func:`drop`."""
+
+    def action(directory: int) -> bool:
+        if not still():
+            return False
+        os.rename(written.temporary, written.name, src_dir_fd=directory, dst_dir_fd=directory)
+        os.fsync(directory)
+        return True
+
+    if not _run(settings, action):
+        return False
+    fields = {"source_id": str(written.source_id), "stored": written.stored}
+    logger.info("source credential stored", extra={"fields": fields})
+    return True
+
+
+def drop(settings: Settings, written: Written) -> None:
+    """Remove the temporary file; no error when there is none."""
+
+    def action(directory: int) -> None:
+        with suppress(FileNotFoundError):
+            os.unlink(written.temporary, dir_fd=directory)
+
+    _run(settings, action)
+
+
+def store(
+    settings: Settings, source_id: UUID, field: str, value: Secret, in_place: bool = True
+) -> Written:
     """Store ``value`` as ``field`` of the source, replacing any earlier value atomically: a
     reader sees the old value or the new one, never a part.
 
@@ -119,6 +179,9 @@ def store(settings: Settings, source_id: UUID, field: str, value: Secret) -> Non
     most 64 fields; replacing one is always allowed. A refused or failed call keeps the old value,
     with one exception: when only the final flush of the directory fails, the call raises although
     the new value is already in place; storing it again is safe.
+
+    With ``in_place`` false only the temporary file is written and synced: the caller ends the
+    store with :func:`put_in_place` or :func:`drop`.
     """
     _check_source_id(source_id)
     if not is_field(field):
@@ -127,16 +190,22 @@ def store(settings: Settings, source_id: UUID, field: str, value: Secret) -> Non
     name = source_secret_name(source_id, field)
     temporary = temporary_name(source_id, secrets.token_hex(16))
 
-    def action(directory: int) -> int:
+    def action(directory: int) -> Written:
         names = {entry for entry in os.listdir(directory) if belongs_to(entry, source_id)}
         if name not in names and len(names) >= MAX_BOUND_NAMES:
             raise InvalidInput("a source holds at most 64 credential fields")
-        _replace(directory, temporary, name, data)
-        return len(names | {name})
+        _write_temporary(directory, temporary, data)
+        return Written(source_id, temporary, name, len(names | {name}))
 
-    count = _run(settings, action)
-    fields = {"source_id": str(source_id), "stored": count}
-    logger.info("source credential stored", extra={"fields": fields})
+    written = _run(settings, action)
+    if in_place:
+        try:
+            put_in_place(settings, written)
+        except BaseException:
+            with suppress(SourceSecretsUnavailable):
+                drop(settings, written)
+            raise
+    return written
 
 
 @dataclass(frozen=True, repr=False)
@@ -163,7 +232,8 @@ def _source_of(entry: str, wanted: Mapping[str, UUID]) -> UUID | None:
 
 def held(settings: Settings, source_ids: Iterable[UUID]) -> dict[UUID, Held]:
     """What the directory holds for each of ``source_ids``, from one listing of it. Raises when
-    the directory is not configured or not readable, so "nothing stored" is always the truth."""
+    the directory is not configured or not readable, so no ``fields`` means that no credential of
+    the source can be read; a temporary file with a value in it can be left, as ``left`` tells."""
     ids = list(source_ids)
     for source_id in ids:
         _check_source_id(source_id)
@@ -215,16 +285,16 @@ def delete_all(settings: Settings, source_id: UUID) -> int:
                 pass
             except OSError:
                 left += 1
+        fields = {"source_id": str(source_id), "removed": removed, "left": left}
+        logger.log(  # before the flush, which can raise: these files are gone all the same
+            logging.WARNING if left else logging.INFO,
+            "source credentials removed",
+            extra={"fields": fields},
+        )
         os.fsync(directory)  # also when nothing was removed: an earlier call may have failed here
         return removed, left
 
     removed, left = _run(settings, action)
-    fields = {"source_id": str(source_id), "removed": removed, "left": left}
-    logger.log(
-        logging.WARNING if left else logging.INFO,
-        "source credentials removed",
-        extra={"fields": fields},
-    )
     if left:
         raise SourceSecretsUnavailable(FAILED)
     return removed

@@ -15,7 +15,9 @@ dead mount can block an operation for ever, so:
   removal of files always runs after an earlier store has ended;
 - a request waits at most :data:`directory_timeout_seconds` in all for a listing or a removal of
   files, then goes on without the result. One that gave up while waiting leaves nothing behind.
-  A store has no bound here: its caller holds a row lock until the thread has ended;
+  A store has no bound here: its caller, which holds a row lock, waits until the thread has ended.
+  It takes two threads, one after the other, and other work can come in between
+  (``docs/work/M12-62.md`` decision 1);
 - the thread is a daemon, and nothing waits for it at shutdown: a hung operation never keeps the
   process from ending. A listing loses nothing then, and what a store or a removal leaves is
   removed by the next removal. (A pool's thread, the loop's default one included, is joined at
@@ -34,7 +36,7 @@ from brain.core import source_secrets
 from brain.core.catalog import source_overview, sources
 from brain.core.secret_refs import Secret
 from brain.core.single_thread import SingleThread
-from brain.core.source_secrets import Held
+from brain.core.source_secrets import Held, Written
 from brain.operations.console_answer_calc import RUNS_LIMIT, Directory, SourceFacts
 from brain.operations.read_snapshot import Connection
 
@@ -124,12 +126,28 @@ class CredentialDirectory:
             return False
         return True
 
-    async def store(
+    async def write(
         self, source_id: UUID, field: str, value: Secret, begun: Callable[[], None]
-    ) -> None:
-        """Store the credential; raises as ``source_secrets.store``. ``begun`` is called once the
-        slot is held, just before the thread starts: from then on this must not be cancelled,
-        since nothing can stop the thread."""
-        await self._thread.run(
-            lambda: source_secrets.store(self._settings(), source_id, field, value), begun
+    ) -> Written:
+        """The first step of a store: the value in its temporary file, not in place; raises as
+        ``source_secrets.store``. ``begun`` is called once the slot is held, just before the thread
+        starts: from then on this must not be cancelled, since nothing can stop the thread."""
+        return await self._thread.run(
+            lambda: source_secrets.store(self._settings(), source_id, field, value, False), begun
         )
+
+    async def put_in_place(self, written: Written, still: Callable[[], bool]) -> bool:
+        """The second step; False, and nothing done, when ``still`` says no in the thread, directly
+        before the rename."""
+        return await self._thread.run(
+            lambda: source_secrets.put_in_place(self._settings(), written, still)
+        )
+
+    async def drop(self, written: Written) -> None:
+        """Instead of the second step. Never raises: what is left is no credential to any reader,
+        and the next removal of the source's files takes it."""
+        try:
+            await self._thread.run(lambda: source_secrets.drop(self._settings(), written))
+        except Exception as exc:
+            fields = {"error": type(exc).__name__, "source_id": str(written.source_id)}
+            _log.warning("temporary credential file not removed", extra={"fields": fields})

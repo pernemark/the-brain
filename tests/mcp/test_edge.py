@@ -13,6 +13,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from brain.api.app import create_app
 from brain.config import Settings
+from brain.core import asgi_edge
 from brain.core.identity import MAX_CREDENTIAL_LENGTH
 from brain.mcp import edge
 from brain.testing.fake_identity import FakeAuthenticator
@@ -54,13 +55,13 @@ async def mcp(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Mcp]:
 def reached(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The requests that the SDK was given."""
     found: list[str] = []
-    serve = edge._read_already
+    serve = asgi_edge.read_already
 
     def noted(body: bytes, receive: Receive) -> Receive:
         found.append("request")
         return serve(body, receive)
 
-    monkeypatch.setattr(edge, "_read_already", noted)
+    monkeypatch.setattr(edge, "read_already", noted)
     return found
 
 
@@ -346,7 +347,7 @@ async def test_a_noted_refusal_takes_the_place_of_the_whole_answer() -> None:
     """3: nothing of the SDK's own answer follows the refusal, in however many parts it comes."""
 
     async def tools(scope: Scope, receive: Receive, send: Send) -> None:
-        edge.refuse_request(scope, 401)
+        asgi_edge.refuse_request(scope, 401)
         await send({"type": "http.response.start", "status": 200, "headers": [(b"x", b"y")]})
         await send({"type": "http.response.body", "body": b"LEAK-", "more_body": True})
         await send({"type": "http.response.body", "body": b"CANARY"})

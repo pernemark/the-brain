@@ -88,7 +88,7 @@ def original_position(shifts: Shifts, at: int) -> int:
 
 def decoded_position(shifts: Shifts, at: int) -> int:
     """The position in the decoded text of position ``at`` of the original one, which is in no
-    reference."""
+    reference or is the first character of one."""
     ends, shorter = shifts
     index = bisect_right(range(len(ends)), at, key=lambda i: ends[i] + shorter[i]) - 1
     return at - shorter[index] if index >= 0 else at

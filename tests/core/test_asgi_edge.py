@@ -1,0 +1,217 @@
+"""What a listener puts around an app, with small apps and by ASGI messages alone
+(``docs/work/M13-27.md`` criteria 2 and 3), and what both ``asgi_*`` modules may hold (decision 3).
+Synthetic data only."""
+
+from __future__ import annotations
+
+import ast
+import inspect
+
+import pytest
+from starlette.types import Message, Receive, Scope, Send
+
+from brain.core import asgi_call, asgi_edge
+from brain.core.asgi_edge import (
+    Gone,
+    TooLarge,
+    no_store,
+    read_already,
+    read_body,
+    refuse_request,
+    unless_refused,
+)
+from tests.api.test_api_rules import storage
+
+pytestmark = pytest.mark.anyio
+
+BOUND = 10
+GONE: Message = {"type": "http.disconnect"}
+
+
+def part(body: bytes, more: bool = False) -> Message:
+    return {"type": "http.request", "body": body, "more_body": more}
+
+
+def receiving(left: list[Message]) -> Receive:
+    """A client that sends ``left``; what is still there afterwards was not asked for."""
+
+    async def receive() -> Message:
+        return left.pop(0)
+
+    return receive
+
+
+def noting(sent: list[Message]) -> Send:
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    return send
+
+
+# --- the body -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        [part(b"")],
+        [{"type": "http.request"}],
+        [part(b"x" * BOUND)],
+        [part(b"x" * 4, True), part(b"y" * 6)],
+        [part(b"x" * BOUND, True), part(b"")],
+        [part(b"", True), {"type": "http.request", "more_body": True}, part(b"x")],
+    ],
+    ids=["empty", "bare", "bound", "bound in parts", "bound and an empty end", "empty parts"],
+)
+async def test_a_body_up_to_the_bound_is_whole(parts: list[Message]) -> None:
+    whole = b"".join(message.get("body", b"") for message in parts)
+    left = [*parts, GONE]
+    assert await read_body(receiving(left), BOUND) == whole
+    assert left == [GONE]
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        [part(b"x" * (BOUND + 1))],
+        [part(b"x" * (BOUND + 1), True)],
+        [part(b"x" * BOUND, True), part(b"x")],
+        [part(b"x" * BOUND, True), part(b"x", True)],
+    ],
+    ids=["one part", "one part of more", "in parts", "in parts of more"],
+)
+async def test_one_byte_more_is_too_large_and_nothing_more_is_read(parts: list[Message]) -> None:
+    after = part(b"never read")
+    left = [*parts, after]
+    with pytest.raises(TooLarge) as told:
+        await read_body(receiving(left), BOUND)
+    assert left == [after]
+    assert str(told.value) == ""
+
+
+@pytest.mark.parametrize("before", [[], [part(b"{}", True)]], ids=["at once", "in its body"])
+async def test_a_client_that_leaves_has_sent_no_body(before: list[Message]) -> None:
+    """What had come is not taken for the whole body."""
+    with pytest.raises(Gone) as told:
+        await read_body(receiving([*before, GONE]), BOUND)
+    assert str(told.value) == ""
+
+
+async def test_the_body_is_given_once_and_then_what_the_client_does() -> None:
+    for body in (b"body", b""):
+        left = [GONE]
+        receive = read_already(body, receiving(left))
+        assert await receive() == part(body)
+        assert left == [GONE]
+        assert await receive() == GONE
+        assert left == []
+
+
+# --- the answer -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("given", "others"),
+    [
+        ([], []),
+        ([(b"a", b"b"), (b"a", b"c")], [(b"a", b"b"), (b"a", b"c")]),
+        ([(b"cache-control", b"no-store")], []),
+        (
+            [(b"Cache-Control", b"public"), (b"a", b"b"), (b"CACHE-CONTROL", b"max-age=60")],
+            [(b"a", b"b")],
+        ),
+    ],
+    ids=["none", "others", "the same", "two others"],
+)
+async def test_an_answer_is_never_stored(
+    given: list[tuple[bytes, bytes]], others: list[tuple[bytes, bytes]]
+) -> None:
+    sent: list[Message] = []
+    send = no_store(noting(sent))
+    start = {"type": "http.response.start", "status": 201, "headers": given, "trailers": False}
+    body = {"type": "http.response.body", "body": b"cache-control: public"}
+    before = list(given)
+    await send(start)
+    await send(body)
+    assert sent == [{**start, "headers": [*others, (b"cache-control", b"no-store")]}, body]
+    assert given == before  # the app's own list
+
+
+async def test_an_answer_that_names_no_headers_is_never_stored_either() -> None:
+    sent: list[Message] = []
+    await no_store(noting(sent))({"type": "http.response.start", "status": 204})
+    assert sent[0]["headers"] == [(b"cache-control", b"no-store")]
+
+
+OWN: list[Message] = [
+    {"type": "http.response.start", "status": 200, "headers": [(b"x", b"y")]},
+    {"type": "http.response.body", "body": b"LEAK-", "more_body": True},
+    {"type": "http.response.body", "body": b"CANARY"},
+]
+
+
+async def serve(scope: Scope, note: int | None) -> list[Message]:
+    """What the client gets of :data:`OWN` when the app has noted ``note`` in its scope."""
+    sent: list[Message] = []
+
+    async def answer(status: int, send: Send) -> None:
+        await send({"type": "http.response.start", "status": status, "headers": []})
+        await send({"type": "http.response.body", "body": b"refused"})
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        if note is not None:
+            refuse_request(scope, note)
+        for message in OWN:
+            await send(message)
+
+    await app(scope, receiving([]), unless_refused(scope, noting(sent), answer))
+    return sent
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_a_noted_refusal_is_the_whole_answer(status: int) -> None:
+    """Once, with the status that was noted, and nothing of the app's own answer after it."""
+    assert await serve({"type": "http"}, status) == [
+        {"type": "http.response.start", "status": status, "headers": []},
+        {"type": "http.response.body", "body": b"refused"},
+    ]
+
+
+async def test_without_one_the_answer_is_the_apps() -> None:
+    """Also when another request was refused, and whatever the client's headers are."""
+    await serve({"type": "http"}, 401)
+    key = asgi_edge._REFUSED.encode()
+    for headers in ([], [(key, b"401")]):
+        assert await serve({"type": "http", "headers": headers, "query_string": key}, None) == OWN
+
+
+# --- the modules ----------------------------------------------------------------------------------
+
+
+def test_the_modules_import_little_keep_nothing_and_log_nothing() -> None:
+    """Decision 3; and the rule that holds for ``brain.mcp``, from where the code came: nothing of
+    a request is kept (``tests/mcp/leak/test_protocol.py``, M10-8 criterion 5)."""
+    imported: set[str] = set()
+    for module in (asgi_call, asgi_edge):
+        text = inspect.getsource(module)
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.ImportFrom):
+                imported.add(node.module or ".")
+            elif isinstance(node, ast.Import):
+                imported.update(alias.name for alias in node.names)
+            # No instance, class or module gets an attribute, and nothing is a global of the code.
+            assert not (isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load))
+            assert not isinstance(node, ast.Global)
+            assert not (isinstance(node, ast.Name) and node.id == "print")
+        # The closures of one request count it with ``nonlocal``: they end with the request.
+        found = storage(module.__name__, text)
+        assert [one for one in found if not one.endswith("global or nonlocal")] == []
+    assert imported == {
+        "__future__",
+        "asyncio",
+        "collections.abc",
+        "dataclasses",
+        "starlette.types",
+        "typing",
+        "urllib.parse",
+    }
