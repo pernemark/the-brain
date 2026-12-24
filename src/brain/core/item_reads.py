@@ -17,12 +17,16 @@ An exception from ``put`` is not caught: every store failure is whole-batch (M02
 ``read_permissions`` lets ``RateLimited`` through too, turns ``PermissionUnknown`` into ``unknown``
 and any other error into ``error`` (D5); neither carries principals. Cancellation is never caught.
 
+``read_group`` reads the permissions of several items in one call (``docs/work/M12-72.md``
+decisions 5 and 6). A call that ends in an error answers for no item: each is then read by itself,
+once, as ``read_each`` does it. A rate limit ends the reads: the items it did not reach have none.
+
 No database connection is held here (``put`` opens its own for the ledger row).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -41,6 +45,7 @@ from brain.core.connector_api import (
     RateLimited,
     Source,
 )
+from brain.core.connector_evidence_check import CheckedEvidence
 from brain.core.content_store import ContentIntegrityError, ContentStore
 from brain.core.job_types import read_clock
 
@@ -61,6 +66,14 @@ class ItemCalls(Protocol):
     async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem: ...
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence: ...
+
+
+class GroupCalls(ItemCalls, Protocol):
+    """Also the call for several items: the engine's bound connector, if its connector has it."""
+
+    async def permissions_of(
+        self, source: Source, refs: tuple[ItemRef, ...]
+    ) -> CheckedEvidence: ...
 
 
 @dataclass
@@ -109,6 +122,15 @@ class Read:
     now: datetime
     principals: tuple[str, ...] = ()
     read_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Reads:
+    """The reads of several items' permissions, by external id. An item that is missing was not
+    reached because of ``limit``; without one, none is missing."""
+
+    found: dict[str, Read]
+    limit: RateLimited | None = None
 
 
 def _content(item: FetchedItem, content_hash: str) -> Content:
@@ -160,3 +182,38 @@ async def read_permissions(
     except Exception:  # any other failure of the read is error evidence (criterion 5)
         return Read(ERROR, read_clock(clock))
     return Read(KNOWN, read_clock(clock), tuple(evidence.principal_strings()), evidence.read_at)
+
+
+async def read_each(
+    connector: ItemCalls, source: Source, refs: Iterable[ItemRef], clock: Callable[[], datetime]
+) -> Reads:
+    """``read_permissions`` of one item after the other, up to a rate limit."""
+    found: dict[str, Read] = {}
+    for ref in refs:
+        try:
+            found[ref.external_id] = await read_permissions(connector, source, ref, clock)
+        except RateLimited as error:
+            return Reads(found, error)
+    return Reads(found)
+
+
+async def read_group(
+    connector: GroupCalls,
+    source: Source,
+    refs: tuple[ItemRef, ...],
+    clock: Callable[[], datetime],
+) -> Reads:
+    """The permissions of ``refs`` in one call; item by item when that call fails."""
+    checked: CheckedEvidence | None = None
+    try:
+        checked = await connector.permissions_of(source, refs)
+    except RateLimited as error:
+        return Reads({}, error)
+    except Exception:
+        pass  # read below, outside this block: the error is no context of what follows
+    if checked is None:  # nothing of the call counts
+        return await read_each(connector, source, refs, clock)
+    now = read_clock(clock)
+    answers = checked.answers.items()
+    found = {ext: Read(a.status, now, a.principals, a.read_at) for ext, a in answers}
+    return Reads(found, checked.limit)

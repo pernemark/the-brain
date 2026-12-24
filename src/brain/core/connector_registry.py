@@ -19,22 +19,24 @@ raises.
 ``changes`` and ``discover`` return the core's own :class:`CheckedBatch` and
 :class:`CheckedDiscovery` (``brain.core.connector_refusals``): the valid entries, and separately
 the entries whose text the one predicate refused, so one bad entry never refuses the whole result
-(``docs/work/M02-15.md`` criterion 4). A :class:`CheckedConnector` is therefore not itself a
-``Connector``: nothing hands it to code that expects one.
+(``docs/work/M02-15.md`` criterion 4). The optional ``permissions_of`` returns the core's own
+:class:`CheckedEvidence`, one answer for each item (``docs/work/M12-72.md``). A
+:class:`CheckedConnector` is therefore not itself a ``Connector``: nothing hands it to code that
+expects one.
 
 Every call into a connector's own code made here (the factory, and the reads of
-``connector_type`` and ``principal_namespaces``) runs inside a guard: any exception becomes a
-:class:`RegistryError` with fixed text, raised outside the ``except`` block, and a
-``BaseException`` that is not an ``Exception`` is decided by
+``connector_type``, ``principal_namespaces`` and ``permissions_of``) runs inside a guard: any
+exception becomes a :class:`RegistryError` with fixed text, raised outside the ``except`` block, and
+a ``BaseException`` that is not an ``Exception`` is decided by
 :func:`brain.core.guard_exceptions.propagates`.
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import TypeVar
+from typing import TypeVar, cast
 
-from brain.core import connector_rebuild, guard_exceptions
+from brain.core import connector_evidence_check, connector_rebuild, guard_exceptions
 from brain.core.connector_errors import (
     ConnectorError,
     ContractViolation,
@@ -43,6 +45,8 @@ from brain.core.connector_errors import (
     RegistryError,
 )
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
+from brain.core.connector_evidence_check import CheckedEvidence
+from brain.core.connector_evidence_group import MAX_EVIDENCE_GROUP, EvidenceBatch
 from brain.core.connector_protocol import Connector, ConnectorFactory
 from brain.core.connector_refusals import CheckedBatch, CheckedDiscovery
 from brain.core.connector_source import Source
@@ -50,9 +54,12 @@ from brain.core.connector_values import ChangeBatch, Checkpoint, Discovery, Fetc
 from brain.core.principals import RESERVED_NAMESPACES, is_name
 
 T = TypeVar("T")
+GroupCall = Callable[[Source, tuple[ItemRef, ...]], Awaitable[EvidenceBatch]]
+_ABSENT = object()
 TOO_LARGE = "the item is larger than the source's item size limit"
 FACTORY_FAILED = "the connector factory failed"
 UNREADABLE = "the connector's declared type or namespaces could not be read"
+NOT_CALLABLE = "the connector's permissions_of cannot be called"
 
 
 def _too_large_outside() -> ConnectorError:
@@ -92,6 +99,16 @@ def _declared(connector: object) -> tuple[object, object]:
     )
 
 
+def _group_call(connector: object) -> GroupCall | None:
+    """The connector's optional call ``permissions_of``, looked up once, guarded; None without."""
+    found = _guarded(lambda: getattr(connector, "permissions_of", _ABSENT), UNREADABLE)
+    if found is _ABSENT:
+        return None
+    if not callable(found):
+        raise RegistryError(NOT_CALLABLE)
+    return cast(GroupCall, found)
+
+
 def checked_namespaces(namespaces: object) -> frozenset[str]:
     """``namespaces`` if it is exactly a frozenset of valid, unreserved names; else
     :class:`RegistryError`. Only stdlib code runs on it: its type is checked first."""
@@ -115,6 +132,7 @@ class CheckedConnector:
         if checked_namespaces(declared) != namespaces:
             raise RegistryError("the factory built a connector with other namespaces")
         self._inner = inner
+        self._group = _group_call(inner)
         self._type = connector_type
         self._namespaces = namespaces
 
@@ -125,6 +143,11 @@ class CheckedConnector:
     @property
     def principal_namespaces(self) -> frozenset[str]:
         return self._namespaces
+
+    @property
+    def answers_groups(self) -> bool:
+        """Whether the connector has the optional call ``permissions_of``."""
+        return self._group is not None
 
     async def _guard(self, call: Callable[[], Awaitable[T]], too_large: ConnectorError) -> T:
         """``await call()``; ``ConnectorError`` passes, ``ItemTooLarge`` becomes ``too_large``, and
@@ -207,6 +230,18 @@ class CheckedConnector:
         evidence = connector_rebuild.evidence(result)
         check_namespaces(evidence, self._namespaces)
         return evidence
+
+    async def permissions_of(self, source: Source, refs: tuple[ItemRef, ...]) -> CheckedEvidence:
+        """The evidence of 1 to ``MAX_EVIDENCE_GROUP`` different items, each checked by itself
+        (``brain.core.connector_evidence_check``). An error of the call answers for no item."""
+        self._check_source(source)
+        call, ids = self._group, tuple(ref.external_id for ref in refs)
+        if call is None or not 1 <= len(ids) <= MAX_EVIDENCE_GROUP or len(set(ids)) < len(ids):
+            raise ValueError("permissions_of is asked only by its rules")
+        result = await self._guard(lambda: call(source, refs), _too_large_outside())
+        if type(result) is not EvidenceBatch:
+            raise ContractViolation("permissions_of returned something other than a batch")
+        return await connector_evidence_check.checked(result, ids, self._namespaces, source.id)
 
 
 class Registry:
