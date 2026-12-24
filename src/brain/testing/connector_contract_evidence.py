@@ -59,14 +59,14 @@ def check_evidence(
     expected: frozenset[str] | None,
     *,
     denied: bool,
-) -> None:
+) -> frozenset[str]:
     """Raise :class:`ContractFailure` unless ``evidence`` is valid evidence for this item.
 
     Rules: ``evidence-valid`` (type, principals), ``value-type`` (exact types of the principals
     and their container, fields present), ``evidence-read-at`` (exactly a ``datetime``, aware, not
     in the future), ``namespaces``, ``denied-not-public`` (an item the source denies the platform
     is never reported ``public``), ``evidence-current`` (equal to ``expected``). Messages name the
-    item by ``label`` (the kit's own text), never a principal.
+    item by ``label`` (the kit's own text), never a principal. Returns the principals.
     """
     if type(evidence) is not PermissionEvidence:
         raise ContractFailure("evidence-valid", f"{label} gave no PermissionEvidence")
@@ -97,3 +97,4 @@ def check_evidence(
         )
     if expected is not None and values != set(expected):
         raise ContractFailure("evidence-current", f"{label}: evidence differs from the source's")
+    return frozenset(values)

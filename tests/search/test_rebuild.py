@@ -442,7 +442,7 @@ async def test_an_alias_that_reads_back_otherwise_is_refused(world: World) -> No
 
     async def another_too(request: httpx.Request) -> httpx.Response | None:
         switched = "POST /_aliases" in transport.requests
-        if request.url.path != f"/_alias/{world.alias}" or not switched or answered:
+        if request.url.path != f"/{world.alias}/_alias/{world.alias}" or not switched or answered:
             return None
         answered.append(request.url.path)
         return httpx.Response(200, json={await world.index(): {}, "another": {}})

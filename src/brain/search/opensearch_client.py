@@ -138,8 +138,11 @@ class OpenSearchClient:
             raise IndexRejected
 
     async def alias_targets(self, alias: str) -> list[str]:
-        """The indexes ``alias`` points to; empty if there is no such alias."""
-        status, content = await self._call("GET", f"/_alias/{alias}")
+        """The indexes ``alias`` points to; empty if there is no such alias.
+
+        The alias is also the index of the request: without one, a secured node wants the
+        permission to read aliases on every index (``docs/work/M08-18.md`` 1)."""
+        status, content = await self._call("GET", f"/{alias}/_alias/{alias}")
         if status == 404:
             return []
         if status != 200:

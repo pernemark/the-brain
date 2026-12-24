@@ -38,6 +38,7 @@ from brain.core.connector_api import (
 from brain.core.principals import RESERVED_NAMESPACES, is_name
 from brain.testing import connector_contract_values as values
 from brain.testing.connector_contract_evidence import ContractFailure, check_evidence
+from brain.testing.connector_contract_known import KitView
 
 if TYPE_CHECKING:
     from brain.testing.connector_contract import Step
@@ -58,9 +59,14 @@ class Checks:
     """State carried across steps: keys seen, last kind per item, revisions, collections named."""
 
     def __init__(
-        self, source: Source, namespaces: frozenset[str], named: frozenset[str] = frozenset()
+        self,
+        source: Source,
+        namespaces: frozenset[str],
+        named: frozenset[str] = frozenset(),
+        view: KitView | None = None,
     ) -> None:
         self.source = source
+        self.view = view or KitView()  # told what ``permissions`` answers, as the catalog is
         self.namespaces = namespaces
         self.named = named  # the external ids the scenario itself names
         self.keys_seen: dict[str, set[str]] = {}
@@ -250,12 +256,14 @@ class Checks:
                     f"{label} raised PermissionUnknown where the step states its evidence",
                 ) from None
             self.permission_unknown += 1
+            self.view.answered(external_id, ())
             return
         except ItemGone:
             self._gone("permissions", external_id)
             return
         except ItemDenied:
             if external_id in step.denied:
+                self.view.answered(external_id, ())
                 return
             raise ContractFailure("evidence-valid", f"{label} raised ItemDenied") from None
         except Exception:
@@ -272,7 +280,7 @@ class Checks:
                 f"{label} has unknown evidence but permissions returned evidence: "
                 "it must raise PermissionUnknown (fail closed)",
             )
-        check_evidence(
+        principals = check_evidence(
             evidence,
             label,
             self.namespaces,
@@ -280,3 +288,4 @@ class Checks:
             denied=external_id in step.denied,
         )
         self.evidence += 1
+        self.view.answered(external_id, principals)

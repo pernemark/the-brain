@@ -5,6 +5,10 @@ Read-only, and every statement is conditioned on the source id. The latest chang
 not changes of the asset, a ``failed`` row counts. The live page is ordered and compared under
 ``COLLATE "C"``, which on UTF-8 is code-point order, and uses ``assets_source_live_external_idx``.
 
+The evidence digests of the live items of a read come from a second statement on the same connection
+(``evidence.granting_digests``, the only module here that names the evidence table). A write between
+the two can only make the pair one write old, which the connector's next pass sees.
+
 This module decides nothing about who may see content.
 """
 
@@ -16,10 +20,11 @@ from uuid import UUID
 
 import psycopg
 
+from brain.core.catalog import evidence
 from brain.core.connector_known import KnownItem
 
 _SELECT = (
-    "SELECT a.external_id, a.path, a.deleted_at IS NOT NULL, r.source_revision, c.change_key "
+    "SELECT a.external_id, a.path, a.deleted_at IS NOT NULL, r.source_revision, c.change_key, a.id "
     "FROM assets a "
     "LEFT JOIN asset_revisions r ON r.id = a.current_revision_id AND r.asset_id = a.id "
     "LEFT JOIN LATERAL (SELECT l.change_key FROM asset_changes l "
@@ -36,8 +41,15 @@ _AFTER = (
 )
 
 
-def _item(row: tuple[Any, ...]) -> KnownItem:
-    return KnownItem(row[0], row[1], row[2], row[3], row[4])
+async def _items(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, rows: list[tuple[Any, ...]]
+) -> tuple[KnownItem, ...]:
+    # Only live items are asked for: a deleted item keeps its evidence row and has no digest.
+    live = [row[5] for row in rows if not row[2]]
+    digests = await evidence.granting_digests(conn, source_id, live) if live else {}
+    return tuple(
+        KnownItem(row[0], row[1], row[2], row[3], row[4], digests.get(row[5])) for row in rows
+    )
 
 
 async def lookup(
@@ -45,7 +57,8 @@ async def lookup(
 ) -> dict[str, KnownItem]:
     """Each of ``external_ids`` the source holds, live or deleted."""
     cursor = await conn.execute(_LOOKUP, (source_id, list(external_ids)))
-    return {row[0]: _item(row) for row in await cursor.fetchall()}
+    items = await _items(conn, source_id, await cursor.fetchall())
+    return {item.external_id: item for item in items}
 
 
 async def live_after(
@@ -56,4 +69,4 @@ async def live_after(
         cursor = await conn.execute(_FIRST, (source_id, limit))
     else:
         cursor = await conn.execute(_AFTER, (source_id, after, limit))
-    return tuple(_item(row) for row in await cursor.fetchall())
+    return await _items(conn, source_id, await cursor.fetchall())

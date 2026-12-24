@@ -223,7 +223,7 @@ async def run_contract(
     view = KitView()
     source = replace(scenario.source, known=KnownItems(scenario.source.id, view))
     namespaces = declared(make_connector())
-    checks = Checks(source, namespaces, _named(scenario))
+    checks = Checks(source, namespaces, _named(scenario), view)
     checkpoint: Checkpoint | None = None
     total = 0
     kinds: set[str] = set()

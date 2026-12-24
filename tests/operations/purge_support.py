@@ -264,15 +264,19 @@ class PurgeWorld:
         return sum(document["asset_id"] == asset for document in held)
 
     async def everything(self) -> dict[str, Any]:
-        """Every store, to compare."""
+        """Every store, to compare. Not ``purge_record``: every real run replaces it, also one that
+        purges nothing (M12-24, the amendment to M12-6 criterion 4). ``test_purge_metrics``
+        covers it."""
         files = sorted(
             str(path)
             for name in ("git_mirror_dir", "zoekt_spool_dir")
             if name in self.fields
             for path in Path(self.fields[name]).rglob("*")
         )
+        found = await tables(self.url)
+        del found["purge_record"]
         return {
-            "tables": await tables(self.url),
+            "tables": found,
             "objects": self.objects(),
             "documents": await self.documents(),
             "files": files,

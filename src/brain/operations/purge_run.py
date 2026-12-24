@@ -5,6 +5,9 @@ and the blobs, which cover the whole ledger. In a source: its items, batch by ba
 entries, catalog rows and relationships), then the code index, then the mirrors. Each step finds
 its work in what the stores hold now, so the next run finishes one that was stopped.
 
+The command counts what is due before the run and records the run after it
+(``docs/work/M12-24.md``): the last step, under the run's lock.
+
 A step that fails or finds a lock held is noted by its code and the exception's class name, and the
 run goes on: with the next source when the items could not be purged, since the later steps build on
 them, otherwise with the next step. Everything is measured against one cutoff, taken from the
@@ -29,6 +32,7 @@ import psycopg
 
 from brain.core import content_purge, git_mirror
 from brain.core.catalog import purge as catalog
+from brain.core.catalog import purge_runs
 from brain.core.catalog.purge import Conn, PurgeSource
 from brain.core.engine_env import Env
 from brain.extraction import extraction_purge
@@ -105,6 +109,30 @@ class Purge:
             problem = Problem(code, type(error).__name__, isinstance(error, BUSY), source_id)
             self.report.problems.append(problem)
             logger.warning("purge_step_stopped", extra={"fields": problem.fields()})
+
+    async def count(self, conn: Conn) -> dict[str, int] | None:
+        """The due items of each class by the run's cutoff; None, and a failed step, when they
+        cannot be counted."""
+        async with self._step("record"):
+            return await catalog.count_due(conn, self.moment.cutoff)
+        return None
+
+    async def record(self, conn: Conn, due: dict[str, int]) -> None:
+        """The last step of a run: count what is left and replace the record of the last run.
+        ``due``: the count before the run."""
+        async with self._step("record"):
+            left = await catalog.count_due(conn, self.moment.cutoff)
+            await purge_runs.record(
+                conn,
+                started_at=self.moment.now,
+                failed_steps=len(self.report.problems),
+                due_deleted=due["deleted"],
+                due_retired=due["retired"],
+                due_removed=due["removed"],
+                left_deleted=left["deleted"],
+                left_retired=left["retired"],
+                left_removed=left["removed"],
+            )
 
     async def run(self) -> Report:
         logger.info("purge_started", extra={"fields": {"cutoff": self.moment.cutoff.isoformat()}})
