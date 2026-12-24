@@ -136,15 +136,16 @@ ignore = [
   "tests/search/sources",
 ]
 
-# The search over every source type (M08-8) and two SMB files of `conn`. The directory has a shard
-# of its own for its time (about 4 minutes) and because its rigs replace process-wide seams: only
-# files that register no fake under a real connector type may join it.
+# The search over every source type (M08-8), two SMB files of `conn` and the MCP server (M10-7, about
+# 2 to 4 minutes). The first has about 4 minutes, and its rigs replace process-wide seams: only files
+# that register no fake under a real connector type may join it.
 [[shard]]
 slug = "srcs"
 paths = [
   "tests/connectors/files/test_smb_group_races.py",
   "tests/connectors/files/test_smb_limits.py",
   "tests/search/sources",
+  "tests/mcp",
 ]
 
 # Extraction without the files of `office`, the core's Git tests and five other of its files, and two

@@ -866,6 +866,52 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 **The query string can hold what the caller is working on** (a sheet name, a revision). The service logs the path without it; a
 proxy in front of the service may log the whole address, and should not.
 
+## MCP server (M10-7)
+
+```bash
+uv run python -m brain.mcp        # BRAIN_HTTP_HOST and BRAIN_HTTP_PORT, as for the API; tools at /mcp
+curl -fsS localhost:8000/healthz  # the read API's own /healthz and /readyz; no other route of it is served
+```
+
+A process of its own over the read API: it builds the API's app, does not serve it, and turns each tool call into one request to
+it inside the process. It takes the API's settings and secret files, all of them, and its image is the same. Its database
+user is a member of `brain_api`, as the API's ("Database roles"). It opens a pool, engine clients and limits of its own, so a client has the rate limits, searches and reads of
+both processes. **Memory:** like the API it needs 384 MiB (measured: about 126 MiB idle and at most 201 with two reads at the bound at a time).
+
+**Until an authenticator is chosen, it refuses every tool call with `401`**, as the API does. Listing the tools works with any
+well-formed token, because the list is a constant.
+
+| Tool | Arguments (the first is required) | The route |
+|---|---|---|
+| `search` | `query`, `limit`, `sources` | `GET /search` |
+| `read` | `asset`, `revision`, `range`, `start`, `limit`, `sources` | `GET /read/{asset}` |
+| `related` | `asset`, `types` (a list), `depth`, `limit`, `sources` | `GET /related/{asset}` |
+
+- **Connecting.** Streamable HTTP, `POST` only, JSON answers, no session: the protocol version `2026-07-28` and the older ones
+  with a handshake (`2025-11-25`). A client is configured with the address and one header:
+
+  ```json
+  {"mcpServers": {"the-brain": {"type": "http", "url": "https://<host>/mcp", "headers": {"Authorization": "Bearer <token>"}}}}
+  ```
+
+  The token is needed on every request. `X-Brain-Sources` can be a second header there: the sources of every call.
+- **Answers.** One text: the route's JSON, byte for byte. A `400`, `404`, `429` or `503` of the route is a tool error with its
+  fixed detail (`invalid_request`, `invalid_sources`, `not_found`, `rate_limited <seconds>`, `unavailable`); a refused token is a
+  `401` and an unknown service a `403` of the whole request.
+- **Arguments** are strict: an unknown field, `"5"` or `5.0` for a number is `invalid_request`.
+- **`sources`** narrows a run and never widens it. Without it the header holds; an empty list means no source, so nothing is found;
+  a source that the header does not name is `sources_not_in_run`.
+- **At the edge.** Another path is `404`, another method `405`, any `Origin` header `403` (no browser is a client; there is no
+  setting for one), no single well-formed token `401`, a body over 64 KiB `413`. The body is read only after those checks. Put TLS
+  and a time limit for slow bodies in the ingress.
+- **A client that goes away** ends its search at once in the newest protocol version. In the older mode the SDK cannot tell, and
+  the hold bound ends it.
+- **Logs.** The process logs no query, argument, title or text. **A proxy before it must not log request or answer bodies**: they
+  hold what people ask and what they may read. Logger `mcp` stays at `WARNING`, because at `DEBUG` the SDK logs bodies that it
+  cannot parse.
+
+Tests: `uv run pytest tests/mcp` needs PostgreSQL, the object store, OpenSearch, Zoekt with its indexer, and Tika.
+
 ## Operator metrics
 
 The operator app (`brain.operations`, M12-1) is a separate app on its own listener. It serves `GET /metrics` (Prometheus text
