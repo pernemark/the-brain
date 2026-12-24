@@ -214,7 +214,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-45 | #534 | `connector/github` | M05-21 | - | the test of the retry time does not find it in a random source id (added 2026-12-24 from a red run; early; `docs/work/M12-45.md`) |
 | M12-46 | #542 | `core` | M12-18, M12-51 | - | the architecture rule on deciding names sees them as attributes too (added 2026-12-24 from the PR #537 review; low priority; `docs/work/M12-46.md`; **Implemented**, see below) |
 | M12-47 | #548 | `connector/web` | M04-5 | yes | an exclude rule without a port covers every port (early; **Implemented**, see below; added 2026-12-24 from the M04 verification; `docs/work/M12-47.md`) |
-| M12-48 | #549 | `connector/web` | M12-47, M12-53, M12-59 | yes | a page that now redirects to a refused address goes with the pass that sees it (added 2026-12-24 from the M04 verification; `docs/work/M12-48.md`) |
+| M12-48 | #549 | `connector/web` | M12-47, M12-53, M12-59, M12-68 | yes | a page that now redirects to a refused address goes with the pass that sees it (added 2026-12-24 from the M04 verification; `docs/work/M12-48.md`) |
 | M12-49 | #550 | `connector/files` | M04-20, M12-43 | yes | an access list of revision 3 is read (added 2026-12-24 from the M04 verification; `docs/work/M12-49.md`; **Implemented**, see below) |
 | M12-50 | #551 | `operations` | M12-3 | yes | the gap report counts items whose permissions could not be read (added 2026-12-24 from the M04 verification; `docs/work/M12-50.md`; **Implemented**, see below) |
 | M12-51 | #552 | `core` | M02-5, M04-12 | - | a long job of one source does not hold up the syncs of the others (early; added 2026-12-24 from the M04 verification; `docs/work/M12-51.md`; **Implemented**, see below) |
@@ -225,7 +225,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-56 | #574 | `api` | M10-13, M10-7 | - | a frozen path to the database does not hold a run past its bound (early; added 2026-12-24 from the PR #570 Agent review; `docs/work/M12-56.md`; **Implemented**, see below) |
 | M12-57 | #575 | `core` | M12-56, M12-62, M12-63, M12-64 | yes | the platform and the server notice a dead database connection within minutes (after M12-64, M12-63 and M12-62; added 2026-12-24, found while planning M12-56; `docs/work/M12-57.md`) |
 | M12-58 | #577 | `infra` | M12-39 | - | tests take their database from a template (early; added 2026-12-24 from the shard times; `docs/work/M12-58.md`; **Implemented**, see below) |
-| M12-59 | #584 | `connector/web` | M12-53 | yes | two more spellings of an excluded page (early, directly after M12-53; added 2026-12-24 from the PR #578 Security review; `docs/work/M12-59.md`) |
+| M12-59 | #584 | `connector/web` | M12-53, M12-68 | yes | two more spellings of an excluded page (early, after M12-68; added 2026-12-24 from the PR #578 Security review; `docs/work/M12-59.md`) |
 | M12-60 | #585 | `core` | M12-46, M12-51 | - | a stopping worker takes no new job, and two weak tests (low priority; added 2026-12-24 from the PR #573 and PR #579 reviews; `docs/work/M12-60.md`) |
 | M12-61 | #582 | `core` | M05-13 | - | a file over the caller's bound is no failure of the Git mirror (low priority; added 2026-12-24 from the verification of M05; `docs/work/M12-61.md`) |
 | M12-62 | #589 | `operations` | M13-6 | yes | no edit or approval passes a credential that is still being stored (added 2026-12-24 from the PR #587 reviews; `docs/work/M12-62.md`) |
@@ -234,7 +234,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-65 | #595 | `infra` | M12-58, M10-8 | - | the test shards are balanced again (split out of M12-58 on 2026-12-24, PR #593; `docs/work/M12-65.md`) |
 | M12-66 | #598 | `core` | M12-62 | yes | a secrets volume that hangs does not stop the process (added 2026-12-24 from the PR #418 Security review; `docs/work/M12-66.md`) |
 | M12-67 | #599 | `references` | M12-42 | - | unquoted links and numeric character references in links (low priority; added 2026-12-24 from the PR #313 reviews; `docs/work/M12-67.md`) |
-| M12-68 | #601 | `connector/web` | M12-53, M12-59, M12-48 | yes | a web source that makes new addresses for ever stops growing (before the first web source whose content the operator does not control; added 2026-12-24 from the PR #591 Security review; `docs/work/M12-68.md`) |
+| M12-68 | #601 | `connector/web` | M12-53 | yes | a web source that makes new addresses for ever stops growing (before the first web source whose content the operator does not control; added 2026-12-24 from the PR #591 Security review; `docs/work/M12-68.md`) |
 
 
 ## Plan for M13

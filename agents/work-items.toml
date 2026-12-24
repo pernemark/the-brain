@@ -1930,12 +1930,12 @@ depends = ["M04-5"]
 security_critical = true
 title = "fix(connector/web): an exclude rule without a port covers every port"
 
-# Rule (a): when a page stops being public. Same lane as M12-47, M12-53 and M12-59, after them.
+# Rule (a): when a page stops being public. Same lane as M12-47, M12-53, M12-68 and M12-59, after them.
 [[item]]
 key = "M12-48"
 issue = 549
 lane = "connector/web"
-depends = ["M12-47", "M12-53", "M12-59"]
+depends = ["M12-47", "M12-53", "M12-59", "M12-68"]
 security_critical = true
 title = "fix(connector/web): a page that now redirects to a refused address goes with the pass that sees it"
 
@@ -2025,12 +2025,12 @@ lane = "infra"
 depends = ["M12-58", "M10-8"]
 title = "ci: the test shards are balanced again"
 
-# Rule (a): which pages an exclude rule covers. From the PR #578 Security review; directly after M12-53.
+# Rule (a): which pages an exclude rule covers. From the PR #578 Security review; after M12-68.
 [[item]]
 key = "M12-59"
 issue = 584
 lane = "connector/web"
-depends = ["M12-53"]
+depends = ["M12-53", "M12-68"]
 security_critical = true
 title = "fix(connector/web): two more spellings of an excluded page"
 
@@ -2089,7 +2089,7 @@ title = "fix(core): a stopping worker takes no new job, and two weak tests"
 key = "M12-68"
 issue = 601
 lane = "connector/web"
-depends = ["M12-53", "M12-59", "M12-48"]
+depends = ["M12-53"]
 security_critical = true
 title = "fix(connector/web): a source that makes new addresses for ever stops growing"
 
