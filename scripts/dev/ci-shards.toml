@@ -15,7 +15,9 @@
 # to 170 s of set-up to its test time, and runners vary by up to a factor of two.
 # Seconds of test time per shard under this map, the median of the JUnit artifacts of nine runs of
 # `main` and of pull requests on 2026-12-24 (M12-30): the slowest are `core` (about 500 s), `rest`
-# (about 490), `oper` (about 485) and `ghcyc` (about 470). Three jobs of `main`
+# (about 490), `oper` (about 485) and `ghcyc` (about 470). Measured in three attempts of CI run
+# 51543343253: median job times of at most 11.4 minutes (`rest`, then `core` 11.2, `github` 10.9,
+# `search` 10.8, `office` 10.7); the slowest single job took 12.0 (`core`). Three jobs of `main`
 # had passed 12 minutes since M07-5 (`core` 13.5, `extr` 13.4, `search` 12.2). Single parts that
 # cannot be split: the mixed worst case of connectors/web/test_pass_memory.py (up to about 475),
 # connectors/github/test_shared_evidence.py (110 to 260), extraction/test_docling_extractor.py
