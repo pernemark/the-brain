@@ -808,6 +808,12 @@ its pooled connection (M12-10). Settings:
   (`brain.api.request_metrics`) are for operators; no route of the caller-facing app serves the metrics.
 - **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
   the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
+  A run can take **two seconds more** than the bound (M12-56, `brain.core.run_bound`): a time-out cancels once, and on a
+  path to PostgreSQL that has frozen the `ROLLBACK` at the end then had no bound. So the run is cancelled again one and two
+  seconds after the bound, which closes a connection that does not answer. The same holds for
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` on the operator listener and the console. Not covered: the server's sessions, which end
+  only when the path is back (issue #575), and the console's connection test and the kept task that stores a credential,
+  which psycopg's own 10 seconds or the path's return end.
 - **Search bound (M10-13).** A search waits for its engines while its run holds a connection. At most
   `BRAIN_API_SEARCHES_MAX` searches per process (N replicas: N times as many) hold one, so slow engines leave the rest of the
   pool to other reads. With a pool of 1 nothing can be kept free. A search over the bound, after authentication and the rate
