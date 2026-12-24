@@ -14,7 +14,7 @@ from typing import Any, Final
 from brain.core.embeddings import EmbeddingSpace
 from brain.permissions import index_terms_policy as terms
 
-MAPPING_VERSION: Final = 1
+MAPPING_VERSION: Final = 2
 KEYWORD_TAG: Final = "kw"
 _EXACT: Final = "brain_exact"
 _GENERATION: Final = "-g[0-9]{14}[0-9a-f]{6}"
@@ -71,6 +71,8 @@ def mappings(space: EmbeddingSpace | None) -> dict[str, Any]:
         "extraction_id": keyword,
         "chunk": {"type": "integer"},
         "anchors": keyword,
+        # Read back with a passage, never searched (docs/work/M08-21.md 2).
+        "starts": {"type": "integer", "index": False, "doc_values": False},
         "title": _text(),
         "path": _text(),
         "headings": _text(),

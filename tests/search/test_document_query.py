@@ -48,7 +48,7 @@ VECTOR = (
     + '}},"k":200,"vector":[0.6,-0.8]}}}'
     + TAIL
 )
-_FIELDS = '"_source":["anchors","asset_id","body","chunk","revision_id"]'
+_FIELDS = '"_source":["anchors","asset_id","body","chunk","revision_id","starts"]'
 MGET = f'{{"docs":[{{"_id":"{A}:0",{_FIELDS}}},{{"_id":"{B}:12",{_FIELDS}}}]}}'
 FORBIDDEN = {
     *("aggs", "aggregations", "suggest", "highlight", "explain", "profile", "post_filter"),
@@ -116,24 +116,24 @@ STALE: dict[str, dict[str, Any]] = {
     "none": {},
     "two": {NAME: _meta(), NAME[:-1] + "4": _meta()},
     "named-like-the-alias": {"docs": _meta()},
-    "no-generation": {"docs-m1-kw": _meta()},
+    "no-generation": {"docs-m2-kw": _meta()},
     "another-alias": {generation("doc"): _meta()},
     "alias-is-a-pattern": {generation("dXcs"): _meta()},
-    "stamp-13": {"docs-m1-kw-g2026122213595a1b2c3": _meta()},
-    "upper-case-token": {"docs-m1-kw-g20261222135959A1B2C3": _meta()},
+    "stamp-13": {"docs-m2-kw-g2026122213595a1b2c3": _meta()},
+    "upper-case-token": {"docs-m2-kw-g20261222135959A1B2C3": _meta()},
     "trailing": {NAME + "\n": _meta()},
     "non-ascii-digit": {NAME.replace("g2", "g\u0662"): _meta()},
     "no-meta": {NAME: None},
     "meta-list": {NAME: []},
-    "mapping-version": {"docs-m2-kw" + GENERATION: _meta(mapping_version=2)},
-    "mapping-version-in-meta": {NAME: _meta(mapping_version=2)},
+    "mapping-version": {"docs-m1-kw" + GENERATION: _meta(mapping_version=1)},
+    "mapping-version-in-meta": {NAME: _meta(mapping_version=1)},
     "mapping-version-true": {NAME: _meta(mapping_version=True)},
     "terms-version": {NAME: _meta(terms_version=2)},
     "terms-version-true": {NAME: _meta(terms_version=True)},
-    "no-terms-version": {NAME: {"mapping_version": 1, "space_key": None}},
-    "no-space-key": {NAME: {"mapping_version": 1, "terms_version": 1}},
+    "no-terms-version": {NAME: {"mapping_version": 2, "space_key": None}},
+    "no-space-key": {NAME: {"mapping_version": 2, "terms_version": 1}},
     "space-true": {NAME: _meta(space_key=True)},
-    "space-true-in-name": {"docs-m1-True" + GENERATION: _meta(space_key=True)},
+    "space-true-in-name": {"docs-m2-True" + GENERATION: _meta(space_key=True)},
     "another-space": {NAME: _meta(space_key=ANY.key)},
     "keyword-in-meta": {generation("docs", ANY): _meta()},
 }
@@ -219,6 +219,7 @@ DOC: dict[str, Any] = {
         "body": "text",
         "chunk": 1,
         "revision_id": str(R),
+        "starts": [],
     },
 }
 
@@ -249,7 +250,7 @@ def _doc(**changed: Any) -> dict[str, Any]:
 )
 def test_an_unusable_document_gives_no_text(doc: Any) -> None:
     wanted = [Candidate(A, R, 1), Candidate(A, R, 1)]
-    kept = Stored(("lines=1", "a" * MAX_ANCHOR_TEXT), "text")
+    kept = Stored(("lines=1", "a" * MAX_ANCHOR_TEXT), "text", [])
     assert answers.stored({"docs": [doc, DOC]}, wanted) == [None, kept]
 
 
