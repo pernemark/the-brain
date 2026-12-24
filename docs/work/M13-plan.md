@@ -176,6 +176,7 @@ A column `unconfirmed` of `sources` (M13-16) is true for a source that was added
 
 - Over MCP the settings of a source are changed directly only while it is `unconfirmed`. After that every change of them is a request. So **the settings of a source that is not `unconfirmed` are always settings that a person wrote or confirmed**, whether it is on, off or without an approval. Switching off, changing the address and asking for an approval does not get around that.
 - Whether it is so is decided in the operation, under the row lock.
+- **The mark goes in one statement,** under the row lock and with the digest that the person sent, and that commits before anything is done with the settings. The connection test holds no lock while it runs, so for it the commit comes before the connector is built. Otherwise the mark could go from settings that the client wrote in between.
 - **The console's own buttons:** the client can change a draft while a person looks at it. So `enable` and `test` take `expected_digest`, as `credentials` and `approve` do. That is a gap on main today, between two operators, and M13-26 closes it before M13-17. And for a source that is `unconfirmed` the page first shows its settings, with the address, and asks. `onboard enable` and `onboard dry-run` refuse such a source without `--digest`, which `onboard show` gives. M13-17 brings this together with the first tool that writes.
 
 ## What hostile text can still do
@@ -189,7 +190,7 @@ A client that obeys a text it has read can do everything of the kinds R and D wi
 
 It cannot send a credential anywhere, make anything visible, read from a new address, delete, or confirm.
 
-**Limits,** constants of the code, for the endpoint as a whole: 120 calls a minute, 4 at once, 10 writes a minute, 30 added sources an hour, 30 requests an hour, 20 that wait for a person and one of them for each source, one unfinished request without a person for each action and source, a body of 320 KiB. Over them a tool error with the time to wait or the number of the other request. `disable_source` is held back by none of them, "4 at once" included.
+**Limits,** constants of the code, for the endpoint as a whole: 120 calls a minute, 4 at once, 10 writes a minute, 30 added sources an hour, 30 requests an hour, 20 that wait for a person and one of them for each source, one unfinished request without a person for each action and source, a body of 320 KiB. Over them a tool error with the time to wait or the number of the other request. `disable_source` is held back by none of them, "4 at once" included; it has one of its own, one call at a time for each source, so that a loop does not take the console's whole pool.
 
 ## Every command, action and tool
 
@@ -307,7 +308,7 @@ Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not co
 - the settings as the server holds them, for a change the lines that change, and what cannot be undone;
 - each address as the guarded fetcher parses it, the host in its ASCII form and the port, beside the text as written;
 - the settings that decide who may see the content, marked as such, and that the pages of a web source are public;
-- which credentials are used: the fields to type now; one that was stored earlier, and since when; a file of the deployment by its name;
+- which credentials are used: the fields to type now; one that was stored earlier, since when, and whether the settings, the address above all, have changed since it was entered or approved; a file of the deployment by its name;
 - the two `--allow` options of the bucket repair in words;
 - text that a client or a source supplied as text, marked, with control and direction characters made visible.
 
