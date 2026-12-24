@@ -47,7 +47,8 @@ _numbers = itertools.count(1)
 
 
 class StepClock:
-    """Strictly increasing, an hour behind the wall clock; exactly a UTC ``datetime``."""
+    """Strictly increasing, an hour behind the wall clock; exactly a UTC ``datetime``. Only ``set``
+    steps it back."""
 
     def __init__(self) -> None:
         self._now = datetime.now(UTC) - timedelta(hours=1)
@@ -55,6 +56,10 @@ class StepClock:
     def __call__(self) -> datetime:
         self._now += timedelta(milliseconds=1)
         return self._now
+
+    def set(self, at: datetime) -> None:
+        """The next reading is exactly ``at``, also when that is before the last one (M12-28)."""
+        self._now = at.astimezone(UTC) - timedelta(milliseconds=1)
 
 
 class HookedConnector(FakeConnector):
