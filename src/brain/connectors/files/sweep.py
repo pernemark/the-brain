@@ -22,9 +22,10 @@ items it visited, so it trusts none of those it would keep (:class:`Again`):
 - each directory from the first segment down to the item's parent is listed (once per page); below
   one that is too large, unreadable or gone the item is ``deleted``;
 - any other is read as if the walk had visited it at its known path, and reported ``changed`` when
-  its state differs from the view's. When its state cannot be read it is reported ``changed`` with
-  the state ``unread``, even when that is the view's state: the engine may have read known evidence
-  for the earlier report, so it must read it again.
+  its state differs from the view's, or when the catalog holds a grant other than what is read now
+  (``kind_policy``, ``docs/work/M04-26.md``). When its state cannot be read it is reported
+  ``changed`` with the state ``unread``, even when that is the view's state: the engine may have
+  read known evidence for the earlier report, so it must read it again.
 
 The known items are taken in groups of at most ``groups.SIZE`` (``docs/work/M04-25.md``): what a
 group reports counts only once the backend has confirmed the directories it was decided from.
