@@ -1183,7 +1183,16 @@ scripts/dev/smoke-zoekt-indexer.sh                                       # the r
 scripts/dev/smoke-git-mirrors.sh                                         # the running stack: the mirror volume, a synthetic sync, the init's refusals
 scripts/dev/smoke-console.sh                                             # the running stack: the console, its volume and mounts, lock-out, rotation, stops, leaks
 scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
+scripts/dev/smoke-console-browser.sh                                     # the running stack in Chrome: a source added, synced and removed in the console (below)
 ```
+
+`smoke-console-browser.sh` (M13-13) needs Chrome (`BRAIN_TEST_CHROME`, or in the `PATH`) and the Python environment of `uv sync --locked`, and
+fails without them. It goes the operator's whole way on the console's page, against a synthetic issue tracker in a container that only the
+script adds. It checks that nothing is fetched without an entry in `BRAIN_FETCH_ALLOW`, who finds the synced issue before and after the removal, and
+that neither the entered credential nor the operator token is in an answer, a log, `docker inspect` or a dump of the database.
+**It makes `worker` and `console` again twice**: with the entry for the tracker, and at the end with the committed configuration. It takes about a
+minute and removes its source, container and files, also when it fails or is stopped by a signal; what a killed run left, the next run removes.
+The row of the removed source stays. With `--interrupted`, as in CI, it is first stopped once and killed once in the middle.
 
 `compose-config.sh` is `docker compose --profile '*' config` of the repository (set `COMPOSE_FILE` for other files): every
 profile, so a service under any of them is checked. `check-pinned-images.sh` treats a registry port as a port, not a tag: `localhost:5000/img` is unpinned, `registry.example:5000/team/img:1.2`
