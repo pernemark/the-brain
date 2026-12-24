@@ -43,6 +43,8 @@ class Thread:
     kind: str  # "issue" or "pull"
     title: str
     comments: int = 1
+    body: str | None = None  # None: the made-up body of ``thread_support``
+    texts: tuple[str, ...] = ()  # the comment bodies; without them ``comments`` made-up ones
 
 
 @dataclass
@@ -135,6 +137,8 @@ class GitHubModel:
         thread = repo.threads[number]
         names = {"owner": repo.owner, "name": repo.name}
         given = {"title": thread.title, "updated_at": self.stamp()}
+        if thread.body is not None:
+            given["body"] = thread.body
         if thread.kind == "pull":
             return pull(number, repo.id, **names, **given)
         return issue(number, **names, **given)
@@ -148,8 +152,9 @@ class GitHubModel:
 
     def _comments(self, repo: Repo, number: int) -> list[dict[str, Any]]:
         url = f"https://api.github.com/repos/{repo.owner}/{repo.name}/issues/{number}"
-        count = repo.threads[number].comments
-        return [comment(url, n, f"Synthetic comment {n}") for n in range(1, count + 1)]
+        thread = repo.threads[number]
+        texts = thread.texts or [f"Synthetic comment {n}" for n in range(1, thread.comments + 1)]
+        return [comment(url, n, text) for n, text in enumerate(texts, start=1)]
 
     # --- routes -------------------------------------------------------------------------------
 

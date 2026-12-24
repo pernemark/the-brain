@@ -75,6 +75,7 @@ class Model:
         default_factory=dict
     )
     groups: dict[str, list[str]] = field(default_factory=dict)
+    bodies: dict[str, str] = field(default_factory=dict)  # ident -> storage body, if not made up
     cut: set[str] = field(default_factory=set)  # groups whose member listing is cut short
     no_chain: set[str] = field(default_factory=set)  # reads of these pages omit ``ancestors``
     change_page: int = 100
@@ -147,7 +148,8 @@ class Model:
             above = [ancestor(self.body(found.ident)) for found in self._chain(node)]
             made = page(node.ident, node.space, node.title, type=node.kind, ancestors=above)
             made["title"] = node.title
-            made["body"]["storage"]["value"] = f"<p>CONF-CANARY-4 {ident} v{node.version}</p>"
+            text = self.bodies.get(ident, f"<p>CONF-CANARY-4 {ident} v{node.version}</p>")
+            made["body"]["storage"]["value"] = text
         if ident in self.no_chain:
             del made["ancestors"]
         made["status"] = "trashed" if node.trashed else "current"
