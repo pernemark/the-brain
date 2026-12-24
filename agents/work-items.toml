@@ -2023,13 +2023,6 @@ lane = "core"
 depends = ["M05-13"]
 title = "fix(core): a file over the caller's bound is no failure of the Git mirror"
 
-[[item]]
-key = "M12-57"
-issue = 575
-lane = "core"
-depends = []
-title = "fix(core): the platform notices a dead database connection within about a minute"
-
 # Low priority.
 [[item]]
 key = "M12-60"

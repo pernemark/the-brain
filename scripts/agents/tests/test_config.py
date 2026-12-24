@@ -149,8 +149,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # that must not depend on a hidden repository), and M08-24 (rule (a): which repositories a search asks about)
 # was added flagged. M12-54 (rule (b): which names are taken for a
 # credential, as M12-40) and M12-55 (rule (a): which pages an exclude rule covers) were added flagged the same day.
-# M12-59 (rule (a), as M12-55) was added flagged the same day. M12-56 (when a run ends, as M10-13), M12-57,
-# M12-58, M12-60, M12-61 and M08-25, added with it, are not flagged.
+# M12-59 (rule (a), as M12-55) was added flagged the same day. M12-56 (when a run ends, as M10-13), M12-58, M12-60, M12-61 and M08-25 are not flagged.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).
