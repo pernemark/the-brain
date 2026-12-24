@@ -21,7 +21,7 @@ pytestmark = pytest.mark.anyio
 
 SCOPE = b"sources WHERE enabled"  # a statement of the run's scope
 CATALOG = b"asset_revisions"  # the revision statement of ``read``
-DECISION = b"permission_evidence e ON"  # the statement of ``evaluator.decide`` and ``visible_until``
+DECISION = b"permission_evidence e ON"  # of ``evaluator.decide`` and ``visible_until``
 END = b"ROLLBACK"
 
 
