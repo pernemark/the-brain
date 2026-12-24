@@ -129,7 +129,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M08-21 | #522 | `search` | M08-9, M07-7 | - | a passage of a deck, document or workbook cites the place it stands; urgent, M10-4 and M08-8 wait for it (added 2026-12-24 from the PR #516 reviews; `docs/work/M08-21.md`) |
 | M08-22 | #541 | `search` | M08-20 | - | code search asks Zoekt about fewer repositories in one request (added 2026-12-24 from M08-20's measurements; `docs/work/M08-22.md`; **Implemented**, see below) |
 | M08-23 | #555 | `search` | M08-24, M10-3, M10-6 | yes | document results still come when the code index does not answer (added 2026-12-24 from M08-22's amendment; `docs/work/M08-23.md`) |
-| M08-24 | #563 | `search` | M08-22 | yes | Zoekt is asked only about repositories the caller may read (early, directly after M08-22; added 2026-12-24 from the PR #562 reviews; `docs/work/M08-24.md`; **Implemented**, see below) |
+| M08-24 | #563 | `search` | M08-22 | yes | Zoekt is asked only about repositories the caller may read (early, directly after M08-22; added 2026-12-24 from the PR #562 reviews; `docs/work/M08-24.md`) |
 | M08-25 | #586 | `search` | M08-23 | - | what the snapshot atoms cost in Zoekt, a measurement (low priority; added 2026-12-24 from the PR #580 Architect review; `docs/work/M08-25.md`) |
 | M08-26 | #600 | `search` | M08-24, M08-25 | yes | the repositories a caller may search in a very large scope: 10.5 s for 500,000 files today (added 2026-12-24 from the PR #480 Architect review; its work file follows after M08-24 and M08-25) |
 | M09-1 | #91 | `core` | M01-5 | - | ADR 0003 rules for the M04 to M12 packages |
@@ -162,7 +162,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M10-11 | #294 | `permissions` | M10-10, M03-4, M08-2, M12-12, M10-2 | yes | revision facts for citations, current or pinned, and partial sources |
 | M10-12 | #426 | `api` | M10-3 | - | a citation shows the item's current link when the link changed and the revision did not (added 2026-12-23 from recorded follow-ups; `docs/work/M10-12.md`) |
 | M10-13 | #427 | `api` | M10-3 | - | slow search engines do not take every database connection of the read API (added 2026-12-23 from recorded follow-ups; `docs/work/M10-13.md`) |
-| M10-14 | #540 | `api` | M10-4, M07-12, M10-8, M12-56 | yes | items over 1 MiB of stored text are read (measured first, then a stop for the Architect; added 2026-12-24 from M10-4; `docs/work/M10-14.md`; **Implemented**, see below) |
+| M10-14 | #540 | `api` | M10-4, M07-12, M10-8, M12-56 | yes | items over 1 MiB of stored text are read (measured first, then a stop for the Architect; added 2026-12-24 from M10-4; `docs/work/M10-14.md`) |
 | M10-15 | #614 | `api` | M10-14, M07-13 | yes | `GET /read` gives a page or a range of a large document in parts (added 2026-12-24 from the ruling on M10-14, issue #540; the work file follows after M07-13) |
 | M11-1 | #112 | `evaluation` | M09-1 | - | replayable task format and scorecard harness |
 | M11-2 | #113 | `evaluation` | M09-1, M04-5, M05-6, M06-7 | - | public benchmark corpus recorded as labelled fixtures (owner gate) |
