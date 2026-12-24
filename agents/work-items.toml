@@ -2022,7 +2022,7 @@ title = "ci: tests take their database from a template"
 key = "M12-65"
 issue = 595
 lane = "infra"
-depends = ["M12-58", "M10-8", "M12-53"]
+depends = ["M12-58", "M10-8"]
 title = "ci: the test shards are balanced again"
 
 # Rule (a): which pages an exclude rule covers. From the PR #578 Security review; directly after M12-53.
@@ -2084,7 +2084,7 @@ lane = "core"
 depends = ["M12-46", "M12-51"]
 title = "fix(core): a stopping worker takes no new job, and two weak tests"
 
-# Rule (a), as M12-53: what a listing names. Before the first large web source.
+# Rule (a), as M12-53: what a listing names. Before the first web source whose content the operator does not control.
 [[item]]
 key = "M12-68"
 issue = 601

@@ -231,10 +231,10 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-62 | #589 | `operations` | M13-6 | yes | no edit or approval passes a credential that is still being stored (added 2026-12-24 from the PR #587 reviews; `docs/work/M12-62.md`) |
 | M12-63 | #590 | `core` | - | yes | what a lock holder still writes after its database session has ended: a list with a test or an accepted risk for each (before M12-57; added 2026-12-24 from the PR #587 reviews; `docs/work/M12-63.md`) |
 | M12-64 | #592 | `core` | M12-56 | - | a connection given back during a cancellation is not lost to the pool (early; added 2026-12-24 from the PR #581 Agent review; `docs/work/M12-64.md`) |
-| M12-65 | #595 | `infra` | M12-58, M10-8, M12-53 | - | the test shards are balanced again (split out of M12-58 on 2026-12-24, PR #593; `docs/work/M12-65.md`) |
+| M12-65 | #595 | `infra` | M12-58, M10-8 | - | the test shards are balanced again (split out of M12-58 on 2026-12-24, PR #593; `docs/work/M12-65.md`) |
 | M12-66 | #598 | `core` | M12-62 | yes | a secrets volume that hangs does not stop the process (added 2026-12-24 from the PR #418 Security review; `docs/work/M12-66.md`) |
 | M12-67 | #599 | `references` | M12-42 | - | unquoted links and numeric character references in links (low priority; added 2026-12-24 from the PR #313 reviews; `docs/work/M12-67.md`) |
-| M12-68 | #601 | `connector/web` | M12-53, M12-59, M12-48 | yes | a web source that makes new addresses for ever stops growing (before the first large web source; added 2026-12-24 from the PR #591 Security review; `docs/work/M12-68.md`) |
+| M12-68 | #601 | `connector/web` | M12-53, M12-59, M12-48 | yes | a web source that makes new addresses for ever stops growing (before the first web source whose content the operator does not control; added 2026-12-24 from the PR #591 Security review; `docs/work/M12-68.md`) |
 
 
 ## Plan for M13
