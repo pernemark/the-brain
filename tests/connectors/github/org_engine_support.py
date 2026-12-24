@@ -9,7 +9,7 @@ bound through the operator path ("Connector items" rule 19). Synthetic data only
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Collection, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -30,7 +30,7 @@ from brain.permissions import evaluator
 from brain.permissions.permission_policy import Freshness
 from brain.testing.fake_content_store import FakeContentStore
 from brain.testing.fake_fetch import FAKE_PUBLIC_ADDRESS, replay_fetcher
-from brain.testing.fake_git import local_mirrors
+from brain.testing.fake_git import Content, local_mirrors
 from tests.connectors.github.app_support import KEY_NAME, default_pem, sync_app_config
 from tests.connectors.github.kit_scenario import token_settings
 from tests.connectors.github.org_fake import GitHubModel, OrgTransport
@@ -89,9 +89,12 @@ async def org_rig(
     *,
     app: bool = False,
     only: Collection[int] | None = None,
+    model: GitHubModel | None = None,
+    files: Mapping[str, dict[bytes, Content]] | None = None,
 ) -> AsyncIterator[OrgRig]:
     """The rig with a personal token, or with ``app`` with a GitHub App installation; with
-    ``only``, over those repositories alone."""
+    ``only``, over those repositories alone. ``model`` and ``files`` (``org_git.build``) give the
+    organisation and its repositories' content instead of the made-up ones."""
     register_once()
     secrets, repositories, mirrors = (tmp_path / n for n in ("secrets", "remotes", "mirrors"))
     for directory in (secrets, repositories, mirrors):
@@ -99,10 +102,10 @@ async def org_rig(
     secret, value = (KEY_NAME, default_pem()) if app else (SECRET_NAME, TOKEN)
     config = sync_app_config(token_settings()) if app else token_settings()
     (secrets / secret).write_text(value, encoding="utf-8")
-    model = GitHubModel()
+    model = GitHubModel() if model is None else model
     if only is not None:
         model.repos = {number: model.repos[number] for number in only}
-    remotes = await build(model, repositories)
+    remotes = await build(model, repositories, files)
     transport = OrgTransport(model)
 
     def fetcher(_: Settings, source_id: UUID) -> Fetcher:

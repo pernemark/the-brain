@@ -18,10 +18,9 @@
 # (about 560), `search` (about 495), `page` and `core` (about 470 to 480). The highest median job
 # times were 11.7 minutes (`ghmore`) and 11.5 (`extr`); the slowest single jobs took 12.7 (`ghcyc`
 # and `ghmore`) and 12.3 (`extr`). By the runs of `main` before this map `conn` was the fullest
-# shard (about 520 s, a median job of about 10.7 minutes and 13.0 at most, since the web pass limits of
-# #517): relieve it first, by moving connectors/files/test_smb_group_races.py (about 35 s) to
-# `core`. The thirteen shards average about 475 s of tests without `memmix` and `memurl`: the next
-# rebalance should consider a fourteenth. Single parts that cannot be split: the mixed worst case of
+# shard (about 520 s, a median job of about 10.7 minutes and 13.0 at most, since #517's cap on the
+# SMB descriptors). M08-8 added a fourteenth shard, `srcs`, for its directory and took two SMB files
+# of `conn` with it. Single parts that cannot be split: the mixed worst case of
 # connectors/web/test_pass_memory.py (up to about 475), connectors/github/test_shared_evidence.py
 # (110 to 280), extraction/test_docling_extractor.py (220 to 295) and
 # extraction/test_adapter_runtime.py (up to about 180).
@@ -116,9 +115,12 @@ ignore = [
   "tests/connectors/files/test_smb_busy_engine.py",
   "tests/connectors/files/test_smb_group_same.py",
   "tests/connectors/web/test_pass_memory.py",
+  # Two SMB files that `srcs` runs (M08-8).
+  "tests/connectors/files/test_smb_group_races.py",
+  "tests/connectors/files/test_smb_limits.py",
 ]
 
-# Search, without the files that `rest`, `page`, `extr` and `office` run. A new file lands here
+# Search, without what `rest`, `page`, `extr`, `office` and `srcs` run. A new file lands here
 # (about 465 to 570 s).
 [[shard]]
 slug = "search"
@@ -131,6 +133,18 @@ ignore = [
   "tests/search/test_code_index_repair.py",
   "tests/search/test_code_index_groups.py",
   "tests/search/test_code_search_hidden_content.py",
+  "tests/search/sources",
+]
+
+# The search over every source type (M08-8) and two SMB files of `conn`. The directory has a shard
+# of its own for its time (about 4 minutes) and because its rigs replace process-wide seams: only
+# files that register no fake under a real connector type may join it.
+[[shard]]
+slug = "srcs"
+paths = [
+  "tests/connectors/files/test_smb_group_races.py",
+  "tests/connectors/files/test_smb_limits.py",
+  "tests/search/sources",
 ]
 
 # Extraction without the files of `office`, the core's Git tests and five other of its files, and two
