@@ -286,12 +286,11 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # Measured (M12-30): before the rebalancing, `main` runs of 2026-12-24 took up to 18.3 minutes
-    # in `oper` (run 51541094013) and 14.6 in `extr` (run 51547565332). In four green runs of the
-    # thirteen shards (CI run 51543343253, three attempts, and run 51549881813) the highest median
-    # test times were about 550 s (`core`) and 530 s (`rest`), a job adds about 110 to 170 s of
-    # set-up, and runners vary by up to a factor of two. The highest median job times were 11.5
-    # minutes (`core`) and 11.4 (`rest`); the slowest single job took 12.4 (`ghcyc`).
+    # Measured (M12-39): in the three attempts of CI run 51578075746 on 2026-12-24, under the shard
+    # map of that day, the highest median test times were about 580 s (`ghmore`) and 560 s
+    # (`extr`), a job adds about 100 to 170 s of set-up, and runners vary by up to a factor of two.
+    # The highest median job times were 11.7 minutes (`ghmore`) and 11.5 (`extr`); the slowest
+    # single job took 12.7 (`ghcyc` and `ghmore`).
     # 25 minutes is more than twice 12, the limit for a shard job; a shard over 12 minutes means the
     # map needs rebalancing (scripts/dev/ci-shards.toml), not a longer limit. tests/api and
     # tests/search/leak must stay in different shards: in one pytest process, in that order, leak
