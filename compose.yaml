@@ -267,8 +267,8 @@ services:
   #   M12-11's.
   # - A connection test runs the connector here, with the worker's settings. The settings it needs must be
   #   equal in both services: scripts/dev/check-compose-services.sh fails when BRAIN_SOURCE_SECRETS_DIR,
-  #   BRAIN_LOCAL_ROOTS, BRAIN_EMBEDDINGS_CREDENTIAL_REF, BRAIN_MAX_ITEM_BYTES, a BRAIN_GIT_* or a
-  #   BRAIN_FETCH_* is set in one of them only, or differently.
+  #   BRAIN_LOCAL_ROOTS, BRAIN_EMBEDDINGS_CREDENTIAL_REF, BRAIN_MAX_ITEM_BYTES, a BRAIN_GIT_*, a
+  #   BRAIN_FETCH_* or a setting of the SMB library is set in one of them only, or differently.
   # - `git-mirrors` is shared with the worker, whose locks are files in it.
   # - `init`: as PID 1 the process would lose a signal that comes during its imports, and the stop would end
   #   in a kill. It ends itself at most 9 seconds after a signal, so `stop_grace_period` is 15.
@@ -332,8 +332,9 @@ services:
   # One-shot (M13-8): makes the service identity `operator`, enabled and empty, that the console's token
   # signs in as. Repeating it is no error. Exactly one refusal is turned into success: the identity is
   # disabled. Somebody locked the operator out, so this changes nothing, the stack starts, and the console
-  # answers 403. Every other refusal or failure keeps its exit code and the console does not start, for
-  # example on an identity that holds principals or sources. To let the operator in again:
+  # answers 403, also when the disabled identity holds principals or sources. Every other refusal or failure
+  # keeps its exit code and the console does not start, for example on an enabled identity that holds
+  # principals or sources. To let the operator in again:
   #   BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity \
   #     python -m brain.operations.operator_identity enable operator
   # It needs the same BRAIN_OPERATOR_IDENTITIES as `console`: a name that is not listed is refused.
