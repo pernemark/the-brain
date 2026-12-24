@@ -253,6 +253,7 @@ paths = [
   "tests/connectors/files/test_smb_changes.py",
   "tests/connectors/jira/test_kit.py",
 ]
+ignore = ["tests/relationships/test_infer_pipeline.py"]  # `ghmore` runs it (M12-65)
 
 # The operator operations without the purge files, two files of the database roles and one of the gap
 # report, a search file and a worker file that starts real processes (about 450 s). A new file of
