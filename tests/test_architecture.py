@@ -843,11 +843,52 @@ def names_the_local_roots(node: ast.expr, bound: dict[str, str]) -> bool:
     )
 
 
+# M12-18 part 5 (decision 7): a view is not copied, rebuilt or written through either.
+LOCAL_ROOTS_DUNDERS = ("__reduce__", "__reduce_ex__", "__init__")
+
+
+def is_a_view(node: ast.expr) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "local_roots"
+
+
+def names_a_view_dunder(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and node.value in LOCAL_ROOTS_DUNDERS
+
+
+def rebuilds_the_view(node: ast.AST, bound: dict[str, str]) -> bool:
+    """``x.local_roots.__reduce__``, ``__reduce_ex__`` or ``__init__``, directly or through a
+    call that takes the attribute's name; or ``object.__setattr__(x.local_roots, ...)``."""
+    if isinstance(node, ast.Attribute):
+        return node.attr in LOCAL_ROOTS_DUNDERS and is_a_view(node.value)
+    if not isinstance(node, ast.Call):
+        return False
+    args = node.args
+    name = called_name(node)
+    if name == "__setattr__" and args and is_a_view(args[0]):
+        return dotted(node.func, bound) in ("object.__setattr__", "builtins.object.__setattr__")
+    named = name in NAMED_ATTRIBUTE_CALLS
+    if named and len(args) >= 2 and is_a_view(args[0]) and names_a_view_dunder(args[1]):
+        return True
+    # ``x.local_roots.__getattribute__("__reduce__")``
+    method_of_a_view = isinstance(node.func, ast.Attribute) and is_a_view(node.func.value)
+    if named and method_of_a_view and args and names_a_view_dunder(args[0]):
+        return True
+    # ``attrgetter("__reduce__")(x.local_roots)``
+    return (
+        isinstance(node.func, ast.Call)
+        and called_name(node.func) == "attrgetter"
+        and any(names_a_view_dunder(argument) for argument in node.func.args)
+        and any(is_a_view(argument) for argument in args)
+    )
+
+
 def check_local_roots_construct(root: Path) -> list[Violation]:
     """A connector module names ``LocalRoots`` only in an annotation or as an ``isinstance`` class:
     never called, re-bound or reached for an attribute, by name, alias, attribute chain or
     ``getattr``; it never names ``no_local_roots`` or the constructor helpers, and never imports
-    the modules that build the view (``source.local_roots`` is the core's)."""
+    the modules that build the view (``source.local_roots`` is the core's). On an expression that
+    ends in ``.local_roots`` it also refuses ``__reduce__``, ``__reduce_ex__`` and ``__init__``
+    and ``object.__setattr__``. A view held in a local variable of another name is not seen."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         parts = module_name(root, path).split(".")
@@ -881,6 +922,10 @@ def check_local_roots_construct(root: Path) -> list[Violation]:
             elif isinstance(node, ast.Call | ast.Attribute) and reaches_the_view_class(node, bound):
                 found.append(
                     Violation(shown, node.lineno, "local-roots-construct", "the view's class")
+                )
+            if isinstance(node, ast.Call | ast.Attribute) and rebuilds_the_view(node, bound):
+                found.append(
+                    Violation(shown, node.lineno, "local-roots-construct", "rebuilds the view")
                 )
     return found
 
@@ -4158,6 +4203,22 @@ LOCAL_ROOTS_BAD = {
     "the testing helper": "from brain.testing.local_roots import local_roots_for\n",
     "type of the view": "def f(source):\n    return type(source.local_roots)(['/srv'])\n",
     "__class__ of the view": "def f(source):\n    return source.local_roots.__class__(['/srv'])\n",
+    "__reduce__ of the view": "def f(source):\n    return source.local_roots.__reduce__()\n",
+    "__reduce_ex__ of the view": "def f(source):\n    return source.local_roots.__reduce_ex__(4)\n",
+    "__init__ of the view": "def f(source):\n    source.local_roots.__init__(['/'])\n",
+    "__init__ not called": "def f(source):\n    return source.local_roots.__init__\n",
+    "getattr of a view dunder": "def f(source):\n    "
+    "return getattr(source.local_roots, '__reduce__')\n",
+    "object.__getattribute__ of the view": "def f(source):\n    "
+    "return object.__getattribute__(source.local_roots, '__init__')\n",
+    "the view's own __getattribute__": "def f(source):\n    "
+    "return source.local_roots.__getattribute__('__reduce_ex__')\n",
+    "attrgetter of a view dunder": "from operator import attrgetter\n\n\ndef f(source):\n    "
+    "return attrgetter('__reduce__')(source.local_roots)\n",
+    "object.__setattr__ on the view": "def f(source):\n    "
+    "object.__setattr__(source.local_roots, '_roots', ('/',))\n",
+    "builtins.object.__setattr__": "import builtins\n\n\ndef f(source):\n    "
+    "builtins.object.__setattr__(source.local_roots, 'x', 1)\n",
 }
 
 
@@ -4182,6 +4243,12 @@ LOCAL_ROOTS_GOOD = {
     "    except LocalRootRefused:\n        raise\n",
     "a local variable": "def f(source):\n    local_roots = source.local_roots\n"
     "    return local_roots\n",
+    "super().__init__()": "class C(B):\n    def __init__(self):\n        super().__init__()\n",
+    "dunders of another object": "def f(source):\n    source.cache.__init__()\n"
+    "    return source.other.__reduce__(), getattr(source, '__init__')\n",
+    "object.__setattr__ on another object": "class C:\n    def f(self, source):\n"
+    "        object.__setattr__(self, 'view', source.local_roots)\n",
+    "another dunder of the view": "def f(source):\n    return source.local_roots.__repr__()\n",
 }
 
 
