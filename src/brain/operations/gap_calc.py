@@ -1,5 +1,5 @@
 """Pure rules of ``python -m brain.operations.gaps`` (M12-3 decisions 5, 6 and 9): folding reasons,
-naming the gaps of extraction and indexing, and the output. No I/O.
+naming the gaps of extraction, indexing and permissions (M12-50), and the output. No I/O.
 
 Names come from connectors and are untrusted (spec D11): the line form escapes every text with
 ``retire_calc.escape``, so none can start a line, add a field or move the cursor.
@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from brain.core.catalog.gap_counts import OTHER, CollectionGaps, ReasonCount, SourceGaps
+from brain.core.catalog.gap_counts import OTHER, CollectionGaps, ReasonCount, SourceGaps, Unreadable
 from brain.operations.retire_calc import escape, iso_utc
 
 MAX_REASONS: Final = 50  # for each collection and state
@@ -23,6 +23,9 @@ NO_EXTRACTOR: Final = "no_extractor"
 EXTRACTION_FAILED: Final = "extraction_failed"
 NOT_INDEXED: Final = "not_indexed"
 INDEX_INCOMPLETE: Final = "index_incomplete"
+PERMISSION_UNKNOWN: Final = "permission_unknown"
+PERMISSION_ERROR: Final = "permission_error"
+PERMISSION_MISSING: Final = "permission_missing"
 KINDS: Final = (NOT_EXTRACTED, NO_EXTRACTOR, EXTRACTION_FAILED, NOT_INDEXED, INDEX_INCOMPLETE)
 
 Fields = dict[str, Any]
@@ -82,6 +85,17 @@ def gaps(groups: Iterable[FetchedGroup], *, retired: bool) -> list[tuple[str, st
     return sorted(listed, key=lambda gap: (KINDS.index(gap[0]), -gap[2], gap[1] or ""))
 
 
+def permission_gaps(found: Unreadable, *, retired: bool) -> list[tuple[str, None, int]]:
+    """``(kind, None, items)`` for each count that is not zero. A retired collection has none:
+    nobody sees its items, whatever their permissions."""
+    counted = (
+        (PERMISSION_UNKNOWN, found.unknown),
+        (PERMISSION_ERROR, found.error),
+        (PERMISSION_MISSING, found.missing),
+    )
+    return [(kind, None, items) for kind, items in counted if items and not retired]
+
+
 def collection_fields(found: CollectionGaps, groups: Iterable[FetchedGroup]) -> Fields:
     counts = found.counts
     return {
@@ -97,14 +111,17 @@ def collection_fields(found: CollectionGaps, groups: Iterable[FetchedGroup]) -> 
         ],
         "gaps": [
             {"kind": kind, "code": code, "items": items}
-            for kind, code, items in gaps(groups, retired=counts.retired)
+            for kind, code, items in (
+                *gaps(groups, retired=counts.retired),
+                *permission_gaps(found.unreadable, retired=counts.retired),
+            )
         ],
     }
 
 
 def has_gap(collection: Mapping[str, Any]) -> bool:
-    """Whether an item is in any state but ``indexed`` or in none, or extraction or indexing left
-    something out."""
+    """Whether an item is in any state but ``indexed`` or in none, extraction or indexing left
+    something out, or permissions could not be read."""
     return collection["indexed"] != collection["total"] or bool(collection["gaps"])
 
 

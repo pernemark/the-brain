@@ -127,3 +127,7 @@ The rights of the database roles (`docs/work/M12-36.md`, amendment of 2026-12-24
 ### 2026-12-24 (M10-7)
 
 The MCP server (`docs/work/M10-7.md`) is a facade over `brain.api` in a process of its own. `mcp-sdk`: only `brain.mcp` imports the MCP SDK (`mcp`, `mcp_types`). `mcp-client`: `brain.mcp` opens no connection. It asks the read API inside its own process, so it imports no HTTP client and no other network module (the list of the `network` rule, `httpx2`, `httpcore2` and the test clients of Starlette and FastAPI) and uses none of the network calls of that rule; of the SDK it imports only `mcp.server` and `mcp.types`, because `mcp` itself has the client at its top level; only `mcp/__main__.py` imports `uvicorn`. The rule reads the text of the code: it does not catch a client that another library opens inside itself.
+
+### 2026-12-24 (M12-50)
+
+The gap report counts items whose permissions could not be read (`docs/work/M12-50.md` decision 3). `source-overview` gets one function: only `brain.core.catalog.gap_counts` and `brain.testing` reach `brain.core.catalog.evidence.count_unreadable` (the unfiltered number of items of a source by collection and evidence status), whether imported, as an attribute or as a string. `brain.operations` does not reach it: it gets the numbers through `gap_counts`. The rule `evidence` does not change.

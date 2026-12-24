@@ -136,20 +136,23 @@ ignore = [
   "tests/search/sources",
 ]
 
-# The search over every source type (M08-8), two SMB files of `conn`, the MCP server (M10-7) and the
-# leak suite of the read API (M10-6). Test time in CI: 67 s, 54 s, 64 s and 176 s, about 6 minutes;
-# the job adds 2 for its set-up. The rigs of the first replace process-wide seams: only files that
-# register no fake under a real connector type may join it. The leak suite registers none. It imports
-# the world of tests/search/leak but not its tests, and sets the level of every logger itself, so the
-# order against tests/api or tests/search cannot matter to it.
+# The search over every source type (M08-8), two SMB files of `conn`, the MCP server (M10-7), the leak
+# suite of the read API (M10-6), the check of the database roles (M12-36) and the permission gaps of
+# the gap report (M12-50). Test time in CI: 67 s, 54 s, 64 s, 176 s, 71 to 95 s and 32 s, about 8
+# minutes; the job adds 2 for its set-up. The rigs of the first replace process-wide seams: only files
+# that register no fake under a real connector type may join it. The leak suite registers none. It
+# imports the world of tests/search/leak but not its tests, and sets the level of every logger itself,
+# so the order against tests/api or tests/search cannot matter to it.
 [[shard]]
 slug = "srcs"
 paths = [
   "tests/api/leak",
   "tests/connectors/files/test_smb_group_races.py",
   "tests/connectors/files/test_smb_limits.py",
-  "tests/search/sources",
   "tests/mcp",
+  "tests/operations/test_database_roles_check.py",
+  "tests/operations/test_gap_permissions.py",
+  "tests/search/sources",
 ]
 
 # Extraction without the files of `office`, the core's Git tests and five other of its files, and two
@@ -256,12 +259,14 @@ paths = [
   "tests/operations/test_purge_stopped.py",
 ]
 
-# The operator operations without two purge files and one file of the database roles (about 420 to
-# 535 s). A new file of operations lands here.
+# The operator operations without two purge files, two files of the database roles and one of the gap
+# report (about 420 to 620 s). A new file of operations lands here.
 [[shard]]
 slug = "oper"
 paths = ["tests/operations", "tests/api/test_read_end_to_end.py"]
 ignore = [
+  "tests/operations/test_database_roles_check.py",
+  "tests/operations/test_gap_permissions.py",
   "tests/operations/test_role_minimum.py",
   "tests/operations/test_purge_races.py",
   "tests/operations/test_purge_stopped.py",

@@ -347,8 +347,11 @@ def resolve_from(package: str, level: int, module: str | None) -> str:
     return base + ("." + module if module else "")
 
 
-def dynamic_target(node: ast.Call) -> tuple[bool, str | None]:
-    """(is a dynamic import call, its literal module name or None)."""
+def dynamic_target(
+    node: ast.Call, aliases: frozenset[str] = frozenset()
+) -> tuple[bool, str | None]:
+    """(is a dynamic import call, its literal module name or None). ``aliases`` are further names
+    a bare call may use for an importer."""
     func = node.func
     called = (
         func.id
@@ -357,7 +360,8 @@ def dynamic_target(node: ast.Call) -> tuple[bool, str | None]:
         if isinstance(func, ast.Attribute)
         else ""
     )
-    if called not in DYNAMIC_IMPORTERS:
+    aliased = isinstance(func, ast.Name) and called in aliases
+    if called not in DYNAMIC_IMPORTERS and not aliased:
         return False, None
     arg = (
         node.args[0]
@@ -1474,43 +1478,56 @@ SOURCE_OVERVIEW_MODULES = (
     "brain.core.catalog.source_removal",
 )
 SOURCE_OVERVIEW_USERS = ("brain.operations", "brain.testing")
-SOURCE_OVERVIEW_NAMES = ("gap_counts", "source_overview", "source_removal")
-SOURCE_OVERVIEW_STRING = re.compile(
-    r"([\w.]*\.)?(gap_counts|source_overview|source_removal)(\.[\w.]*)?"
-)
+SOURCE_OVERVIEW_NAMES = frozenset({"gap_counts", "source_overview", "source_removal"})
+# M12-50 decision 3: one function of the evidence module gives an unfiltered count. Only
+# ``gap_counts`` calls it, so ``brain.operations`` is not among its users.
+UNREADABLE_COUNT = "count_unreadable"
+UNREADABLE_COUNT_MODULE = "brain.core.catalog.evidence"
+UNREADABLE_COUNT_USERS = ("brain.core.catalog.gap_counts", "brain.testing")
 
 
 def check_source_overview(root: Path) -> list[Violation]:
     """``source_overview``, ``source_removal`` and ``gap_counts`` are reached only by
     ``brain.operations``, ``brain.testing`` and, each, itself: nobody else imports one or a name in
     it, reaches it through ``brain.core.catalog`` (a ``*`` import, the attribute or a string naming
-    it), or has a dynamic import without a literal name."""
+    it), or has a dynamic import without a literal name. In the same forms,
+    ``evidence.count_unreadable`` is reached only by ``gap_counts`` and ``brain.testing``."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         module = module_name(root, path)
-        if any(under(module, user) for user in SOURCE_OVERVIEW_USERS):
-            continue
-        barred = [name for name in SOURCE_OVERVIEW_MODULES if name != module]
+        operator = any(under(module, user) for user in SOURCE_OVERVIEW_USERS)
+        counts = any(under(module, user) for user in UNREADABLE_COUNT_USERS)
+        barred = [] if operator else [name for name in SOURCE_OVERVIEW_MODULES if name != module]
+        names = frozenset() if operator else SOURCE_OVERVIEW_NAMES
+        if not counts:
+            names |= {UNREADABLE_COUNT}
 
         def add(line: int, detail: str, shown: str = shown) -> None:
             found.append(Violation(shown, line, "source-overview", detail))
 
         for ref in imports_of(tree, package_of(root, path)):
             if ref.name is None:
-                add(ref.line, "dynamic import without a literal name")
-            elif ref.name == "brain.core.catalog.*" or any(under(ref.name, b) for b in barred):
+                if not operator:
+                    add(ref.line, "dynamic import without a literal name")
+            elif (
+                (ref.name == "brain.core.catalog.*" and not operator)
+                or any(under(ref.name, b) for b in barred)
+                or (ref.name == f"{UNREADABLE_COUNT_MODULE}.*" and not counts)
+                or (UNREADABLE_COUNT in ref.name.split(".") and not counts)
+            ):
                 add(ref.line, f"imports {ref.name}")
         for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and node.attr in SOURCE_OVERVIEW_NAMES:
+            if isinstance(node, ast.Attribute) and node.attr in names:
                 add(node.lineno, f"attribute {node.attr}")
-            elif isinstance(node, ast.Name) and node.id in SOURCE_OVERVIEW_NAMES:
+            elif isinstance(node, ast.Name) and node.id in names:
                 add(node.lineno, f"name {node.id}")
             elif (
                 isinstance(node, ast.Constant)
                 and isinstance(node.value, str)
-                and SOURCE_OVERVIEW_STRING.fullmatch(node.value)
+                and re.fullmatch(r"[\w.]+", node.value)
+                and not names.isdisjoint(node.value.split("."))
             ):
-                add(node.lineno, "a string naming a source-overview module")
+                add(node.lineno, "a string naming a source-overview module or function")
     return found
 
 
@@ -1968,7 +1985,8 @@ def check_test_database(root: Path) -> list[Violation]:
 # the reference match itself. Search code narrows candidates with
 # ``index_terms_policy.query_filter`` and keeps hits only through ``hit_verification.verify_hits``;
 # it never calls ``permission_policy.decide``, the evaluator's decisions, ``matches`` or
-# ``terms_for``.
+# ``terms_for``. Every name of ``FORBIDDEN`` is refused both imported and as an attribute or
+# ``getattr`` of anything under ``brain.permissions``, whichever module lists it (M12-46).
 PERMISSIONS = "brain.permissions"
 ENTRY_POINT_ALLOWED = ("permissions", "testing")
 # The names that decide, or stand for a decision, per module.
@@ -1980,9 +1998,7 @@ FORBIDDEN: dict[str, frozenset[str]] = {
     "brain.permissions.index_terms_policy": frozenset({"matches", "terms_for"}),
     "brain.permissions.decision_cache": frozenset({"key_for"}),
 }
-FORBIDDEN_ATTRIBUTES = frozenset(
-    {"decide", "visible", "visible_until", "facts_for", "matches", "terms_for", "remaining"}
-)
+FORBIDDEN_ATTRIBUTES = frozenset[str]().union(*FORBIDDEN.values())
 
 
 def bindings(tree: ast.AST, package: str) -> dict[str, str]:
@@ -2029,13 +2045,14 @@ def check_search_entry_points(root: Path) -> list[Violation]:
             if ref.name is not None and forbidden_import(ref.name):
                 add(ref.line, f"imports {ref.name}")
         bound = bindings(tree, package)
+        aliases = frozenset(_importer_names(tree))
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
                 base = bound_dotted(node.value, bound)
                 if base is not None and under(base, PERMISSIONS):
                     add(node.lineno, f"uses {base}.{node.attr}")
             elif isinstance(node, ast.Call):
-                is_dynamic, literal = dynamic_target(node)
+                is_dynamic, literal = dynamic_target(node, aliases)
                 if is_dynamic and (literal is None or under(literal, PERMISSIONS)):
                     add(node.lineno, f"dynamic import of {literal or 'a computed name'}")
                 elif (
@@ -4841,6 +4858,58 @@ def test_source_overview_rule_allows_the_modules_the_operator_and_testing(tmp_pa
     assert check_source_overview(build_tree(tmp_path, files)) == []
 
 
+UNREADABLE_COUNT_BAD = {
+    "from": "from brain.core.catalog.evidence import count_unreadable\n",
+    "from as": "from brain.core.catalog.evidence import record, count_unreadable as c\n",
+    "star": "from brain.core.catalog.evidence import *\n",
+    "attribute": "from brain.core.catalog import evidence as e\nx = e.count_unreadable\n",
+    "dotted": "import brain.core.catalog.evidence\n"
+    "x = brain.core.catalog.evidence.count_unreadable\n",
+    "string": "from brain.core.catalog import evidence\n"
+    'x = getattr(evidence, "count_unreadable")\n',
+    "dotted string": 'x = "brain.core.catalog.evidence.count_unreadable"\n',
+    "re-exported": "from brain.core.catalog.gap_counts import count_unreadable\n",
+    "in a function": "def f() -> None:\n"
+    "    from brain.core.catalog.evidence import count_unreadable\n",
+}
+
+
+@pytest.mark.parametrize("source", UNREADABLE_COUNT_BAD.values(), ids=UNREADABLE_COUNT_BAD.keys())
+@pytest.mark.parametrize(
+    "module",
+    [
+        "api/app.py",
+        "search/app.py",
+        "core/engine.py",
+        "core/catalog/sources.py",
+        "core/catalog/gap_counts2.py",
+        "operations/gaps.py",
+        "permissions/app.py",
+        "worker/app.py",
+    ],
+)
+def test_the_unreadable_count_is_reached_only_by_the_gap_counts(
+    tmp_path: Path, module: str, source: str
+) -> None:
+    found = check_source_overview(build_tree(tmp_path, {module: source}))
+    assert found
+    assert {v.rule for v in found} == {"source-overview"}
+
+
+def test_the_unreadable_count_is_allowed_in_its_module_the_gap_counts_and_testing(
+    tmp_path: Path,
+) -> None:
+    uses = UNREADABLE_COUNT_BAD["from"] + "x = count_unreadable\n"
+    files = {
+        "core/catalog/evidence.py": "async def count_unreadable() -> None: ...\n",
+        "core/catalog/gap_counts.py": uses,
+        "testing/rows.py": uses,
+        "core/engine.py": "from brain.core.catalog.evidence import record_unreadable\n",
+        "operations/gaps.py": "from brain.core.catalog import evidence, gap_counts\n",
+    }
+    assert check_source_overview(build_tree(tmp_path, files)) == []
+
+
 # --- M13-3 criterion 9: only the composition root reaches the operator token authenticator ------
 
 OPERATOR_TOKEN_BAD = {
@@ -6266,6 +6335,13 @@ ALLOWED = {
         "from brain.permissions.index_terms_policy import query_filter, QueryFilter, IndexTerms,"
         " FIELD_TERMS\n"
     ),
+    "freshness attribute": (
+        "from brain.permissions import permission_policy\n\nf = permission_policy.Freshness\n"
+    ),
+    "aliased import of another module": (
+        "from importlib import import_module as im\n\nload = __import__\n"
+        "a = im('json')\nb = load('json')\n"
+    ),
     "own attribute of the same name": (
         "class Search:\n    def visible(self):\n        return self.matches\n"
     ),
@@ -6303,6 +6379,96 @@ def test_permissions_and_testing_are_not_scanned(tmp_path: Path, package: str) -
         tmp_path,
         {f"{package}/__init__.py": "", f"{package}/inside.py": FLAGGED["policy decide"]},
     )
+    assert check_search_entry_points(root) == []
+
+
+# M12-46: generated from ``FORBIDDEN``, so a name added there is covered without a new case.
+def import_forms(module: str, name: str) -> dict[str, tuple[str, str]]:
+    """Each way to reach ``name`` of ``module``, with its source and the refusal expected."""
+    short = module.rpartition(".")[2]
+    imports = f"imports {module}.{name}"
+    uses = f"uses {module}.{name}"
+    return {
+        "import": (f"from {module} import {name}\n", imports),
+        "import aliased": (f"from {module} import {name} as other\n", imports),
+        "attribute": (f"from brain.permissions import {short}\n\nx = {short}.{name}\n", uses),
+        "attribute of alias": (f"from brain.permissions import {short} as m\nm.{name}\n", uses),
+        "attribute dotted": (f"import {module}\n\nx = {module}.{name}\n", uses),
+        "attribute relative": (f"from ..permissions import {short}\n\nx = {short}.{name}\n", uses),
+        "getattr": (
+            f"from brain.permissions import {short}\n\nx = getattr({short}, '{name}')\n",
+            f"getattr {module} {name}",
+        ),
+    }
+
+
+def refused(tmp_path: Path, package: str, cases: dict[str, tuple[str, str]]) -> None:
+    """Each case is a module of its own in ``package``; each must be refused with its detail."""
+    files = {f"{package}/c{n}.py": source for n, (source, _) in enumerate(cases.values())}
+    root = build_tree(tmp_path, {f"{package}/__init__.py": "", **files})
+    found: dict[str, set[str]] = {}
+    for violation in check_search_entry_points(root):
+        found.setdefault(violation.path, set()).add(violation.detail)
+    for n, (case, (_, detail)) in enumerate(cases.items()):
+        assert found.get(f"brain/{package}/c{n}.py") == {detail}, case
+
+
+@pytest.mark.parametrize("package", CALLER_PACKAGES)
+def test_every_forbidden_name_is_refused_in_every_form(tmp_path: Path, package: str) -> None:
+    cases = {
+        f"{module} {name} {form}": case
+        for module, names in FORBIDDEN.items()
+        for name in sorted(names)
+        for form, case in import_forms(module, name).items()
+    }
+    refused(tmp_path, package, cases)
+
+
+@pytest.mark.parametrize("package", CALLER_PACKAGES)
+def test_a_forbidden_name_is_refused_on_any_permissions_module(
+    tmp_path: Path, package: str
+) -> None:
+    cases = {}
+    for module in (*FORBIDDEN, "brain.permissions.views"):
+        for name in sorted(FORBIDDEN_ATTRIBUTES - FORBIDDEN.get(module, frozenset())):
+            forms = import_forms(module, name)
+            for form in ("attribute", "getattr"):
+                cases[f"{module} {name} {form}"] = forms[form]
+    refused(tmp_path, package, cases)
+
+
+@pytest.mark.parametrize("package", CALLER_PACKAGES)
+def test_an_aliased_importer_is_followed(tmp_path: Path, package: str) -> None:
+    importers = {
+        "imported as": ("from importlib import import_module as im\n", "im"),
+        "dunder assigned": ("load = __import__\n", "load"),
+        "function assigned": ("import importlib\n\nim = importlib.import_module\n", "im"),
+        "assigned twice": ("load = __import__\nagain = load\n", "again"),
+    }
+    cases = {}
+    for how, (header, call) in importers.items():
+        for module in FORBIDDEN:
+            cases[f"{how} {module}"] = (
+                f"{header}m = {call}('{module}')\n",
+                f"dynamic import of {module}",
+            )
+        cases[f"{how} computed"] = (
+            f"{header}\ndef f(name):\n    return {call}(name)\n",
+            "dynamic import of a computed name",
+        )
+    refused(tmp_path, package, cases)
+
+
+@pytest.mark.parametrize("package", CALLER_PACKAGES)
+def test_the_same_name_on_another_object_passes(tmp_path: Path, package: str) -> None:
+    files = {
+        f"{package}/c{n}.py": (
+            f"from brain.core import catalog\n\nclass C:\n    def f(self):\n"
+            f"        return self.{name}, catalog.{name}, getattr(catalog, '{name}')\n"
+        )
+        for n, name in enumerate(sorted(FORBIDDEN_ATTRIBUTES))
+    }
+    root = build_tree(tmp_path, {f"{package}/__init__.py": "", **files})
     assert check_search_entry_points(root) == []
 
 

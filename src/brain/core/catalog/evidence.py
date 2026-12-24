@@ -162,6 +162,22 @@ async def current_of_source(
     return {UUID(str(row[0])): CurrentEvidence(row[1], row[2]) for row in await cursor.fetchall()}
 
 
+async def count_unreadable(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID
+) -> dict[tuple[UUID | None, str | None], int]:
+    """**Operator-only** (``gap_counts`` calls it, rule ``source-overview``): how many live, fetched
+    items have current evidence that is not ``known``, by collection and status (None: no row)."""
+    cursor = await conn.execute(
+        "SELECT a.collection_id, e.status, count(*) FROM assets a JOIN asset_revisions r "
+        "ON r.id = a.current_revision_id AND r.asset_id = a.id AND r.crawl_status = 'fetched' "
+        "LEFT JOIN permission_evidence e ON e.id = a.current_evidence_id AND e.asset_id = a.id "
+        "WHERE a.source_id = %s AND a.deleted_at IS NULL AND e.status IS DISTINCT FROM 'known' "
+        "GROUP BY a.collection_id, e.status",
+        (source_id,),
+    )
+    return {(row[0], row[1]): row[2] for row in await cursor.fetchall()}
+
+
 async def granting_digests(
     conn: psycopg.AsyncConnection[Any], source_id: UUID, asset_ids: list[UUID]
 ) -> dict[UUID, str]:
