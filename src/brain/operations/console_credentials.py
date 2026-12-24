@@ -20,8 +20,8 @@ the task is cancelled.
 (``docs/work/M12-62.md``). Two rules keep the credential from an address it was not typed for:
 
 - the file is put in place in two steps. The value is written and synced under a temporary name.
-  Then the connection that holds the lock is asked, and only while its answer is fresh is the file
-  renamed. A session that has ended does not answer: the temporary file is removed;
+  Then the connection that holds the lock is asked, and only when it answers, and at most a second
+  after it was asked, is the file renamed. Otherwise the temporary file is removed;
 - for a hang in the rename itself this object remembers the source from the moment the task is
   made until its last file operation has ended, and ``ConsoleWrites`` refuses an edit and an
   approval of it. It forgets the source before the commit: an edit that waited for the lock of an
@@ -61,8 +61,8 @@ UNREFERENCED: Final = "The settings name no such credential."
 _KEEP_OPEN: Final = b"SET LOCAL idle_in_transaction_session_timeout = 0"
 # Asked of the session that holds the row lock: it answers only while its transaction is open.
 _STILL_LOCKED: Final = b"SELECT 1"
-# How old its answer may be when the rename has its turn, and how many answers are waited for:
-# another source's operation can hold the one thread meanwhile.
+# How long ago it may have been asked when the rename has its turn, and how often it is asked. The
+# answer can be held up on its way, and another source's operation can hold the one thread.
 ANSWER_SECONDS: Final = 1.0
 ANSWERS: Final = 3
 
@@ -70,13 +70,13 @@ _log = logging.getLogger("brain.operations.console")
 
 
 class AnswersTooOld(Exception):
-    """The rename never had its turn soon enough after an answer. Fixed text."""
+    """The rename never had its turn soon enough after a question. Fixed text."""
 
 
 def _fresh() -> Callable[[], bool]:
     """Says, from any thread, whether this call was at most ``ANSWER_SECONDS`` ago."""
-    answered = time.monotonic()
-    return lambda: time.monotonic() - answered <= ANSWER_SECONDS
+    asked = time.monotonic()
+    return lambda: time.monotonic() - asked <= ANSWER_SECONDS
 
 
 class ConsoleCredentials(Actions):
@@ -185,10 +185,11 @@ class ConsoleCredentials(Actions):
         """Put the file in place while ``conn`` still holds the lock, or remove it and raise."""
         try:
             for _ in range(ANSWERS):
+                still = _fresh()  # before it is sent: nobody knows when the server answered
                 await conn.execute(_STILL_LOCKED)
-                if await self.directory.put_in_place(written, _fresh()):
+                if await self.directory.put_in_place(written, still):
                     return
-            raise AnswersTooOld("the directory was busy after each answer")
+            raise AnswersTooOld("each answer was too old when the file could be renamed")
         except Exception:
             await self.directory.drop(written)
             raise

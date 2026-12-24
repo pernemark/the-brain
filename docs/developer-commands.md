@@ -1287,6 +1287,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
   was lost before the file was put in place stores nothing and is 409 `credential_entry_off`: store the credential again. The command
   below and another console process do not know of the store. So do not change and approve a source with the command while a store of
   its credential hangs: the credential typed for the old address could then be stored for the new one, and the next sync sends it there.
+  On a dead path to the database a store can wait for minutes before it learns that its session is gone; restarting the console ends it.
 - **A changed source and its credential.** Storing a credential removes an approval that is for other settings, also when the store
   then fails: approve again. A running job, or a test, that started before the change keeps the old address and reads the file when
   it needs it, so it can send the new credential to the old address. If you do not trust the old address, wait until the run has ended.

@@ -23,6 +23,7 @@ from brain.core.secret_binding_policy import config_digest
 from brain.operations import console_credentials, console_reads, onboard
 from brain.operations.console_answer_calc import Directory
 from brain.operations.onboard_definition import Definition
+from brain.testing import freezing_proxy as proxies
 from brain.testing.freezing_proxy import FreezingProxy, freezing_proxy
 from tests.api.read_support import CountingFactory, pool_settings
 from tests.operations.console_support import ActiveConnections, Before, BlockedListing, own
@@ -544,6 +545,71 @@ async def test_an_answer_that_got_old_behind_another_source_is_asked_for_again(
     assert seen == ["question"] * 2
     assert bench.file(source).read_text() == (VALUE if lost else FOR_A)
     assert bench.files() == [bench.file(source).name]
+
+
+class HeldAnswers(FreezingProxy):
+    """Also cut in one direction only: what the server sends, a close included, is held until
+    ``answers`` is set, and what the client sends goes through."""
+
+    def __init__(self, host: str, port: int) -> None:
+        super().__init__(host, port)
+        self.answers = asyncio.Event()
+        self.answers.set()
+
+    async def _pump(self, reader: Any, writer: Any, from_client: bool) -> None:
+        gated: Any = reader if from_client else _Gated(reader, self)
+        await super()._pump(gated, writer, from_client)
+
+
+class _Gated:
+    """The server's side of the connection, read by the proxy."""
+
+    def __init__(self, inner: asyncio.StreamReader, proxy: HeldAnswers) -> None:
+        self._inner, self._proxy = inner, proxy
+
+    async def read(self, size: int) -> bytes:
+        data = await self._inner.read(size)
+        await self._proxy.answers.wait()
+        return data
+
+
+async def test_an_answer_that_was_held_up_on_its_way_is_an_old_one(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The server has the question and answers it, and only then its session ends. The console
+    gets that answer after the source was changed and bound: its age counts from the question."""
+    monkeypatch.setattr(proxies, "FreezingProxy", HeldAnswers)
+    source = await bench.ready("wiki", A)
+    async with behind_a_proxy(bench, tmp_path / "pool", monkeypatch) as (proxy, factory, used):
+        assert isinstance(proxy, HeldAnswers)
+        blocked = BlockedCall(monkeypatch, "fsync")
+        try:
+            request = asyncio.create_task(storing(used, source))
+            await until(blocked.entered.is_set)
+            proxy.answers.clear()
+            blocked.release()
+            await until_answered(bench)
+            await end_session(bench)
+            await by_the_command(bench, source)
+            await asyncio.sleep(console_credentials.ANSWER_SECONDS + 0.2)
+        finally:
+            blocked.release()
+            proxy.answers.set()
+        assert await request == 503
+        await until(lambda: factory.open == 0)
+        assert await bench.job_reads(source) == VALUE
+        assert bench.files() == [bench.file(source).name]
+
+
+async def until_answered(bench: Bench) -> None:
+    """Until the server has answered the question of the store."""
+    query = (
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        " AND state = 'idle in transaction' AND query = 'SELECT 1'"
+    )
+    async with asyncio.timeout(15):
+        while (await bench.rows(query))[0][0] == 0:
+            await asyncio.sleep(0.01)
 
 
 async def test_after_three_answers_that_got_too_old_the_store_has_failed(
