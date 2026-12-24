@@ -301,7 +301,8 @@ least 4) or lower the concurrency; the defaults (10 and 1) fit.
   the syncs go on.
 - Two long syncs still hold up the sync of a third source (with the default of 1). Raising `BRAIN_WORKER_CONCURRENCY` is what
   helps then; its price is memory, since each further handler can be an extraction (`docs/work/M07-5.md`).
-- Web sources on one host take turns, request by request, so their passes take longer than one alone.
+- Web sources on one host take turns, request by request, so their passes take longer than one alone. This too holds in one
+  worker process.
 
 The `pool_too_small` message names `BRAIN_DATABASE_POOL_MAX` or `BRAIN_WORKER_CONCURRENCY`; the `fetch_ca_file` message names
 `BRAIN_FETCH_CA_FILE` only, never the path, the file's content or the TLS library's text.
