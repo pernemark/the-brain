@@ -18,7 +18,7 @@ from brain.core.migrate import LOCK_KEY
 from brain.operations import database_roles
 from brain.operations.database_grants_policy import Role
 from brain.testing import services
-from brain.testing.postgres import temporary_database
+from brain.testing.postgres import temporary_database, with_port
 from tests.operations.database_role_support import (
     RoleSet,
     acl,
@@ -223,7 +223,7 @@ def test_the_defaults_and_the_usage(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_failure_of_the_database_shows_its_class(
     roles: RoleSet, raw: str, tmp_path: Path
 ) -> None:
-    other = psycopg.conninfo.make_conninfo(raw, port=1)
+    other = with_port(raw, 1)
     assert command(other, roles, tmp_path, "check") == (
         *(1, []),
         "database_roles: database error (OperationalError)\n",

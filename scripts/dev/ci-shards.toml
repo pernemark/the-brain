@@ -95,10 +95,13 @@ ignore = [
   "tests/connectors/github/test_rate_limited.py",
 ]
 
-# The other connectors without the web memory tests and one SMB file.
+# The other connectors without the web memory tests and one SMB file, and two files of operations
+# (M12-36: the check of the database roles, and their rights taken away one by one).
 [[shard]]
 slug = "conn"
 paths = [
+  "tests/operations/test_database_roles_check.py",
+  "tests/operations/test_role_minimum.py",
   "tests/connectors/confluence",
   "tests/connectors/files",
   "tests/connectors/jira",
@@ -217,12 +220,14 @@ paths = [
   "tests/operations/test_purge_stopped.py",
 ]
 
-# The operator operations without two purge files (about 355 to 525 s). A new file of operations
-# lands here.
+# The operator operations without two purge files and two files of the database roles (about 355 to
+# 525 s before M12-36). A new file of operations lands here.
 [[shard]]
 slug = "oper"
 paths = ["tests/operations"]
 ignore = [
+  "tests/operations/test_database_roles_check.py",
+  "tests/operations/test_role_minimum.py",
   "tests/operations/test_purge_races.py",
   "tests/operations/test_purge_stopped.py",
 ]

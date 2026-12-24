@@ -16,14 +16,14 @@ from typing import Any
 
 import psycopg
 from psycopg import sql
-from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.conninfo import conninfo_to_dict
 
 from brain.core.migrate import upgrade
 from brain.operations import database_roles
 from brain.operations.database_grants_policy import Role
 from brain.testing import services
 from brain.testing.netguard import check_conninfo
-from brain.testing.postgres import MIGRATIONS, database_name, temporary_database
+from brain.testing.postgres import MIGRATIONS, database_name, temporary_database, with_user
 
 Conn = psycopg.Connection[Any]
 
@@ -42,7 +42,7 @@ class RoleSet:
 
     def url(self, url: str, role: Role | str) -> str:
         """``url`` as the login user of ``role``."""
-        return make_conninfo(url, user=self.user(role), password=self.password)
+        return with_user(url, self.user(role), self.password)
 
 
 def execute(conn: Conn, query: str, *names: str) -> None:
@@ -127,5 +127,5 @@ def owned_database(roles: RoleSet) -> Iterator[tuple[str, str]]:
                 )
             )
             execute(admin, "ALTER DATABASE {} OWNER TO {}", database_name(url), owner)
-        upgrade(MIGRATIONS, make_conninfo(url, user=owner, password=roles.password))
+        upgrade(MIGRATIONS, with_user(url, owner, roles.password))
         yield url, owner

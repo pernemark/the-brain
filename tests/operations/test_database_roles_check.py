@@ -15,7 +15,6 @@ from dataclasses import dataclass, replace
 import psycopg
 import pytest
 from psycopg import sql
-from psycopg.conninfo import make_conninfo
 
 from brain.core.migrate import upgrade
 from brain.operations import database_access_policy as access
@@ -24,7 +23,13 @@ from brain.operations import database_roles
 from brain.operations.database_acl_catalogs import CATALOGS, Catalog
 from brain.operations.database_grants_policy import EVERY, NAMES, TABLES, Role, rights
 from brain.testing import services
-from brain.testing.postgres import MIGRATIONS, database_name, temporary_database
+from brain.testing.postgres import (
+    MIGRATIONS,
+    database_name,
+    temporary_database,
+    with_search_path,
+    with_user,
+)
 from tests.operations.database_role_support import (
     Conn,
     RoleSet,
@@ -106,7 +111,7 @@ def site() -> Iterator[Site]:
             execute(admin, "CREATE DATABASE {}", names["other"])
             made = Site(roles, url, owner, names["outside"], names["space"], names["other"])
             try:
-                own = make_conninfo(url, user=owner, password=roles.password)
+                own = with_user(url, owner, roles.password)
                 assert database_roles.execute("apply", roles.prefix, conninfo=own) == []
                 yield made
             finally:
@@ -336,7 +341,7 @@ def test_create_on_the_schema_given_by_somebody_else(site: Site) -> None:
 
 def test_create_on_public_when_the_platform_is_elsewhere() -> None:
     with role_set() as roles, temporary_database(services.database_url(), migrate=False) as base:
-        url = make_conninfo(base, options="-c search_path=platform")
+        url = with_search_path(base, "platform")
         with psycopg.connect(base, autocommit=True) as admin:
             admin.execute("CREATE SCHEMA platform")
             upgrade(MIGRATIONS, url)

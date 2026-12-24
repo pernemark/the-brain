@@ -24,10 +24,11 @@ BARRED_TABLES = (
 )
 # M12-3 decision 7: the one module that may name these two, by its exact file name.
 ALLOWED_TABLES = {"gap_reads.py": frozenset({"assets", "asset_revisions"})}
-# M12-36: the two pure modules that say what the database roles may do name tables and rights,
-# and reach no database; the command that gives the rights holds these statements and no other
-# write.
-RIGHTS_TABLES = ("database_access_policy.py", "database_grants_policy.py")
+# M12-36: the table of the database roles names every table and privilege, the rules of the check
+# name a privilege, and both reach no database; the command that gives the rights holds these
+# statements and no other write.
+RIGHTS_TABLE = "database_grants_policy.py"
+RIGHTS_RULES = "database_access_policy.py"
 _GRANTS = "brain.operations.database_grants_policy."
 RIGHTS_COMMAND = "database_roles.py"
 WRITES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "CREATE", "DROP", "GRANT")
@@ -57,7 +58,7 @@ def problems(source: str, path: str = "synthetic.py") -> list[str]:
     for line, text in literals(source):
         lowered = text.lower()
         found.extend(f"{line}: {table}" for table in barred if table in lowered)
-        if path == RIGHTS_COMMAND and _RIGHTS.fullmatch(text):
+        if path == RIGHTS_RULES or (path == RIGHTS_COMMAND and _RIGHTS.fullmatch(text)):
             continue
         found.extend(f"{line}: {match.group(1).upper()}" for match in _WRITE.finditer(text))
     return found
@@ -85,9 +86,9 @@ def test_the_package_exists_and_has_sql() -> None:
 @pytest.mark.parametrize("path", sorted(PACKAGE.rglob("*.py")), ids=lambda p: p.name)
 def test_no_literal_reaches_a_barred_table_or_writes(path: Path) -> None:
     source, name = path.read_text(encoding="utf-8"), str(path.relative_to(PACKAGE))
-    if name in RIGHTS_TABLES:
+    if name in (RIGHTS_TABLE, RIGHTS_RULES):
         assert database_imports(source) == []
-    else:
+    if name != RIGHTS_TABLE:
         assert problems(source, name) == []
 
 
@@ -126,7 +127,13 @@ def test_the_gap_reads_write_nothing(keyword: str) -> None:
     assert problems(f'Q = "{keyword} assets SET path = 1"\n', "gap_reads.py")
 
 
-def test_the_tables_of_rights_reach_no_database() -> None:
+@pytest.mark.parametrize("table", BARRED_TABLES)
+def test_the_rules_of_the_check_name_no_barred_table(table: str) -> None:
+    assert problems(f'Q = "SELECT count(*) FROM {table}"\n', RIGHTS_RULES)
+    assert problems('Q = "CREATE"\n', RIGHTS_RULES) == []
+
+
+def test_the_policy_of_the_rights_reaches_no_database() -> None:
     for line in (
         *("import psycopg", "from psycopg import sql", "from brain.core import db"),
         *("from brain.core.db import Database", "from brain.operations import database_roles"),

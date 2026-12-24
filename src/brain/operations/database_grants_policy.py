@@ -132,12 +132,14 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         **dict.fromkeys((API, CONSOLE, METRICS), _read("name", "enabled")),
         OPERATOR: {**_on(SELECT, INSERT), UPDATE: ("enabled",)},
     },
-    "service_identity_principals": dict.fromkeys(
-        (API, CONSOLE, METRICS, OPERATOR), _read("name", "principal")
-    ),
-    "service_identity_sources": dict.fromkeys(
-        (API, CONSOLE, METRICS, OPERATOR), _read("name", "source_id")
-    ),
+    "service_identity_principals": {
+        **dict.fromkeys((API, CONSOLE, METRICS), _read("name", "principal")),
+        OPERATOR: _read("name"),  # counted
+    },
+    "service_identity_sources": {
+        **dict.fromkeys((API, CONSOLE, METRICS), _read("name", "source_id")),
+        OPERATOR: _read("name"),  # counted
+    },
     "source_secret_bindings": {
         WORKER: _on(SELECT),
         CONSOLE: _on(*_CHANGED),
@@ -232,7 +234,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "schema_migrations": {},
 }
 SEQUENCES: Final = ("asset_changes_seq_seq",)  # an identity column needs no right on it
-# The first two are called by the constraints of source_secret_bindings, as the role that writes.
+# The first two are called by the constraints of a credential's binding, as the role that writes it.
 FUNCTIONS: Final[Mapping[str, tuple[Role, ...]]] = {
     "secret_names_are_names(text[])": (CONSOLE, OPERATOR),
     "secret_names_are_distinct(text[])": (CONSOLE, OPERATOR),
