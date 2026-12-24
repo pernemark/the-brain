@@ -32,7 +32,7 @@ from brain.connectors.web import listing_policy, url_policy
 from brain.connectors.web.crawl import Pass
 from brain.connectors.web.observation_calc import Observations
 from brain.connectors.web.page_policy import FAILURES, READABLE, PageOutcome
-from brain.connectors.web.site_rules import OVER_BUDGET, UNREACHABLE
+from brain.connectors.web.site_rules import DISALLOWED, OVER_BUDGET, UNREACHABLE
 from brain.connectors.web.url_policy import WebUrl
 from brain.core import connector_api
 
@@ -112,6 +112,7 @@ class KnownPages:
             url = url_policy.normalise(external_id, query=self._crawl.query)
             if type(url) is not WebUrl or url.text != external_id:
                 continue
+            await self._settle(url.host)  # the robots.txt of another origin of the host can fail
             await self._crawl.site.rules.load(url)
             if self._passes(url, self._crawl.admit_known(url)):
                 allowed.append(external_id)
@@ -171,13 +172,26 @@ class KnownPages:
 
     async def _settle(self, host: str) -> None:
         """After a back-off, ask again for a page of the host that this run could read. An answer
-        sets the fetcher's count back; without such a page the count goes on."""
+        sets the fetcher's count back; without such a page the count goes on. A page that a newer
+        robots.txt disallows is not asked for and leaves the listing; the next one is taken."""
         pages = self._readable.get(host)
-        if pages and self._crawl.site.polite.backoffs(host):
-            url, rules = self._url(pages[0]), self._crawl.site.rules
+        rules, polite = self._crawl.site.rules, self._crawl.site.polite
+        while pages and polite.backoffs(host) and not polite.given_up(host):
+            url = self._url(pages[0])
             await rules.load(url)  # again after its time to live, as for a known page
-            if rules.check(url) is not None or (await self._read(url)).kind not in READABLE:
-                pages.popleft()
+            reason = rules.check(url)
+            if reason != DISALLOWED:
+                if reason is not None or (await self._read(url)).kind not in READABLE:
+                    pages.popleft()
+                return
+            pages.popleft()
+            self._listing.pop(url.text, None)
+            self._inherit(self._crawl.forget(url))
+
+    def _inherit(self, heir: tuple[WebUrl, str] | None) -> None:
+        """List the page that was a duplicate of one that does not hold its content any more."""
+        if heir is not None:
+            self._listing[heir[0].text] = listing_policy.available(*heir)
 
     async def _read(self, url: WebUrl) -> PageOutcome:
         """One request for ``url``; its answer replaces what the listing and this run held."""
@@ -190,6 +204,5 @@ class KnownPages:
             self._listing.pop(url.text, None)
         else:
             self._listing[url.text] = listed
-        if heir is not None:
-            self._listing[heir[0].text] = listing_policy.available(*heir)
+        self._inherit(heir)
         return outcome

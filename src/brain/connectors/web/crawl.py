@@ -203,6 +203,10 @@ class Pass:
         first, heir = self._index.observe_again(url, revision)
         return _outcome(url, 0, read, revision, first=first), heir
 
+    def forget(self, url: WebUrl) -> tuple[WebUrl, str] | None:
+        """``url`` is no page of this run any more; the second value of ``ask``, if there is one."""
+        return self._index.observe_again(url, None)[1]
+
     async def _read(self, url: WebUrl) -> PageRead:
         return await page_read.read_page(
             self.site, self._settings, url, self._source.limits.max_item_bytes, self._clocks

@@ -439,20 +439,69 @@ async def test_a_page_that_is_gone_is_not_asked_between_again() -> None:
     assert listed(found)[f"{SITE}/k2"] == ("skipped", "fetch_failed")
 
 
+async def test_a_page_that_robots_txt_disallows_by_now_is_not_asked() -> None:
+    """The run can outlast the robots.txt it began with: the rules are read again."""
+    w = site({"/k1": html(title="K1"), "/k2": html(title="K2")})
+    w.view.add(FAR, f"{SITE}/k1", f"{SITE}/k2")
+
+    def a_day_later() -> None:
+        w.clock.wall += timedelta(hours=25)
+        w.transport.pages[f"{SITE}/robots.txt"] = text("User-agent: *\nDisallow: /k1\n")
+
+    changing(w).before[FAR] = a_day_later
+    found = await discover(w)
+    assert w.asked()[-3:] == [FAR, f"{SITE}/robots.txt", f"{SITE}/k2"]
+    assert f"{SITE}/k1" not in listed(found)
+
+
+async def test_dead_ports_of_a_host_do_not_give_it_up() -> None:
+    """The robots.txt of two of its origins fails, three times each; its page is asked for."""
+    dead = [f"{SITE}:{port}/a" for port in (8080, 8081)]
+    ports = [443, 8080, 8081]
+    pages = {address.replace("/a", "/robots.txt"): status(503) for address in dead}
+    include = [{"host": "site.test", "port": port} for port in ports]
+    w = site(pages, CUT | {"include": include}, fetch_ports=ports)
+    w.view.add(*dead, FAR)
+    found = listed(await discover(w))
+    assert found[FAR] == found[f"{SITE}/"] == ("available", None)
+    assert [found[address] for address in dead] == [("skipped", "fetch_failed")] * 2
+    assert not set(dead) & set(w.asked())
+
+
 async def test_a_page_that_robots_txt_disallows_by_now_is_not_asked_between() -> None:
-    """The rules of an origin are read again after their time to live, also for this request."""
-    w = site({"/far": status(503), "/far2": html(title="Far 2")})
-    w.view.add(FAR, f"{FAR}2")
+    """Nor listed. Its duplicate takes its place, and the next page of the host is asked."""
+    same = html("/cut", title="Home")
+    w = site({"/a": html(title="A"), "/dup": same, "/far": status(503), "/far2": html(title="2")})
+    w.view.add(f"{SITE}/a", f"{SITE}/dup", FAR, f"{FAR}2")
+
+    def a_day_later() -> None:
+        w.clock.wall += timedelta(hours=25)
+        w.transport.pages[f"{SITE}/robots.txt"] = text("User-agent: *\nDisallow: /$\n")
+
+    changing(w).before[f"{SITE}/dup"] = a_day_later
+    found = listed(await discover(w))
+    robots = f"{SITE}/robots.txt"
+    order = [robots, f"{SITE}/", f"{SITE}/a", f"{SITE}/dup", robots, *[FAR] * 3, f"{SITE}/a"]
+    assert w.asked() == [*order, f"{FAR}2"]
+    assert f"{SITE}/" not in found
+    assert found[f"{SITE}/a"] == found[f"{SITE}/dup"] == found[f"{FAR}2"] == ("available", None)
+
+
+async def test_the_robots_txt_that_disallows_it_is_the_answer_of_the_host() -> None:
+    """Read again after the back-off, it sets the count back: no further page is asked between."""
+    w = site({"/a": html(title="A"), "/far": status(503), "/far2": html(title="Far 2")})
+    w.view.add(f"{SITE}/a", FAR, f"{FAR}2")
 
     def a_day_later() -> None:
         w.clock.wall += timedelta(hours=25)
         w.transport.pages[f"{SITE}/robots.txt"] = text("User-agent: *\nDisallow: /$\n")
 
     changing(w).before[FAR] = a_day_later
-    found = await discover(w)
-    assert w.asked().count(f"{SITE}/") == 1
+    found = listed(await discover(w))
     assert w.asked()[-2:] == [f"{SITE}/robots.txt", f"{FAR}2"]
-    assert listed(found)[f"{FAR}2"] == ("available", None)
+    assert w.asked().count(f"{SITE}/") == w.asked().count(f"{SITE}/a") == 1
+    assert f"{SITE}/" not in found
+    assert found[f"{SITE}/a"] == found[f"{FAR}2"] == ("available", None)
 
 
 # --- politeness, cancellation, silence ---
