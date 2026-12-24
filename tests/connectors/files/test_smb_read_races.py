@@ -207,7 +207,7 @@ async def test_a_directory_exchanged_during_the_reads(
         groups.before_confirm.append(exchange.undo)
     found = await _outcome(call)
     assert done == [True]
-    assert groups.confirmed == [False]
+    confirmed = list(groups.confirmed)
     assert OUTSIDE_REVISION not in repr(found)
     if not undone:
         exchange.undo()
@@ -218,3 +218,4 @@ async def test_a_directory_exchanged_during_the_reads(
         _at_the_start_of_the_group(patch, actions)
         assert found == await _outcome(call)
     assert actions == []
+    assert confirmed == [False]

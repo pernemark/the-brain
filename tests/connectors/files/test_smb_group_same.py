@@ -161,9 +161,10 @@ async def test_a_pass_with_the_cache_gives_what_one_without_gives(
 
 
 def _everything(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Besides the files: links, hard links, files the platform may not read or that are over the
-    limit, one whose link and one whose path is too long, and ids met in two places (a file and
-    an entry that is none, in either order)."""
+    """Besides the files: symbolic links (the stand-in may leave them out of its listings), a name
+    SMB cannot carry, hard links, files the platform may not read or that are over the limit, one
+    whose link and one whose path is too long, and ids met in two places (a file and an entry that
+    is none, in either order)."""
     area, pick = tree.area, tree.random.choice
     host = smb_support.HostWriter(area.root)
     for number in range(2):
@@ -175,6 +176,7 @@ def _everything(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> None:
         closed = tree.random.sample(tree.files, 2)
         area.writer.set_dacl(closed[0], [])
         area.writer.set_dacl(closed[1], [allow(area.account, 0x0012_0080)])  # its attributes only
+    host.file("a:b", b"listed under an alias")
     host.file("l" * 38, b"its link is too long")
     host.file("p" * 60, b"its path is too long")
     monkeypatch.setattr(links_policy, "MAX_LINK_CHARS", len(support.BASE_URL) + 36)
@@ -224,7 +226,7 @@ async def test_a_reconcile_and_a_first_pass_with_groups_give_what_they_give_with
     assert cost[0] < cost[1]
     assert listed[0].partial  # the path that is too long
     reasons = {item.reason for item in listed[0].items}
-    assert reasons >= {None, "symlink", "hard_link", "special_file", "link_too_long"}
+    assert reasons >= {None, "hard_link", "special_file", "link_too_long"}
     assert ("unreadable_directory" in reasons) is closed
     markers = [i for i in listed[0].items if i.reason is None and "meta:" in str(i.ref)]
     assert len(markers) >= 3  # over the limit, and not to be read

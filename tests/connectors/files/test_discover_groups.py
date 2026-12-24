@@ -97,10 +97,12 @@ async def test_entries_that_are_not_read_count_too(root: Path, groups: Groups) -
 async def test_the_listed_sizes_end_a_group(
     root: Path, groups: Groups, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The budget is that of a page, in ``passes``. What is not read does not count: a file over
-    the limit, a hard link, a file whose link does not fit."""
+    """The budget is that of a page, in ``passes``. A group ends when it is reached, so the empty
+    file is in the next one, and before a file that would pass it. What is not read does not
+    count: a file over the limit, a hard link, a file whose link does not fit."""
     monkeypatch.setattr(passes, "HASH_BUDGET", 20)
-    sizes = {"a": 10, "b": 10, "c": 5, "d": 25, "e": 5, "f": 20, "g": 5, "h": 19, "i": 1, "z": 1}
+    sizes = {"a": 10, "b": 10, "b0": 0, "c": 5, "d": 25, "e": 5, "f": 20, "g": 5, "h": 19, "i": 1}
+    sizes["z"] = 1
     for name, size in sizes.items():
         write(root, name, b"x" * size)
     write(root, "c1-over-the-limit", b"x" * 31)
@@ -110,7 +112,16 @@ async def test_the_listed_sizes_end_a_group(
     write(root, f"e3/{long_name}/{long_name}/{long_name}", b"x" * 30)
     result = await support.discover(support.source(root, limit=30), guard=False)
     assert len(result.items) == len(sizes) + 3
-    assert groups.read == [["a", "b"], ["c"], ["d"], ["e"], ["f"], ["g"], ["h", "i"], ["z"]]
+    assert groups.read == [
+        ["a", "b"],
+        ["b0", "c"],
+        ["d"],
+        ["e"],
+        ["f"],
+        ["g"],
+        ["h", "i"],
+        ["z"],
+    ]
     assert groups.outside == []
     assert groups.held == 0
 
