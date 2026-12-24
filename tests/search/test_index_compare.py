@@ -182,6 +182,22 @@ async def test_a_wrong_chunk_of_many_and_one_that_is_missing(world: World) -> No
     assert {found[f"{whole}:{n}"] for n in range(3)} == {1}
 
 
+async def test_a_wrong_document_that_is_not_searchable_yet(world: World) -> None:
+    """A late write of a moment ago: the comparison may not read the state before it. Mutation: no
+    refresh before the comparison (an index refreshes itself too, but not while the test forbids
+    it)."""
+    source = await world.source()
+    asset = await world.add(source, "a", lines("text"))
+    await world.run(source, None, late.AsMain())
+    index = await world.index()
+    await world.call("PUT", f"/{index}/_settings", {"index": {"refresh_interval": "-1"}})
+    ((id_, document),) = (await world.documents()).items()
+    await world.call("PUT", f"/{index}/_doc/{id_}", {**document, "title": "withdrawntitle"})
+    await as_main_left_it(world)
+    await world.run(source)
+    assert [document["title"] for document in await world.of(asset)] == ["a"]
+
+
 async def test_the_forms_of_a_right_entry(world: World) -> None:
     """No title, no evidence, no extraction, a failed one: compared, and nothing written."""
     source = await world.source()

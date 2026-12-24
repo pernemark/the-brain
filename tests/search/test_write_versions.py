@@ -71,7 +71,7 @@ async def test_over_documents_that_were_written_without_a_version(world: World) 
         await late.set_title(world, gone, f"title {turn}")
         await world.run(source, None, late.AsMain())
     assert set((await late.versions(world)).values()) == {5}
-    await set_number(world, STEP)
+    await world.execute("ALTER SEQUENCE search_index_writes_seq RESTART")  # at its own start
     await late.set_title(world, asset, "after")
     await world.delete(source, "gone")
     await world.run(source)
