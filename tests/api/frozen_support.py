@@ -40,11 +40,13 @@ class StuckStore:
     def __init__(self, inner: ContentStore) -> None:
         self.inner = inner
         self.stuck = False
+        self.waiting = 0
         self.entered = asyncio.Event()
         self._released = asyncio.Event()
 
     async def get(self, key: str, /) -> bytes:
         if self.stuck:
+            self.waiting += 1
             self.entered.set()
             await self._released.wait()
         return await self.inner.get(key)
