@@ -88,6 +88,23 @@ def descriptor(
     return header + b"".join(parts)
 
 
+def revision_of(data: bytes) -> int:
+    """The revision byte of the DACL of ``data``."""
+    return data[_dacl_at(data)]
+
+
+def with_revision(data: bytes, revision: int) -> bytes:
+    """``data`` with that DACL revision and no other byte changed."""
+    at = _dacl_at(data)
+    return data[:at] + bytes([revision]) + data[at + 1 :]
+
+
+def _dacl_at(data: bytes) -> int:
+    (at,) = struct.unpack_from("<I", data, 16)
+    assert 20 <= at < len(data), "no DACL"
+    return int(at)
+
+
 def user(rid: int) -> str:
     """A synthetic account SID of the stand-in's machine."""
     return f"{MACHINE}-{rid}"

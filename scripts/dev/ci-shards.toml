@@ -136,16 +136,17 @@ ignore = [
   "tests/search/sources",
 ]
 
-# The search over every source type (M08-8), two SMB files of `conn`, one file of the database roles
-# (M12-36) and one of the gap report (M12-50). The directory takes about 60 s and is not in `search` because its rigs replace
-# process-wide seams: only files that register no fake under a real connector type may join it. The
-# two SMB files take about 55 s, the roles about 95 s (CI run 51596535571); the shard's job took
-# about 4 minutes before the roles joined.
+# Files that register no fake under a real connector type: the rigs of tests/search/sources replace
+# process-wide seams, so nothing else may join them and the directory is not in `search`. In seconds,
+# from the JUnit artifacts of 2026-12-24: the search over every source type (M08-8, about 65 to 80),
+# two SMB files of `conn` (55 to 75), the MCP server (M10-7, 65), the check of the database roles
+# (M12-36, 70 to 95) and the permission gaps of the gap report (M12-50, 30). About 285 to 345 in all.
 [[shard]]
 slug = "srcs"
 paths = [
   "tests/connectors/files/test_smb_group_races.py",
   "tests/connectors/files/test_smb_limits.py",
+  "tests/mcp",
   "tests/operations/test_database_roles_check.py",
   "tests/operations/test_gap_permissions.py",
   "tests/search/sources",

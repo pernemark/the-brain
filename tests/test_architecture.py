@@ -2797,6 +2797,60 @@ def check_connector_registry(root: Path) -> list[Violation]:
     return found
 
 
+# M10-7: the MCP server is a facade over the read API inside its own process. Its SDK stays in it,
+# and it asks nothing over a network: no HTTP client, the SDK's own included.
+MCP_SDK = ("mcp", "mcp_types")
+MCP_SDK_USED = ("mcp.server", "mcp.types")
+MCP_CLIENTS = (
+    *(name for name in NETWORK_MODULES if name != "uvicorn"),
+    "httpx2",
+    "httpcore2",
+    "http.cookiejar",
+    "fastapi.testclient",
+    "starlette.testclient",
+)
+MCP_ENTRY = ("mcp", "__main__.py")
+
+
+def check_mcp_sdk(root: Path) -> list[Violation]:
+    """Only ``brain.mcp`` imports the MCP SDK (``mcp``, ``mcp_types``)."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if path.relative_to(root).parts[0] == "mcp":
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is not None and any(under(ref.name, name) for name in MCP_SDK):
+                found.append(Violation(shown, ref.line, "mcp-sdk", f"imports {ref.name}"))
+    return found
+
+
+def check_mcp_client(root: Path) -> list[Violation]:
+    """``brain.mcp`` opens no connection. It imports none of :data:`MCP_CLIENTS`, uses none of
+    :data:`NETWORK_CALLS`, and takes from the SDK only ``mcp.server`` and ``mcp.types`` (``mcp``
+    itself has the client at its top level). Only its ``__main__`` imports ``uvicorn``. It does NOT
+    catch a client that another library opens inside itself."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = path.relative_to(root).parts
+        if parts[0] != "mcp":
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                found.append(Violation(shown, ref.line, "mcp-client", NO_LITERAL))
+            elif (
+                any(under(ref.name, banned) for banned in MCP_CLIENTS)
+                or (under(ref.name, "uvicorn") and parts != MCP_ENTRY)
+                or (
+                    any(under(ref.name, name) for name in MCP_SDK)
+                    and not any(under(ref.name, name) for name in MCP_SDK_USED)
+                )
+            ):
+                found.append(Violation(shown, ref.line, "mcp-client", f"imports {ref.name}"))
+        for line, name in network_calls(tree):
+            found.append(Violation(shown, line, "mcp-client", f"uses {name}"))
+    return found
+
+
 RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "connectors": check_connectors,
     "private-access": check_private_access,
@@ -2828,6 +2882,8 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "xml": check_xml,
     "config": check_config,
     "connector-registry": check_connector_registry,
+    "mcp-sdk": check_mcp_sdk,
+    "mcp-client": check_mcp_client,
     "connector-files": check_connector_files,
     "test-database": check_test_database,
     "search-entry-points": check_search_entry_points,
@@ -3403,7 +3459,8 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
             "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
             "config.py": "from brain.core.engine import Engine\n",
-            "mcp/f.py": "from brain.testing import fake_fetch\n",
+            "mcp/f.py": "from brain.testing import fake_fetch\nimport httpx\n",
+            "api/sdk.py": "import mcp.server\n",
             "extraction/document.py": "import logging\n",
             "references/m.py": "import os\n",
             "core/x.py": "import xml.etree.ElementTree\n",
@@ -3461,7 +3518,7 @@ def test_a_clean_synthetic_tree_passes_every_rule(tmp_path: Path) -> None:
             ),
             "search/query.py": "from brain.permissions import p\n",
             "relationships/links.py": "from brain.references import maven\n",
-            "mcp/server.py": "from brain.api import rules\n",
+            "mcp/server.py": "from mcp.types import Tool\nfrom brain.api import rules\n",
             "operations/metrics.py": "from brain.search import query\n",
             "worker/main.py": "from brain.connectors.web import c\n",
             "connectors/web/c.py": "from brain.core.connector_api import Source\n",
@@ -5180,6 +5237,68 @@ def test_adr_amendment_names_every_rule_and_every_new_constant() -> None:
         assert f"`{module}`" in amendment, module
     for module in EXTRACTION_MODEL_MODULES:
         assert f"`{module}`" in amendment, module
+
+
+# --- M10-7: the MCP server's SDK and clients -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import mcp\n",
+        "import mcp.types as t\n",
+        "from mcp.server import Server\n",
+        "import mcp_types\n",
+        "from mcp_types import Tool\n",
+        "def f() -> None:\n    import mcp.server\n",
+        'import importlib\nimportlib.import_module("mcp.client")\n',
+    ],
+)
+def test_mcp_sdk_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"api/x.py": source, "testing/x.py": source})
+    assert [v.path for v in check_mcp_sdk(root)] == ["brain/api/x.py", "brain/testing/x.py"]
+
+
+def test_mcp_sdk_rule_allows_the_server_and_names_that_only_look_alike(tmp_path: Path) -> None:
+    root = build_tree(
+        tmp_path,
+        {
+            "mcp/server.py": "from mcp.server.lowlevel import Server\nfrom mcp.types import Tool\n",
+            "mcp/__main__.py": "import uvicorn\nfrom brain.mcp import server\n",
+            "api/x.py": "import mcpx\nfrom brain import mcp\nimport brain.mcp.server\n",
+        },
+    )
+    assert check_mcp_sdk(root) == check_mcp_client(root) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import httpx\n",
+        "from httpx import AsyncClient\n",
+        "import httpx2\n",
+        "import httpcore2\n",
+        "import http.client\n",
+        "from urllib import request\n",
+        "import urllib\nurllib.request.urlopen(x)\n",
+        "import aiohttp\n",
+        "import socket\n",
+        "import uvicorn\n",
+        "from starlette.testclient import TestClient\n",
+        "import mcp\n",
+        "from mcp import Client\n",
+        "from mcp import *\n",
+        "from mcp.client.streamable_http import streamable_http_client\n",
+        "from mcp.shared import message\n",
+        "from mcp_types import Tool\n",
+        "import asyncio\nasyncio.open_connection('h', 1)\n",
+        "import importlib\nimportlib.import_module(name)\n",
+        "def f() -> None:\n    import httpx\n",
+    ],
+)
+def test_mcp_client_rule_fails_on(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"mcp/x.py": source, "api/x.py": source})
+    assert {v.path for v in check_mcp_client(root)} == {"brain/mcp/x.py"}
 
 
 # --- M09-1 criterion 3: the fakes ---------------------------------------------------------------
