@@ -876,7 +876,7 @@ curl -fsS localhost:8000/healthz  # the read API's own /healthz and /readyz; no 
 A process of its own over the read API: it builds the API's app, does not serve it, and turns each tool call into one request to
 it inside the process. It takes the API's settings and secret files, all of them, and its image is the same. Its database
 user is a member of `brain_api`, as the API's ("Database roles"). It opens a pool, engine clients and limits of its own, so a client has the rate limits, searches and reads of
-both processes. **Memory:** like the API it needs 384 MiB (measured: about 126 MiB idle and at most 201 with two reads at the bound at a time).
+both processes. **Memory:** like the API it needs 384 MiB (measured: about 126 MiB idle and at most 204 with two reads at the bound at a time).
 
 **Until an authenticator is chosen, it refuses every tool call with `401`**, as the API does. Listing the tools works with any
 well-formed token, because the list is a constant.
