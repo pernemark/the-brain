@@ -17,7 +17,9 @@ item: the sweep removes a known one):
    page is reported again (``changed``, or ``renamed`` at another path) whatever the view says,
    since the view does not yet hold this page; an unknown or deleted known item is ``added``; a
    live one is not reported when its ``change_key`` is exactly in the ``fs2`` form and carries this
-   ``<state>``, else it is ``changed`` at its known path and ``renamed`` at another. A file whose
+   ``<state>`` and the catalog holds no grant other than the evidence just read
+   (``KnownItem.evidence_digest``, ``docs/work/M04-26.md``), else it is ``changed`` at its known
+   path and ``renamed`` at another (``kind_policy``, one rule for the sweep too). A file whose
    access read ended in a backend error has the state ``unread`` and is reported even when the view
    holds that state: the engine may have read evidence for the earlier report that is now out of
    date (``docs/work/M04-24.md``, amendment);
@@ -31,7 +33,8 @@ with the cursor at its last visit, and always where the walk ends.
 (:data:`NO_RESULT`: changed while read, gone when its access was read; or a ``sha256:`` item whose
 entry is not one regular file on the root's volume). The sweep then reads again what it keeps. A
 known ``meta:`` item whose entry at its known path is no longer such a file is reported ``changed``
-with unknown evidence (:func:`lost_change`, decision 4).
+with unknown evidence (:func:`lost_change`, decision 4), again when the catalog holds a grant for
+it.
 """
 
 from __future__ import annotations
@@ -39,12 +42,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import aclosing
 from enum import Enum
-from typing import Final, Literal
+from typing import Final
 
 from brain.connectors.files import (
     evidence_read,
     groups,
     key_calc,
+    kind_policy,
     links_policy,
     names_policy,
     scan_calc,
@@ -58,7 +62,6 @@ from brain.connectors.files.walk import Visit, WalkStats, walk
 from brain.core.connector_api import Change, KnownItem, KnownItems
 
 LOOKUP_CHUNK = groups.SIZE
-Kind = Literal["added", "changed", "renamed"]
 
 
 class Nothing(Enum):
@@ -107,20 +110,6 @@ async def _revision(
     return assessed.revision, assessed.ctime_ns
 
 
-def _kind(
-    page: Page, item_id: str, path: str, state: str, known: KnownItem | None, unread: bool = False
-) -> tuple[Kind, str | None] | None:
-    """(kind, the key the new key is chained to), or ``None`` when the file is unchanged."""
-    earlier = page.reported.get(item_id)
-    if earlier is not None:
-        return ("changed" if earlier.path == path else "renamed"), earlier.change_key
-    if known is None or known.deleted:
-        return "added", None if known is None else known.change_key
-    if not unread and key_calc.state_of(known.change_key) == state:
-        return None
-    return ("changed" if known.path == path else "renamed"), known.change_key
-
-
 async def file_change(
     backend: ShareBackend,
     config: ShareConfig,
@@ -146,14 +135,15 @@ async def file_change(
         state = key_calc.unread_digest(item_id, path, revision, ctime_ns)
     else:
         state = key_calc.state_digest(item_id, path, revision, ctime_ns, read.principals)
-    decided = _kind(page, item_id, path, state, known, read.failed)
+    earlier = page.reported.get(item_id)
+    decided = kind_policy.decide(earlier, path, state, read.principals, known, read.failed)
     if decided is None:
         return UNCHANGED
     return new_change(decided, item_id, state, path, revision, visit.entry.name)
 
 
 def new_change(
-    decided: tuple[Kind, str | None], item_id: str, state: str, path: str, revision: str, name: str
+    decided: kind_policy.Decided, item_id: str, state: str, path: str, revision: str, name: str
 ) -> Change:
     kind, previous = decided
     key = key_calc.change_key(state, previous)
@@ -170,7 +160,8 @@ def lost_change(page: Page, visit: Visit, known: KnownItem) -> Change | Nothing:
         return UNCHANGED
     revision = scan_calc.meta_revision(entry)
     state = key_calc.state_digest(known.external_id, path, revision, entry.ctime_ns, None)
-    decided = _kind(page, known.external_id, path, state, known)
+    earlier = page.reported.get(known.external_id)
+    decided = kind_policy.decide(earlier, path, state, None, known)
     if decided is None:
         return UNCHANGED
     return new_change(decided, known.external_id, state, path, revision, entry.name)
