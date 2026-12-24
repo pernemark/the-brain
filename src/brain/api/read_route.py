@@ -17,7 +17,7 @@ from brain.api.cited_calc import citable
 from brain.api.envelope import respond
 from brain.api.read_calc import answer, unavailable
 from brain.api.read_query_policy import InvalidQuery, ReadQuery, parse
-from brain.api.read_store import MAX_READ_BYTES, DecodeThread
+from brain.api.read_store import MAX_RESULT_BYTES, MAX_SOURCE_BYTES, DecodeThread
 from brain.api.refusals import invalid_request, not_found
 from brain.api.run_headers import path_id
 from brain.api.run_reads import RunSnapshot, read_in_run
@@ -91,7 +91,8 @@ async def _answer(
         query.anchor,
         start=query.start,
         limit=query.limit,
-        max_bytes=MAX_READ_BYTES,
+        max_result_bytes=MAX_RESULT_BYTES,
+        max_source_bytes=MAX_SOURCE_BYTES,
         work=work,
     )
     source = facts.asset.source_id
