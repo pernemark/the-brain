@@ -3,6 +3,11 @@
 Documents are written first, then their entries in one transaction, so a crash between the two
 leaves the asset pending. The permission fields are those of ``terms_for_assets``, read right
 before the write; an asset it leaves out loses its documents and its entry.
+
+The locks end with the database session, and a bulk call that is under way does not. So each call
+that writes or deletes whole documents has a version of its own, taken on the connection that holds
+the locks (``index_ledger.next_version``; ``docs/work/M12-75.md`` decisions 1 to 4): the index
+refuses it once the next holder has written these documents.
 """
 
 from __future__ import annotations
@@ -20,8 +25,10 @@ from brain.search.index_content import Content
 from brain.search.opensearch_client import OpenSearchClient
 
 
-def _deletes(asset_id: UUID, first: int, end: int) -> list[Action]:
-    return [Action("delete", doc_id(asset_id, chunk)) for chunk in range(first, end)]
+def _deletes(asset_id: UUID, first: int, end: int, version: int) -> list[Action]:
+    return [
+        Action("delete", doc_id(asset_id, chunk), version=version) for chunk in range(first, end)
+    ]
 
 
 @dataclass(frozen=True)
@@ -47,8 +54,11 @@ class Writer:
         """Delete the documents and then the entries of ``assets``."""
         if not assets:
             return
+        version = await ledger.next_version(self.conn, [asset.asset_id for asset in assets])
         actions = [
-            action for asset in assets for action in _deletes(asset.asset_id, 0, asset.chunks)
+            action
+            for asset in assets
+            for action in _deletes(asset.asset_id, 0, asset.chunks, version)
         ]
         await self.client.bulk(self.index, actions)
         await ledger.save(self.conn, [], [asset.asset_id for asset in assets])
@@ -57,7 +67,9 @@ class Writer:
         """Index the documents of each asset and drop those past their new count."""
         if not group:
             return
-        terms = await self.terms([pending.asset_id for pending, _ in group])
+        asset_ids = [pending.asset_id for pending, _ in group]
+        terms = await self.terms(asset_ids)
+        version = await ledger.next_version(self.conn, asset_ids)
         now = self.env.clock()
         actions: list[Action] = []
         upserts: list[tuple[object, ...]] = []
@@ -65,16 +77,16 @@ class Writer:
         for pending, content in group:
             found = terms.get(pending.asset_id)
             if found is None:
-                actions += _deletes(pending.asset_id, 0, pending.chunks)
+                actions += _deletes(pending.asset_id, 0, pending.chunks, version)
                 removed.append(pending.asset_id)
                 continue
             fields = found.fields()
             count = len(content.documents)
             actions += [
-                Action("index", doc_id(pending.asset_id, number), {**document, **fields})
+                Action("index", doc_id(pending.asset_id, number), {**document, **fields}, version)
                 for number, document in enumerate(content.documents)
             ]
-            actions += _deletes(pending.asset_id, count, pending.chunks)
+            actions += _deletes(pending.asset_id, count, pending.chunks, version)
             upserts.append(
                 (
                     pending.asset_id,
@@ -96,7 +108,9 @@ class Writer:
 
     async def refresh(self, group: list[ledger.Pending]) -> list[ledger.Pending]:
         """Update only the permission fields, reading no content. Returns the assets whose
-        documents were not all there: their entries are gone, and they are rewritten."""
+        documents were not all there: their entries are gone, and they are rewritten. The one write
+        without a version: a late one can put back older permission fields until the item's next
+        evidence, and nothing else (``docs/work/M12-75.md`` decision 3)."""
         if not group:
             return []
         terms = await self.terms([pending.asset_id for pending in group])

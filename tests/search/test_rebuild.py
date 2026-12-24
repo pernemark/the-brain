@@ -94,7 +94,8 @@ async def test_a_stale_index_is_replaced(
     assert found.json()["hits"]["total"]["value"] == 2
     transport = Recording()
     await world.run(source, embedder, transport)
-    assert all(request.startswith("GET ") for request in transport.requests)
+    sent = [request for request in transport.requests if not request.startswith("GET ")]
+    assert sent == await world.counted()
 
 
 # --- criterion 5: what it holds -----------------------------------------------------------------

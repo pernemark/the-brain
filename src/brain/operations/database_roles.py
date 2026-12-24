@@ -32,7 +32,7 @@ from brain.core.db import connection_kwargs
 from brain.core.migrate import LOCK_KEY, LOCK_TIMEOUT
 from brain.operations import database_access_policy as policy
 from brain.operations import database_role_reads as reads
-from brain.operations.database_grants_policy import EVERY, FUNCTIONS, TABLES, Role
+from brain.operations.database_grants_policy import EVERY, FUNCTIONS, SEQUENCES, TABLES, Role
 
 OK, FAILED, USAGE, REFUSED = 0, 1, 2, 3
 MINIMUM_SERVER: Final = 160000  # memberships say what they allow
@@ -140,6 +140,13 @@ def _give(conn: reads.Conn, schema: str, roles: dict[str, Role]) -> None:
                         names[role],
                     )
                 )
+    for sequence, holders in SEQUENCES.items():
+        for role in holders:
+            conn.execute(
+                sql.SQL("GRANT USAGE ON SEQUENCE {}.{} TO {}").format(
+                    where, sql.Identifier(sequence), names[role]
+                )
+            )
     for function, holders in FUNCTIONS.items():
         name, _, arguments = function.partition("(")
         for role in holders:

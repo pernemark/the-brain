@@ -5,6 +5,7 @@ that the check finds are in ``test_database_roles_check.py``. Synthetic data onl
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import subprocess
 import sys
 import threading
@@ -170,6 +171,8 @@ def test_check_names_what_a_role_lacks(roles: RoleSet, ready: str) -> None:
 
 # --- 2: complete ----------------------------------------------------------------------------------
 
+VERSIONS = "search_index_writes_seq"
+WRITERS = (Role.WORKER, Role.OPERATOR, Role.PURGE)
 UNKNOWN = {
     "CREATE TABLE unheard ()": "table unheard",
     "CREATE VIEW unheard AS SELECT 1 AS one": "table unheard",
@@ -199,6 +202,27 @@ def test_an_object_on_one_side_only(roles: RoleSet, raw: str, made: str) -> None
             (found,) = database_roles.execute(name, roles.prefix, conninfo=raw)
             assert (UNKNOWN | ABSENT)[made] in found
         assert acl(conn) == before
+
+
+@pytest.mark.parametrize("role", Role)
+def test_nobody_sets_the_versions_of_the_index_back(roles: RoleSet, raw: str, role: Role) -> None:
+    """The next number only, and only for whoever writes documents (M12-75)."""
+    assert database_roles.execute("apply", roles.prefix, conninfo=raw) == []
+    allowed = {f"SELECT nextval('{VERSIONS}')"} if role in WRITERS else set()
+    statements = (
+        f"SELECT nextval('{VERSIONS}')",
+        f"SELECT setval('{VERSIONS}', 1)",
+        f"SELECT last_value FROM {VERSIONS}",
+        f"ALTER SEQUENCE {VERSIONS} RESTART",
+    )
+    with psycopg.connect(raw, autocommit=True) as conn:
+        execute(conn, "SET ROLE {}", roles.role(role))
+        done = set()
+        for statement in statements:
+            with contextlib.suppress(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement.encode())
+                done.add(statement)
+    assert done == allowed
 
 
 # --- 7: the command -------------------------------------------------------------------------------

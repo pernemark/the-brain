@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg.pq import TransactionStatus
 
 Conn = psycopg.AsyncConnection[Any]
 
@@ -40,7 +41,18 @@ _PENDING = (
     "WHERE a.source_id = %(source)s AND a.deleted_at IS NULL "
     "AND (%(after)s::uuid IS NULL OR a.id > %(after)s::uuid) "
     f"AND ({_REWRITE} OR e.evidence_id IS DISTINCT FROM a.current_evidence_id "
-    "OR e.terms_layout <> %(layout)s) "
+    "OR e.terms_layout <> %(layout)s OR NOT e.compared) "
+    "ORDER BY a.id LIMIT %(limit)s"
+)
+# Not those that are written again anyway.
+_UNCOMPARED = (
+    "SELECT a.id, e.revision_id, e.extraction_id, e.evidence_id, a.title, a.path, e.chunks "
+    "FROM search_index_entries e JOIN assets a ON a.id = e.asset_id "
+    "JOIN asset_revisions r ON r.id = a.current_revision_id AND r.asset_id = a.id "
+    "AND r.crawl_status = 'fetched' "
+    "LEFT JOIN revision_extractions l ON l.revision_id = r.id "
+    "WHERE e.source_id = %(source)s AND NOT e.compared AND a.deleted_at IS NULL "
+    f"AND (%(after)s::uuid IS NULL OR a.id > %(after)s::uuid) AND NOT {_REWRITE} "
     "ORDER BY a.id LIMIT %(limit)s"
 )
 _LEAVING = (
@@ -65,14 +77,15 @@ _TOTALS = (
 _UPSERT = (
     "INSERT INTO search_index_entries (asset_id, source_id, revision_id, link_outcome, "
     "extraction_id, evidence_id, meta_digest, terms_layout, index_name, chunks, reason, "
-    "indexed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "indexed_at, compared) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true) "
     "ON CONFLICT (asset_id) DO UPDATE SET source_id = excluded.source_id, "
     "revision_id = excluded.revision_id, link_outcome = excluded.link_outcome, "
     "extraction_id = excluded.extraction_id, evidence_id = excluded.evidence_id, "
     "meta_digest = excluded.meta_digest, terms_layout = excluded.terms_layout, "
     "index_name = excluded.index_name, chunks = excluded.chunks, reason = excluded.reason, "
-    "indexed_at = excluded.indexed_at"
+    "indexed_at = excluded.indexed_at, compared = excluded.compared"
 )
+_MARK = "UPDATE search_index_entries SET index_name = '' WHERE asset_id = ANY(%s)"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -93,6 +106,19 @@ class Indexed:
     """An entry's asset and how many documents it has."""
 
     asset_id: UUID
+    chunks: int
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Uncompared:
+    """What the documents of an entry have to say; the title and the path are the catalog's."""
+
+    asset_id: UUID
+    revision_id: UUID
+    extraction_id: UUID | None
+    evidence_id: UUID | None
+    title: str | None
+    path: str
     chunks: int
 
 
@@ -121,6 +147,36 @@ async def totals(conn: Conn, index: str) -> tuple[int, int]:
     """How many entries name ``index``, and the sum of their documents."""
     items, documents = (await _rows(conn, _TOTALS, {"index": index}))[0]
     return int(items), int(documents)
+
+
+async def source_documents(conn: Conn, source_id: UUID) -> int:
+    """How many documents the entries of the source describe."""
+    found = await _rows(
+        conn,
+        "SELECT coalesce(sum(chunks), 0)::bigint FROM search_index_entries "
+        "WHERE source_id = %(source)s",
+        {"source": source_id},
+    )
+    return int(found[0][0])
+
+
+async def next_version(conn: Conn, asset_ids: list[UUID]) -> int:
+    """The version of one bulk call that writes or deletes whole documents of these assets
+    (``docs/work/M12-75.md`` decision 2). ``conn`` is the one that holds the locks: whoever holds
+    them next takes a higher number.
+
+    Their entries are marked with it, and :func:`save` ends the mark. A job that loses its session
+    leaves it, so the next one writes these documents again, whatever the catalog says by then.
+    Both are committed when this returns: a caller with a transaction of its own is refused."""
+    if conn.info.transaction_status in (TransactionStatus.INTRANS, TransactionStatus.INERROR):
+        raise psycopg.ProgrammingError("the version of a bulk call is taken outside a transaction")
+    async with conn.transaction():
+        if asset_ids:
+            await conn.execute(_MARK, (asset_ids,))
+        cursor = await conn.execute("SELECT nextval('search_index_writes_seq')")
+        row = await cursor.fetchone()
+    assert row is not None  # one value
+    return int(row[0])
 
 
 async def mark_stale(conn: Conn, source_id: UUID) -> None:
@@ -161,6 +217,23 @@ async def pending_page(
         "limit": limit,
     }
     return [Pending(*row) for row in await _rows(conn, _PENDING, params)]
+
+
+async def uncompared_page(
+    conn: Conn, source_id: UUID, after: UUID | None, *, index: str, limit: int
+) -> list[Uncompared]:
+    """Entries that were never compared with their documents and are not to be written again."""
+    params = {"source": source_id, "after": after, "index": index, "limit": limit}
+    return [Uncompared(*row) for row in await _rows(conn, _UNCOMPARED, params)]
+
+
+async def compared(conn: Conn, right: list[UUID], wrong: list[UUID]) -> None:
+    """The documents of ``right`` are what their entries say; ``wrong`` is written again."""
+    async with conn.transaction():
+        await conn.execute(
+            "UPDATE search_index_entries SET compared = true WHERE asset_id = ANY(%s)", (right,)
+        )
+        await conn.execute(_MARK, (wrong,))
 
 
 async def leaving_page(
