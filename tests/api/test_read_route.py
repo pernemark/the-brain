@@ -322,19 +322,26 @@ async def test_a_blob_that_is_gone_or_damaged_is_not_ready(
     assert (await w.body(item))["status"] == "not_ready"
 
 
-@pytest.mark.parametrize("media_type", [PLAIN, FAKE])
+@pytest.mark.parametrize(
+    ("media_type", "bound", "other"),
+    [
+        (PLAIN, "MAX_SOURCE_BYTES", "MAX_RESULT_BYTES"),
+        (FAKE, "MAX_RESULT_BYTES", "MAX_SOURCE_BYTES"),
+    ],
+)
 async def test_a_blob_over_the_bound_is_not_asked_for(
-    w: ItemWorld, monkeypatch: pytest.MonkeyPatch, media_type: str
+    w: ItemWorld, monkeypatch: pytest.MonkeyPatch, media_type: str, bound: str, other: str
 ) -> None:
     item = await w.item("doc", PAGES, media_type, extract=True)
+    monkeypatch.setattr(read_route, other, 0)
     key = item.key if media_type == PLAIN else await result_key(w, item)
     [(size,)] = await w.extraction.rows(
         "SELECT size FROM content_objects WHERE content_hash = %s", key
     )
-    monkeypatch.setattr(read_route, "MAX_READ_BYTES", size)
+    monkeypatch.setattr(read_route, bound, size)
     assert (await w.body(item))["status"] == "ok"
     assert w.store.gets == [key]
-    monkeypatch.setattr(read_route, "MAX_READ_BYTES", size - 1)
+    monkeypatch.setattr(read_route, bound, size - 1)
     assert (await w.body(item))["status"] == "too_large"
     assert w.store.gets == [key]
 

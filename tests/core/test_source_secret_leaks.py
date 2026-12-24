@@ -19,7 +19,14 @@ from brain.core.connector_api import SecretUnavailable
 from brain.core.log import JsonFormatter
 from brain.core.secret_refs import MAX_SECRET_BYTES, Secret, settings_secret
 from brain.core.source_secret_names_policy import source_secret_name
-from brain.core.source_secrets import SourceSecretsUnavailable, delete_all, store, stored_fields
+from brain.core.source_secrets import (
+    SourceSecretsUnavailable,
+    delete_all,
+    drop,
+    put_in_place,
+    store,
+    stored_fields,
+)
 from tests.core.source_secret_support import SOURCE_A, SOURCE_B, reader_of, value_of
 
 FIELD = f"canary_{secrets.token_hex(6)}"
@@ -76,6 +83,18 @@ def test_a_failing_store_says_nothing(
 ) -> None:
     monkeypatch.setattr(os, name, broken)
     assert_silent(lambda: store(settings, SOURCE_A, FIELD, Secret(VALUE)), caplog)
+
+
+def test_the_two_steps_say_nothing_when_they_fail(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """M12-62: a failing rename and a temporary file that stays."""
+    written = store(settings, SOURCE_A, FIELD, Secret(VALUE), False)
+    for name in ("rename", "unlink"):
+        monkeypatch.setattr(os, name, broken)
+    assert_silent(lambda: put_in_place(settings, written), caplog)
+    assert_silent(lambda: drop(settings, written), caplog)
+    assert not any(canary in repr(written) + str(written) for canary in CANARIES)
 
 
 @pytest.mark.parametrize(

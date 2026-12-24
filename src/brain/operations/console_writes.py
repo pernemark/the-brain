@@ -9,17 +9,21 @@ lock from before the first comparison until the commit.
 snapshot of its own, so an error of the overview, which reads every source, cannot undo them. They
 read no settings, so a source whose stored settings cannot be read is switched off and removed too;
 its answer is then the 503 of a detail that cannot be read (``docs/work/M13-7.md`` decision 12).
+
+An edit and an approval are refused while this process still stores a credential of the source and
+its lock is gone all the same (``docs/work/M12-62.md`` decisions 2 to 4). Nothing else is.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Final
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from brain.config import Settings
 from brain.core import jobs
 from brain.core.catalog import secret_bindings, source_removal
 from brain.core.catalog.errors import InvalidInput
@@ -43,9 +47,11 @@ from brain.operations.console_answer_calc import (
     shown_time,
 )
 from brain.operations.console_body_policy import NOT_ON, REFERENCES
+from brain.operations.console_reads import CredentialDirectory
 from brain.operations.console_settings_policy import stored_name, stored_settings
 from brain.operations.onboard_definition import Definition, check_shape
 from brain.operations.onboard_source import NOT_FOUND, NOT_READY, REMOVED, Refused, locked
+from brain.operations.operator_read import OperatorReads
 from brain.operations.read_snapshot import Connection
 
 ADDED: Final = 201
@@ -70,7 +76,31 @@ def entered(facts: SourceFacts) -> bool:
     return any(field_of(name, source.id) is not None for name in source.secret_names)
 
 
+class StoreUnderWay(Exception):
+    """A credential of the source is still being stored. Fixed text; the answer is the 503."""
+
+
 class ConsoleWrites(Actions):
+    def __init__(
+        self,
+        settings: Settings,
+        reads: OperatorReads,
+        connector_types: Collection[str],
+        clock: Callable[[], datetime],
+        directory: CredentialDirectory,
+        under_way: Callable[[UUID], bool],
+    ) -> None:
+        super().__init__(settings, reads, connector_types, clock, directory)
+        self.under_way = under_way
+
+    async def _settled(self, conn: Connection, ask: Ask) -> Source:
+        """:meth:`unchanged`, for a source of which no credential is being stored. The look comes
+        under the lock: a store made after it finds the lock taken, and then other settings."""
+        row = await locked(conn, ask.id)
+        if self.under_way(row.id):
+            raise StoreUnderWay("a credential of the source is still being stored")
+        return self.same(row, ask)
+
     async def add(self, ask: Ask) -> Answer:
         """Store a new source, switched off. A ``console:`` name holds the source's id, which
         only the row gives: such a source is added with empty settings first."""
@@ -103,7 +133,7 @@ class ConsoleWrites(Actions):
         body = ask.body
 
         async def action(conn: Connection) -> Done:
-            row = await self.unchanged(conn, ask)
+            row = await self._settled(conn, ask)
             given = Definition(
                 row.name,
                 row.connector_type,
@@ -125,7 +155,7 @@ class ConsoleWrites(Actions):
         computed from the locked row, never taken from the request."""
 
         async def action(conn: Connection) -> Done:
-            row = await self.unchanged(conn, ask)
+            row = await self._settled(conn, ask)
             names = [
                 stored_name(name, row.id, REFERENCES, REFERENCES) for name in ask.body[REFERENCES]
             ]

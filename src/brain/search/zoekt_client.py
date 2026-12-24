@@ -110,6 +110,8 @@ class ZoektClient:
     async def _call(self, path: str, body: dict[str, Any], deadline: float | None = None) -> object:
         if self._client is None:
             raise CodeIndexUnavailable
+        if deadline is not None and asyncio.get_running_loop().time() >= deadline:
+            raise CodeIndexUnavailable  # nothing is sent once the time is over
         failure: type[SearchError] | None = None
         received = bytearray()
         try:
@@ -132,18 +134,22 @@ class ZoektClient:
             raise failure  # outside the handler: the cause, with its URL, is not chained
         return _parse(bytes(received))
 
-    def deadline(self) -> float:
-        """The time by which an exchange begun now must be over, in the event loop's clock."""
-        return asyncio.get_running_loop().time() + QUERY_TIMEOUT + _TRANSFER_TIMEOUT
+    def deadline(self, until: float | None = None) -> float:
+        """The time by which an exchange begun now must be over, in the event loop's clock: never
+        later than ``until``, when the caller has less time."""
+        own = asyncio.get_running_loop().time() + QUERY_TIMEOUT + _TRANSFER_TIMEOUT
+        return own if until is None else min(own, until)
 
-    async def candidates(self, text: str, asked: Mapping[str, str]) -> list[answers.FileMatch]:
+    async def candidates(
+        self, text: str, asked: Mapping[str, str], until: float | None = None
+    ) -> list[answers.FileMatch]:
         """The files that hold ``text`` in the repositories ``asked``, by name, each at its
         snapshot, asked for each ``NAMES_GROUP`` of them: at most ``CANDIDATE_BUDGET`` from one
         request, and in all that many for each ``GROUP`` repositories begun, taken by place
         (``answers.by_place``). The answers hold no content. All requests share one deadline, and
         one that fails fails all. **Only for repositories the caller may read in full**: the time
         and any error depend on their content."""
-        deadline = self.deadline()
+        deadline = self.deadline(until)
         found: list[list[answers.FileMatch]] = []
         for group in _groups(asked, NAMES_GROUP):
             part = {name: asked[name] for name in group}
@@ -165,10 +171,12 @@ class ZoektClient:
         body = {"Q": asked, "Opts": options}
         return answers.matching_lines(await self._call("/api/search", body, deadline), file)
 
-    async def served(self, names: Iterable[str]) -> dict[str, frozenset[str]]:
+    async def served(
+        self, names: Iterable[str], until: float | None = None
+    ) -> dict[str, frozenset[str]]:
         """The repositories of ``names`` that Zoekt holds, each with the snapshots it serves.
         All requests share one deadline, and one that fails fails all."""
-        deadline = self.deadline()
+        deadline = self.deadline(until)
         found: dict[str, frozenset[str]] = {}
         for group in _groups(names, GROUP):
             answer = await self._call("/api/list", {"Q": query.list_query(group)}, deadline)

@@ -17,7 +17,7 @@ import pytest
 from brain.permissions import revision_facts
 from brain.search import code_search, combined_search
 from brain.search.combined_results import Piece, SearchHit, SearchResults
-from brain.search.search_errors import CodeIndexUnavailable, IndexUnavailable
+from brain.search.search_errors import IndexUnavailable
 from brain.testing.fake_embedder import FakeEmbedder
 from tests.search import query_support as q
 from tests.search.code_bulk import Shard, change, delete, respool
@@ -218,12 +218,19 @@ def broken() -> list[dict[str, Any]]:
 
 
 async def test_each_engine_failing_fails_the_search(both: Both) -> None:
-    repo, _ = await four(both, documents=True)
-    for error, engine in zip((IndexUnavailable, CodeIndexUnavailable), broken(), strict=True):
-        with pytest.raises(error) as caught:
-            await both.search("needle", repo, **engine)
-        assert str(caught.value) == error.text
-        assert caught.value.__context__ is None
+    """The document index does. Without the code index the documents come, and the answer says
+    that it may miss something (M08-23)."""
+    repo, made = await four(both, documents=True)
+    await note(both, repo, False)
+    documents, code = broken()
+    with pytest.raises(IndexUnavailable) as caught:
+        await both.search("needle", repo, **documents)
+    assert str(caught.value) == IndexUnavailable.text
+    assert caught.value.__context__ is None
+    found = await both.search("needle", repo, **code)
+    assert sorted(ids(found)) == sorted(made.assets.values())
+    assert all([text.strip() for text in texts(hit)] == ["needle"] for hit in found.hits)
+    assert (found.partial, found.more) == (True, False)
 
 
 @pytest.mark.parametrize("old", ["documents", *NAMES])
@@ -279,10 +286,13 @@ async def test_nothing_of_the_content_is_logged_or_shown_by_repr(
     assert any(path_of(hit).endswith("canary-file.py") for hit in found.hits)
     shown = [repr(found), *map(repr, found.hits)]
     shown += [repr(piece) for hit in found.hits for piece in hit.pieces]
-    for engine in broken():
-        with pytest.raises((IndexUnavailable, CodeIndexUnavailable)) as caught:
-            await both.search("canary-text", pages, repo, who=who, **engine)
-        shown += [str(caught.value), repr(caught.value)]
+    documents, code = broken()
+    with pytest.raises(IndexUnavailable) as caught:
+        await both.search("canary-text", pages, repo, who=who, **documents)
+    shown += [str(caught.value), repr(caught.value)]
+    without = await both.search("canary-text", pages, repo, who=who, **code)
+    assert len(without.hits) == 2  # the document index finds the file by its path
+    shown += [repr(without), *map(repr, without.hits)]
     ours = [r.getMessage() + str(r.__dict__) for r in caplog.records if r.name.startswith("brain")]
     assert "canary" not in " ".join(shown + ours)
     assert [field.name for field in fields(SearchResults)] == [

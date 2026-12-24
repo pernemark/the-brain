@@ -92,12 +92,13 @@ class ConsoleWriteRoutes:
     def __init__(self, settings: Settings, console: ConsoleReads) -> None:
         # One directory object for reads and writes: at most one thread in the directory.
         parts = (settings, console.reads, console.connector_types, console.clock, console.directory)
-        writes = ConsoleWrites(*parts)
+        credentials = ConsoleCredentials(*parts)
+        writes = ConsoleWrites(*parts, credentials.under_way)
         self.reads = console.reads
         self.operations: Mapping[str, Callable[[Ask], Awaitable[Answer]]] = {
             rules.ADD: writes.add,
             rules.EDIT: writes.edit,
-            rules.CREDENTIAL: ConsoleCredentials(*parts).credential,
+            rules.CREDENTIAL: credentials.credential,
             rules.APPROVE: writes.approve,
             rules.TEST: ConsoleTest(*parts).test,
             rules.ENABLE: writes.enable,
