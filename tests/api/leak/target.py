@@ -84,7 +84,7 @@ async def add_target(leak: ApiLeakWorld) -> Target:
     target = Target(leak, made)
     await target.show()
     await leak.files.index()
-    await leak._link(resolved=True)
+    await leak.record_links(resolved=True)
     async with leak.both.world.connect() as conn:
         await service_identities.set_principals(conn, SERVICE, [ALICE, EXTRA])
     return target

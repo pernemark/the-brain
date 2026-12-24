@@ -18,6 +18,7 @@ from tests.api.leak.marks import Mark
 from tests.api.leak.oracle import Watch, alike, every_log
 from tests.api.leak.surface import Run, read, search
 from tests.api.leak.world import ApiLeakWorld, App
+from tests.search import query_support as q
 from tests.search.leak import world as lower
 from tests.search.leak.canaries import WORD, canary
 from tests.search.support import BOB
@@ -89,6 +90,31 @@ async def test_sixty_better_hidden_matches_change_nothing(leak: ApiLeakWorld, ap
 
 def _results(seen: Any) -> list[str]:
     return [result["asset"] for result in json.loads(seen.answer.body)["results"]]
+
+
+async def test_what_only_the_index_still_says_is_not_shown(leak: ApiLeakWorld, app: App) -> None:
+    """Between a rename and the next index job the index holds the old title and path of a visible
+    item. The answer has those of the catalog."""
+    world, question = leak.both.world, search(WORD, limit="50")
+    with every_log() as log:
+        watch = Watch(app.surface, log)
+        before = json.loads((await watch.ask(leak.alice(), question)).answer.body)
+        old = canary("retitled"), canary("moved")
+        documents = await world.documents()
+        lying = {
+            f"{asset}:0": documents[f"{asset}:0"]
+            | {"title": f"{WORD} {old[0]}", "path": f"{old[1]}/{WORD}"}
+            for asset in leak.visible
+        }
+        await q.put(world, await world.index(), lying)
+        held = await world.documents()
+        assert all(held[key]["title"] == lying[key]["title"] for key in lying)
+        watch.marks = {old[0]: "the old title", old[1]: "the old path"}
+        after = json.loads((await watch.ask(leak.alice(), question)).answer.body)
+    # The order may follow what the index holds; every result is the one of before.
+    shown = [{result["asset"]: result for result in body["results"]} for body in (before, after)]
+    assert shown[0] == shown[1]
+    assert len(shown[0]) == len(leak.visible)
 
 
 async def test_only_a_searched_source_is_told_to_be_partial(leak: ApiLeakWorld, app: App) -> None:

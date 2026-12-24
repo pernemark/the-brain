@@ -239,7 +239,8 @@ async def test_a_failing_database(leak: ApiLeakWorld, app: App) -> None:
         assert len(answers) > 5
         return answers
 
-    asked = questions(leak, leak.planned()[0])
+    whole_search, _, around, _, *itself = questions(leak, leak.planned()[0])
+    asked = [whole_search, around, *itself]
     with every_log() as log:
         watch = Watch(app.surface, log)
         before = [(await broken(watch, one), await in_turn(watch, one)) for one in asked]

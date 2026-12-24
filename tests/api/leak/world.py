@@ -4,7 +4,7 @@ paths, links, sheet names, principals and source names.
 
 The visible part is three files. The hidden part is, for each condition of
 ``tests.search.leak.world``, a file in both indexes and a workbook in the document index, each
-with an older revision and one that was not fetched, and the relationships of :meth:`_link`
+with an older revision and one that was not fetched, and the relationships of :meth:`record_links`
 between them and the visible files. Its ids are known before it is made (:meth:`planned`), so an
 operation can be asked for an item that does not exist yet.
 
@@ -253,7 +253,7 @@ class ApiLeakWorld:
             item.marks["sheet"] = sheet = self.workbooks.sheets[item.asset]
             place = anchor_text(SheetAnchor(sheet, 1, 1, 1, 1))
             self.hidden.append(Hidden(item, place, item.shown))
-        await self._link(resolved=True)
+        await self.record_links(resolved=True)
 
     async def hide(self) -> None:
         await self.files.hide()
@@ -262,7 +262,7 @@ class ApiLeakWorld:
     async def _doc(self, asset: UUID) -> Doc:
         return Doc(asset, await q.revision_of(self.both.world, asset))
 
-    async def _link(self, *, resolved: bool) -> None:
+    async def record_links(self, *, resolved: bool) -> None:
         """The relationships. Visible: the first file names the second, and one page for each
         hidden item to come, which nothing resolves yet; the second names the third.
 
@@ -378,7 +378,7 @@ async def build(both: Both, store: ContentStore) -> ApiLeakWorld:
         asset, _ = await made.files.add(made.main, repo, title, path, body, shown)
         made.visible.append(asset)
     await made.files.index()
-    await made._link(resolved=False)
+    await made.record_links(resolved=False)
     async with world.connect() as conn:
         await new_service(conn, SERVICE, sources[:2], (ALICE,))
     return made

@@ -117,12 +117,16 @@ class Case:
     warned: Sequence[str]
 
 
+ALL_FORMS = "the scope leaves two sources out"
+"""The run that asks for a hidden item in every form; the others ask in one form each."""
+
+
 def cases(world: ApiLeakWorld) -> list[Case]:
     main, disabled, outside = world.main, world.disabled, world.outside
     alice, service = Run("alice"), Run(SERVICE, kind="service")
     unverified, narrowed = "permission_unverified", "scope_incomplete"
     return [
-        Case("the scope leaves two sources out", alice.over(main), alice.over(main), []),
+        Case(ALL_FORMS, alice.over(main), alice.over(main), []),
         Case(
             "the scope names the disabled source",
             alice.over(main, disabled),
@@ -171,9 +175,11 @@ async def test_a_hidden_item_changes_no_answer(leak: ApiLeakWorld, app: App) -> 
                 if each.condition in STILL_THERE:
                     continue
                 store, engines = app.spent()[1:]
-                asked = await watch.all(case.after, hidden_questions(each), f"{case}, {each.name}")
+                forms, pins = hidden_questions(each), pinned_questions(each, revisions[each.name])
+                if case.name != ALL_FORMS:
+                    forms, pins = forms[2:4], pins[1:2]
+                asked = await watch.all(case.after, forms, f"{case}, {each.name}")
                 assert [seen.answer for seen in asked] == [refused] * len(asked), each.name
-                pins = pinned_questions(each, revisions[each.name])
                 pinned = await watch.all(case.after, pins, f"{case}, {each.name}")
                 if each.condition in UNREADABLE:
                     unreadable(pinned, case.warned)

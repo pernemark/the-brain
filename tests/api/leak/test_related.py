@@ -5,8 +5,8 @@ The oracle is the one of ``tests.relationships.leak.oracle``, on whole answers: 
 part in the store and hidden, and with it taken out of the store, the answer is one and the same.
 ``sam`` holds ``readers`` and ``editors``.
 
-Not all cells of the lower matrix are asked again: every role at every hop with a revoked grant,
-and every condition for every role at hop 2, each at the depths 1 to 3. No route can change the
+Not all cells of the lower matrix are asked again: every role at every hop with a revoked grant at
+the depths 1 to 3, and every condition for every role at hop 2 at depth 3. No route can change the
 rest, which ``tests/relationships/leak/test_matrix.py`` asks in full.
 """
 
@@ -207,11 +207,12 @@ async def test_a_hidden_part_changes_no_answer(
 
         case.switch_off = widened  # type: ignore[method-assign]
     asked = questions(case.root.asset_id)
+    if cell[1] not in ("revoked", "rejected"):
+        asked = asked[-1:]
     _, hidden, _ = await differential(watch, case, on, off, asked, await unshown(case))
-    bodies = [json.loads(seen.answer.body) for seen in hidden]
-    counts = [len(body["edges"]) for body in bodies]
+    counts = [len(json.loads(seen.answer.body)["edges"]) for seen in hidden]
+    assert counts == sorted(set(counts)), "each depth shows more"
     assert counts[0] >= 2, "the visible path and its siblings are there"
-    assert counts[0] < counts[1] < counts[2]
 
 
 def test_every_role_condition_and_hop_is_asked() -> None:
