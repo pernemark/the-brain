@@ -53,7 +53,7 @@ def mount(
     slot: Callable[[], AbstractAsyncContextManager[None]],
 ) -> None:
     """Add the route to ``app``; ``engines`` gives the process's clients, or none, and each run
-    holds one ``slot`` (``brain.api.search_bound``) around its connection."""
+    holds one ``slot`` (``brain.api.hold_bound``) around its connection."""
 
     async def search_items(request: Request, response: Response) -> Response:
         """The documents and code files that match ``query`` and that the caller may see, at most

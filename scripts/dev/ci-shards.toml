@@ -231,7 +231,7 @@ paths = [
 # lands here.
 [[shard]]
 slug = "oper"
-paths = ["tests/operations"]
+paths = ["tests/operations", "tests/api/test_read_end_to_end.py"]
 ignore = [
   "tests/operations/test_purge_races.py",
   "tests/operations/test_purge_stopped.py",
@@ -253,3 +253,4 @@ paths = [
   "tests/search/test_combined_search.py",
   "tests/search/test_combined_usable.py",
 ]
+ignore = ["tests/api/test_read_end_to_end.py"]

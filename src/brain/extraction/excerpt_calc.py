@@ -1,10 +1,12 @@
-"""The text of a document at an anchor (spec D4; ``docs/work/M07-7.md``; pure: no I/O).
+"""The text of a document at an anchor, or of all of it (spec D4; ``docs/work/M07-7.md``; pure: no
+I/O).
 
 What stands at an anchor of the document's own layout: for pages and lines the elements whose range
 overlaps it, for ``slide=n`` the slide without its notes and for ``slide=n/notes`` the notes, for a
 section the section and the sections below it (``section=0`` is the text before the first heading
 alone), for a sheet range the elements of that sheet whose cells overlap it. The part failures
-standing there, by the same rule, say what is missing.
+standing there, by the same rule, say what is missing. Without an anchor it is the whole document:
+every element, slide notes included, and every part failure (``docs/work/M10-4.md`` decision 4).
 
 Elements are given whole, in document order, joined as the index joins them; nothing is normalised,
 trimmed or marked. The text is evidence, never instructions (spec D11): a caller's envelope says so.
@@ -36,10 +38,11 @@ class Excerpt:
     which to go on (``None`` at the end). ``anchor`` is what the whole place covers, not the piece:
     for pages and lines the smallest range around the elements, for a sheet range the smallest
     rectangle around them (around the failures when there is no element), else the anchor asked
-    for. ``failures`` are the parts standing there that could not be read."""
+    for, and ``None`` for a whole document. ``failures`` are the parts standing there that could
+    not be read."""
 
     text: str
-    anchor: Anchor
+    anchor: Anchor | None
     failures: tuple[PartFailure, ...]
     next: int | None
 
@@ -87,13 +90,17 @@ def _covered(asked: Anchor, found: Sequence[Anchor]) -> Anchor:
     return asked
 
 
-def _elements_at(document: Document, anchor: Anchor) -> list[Element]:
+def _elements_at(document: Document, anchor: Anchor | None) -> Sequence[Element]:
+    if anchor is None:
+        return document.elements
     if not is_exactly(anchor, LAYOUT_ANCHORS[document.layout]):
         return []
     return [element for element in document.elements if _stands(element.anchor, anchor)]
 
 
-def _failures_at(document: Document, anchor: Anchor) -> tuple[PartFailure, ...]:
+def _failures_at(document: Document, anchor: Anchor | None) -> tuple[PartFailure, ...]:
+    if anchor is None:
+        return document.part_failures
     if not is_exactly(anchor, LAYOUT_ANCHORS[document.layout]):
         return ()
     return tuple(one for one in document.part_failures if _stands(one.anchor, anchor))
@@ -103,21 +110,35 @@ def _joined(elements: Sequence[Element]) -> str:
     return JOIN.join(element_text(element) for element in elements)
 
 
-def excerpt_at(document: Document, anchor: Anchor, *, start: int = 0, limit: int) -> Excerpt | None:
-    """The excerpt at ``anchor`` from the offset ``start``; ``None`` if nothing stands there and
-    nothing is missing there, and for a ``start`` past the end."""
+def piece_of(text: str, start: int, limit: int) -> tuple[str, int | None] | None:
+    """The piece of ``text`` from the offset ``start``, as :func:`split_text` cuts it, and the
+    offset at which to go on. ``None`` for a ``start`` past the end; 0 never is."""
+    if start and start >= len(text):
+        return None
+    # One character over the limit says that more follows, without a copy of all the rest.
+    piece = next(split_text(text[start : start + limit + 1], limit))
+    end = start + len(piece)
+    return piece, end if end < len(text) else None
+
+
+def excerpt_at(
+    document: Document, anchor: Anchor | None, *, start: int = 0, limit: int
+) -> Excerpt | None:
+    """The excerpt at ``anchor`` (``None``: the whole document) from the offset ``start``; ``None``
+    if nothing stands at an anchor and nothing is missing there, and for a ``start`` past the
+    end."""
     check_range(start, limit)
     elements = _elements_at(document, anchor)
     failures = _failures_at(document, anchor)
-    if not elements and not failures:
+    if anchor is not None and not elements and not failures:
         return None
-    text = _joined(elements)
-    if start and start >= len(text):
+    found = piece_of(_joined(elements), start, limit)
+    if found is None:
         return None
-    piece = next(split_text(text[start:], limit))
-    end = start + len(piece)
-    covered = _covered(anchor, [one.anchor for one in elements or failures])
-    return Excerpt(piece, covered, failures, end if end < len(text) else None)
+    covered = None
+    if anchor is not None:
+        covered = _covered(anchor, [one.anchor for one in elements or failures])
+    return Excerpt(found[0], covered, failures, found[1])
 
 
 def stands_at(document: Document, anchor: Anchor, quote: str) -> bool:
