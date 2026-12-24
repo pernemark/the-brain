@@ -162,6 +162,22 @@ def test_every_fact_of_the_rule_is_grouped_or_named_here() -> None:
     assert set(grouped.values()) <= set(set_visibility._Group._fields)
 
 
+async def test_the_source_and_the_principals_are_part_of_a_group(aconn: AConn) -> None:
+    """One other asset, equal but for its source or its principals, on either side of the visible
+    one in any order PostgreSQL could choose from."""
+    low, middle, high = sorted([await new_source(aconn) for _ in range(3)])
+    visible = Item(middle, read_at=MID)
+    others = [
+        dataclasses.replace(visible, id=uuid4()),
+        dataclasses.replace(visible, id=uuid4(), source=low),
+        dataclasses.replace(visible, id=uuid4(), source=high),
+        dataclasses.replace(visible, id=uuid4(), principals=("fake:team/a",)),
+        dataclasses.replace(visible, id=uuid4(), principals=("fake:team/z",)),
+    ]
+    await s.add(aconn, [visible, *others])
+    assert await ask(aconn, middle, *([visible.id, one.id] for one in others)) == {0}
+
+
 async def test_the_status_is_part_of_a_group(empty_database_url: str) -> None:
     """The catalog allows principals with ``known`` only, so no row it accepts can show this. Here
     the check is dropped, in a database of the test's own."""
