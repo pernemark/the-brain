@@ -8,10 +8,11 @@ The first can meet a wait for something else than the database, the second then 
 ``ROLLBACK`` or a statement, and the third psycopg's own waiting, which closes the connection.
 
 Three cancellations are a limit, not a guarantee. A block whose own cleanup takes :data:`STEP` or
-more, or swallows a cancellation, uses them up, and what follows has no bound again. So this is only
-for a block without such a cleanup, and whose work may be cut at any ``await``. A block that must
-tidy up outside the database after a cancellation (the connection test of the console) does not use
-it.
+more, or swallows a cancellation, uses them up, and what follows has no bound again. So does an
+event loop that stands still for :data:`STEP` or more: two cancellations then arrive as one. So this
+is only for a block without such a cleanup, and whose work may be cut at any ``await``. A block that
+must tidy up outside the database after a cancellation (the connection test of the console) does not
+use it.
 """
 
 from __future__ import annotations

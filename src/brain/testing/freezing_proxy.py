@@ -17,9 +17,10 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.conninfo import conninfo_to_dict
 
 from brain.testing.netguard import check_conninfo
+from brain.testing.postgres import with_port
 
 
 class FreezingProxy:
@@ -85,7 +86,8 @@ class FreezingProxy:
 
     @asynccontextmanager
     async def listening(self) -> AsyncIterator[None]:
-        server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
+        # On the server's own loopback address, so that only the port of its URL changes.
+        server = await asyncio.start_server(self._serve, self._server_address[0], 0)
         self.port = server.sockets[0].getsockname()[1]
         try:
             yield
@@ -107,4 +109,4 @@ async def freezing_proxy(url: str) -> AsyncIterator[tuple[FreezingProxy, str]]:
     parts = conninfo_to_dict(check_conninfo(url))
     proxy = FreezingProxy(str(parts["host"]), int(str(parts["port"])))
     async with proxy.listening():
-        yield proxy, check_conninfo(make_conninfo(url, host="127.0.0.1", port=proxy.port))
+        yield proxy, with_port(url, proxy.port)

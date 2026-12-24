@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from brain.core.content_store import ContentStore
-from tests.api.frozen_support import Frozen, frozen_app, timed
+from tests.api.frozen_support import LIMIT, Frozen, frozen_app, timed
 from tests.api.item_support import Item, item_world
 from tests.api.run_support import TEST_ROUTE
 
@@ -109,6 +109,6 @@ async def test_every_state_ends_within_the_bound(items: Items, tmp_path: Path) -
     late = {
         name: (status, seconds, counted, held)
         for name, (status, seconds, counted, held) in zip(CASES, found, strict=True)
-        if (status, counted, held) != (503, 1, 0) or seconds >= 4.5
+        if (status, counted, held) != (503, 1, 0) or seconds >= LIMIT
     }
     assert not late, late
