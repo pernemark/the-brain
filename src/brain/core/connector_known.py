@@ -2,8 +2,9 @@
 
 Re-exported by ``brain.core.connector_api``. A :class:`KnownItems` is a read-only view of what the
 core itself recorded in the catalog for one source: external ids, paths, deletion marks, the
-current source revision and the last change key. It grants no access and computes no evidence, and
-it never touches the source system. The core builds it (``brain.core.known_binding``, and the
+current source revision, the last change key and a digest of the evidence that grants
+(``docs/work/M04-27.md``). It grants no access and computes no evidence, and it never touches the
+source system. The core builds it (``brain.core.known_binding``, and the
 contract kit); a connector never constructs one (architecture rule ``known-construct``) and reads
 it through ``source.known``.
 
@@ -18,8 +19,9 @@ any read, and the engine binds them as query parameters.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+import hashlib
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Protocol
 from uuid import UUID
@@ -30,6 +32,28 @@ from brain.core.exact_types import is_exactly
 
 MAX_KNOWN_LOOKUP = 1000
 MAX_KNOWN_PAGE = 1000
+_DIGEST_MARKER = "brain.evidence_digest.1"
+
+
+def evidence_digest(principals: Collection[str]) -> str:
+    """The digest of a set of principals, as :attr:`KnownItem.evidence_digest` holds it.
+
+    SHA-256 in lower-case hex of a fixed marker and the principals, without duplicates and sorted,
+    each part framed by its length in bytes (8 bytes, big-endian), so no two sets give one input.
+    The only place that computes it: the core and the connectors both call it. It tells whether two
+    sets are equal, decides no access, and confirms a guessed set, so it is never logged or shown.
+    An empty set has a digest too; no known item carries it.
+    """
+    # Exact types, by identity: a caller's `__iter__` or `encode` never runs here.
+    if not is_exactly(principals, frozenset, set, tuple, list):
+        raise InvalidValue("principals must be a collection of strings")
+    if any(type(value) is not str for value in principals):
+        raise InvalidValue("principals must be a collection of strings")
+    digest = hashlib.sha256()
+    for part in (_DIGEST_MARKER, *sorted(set(principals))):
+        data = part.encode("utf-8", "surrogatepass")  # never an error that quotes a principal
+        digest.update(len(data).to_bytes(8, "big") + data)
+    return digest.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -38,6 +62,11 @@ class KnownItem:
 
     ``source_revision`` is that of the current revision (whatever its crawl status), and
     ``change_key`` the key of the latest change that was not ``ignored``; either may be ``None``.
+
+    ``evidence_digest`` is :func:`evidence_digest` of the principals of a live item's current
+    ``known`` evidence. ``None`` means that the catalog grants nothing: the item is deleted, or its
+    evidence is missing, ``unknown``, ``error`` or without principals. How old the evidence is does
+    not matter. It is in no ``repr``: a digest of guessable principals confirms a guess.
     """
 
     external_id: str
@@ -45,6 +74,7 @@ class KnownItem:
     deleted: bool
     source_revision: str | None
     change_key: str | None
+    evidence_digest: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if type(self.external_id) is not str or type(self.path) is not str:
@@ -54,6 +84,8 @@ class KnownItem:
         for value in (self.source_revision, self.change_key):
             if value is not None and type(value) is not str:
                 raise InvalidValue("a known item's revision and key must be strings or None")
+        if self.evidence_digest is not None and type(self.evidence_digest) is not str:
+            raise InvalidValue("a known item's evidence digest must be a string or None")
 
 
 class KnownReader(Protocol):

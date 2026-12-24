@@ -13,13 +13,19 @@ a page's changes are applied only after the page and its replay are both read.
 * a live item takes the reported path when there is one;
 * ``source_revision`` is the last one a non-``deleted`` change reported;
 * a key already seen for the id is a replay and changes nothing.
+
+``evidence_digest`` (``docs/work/M04-27.md`` decision 6) is that of what the connector's own
+``permissions`` last answered the kit's item checks for the item (:meth:`KitView.answered`). It is
+``None`` before the first answer, after a deletion, and after ``PermissionUnknown``, any other
+refusal, or evidence without principals, as the engine then holds evidence that grants nothing.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from dataclasses import replace
 
-from brain.core.connector_api import Change, KnownItem
+from brain.core.connector_api import Change, KnownItem, evidence_digest
 
 
 class KitView:
@@ -52,9 +58,18 @@ class KitView:
         revision = None if old is None else old.source_revision
         if not deleted and change.source_revision is not None:
             revision = change.source_revision
+        digest = None if deleted or old is None else old.evidence_digest
         self._items[external_id] = KnownItem(
-            external_id, path, deleted, revision, change.change_key
+            external_id, path, deleted, revision, change.change_key, digest
         )
+
+    def answered(self, external_id: str, principals: Collection[str]) -> None:
+        """``permissions`` of the item gave these principals; none when it gave no evidence."""
+        item = self._items.get(external_id)
+        if item is None or item.deleted:
+            return
+        digest = evidence_digest(principals) if principals else None
+        self._items[external_id] = replace(item, evidence_digest=digest)
 
     async def lookup(self, external_ids: tuple[str, ...]) -> dict[str, KnownItem]:
         return {key: self._items[key] for key in external_ids if key in self._items}
