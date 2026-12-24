@@ -28,6 +28,7 @@ FIELDS: dict[str, Any] = {
     "extraction_id": KEYWORD,
     "chunk": {"type": "integer"},
     "anchors": KEYWORD,
+    "starts": {"type": "integer", "index": False, "doc_values": False},
     "title": _text(),
     "path": _text(),
     "headings": _text(),
@@ -66,7 +67,7 @@ async def test_the_first_job_creates_the_index_and_alias(
     assert made == {
         "dynamic": "strict",
         "_meta": {
-            "mapping_version": 1,
+            "mapping_version": 2,
             "space_key": None if embedder is None else tag,
             "terms_version": 1,
         },
@@ -120,9 +121,9 @@ async def test_a_stale_index_is_refused_and_untouched(world: World, how: str) ->
         ]
         await world.call("POST", "/_aliases", {"actions": swap})
     else:
-        meta = {"mapping_version": 1, "space_key": embedder.space.key, "terms_version": 1}
+        meta = {"mapping_version": 2, "space_key": embedder.space.key, "terms_version": 1}
         meta["space_key" if how == "space" else "mapping_version"] = (
-            FakeEmbedder(16).space.key if how == "space" else 2
+            FakeEmbedder(16).space.key if how == "space" else 1
         )
         await world.call("PUT", f"/{name}/_mapping", {"_meta": meta})
     await world.add(source, "b.md")
