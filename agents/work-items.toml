@@ -1154,6 +1154,14 @@ lane = "search"
 depends = ["M08-20"]
 title = "perf(search): code search asks Zoekt about fewer repositories in one request"
 
+# From M08-22's amendment. Changes M08-6 decision 9 and M10-3 decision 5 for one case.
+[[item]]
+key = "M08-23"
+issue = 555
+lane = "search"
+depends = ["M08-22", "M10-3"]
+title = "feat(search): document results still come when the code index does not answer"
+
 # ---- M09 -------------------------------------------------------------------------------
 
 [[item]]

@@ -144,7 +144,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M07-12, M08-22 and M12-46, added with it, are not flagged.
 # M12-47 and M12-48 (rule (a): which pages of a site are public), M12-49 (rule (a): which descriptors are
 # evidence) and M12-50 (rule (a): counts read without a filter, as M12-3) were added flagged the same day.
-# M12-51 and M12-52, added with them, are not flagged.
+# M08-23, M12-51 and M12-52, added with them, are not flagged.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).
