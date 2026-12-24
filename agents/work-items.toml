@@ -950,6 +950,15 @@ lane = "extraction"
 depends = ["M07-5", "M07-7", "M10-4"]
 title = "perf(extraction): decoding a stored document holds it once"
 
+# From the Architect ruling on M10-14 (issue #540): ordinary files stay over any bound that holds in
+# memory. Its work file is written after M10-14 has merged.
+[[item]]
+key = "M07-13"
+issue = 613
+lane = "extraction"
+depends = ["M07-12", "M10-14"]
+title = "feat(extraction): a stored document that is read in parts"
+
 # ---- M08 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1171,6 +1180,24 @@ lane = "search"
 depends = ["M08-22"]
 security_critical = true
 title = "fix(search): Zoekt is asked only about repositories the caller may read"
+
+# Measures only; decides whether the snapshot in the repository's name is worth an item.
+[[item]]
+key = "M08-25"
+issue = 586
+lane = "search"
+depends = ["M08-23"]
+title = "test(search): what the snapshot atoms cost in Zoekt"
+
+# Rule (a): which repositories a search asks about, kept instead of read from every file. Its work file comes
+# after M08-24 and M08-25, which change that read and measure around it.
+[[item]]
+key = "M08-26"
+issue = 600
+lane = "search"
+depends = ["M08-24", "M08-25"]
+security_critical = true
+title = "perf(search): the repositories a caller may search in a very large scope"
 
 # ---- M09 -------------------------------------------------------------------------------
 
@@ -1430,9 +1457,19 @@ title = "fix(api): slow search engines do not take every database connection of 
 key = "M10-14"
 issue = 540
 lane = "api"
-depends = ["M10-4", "M07-12"]
+# M12-56 first: a larger read holds its run longer, and both change the API's app.
+depends = ["M10-4", "M07-12", "M10-8", "M12-56"]
 security_critical = true
 title = "feat(api): read items over 1 MiB of stored text"
+
+# Rule (a), as M10-14. Its work file is written after M07-13 has merged.
+[[item]]
+key = "M10-15"
+issue = 614
+lane = "api"
+depends = ["M10-14", "M07-13"]
+security_critical = true
+title = "feat(api): read a page or a range of a large document in parts"
 
 # ---- M11 -------------------------------------------------------------------------------
 
@@ -1822,7 +1859,9 @@ key = "M12-37"
 issue = 513
 lane = "operations"
 depends = ["M12-11", "M10-7"]
-title = "feat(operations): the MCP server in the Kubernetes manifests"
+# It adds the process to Compose too (2026-12-24): M10-7 left that to it.
+shared = ["compose.yaml"]
+title = "feat(operations): the MCP server in Compose and the Kubernetes manifests"
 
 # From the reviews of PR #518: a page of the ledger sorts the table. Low priority.
 [[item]]
@@ -1909,12 +1948,12 @@ depends = ["M04-5"]
 security_critical = true
 title = "fix(connector/web): an exclude rule without a port covers every port"
 
-# Rule (a): when a page stops being public. Same lane as M12-47 and M12-53, after both.
+# Rule (a): when a page stops being public. Same lane as M12-47, M12-53, M12-68 and M12-59, after them.
 [[item]]
 key = "M12-48"
 issue = 549
 lane = "connector/web"
-depends = ["M12-47", "M12-53"]
+depends = ["M12-47", "M12-53", "M12-59", "M12-68"]
 security_critical = true
 title = "fix(connector/web): a page that now redirects to a refused address goes with the pass that sees it"
 
@@ -1958,7 +1997,8 @@ title = "test(connector/files): what an SMB reconcile costs for each file"
 key = "M12-53"
 issue = 558
 lane = "connector/web"
-depends = ["M04-15", "M04-22", "M12-55"]
+# M12-69: from the Security review of PR #591; the listing is longer with M12-53.
+depends = ["M04-15", "M04-22", "M12-55", "M12-69"]
 security_critical = true
 title = "fix(connector/web): a page that a cut pass did not reach is not deleted"
 
@@ -1979,6 +2019,132 @@ lane = "connector/web"
 depends = ["M12-47"]
 security_critical = true
 title = "fix(connector/web): an exclude rule covers every spelling of a path"
+
+# From the PR #570 Agent review. Early: as soon as the lane is free.
+[[item]]
+key = "M12-56"
+issue = 574
+lane = "api"
+depends = ["M10-13", "M10-7"]
+title = "fix(api): a frozen path to the database does not hold a run past its bound"
+
+# Early: every pull request waits for the slowest shard.
+[[item]]
+key = "M12-58"
+issue = 577
+lane = "infra"
+depends = ["M12-39"]
+title = "ci: tests take their database from a template"
+
+# The map, by measured times. Split out of M12-58, which is the template alone.
+[[item]]
+key = "M12-65"
+issue = 595
+lane = "infra"
+depends = ["M12-58", "M10-8"]
+title = "ci: the test shards are balanced again"
+
+# Rule (a): which pages an exclude rule covers. From the PR #578 Security review; after M12-68.
+[[item]]
+key = "M12-59"
+issue = 584
+lane = "connector/web"
+depends = ["M12-53", "M12-68"]
+security_critical = true
+title = "fix(connector/web): two more spellings of an excluded page"
+
+[[item]]
+key = "M12-61"
+issue = 582
+lane = "core"
+depends = ["M05-13"]
+title = "fix(core): a file over the caller's bound is no failure of the Git mirror"
+
+# A process whose pool has lost its last connection answers nothing until it is started again.
+[[item]]
+key = "M12-64"
+issue = 592
+lane = "core"
+depends = ["M12-56"]
+title = "fix(core): a connection given back during a cancellation is not lost to the pool"
+
+# Rule (c): the check of what a connector lists. Before M12-53 merges, and beside M12-64.
+[[item]]
+key = "M12-69"
+issue = 604
+lane = "core"
+depends = []
+security_critical = true
+title = "fix(core): checking a long listing does not hold the event loop"
+
+# Rule (b): its entries say whether a credential can reach the wrong address. First of three: M12-63, M12-62, M12-57.
+[[item]]
+key = "M12-63"
+issue = 590
+lane = "core"
+depends = []
+security_critical = true
+title = "test(core): what a lock holder still writes after its database session has ended"
+
+# Rule (b): whether a stored credential can reach an address it was not typed for.
+[[item]]
+key = "M12-62"
+issue = 589
+lane = "operations"
+depends = ["M13-6"]
+security_critical = true
+title = "fix(operations): no edit or approval passes a credential that is still being stored"
+
+# When a lock ends that guards a stored credential or a deletion. After M12-64, M12-63 and M12-62.
+[[item]]
+key = "M12-57"
+issue = 575
+lane = "core"
+depends = ["M12-56", "M12-62", "M12-63", "M12-64"]
+security_critical = true
+title = "fix(core): the platform and the server notice a dead database connection within minutes"
+
+# Low priority.
+[[item]]
+key = "M12-60"
+issue = 585
+lane = "core"
+depends = ["M12-46", "M12-51"]
+title = "fix(core): a stopping worker takes no new job, and two weak tests"
+
+# Rule (a), as M12-53: what a listing names. Before the first web source whose content the operator does not control.
+[[item]]
+key = "M12-68"
+issue = 601
+lane = "connector/web"
+depends = ["M12-53"]
+security_critical = true
+title = "fix(connector/web): a source that makes new addresses for ever stops growing"
+
+# Rule (b): when and where a source's credentials are read.
+[[item]]
+key = "M12-66"
+issue = 598
+lane = "core"
+depends = ["M12-62"]
+security_critical = true
+title = "fix(core): a secrets volume that hangs does not stop the process"
+
+# Low priority. From the measurements of M12-69.
+[[item]]
+key = "M12-70"
+issue = 612
+lane = "core"
+depends = ["M12-69"]
+title = "perf(core): a reconcile reads the state of a large source in pieces"
+
+# Low priority.
+[[item]]
+key = "M12-67"
+issue = 599
+lane = "references"
+depends = ["M12-42"]
+title = "fix(references): unquoted links and numeric character references in links"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 

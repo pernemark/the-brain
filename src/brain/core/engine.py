@@ -1,14 +1,20 @@
 """The engine: the handlers of the ``sync`` and ``reconcile`` jobs, the worker that runs them and
 the scheduler, and the pool rule that keeps them from starving each other (M02-9 4, M02-10 10).
 
+The worker runs ``BRAIN_WORKER_CONCURRENCY`` handlers that take every kind, and one more that takes
+``sync`` only (``docs/work/M12-51.md``): a long reconcile or extraction does not hold up the syncs
+of the other sources. The runners never work for one source twice at a time
+(``brain.core.lease_sources``).
+
 Pool budget. A handler holds its batch connection and, while it stores an object, a second one for
 the content ledger row, and the worker's heartbeat takes a third for one statement. So the worker
-runs at most ``BRAIN_DATABASE_POOL_MAX // 2`` handlers at once: ``BRAIN_WORKER_CONCURRENCY`` above
-that, or a pool of fewer than two connections, is refused at start-up with a fixed-text error naming
-the setting (a settings check, not a semaphore). The worker leases only the kinds it has a handler
-for (the core's and the registered pipeline kinds, ``brain.core.job_registry``), so a job of
-another kind is never leased and never spends an attempt. The composition root passes its
-registrations as ``extra``; a registry error is raised before anything is leased.
+runs at most ``BRAIN_DATABASE_POOL_MAX // 2`` handlers at once, the runner for syncs included:
+``BRAIN_WORKER_CONCURRENCY`` of that number or more, or a pool of fewer than four connections, is
+refused at start-up with a fixed-text error naming the setting (a settings check, not a semaphore).
+The worker leases only the kinds it has a handler for (the core's and the registered pipeline
+kinds, ``brain.core.job_registry``), so a job of another kind is never leased and never spends an
+attempt. The composition root passes its registrations as ``extra``; a registry error is raised
+before anything is leased.
 """
 
 from __future__ import annotations
@@ -32,10 +38,11 @@ RECONCILE = scheduler.RECONCILE
 
 
 def check_pool(settings: Settings) -> int:
-    """The number of handlers the pool serves, or ``PoolTooSmall`` when the settings need more."""
-    if settings.database_pool_max < 2:
+    """``BRAIN_WORKER_CONCURRENCY``, or ``PoolTooSmall`` when the pool cannot serve that many
+    handlers and the runner for syncs beside them."""
+    if settings.database_pool_max < 4:
         raise PoolTooSmall("BRAIN_DATABASE_POOL_MAX")
-    if settings.worker_concurrency > settings.database_pool_max // 2:
+    if settings.worker_concurrency + 1 > settings.database_pool_max // 2:
         raise PoolTooSmall("BRAIN_WORKER_CONCURRENCY")
     return settings.worker_concurrency
 
@@ -74,6 +81,8 @@ async def run_worker(
         stop_event,
         kinds=tuple(registry.handlers),
         concurrency=concurrency,
+        extra_kinds=(SYNC,),
+        per_source=True,
         clock=clock or env.clock,
         on_complete=followers_hook(registry, env.clock),
         **options,

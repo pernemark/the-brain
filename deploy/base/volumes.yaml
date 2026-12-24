@@ -1,0 +1,46 @@
+# ReadWriteMany where several pods mount a volume. Where the storage class has none, use
+# ReadWriteOnce and keep all pods that mount it on one node (deploy/README.md, "Volumes").
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: git-mirrors
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  accessModes: [ReadWriteMany]
+  resources: {requests: {storage: 20Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: console-mirrors
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 5Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: source-credentials
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  accessModes: [ReadWriteMany]
+  resources: {requests: {storage: 100Mi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: zoekt-spool
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  accessModes: [ReadWriteMany]
+  resources: {requests: {storage: 10Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: zoekt-index
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 20Gi}}

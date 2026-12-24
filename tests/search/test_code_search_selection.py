@@ -174,7 +174,12 @@ async def made(code: CodeWorld, source: UUID, repo: int, **files: tuple[str, ...
 
 
 def asked(tapped: q.Tapped) -> list[str]:
-    return [done.request["Q"].partition(" case:auto ")[2] for done in tapped.of("/api/search")]
+    """Of each request of step 1: its repositories and its snapshots."""
+    found: list[str] = []
+    for done in tapped.of("/api/search"):
+        names, _, rest = done.request["Q"].partition(" (type:filename ")
+        found.append(f"{names} {rest.partition(' case:auto ')[2].removesuffix(')')}")
+    return found
 
 
 async def test_only_repositories_that_are_all_readable_are_asked(code: CodeWorld) -> None:

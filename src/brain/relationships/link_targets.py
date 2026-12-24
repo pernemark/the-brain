@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import html
 import re
-import unicodedata
 from urllib.parse import urljoin
 
+from brain.references.html_link_calc import decode_references, unquoted_values
 from brain.references.repo_path_policy import join_repo_path
 from brain.references.url_calc import normalize_url
 from brain.relationships import vocabulary_policy as vocab
@@ -18,28 +18,17 @@ from brain.relationships import vocabulary_policy as vocab
 _SPANS = re.compile(
     r"""\bhref[ \t\r\n]*=[ \t\r\n]*(?:"[^"]*"|'[^']*')|https?://[^\s<>"`]*""", re.IGNORECASE
 )
-# Digits are bounded so that ``int`` inside ``html.unescape`` cannot fail; longer runs stay.
-_NUMERIC = re.compile(r"&#(?:[xX][0-9a-fA-F]{1,16}(?![0-9a-fA-F])|[0-9]{1,16}(?![0-9]));?")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]{0,31}:")
 _HTTP = re.compile(r"https?://", re.IGNORECASE)
-_NEVER = "\"'<>`"
-
-
-def _without_hash(match: re.Match[str]) -> str:
-    reference = match.group()
-    char = html.unescape(reference)
-    if char == "&":
-        return "&amp;" if reference.endswith(";") else "&amp"
-    # A space makes the parser refuse a link and ends a bare URL.
-    if len(char) != 1 or char in _NEVER or char.isspace() or unicodedata.category(char) == "Cc":
-        return " "
-    return char
 
 
 def decode_numeric(text: str) -> str:
     """Raw HTML with the numeric character references of ``href`` values and URLs decoded, so that
-    their ``#`` is not read as the start of a fragment. No line break is added or removed."""
-    return _SPANS.sub(lambda span: _NUMERIC.sub(_without_hash, span.group()), text)
+    their ``#`` is not read as the start of a fragment. A reference for ``&`` stays one that
+    ``_unescaped`` decodes. No line break is added or removed."""
+    spans = [found.span() for found in _SPANS.finditer(text)]
+    spans.extend(unquoted_values(text))
+    return decode_references(text, spans, "&amp;")[0]
 
 
 def _unescaped(target: str) -> str | None:

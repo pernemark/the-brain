@@ -1,0 +1,104 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  selector: {app.kubernetes.io/name: brain, app.kubernetes.io/component: api}
+  ports: [{name: http, port: 8000, targetPort: 8000}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: api}
+---
+# The read API. Until a deployment supplies an authenticator (an owner decision), every run is 401.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: processes}
+spec:
+  replicas: 2  # the rate limits count for each replica
+  selector:
+    matchLabels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: api}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: api}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: api
+          image: brain:set-your-tag
+          args: [python, -m, brain.api]
+          ports: [{name: http, containerPort: 8000}]
+          envFrom:
+            - configMapRef: {name: brain-database}
+            - configMapRef: {name: brain-store}
+            - configMapRef: {name: brain-search}
+            - configMapRef: {name: brain-sources}
+            - configMapRef: {name: brain-api}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: secrets, mountPath: /run/secrets, readOnly: true}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: brain-database-api
+                  items: [{key: database_password, path: database_password}]
+              - secret:
+                  name: brain-store-reader
+                  items:
+                    - {key: content_store_access_key, path: content_store_access_key}
+                    - {key: content_store_secret_key, path: content_store_secret_key}
+              - secret:
+                  name: brain-search-reader
+                  items: [{key: search_password, path: search_password}]
+              - secret:
+                  name: brain-ca
+                  items:
+                    - {key: database_ca.pem, path: database_ca.pem}
+                    - {key: search_ca.pem, path: search_ca.pem}
+              - secret: {name: brain-embeddings, optional: true}

@@ -141,6 +141,7 @@ async def test_groups_and_pieces_do_not_change_the_answer(
     assert (await code.find("needle", source, limit=7, transport=zoekt.tapped)).more
 
     monkeypatch.setattr(zoekt_client, "GROUP", 2)
+    monkeypatch.setattr(zoekt_client, "NAMES_GROUP", 2)
     monkeypatch.setattr(zoekt_client, "CANDIDATE_BUDGET", 3)
     monkeypatch.setattr(manifest, "MAX_PATHS", 4)
     zoekt = await zoekt_of(code, source, FILES)

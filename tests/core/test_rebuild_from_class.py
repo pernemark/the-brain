@@ -4,6 +4,7 @@ call into a connector's own code. Synthetic data only.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -67,11 +68,11 @@ def rebuild_change(value: Change) -> Change:
 
 
 def rebuild_collection(value: DiscoveredCollection) -> DiscoveredCollection:
-    return connector_rebuild.discovery(Discovery([value], [])).collections[0]
+    return asyncio.run(connector_rebuild.discovery(Discovery([value], []))).collections[0]
 
 
 def rebuild_item(value: DiscoveredItem) -> DiscoveredItem:
-    return connector_rebuild.discovery(Discovery([collection()], [value])).items[0]
+    return asyncio.run(connector_rebuild.discovery(Discovery([collection()], [value]))).items[0]
 
 
 def rebuild_ref_in_item(value: ItemRef) -> ItemRef:

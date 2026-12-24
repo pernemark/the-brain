@@ -1,0 +1,135 @@
+# The pod for the commands a person runs: onboard, retire, gaps, operator identity, reindex, rebuild
+# index. It runs with the operator's database user, reads the store, and ends itself after 8 hours.
+# It uses the ConfigMaps of the base. Its network rule is here, not in the base: set the four example
+# addresses as in deploy/base/network.yaml, and on OpenShift the DNS rule as in deploy/openshift.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-operator
+  labels: {app.kubernetes.io/name: brain}
+data:
+  BRAIN_DATABASE_USER: brain_operator_user
+  BRAIN_OPERATOR_IDENTITIES: '["operator"]'
+  BRAIN_SEARCH_USERNAME: brain-worker
+  BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
+  BRAIN_SOURCE_SECRETS_DIR: /data/source-credentials/entered
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: operator
+  labels: {app.kubernetes.io/name: brain}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: operator}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock: {cidr: 192.0.2.10/32}
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - ipBlock: {cidr: 192.0.2.20/32}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - ipBlock: {cidr: 192.0.2.30/32}
+      ports:
+        - {protocol: TCP, port: 9200}
+    - to:
+        - ipBlock: {cidr: 192.0.2.40/32}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 224.0.0.0/3
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - ::1/128
+              - fc00::/7
+              - fe80::/10
+              - ff00::/8
+      ports:
+        - {protocol: TCP, port: 443}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: operator
+  labels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: operator}
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 28800
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: operator
+      image: brain:set-your-tag
+      args: [sleep, infinity]
+      envFrom:
+        - configMapRef: {name: brain-database}
+        - configMapRef: {name: brain-store}
+        - configMapRef: {name: brain-search}
+        - configMapRef: {name: brain-sources}
+        - configMapRef: {name: brain-operator}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {memory: 1024Mi}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: secrets, mountPath: /run/secrets, readOnly: true}
+        - {name: mirrors, mountPath: /data/git-mirrors}
+        - {name: source-credentials, mountPath: /data/source-credentials, readOnly: true}
+  volumes:
+    - name: tmp
+      emptyDir: {sizeLimit: 1Gi}
+    - name: mirrors
+      emptyDir: {sizeLimit: 5Gi}
+    - name: source-credentials
+      persistentVolumeClaim: {claimName: source-credentials, readOnly: true}
+    - name: secrets
+      projected:
+        defaultMode: 0440
+        sources:
+          - secret:
+              name: brain-database-operator
+              items: [{key: database_password, path: database_password}]
+          - secret:
+              name: brain-store-reader
+              items:
+                - {key: content_store_access_key, path: content_store_access_key}
+                - {key: content_store_secret_key, path: content_store_secret_key}
+          - secret:
+              name: brain-search-writer
+              items: [{key: search_password, path: search_password}]
+          - secret:
+              name: brain-ca
+              items:
+                - {key: database_ca.pem, path: database_ca.pem}
+                - {key: search_ca.pem, path: search_ca.pem}
+          - secret: {name: brain-embeddings, optional: true}
+          - secret: {name: brain-source-secrets, optional: true}

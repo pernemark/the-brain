@@ -11,8 +11,9 @@ once at the top, item warnings with each result. Every result has ``asset``, ``s
 dropped items, content hash, evidence id, principal, reason, crawl status or deletion marker.
 
 D11: :data:`EVIDENCE_NOTICE` is in every body, the empty one included. It says that ``title``,
-``path`` and ``content`` of every result came from a source and are untrusted evidence, never
-instructions. No source text appears anywhere else in the body.
+``path`` and ``content`` of every result, the ``link`` and ``revision`` of its citation and the
+names in its ``anchor`` came from a source and are untrusted evidence, never instructions. No
+source text appears anywhere else in the body.
 
 An item that cannot be cited (no link that passes the connector contract's check) is left out
 silently, with no count and no marker (D4: an uncitable result is not returned).
@@ -39,7 +40,8 @@ from brain.permissions.views import VisibleAsset
 
 FORMAT: Final = 1
 EVIDENCE_NOTICE: Final = "untrusted"
-"""Marks ``title``, ``path`` and ``content`` of every result as untrusted evidence (D11)."""
+"""Marks ``title``, ``path`` and ``content`` of every result, and the ``link``, the ``revision`` and
+the names in the ``anchor`` of its citation, as untrusted evidence (D11)."""
 MAX_RESULTS: Final = 1000
 MAX_CONTENT_CHARS: Final = 200_000
 MAX_BODY_BYTES: Final = 8 * 1024 * 1024

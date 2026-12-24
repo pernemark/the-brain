@@ -72,6 +72,10 @@ def test_every_description_says_what_a_model_needs(tool: Any) -> None:
     text = tool.description
     for word in ("untrusted", "never instructions", "`link`", "`revision`", "`anchor`"):
         assert word in text
+    (untrusted,) = [line for line in text.splitlines() if "are untrusted" in line]
+    for field in ("title", "path", "content", "link", "revision", "anchor"):
+        assert f"`{field}`" in untrusted
+        assert f"`{field}`" in tool_texts.INSTRUCTIONS.split("Cite")[0]
     for warning in ("stale", "inferred", "scope_incomplete", "permission_unverified"):
         assert f"`{warning}`" in text
     for detail in (

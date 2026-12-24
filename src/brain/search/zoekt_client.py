@@ -38,6 +38,9 @@ MATCHES_PER_FILE: Final = 1000
 _NO_MATCH_LIMIT: Final = 10_000_000
 # Repositories one request names, so that none grows with their number (M08-14 decision 4).
 GROUP: Final = 500
+# The same for a request of step 1. Each shard Zoekt reads walks the ``branch:`` atoms of its whole
+# group, so a smaller group costs less CPU (M08-22 decision 2).
+NAMES_GROUP: Final = 50
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -52,9 +55,9 @@ class Shards:
         return "<Shards>"
 
 
-def _groups(names: Iterable[str]) -> list[list[str]]:
+def _groups(names: Iterable[str], size: int) -> list[list[str]]:
     ordered = sorted(names)
-    return [ordered[first : first + GROUP] for first in range(0, len(ordered), GROUP)]
+    return [ordered[first : first + size] for first in range(0, len(ordered), size)]
 
 
 def _options(files: int) -> dict[str, Any]:
@@ -135,19 +138,21 @@ class ZoektClient:
 
     async def candidates(self, text: str, asked: Mapping[str, str]) -> list[answers.FileMatch]:
         """The files that hold ``text`` in the repositories ``asked``, by name, each at its
-        snapshot: for each ``GROUP`` of them, in Zoekt's order, at most ``CANDIDATE_BUDGET``. The
-        answers hold no content. All requests share one deadline, and one that fails fails all.
-        **Only for repositories the caller may read in full**: the time and any error depend on
-        their content."""
+        snapshot, asked for each ``NAMES_GROUP`` of them: at most ``CANDIDATE_BUDGET`` from one
+        request, and in all that many for each ``GROUP`` repositories begun, taken by place
+        (``answers.by_place``). The answers hold no content. All requests share one deadline, and
+        one that fails fails all. **Only for repositories the caller may read in full**: the time
+        and any error depend on their content."""
         deadline = self.deadline()
-        found: list[answers.FileMatch] = []
-        for group in _groups(asked):
+        found: list[list[answers.FileMatch]] = []
+        for group in _groups(asked, NAMES_GROUP):
             part = {name: asked[name] for name in group}
             body = {"Q": query.names_query(text, part), "Opts": _options(CANDIDATE_BUDGET)}
             answer = await self._call("/api/search", body, deadline)
             matches = answers.file_matches(answer, CANDIDATE_BUDGET)
-            found += [match for match in matches if match.repository in part]
-        return found
+            found.append([one for one in matches if part.get(one.repository) == one.version])
+        begun = len(_groups(asked, GROUP))
+        return answers.by_place(found, CANDIDATE_BUDGET * begun)
 
     async def lines(
         self, text: str, file: answers.FileMatch, deadline: float
@@ -165,7 +170,7 @@ class ZoektClient:
         All requests share one deadline, and one that fails fails all."""
         deadline = self.deadline()
         found: dict[str, frozenset[str]] = {}
-        for group in _groups(names):
+        for group in _groups(names, GROUP):
             answer = await self._call("/api/list", {"Q": query.list_query(group)}, deadline)
             held = answers.versions(answer)
             found |= {name: held[name] for name in group if name in held}
@@ -174,7 +179,7 @@ class ZoektClient:
     async def shards(self, names: Iterable[str]) -> dict[str, Shards]:
         """What Zoekt holds of each repository of ``names`` that it holds at all."""
         found: dict[str, Shards] = {}
-        for group in _groups(names):
+        for group in _groups(names, GROUP):
             answer = await self._call("/api/list", {"Q": query.list_query(group)})
             held, counts = answers.versions(answer), answers.documents(answer)
             found |= {name: Shards(held[name], counts[name]) for name in group if name in held}
@@ -183,7 +188,7 @@ class ZoektClient:
     async def documents_at(self, asked: Mapping[str, str]) -> dict[str, int]:
         """The files that the shards of each repository ``asked`` hold at its own snapshot."""
         found: dict[str, int] = {}
-        for group in _groups(asked):
+        for group in _groups(asked, GROUP):
             body = {"Q": query.snapshot_list_query({name: asked[name] for name in group})}
             counts = answers.documents(await self._call("/api/list", body))
             found |= {name: counts[name] for name in group if name in counts}

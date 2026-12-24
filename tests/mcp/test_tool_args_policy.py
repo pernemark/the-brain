@@ -1,5 +1,5 @@
 """The pure check of a tool call (M10-7 criteria 5 and 6). The table of decision 4, by the request
-that would be sent; ``test_tool_calls.py`` shows the same over the read API."""
+that would be sent; ``test_identity.py`` shows the same over the read API."""
 
 from __future__ import annotations
 

@@ -679,12 +679,16 @@ async def test_no_more_handlers_run_at_once_than_concurrency_allows(
     h: Harness, jconn: AConn, concurrency: int
 ) -> None:
     active, peak, finished = 0, 0, 0
+    full = asyncio.Event()  # set once ``concurrency`` handlers are inside together
 
     async def handler(job: Job) -> None:
         nonlocal active, peak, finished
         active += 1
         peak = max(peak, active)
-        await asyncio.sleep(0.02)  # the work; the bound is on handlers, not on time
+        if active == concurrency:
+            full.set()
+        await full.wait()  # however slowly the runners lease, none leaves before the last is in
+        await asyncio.sleep(0.02)  # the time in which a handler too many would show
         active -= 1
         finished += 1
         if finished == 8:

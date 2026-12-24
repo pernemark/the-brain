@@ -340,3 +340,17 @@ async def test_the_sdks_cache_control_is_replaced() -> None:
 
     sent = await through(edge.Edge(tools, never), [part(b"{}", False)])
     assert sent[0]["headers"] == [(b"x", b"y"), (b"cache-control", b"no-store")]
+
+
+async def test_a_noted_refusal_takes_the_place_of_the_whole_answer() -> None:
+    """3: nothing of the SDK's own answer follows the refusal, in however many parts it comes."""
+
+    async def tools(scope: Scope, receive: Receive, send: Send) -> None:
+        edge.refuse_request(scope, 401)
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"x", b"y")]})
+        await send({"type": "http.response.body", "body": b"LEAK-", "more_body": True})
+        await send({"type": "http.response.body", "body": b"CANARY"})
+
+    start, body = await through(edge.Edge(tools, never), [part(b"{}", False)])
+    assert (start["status"], body["body"]) == (401, UNAUTHORIZED_BODY)
+    assert (b"x", b"y") not in start["headers"]
