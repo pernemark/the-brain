@@ -23,7 +23,7 @@ items it visited, so it trusts none of those it would keep (:class:`Again`):
   one that is too large, unreadable or gone the item is ``deleted``;
 - any other is read as if the walk had visited it at its known path, and reported ``changed`` when
   its state differs from the view's. When its state cannot be read it is reported ``changed`` with
-  unknown evidence, even when that is the view's state: the engine may have read known evidence
+  the state ``unread``, even when that is the view's state: the engine may have read known evidence
   for the earlier report, so it must read it again.
 
 Every walk page was committed before the sweep starts, so a file the walk saw at a new path already
@@ -95,11 +95,11 @@ def _one_file(entry: Entry) -> bool:
 
 
 def unread_change(visit: Visit, item: KnownItem) -> Change:
-    """``changed`` with the known revision and unknown evidence, chained to the view's key so it is
-    new every time."""
+    """``changed`` with the known revision and the state ``unread``, chained to the view's key,
+    so it is new every time."""
     entry = visit.entry
     revision = item.source_revision or scan_calc.meta_revision(entry)
-    state = key_calc.state_digest(item.external_id, item.path, revision, entry.ctime_ns, None)
+    state = key_calc.unread_digest(item.external_id, item.path, revision, entry.ctime_ns)
     decided: tuple[walk_phase.Kind, str | None] = ("changed", item.change_key)
     return walk_phase.new_change(decided, item.external_id, state, item.path, revision, entry.name)
 

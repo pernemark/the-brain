@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from brain.connectors.files import backend, key_calc, sweep
+from brain.connectors.files import backend, key_calc, passes, sweep
 from brain.connectors.files.backend import BackendError, Entry, FileRead, ItemAccess
 from brain.connectors.files.local_backend import LocalBackend
 from brain.core.connector_api import Change
@@ -51,19 +51,22 @@ def tree(root: Path, *names: str) -> dict[str, str]:
 
 
 def unknown_state(root: Path, change: Change) -> bool:
-    """Whether the change's state holds unknown evidence (for the file as it is now)."""
+    """Whether the change's state holds no evidence (unknown or unread, for the file as it is)."""
     assert change.path is not None
     assert change.source_revision is not None
     ctime = (root / change.path).lstat().st_ctime_ns
-    state = key_calc.state_digest(
-        change.external_id, change.path, change.source_revision, ctime, None
+    parts = (change.external_id, change.path, change.source_revision, ctime)
+    return key_calc.state_of(change.change_key) in (
+        key_calc.state_digest(*parts, None),
+        key_calc.unread_digest(*parts),
     )
-    return key_calc.state_of(change.change_key) == state
 
 
 class Seam:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.sweeping = False
+        self.running = False  # inside ``changes``
+        self.only_changes = False  # refuse nothing outside it (the engine's own reads succeed)
         self.before_sweep: list[Callable[[], object]] = []  # each runs once
         self.before_list: dict[Names, Callable[[], object]] = {}  # each runs once
         self.walk_lists: Refused = {}
@@ -77,8 +80,11 @@ class Seam:
         self._listing(monkeypatch)
         self._files(monkeypatch)
         self._sweep(monkeypatch)
+        self._changes(monkeypatch)
 
     def _refuse(self, path: Names, walk: Refused, swept: Refused) -> None:
+        if self.only_changes and not self.running:
+            return
         failure = (swept if self.sweeping else walk).get(path)
         if failure is not None:
             raise failure()
@@ -129,3 +135,15 @@ class Seam:
                 self.sweeping = False
 
         monkeypatch.setattr(sweep, "sweep_page", sweep_page)
+
+    def _changes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        changes = passes.changes
+
+        async def running(*args: Any) -> Any:
+            self.running = True
+            try:
+                return await changes(*args)
+            finally:
+                self.running = False
+
+        monkeypatch.setattr(passes, "changes", running)

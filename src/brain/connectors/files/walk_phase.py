@@ -15,7 +15,10 @@ with one link (a file with more is not an item: the sweep removes a known one):
    page is reported again (``changed``, or ``renamed`` at another path) whatever the view says,
    since the view does not yet hold this page; an unknown or deleted known item is ``added``; a
    live one is not reported when its ``change_key`` is exactly in the ``fs2`` form and carries this
-   ``<state>``, else it is ``changed`` at its known path and ``renamed`` at another;
+   ``<state>``, else it is ``changed`` at its known path and ``renamed`` at another. A file whose
+   access read ended in a backend error has the state ``unread`` and is reported even when the view
+   holds that state: the engine may have read evidence for the earlier report that is now out of
+   date (``docs/work/M04-24.md``, amendment);
 4. key ``fs2:<state>:<link>``, chained to the key reported earlier in the page or else the view's.
 
 A page ends after ``page_size`` changes, ``VISIT_BUDGET`` visits or ``HASH_BUDGET`` bytes hashed,
@@ -121,7 +124,7 @@ async def _revision(
 
 
 def _kind(
-    page: Page, item_id: str, path: str, state: str, known: KnownItem | None
+    page: Page, item_id: str, path: str, state: str, known: KnownItem | None, unread: bool = False
 ) -> tuple[Kind, str | None] | None:
     """(kind, the key the new key is chained to), or ``None`` when the file is unchanged."""
     earlier = page.reported.get(item_id)
@@ -129,7 +132,7 @@ def _kind(
         return ("changed" if earlier.path == path else "renamed"), earlier.change_key
     if known is None or known.deleted:
         return "added", None if known is None else known.change_key
-    if key_calc.state_of(known.change_key) == state:
+    if not unread and key_calc.state_of(known.change_key) == state:
         return None
     return ("changed" if known.path == path else "renamed"), known.change_key
 
@@ -155,8 +158,11 @@ async def file_change(
         read = await evidence_read.read(backend, config, visit.raw, visit.entry.file_id)
     if read.vanished:
         return NO_RESULT  # gone from this path meanwhile: the sweep or the next pass sees it
-    state = key_calc.state_digest(item_id, path, revision, ctime_ns, read.principals)
-    decided = _kind(page, item_id, path, state, known)
+    if read.failed:
+        state = key_calc.unread_digest(item_id, path, revision, ctime_ns)
+    else:
+        state = key_calc.state_digest(item_id, path, revision, ctime_ns, read.principals)
+    decided = _kind(page, item_id, path, state, known, read.failed)
     if decided is None:
         return UNCHANGED
     return new_change(decided, item_id, state, path, revision, visit.entry.name)
