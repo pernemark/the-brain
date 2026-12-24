@@ -47,8 +47,9 @@ class name in a new transaction.
 The transaction that completes or fails a job also adds the attempt's time to its source's totals
 (``brain.core.job_costs``).
 
-Stopping: when ``stop_event`` is set no new job is leased; jobs already running finish and are
-completed or failed first, then ``run`` returns. Cancelling ``run`` is different: ``CancelledError``
+Stopping: when ``stop_event`` is set no new job is leased, also not by a runner that was waiting
+for its turn or for a connection; jobs already leased are run and are completed or failed first,
+then ``run`` returns. Cancelling ``run`` is different: ``CancelledError``
 is never swallowed. The handlers and heartbeats are cancelled and awaited, then it is re-raised. The
 worker does not call ``fail`` for a cancelled job (the database may be gone at shutdown, and the
 attempt is already counted): the job stays ``running`` and is leased again when its lease expires.
@@ -119,14 +120,16 @@ async def _serve(
             # One runner of this process leases at a time, so that two never pass the check of
             # one source together; none holds a connection while it waits for its turn.
             async with turn, cfg.connect() as conn:
-                job = await jobs.lease(
-                    conn,
-                    owner,
-                    kinds,
-                    cfg.lease_seconds,
-                    clock=cfg.clock,
-                    per_source=per_source,
-                )
+                # Looked at again: the stop may have come during the wait for either of the two.
+                if not stop_event.is_set():
+                    job = await jobs.lease(
+                        conn,
+                        owner,
+                        kinds,
+                        cfg.lease_seconds,
+                        clock=cfg.clock,
+                        per_source=per_source,
+                    )
         except Exception as exc:  # database unavailable: wait and try again
             logger.warning("lease failed", extra={"fields": {"error_class": failure_text(exc)}})
         if job is None:
