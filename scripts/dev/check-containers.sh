@@ -7,7 +7,8 @@
 #   a. a published port is bound to an address other than 127.0.0.1;
 #   b. an environment variable name matches PASSWORD|PASSWD|PASSPHRASE|PASS($|_)|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY
 #      (case-insensitive), unless it is a *_FILE variable pointing under /run/secrets, or it is on
-#      the allow-list below;
+#      the allow-list below. A line break in the value of such a variable is always a violation,
+#      `*_FILE` included: the first line could be a path and the second the secret (M13-13);
 #   c. with --read-only, the root filesystem is not read-only (HostConfig.ReadonlyRootfs);
 #   d. with --limits, HostConfig.Memory or HostConfig.NanoCpus is not above zero (no memory or CPU limit).
 # The options can be combined.
@@ -38,7 +39,10 @@ allow='[{"name": "BRAIN_SOURCE_SECRETS_DIR", "value": "/data/source-credentials"
 
 violations="$(jq -rs --argjson readonly "$require_read_only" --argjson limits "$require_limits" --argjson allow "$allow" '
   def secretish: test("PASSWORD|PASSWD|PASSPHRASE|PASS($|_)|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY"; "i");
-  def file_secret: (.name | test("_FILE$")) and (.value | test("^/run/secrets/[^/]")) and (.value | contains("..") | not);
+  def line_break: test("[\\n\\r]");
+  def file_secret: (.name | endswith("_FILE")) and (.value | test("^/run/secrets/[^/]")) and (.value | contains("..") or line_break | not);
+  # Split at the first "=", not with a pattern: `.` matches no line break, and the entry would then be the name.
+  def variable: (index("=") // length) as $at | {name: .[0:$at], value: .[$at + 1:]};
   def container: type == "object" and (.Name | type) == "string" and (.Config | type) == "object"
     and (.HostConfig | type) == "object";
   def check: (.Name | ltrimstr("/")) as $n | . as $c |
@@ -48,7 +52,7 @@ violations="$(jq -rs --argjson readonly "$require_read_only" --argjson limits "$
         | select(.HostIp != "127.0.0.1")
         | "\($n): port \($p) is published on \(if .HostIp == "" then "0.0.0.0" else .HostIp end), not 127.0.0.1" ]
       + [ ($c.Config.Env // [])[]
-        | (capture("^(?<name>[^=]*)=(?<value>.*)$")? // {name: ., value: ""})
+        | variable
         | select((.name | secretish) and (file_secret | not) and (. as $x | any($allow[]; . == $x) | not))
         | "\($n): environment variable \(.name) looks like a secret" ]
       + [ if $readonly and ($c.HostConfig.ReadonlyRootfs != true) then "\($n): root filesystem is not read-only" else empty end ]

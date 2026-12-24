@@ -119,6 +119,20 @@ case "$msg" in
     ;;
 esac
 
+# A line break in the value is a violation, also after a path in /run/secrets, and the message has the
+# variable's name alone (M13-13).
+for entry in 'DB_PASSWORD=first\nhunter2-sentinel' 'DB_PASSWORD_FILE=/run/secrets/database_password\nhunter2-sentinel' \
+  'DB_PASSWORD_FILE=hunter2-sentinel\n/run/secrets/database_password' 'DB_PASSWORD_FILE=/run/secrets/a\rhunter2-sentinel' \
+  "BRAIN_SOURCE_SECRETS_DIR=$credentials\\nhunter2-sentinel"; do
+  status=0
+  msg="$(printf '%s\n' "[$(container app "$loop" "[\"$entry\"]" true)]" | "$check" 2>&1)" || status=$?
+  if [ "$status" -ne 1 ] || [ "$msg" != "app: environment variable ${entry%%=*} looks like a secret" ]; then
+    echo "FAIL: a line break in ${entry%%=*}: exit $status, or not exactly the message with the name" >&2
+    failures=$((failures + 1))
+  fi
+done
+expect pass "a line break under another name" "[$(container app "$loop" '["NOTES=one\ntwo"]' true)]"
+
 if [ "$failures" -ne 0 ]; then
   echo "test-check-containers: $failures failure(s)" >&2
   exit 1
