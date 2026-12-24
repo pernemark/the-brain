@@ -277,8 +277,8 @@ The owner asked on 2026-12-22 for a user interface to add sources, check the las
 | M13-20 | #633 | `operations` | M13-15 | yes | gaps, extraction stalls, collections, an operator identity and the role check, read over the API and MCP (work file written 2026-12-24) |
 | M13-16 | #629 | `core` | M12-36 | yes | operator requests that wait for a person: the table and its states, and the mark of a source that no person has confirmed (work file written 2026-12-24) |
 | M13-26 | #647 | `operations` | M12-62, M13-12 | yes | the console's own switch and test act only on the settings the page has: a gap on main today (work file written 2026-12-24) |
-| M13-28 | #662 | `operations` | M13-16, M13-26 | yes | the console and the commands show settings that no person has confirmed before they use them (split out of M13-17; work file written 2026-12-24) |
-| M13-17 | #630 | `operations` | M13-28, M13-15 | yes | the tools that write without a confirmation, limits, records (work file written 2026-12-24) |
+| M13-28 | #662 | `operations` | M13-16, M13-26 | yes | the console and the commands show settings that no person has confirmed before they use them; an answer for one source reads that source's settings alone (split out of M13-17; work file written 2026-12-24) |
+| M13-17 | #630 | `operations` | M13-28, M13-15 | yes | the tools that write without a confirmation, the bounds of what they leave, limits, records (work file written 2026-12-24) |
 | M13-29 | #663 | `operations` | M13-17 | yes | requests are asked for, listed, withdrawn and carried out; the test of a confirmed source (split out of M13-18; work file written 2026-12-24) |
 | M13-18 | #631 | `operations` | M13-29 | yes | requests that a person confirms, and setting up a source (work file written 2026-12-24, with the contract that M13-29 and M13-19 are built against) |
 | M13-19 | #632 | `console` | M13-28 | yes | the page of requests, with credential fields and confirmation |

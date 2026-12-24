@@ -184,13 +184,13 @@ A column `unconfirmed` of `sources` (M13-16) is true for a source that was added
 A client that obeys a text it has read can do everything of the kinds R and D with the endpoint's token, within the limits:
 
 - tell its other tools what it read here: names, settings and addresses of sources, names of collections, counts. No tool here gives content of a source, but for the names of its collections;
-- add drafts, whose names are then taken for good, and change them until a person has touched them; switch sources off, take approvals away and change schedules. A person puts that back, and nothing of it deletes anything;
+- add drafts, whose names are then taken for good, and change them until a person has touched them; switch sources off, take approvals away and change schedules. A person puts that back in the console, and nothing of it deletes anything. *Corrected 2026-12-24 (Security review of PR #660):* the limits by the hour were not enough for that, since drafts that were each allowed could make the console's list and pages answer 503 for good. What makes it true: at most 20 sources that nobody has confirmed, each with at most 64 KiB of settings, both held in the database (M13-17), and answers that read no settings of other or of removed sources than they show (M13-28);
 - queue syncs, tests and reindexing that nobody needs;
 - ask for things and hope that a person confirms without reading.
 
 It cannot send a credential anywhere, make anything visible, read from a new address, delete, or confirm.
 
-**Limits,** constants of the code, for the endpoint as a whole: 120 calls a minute, 4 at once, 10 writes a minute, 30 added sources an hour, 30 requests an hour, 20 that wait for a person and one of them for each source, one unfinished request without a person for each action and source, a body of 320 KiB. Over them a tool error with the time to wait or the number of the other request. `disable_source` is held back by none of them, "4 at once" included; it has one of its own, one call at a time for each source, so that a loop does not take the console's whole pool.
+**Limits,** constants of the code, for the endpoint as a whole: 120 calls a minute, 4 at once, 10 writes a minute, 30 added sources an hour, 20 sources that no person has confirmed and 64 KiB of settings for each (both in the database, M13-17; an `edit` that is asked for has the same 64 KiB, M13-25), 30 requests an hour, 20 that wait for a person and one of them for each source, one unfinished request without a person for each action and source, a body of 320 KiB. Over them a tool error with the time to wait or the number of the other request. `disable_source` is held back by none of them, "4 at once" included; it has one of its own, one call at a time for each source, so that a loop does not take the console's whole pool.
 
 ## Every command, action and tool
 
@@ -353,8 +353,8 @@ In the order in which they give the owner something.
 | M13-20 | #633 | operations: `list_gaps`, `list_stalls`, `list_collections`, `get_collection`, `get_operator`, `check_database_roles` | yes | M13-15 |
 | M13-16 | #629 | core: the table of requests and its states, and the mark `unconfirmed` | yes | M12-36 |
 | M13-26 | #647 | operations: the console's own `enable` and `test` take `expected_digest` (a gap on main today) | yes | M12-62, M13-12 |
-| M13-28 | #662 | operations: what a person is shown before settings that nobody has confirmed are used: the mark goes, `review`, the page's dialog, `--digest`, the route `check` | yes | M13-16, M13-26 |
-| M13-17 | #630 | operations: the six tools that write at once, what a client may change, the limits, the records | yes | M13-28, M13-15 |
+| M13-28 | #662 | operations: what a person is shown before settings that nobody has confirmed are used: the mark goes, `review`, the page's dialog, `--digest`, the route `check`; the console's answers read one source's settings alone | yes | M13-16, M13-26 |
+| M13-17 | #630 | operations: the six tools that write at once, what a client may change, the bounds of drafts, the limits, the records | yes | M13-28, M13-15 |
 | M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17 |
 | M13-18 | #631 | operations: a person confirms or rejects; `set_up_source` with its four steps; what the page is given. Its work file holds the contract | yes | M13-29 |
 | M13-19 | #632 | console: the page of requests, built against the exact JSON in the work file of M13-18, as M13-9 was before its API | yes | M13-28 |

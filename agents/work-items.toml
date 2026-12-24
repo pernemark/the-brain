@@ -2433,7 +2433,8 @@ depends = ["M12-62", "M13-12"]
 security_critical = true
 title = "fix(operations): the console switches on and tests only the settings the page has"
 
-# Rules (a) and (b). It decides when a person has confirmed settings; before a client can write any.
+# Rules (a) and (b). It decides when a person has confirmed settings; before a client can write any:
+# the mark, its race tests, the dialog, and answers that read one source's settings alone.
 [[item]]
 key = "M13-28"
 issue = 662
