@@ -1889,7 +1889,7 @@ lane = "core"
 depends = ["M12-18"]
 title = "test(core): the entry-point rule sees every deciding name as an attribute"
 
-# M12-47 to M12-52: from the verification of M04 (docs/status.md, "M04 verified"). M12-47 and M12-51 early.
+# M12-47 to M12-53: from the verification of M04 (docs/status.md, "M04 verified"). M12-47 and M12-51 early.
 # M12-47 is flagged under rule (a): which pages of a site may be called public.
 [[item]]
 key = "M12-47"
@@ -1908,7 +1908,7 @@ depends = ["M12-47"]
 security_critical = true
 title = "fix(connector/web): a page that now redirects to a refused address goes with the pass that sees it"
 
-# Rule (a): which security descriptors count as evidence. Before M12-44, in the same files.
+# Rule (a): which security descriptors count as evidence. Before M12-44: the same lane, other files.
 [[item]]
 key = "M12-49"
 issue = 550
@@ -1941,6 +1941,15 @@ issue = 553
 lane = "connector/files"
 depends = ["M12-43", "M12-49"]
 title = "test(connector/files): what an SMB reconcile costs for each file"
+
+# Rule (a): whether a page that a pass did not see stays visible.
+[[item]]
+key = "M12-53"
+issue = 558
+lane = "connector/web"
+depends = ["M04-15", "M04-22", "M12-48"]
+security_critical = true
+title = "fix(connector/web): a page that a cut pass did not reach is not deleted"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
