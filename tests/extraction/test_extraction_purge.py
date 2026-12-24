@@ -1,5 +1,5 @@
-"""The purge of extraction records and of the results they leave (M12-6 decision 9; criteria 10, 11
-and 13), with the real extract job. Synthetic data only.
+"""The purge of extraction records and of the results they leave (M12-29, criteria 1, 2, 5 and
+6), with the real extract job. Synthetic data only.
 
 A purged item is stood in for by a deleted asset row: its revisions go with it.
 """
