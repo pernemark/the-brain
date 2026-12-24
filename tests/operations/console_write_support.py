@@ -258,6 +258,16 @@ class BlockedCall:
             assert self._go.wait(60)
         return self._real(*args, **kwargs)
 
+    def fail(self) -> None:
+        """The call that is held, or else the next one, ends with an error instead."""
+        real = self._real
+
+        def broken(*_: Any, **__: Any) -> Any:
+            self._real = real
+            raise OSError("synthetic")
+
+        self._real = broken
+
     def release(self) -> None:
         self._go.set()
 

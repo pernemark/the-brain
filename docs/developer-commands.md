@@ -38,6 +38,9 @@ there, and the secrets in `BRAIN_SECRETS_DIR` still work.
   current configuration holds them. No symlink in the directory is followed.
 - The files are not encrypted by the platform; the volume's encryption is the deployment's. Deleting one does not erase the
   medium: revoke a credential by rotating it at its source.
+- **Backup and restore.** Back up the database and this directory together, and restore them together. If you cannot, restore the
+  database, and enter every credential again before you switch a source on. An older database beside a newer directory pairs an old
+  approved address with a newer credential of the same field, and the next sync sends that credential to the old address.
 
 ## Operator token (M13-3)
 
@@ -198,7 +201,8 @@ of its steps and lets the second work at that moment.
 
 | Lock and holder | What is still written, beside the next holder | Ending |
 | --- | --- | --- |
-| Row of the source, `console_credentials` | The credential file, also after the source was changed or removed | Issue #589, and `docs/work/M12-62.md` decision 5 |
+| Row of the source, `console_credentials` | The temporary file of a credential, which no reader reads; the store removes it when its session no longer answers, and nothing is put in place | `test_a_store_that_lost_its_session_before_the_sync_puts_nothing_in_place`, `test_a_store_on_a_frozen_path_puts_nothing_in_place`, `test_an_answer_that_was_held_up_on_its_way_is_an_old_one` |
+| The same, when the session ends during the rename, or within the last second before it | The credential file. The console refuses an edit and an approval until then; the command and another console process do not, and the next job can then send it to the new address | `test_edit_and_approval_wait_for_a_store_that_hangs_in_its_rename`; the rest accepted, `docs/work/M13-6.md`, amendment of M12-62 |
 | Run lock of the purge, `purge._alone` | The rest of the run: its steps have connections and locks of their own. It leaves no record of itself (exit 1) | `test_two_purges_at_once_purge_what_one_does` |
 | Row of a blob, `content_purge` | One delete; a `put` of the same bytes at that moment can lose its object | Accepted, `docs/work/M12-29.md` decision 4 |
 | Index lock and lock of the source: index job, `reindex`, the purge's documents | The requests of one bulk call, over newer documents | Issue #622 |
@@ -212,7 +216,8 @@ of its steps and lets the second work at that moment.
 | Checkpoint row: the purge's mirrors, and a sync's batch that then fails | The mirror of a repository that is there is gone, until the next sync. Until the code index job after it the repository can be missing from the code search, and a file deleted at the source before that sync stays visible until the next reconcile | Accepted (3), `test_a_late_removal_takes_a_mirror_until_the_next_sync` |
 | Checkpoint row, a failed sync or reconcile | `error` evidence, on a new connection: the item is hidden until its next permission read | Accepted (4) |
 
-"Accepted (n)" is point n of the amendment in `docs/work/M12-63.md`. The tests are the three files `test_lost_locks.py` in `tests/core/`, `tests/operations/` and `tests/search/`.
+"Accepted (n)" is point n of the amendment in `docs/work/M12-63.md`. The tests are the three files `test_lost_locks.py` in `tests/core/`, `tests/operations/` and `tests/search/`, and for the console
+`tests/operations/test_console_store_under_way.py`.
 
 ## Content store
 
@@ -1316,6 +1321,12 @@ The console process ("Operator console", above) serves these routes: `create_ope
   meanwhile (409 `credential_entry_off`). Restarting the console ends it ("A store that hangs at a stop", above). If the connection dies
   in that moment, or the volume is a network file system, a file can appear after a removal; nothing can read it, and repeating the
   `DELETE` removes it.
+- **A database session that is lost while a credential is written** (M12-62) does not free the source for a change in the console: an
+  edit and an approval of it are 503 until the store has ended; `disable`, `DELETE`, a sync and the reads work. A store whose session
+  was lost before the file was put in place stores nothing and is 409 `credential_entry_off`: store the credential again. The command
+  below and another console process do not know of the store. So do not change and approve a source with the command while a store of
+  its credential hangs: the credential typed for the old address could then be stored for the new one, and the next sync sends it there.
+  On a dead path to the database a store can wait for minutes before it learns that its session is gone; restarting the console ends it.
 - **A changed source and its credential.** Storing a credential removes an approval that is for other settings, also when the store
   then fails: approve again. A running job, or a test, that started before the change keeps the old address and reads the file when
   it needs it, so it can send the new credential to the old address. If you do not trust the old address, wait until the run has ended.
@@ -1672,7 +1683,8 @@ docker compose down -v                           # stop and delete the stack's d
     console starts and answers 403. `source-credentials-init` gives the volume below to `${BRAIN_UID}:0` with
     mode 2770 and exits 1 when the mount point is a link or not a directory, and then neither `console` nor `worker` starts.
   - **The volume `source-credentials`** (`/data/source-credentials`, `BRAIN_SOURCE_SECRETS_DIR`) holds the credentials typed in the console: read-write in
-    `console`, read-only in `worker`, in no other service. They are not encrypted, and `docker compose down -v` deletes them.
+    `console`, read-only in `worker`, in no other service. They are not encrypted, and `docker compose down -v` deletes them. Back it
+    up and restore it together with the database ("Entered source credentials", "Backup and restore").
   - **The healthcheck is liveness only** (`GET /healthz`). `console` is healthy also with a missing token, a locked-out operator, no
     database or an unusable volume: each request answers for that with 401, 403 or 503.
   - **Rotate the token.** The container keeps the old file, and the old token works, until it is restarted:
