@@ -4,6 +4,11 @@ The password comes only from the secret file ``database_password`` (``read_secre
 to the driver as a keyword argument, never placed in a URL, an environment variable, a log line, a
 ``repr`` or an exception message. A failed connection raises :class:`DatabaseUnavailable`, which
 names no host, user or password.
+
+A connection goes back to the pool in a task of its own, which a cancellation of the run does not
+reach (M12-64). ``psycopg_pool`` puts it back under a lock of its own, and a cancellation that meets
+the wait for that lock leaves the connection in no list, while the pool goes on counting it. So the
+pool's ``connection()`` is not used.
 """
 
 from __future__ import annotations
@@ -14,12 +19,15 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import psycopg
+from psycopg.pq import TransactionStatus
 from psycopg_pool import AsyncConnectionPool
 
 from brain.config import Settings, read_secret
 
 DATABASE_SECRET = "database_password"
 CHECK_TIMEOUT_SECONDS = 3.0
+RETURN_TIMEOUT_SECONDS = 5.0
+"""How long ``close`` waits for connections on their way back: what the pool gives its workers."""
 
 
 class DatabaseUnavailable(Exception):
@@ -51,6 +59,7 @@ class Database:
             timeout=settings.database_connect_timeout,
             open=False,
         )
+        self._returning: set[asyncio.Task[None]] = set()
 
     def __repr__(self) -> str:
         return "<Database>"
@@ -59,13 +68,45 @@ class Database:
         await self._pool.open()
 
     async def close(self) -> None:
+        """Wait for the connections on their way back, then close the pool."""
+        try:
+            async with asyncio.timeout(RETURN_TIMEOUT_SECONDS):
+                while self._returning:
+                    await asyncio.wait(self._returning)
+        except TimeoutError:
+            late = list(self._returning)
+            for task in late:
+                task.cancel()
+            await asyncio.gather(*late, return_exceptions=True)
         await self._pool.close()
 
     @asynccontextmanager
     async def connection(self) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
         """A pooled connection; its transaction commits on success and rolls back on error."""
-        async with self._pool.connection() as conn:
-            yield conn
+        conn = await self._pool.getconn()
+        try:
+            async with conn:
+                yield conn
+        finally:
+            await self._give_back(conn)
+
+    async def _give_back(self, conn: psycopg.AsyncConnection[Any]) -> None:
+        """Wait until ``conn`` is back. A cancellation ends the wait, not the giving back."""
+        task = asyncio.create_task(self._put_back(conn))
+        self._returning.add(task)
+        task.add_done_callback(self._returning.discard)
+        await asyncio.shield(task)
+
+    async def _put_back(self, conn: psycopg.AsyncConnection[Any]) -> None:
+        try:
+            if conn.info.transaction_status != TransactionStatus.IDLE:
+                # ``putconn`` would send a ``ROLLBACK``, which nothing here could cut on a
+                # frozen path. Closing asks the server nothing, and the pool replaces it.
+                await conn.close()
+            await self._pool.putconn(conn)
+        except asyncio.CancelledError:  # ``close`` has waited long enough
+            await conn.close()
+            raise
 
 
 async def ping(settings: Settings) -> bool:
