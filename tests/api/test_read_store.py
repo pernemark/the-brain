@@ -43,6 +43,7 @@ from tests.extraction.adapter_support import Turns
 
 pytestmark = pytest.mark.anyio
 
+HOLD_BOUND = 60.0  # seconds, of the tests that move the clock on
 MARGIN = 3.0  # seconds a loaded machine may take beyond a wait
 
 
@@ -216,6 +217,20 @@ async def until(condition: Any) -> None:
             await asyncio.sleep(0)
 
 
+class Clock:
+    """The running loop's own clock, which a test can move on. So a hold bound passes when the
+    reads are where the test wants them, not when a slow machine lets it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.ahead = 0.0
+        loop = asyncio.get_running_loop()
+        real = loop.time
+        monkeypatch.setattr(loop, "time", lambda: real() + self.ahead)
+
+    def pass_hold_bound(self) -> None:
+        self.ahead += HOLD_BOUND + 1
+
+
 async def test_two_reads_at_a_time_hold_a_connection_and_a_third_does_not(db_url: str) -> None:
     async with held(db_url, api_run_timeout_seconds=8) as (w, item):
         assert w.store.gate is not None
@@ -239,18 +254,31 @@ async def test_two_reads_at_a_time_hold_a_connection_and_a_third_does_not(db_url
         assert w.store.peak == READS_MAX
 
 
-async def test_requests_left_behind_still_count(db_url: str) -> None:
+async def test_requests_left_behind_still_count(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """7: a run that ends at its hold bound gives its connection back; its request to the store
     holds a thread until it has ended, and no more than two do."""
-    async with held(db_url) as (w, item):
+    async with held(db_url, api_run_timeout_seconds=HOLD_BOUND) as (w, item):
         assert w.store.gate is not None
-        w.reads.configure(run_timeout=0.5)
-        for _ in range(3):
-            answers = await asyncio.gather(*(w.get(item.asset) for _ in range(READS_MAX)))
+        clock = Clock(monkeypatch)
+        asked: list[str] = []
+        get = ReadOnlyStore.get
+
+        async def noted(self: ReadOnlyStore, key: str, /) -> bytes:
+            asked.append(key)
+            return await get(self, key)
+
+        monkeypatch.setattr(ReadOnlyStore, "get", noted)
+        for turn in range(1, 4):
+            running = [asyncio.create_task(w.get(item.asset)) for _ in range(READS_MAX)]
+            reached = turn * READS_MAX
+            await until(lambda want=reached: len(asked) == want and w.store.inside == READS_MAX)
+            clock.pass_hold_bound()
+            answers = await asyncio.gather(*running)
             assert [one.status_code for one in answers] == [503] * READS_MAX
             assert w.factory.open == 0
             assert (w.store.inside, len(w.store.gets)) == (READS_MAX, READS_MAX)
-        w.reads.configure(run_timeout=10.0)
         w.store.gate.set()
         assert (await w.body(item))["status"] == "ok"
         assert w.store.peak == READS_MAX
@@ -365,22 +393,22 @@ async def test_a_read_that_left_keeps_its_turn_until_its_thread_ends(
 async def test_a_wait_for_the_turn_ends_at_the_hold_bound(
     db_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async with item_world(db_url) as w:
+    async with item_world(db_url, api_run_timeout_seconds=HOLD_BOUND) as w:
         item = await one_document(w)
         decoding = Decoding(monkeypatch)
-        w.reads.configure(run_timeout=0.7)
-        first = asyncio.create_task(w.get(item.asset))
+        clock = Clock(monkeypatch)
+        running = [asyncio.create_task(w.get(item.asset)) for _ in range(2)]
         try:
-            await until(lambda: decoding.started == 1)
-            second = await w.get(item.asset)
-            assert (second.status_code, second.content) == (503, UNAVAILABLE_BODY)
-            assert raw(await first) == raw(second)
-            assert (decoding.started, w.factory.open) == (1, 0)
+            await until(lambda: decoding.started == 1 and len(w.store.gets) == 2)
+            await until(lambda: w.store.inside == 0)  # one decodes, the other waits for its turn
+            clock.pass_hold_bound()
+            for response in await asyncio.gather(*running):
+                assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
+            assert (decoding.started, decoding.inside, w.factory.open) == (1, 1, 0)
         finally:
             decoding.release.set()
-        w.reads.configure(run_timeout=10.0)
         assert (await w.body(item))["status"] == "ok"
-        assert decoding.peak == 1
+        assert (decoding.started, decoding.peak) == (2, 1)
 
 
 async def test_a_revocation_during_a_read_shows_in_the_next(db_url: str) -> None:

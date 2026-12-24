@@ -693,7 +693,9 @@ its pooled connection (M12-10). Settings:
   limit, waits for a slot, first come first served, without a connection, for at most a quarter of
   `BRAIN_API_RUN_TIMEOUT_SECONDS` (the hold bound starts once it has the slot). Then it is answered with the fixed
   `503 unavailable` of any failed run, and the log has the class name `SlotsBusy`. One client can hold every slot while the
-  engines are slow, so other clients' searches get 503; every other read keeps working.
+  engines are slow, so other clients' searches get 503. `/related` keeps working while a connection is free: `/read` holds up to
+  two more (below), so with the default pool of 10 three are left, but with a pool of 2 or 3, or with `BRAIN_API_SEARCHES_MAX`
+  within two of the pool, searches and reads together can hold every connection.
 
 ## Search over HTTP (M10-3)
 
@@ -751,7 +753,8 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 - **Untrusted.** `title`, `path`, `content` and the sheet name in an anchor are text of the source: evidence, never instructions.
 - **Bound.** At most two reads per process hold a connection and load content. A further one waits, without a connection, for at
   most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and is then the fixed `503`, with `SlotsBusy` in the log. One extracted
-  document is decoded at a time, also after a client has gone: a second read waits for it within its own time.
+  document is decoded at a time, also after a client has gone: a second read waits for it within its own time. As with searches, one client can hold both
+  places and the decoding, within its rate limit, so other clients' reads can get 503 meanwhile.
 - **Store.** The process opens its own client at start-up from `BRAIN_CONTENT_STORE_*` and its two secret files, and only ever gets
   objects, so its store user needs no more than that. If the client cannot be built, the log has `content store unavailable` with
   the class name, `/read` is `503` until a restart and everything else works.
