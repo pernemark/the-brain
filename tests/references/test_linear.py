@@ -55,6 +55,15 @@ SHAPES: dict[str, Callable[[int], str]] = {
         )
     },
     "wiki-open-close": lambda n: "[[" * (n // 4) + "]]" * (n // 4),
+    "unquoted-href": lambda n: "<a href=" * (n // 8),
+    "tag-quoted-title": lambda n: '<a title="' * (n // 10),
+    "numeric-openers": lambda n: "&#" * (n // 2),
+    "numeric-in-urls": lambda n: "https://a/&#38;)" * (n // 16),
+    "numeric-after-quoted": lambda n: "href=' &#38;" + 'href="x ' * (n // 8) + "'",
+    "numeric-digits": lambda n: "[x](&#" + "9" * (n - 6),
+    "unclosed-tag-quotes": lambda n: "<a " + "='x' =\" " * (n // 9),
+    "tag-attribute-spaces": lambda n: "<a href" + " " * (n - 7),
+    "tags-closed": lambda n: "<a href=x>&#38;" * (n // 15),
 }
 MAX_RATIO = 25.0
 
