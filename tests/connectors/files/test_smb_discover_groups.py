@@ -15,7 +15,7 @@ import pytest
 from brain.connectors.files import FileShareConnector, smb_backend
 from brain.connectors.files import groups as grouping
 from brain.connectors.files import smb_wire as w
-from brain.connectors.files.backend import open_backend
+from brain.connectors.files.backend import Vanished, open_backend
 from brain.connectors.files.errors import ListingFailed
 from brain.connectors.files.smb_facts import Facts
 from brain.connectors.files.smb_paths import ATTRIBUTES, READ, Paths, record_root
@@ -184,6 +184,42 @@ async def test_a_file_that_fails_in_a_group(
         assert found["d/b"].status == "available"
         assert str(marker).startswith(f"meta:{len(CONTENT)}:{entry.st_mtime_ns // 100}")
     assert groups.confirmed == [race != "vanishes"]
+
+
+async def test_a_file_rewritten_during_its_read_in_a_group(area: Area, groups: Groups) -> None:
+    """No directory moves, so the group is confirmed: only the file's third open tells."""
+    path = area.root / "d" / "b"
+    os.utime(path, ns=(10**18, 10**18))  # an old mtime: the rewrite below changes it
+    opened: list[bool] = []
+    done: list[bool] = []
+
+    def rewrite(name: str, args: tuple[object, ...]) -> None:
+        if name == "create" and args[1] == READ:
+            opened[:] = [str(args[0]).endswith("\\d\\b")]
+        if name == "read" and opened == [True] and not done:
+            done.append(True)
+            with open(path, "r+b") as file:
+                file.write(CONTENT[::-1])
+
+    groups.wires.hooks.append(rewrite)
+    result = await _discover(area)
+    assert done == [True]
+    assert groups.confirmed == [True]
+    assert _paths(result) == [name for name in FILES if name != "d/b"]
+
+
+async def test_a_file_exchanged_before_it_is_read_in_a_group(area: Area, groups: Groups) -> None:
+    """Between its first open and the one it is read from: refused by its id, before a read."""
+    number = smb_support.inode(area.root / "d" / "a")
+    groups.when("\\d\\a", READ, lambda: os.rename(area.root / "d" / "b", area.root / "d" / "a"))
+    async with open_backend(_source(area)) as backend:
+        await backend.begin_group()
+        with pytest.raises(Vanished):
+            await backend.read_file(("d", "a"), number, 1000)
+        with pytest.raises(Vanished):  # and by its first open
+            await backend.read_file(("d", "a"), number, 1000)
+        assert not [name for name, _ in groups.wires.log() if name == "read"]
+        assert not await backend.end_group()
 
 
 @pytest.mark.parametrize(
