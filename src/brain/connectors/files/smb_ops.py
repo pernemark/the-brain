@@ -13,17 +13,18 @@ and 8); each blocks the calling thread and closes every handle it opened.
   ``FILE_READ_DATA`` and checks that handle again before the first read; it reads in requests of
   at most ``min(max_read_size, READ_CHUNK)`` and at most ``max_bytes + 1`` bytes, compares size
   and times before the read with those of a third checked open after it (a server may answer
-  from the facts it took at open time), and re-checks the chain.
+  from the facts it took at open time), and re-checks the chain. The three opens and their checks
+  are the same in a group and outside one.
 - ``access`` and ``root_access`` read each node on its own checked handle: basic information,
   the descriptor (owner, group, DACL; never the SACL), basic information again. What moved during
   its read is ``Vanished``; a directory only when it moved in each of ``smb_facts.MAX_READS`` reads
   (``docs/work/M12-43.md``).
 - ``stat_path`` lists the parent with the name as the pattern and keeps the exact match, so the
   entry is the one a listing gives, and never opens a link.
-- In a group (``facts``, ``docs/work/M04-25.md``) ``access`` and ``stat_path`` take the directories
-  above the file from ``smb_facts.Facts`` and leave the re-check to its confirmation; the file
-  itself, and the listing of its parent, are opened and checked every time. The other steps never
-  use it.
+- In a group (``facts``, ``docs/work/M04-25.md``, ``docs/work/M12-71.md``) ``access``,
+  ``stat_path`` and ``read_file`` take the directories above the file from ``smb_facts.Facts`` and
+  leave the re-check to its confirmation; the file itself, and the listing of its parent, are
+  opened and checked every time. The other steps never use it.
 """
 
 from __future__ import annotations
@@ -181,10 +182,17 @@ def _content(paths: Paths, handle: bytes, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
-def read_file(paths: Paths, below: tuple[str, ...], file_id: int, max_bytes: int) -> FileRead:
+def read_file(
+    paths: Paths, below: tuple[str, ...], file_id: int, max_bytes: int, facts: Facts | None = None
+) -> FileRead:
     if not below:
         raise Vanished()
-    ids = paths.chain(below[:-1])
+    parent = below[:-1]
+    ids: list[int] | None = None
+    if facts is not None:
+        facts.parent_id(parent)
+    else:
+        ids = paths.chain(parent)
     close_quietly(paths.wire, paths.open(below, "file", ATTRIBUTES, file_id).handle)
     handle = paths.open(below, "file", READ, file_id)
     try:
@@ -203,7 +211,8 @@ def read_file(paths: Paths, below: tuple[str, ...], file_id: int, max_bytes: int
         close_quietly(paths.wire, again.handle)
     if before != after or size != end or len(content) != size:
         raise Vanished()  # changed during the read
-    paths.recheck(below[:-1], ids)
+    if ids is not None:
+        paths.recheck(parent, ids)
     mtime, ctime = names.filetime_ns(after.last_write), names.filetime_ns(after.change)
     if mtime is None or ctime is None:
         raise Vanished()

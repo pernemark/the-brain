@@ -25,7 +25,8 @@ nothing but the engine's note.
 
 A page ends incomplete with ``page_size`` changes, or after :data:`VISIT_BUDGET` visited entries
 or known items, or :data:`HASH_BUDGET` bytes hashed (always after at least one), with the cursor at
-its last visited entry or known item.
+its last visited entry or known item. ``discover`` bounds its groups by the same
+:data:`HASH_BUDGET` (``docs/work/M12-71.md`` decision 4; ``connector`` hands it on).
 """
 
 from __future__ import annotations

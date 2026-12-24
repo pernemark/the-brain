@@ -12,6 +12,12 @@ reaches is listed, each with collection ``share``, a path and a revision:
 Each external id is listed once: a hard link under the first path in walk order (decision 2), and
 for ids that collide across volumes an ``available`` entry wins over a ``skipped`` one.
 
+Files are read in groups (``groups``, ``docs/work/M12-71.md`` decisions 3, 4 and 7): at most
+``groups.SIZE`` visits of the walk, and files of together at most the page's hash budget by their
+listed sizes (one larger file is a group of its own). A group's items join the listing only when
+the group is confirmed; the walk's own listings are made between the groups. So a file can wait
+for its read until its group is full; one that is gone by then is left out, as before.
+
 Before the walk the root guard runs (``root_guard``, ``docs/work/M04-8.md`` decision 6): an empty or
 untrusted root while the source's known items hold a live item fails the call, so reconcile
 deletes nothing; a view that cannot answer fails it too.
@@ -22,9 +28,10 @@ The result is ``partial`` when the walk left out entries of an unknown number
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
 
-from brain.connectors.files import links_policy, names_policy, root_guard, scan_calc
+from brain.connectors.files import groups, links_policy, names_policy, root_guard, scan_calc
 from brain.connectors.files.backend import ShareBackend
 from brain.connectors.files.config_policy import ShareConfig
 from brain.connectors.files.scan import assess
@@ -67,19 +74,66 @@ async def _discovered(
     return _item(visit, path, assessed.revision, None)
 
 
+def _to_read(config: ShareConfig, max_bytes: int, visit: Visit) -> int:
+    """The bytes :func:`_discovered` will read for ``visit``, by its listed size."""
+    entry = visit.entry
+    if entry.kind != "file" or scan_calc.file_reason(entry) is not None or entry.size > max_bytes:
+        return 0
+    if names_policy.join(visit.segments) is None:
+        return 0
+    return 0 if links_policy.link(config.base_url, visit.segments) is None else entry.size
+
+
+async def _grouped(
+    visits: AsyncIterator[Visit], config: ShareConfig, max_bytes: int, hash_budget: int
+) -> AsyncGenerator[list[Visit]]:
+    """``visits`` in order, in groups of the bounds above; no group is empty."""
+    group: list[Visit] = []
+    size = 0
+    async for visit in visits:
+        more = _to_read(config, max_bytes, visit)
+        if size and size + more > hash_budget:
+            yield group
+            group, size = [], 0
+        group.append(visit)
+        size += more
+        if len(group) >= groups.SIZE or size >= hash_budget:
+            yield group
+            group, size = [], 0
+    if group:
+        yield group
+
+
+async def _items(
+    backend: ShareBackend, config: ShareConfig, max_bytes: int, visits: list[Visit]
+) -> list[DiscoveredItem]:
+    """The items of one group, read again when it is not confirmed."""
+
+    async def attempt() -> list[DiscoveredItem]:
+        found = [await _discovered(backend, config, max_bytes, visit) for visit in visits]
+        return [item for item in found if item is not None]
+
+    return await groups.run(backend, attempt)
+
+
 async def discover(
-    backend: ShareBackend, config: ShareConfig, max_bytes: int, known: KnownItems
+    backend: ShareBackend,
+    config: ShareConfig,
+    max_bytes: int,
+    known: KnownItems,
+    hash_budget: int,
 ) -> Discovery:
     await root_guard.check(backend, known)
     items: dict[str, DiscoveredItem] = {}
     stats = WalkStats()
-    async with aclosing(walk(backend, (), stats)) as visits:
-        async for visit in visits:
-            item = await _discovered(backend, config, max_bytes, visit)
-            if item is None:
-                continue
-            listed = items.get(item.ref.external_id)
-            if listed is None or (listed.status == "skipped" and item.status == "available"):
-                items[item.ref.external_id] = item
+    async with (
+        aclosing(walk(backend, (), stats)) as visits,
+        aclosing(_grouped(visits, config, max_bytes, hash_budget)) as grouped,
+    ):
+        async for group in grouped:
+            for item in await _items(backend, config, max_bytes, group):
+                listed = items.get(item.ref.external_id)
+                if listed is None or (listed.status == "skipped" and item.status == "available"):
+                    items[item.ref.external_id] = item
     collection = DiscoveredCollection(COLLECTION_ID, config.name)
     return Discovery([collection], list(items.values()), partial=stats.partial)

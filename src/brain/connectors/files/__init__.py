@@ -100,14 +100,15 @@ The SMB backend (``docs/work/M04-20.md``; ``smb_backend``, ``smb_ops``, ``smb_pa
   again after the use; the library's own symbolic-link redirect is off. A junction the
   server follows and names, a swap or a link is ``Vanished``. A file the server lists under
   another name than its own (Samba's alias for ``CON`` or ``a:b``) is ``skipped``.
-  In a pass (``docs/work/M04-25.md``) the walk and the sweep take their files in groups of at most
-  250 (``groups``). Within a group ``access`` and ``stat_path`` check each directory above their
-  files once and keep its id, ``ChangeTime`` and attributes (``smb_facts``). After the last file
-  every such directory is opened again with all checks and must be as it was; the ``ChangeTime``
-  also shows a swap that was undone. Only then does anything of the group count: otherwise its
-  result is dropped and the files are done again one by one, each with its own re-check. Nothing
-  is kept after a group, and ``read_file``, ``list_directory``, ``root_access``, ``permissions``
-  and ``fetch`` never use it.
+  ``discover`` (``docs/work/M12-71.md``) and the walk and the sweep of a pass
+  (``docs/work/M04-25.md``) take their files in groups of at most 250 (``groups``). Within a group
+  ``access``, ``stat_path`` and ``read_file`` check each directory above their files once and keep
+  its id, ``ChangeTime`` and attributes (``smb_facts``); the file itself is opened and checked
+  every time. After the last file every such directory is opened again with all checks and must be
+  as it was; the ``ChangeTime`` also shows a swap that was undone. Only then does anything of the
+  group count, a revision included: otherwise its result is dropped and the files are done again
+  one by one, each with its own re-check. Nothing is kept after a group. ``list_directory`` and
+  ``root_access`` never use it, and ``permissions`` and ``fetch`` begin none.
 - *Windows servers are not verified.* The name check, which refuses a junction the server follows
   on the way to a file, is shown against a test seam and not against a Windows server. Until a
   recorded test against one shows that it holds, a share on a Windows server must hold no junction

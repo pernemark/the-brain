@@ -52,7 +52,7 @@ class FileShareConnector:
         config = config_policy.parse(source.config)
         async with open_backend(source) as backend:
             return await listing.discover(
-                backend, config, source.limits.max_item_bytes, source.known
+                backend, config, source.limits.max_item_bytes, source.known, passes.HASH_BUDGET
             )
 
     async def changes(self, source: Source, checkpoint: Checkpoint | None) -> ChangeBatch:

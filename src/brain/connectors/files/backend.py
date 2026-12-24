@@ -181,9 +181,10 @@ class ShareBackend(Protocol):
         ...
 
     async def begin_group(self) -> None:
-        """Begin a group of files (``groups``, ``docs/work/M04-25.md``): until it ends, ``access``
-        and ``stat_path`` may take the directories above a file from an earlier read of the group,
-        and nothing they return counts until the group is confirmed. No other call uses it."""
+        """Begin a group of files (``groups``, ``docs/work/M04-25.md``): until it ends, ``access``,
+        ``stat_path`` and ``read_file`` may take the directories above a file from an earlier read
+        of the group, and nothing they return counts until the group is confirmed. No other call
+        uses it."""
         ...
 
     async def end_group(self, confirm: bool = True) -> bool:
