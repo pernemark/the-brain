@@ -1164,7 +1164,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **A pasted credential** under a `*_ref` key has the form of a name when it holds only letters, digits, `_`, `.` and `-`. Adding or
   editing a source, by the command below too, refuses a name that looks like a credential (M12-40): over 64 characters; a part
   between `_`, `.` and `-` of 16 or more characters that are not letters of one case; 20 or more characters with a lower-case letter,
-  an upper-case letter and a digit; or a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
+  an upper-case letter and a digit; or a UUID anywhere in the name (M12-54), as in a token that is a short prefix and a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
   joined by `_`: a name such as `confluenceProductionToken` is refused too. **A limit:** a short token, a password made of words, a
   token of letters of one case and a token cut into short parts are still taken for a name, and operators see them. One that was stored before stays visible until
   the settings are edited, and an edit that keeps it is refused. Replace it, and rotate the credential at its source.
