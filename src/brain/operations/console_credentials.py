@@ -15,15 +15,28 @@ one that ends late could put a file back after a removal. So step 3 runs in a ta
 keeps. A request whose time is up, or that is cancelled, leaves it alone once the thread has
 started; the transaction, its lock and its connection then stay until the thread ends. Before that
 the task is cancelled.
+
+**The lock can go first**, with the database session, while the volume hangs
+(``docs/work/M12-62.md``). Two rules keep the credential from an address it was not typed for:
+
+- the file is put in place in two steps. The value is written and synced under a temporary name.
+  Then the connection that holds the lock is asked, and only while its answer is fresh is the file
+  renamed. A session that has ended does not answer: the temporary file is removed;
+- for a hang in the rename itself this object remembers the source from the moment the task is
+  made until its last file operation has ended, and ``ConsoleWrites`` refuses an edit and an
+  approval of it. It forgets the source before the commit: an edit that waited for the lock of an
+  ordinary store goes on.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable, Collection
 from datetime import datetime
 from typing import Final
+from uuid import UUID
 
 from brain.config import Settings
 from brain.core.catalog import secret_bindings
@@ -33,6 +46,7 @@ from brain.core.connector_source import referenced_secrets
 from brain.core.secret_binding_policy import config_digest, is_current
 from brain.core.secret_refs import Secret
 from brain.core.source_secret_names_policy import source_secret_name
+from brain.core.source_secrets import Written
 from brain.operations.console_actions import Actions, Answer, Ask, Done
 from brain.operations.console_body_policy import CHANGED, ENTRY_OFF, NO_ENTRY, REFERENCES, VALUE
 from brain.operations.console_reads import CredentialDirectory
@@ -45,8 +59,24 @@ NOT_KNOWN: Final = "The credential may not have been stored. Store it again."
 UNREFERENCED: Final = "The settings name no such credential."
 # The transaction waits for a file operation, however long that takes.
 _KEEP_OPEN: Final = b"SET LOCAL idle_in_transaction_session_timeout = 0"
+# Asked of the session that holds the row lock: it answers only while its transaction is open.
+_STILL_LOCKED: Final = b"SELECT 1"
+# How old its answer may be when the rename has its turn, and how many answers are waited for:
+# another source's operation can hold the one thread meanwhile.
+ANSWER_SECONDS: Final = 1.0
+ANSWERS: Final = 3
 
 _log = logging.getLogger("brain.operations.console")
+
+
+class AnswersTooOld(Exception):
+    """The rename never had its turn soon enough after an answer. Fixed text."""
+
+
+def _fresh() -> Callable[[], bool]:
+    """Says, from any thread, whether this call was at most ``ANSWER_SECONDS`` ago."""
+    answered = time.monotonic()
+    return lambda: time.monotonic() - answered <= ANSWER_SECONDS
 
 
 class ConsoleCredentials(Actions):
@@ -60,6 +90,11 @@ class ConsoleCredentials(Actions):
     ) -> None:
         super().__init__(settings, reads, connector_types, clock, directory)
         self._kept: set[asyncio.Task[Done]] = set()
+        self._under_way: dict[object, UUID] = {}  # one entry for each store
+
+    def under_way(self, source_id: UUID) -> bool:
+        """True while a store of the source may still put a file in place, or remove one."""
+        return source_id in self._under_way.values()
 
     async def credential(self, ask: Ask) -> Answer:
         value: Secret = ask.body[VALUE]
@@ -108,25 +143,16 @@ class ConsoleCredentials(Actions):
         begun = asyncio.Event()
 
         async def action(conn: Connection) -> Done:
-            row, field = await self._named(conn, ask)
-            if await self._approved_for_others(conn, row):
-                raise Refused(CHANGED, CHANGED)
-            done = await self.done(conn, row.id)
-            await conn.execute(_KEEP_OPEN)
-            refused = None
             try:
-                await self.directory.store(row.id, field, value, begun.set)
-            except InvalidInput as error:  # fixed text about the value
-                refused = Refused(INVALID, str(error), field=VALUE)
-            except Exception:
-                refused = Refused(ENTRY_OFF, NOT_KNOWN)
-            if refused is not None:
-                raise refused
-            return done
+                return await self._file(conn, ask, value, begun.set)
+            finally:  # nothing of this store reaches the directory any more; the lock is still held
+                self._under_way.pop(begun, None)
 
+        self._under_way[begun] = ask.id
         task = asyncio.create_task(self.write(ask, action, Budget(None)))
         self._kept.add(task)
         task.add_done_callback(self._ended)
+        task.add_done_callback(lambda _: self._under_way.pop(begun, None))  # it never got there
         try:
             async with ask.budget.spend():
                 await asyncio.wait({task})  # never cancels the task
@@ -134,6 +160,38 @@ class ConsoleCredentials(Actions):
             if not task.done() and not begun.is_set():
                 task.cancel()
         return task.result()
+
+    async def _file(
+        self, conn: Connection, ask: Ask, value: Secret, begun: Callable[[], None]
+    ) -> Done:
+        """The facts of the answer, and then the file, all under the row lock."""
+        row, field = await self._named(conn, ask)
+        if await self._approved_for_others(conn, row):
+            raise Refused(CHANGED, CHANGED)
+        done = await self.done(conn, row.id)
+        await conn.execute(_KEEP_OPEN)
+        refused = None
+        try:
+            await self._put(conn, await self.directory.write(row.id, field, value, begun))
+        except InvalidInput as error:  # fixed text about the value
+            refused = Refused(INVALID, str(error), field=VALUE)
+        except Exception:
+            refused = Refused(ENTRY_OFF, NOT_KNOWN)
+        if refused is not None:
+            raise refused
+        return done
+
+    async def _put(self, conn: Connection, written: Written) -> None:
+        """Put the file in place while ``conn`` still holds the lock, or remove it and raise."""
+        try:
+            for _ in range(ANSWERS):
+                await conn.execute(_STILL_LOCKED)
+                if await self.directory.put_in_place(written, _fresh()):
+                    return
+            raise AnswersTooOld("the directory was busy after each answer")
+        except Exception:
+            await self.directory.drop(written)
+            raise
 
     def _ended(self, task: asyncio.Task[Done]) -> None:
         self._kept.discard(task)

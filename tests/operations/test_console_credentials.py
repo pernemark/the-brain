@@ -112,9 +112,9 @@ async def test_without_a_usable_directory_nothing_is_stored(
     calls: list[Any] = []
     real = source_secrets.store
 
-    def counted(*args: Any) -> None:
+    def counted(*args: Any) -> Any:
         calls.append(args)
-        real(*args)
+        return real(*args)
 
     monkeypatch.setattr(source_secrets, "store", counted)
     found = await used.refused("PUT", path(source), body(source))
@@ -159,10 +159,10 @@ async def test_an_old_approval_does_not_come_back_when_the_store_does_not_end_we
 ) -> None:
     """The approval goes in a commit of its own. Mutation: removed in the transaction of the
     store, it comes back with that transaction's rollback, and B's credential is read under A."""
-    real = source_secrets.store
+    real = source_secrets.put_in_place
 
     def stores_then_fails(*args: Any) -> None:
-        real(*args)
+        assert real(*args)
         raise source_secrets.SourceSecretsUnavailable("synthetic")
 
     def fails(*_: Any) -> None:
@@ -172,10 +172,10 @@ async def test_an_old_approval_does_not_come_back_when_the_store_does_not_end_we
     for fault in (fails, stores_then_fails):
         await bench.approve(source)
         edited = await bench.edited(source, B)
-        monkeypatch.setattr(source_secrets, "store", fault)
+        monkeypatch.setattr(source_secrets, "put_in_place", fault)
         response = await bench.send("PUT", path(source), body(edited, "for-b-only"))
         assert response.json()["error"]["code"] == "credential_entry_off"
-        monkeypatch.setattr(source_secrets, "store", real)
+        monkeypatch.setattr(source_secrets, "put_in_place", real)
         await bench.edited(edited, A)
         assert (await bench.detail(source))["credential_state"] == "unapproved"
         assert await bench.job_reads(source) is None

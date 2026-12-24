@@ -21,7 +21,9 @@ from brain.core.source_secret_names_policy import source_secret_name, temporary_
 from brain.core.source_secrets import (
     SourceSecretsUnavailable,
     delete_all,
+    drop,
     held,
+    put_in_place,
     store,
     stored_fields,
 )
@@ -374,6 +376,103 @@ def test_readers_beside_a_writer_see_only_whole_values(settings: Settings) -> No
     assert seen
 
 
+# --- M12-62: the two steps ----------------------------------------------------------------------
+
+
+def test_the_first_step_writes_and_syncs_and_puts_nothing_in_place(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    store(settings, SOURCE_A, "token", Secret(OLD))
+    synced: list[int] = []
+    real = os.fsync
+
+    def fsync(descriptor: int) -> None:
+        synced.append(descriptor)
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    with caplog.at_level(logging.DEBUG):
+        written = store(settings, SOURCE_A, "token", Secret(NEW), False)
+        assert caplog.records == []  # nothing is stored yet
+        assert len(synced) == 1
+        assert temporaries(settings) == [written.temporary]
+        assert repr(written) == "<Written>"
+        assert value_of(settings, SOURCE_A, "token") == OLD
+        assert put_in_place(settings, written) is True
+    assert [record.getMessage() for record in caplog.records] == ["source credential stored"]
+    assert value_of(settings, SOURCE_A, "token") == NEW
+    assert temporaries(settings) == []
+
+
+def test_the_second_step_asks_directly_before_the_rename(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    store(settings, SOURCE_A, "token", Secret(OLD))
+    written = store(settings, SOURCE_A, "token", Secret(NEW), False)
+    calls: list[str] = []
+    real_open, real_rename = os.open, os.rename
+
+    def opened(*args: Any, **kwargs: Any) -> int:
+        calls.append("open")
+        return real_open(*args, **kwargs)
+
+    def renamed(*args: Any, **kwargs: Any) -> None:
+        calls.append("rename")
+        real_rename(*args, **kwargs)
+
+    def still(answer: bool) -> Callable[[], bool]:
+        def asked() -> bool:
+            calls.append("asked")
+            return answer
+
+        return asked
+
+    monkeypatch.setattr(os, "open", opened)
+    monkeypatch.setattr(os, "rename", renamed)
+    with caplog.at_level(logging.DEBUG):
+        assert put_in_place(settings, written, still(False)) is False
+    assert calls[-1] == "asked"
+    assert caplog.records == []
+    assert temporaries(settings) == [written.temporary]
+    assert value_of(settings, SOURCE_A, "token") == OLD
+    assert put_in_place(settings, written, still(True)) is True
+    assert calls[calls.index("rename") - 1] == "asked"
+    assert value_of(settings, SOURCE_A, "token") == NEW
+
+
+def test_a_dropped_step_leaves_the_old_value_and_no_temporary_file(settings: Settings) -> None:
+    store(settings, SOURCE_A, "token", Secret(OLD))
+    written = store(settings, SOURCE_A, "token", Secret(NEW), False)
+    other = store(settings, SOURCE_A, "token", Secret(NEW), False)
+    drop(settings, written)
+    assert temporaries(settings) == [other.temporary]  # its own only
+    drop(settings, written)  # there is none any more: no error
+    drop(settings, other)
+    assert temporaries(settings) == []
+    assert value_of(settings, SOURCE_A, "token") == OLD
+    with pytest.raises(SourceSecretsUnavailable):
+        put_in_place(settings, written)
+
+
+def test_a_removal_between_the_steps_takes_the_temporary_file(settings: Settings) -> None:
+    written = store(settings, SOURCE_A, "token", Secret(NEW), False)
+    assert delete_all(settings, SOURCE_A) == 1
+    with pytest.raises(SourceSecretsUnavailable):
+        put_in_place(settings, written)
+    drop(settings, written)
+    assert settings.source_secrets_dir is not None
+    assert os.listdir(settings.source_secrets_dir) == []
+
+
+def test_a_temporary_file_that_cannot_be_removed_is_an_error(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written = store(settings, SOURCE_A, "token", Secret(NEW), False)
+    fail("unlink")(monkeypatch)
+    with pytest.raises(SourceSecretsUnavailable):
+        drop(settings, written)
+
+
 # --- criterion 7: symlinks at the target name ---------------------------------------------------
 
 
@@ -434,11 +533,14 @@ def test_delete_all_removes_only_the_source_s_files(settings: Settings, tmp_path
 def test_delete_all_tries_every_file_and_a_second_call_finishes(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Whichever of the files fails, first or last in the listing, the others go."""
+    """Whichever of the files fails, first or last in the listing, the others go. One is a
+    temporary file, which holds a value too."""
     names = [source_secret_name(SOURCE_A, f"f{number}") for number in range(4)]
+    names.append(temporary_name(SOURCE_A, "0" * 32))
     for stuck in names:
         for number in range(4):
             store(settings, SOURCE_A, f"f{number}", Secret(OLD))
+        leftover(settings, SOURCE_A).write_text("left by a crash")
         real = os.unlink
 
         def broken(
@@ -455,6 +557,19 @@ def test_delete_all_tries_every_file_and_a_second_call_finishes(
         assert settings.source_secrets_dir is not None
         assert os.listdir(settings.source_secrets_dir) == [stuck]
         assert delete_all(settings, SOURCE_A) == 1
+
+
+def test_a_removal_is_logged_although_the_last_flush_fails(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    store(settings, SOURCE_A, "token", Secret(OLD))
+    fail("fsync")(monkeypatch)
+    with caplog.at_level(logging.DEBUG), pytest.raises(SourceSecretsUnavailable):
+        delete_all(settings, SOURCE_A)
+    (record,) = caplog.records
+    assert record.getMessage() == "source credentials removed"
+    counts = {"source_id": str(SOURCE_A), "removed": 1, "left": 0}
+    assert record.__dict__["fields"] == counts
 
 
 def test_a_deleted_credential_is_no_longer_read(settings: Settings) -> None:

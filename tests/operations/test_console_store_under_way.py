@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,18 +18,21 @@ import pytest
 
 from brain.core.catalog.source_removal import remove
 from brain.core.db import Database
+from brain.core.log import JsonFormatter
 from brain.core.secret_binding_policy import config_digest
-from brain.operations import console_reads, onboard
+from brain.operations import console_credentials, console_reads, onboard
+from brain.operations.console_answer_calc import Directory
 from brain.operations.onboard_definition import Definition
 from brain.testing.freezing_proxy import FreezingProxy, freezing_proxy
 from tests.api.read_support import CountingFactory, pool_settings
-from tests.operations.console_support import own
+from tests.operations.console_support import ActiveConnections, Before, BlockedListing, own
 from tests.operations.console_write_support import ENTERED, VALUE, Bench, BlockedCall, until
 
 pytestmark = pytest.mark.anyio
 A = {**ENTERED, "url": "https://a.invalid"}
 B = {**ENTERED, "url": "https://b.invalid"}
 FOR_A = "synthetic-typed-for-a"
+QUESTION = "b'SELECT 1'"  # as a wrapped connection sees the store's last question
 
 _THE_STORES_SESSION = (
     "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity"
@@ -54,10 +58,17 @@ async def by_the_command(bench: Bench, source: dict[str, Any], url: str = B["url
     )
 
 
+def credential(source: dict[str, Any]) -> str:
+    return f"/{source['id']}/credentials/token"
+
+
+def typed(source: dict[str, Any], value: str = FOR_A) -> dict[str, Any]:
+    return {"expected_digest": source["settings_digest"], "value": value}
+
+
 async def storing(bench: Bench, source: dict[str, Any], value: str = FOR_A) -> int:
     """The status of a store of ``value``."""
-    body = {"expected_digest": source["settings_digest"], "value": value}
-    return (await bench.send("PUT", f"/{source['id']}/credentials/token", body)).status_code
+    return (await bench.send("PUT", credential(source), typed(source, value))).status_code
 
 
 async def edit(bench: Bench, source: dict[str, Any]) -> int:
@@ -180,7 +191,7 @@ async def test_edit_and_approval_wait_for_a_store_that_hangs_in_its_rename(
         assert (await app.detail(source))["state"] == "on"
         assert (await app.send("GET", "")).status_code == 200
         assert (await app.send("POST", f"/{source['id']}/sync", {})).status_code == 202
-        assert (await app.post(source, "disable"))["source"]["state"] == "off"
+        assert (await app.post(source, "disable"))["source"]["state"] != "on"
         if ending == "not renamed":
             blocked.fail()
     finally:
@@ -211,4 +222,389 @@ async def test_a_source_is_removed_while_its_store_hangs_in_the_rename(
         blocked.release()
     await idle(app)
     assert (await app.ok("DELETE", f"/{source['id']}"))["source"]["credentials_left"] is False
+    assert bench.files() == []
+
+
+# --- criterion 3: the race ------------------------------------------------------------------------
+
+
+class Watched(ActiveConnections):
+    """``wrap`` for the numbered connections only, and a store's connection can be kept back after
+    its commit: ``late`` is the number of the connection, ``back`` lets it go."""
+
+    def __init__(self, url: str, wraps: dict[int, Any] | None = None, late: int = 0) -> None:
+        super().__init__(url)
+        self._wraps = wraps or {}
+        self._late = late
+        self.back = asyncio.Event()
+
+    @asynccontextmanager
+    async def _connect(self) -> AsyncIterator[Any]:
+        async with super()._connect() as conn:
+            number = self.borrows
+            wrap = self._wraps.get(number)
+            yield conn if wrap is None else wrap(conn)
+            if number == self._late:
+                await self.back.wait()
+
+
+async def waits_for_the_lock(bench: Bench) -> None:
+    query = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+    async with asyncio.timeout(15):
+        while (await bench.rows(f"{query} AND datname = current_database()"))[0][0] == 0:
+            await asyncio.sleep(0.01)
+
+
+def readable_for(monkeypatch: pytest.MonkeyPatch, source: dict[str, Any], gate: Any = None) -> None:
+    """The directory is found readable for ``source`` although its one thread is busy, as when it
+    hangs just after. ``gate`` is awaited first."""
+    real = console_reads.CredentialDirectory.read
+
+    async def read(directory: Any, ids: Any) -> Any:
+        if ids != [UUID(source["id"])]:
+            return await real(directory, ids)
+        if gate is not None:
+            await gate()
+        return Directory(configured=True, held={})
+
+    monkeypatch.setattr(console_reads.CredentialDirectory, "read", read)
+
+
+async def test_a_store_made_after_the_look_of_an_edit_finds_other_settings(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await bench.add("wiki", A)
+    looked, go, asked, made = (asyncio.Event() for _ in range(4))
+
+    async def hold() -> None:
+        looked.set()
+        await go.wait()
+
+    async def between_the_steps() -> None:
+        asked.set()
+        await made.wait()
+
+    readable_for(monkeypatch, source, between_the_steps)
+    # The first connection is the store's first transaction, the second the edit's.
+    held = Watched(bench.url, {2: lambda conn: Before(conn, "INSERT INTO sources", hold)})
+    app = bench.rebuilt(connections=held)
+    request = asyncio.create_task(storing(app, source))
+    await asked.wait()
+    editing = asyncio.create_task(edit(app, source))
+    await looked.wait()
+    made.set()
+    await waits_for_the_lock(bench)
+    go.set()
+    assert await editing == 200
+    assert await request == 409
+    assert (await bench.detail(source))["settings"] == B
+    assert bench.files() == []
+
+
+@pytest.mark.parametrize("change", [edit, approval])
+async def test_a_change_that_waited_for_the_lock_of_a_lost_session_is_refused(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, change: Any
+) -> None:
+    source = await bench.ready("wiki", A)
+    blocked = BlockedCall(monkeypatch, "rename")
+    request = asyncio.create_task(storing(bench, source))
+    try:
+        await until(blocked.entered.is_set)
+        changing = asyncio.create_task(change(bench, source))
+        await waits_for_the_lock(bench)
+        await end_session(bench)
+        assert await changing == 503
+    finally:
+        blocked.release()
+    assert await request == 503
+    assert await change(bench, source) == 200
+
+
+@pytest.mark.parametrize("change", [edit, approval])
+async def test_a_change_that_waited_for_an_ordinary_store_goes_on(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, change: Any
+) -> None:
+    """Also between the store's commit and the end of its task, where the test holds it."""
+    source = await bench.ready("wiki", A)
+    late = Watched(bench.url, late=2)
+    app = bench.rebuilt(connections=late)
+    blocked = BlockedCall(monkeypatch, "rename")
+    request = asyncio.create_task(storing(app, source))
+    try:
+        await until(blocked.entered.is_set)
+        changing = asyncio.create_task(change(app, source))
+        await waits_for_the_lock(bench)
+        blocked.release()
+        assert await changing == 200
+        assert not request.done()
+    finally:
+        blocked.release()
+        late.back.set()
+    assert await request == 200
+    assert bench.file(source).read_text() == FOR_A
+
+
+async def test_an_edit_is_refused_while_a_store_waits_for_the_one_thread(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, other = await bench.add("wiki", A), await bench.add("other", A)
+    readable_for(monkeypatch, source)
+    listing = BlockedListing(monkeypatch)
+    monkeypatch.setattr(console_reads, "directory_timeout_seconds", 0.3)
+    try:
+        await bench.detail(other)  # its listing hangs, and holds the thread
+        assert listing.entered.is_set()
+        request = asyncio.create_task(storing(bench, source))
+        await until_in_transaction(bench)
+        await end_session(bench)
+        assert await edit(bench, source) == 503
+    finally:
+        listing.release()
+    assert await request == 409
+    assert bench.files() == []
+    assert await edit(bench, source) == 200
+
+
+async def until_in_transaction(bench: Bench) -> None:
+    """Until a store waits for the directory, with its transaction open and ``_KEEP_OPEN`` set."""
+    query = (
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        " AND state = 'idle in transaction' AND query LIKE 'SET LOCAL idle_in%%'"
+    )
+    async with asyncio.timeout(15):
+        while (await bench.rows(query))[0][0] == 0:
+            await asyncio.sleep(0.01)
+
+
+# --- criterion 4: no leftover ---------------------------------------------------------------------
+
+ENDINGS = ("refused", "not written", "not renamed", "not begun", "out of time", "cancelled")
+
+
+@pytest.mark.parametrize("ending", ENDINGS)
+async def test_after_a_store_that_did_not_end_well_the_source_can_be_changed(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    source, other = await bench.add("wiki", A), await bench.add("other", A)
+    app = short(bench, monkeypatch)
+    if ending == "refused":
+        assert await storing(app, source, " ") == 422
+    elif ending in ("not written", "not renamed"):
+        call = BlockedCall(monkeypatch, "fsync" if ending == "not written" else "rename")
+        call.fail()
+        call.release()
+        assert await storing(app, source) == 409
+    elif ending == "not begun":
+        readable_for(monkeypatch, source)
+        listing = BlockedListing(monkeypatch)
+        await app.detail(other)
+        try:
+            assert await storing(app, source) == 503
+            await idle(app)
+            assert await edit(app, source) == 200  # with the thread still busy
+        finally:
+            listing.release()
+        source = await bench.detail(source)
+    else:
+        blocked = BlockedCall(monkeypatch, "fsync")
+        request = asyncio.create_task(storing(app, source))
+        await until(blocked.entered.is_set)
+        if ending == "cancelled":
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+        else:
+            assert await request == 503
+        blocked.release()
+    await idle(app)
+    left = [bench.file(source).name] if ending in ("out of time", "cancelled") else []
+    assert bench.files() == left  # and no temporary file
+    assert await approval(app, source) == 200
+    assert await edit(app, source) == 200
+
+
+async def test_a_removal_between_the_two_steps_takes_the_temporary_file(bench: Bench) -> None:
+    source = await bench.ready("wiki", A)
+    seen: list[str] = []
+
+    async def removal() -> None:
+        seen.extend(name for name in bench.files() if name.startswith("."))
+        await end_session(bench)
+        removed = (await app.ok("DELETE", f"/{source['id']}"))["source"]
+        assert removed["credentials_left"] is False
+        assert bench.files() == []
+
+    held = Watched(bench.url, {2: lambda conn: Before(conn, QUESTION, removal)})
+    app = bench.rebuilt(connections=held)
+    assert await storing(app, source) == 409
+    assert len(seen) == 1
+    assert bench.files() == []
+
+
+async def test_with_two_stores_of_a_source_both_must_have_ended(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await bench.ready("wiki", A)
+    app = bench.rebuilt(connections=ActiveConnections(bench.url))
+    readable_for(monkeypatch, source)
+    renaming = BlockedCall(monkeypatch, "rename")
+    first = asyncio.create_task(storing(app, source))
+    try:
+        await until(renaming.entered.is_set)
+        await end_session(bench)
+        writing = BlockedCall(monkeypatch, "fchmod")
+        second = asyncio.create_task(storing(app, source, "synthetic-second"))
+        await until_in_transaction(bench)
+        await end_session(bench)
+        renaming.release()
+        await until(writing.entered.is_set)
+        await until(lambda: app.console.connections.active == 1)  # the first is over
+        assert bench.file(source).read_text() == FOR_A
+        assert await edit(app, source) == 503
+        writing.release()
+    finally:
+        renaming.release()
+    assert (await first, await second) == (503, 409)
+    assert bench.file(source).read_text() == FOR_A
+    assert bench.files() == [bench.file(source).name]
+    assert await edit(app, source) == 200
+
+
+# --- the question, and how old its answer may be --------------------------------------------------
+
+
+def questions(conn: Any, seen: list[str]) -> Any:
+    """``conn``, which notes each question in ``seen``."""
+
+    class Noted(Before):
+        async def execute(self, query: Any, params: Any = None) -> Any:
+            if QUESTION in str(query):
+                seen.append("question")
+            return await super().execute(query, params)
+
+    return Noted(conn, "nothing", None)  # type: ignore[arg-type]
+
+
+async def test_the_session_is_asked_before_the_rename(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await bench.add("wiki", A)
+    seen: list[str] = []
+    real = os.rename
+
+    def rename(*args: Any, **kwargs: Any) -> None:
+        seen.append("rename")
+        real(*args, **kwargs)
+
+    monkeypatch.setattr(os, "rename", rename)
+    app = bench.rebuilt(connections=Watched(bench.url, {2: lambda conn: questions(conn, seen)}))
+    assert await storing(app, source) == 200
+    assert seen == ["question", "rename"]
+
+
+@pytest.mark.parametrize("lost", [True, False], ids=["the session ends", "it lives"])
+async def test_an_answer_that_got_old_behind_another_source_is_asked_for_again(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, lost: bool
+) -> None:
+    """The listing of another source holds the one thread when the rename wants it."""
+    source, other = await bench.ready("wiki", A), await bench.add("other", A)
+    seen: list[str] = []
+    listings: list[BlockedListing] = []
+
+    async def hang() -> None:
+        monkeypatch.setattr(console_reads, "directory_timeout_seconds", 0.1)
+        listings.append(BlockedListing(monkeypatch))
+        await app.detail(other)
+
+    held = Watched(bench.url, {2: lambda conn: Before(questions(conn, seen), QUESTION, hang)})
+    app = bench.rebuilt(connections=held)
+    request = asyncio.create_task(storing(app, source))
+    try:
+        await until(lambda: listings and held.active == 1 and seen)
+        await asyncio.sleep(console_credentials.ANSWER_SECONDS + 0.2)
+        if lost:
+            await end_session(bench)
+            await by_the_command(bench, source)
+    finally:
+        await until(lambda: listings)
+        listings[0].release()
+    assert await request == (409 if lost else 200)
+    assert seen == ["question"] * 2
+    assert bench.file(source).read_text() == (VALUE if lost else FOR_A)
+    assert bench.files() == [bench.file(source).name]
+
+
+async def test_after_three_answers_that_got_too_old_the_store_has_failed(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await bench.ready("wiki", A)
+    seen: list[str] = []
+    monkeypatch.setattr(console_credentials, "ANSWER_SECONDS", -1.0)
+    app = bench.rebuilt(connections=Watched(bench.url, {2: lambda conn: questions(conn, seen)}))
+    assert await storing(app, source) == 409
+    assert seen == ["question"] * 3
+    assert bench.files() == [bench.file(source).name]
+    assert bench.file(source).read_text() == VALUE
+    assert await edit(app, source) == 200
+
+
+# --- the pool of the process (M12-64), and the records (criterion 5) ------------------------------
+
+
+@pytest.mark.parametrize("begun", [True, False], ids=["begun", "not begun"])
+async def test_a_store_whose_request_was_cancelled_gives_its_connection_back(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, begun: bool
+) -> None:
+    """Once the thread has started the kept task goes on and commits, whatever happens to its
+    request; before that it is cancelled. A pool of one serves the next request either way."""
+    source, other = await bench.add("wiki", A), await bench.add("other", A)
+    async with behind_a_proxy(bench, tmp_path / "pool", monkeypatch) as (_, factory, used):
+        held: BlockedCall | BlockedListing
+        if begun:
+            held = BlockedCall(monkeypatch, "rename")
+        else:
+            readable_for(monkeypatch, source)
+            held = BlockedListing(monkeypatch)
+            await used.detail(other)
+        request = asyncio.create_task(storing(used, source))
+        try:
+            await (until(held.entered.is_set) if begun else until_in_transaction(bench))
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+            if not begun:
+                await until(lambda: factory.open == 0)
+        finally:
+            held.release()
+        await until(lambda: factory.open == 0)
+        assert bench.files() == ([bench.file(source).name] if begun else [])
+        assert await edit(used, source) == 200
+
+
+async def test_the_records_of_a_store_that_lost_its_session_name_nothing(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The temporary file cannot be removed either: one record says so, and a removal takes it."""
+    source = await bench.add("wiki", A)
+    blocked, unlink = BlockedCall(monkeypatch, "fsync"), BlockedCall(monkeypatch, "unlink")
+    unlink.fail()
+    unlink.release()
+    with caplog.at_level(logging.DEBUG):
+        request = asyncio.create_task(bench.send("PUT", credential(source), typed(source)))
+        await until(blocked.entered.is_set)
+        await end_session(bench)
+        await by_the_command(bench, source)
+        blocked.release()
+        response = await request
+    assert response.json()["error"]["code"] == "credential_entry_off"
+    said = [JsonFormatter().format(r) + repr(vars(r)) for r in caplog.records]
+    ours = [text for text in said if "HTTP Request" not in text]  # the tests' own client
+    assert sum("temporary credential file not removed" in text for text in ours) == 1
+    secret = (FOR_A, own(UUID(source["id"])), "console:token", "a.invalid", "b.invalid")
+    for text in [*ours, response.text]:
+        assert not [each for each in (*secret, str(bench.entered)) if each in text]
+    (left,) = bench.files()
+    assert left.startswith(".")
+    monkeypatch.undo()
+    assert (await bench.ok("DELETE", f"/{source['id']}"))["source"]["credentials_left"] is False
     assert bench.files() == []

@@ -117,7 +117,11 @@ class Actions:
     async def unchanged(self, conn: Connection, ask: Ask) -> Source:
         """The live source, its row locked, whose settings are those the operator saw. The digest
         is computed from the locked row and compared before anything else."""
-        row = await locked(conn, ask.id)
+        return self.same(await locked(conn, ask.id), ask)
+
+    @staticmethod
+    def same(row: Source, ask: Ask) -> Source:
+        """The locked row, when its settings are those the operator saw."""
         current = settings_digest(
             row.connector_type, row.config, row.schedule, row.reconcile_schedule
         )
