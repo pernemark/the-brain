@@ -146,6 +146,9 @@ that is missing or has an attribute, a second membership, an object that a role 
 function that the list does not name. Exit codes: 0 applied or no difference, 1 the database failed, 2 usage, settings or a server
 older than 16, 3 a role is missing or a difference was found.
 
+Going back to an older release: its `apply` and `check` exit 3 when the newer one added a table or a function, and change nothing.
+The rights of the newer release stay in force; run `apply` only from the release that matches the schema.
+
 The check reads every way in which PostgreSQL gives a right: memberships, attributes, ownership and all access lists of the
 database and the server. Whatever is not expected is a finding, for the six roles, their users and `PUBLIC`. Three things follow:
 

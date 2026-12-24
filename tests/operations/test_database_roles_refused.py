@@ -49,6 +49,12 @@ BOUNDS: dict[Role, list[str]] = {
         "SELECT name FROM sources",
         "SELECT reason FROM coverage_items",
         "SELECT * FROM coverage_items",
+        "SELECT reason FROM asset_revisions",
+        "SELECT media_type FROM content_objects",
+        "SELECT asset_id FROM revision_extractions",
+        "SELECT content_hash FROM extractions",
+        "SELECT size FROM content_objects FOR SHARE",
+        "UPDATE content_objects SET size = 0 WHERE false",
     ],
     Role.METRICS: [
         *_writes(*WRITTEN),

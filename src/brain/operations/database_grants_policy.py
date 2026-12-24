@@ -95,7 +95,8 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     },
     "asset_revisions": {
         API: _read(
-            *("id", "asset_id", "source_revision", "canonical_url", "crawl_status", "fetched_at")
+            *("id", "asset_id", "source_revision", "canonical_url", "crawl_status", "fetched_at"),
+            *("media_type", "content_hash"),
         ),
         WORKER: {
             **_on(SELECT, INSERT),
@@ -190,15 +191,18 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     },
     # --- content and what is made of it -----------------------------------------------------------
     "content_objects": {
+        API: _read("content_hash", "size"),
         WORKER: {**_on(SELECT, INSERT), UPDATE: ("stored_at",)},
         PURGE: {**_on(SELECT, INSERT, DELETE), UPDATE: ("media_type",)},  # a lock
     },
     "extractions": {
+        API: _read("id", "reason", "extractor", "extractor_version", "result_hash"),
         WORKER: _on(SELECT, INSERT),
         OPERATOR: _on(SELECT),
         PURGE: {**_on(SELECT, DELETE), UPDATE: ("created_at",)},  # a lock
     },
     "revision_extractions": {
+        API: _read("revision_id", "outcome", "extraction_id"),
         WORKER: _on(SELECT, INSERT, UPDATE),
         OPERATOR: _on(SELECT),
     },

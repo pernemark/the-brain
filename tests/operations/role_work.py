@@ -14,7 +14,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager, context
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 
@@ -22,14 +22,17 @@ from brain.api.app import create_app
 from brain.config import Settings
 from brain.core import service_identities
 from brain.core.pipeline_trigger import trigger_key
+from brain.core.s3_content_store import S3ContentStore
 from brain.operations.app import create_operator_app
 from brain.operations.database_grants_policy import Role
 from brain.testing import services
 from brain.testing.fake_identity import FakeAuthenticator
-from tests.api.read_support import WIDE_LIMITS, Reads
-from tests.api.run_support import FORBIDDEN_BODY, CountingAuthenticator
+from tests.api.item_support import FAKE, ItemWorld, Recorder, fake
+from tests.api.read_support import WIDE_LIMITS, CountingFactory, Reads
+from tests.api.run_support import FORBIDDEN_BODY, CountingAuthenticator, connections_to
 from tests.api.search_support import CAPTURED, assets_of, people, search_world
 from tests.api.test_related_route import World as RelatedWorld
+from tests.extraction.job_support import World as Extraction
 from tests.operations import support as operator_support
 from tests.operations.database_role_support import RoleSet
 from tests.operations.purge_support import bucket_of_its_own
@@ -100,8 +103,8 @@ def denials() -> Iterator[list[str]]:
 
 @asynccontextmanager
 async def api_work(place: Place) -> AsyncIterator[Work]:
-    """The app with its own pool: ``/readyz``, ``/search`` over documents and code and ``/related``
-    for a user and for a service identity, and the refusals."""
+    """The app with its own pool and content store: ``/readyz``, ``/search`` over documents and
+    code, ``/related`` and ``/read`` for a user and for a service identity, and the refusals."""
     fake = FakeAuthenticator()
     async with contextlib.AsyncExitStack() as stack:
         _, bucket = stack.enter_context(bucket_of_its_own())
@@ -126,10 +129,11 @@ async def api_work(place: Place) -> AsyncIterator[Work]:
         await related.record("root", related.claim("root", "one", qualifier="by hand"))
         await related.record("one", related.claim("one", "two", method="embedding"))
         await related.stale("root")
+        items, texts = await readable(place, settings, reads)
         robot = f"robot-{uuid4().hex[:8]}"
         await service_identities.upsert(conn, robot)
         await service_identities.set_principals(conn, robot, [ALICE])
-        await service_identities.set_sources(conn, robot, [source])
+        await service_identities.set_sources(conn, robot, [source, items.source])
 
         async def work() -> None:
             ready = await reads.get("/readyz")
@@ -144,15 +148,47 @@ async def api_work(place: Place) -> AsyncIterator[Work]:
                 )
                 assert around.status_code == 200, around.text
                 assert len(around.json()["edges"]) == 2
+                for asset, (status, content) in texts.items():
+                    read = (await reads.get(f"/read/{asset}", token)).json()
+                    assert (read["status"], read["results"][0]["content"]) == (status, content)
             nobody = await reads.get("/search", params={"query": "needle"})
             assert nobody.status_code == 401
             unknown = await world.search(token=reads.token("service", f"no-{robot}"))
             assert (unknown.status_code, unknown.content) == (403, FORBIDDEN_BODY)
             hidden = await world.search(who="eve")
             assert (hidden.status_code, assets_of(hidden.json())) == (200, [])
+            for asset in texts:
+                assert (await items.get(asset, who="eve")).status_code == 404
 
         async with app.router.lifespan_context(app):
             yield work
+
+
+async def readable(
+    place: Place, settings: Settings, reads: Reads
+) -> tuple[ItemWorld, dict[UUID, tuple[str, str | None]]]:
+    """Items for ``/read`` in the content store of ``settings``, with the status and the text that
+    each gives: one read from its source, one from its extraction, one whose extraction failed and
+    one that no extractor takes."""
+    extraction = Extraction(place.url)
+    store = S3ContentStore(settings, extraction.connect)
+    extraction.store = store  # type: ignore[assignment]
+    items = ItemWorld(extraction, Recorder(store), reads, CountingFactory(connections_to("")))
+    items.source = await items.new_source()
+    mine = (ALICE,)
+    text = await items.item("text", b"as it is\n", groups=mine)
+    document = await items.item(
+        "document", fake("layout paged", "at page=1", "text a paragraph"), FAKE, groups=mine
+    )
+    failed = await items.item("failed", b"not the format", FAKE, groups=mine)
+    unknown = await items.item("unknown", b"some", "application/x-brain-none", groups=mine)
+    await items.extract()
+    return items, {
+        text.asset: ("ok", "as it is\n"),
+        document.asset: ("ok", "a paragraph"),
+        failed.asset: ("unreadable", None),
+        unknown.asset: ("unreadable", None),
+    }
 
 
 # --- the metrics listener -------------------------------------------------------------------------
