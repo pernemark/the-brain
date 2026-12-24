@@ -11,8 +11,8 @@ seconds, so they run in a thread through :func:`off_loop`.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from typing import Protocol
+from collections.abc import Awaitable, Callable
+from typing import Any, Protocol
 
 from brain.extraction import line_blocks_calc
 from brain.extraction.document import Document
@@ -28,6 +28,10 @@ async def off_loop[Given, Made](function: Callable[[Given], Made], value: Given)
     A cancellation propagates at once; the thread cannot be stopped, ends by itself and its
     result is dropped."""
     return await asyncio.to_thread(function, value)
+
+
+type OffLoop = Callable[[Callable[[Any], Any], Any], Awaitable[Any]]
+""":func:`off_loop`, or a bounded form of it that a caller brings."""
 
 
 class LineScanner(Protocol):

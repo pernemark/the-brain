@@ -1,6 +1,14 @@
 """Facts of a node read on its own checked handle, and the cache of directory facts of one group
 (``docs/work/M04-25.md`` decisions 1 to 5 and 8).
 
+A node is read with three requests: basic information, the descriptor, basic information again.
+The read counts when both basic informations have the same ``ChangeTime`` and attributes. Any entry
+made, removed or renamed in a directory moves its ``ChangeTime``, so a directory is read again on
+the same handle, at most :data:`MAX_READS` times, until nothing moved (``docs/work/M12-43.md``). A
+read during which something moved never counts, whatever it found: access swapped and swapped back
+around the descriptor looks the same twice. A file, and a directory at the confirmation of a
+group, is read once. A request that fails ends it at once.
+
 :class:`Facts` lives for one group of files (``groups``): the backend makes it when the group
 begins and drops it when the group ends, whatever ended it. It holds, for each directory by its
 full path from the share root, the id, ``ChangeTime`` and attributes of the first checked open,
@@ -39,6 +47,7 @@ from brain.connectors.files.smb_paths import (
     close_quietly,
 )
 
+MAX_READS = 8  # of one directory on one handle
 MAX_HELD_BYTES = 16 * 1024 * 1024  # 256 of the largest descriptors
 Full = tuple[str, ...]
 
@@ -59,29 +68,35 @@ def basic(paths: Paths, handle: bytes) -> info.Basic:
     return found
 
 
-def _described(paths: Paths, handle: Handle, kind: NodeKind) -> tuple[Seen, NtNodeAccess]:
-    first = basic(paths, handle.handle)
-    descriptor = call(
-        paths.wire.query_info,
-        handle.handle,
-        w.INFO_SECURITY,
-        0,
-        w.DESCRIPTOR_LIMIT,
-        w.OWNER_GROUP_DACL,
-    )
-    second = basic(paths, handle.handle)
-    if first.change != second.change or first.attributes != second.attributes:
-        raise Vanished()
-    ctime = names.filetime_ns(second.change)
-    if ctime is None:
-        raise Vanished()
-    seen = Seen(handle.index, second.change, second.attributes)
-    return seen, NtNodeAccess(kind, handle.index, ctime, second.attributes, descriptor or None)
+def _described(
+    paths: Paths, handle: Handle, kind: NodeKind, reads: int
+) -> tuple[Seen, NtNodeAccess]:
+    """The first of at most ``reads`` reads of ``handle`` during which nothing moved, else
+    :class:`Vanished`. A read that moved gives nothing, not even something to compare with."""
+    for _ in range(reads):
+        first = basic(paths, handle.handle)
+        descriptor = call(
+            paths.wire.query_info,
+            handle.handle,
+            w.INFO_SECURITY,
+            0,
+            w.DESCRIPTOR_LIMIT,
+            w.OWNER_GROUP_DACL,
+        )
+        second = basic(paths, handle.handle)
+        if first.change != second.change or first.attributes != second.attributes:
+            continue
+        ctime = names.filetime_ns(second.change)
+        if ctime is None:
+            break
+        seen = Seen(handle.index, second.change, second.attributes)
+        return seen, NtNodeAccess(kind, handle.index, ctime, second.attributes, descriptor or None)
+    raise Vanished()
 
 
 def node(paths: Paths, handle: Handle, kind: NodeKind) -> NtNodeAccess:
     """The access facts of the node behind ``handle``, unchanged while they were read."""
-    return _described(paths, handle, kind)[1]
+    return _described(paths, handle, kind, MAX_READS if kind == "directory" else 1)[1]
 
 
 class Facts:
@@ -106,10 +121,12 @@ class Facts:
             close_quietly(self._paths.wire, handle.handle)
         return Seen(handle.index, found.change, found.attributes)
 
-    def _describe(self, full: Full, expect: int | None = None) -> tuple[Seen, NtNodeAccess]:
+    def _describe(
+        self, full: Full, reads: int, expect: int | None = None
+    ) -> tuple[Seen, NtNodeAccess]:
         handle = self._paths.open_full(full, "directory", DESCRIBE, expect)
         try:
-            return _described(self._paths, handle, "directory")
+            return _described(self._paths, handle, "directory", reads)
         finally:
             close_quietly(self._paths.wire, handle.handle)
 
@@ -131,7 +148,7 @@ class Facts:
         for full in self._directories(below):
             described = self._nodes.get(full)
             if described is None:
-                seen, described = self._describe(full)
+                seen, described = self._describe(full, MAX_READS)
                 if self._seen.setdefault(full, seen) != seen:
                     self._changed = True
                 self._hold(full, described)
@@ -168,4 +185,4 @@ class Facts:
         seen, held = self._seen[full], self._nodes.get(full)
         if held is None:
             return self._look(full, seen.index) == seen
-        return self._describe(full, seen.index) == (seen, held)
+        return self._describe(full, 1, seen.index) == (seen, held)

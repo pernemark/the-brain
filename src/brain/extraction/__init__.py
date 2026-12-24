@@ -45,7 +45,13 @@ from brain.extraction.errors import (
     InvalidRequest,
 )
 from brain.extraction.excerpt_calc import Excerpt, excerpt_at, stands_at
-from brain.extraction.excerpts import FoundExcerpt, NoExcerpt, NoExcerptReason, excerpt_for
+from brain.extraction.excerpts import (
+    FoundExcerpt,
+    NoExcerpt,
+    NoExcerptReason,
+    excerpt_for,
+    text_for,
+)
 from brain.extraction.extractor import (
     ExtractionRequest,
     Extractor,
@@ -55,6 +61,7 @@ from brain.extraction.extractor import (
 from brain.extraction.extractor_guard import run
 from brain.extraction.records import (
     EXTRACTION_MEDIA_TYPE,
+    Blobs,
     RevisionExtraction,
     extraction_for,
     load_document,
@@ -77,6 +84,7 @@ __all__ = [
     "MAX_TABLE_CELLS",
     "PART_FAILURE_REASONS",
     "Anchor",
+    "Blobs",
     "Document",
     "DocumentDecodeError",
     "DocumentTooLarge",
@@ -116,4 +124,5 @@ __all__ = [
     "run",
     "section_paths",
     "stands_at",
+    "text_for",
 ]

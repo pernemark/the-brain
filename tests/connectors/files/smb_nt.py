@@ -35,6 +35,8 @@ class NtArea:
     """The stand-in account's SID: it owns every node, and each DACL here grants it."""
     share_sids: frozenset[str]
     """The SIDs the share root's own DACL lets traverse it (the test does not write that one)."""
+    revision: int = 2
+    """The ACL revision of every DACL that :meth:`grant` writes."""
 
     @property
     def root(self) -> Path:
@@ -52,7 +54,7 @@ class NtArea:
         """The account, full; each of ``sids``, read (a file) or traverse (a directory)."""
         mask = TRAVERSE if (self.root / path).is_dir() else FILE_READ
         aces = [*more, allow(self.account, FULL), *(allow(sid, mask) for sid in sids)]
-        self.writer.set_dacl(path, aces)
+        self.writer.set_dacl(path, aces, self.revision)
 
     def file(self, path: str, *sids: str, data: bytes = b"synthetic") -> None:
         self.writer.file(path, data)

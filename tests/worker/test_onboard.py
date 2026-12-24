@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from brain.operations import onboard_commands
+from tests.operations.credential_samples import TOKENS
 from tests.worker.support import database_fields, password_of
 from tests.worker.test_package import WORKER, imported_modules, under
 
@@ -101,6 +102,31 @@ def test_every_subcommand_and_exit_code(own_database_url: str, tmp_path: Path) -
     password = password_of(own_database_url)
     assert password
     assert not [text for text in said if password in text or "canary" in text]
+
+
+def test_a_pasted_credential_is_refused_and_not_repeated(
+    own_database_url: str, tmp_path: Path
+) -> None:
+    fields = database_fields(own_database_url, tmp_path / "secrets")
+    env = {f"BRAIN_{key.upper()}": str(value) for key, value in fields.items()}
+    env["BRAIN_LOG_LEVEL"] = "DEBUG"
+
+    def run(name: str, held: str, *argv: str) -> subprocess.CompletedProcess[str]:
+        file = tmp_path / "source.toml"
+        config = f'config = {{a_ref = "{held}"}}'
+        file.write_text(f'name = "{name}"\nconnector_type = "{TYPE}"\n{config}\n')
+        return process("tests.worker.onboard_launcher", TYPE, *argv, str(file), **env)
+
+    assert run("wiki", "team_wiki_token", "add").returncode == 0
+    for kind in ("hex", "prefix and _"):
+        for name, *argv in (("other", "check"), ("other", "add"), ("wiki", "update", "wiki")):
+            found = run(name, TOKENS[kind], *argv)
+            assert found.returncode == 3, (argv[0], kind)
+            assert "`config.a_ref` looks like a credential" in found.stdout, (argv[0], kind)
+            for said in (found.stdout, found.stderr):
+                assert TOKENS[kind][:8] not in said, (argv[0], kind)
+    # The refused `add` left no source of its name.
+    assert run("other", "team_wiki_token", "add").returncode == 0
 
 
 def test_the_entry_point_is_thin() -> None:

@@ -1,12 +1,17 @@
-"""The scope decision for a normalised URL (pure; criterion 9 of ``docs/work/M04-2.md``).
+"""The scope decision for a normalised URL (pure; criterion 9 of ``docs/work/M04-2.md``, changed for
+exclude rules by ``docs/work/M12-47.md``).
 
 A URL matches a rule when all of these hold: the rule's ``scheme`` is absent or equals the URL's;
 the rule's ``host`` is absent (an exclude rule only) or equals the URL's host, or ``subdomains``
-is true and the URL's host ends with a dot and the rule's host; the URL's effective port (its port,
-or the scheme's default) equals the rule's effective port (its port, or the default of the URL's
-scheme when the rule has none); and the URL's path starts with the rule's ``path_prefix`` as a plain
-string prefix (``/guide/`` matches ``/guide/x`` and ``/guide/``, not ``/guide`` or ``/guidelines``;
-the query plays no part). Hosts compare in normal form only: no ``www.`` folding, no scheme upgrade.
+is true and the URL's host ends with a dot and the rule's host; the rule's ``port`` equals the URL's
+effective port (its port, or the scheme's default); and the URL's path starts with the rule's
+``path_prefix`` as a plain string prefix (``/guide/`` matches ``/guide/x`` and ``/guide/``, not
+``/guide`` or ``/guidelines``; the query plays no part). Hosts compare in normal form only: no
+``www.`` folding, no scheme upgrade.
+
+A rule without ``port`` differs between the lists, each on the side that lets in less (D5): an
+include rule means the default port of the URL's scheme, an exclude rule every port. What an exclude
+rule does not name, it does not limit.
 
 ``Scope.check`` returns ``None`` (in scope) when at least one include rule matches and no exclude
 rule matches, ``"excluded"`` when an include and an exclude rule match (exclude wins), and
@@ -58,12 +63,20 @@ class ScopeRule:
         ):
             raise bad
 
-    def matches(self, url: WebUrl) -> bool:
+    def includes(self, url: WebUrl) -> bool:
+        """Whether the URL matches as an include rule: no ``port`` is the scheme's default port."""
+        return self._matches(url, host_policy.DEFAULT_PORTS[url.scheme])
+
+    def excludes(self, url: WebUrl) -> bool:
+        """Whether the URL matches as an exclude rule: no ``port`` is every port."""
+        return self._matches(url, url.effective_port)
+
+    def _matches(self, url: WebUrl, unnamed_port: int) -> bool:
         if self.scheme is not None and self.scheme != url.scheme:
             return False
         if self.host is not None and not self._host_matches(self.host, url.host):
             return False
-        wanted = self.port if self.port is not None else host_policy.DEFAULT_PORTS[url.scheme]
+        wanted = self.port if self.port is not None else unnamed_port
         return wanted == url.effective_port and url.path.startswith(self.path_prefix)
 
     def _host_matches(self, rule_host: str, host: str) -> bool:
@@ -84,8 +97,8 @@ class Scope:
         """``None`` when the URL is in scope, else ``excluded`` or ``out_of_scope``."""
         if type(url) is not WebUrl:
             raise connector_api.InvalidValue("url must be a WebUrl")
-        if not any(rule.matches(url) for rule in self.include):
+        if not any(rule.includes(url) for rule in self.include):
             return "out_of_scope"
-        if any(rule.matches(url) for rule in self.exclude):
+        if any(rule.excludes(url) for rule in self.exclude):
             return "excluded"
         return None

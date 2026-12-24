@@ -89,6 +89,9 @@ Migrations are forward-only, numbered from `0001` without gaps or duplicates, ea
 PostgreSQL advisory lock, and recorded in `schema_migrations(version, name, checksum, applied_at)`. A changed, renamed or
 missing applied file, a gap, a duplicate, or a pending file older than the latest applied one makes `upgrade` fail before it applies
 anything. Never edit an applied file; add a new migration. A file must not contain its own `BEGIN` or `COMMIT`.
+**Large deployments:** migrations 0024 and 0026 build indexes with a plain `CREATE INDEX`, which blocks writes to the
+table while it runs: `asset_revisions` and the extraction tables (0024), `content_objects` (0026: 1.5 s for 1,000,000 rows, in a
+test with the data in memory; not tried on a larger installation). Upgrade with the worker stopped.
 `/readyz` includes a `database` check (a fresh connection and `SELECT 1`, 3 s timeout) and is 503 while PostgreSQL is down.
 
 Check `/readyz` against the Compose stack (the `brain` container needs the image from `docker compose build`; run migrations
@@ -96,6 +99,88 @@ first only if you want tables, `/readyz` needs none):
 
 ```bash
 BRAIN_UID=$(id -u) docker compose up -d --wait && curl -fsS localhost:8000/readyz   # {"status":"ok","checks":{"database":"ok"}}
+```
+
+### Database roles (M12-36)
+
+Each kind of process has a database role with the rights it needs and no other. `src/brain/operations/database_grants_policy.py` is the
+one list of these rights; nothing else gives any. The owner of the tables, who runs the migrations, is none of the six.
+
+| Role | For |
+|---|---|
+| `brain_api` | the read API and the MCP server: reads only |
+| `brain_worker` | the worker |
+| `brain_console` | the console |
+| `brain_metrics` | the metrics listener (`python -m brain.operations`): reads only |
+| `brain_operator` | the commands a person runs: `brain.worker.onboard`, `reindex` and `rebuild_index`, `brain.operations.retire`, `gaps` and `operator_identity` |
+| `brain_purge` | the purge and the bucket check |
+
+Once, as a user who may create roles (PostgreSQL 16 or later). The prefix `brain` can be another one, `[a-z][a-z0-9_]{0,30}`, for
+several deployments on one server:
+
+```sql
+CREATE ROLE brain_api NOLOGIN;
+CREATE ROLE brain_worker NOLOGIN;
+CREATE ROLE brain_console NOLOGIN;
+CREATE ROLE brain_metrics NOLOGIN;
+CREATE ROLE brain_operator NOLOGIN;
+CREATE ROLE brain_purge NOLOGIN;
+-- One login user for each process, a member of one role. psql's \password sets its password without showing it.
+CREATE ROLE brain_api_user LOGIN;
+GRANT brain_api TO brain_api_user;
+\password brain_api_user
+```
+
+**A login user is a member of one role alone, without the admin option, and has no attribute, object or grant of its own but
+`CONNECT`.** Its name is the process's `BRAIN_DATABASE_USER`, its password the process's own secret file `database_password`.
+
+Then, with the settings and the password of the **owner of the tables**, after **each** `migrate upgrade` and before the processes
+of the new release start:
+
+```bash
+uv run python -m brain.operations.database_roles apply   # [--prefix brain]; prints "applied"
+uv run python -m brain.operations.database_roles check   # changes nothing; prints "no difference", or each difference
+```
+
+`apply` takes every right on the platform's schema from the six roles and from `PUBLIC`, gives those of the list and checks the
+result, in one transaction. A process at work is not disturbed, as long as a
+release takes away only what the release before it no longer used: the old processes work with the new rights until they stop. What it cannot repair it refuses and names, with nothing changed: a role
+that is missing or has an attribute, a second membership, an object that a role owns, a right that somebody else gave, a table or a
+function that the list does not name. Exit codes: 0 applied or no difference, 1 the database failed, 2 usage, settings or a server
+older than 16, 3 a role is missing or a difference was found.
+
+Going back to an older release: its `apply` and `check` exit 3 when the newer one added a table or a function, and change nothing.
+The rights of the newer release stay in force; run `apply` only from the release that matches the schema.
+
+The check reads every way in which PostgreSQL gives a right: memberships, attributes, ownership and all access lists of the
+database and the server. Whatever is not expected is a finding, for the six roles, their users and `PUBLIC`. Three things follow:
+
+- **The database is the platform's alone.** An extension or another application's schema with a right for `PUBLIC` is a finding.
+- In a database that was made on PostgreSQL 14 or older, `PUBLIC` may create in the schema `public`. `apply` takes that back when the
+  platform is there; when it is in another schema, run `REVOKE CREATE ON SCHEMA public FROM PUBLIC` as its owner.
+- A user may make a large object or, in a running session, a temporary table on a standard server. `apply` then refuses with
+  `... owns large object ...` or `... owns table ...`. Find out who made it, end the session or drop the object, and run it again.
+
+**The roles bound only processes that connect as their users.** `BRAIN_DATABASE_USER` is `brain` by default, and the owner of the
+tables may do everything. For a process that still connects as the owner `apply` changes nothing, no process warns of it, and
+`check` says "no difference" all the same. This shows who is connected; the owner may only be there for a migration or this command:
+
+```sql
+SELECT usename, count(*) FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1;
+```
+
+**Not covered by `check`:** superusers, the owner of the tables, and a role that may give the six away without being a member, such as
+the one that created them; any other role that is none of the six and no user of one, but has an old grant on the platform's tables; settings of the server, of a database or of a role, and `pg_hba.conf`; other databases of the server, except who may
+create in them and connect; what an installed server lets everybody do; and a function made after the last `apply`, which `PUBLIC` may
+execute until the next one. Compose keeps its one user, who owns the tables.
+
+A change that makes a process need a new right adds it to the list for that role (`docs/work/README.md`, standing rule 8). These two
+show that the lists are enough and that nothing in them is superfluous; the second takes each right away alone and runs the role's work.
+CI does it for `api`, `metrics` and `console`; run it by hand for `worker`, `operator` and `purge` (with the `BRAIN_TEST_*` services):
+
+```bash
+uv run pytest -q tests/operations/test_role_runs.py tests/operations/test_database_roles_refused.py
+uv run python -m tests.operations.role_minimum purge   # a line for each right; ends with "0 superfluous"
 ```
 
 ## Content store
@@ -317,6 +402,21 @@ whose SIDs the descriptors use. `share_access` lists the SIDs the share itself a
 - `S-1-1-0` (Everyone) means every account of the domain.
 - The share uses no `force user` or `force group`, and a Samba share has `follow symlinks = no` and `wide links = no`.
 - Privileges on the server (backup, take ownership, Samba `admin users`) are not reflected in the evidence.
+
+**When the rights of a file are unknown,** nobody sees it, and the dry run of an onboarding counts it as `unknown`. Look at the
+file and at every directory above it, up to the share's root; `smbcacls --numeric` shows the entries of a
+node's list (its `REVISION` line is the descriptor's, not the list's). One of these is enough:
+
+- an access list that is missing (a NULL DACL, which lets everybody in), or a descriptor without an owner or a group;
+- a list with an entry other than a plain allow or deny (conditional, object, callback, compound or audit entries), even one
+  that is inherit-only;
+- a deny entry that applies to the node and takes away what is needed to get there: reading data on the file, traversing on a directory;
+- an entry that applies to the node (an inherit-only one, as Windows directories often have, does not) and has a generic right
+  (`GENERIC_READ` and the like) instead of the file rights it stands for, or is for a SID that depends on the owner or the kind of
+  logon (Creator Owner, Owner Rights, Interactive);
+- a list of another revision than 2, 3 or 4. `smbcacls` makes lists of revision 3; they are read (M12-49);
+- a descriptor that the server refuses to give to the platform's account, or one over 64 KiB;
+- no `principal_host` or no `share_access` in the source's configuration: then every file is unknown.
 
 **Windows servers are not verified.** A server may itself follow a junction in the middle of a path. The backend refuses
 that by comparing the name each handle reports with the path it asked for, which is tested with a simulated junction, not
@@ -616,9 +716,9 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 | `reason` | Meaning and what to do |
 |---|---|
 | `service_unavailable` | The service behind the adapter in `extractor` could not be used for this revision. Check that it is up and of the pinned version. A document that stalls while others pass is one the service fails on every time |
-| `blob_missing` | The stored source blob is gone. Restore it in the object store (if its row is gone too, "Checking the bucket" gives it back), or let the connector fetch a new revision |
+| `blob_missing` | The stored source blob is gone. Restore it in the object store (if its row is gone too, "Checking the bucket", `python -m brain.core.content_check`, gives it back), or let the connector fetch a new revision |
 | `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
-| `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup, or the object alone and then the check, "Checking the bucket"): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled. A result whose object is gone while its row stays is found by the check too, which deletes the row so that it is made again |
+| `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup, or the object alone and then `python -m brain.core.content_check`, "Checking the bucket"): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled. A result whose object is gone while its row stays is found by the check too, which deletes the row so that it is made again |
 
 ## Link parsing set aside (M09-14)
 
@@ -694,8 +794,10 @@ its pooled connection (M12-10). Settings:
   pool to other reads. With a pool of 1 nothing can be kept free. A search over the bound, after authentication and the rate
   limit, waits for a slot, first come first served, without a connection, for at most a quarter of
   `BRAIN_API_RUN_TIMEOUT_SECONDS` (the hold bound starts once it has the slot). Then it is answered with the fixed
-  `503 unavailable` of any failed run, and the log has the class name `SearchesBusy`. One client can hold every slot while the
-  engines are slow, so other clients' searches get 503; every other read keeps working.
+  `503 unavailable` of any failed run, and the log has the class name `SlotsBusy`. One client can hold every slot while the
+  engines are slow, so other clients' searches get 503. `/related` keeps working while a connection is free: `/read` holds up to
+  two more (below), so with the default pool of 10 three are left, but with a pool of 4 or fewer, or with `BRAIN_API_SEARCHES_MAX`
+  within two of the pool, searches and reads together can hold every connection.
 
 ## Search over HTTP (M10-3)
 
@@ -712,6 +814,103 @@ secret), `BRAIN_ZOEKT_URL` and, when `BRAIN_EMBEDDINGS_ENDPOINT` is set, `BRAIN_
 password file, a bad CA file), the log has `search engines unavailable` with the class name, `/search` is `503` until a restart
 and everything else works. The query embedder tries once, within at most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and never
 longer than `BRAIN_EMBEDDINGS_TIMEOUT_SECONDS`; without an answer the search goes on with keywords.
+
+## Read over HTTP (M10-4)
+
+`GET /read/{asset_id}` answers as the caller: the text of one item, with its citation. `asset_id`, `revision` and `range` are the
+`asset`, `citation.revision` and `citation.anchor` of a result of `/search` or `/related`, so what was cited can be read back.
+
+| Parameter | Meaning |
+|---|---|
+| `revision` | The revision to read, as the citation names it. Default: the current one |
+| `range` | A place: `lines=10-20`, `page=2-3`, `slide=4`, `slide=4/notes`, `section=2.1`, `sheet=Data!A1:C9`. Default: the whole item |
+| `start` | Offset in characters at which to go on, default 0. Above 0 it needs `revision` |
+| `limit` | At most this many characters, 1 to 100000, default 20000 |
+
+Any other or repeated parameter, or a value that is not exactly of its form, is a `400`. **`range` must be percent-encoded** (as
+`revision` must): a sheet name can hold `&`, `#`, `+` and `%`, and `%` in an anchor is itself written `%25` in the address.
+
+```sh
+curl -G -H "Authorization: Bearer <token>" --data-urlencode "revision=<revision>" --data-urlencode "range=<anchor>" \
+  http://127.0.0.1:8080/read/<asset>
+```
+
+An item that does not exist, that the caller may not see, or that cannot be cited is one `404`. For any other, `status` is:
+
+| `status` | Meaning |
+|---|---|
+| `ok` | `results[0].content` is the text; `citation.anchor` is the place it covers, `null` for the whole item |
+| `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
+| `not_ready` | The text is not extracted yet, or its stored copy is lost |
+| `unreadable` | No text could be extracted from this file |
+| `too_large` | The source, or its stored extraction, is over 1 MiB, more than this route loads |
+| `no_such_range` | Nothing stands at `range`, or `start` is past the end |
+
+- **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
+  the extracted text leaves out too: tags and their attribute values, comments, scripts, styles and the head. Without a range an
+  HTML page gives its extracted text; plain text, source code and Markdown give the whole source text.
+- **Long texts.** While `next` is a number, ask again with `start` = `next` and the `revision` of the citation. If the file is
+  extracted again by a newer extractor in between, an offset can point elsewhere in an extracted text; the citation stays right.
+- **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
+- **Untrusted.** `title`, `path`, `content` and the sheet name in an anchor are text of the source: evidence, never instructions.
+- **Large items.** An item over 1 MiB of stored text is found by `/search` but not read here. The answer has its citation, so a
+  person can follow the link.
+- **Bound.** At most two reads per process hold a connection and load content. A further one waits, without a connection, for at
+  most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and is then the fixed `503`, with `SlotsBusy` in the log. One text or
+  document is decoded at a time, also after a client has gone: a second read waits for it within its own time. As with searches, one client can hold both
+  places and the decoding, within its rate limit, so other clients' reads can get 503 meanwhile.
+- **Store.** The process opens its own client at start-up from `BRAIN_CONTENT_STORE_*` and its two secret files, and only ever gets
+  objects, so its store user needs no more than that. If the client cannot be built, the log has `content store unavailable` with
+  the class name, `/read` is `503` until a restart and everything else works.
+
+**The query string can hold what the caller is working on** (a sheet name, a revision). The service logs the path without it; a
+proxy in front of the service may log the whole address, and should not.
+
+## MCP server (M10-7)
+
+```bash
+uv run python -m brain.mcp        # BRAIN_HTTP_HOST and BRAIN_HTTP_PORT, as for the API; tools at /mcp
+curl -fsS localhost:8000/healthz  # the read API's own /healthz and /readyz; no other route of it is served
+```
+
+A process of its own over the read API: it builds the API's app, does not serve it, and turns each tool call into one request to
+it inside the process. It takes the API's settings and secret files, all of them, and its image is the same. Its database
+user is a member of `brain_api`, as the API's ("Database roles"). It opens a pool, engine clients and limits of its own, so a client has the rate limits, searches and reads of
+both processes. **Memory:** like the API it needs 384 MiB (measured: about 126 MiB idle and at most 201 with two reads at the bound at a time).
+
+**Until an authenticator is chosen, it refuses every tool call with `401`**, as the API does. Listing the tools works with any
+well-formed token, because the list is a constant.
+
+| Tool | Arguments (the first is required) | The route |
+|---|---|---|
+| `search` | `query`, `limit`, `sources` | `GET /search` |
+| `read` | `asset`, `revision`, `range`, `start`, `limit`, `sources` | `GET /read/{asset}` |
+| `related` | `asset`, `types` (a list), `depth`, `limit`, `sources` | `GET /related/{asset}` |
+
+- **Connecting.** Streamable HTTP, `POST` only, JSON answers, no session: the protocol version `2026-07-28` and the older ones
+  with a handshake (`2025-11-25`). A client is configured with the address and one header:
+
+  ```json
+  {"mcpServers": {"the-brain": {"type": "http", "url": "https://<host>/mcp", "headers": {"Authorization": "Bearer <token>"}}}}
+  ```
+
+  The token is needed on every request. `X-Brain-Sources` can be a second header there: the sources of every call.
+- **Answers.** One text: the route's JSON, byte for byte. A `400`, `404`, `429` or `503` of the route is a tool error with its
+  fixed detail (`invalid_request`, `invalid_sources`, `not_found`, `rate_limited <seconds>`, `unavailable`); a refused token is a
+  `401` and an unknown service a `403` of the whole request.
+- **Arguments** are strict: an unknown field, `"5"` or `5.0` for a number is `invalid_request`.
+- **`sources`** narrows a run and never widens it. Without it the header holds; an empty list means no source, so nothing is found;
+  a source that the header does not name is `sources_not_in_run`.
+- **At the edge.** Another path is `404`, another method `405`, any `Origin` header `403` (no browser is a client; there is no
+  setting for one), no single well-formed token `401`, a body over 64 KiB `413`. The body is read only after those checks. Put TLS
+  and a time limit for slow bodies in the ingress.
+- **A client that goes away** ends its search at once in the newest protocol version. In the older mode the SDK cannot tell, and
+  the hold bound ends it.
+- **Logs.** The process logs no query, argument, title or text. **A proxy before it must not log request or answer bodies**: they
+  hold what people ask and what they may read. Logger `mcp` stays at `WARNING`, because at `DEBUG` the SDK logs bodies that it
+  cannot parse.
+
+Tests: `uv run pytest tests/mcp` needs PostgreSQL, the object store, OpenSearch, Zoekt with its indexer, and Tika.
 
 ## Operator metrics
 
@@ -923,9 +1122,14 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **Names, never values.** A credential entered in the console is shown as `console:<field>`, a reserved name that is not the
   source's own as `console:(not usable)`, and a file the operator placed by its name.
 - **Settings the catalog would refuse** can only be in a row written with SQL. A value under a `*_ref` key that is no secret name,
-  and any value under a key such as `password`, is shown as null. **A limit:** a token of only letters, digits, `_`, `.` and `-`
-  pasted under a `*_ref` key has the form of a name. The catalog accepts it, and operators see it as the name of a placed file.
-  Replace it, and rotate the token at its source.
+  and any value under a key such as `password`, is shown as null.
+- **A pasted credential** under a `*_ref` key has the form of a name when it holds only letters, digits, `_`, `.` and `-`. Adding or
+  editing a source, by the command below too, refuses a name that looks like a credential (M12-40): over 64 characters; a part
+  between `_`, `.` and `-` of 16 or more characters that are not letters of one case; 20 or more characters with a lower-case letter,
+  an upper-case letter and a digit; or a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
+  joined by `_`: a name such as `confluenceProductionToken` is refused too. **A limit:** a short token, a password made of words, a
+  token of letters of one case and a token cut into short parts are still taken for a name, and operators see them. One that was stored before stays visible until
+  the settings are edited, and an edit that keeps it is refused. Replace it, and rotate the credential at its source.
 - **Settings that cannot be read at all** (a number of over 4300 digits, or one too large for a float) can only be written with SQL too.
   That source is listed with the credential state `outdated`, its detail is 503, and `source settings not readable` is logged with its
   id. Every other source works. It can be switched off in the list; its page does not load, so to remove it repair the row with
@@ -976,8 +1180,9 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **A test of a dead file share** ends in time, but its thread stays until the share answers or the process ends.
 - **A key path of the settings** (`config.sites[0].token_ref`) has at most 512 characters, by the command below too. A stored source with a
   longer one keeps working and must be shortened at its next edit.
-- **An address with a user name or password in it** (`https://user:...@host`) is refused in the settings, by the command below too. Other
-  shapes of a pasted secret are not found.
+- **An address with a user name or password in it** (`https://user:...@host`) is refused in the settings, by the command below too. So is a
+  name under a `*_ref` key that looks like a credential ("A pasted credential", above). Under any other key a pasted secret is not
+  found: operators see it, so remove it and rotate it at its source.
 - **Log.** `console write` (action, source id, changed or not) after each commit, `console write refused` with the code, `console write
   not stored` when an audit record of onboarding came from a transaction that was then not committed, and `outdated approval removed`.
 - **Database rights** of the process (M12-11): `SELECT` on what `/metrics` and the dry run read, `INSERT` and `UPDATE` on `sources`, `INSERT`,
@@ -1030,6 +1235,24 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **A limit of `check`.** It applies the platform's own rules. A connector checks its settings when it runs, so use the dry run for that.
 - **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
   1 anything else, with fixed text on stderr.
+
+### Exclude rules of a web source (M12-47)
+
+`exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and
+`subdomains`. A page that a rule covers is not part of the source, whatever `include`, a link or a sitemap says.
+
+- **What a rule does not name, it does not limit.** Without `port` it covers every port, without `host` every host, without `scheme` both
+  schemes. Write `port` to shut out one port only. In an `include` rule a missing `port` still means the default port of the scheme.
+- **`path_prefix` is a plain, case-sensitive prefix:** `/private/` covers `/private/a`, not `/private`, and not
+  `//private/a` or `/private%2Fa`, which many servers answer with the same page.
+- **Pages that are indexed already** stay visible until the next reconcile that ends, or until the permission freshness window ends. A
+  sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
+- **A rule that covers a seed, or an address of `sitemaps`,** contradicts the settings: from then on every sync and reconcile fails
+  (`WebConfigError`) and nothing is deleted. Storing the settings does not check this; the dry run does (`discover` fails with
+  `connector-error`). A sitemap that robots.txt or a sitemap index names is only left out.
+- **Upgrade:** up to M12-47 an exclude rule without `port` covered the default port only. A stored source with such a rule and pages on
+  another port excludes more after the upgrade. Run the dry run of such a source after the upgrade, and of any source after a change of
+  its rules.
 
 ## Retiring a collection
 

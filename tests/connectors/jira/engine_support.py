@@ -92,11 +92,15 @@ class SiteRig(Rig):
 
 @asynccontextmanager
 async def site_rig(
-    url: str, secrets_dir: Path, monkeypatch: pytest.MonkeyPatch
+    url: str,
+    secrets_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content: Callable[[Callable[[], datetime]], Model] = small_site,
 ) -> AsyncIterator[SiteRig]:
+    """``content`` builds the site from the rig's clock."""
     register_once()
     clock = StepClock()
-    site = small_site(clock)
+    site = content(clock)
     reads = SiteReads(site, clock)
     transport = live(site)
     (secrets_dir / "jira_token").write_text(TOKEN)

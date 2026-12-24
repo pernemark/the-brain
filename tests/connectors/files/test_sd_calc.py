@@ -1,4 +1,5 @@
-"""The NT descriptor parser (``docs/work/M04-20.md`` criterion 7, decision 10; pure)."""
+"""The NT descriptor parser (``docs/work/M04-20.md`` criterion 7, decision 10, and
+``docs/work/M12-49.md`` criteria 2 and 3; pure)."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from tests.connectors.files.nt_encode import allow, deny
 OWNER = nt.user(1000)
 GROUP = nt.user(513)
 FLAG_SETS = (0x00, 0x01, 0x02, 0x03, 0x04, 0x08, 0x0B, 0x10, 0x1F)
+REVISIONS = (2, 3, 4)
 
 
 def _good(control: int = nt.SELF_RELATIVE | nt.DACL_PRESENT) -> bytes:
@@ -30,19 +32,38 @@ def test_one_ace_of_each_kind_and_flags(kind: int, flags: int) -> None:
     )
 
 
-def test_many_aces_in_order_and_both_acl_revisions() -> None:
+def test_many_aces_in_order_and_every_acl_revision() -> None:
     aces = [
         deny(nt.user(1001), 0x20),
         allow(nt.EVERYONE, 0x1),
         allow("S-1-5-32-544", 0x1F01FF, 0x13),
         allow("S-1-0-0", 0),
     ]
-    for revision in (2, 4):
+    for revision in REVISIONS:
         parsed = sd_calc.parse(nt.descriptor(OWNER, GROUP, aces, revision=revision))
         assert parsed is not None
         assert [(a.type, a.flags, a.mask, a.sid) for a in parsed.dacl] == [
             (a.type, a.flags, a.mask, a.sid) for a in aces
         ]
+
+
+def test_a_list_that_smbcacls_wrote() -> None:
+    """The stand-in's answer after its own ``smbcacls -S ACL:<account>:...,ACL:S-1-1-0:...``
+    (Samba 4.24, recorded by hand; synthetic SIDs): revision 3."""
+    data = bytes.fromhex(
+        "0100048014000000300000000000000040000000010500000000000515000000c7353a428e6b748455a1aec6"
+        "e8030000010200000000001602000000204e0000030040000200000000001400a90012000101000000000001"
+        "0000000000002400ff011f00010500000000000515000000c7353a428e6b748455a1aec6e8030000"
+    )
+    assert nt.revision_of(data) == 3
+    assert sd_calc.parse(data) == sd_calc.Descriptor(
+        nt.user(1000),
+        nt.unix_group(20000),
+        (
+            sd_calc.Ace(nt.ALLOW, 0, 0x001200A9, nt.EVERYONE),
+            sd_calc.Ace(nt.ALLOW, 0, 0x001F01FF, nt.user(1000)),
+        ),
+    )
 
 
 def test_an_empty_dacl_parses_and_grants_nobody() -> None:
@@ -92,8 +113,6 @@ def _refusals() -> dict[str, object]:
         "DACL offset past the end": _with(GOOD, 16, "<I", 4096),
         "SACL offset unaligned": _with(GOOD, 12, "<I", 21),
         "SACL offset past the end": _with(GOOD, 12, "<I", 4096),
-        "ACL revision 3": nt.descriptor(OWNER, GROUP, [allow(nt.EVERYONE, 1)], revision=3),
-        "ACL revision 1": nt.descriptor(OWNER, GROUP, [allow(nt.EVERYONE, 1)], revision=1),
         "AclSize past the buffer": _with(GOOD, DACL_AT + 2, "<H", 4096),
         "AclSize under its header": _with(GOOD, DACL_AT + 2, "<H", 4),
         "AceCount over the entries": _with(GOOD, DACL_AT + 4, "<H", 2),
@@ -108,6 +127,7 @@ def _refusals() -> dict[str, object]:
             "<H",
             24,
         ),
+        "compound ACE": _with(GOOD, ACE_AT, "<B", 0x04),
         "object ACE": _with(GOOD, ACE_AT, "<B", 0x05),
         "callback ACE": _with(GOOD, ACE_AT, "<B", 0x09),
         "audit ACE": _with(GOOD, ACE_AT, "<B", 0x02),
@@ -131,6 +151,78 @@ def _owner_rev(data: bytes, revision: int) -> bytes:
 
 
 REFUSALS = _refusals()
+
+
+def _same_under_each_revision(data: bytes) -> sd_calc.Descriptor | None:
+    """What ``data`` parses to, having checked that its DACL's revision makes no difference among
+    :data:`REVISIONS` and that any other revision is unknown. Its DACL is at :data:`DACL_AT`."""
+    found = [sd_calc.parse(nt.with_revision(data, revision)) for revision in REVISIONS]
+    assert found[0] == found[1] == found[2]
+    for revision in (0, 1, 5, 255):
+        assert sd_calc.parse(nt.with_revision(data, revision)) is None
+    return found[0]
+
+
+def test_only_three_acl_revisions_are_known() -> None:
+    known = [r for r in range(256) if sd_calc.parse(nt.with_revision(GOOD, r)) is not None]
+    assert known == list(REVISIONS)
+
+
+def test_the_revision_makes_no_difference_to_a_refusal() -> None:
+    checked = []
+    for name, data in REFUSALS.items():
+        if type(data) is bytes and data[16:20] == struct.pack("<I", DACL_AT):
+            assert _same_under_each_revision(data) is None, name
+            checked.append(name)
+    # The others are not bytes, too short or without a DACL where the header says.
+    assert set(REFUSALS) - set(checked) == {
+        "not bytes",
+        "a str",
+        "None",
+        "too short",
+        "NULL DACL",
+        "DACL offset unaligned",
+        "DACL offset past the end",
+    }
+
+
+@pytest.mark.parametrize("revision", REVISIONS)
+def test_one_entry_of_any_other_type_makes_the_descriptor_unknown(revision: int) -> None:
+    """Alone, before and behind an allow entry for everyone, and between two; also when the entry
+    would not apply to the node itself (inherit-only)."""
+    everyone = allow(nt.EVERYONE, 0x001F01FF)
+    for kind in range(0x02, 0x100):
+        for flags in (0x00, sd_calc.INHERIT_ONLY):
+            other = nt.Ace(kind, flags, 0x001F01FF, nt.EVERYONE)
+            for aces in (
+                [other],
+                [other, everyone],
+                [everyone, other],
+                [everyone, other, everyone],
+            ):
+                data = nt.descriptor(OWNER, GROUP, aces, revision=revision)
+                assert sd_calc.parse(data) is None, (kind, flags, len(aces))
+
+
+@pytest.mark.parametrize("revision", REVISIONS)
+@pytest.mark.parametrize("before", [False, True])
+def test_a_compound_entry_with_two_sids_is_unknown(revision: int, before: bool) -> None:
+    """MS-DTYP gives no layout for it. Here: after the mask a type, a reserved word and two SIDs, so
+    that nothing but the entry's type and layout differs from a list that is known."""
+    body = struct.pack("<IHH", 0x001F01FF, 1, 0) + nt.sid(nt.SYSTEM) + nt.sid(nt.EVERYONE)
+    compound = struct.pack("<BBH", 0x04, 0, 4 + len(body)) + body
+    plain = nt.ace(allow(nt.EVERYONE, 0x001F01FF))
+    entries = compound + plain if before else plain + compound
+    dacl = struct.pack("<BBHHH", revision, 0, 8 + len(entries), 2, 0) + entries
+    header = struct.pack(
+        "<BBHIIII", 1, 0, nt.SELF_RELATIVE | nt.DACL_PRESENT, 20 + len(dacl), 20 + len(dacl), 0, 20
+    )
+    data = header + dacl + nt.sid(OWNER)
+    assert sd_calc.parse(data) is None
+    # Without the compound entry the same descriptor is known.
+    without = header[:4] + struct.pack("<II", 28 + len(plain), 28 + len(plain)) + header[12:]
+    without += struct.pack("<BBHHH", revision, 0, 8 + len(plain), 1, 0) + plain + nt.sid(OWNER)
+    assert sd_calc.parse(without) is not None
 
 
 @pytest.mark.parametrize("data", REFUSALS.values(), ids=REFUSALS.keys())
@@ -160,6 +252,8 @@ def test_truncated_at_every_offset(aces: list[nt.Ace]) -> None:
     assert sd_calc.parse(data) is not None
     for end in range(len(data)):
         assert sd_calc.parse(data[:end]) is None, end
+        if end > DACL_AT:
+            assert _same_under_each_revision(data[:end]) is None, end
 
 
 def _encode_back(data: bytes, parsed: sd_calc.Descriptor) -> bytes:
@@ -194,6 +288,9 @@ def test_mutated_descriptors_never_raise_and_hold_only_valid_entries() -> None:
         for _ in range(rng.randrange(1, 4)):
             buffer[rng.randrange(len(buffer))] = rng.randrange(256)
         parsed = sd_calc.parse(bytes(buffer))
+        if buffer[16:20] == struct.pack("<I", DACL_AT):
+            same = _same_under_each_revision(bytes(buffer))
+            assert parsed == (same if buffer[DACL_AT] in REVISIONS else None)
         if parsed is None:
             continue
         seen += 1

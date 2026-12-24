@@ -2,16 +2,20 @@
 
 :func:`parse` takes the bytes an SMB server returned for ``OWNER | GROUP | DACL`` and gives the
 owner SID, the group SID and the DACL's entries, or ``None``, which means unknown. It accepts
-exactly MS-DTYP's self-relative ``SECURITY_DESCRIPTOR`` (2.4.6): revision 1, ``SE_SELF_RELATIVE``
+MS-DTYP's self-relative ``SECURITY_DESCRIPTOR`` (2.4.6): revision 1, ``SE_SELF_RELATIVE``
 set, every offset that is not 0 inside the buffer and 4-byte aligned, owner and group SIDs present,
 ``SE_DACL_PRESENT`` set with a DACL offset other than 0 (a NULL DACL grants everyone everything,
-so it is unknown, never empty). The DACL (2.4.5) has revision 2 or 4, an ``AclSize`` inside the
+so it is unknown, never empty). The DACL (2.4.5) has revision 2, 3 or 4, an ``AclSize`` inside the
 buffer and at most :data:`MAX_ACES` entries; each entry is ``ACCESS_ALLOWED_ACE`` (0x00) or
 ``ACCESS_DENIED_ACE`` (0x01) with flags among :data:`KNOWN_FLAGS`, a size that is a multiple of 4,
-at least 16, inside the ACL and exactly its SID's end. Any other entry type (object, callback,
-conditional, mandatory-label and resource-attribute entries) is unknown. A SID (2.4.2) has revision
-1, at most 15 sub-authorities and an identifier authority under 2**32. An empty DACL parses: it
-grants nobody.
+at least 16, inside the ACL and exactly its SID's end. One entry of any other type (compound,
+object, callback, conditional, mandatory-label and resource-attribute entries) makes the whole
+descriptor unknown, whatever the revision. A SID (2.4.2) has revision 1, at most 15 sub-authorities
+and an identifier authority under 2**32. An empty DACL parses: it grants nobody.
+
+Revision 3 is accepted on purpose beyond MS-DTYP, which allows 2 and 4 (``docs/work/M12-49.md``):
+Samba's ``smbcacls`` makes such lists. A revision only limits the entry types of a list, and no
+type is taken as known because of it: the one that revision 3 adds (0x04, compound) is unknown.
 
 SID text (2.4.2.1) is canonical: ``S-1-<authority>-<sub>...``, every number in decimal without a
 leading zero (:func:`sid_ok`). Nothing here does I/O.
@@ -107,7 +111,7 @@ def _dacl(data: bytes, offset: int) -> tuple[Ace, ...] | None:
         return None
     revision, _sbz1, acl_size, count, _sbz2 = struct.unpack_from("<BBHHH", data, offset)
     end = offset + acl_size
-    if revision not in (2, 4) or acl_size < _ACL_HEADER or end > len(data) or count > MAX_ACES:
+    if revision not in (2, 3, 4) or acl_size < _ACL_HEADER or end > len(data) or count > MAX_ACES:
         return None
     aces: list[Ace] = []
     position = offset + _ACL_HEADER

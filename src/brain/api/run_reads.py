@@ -7,7 +7,7 @@ borrowed), then borrows one connection, opens one snapshot (``brain.api.snapshot
 operation come from one ``REPEATABLE READ READ ONLY`` snapshot; the snapshot ends and the connection
 goes back to the pool before :func:`read_in_run` returns, so a route builds its whole answer from
 what ``read`` returned. A route may give an ``admission`` around the borrow and the read
-(``search``: ``brain.api.search_bound``).
+(``search``: ``brain.api.hold_bound``).
 
 Answers. The refusals of ``authenticate_run`` (429, 401, 400, 503) come first; then 403 for an
 unknown or disabled service identity; any other failure in the run (borrowing the connection, the

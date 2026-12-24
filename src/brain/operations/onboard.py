@@ -36,6 +36,7 @@ from brain.core.catalog import secret_bindings, sources
 from brain.core.catalog.sources import Source, SourceState
 from brain.core.secret_binding_policy import Binding
 from brain.operations import onboard_calc
+from brain.operations.credential_name_policy import credential_refusal
 from brain.operations.onboard_calc import CURRENT, Plan, Reference
 from brain.operations.onboard_checks import validate
 from brain.operations.onboard_definition import Definition
@@ -92,10 +93,13 @@ def _audit(message: str, row: Source | SourceState, **fields: int) -> None:
 
 async def _write(conn: Conn, definition: Definition, row: Source | None) -> Source:
     """``definition`` through the catalog's own checks and write: a new source is disabled, an
-    existing one (``row``) keeps its flag."""
+    existing one (``row``) keeps its flag. Neither another source's name nor one that looks like a
+    credential is written."""
     known = None if row is None else row.id
     for name, paths in onboard_calc.key_paths(definition.config).items():
-        text = onboard_calc.reserved_refusal(name, paths[0], known)
+        text = onboard_calc.reserved_refusal(name, paths[0], known) or credential_refusal(
+            name, paths[0], known
+        )
         if text is not None:
             raise Refused(INVALID, text, field=onboard_calc.ROOT, source_id=known)
     blank = not definition.name.strip()
