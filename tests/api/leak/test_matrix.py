@@ -118,7 +118,7 @@ class Case:
 
 
 ALL_FORMS = "the scope leaves two sources out"
-"""The run that asks for a hidden item in every form; the others ask in one form each."""
+"""The run that asks for a hidden item in every form; the others ask in three."""
 
 
 def cases(world: ApiLeakWorld) -> list[Case]:
@@ -171,6 +171,8 @@ async def test_a_hidden_item_changes_no_answer(leak: ApiLeakWorld, app: App) -> 
         alike(never, [await _gone(leak, watch, one) for one in absent], absent)
         refused = never[0].answer
         for case in cases(leak):
+            unknown = await watch.ask(case.after, read(leak.visible[0], revision="never"))
+            check_unknown(unknown, case.warned)
             for each in leak.hidden:
                 if each.condition in STILL_THERE:
                     continue
@@ -182,7 +184,7 @@ async def test_a_hidden_item_changes_no_answer(leak: ApiLeakWorld, app: App) -> 
                 assert [seen.answer for seen in asked] == [refused] * len(asked), each.name
                 pinned = await watch.all(case.after, pins, f"{case}, {each.name}")
                 if each.condition in UNREADABLE:
-                    unreadable(pinned, case.warned)
+                    assert [seen.answer for seen in pinned] == [unknown.answer] * len(pinned)
                 else:
                     assert [seen.answer for seen in pinned] == [refused] * len(pinned), each.name
                 assert app.spent()[1:] == (store, engines), each.name
@@ -219,8 +221,9 @@ async def _gone(world: ApiLeakWorld, watch: Watch, question: Question) -> Seen:
     return await watch.ask(world.alice(), question)
 
 
-def unreadable(answers: Sequence[Seen], warned: Sequence[str]) -> None:
-    assert len({seen.answer for seen in answers}) == 1
-    body = json.loads(answers[0].answer.body)
+def check_unknown(seen: Seen, warned: Sequence[str]) -> None:
+    """The answer for a revision that a visible item never had. It is also the answer for every
+    revision of an item whose text is hidden and which is itself still there."""
+    body = json.loads(seen.answer.body)
     assert (body["status"], body["results"], body["next"]) == ("revision_unavailable", [], None)
     assert body["warnings"] == list(warned)

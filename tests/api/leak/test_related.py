@@ -350,6 +350,10 @@ async def test_an_answer_cut_by_its_size_is_cut_by_what_it_shows(
 # ---- the accepted bit ----------------------------------------------------------------------------
 
 
+def without_length(seen: Seen) -> list[tuple[bytes, bytes]]:
+    return [each for each in seen.answer.headers if each[0].lower() != b"content-length"]
+
+
 async def test_the_accepted_bit_of_a_hidden_candidate(db_url: str) -> None:
     """ACCEPTED (M09-8, "A hidden second candidate"; M10-5 decision 11): a link stays unresolved
     when two items stand at its address, also for a caller who may see one of them only. This pins
@@ -395,6 +399,7 @@ async def test_the_accepted_bit_of_a_hidden_candidate(db_url: str) -> None:
     key = f"url:{address}"
     for first, last in zip(before, after, strict=True):
         assert (last.answer.status, last.lines) == (first.answer.status, first.lines)
+        assert without_length(last) == without_length(first)
         resolved, unresolved = json.loads(first.answer.body), json.loads(last.answer.body)
         (there,) = [edge for edge in resolved["edges"] if edge["key"] == key]
         (here,) = [edge for edge in unresolved["edges"] if edge["key"] == key]

@@ -16,7 +16,7 @@ import pytest
 
 from tests.api.leak.marks import Mark
 from tests.api.leak.oracle import Watch, alike, every_log
-from tests.api.leak.surface import Run, read, search
+from tests.api.leak.surface import Run, read, related, search
 from tests.api.leak.world import ApiLeakWorld, App
 from tests.search import query_support as q
 from tests.search.leak import world as lower
@@ -128,7 +128,8 @@ async def test_only_a_searched_source_is_told_to_be_partial(leak: ApiLeakWorld, 
 
     question = search(WORD, limit="50")
     everything = Run("alice")
-    visible = [question, *[read(asset) for asset in leak.visible]]
+    around = related(leak.visible[0], depth="3")
+    visible = [question, around, *[read(asset) for asset in leak.visible]]
     with every_log() as log:
         watch = Watch(app.surface, log)
         narrow = await watch.all(leak.alice(), visible)
@@ -141,7 +142,7 @@ async def test_only_a_searched_source_is_told_to_be_partial(leak: ApiLeakWorld, 
             await partial(*sources)
             answers = await watch.all(everything, visible)
             told.append(answers[0])
-            alike(whole[1:], answers[1:], visible[1:])  # a read is of one source, a complete one
+            alike(whole[1:], answers[1:], visible[1:])  # these are of one source, a complete one
         assert told[1] == told[2] == told[0]
         first, last = json.loads(whole[0].answer.body), json.loads(told[0].answer.body)
         assert (first["warnings"], last["warnings"]) == ([], ["scope_incomplete"])
