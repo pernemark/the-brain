@@ -360,9 +360,9 @@ permission-only changes are observed by reconcile only.
 - **How long a right that was taken away can stay in force.** With everything healthy: up to a whole reconcile plus the whole sync
   after it. A sync reports a narrowed right whatever the window is, but in one worker no sync of a source runs beside its
   reconcile, nor while its reconcile has been due for an hour and waits for its turn. So with several large sources add the
-  reconciles of the others. For a share near the sizes above the reconcile alone is hours, for a larger one longer; the sync goes over the whole
-  share as well (at least 25 minutes, computed, for the walk of 20,000 files at 5 ms; under load a request took 8). The window
-  counts when neither comes through: the server cannot be reached, a run fails, the worker stands still. Until then somebody who
+  reconciles of the others. For a share near the sizes above the reconcile alone is hours, for a larger one longer; the sync
+  goes over the whole share as well (at least 25 minutes, computed, for the walk of 20,000 files at 5 ms; under load a request
+  took 8). The window counts when neither comes through: the server cannot be reached, a run fails, the worker stands still. Until then somebody who
   has lost the right still finds the file. So do not set it longer than you accept that.
 - Several sources for one share do not make it faster: a worker runs one reconcile at a time by default
   (`BRAIN_WORKER_CONCURRENCY`, "Runners and the pool").
@@ -491,6 +491,43 @@ the error names the variable.
 
 `uv run pytest -s tests/connectors/files/test_cost.py` prints the requests (SMB) or system calls (local) per file and the wall
 time of a pass over 200 files, on both backends.
+
+**What a reconcile costs** (M12-52; measured on the Samba stand-in on one shared, loaded machine; not measured on a real
+server). **All figures are for files of 9 bytes.** A reconcile reads every file in `discover`, so real content costs more
+time, and a larger file may need more requests. `discover` is followed by one `permissions` call for each file, on a
+connection of its own. With `D` directories from the share root to the file's own (both counted), that is about
+`23 D + 49` requests a file plus the listings (101 at `D` = 2, 171 at `D` = 5, 232 at `D` = 7; 200 files). Elapsed time
+therefore follows the round trip to the server.
+
+Files a day's window (24 h, the default) covers, one reconcile after another, extrapolated from the elapsed time of each
+series **as measured under that load** (on the amendment of `docs/work/M12-52.md`, the fastest run is the better guess).
+Each figure errs in a known way: against the load the file counts are too low (a quiet machine covers more), and against
+real files they are too high and the request counts too low (every file is read, and a larger one costs more).
+
+| added to each answer | `D` | files measured | runs | median run | fastest run |
+|---|---|---|---|---|---|
+| nothing (same host) | 2 | 200 | 5 | 650,000 | 775,000 |
+| nothing | 2 | 1,000 | 5 | 535,000 | 555,000 |
+| nothing | 5 | 200 | 5 | 508,000 | 543,000 |
+| nothing | 5 | 1,000 | 5 | (266,000) | (321,000) |
+| nothing | 7 | 200 | 5 | 357,000 | 404,000 |
+| nothing | 7 | 1,000 | 3 | 206,000 | 216,000 |
+| 5 ms | 2 | 200 | 5 | 89,000 | 95,000 |
+| 5 ms | 5 | 200 | 5 | 54,000 | 60,000 |
+| 5 ms | 7 | 200 | 3 | 48,000 | 51,000 |
+| 5 ms | 7 | 1,000 | 1 | 44,000 (the one run) | |
+
+In brackets: the slowest and fastest run of that series differ by more than a factor of 1.5, so its elapsed time does not
+decide. Without the load the 5 ms figures would be higher (computed, not measured: about 130,000, 80,000 and 60,000 for
+`D` = 2, 5 and 7), because a delayed answer also waited for a processor. Evidence older than the window hides an item, so
+each reconcile, and the pause before the next, must fit in the window: **a share of 100,000 files does not fit in half the
+window at 5 ms a request**, measured or computed.
+
+```bash
+# the SMB and PostgreSQL stand-ins (BRAIN_TEST_SMB_*, BRAIN_TEST_DATABASE_URL); hours for the whole matrix
+MEASURE_SIZES=200 MEASURE_DEPTHS=3 MEASURE_DELAYS_MS=0,5 MEASURE_RUNS=5 \
+  uv run pytest -s tests/connectors/files/measure_reconcile.py   # not collected by CI
+```
 
 ## Git mirror store
 
