@@ -26,7 +26,7 @@ MAX_QUERY_CHARS: Final = 512
 # Candidates of one request, the same for every caller. Two requests fit one ``verify_hits`` call.
 CANDIDATE_BUDGET = 200
 CANDIDATE_FIELDS: Final = ("asset_id", "chunk", "revision_id")
-PASSAGE_FIELDS: Final = ("anchors", "asset_id", "body", "chunk", "revision_id")
+PASSAGE_FIELDS: Final = ("anchors", "asset_id", "body", "chunk", "revision_id", "starts")
 # Boosts change the order only (M11-4 tunes them).
 TITLE_BOOST: Final = 3
 PATH_BOOST: Final = 2

@@ -226,6 +226,7 @@ class Node:
                 "body": f"text of {chunk}",
                 "chunk": int(chunk),
                 "revision_id": str(self.revisions.get(UUID(asset))),
+                "starts": [],
             }
             docs.append({"_id": wanted["_id"], "found": True, "_source": source})
         return {"docs": docs}

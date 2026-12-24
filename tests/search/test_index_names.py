@@ -37,7 +37,7 @@ def aliases() -> list[str]:
 def test_a_generation_name_has_the_form_and_is_current(space: EmbeddingSpace | None) -> None:
     key = None if space is None else space.key
     name = mapping.generation_name("brain-documents", space, STAMP, "a1b2c3")
-    assert name == f"brain-documents-m1-{key or 'kw'}-g20261222135959a1b2c3"
+    assert name == f"brain-documents-m2-{key or 'kw'}-g20261222135959a1b2c3"
     assert mapping.is_current_index("brain-documents", key, name)
     assert mapping.is_owned_index("brain-documents", name)
     for other in {None, *(s.key for s in SPACES if s is not None)} - {key}:
@@ -46,19 +46,19 @@ def test_a_generation_name_has_the_form_and_is_current(space: EmbeddingSpace | N
 
 def test_the_stamp_is_utc() -> None:
     local = STAMP.astimezone(timezone(timedelta(hours=2)))
-    assert mapping.generation_name("a", None, local, "000000") == "a-m1-kw-g20261222135959000000"
+    assert mapping.generation_name("a", None, local, "000000") == "a-m2-kw-g20261222135959000000"
 
 
 @pytest.mark.parametrize(
     "name",
     [
-        "brain-m2-kw-g20261222135959a1b2c3",
-        "brain-m1-kw",
-        "brain-m1-kw-g2026122213595a1b2c3",
-        "brain-m1-kw-g202612221359590a1b2c3",
-        "brain-m1-kw-g20261222135959A1B2C3",
-        "brain-m1-kw-g20261222135959a1b2c3x",
-        "brain-m1-kw-g20261222135959a1b2c3\n",
+        "brain-m1-kw-g20261222135959a1b2c3",
+        "brain-m2-kw",
+        "brain-m2-kw-g2026122213595a1b2c3",
+        "brain-m2-kw-g202612221359590a1b2c3",
+        "brain-m2-kw-g20261222135959A1B2C3",
+        "brain-m2-kw-g20261222135959a1b2c3x",
+        "brain-m2-kw-g20261222135959a1b2c3\n",
     ],
 )
 def test_what_is_not_current(name: str) -> None:

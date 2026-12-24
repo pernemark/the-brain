@@ -97,7 +97,7 @@ async def test_a_stale_index_is_never_searched(world: World, how: str) -> None:
         await q.create(world, mapping.index_name(world.alias, None))
         await q.point(world, mapping.index_name(world.alias, None))
     else:
-        meta = {**mapping.index_meta(None), how: True if how == "space_key" else 2}
+        meta = {**mapping.index_meta(None), how: True if how == "space_key" else 3}
         await world.call("PUT", f"/{index}/_mapping", {"_meta": meta})
     tap = q.Tapped()
     with pytest.raises(IndexStale):
