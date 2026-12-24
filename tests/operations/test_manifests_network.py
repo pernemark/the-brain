@@ -15,6 +15,21 @@ DNS = {"kubernetes": ("dns:kube-system", 53), "openshift": ("dns:openshift-dns",
 DATABASE, STORE = ("192.0.2.10/32", 5432), ("192.0.2.20/32", 443)
 SEARCH, EMBEDDINGS = ("192.0.2.30/32", 9200), ("192.0.2.40/32", 443)
 SOURCES = (PUBLIC, 443)
+# What "public" leaves out: everything else reaches the internal network, the cloud or the node.
+NOT_PUBLIC = {
+    "0.0.0.0/0": [
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "224.0.0.0/3",
+    ],
+    "::/0": ["::1/128", "fc00::/7", "fe80::/10", "ff00::/8"],
+}
 
 # What each pod may open, outside the namespace. The operator pod's DNS rule is in its own file.
 OUTGOING: dict[str, set[tuple[str, int]]] = {
@@ -60,9 +75,8 @@ def _peers(peer: dict[str, Any], labels: dict[str, dict[str, str]]) -> list[str]
     if "ipBlock" in peer:
         assert set(peer) == {"ipBlock"}
         cidr = peer["ipBlock"]["cidr"]
-        if cidr in ("0.0.0.0/0", "::/0"):
-            private = "10.0.0.0/8" if cidr == "0.0.0.0/0" else "fc00::/7"
-            assert private in peer["ipBlock"]["except"]
+        if cidr in NOT_PUBLIC:
+            assert peer["ipBlock"]["except"] == NOT_PUBLIC[cidr]
             return [PUBLIC]
         return [cidr]
     if "namespaceSelector" in peer:

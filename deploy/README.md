@@ -26,8 +26,9 @@ reachable pairs were those of "Network". The `openshift` overlay was run in a se
 arbitrary user id in group 0: every pod was ready (Tika needed several minutes on a loaded machine).
 
 **They were not tried on OpenShift, on a cluster with more than one node, with a storage class that offers
-`ReadWriteMany`, or with a real source system.** The claims for `ReadWriteMany` were `ReadWriteOnce` in that run. A run on a
-real cluster is the integration gate, which the owner marks. A network policy does nothing without a CNI that enforces it:
+`ReadWriteMany`, or with a real source system, and the upgrade of a running installation was not tried.** The claims for
+`ReadWriteMany` were `ReadWriteOnce` in that run. A run on a real cluster is the integration gate, which the owner marks.
+A network policy does nothing without a CNI that enforces it:
 check yours.
 
 ## Your overlay
@@ -149,6 +150,8 @@ authentication: these rules are what keeps others out, so **the cluster's networ
 - Label the namespace of the ingress `brain.example/ingress=true` and that of the monitoring `brain.example/monitoring=true`.
   Without the labels nothing reaches the API, the console or the metrics listener.
 - DNS is allowed to `kube-system` (`openshift-dns` on OpenShift). A node-local DNS cache needs a rule of its own.
+- Behind an ingress set `BRAIN_API_TRUSTED_PROXIES` (ConfigMap `brain-api`) to the ingress's own addresses and no others;
+  without it all callers share the rate limit of the ingress (`docs/developer-commands.md`, "Client key").
 - The listeners speak plain HTTP, and TLS ends at the ingress or proxy (ADR 0004). The tokens of callers and the operator
   token pass between that and the pod, so the way there has to be trusted.
 - The console is not published: no Ingress and no Route. Who may reach it is your decision (ADR 0004). The metrics listener has
@@ -196,10 +199,14 @@ kubectl wait -n brain --for=delete pod -l app.kubernetes.io/component=worker --t
 kubectl delete -n brain job/migrate                          # a Job cannot be changed
 kubectl apply -n brain -k overlay -l brain.example/phase=setup
 kubectl apply -n brain -k overlay -l brain.example/phase=migrate
-kubectl wait -n brain --for=condition=complete --timeout=30m job/migrate
+kubectl wait -n brain --for=condition=complete --timeout=30m job/migrate   # go on only when this succeeds
 kubectl apply -n brain -k overlay -l brain.example/phase=processes
 kubectl apply -n brain -k overlay -l brain.example/phase=schedules
 ```
+
+Run the lines one at a time. If `migrate` fails, stop: the worker is at 0 and the schedules are suspended, and both stay so.
+Read `kubectl logs -n brain job/migrate --all-containers`, mend the cause, then delete the job and apply it again. Do not
+apply the processes before it has succeeded.
 
 The other processes go on meanwhile. Suspend both CronJobs also **before a restore** of the database or the bucket, and keep
 them suspended until it is complete. Suspending does not stop a job that already runs: look with `kubectl get jobs -n brain`
@@ -208,9 +215,47 @@ and wait for it to end, above all before a restore. Start the schedules again wi
 
 ## Commands a person runs
 
-In the operator pod, which has the operator's database user, the store user that reads and the search user that writes. Add it
-to an overlay (`deploy/tools`) so that it gets your image, and set the addresses of its network rule. Delete it afterwards; it
-ends by itself after 8 hours.
+In the operator pod, which has the operator's database user, the store user that reads and the search user that writes. It
+has an overlay of its own, so that it gets your image and your addresses:
+
+```yaml
+# overlay-tools/kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: brain
+resources:
+  - ../deploy/tools
+images:
+  - name: brain
+    newName: registry.example.org/platform/brain
+    newTag: "2026-12-24"
+patches:
+  - target: {kind: NetworkPolicy, name: operator}
+    patch: |-
+      - {op: replace, path: /spec/egress/1/to/0/ipBlock/cidr, value: 198.51.100.10/32}
+      - {op: replace, path: /spec/egress/2/to/0/ipBlock/cidr, value: 198.51.100.20/32}
+      - {op: replace, path: /spec/egress/3/to/0/ipBlock/cidr, value: 198.51.100.30/32}
+      - {op: replace, path: /spec/egress/4/to/0/ipBlock/cidr, value: 198.51.100.40/32}
+```
+
+On OpenShift the DNS rule of this pod is different too; without it the pod resolves no name:
+
+```yaml
+# on OpenShift, under patches
+  - target: {kind: NetworkPolicy, name: operator}
+    patch: |-
+      - op: replace
+        path: /spec/egress/0
+        value:
+          to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: openshift-dns}
+          ports:
+            - {protocol: UDP, port: 5353}
+            - {protocol: TCP, port: 5353}
+```
+
+Delete the pod afterwards; it ends by itself after 8 hours.
 
 ```bash
 kubectl apply -n brain -k overlay-tools
@@ -226,6 +271,14 @@ wrote. On OpenShift a pod that a cluster administrator creates directly may get 
 the deployments, and so the image's user, who may not read them (not tried): ask for the restricted one with the annotation
 `openshift.io/required-scc`.
 
+A Job made from the CronJob `purge` with `kubectl create job --from=cronjob/purge` is a **real** purge. To count what is due
+and change nothing:
+
+```bash
+kubectl create job -n brain purge-dry-run --from=cronjob/purge --dry-run=client -o json \
+  | jq '.spec.template.spec.containers[0].args += ["--dry-run"]' | kubectl create -n brain -f -
+```
+
 Every entry point of the image:
 
 | Command | Where it runs |
@@ -237,7 +290,7 @@ Every entry point of the image:
 | `python -m brain.core.migrate upgrade` | job `migrate` |
 | `python -m brain.operations.database_roles apply` or `check` | job `migrate` (`apply`); `check` in a pod made from that job |
 | `python -m brain.core.s3_content_store ensure-bucket` | job `prepare-store` |
-| `python -m brain.operations.purge` | cronjob `purge` (with `--dry-run` first: a Job made from it) |
+| `python -m brain.operations.purge` | cronjob `purge` (first with `--dry-run`, below) |
 | `python -m brain.core.content_check` | cronjob `content-check` |
 | `python -m brain.operations.operator_identity` | operator pod |
 | `python -m brain.worker.onboard` | operator pod |
@@ -266,6 +319,17 @@ Every entry point of the image:
 - The spool and the entered credentials are subdirectories (`requests`, `entered`) that an init container makes with mode 2770
   (`base/shared-directory.sh`): the root of a volume belongs to root and keeps rights for others.
 
+## Differences from the Compose stack
+
+- **Not here:** PostgreSQL, the object store, OpenSearch and the sources are yours. `operator-identity` is a step of a
+  person, and the three `*-init` services are replaced by init containers and `fsGroup`.
+- **Probes:** the API has HTTP probes (`/healthz` for liveness, `/readyz` for readiness), and every liveness probe waits for
+  a startup probe.
+- **Indexer:** its command names the subdirectory `requests` of the spool.
+- **CPU:** the Python processes have a request and no limit (Compose limits them to 1); set one in your overlay if you want
+  it. Tika (2), Zoekt and its indexer (1 each) have Compose's limits, because Java and Go size themselves by the CPUs they see.
+- **Replicas:** the API has two. **Volumes:** the console has Git mirrors of its own ("Volumes").
+
 ## Processes
 
 - **Worker:** one replica. 1536 MiB at least with `BRAIN_WORKER_CONCURRENCY=1`, and 1400 MiB more for each further handler;
@@ -274,8 +338,6 @@ Every entry point of the image:
 - **Start:** every container with a liveness probe has five minutes to start (a startup probe). Tika took two on a loaded
   machine; after that the probes are those of the Compose stack.
 - **API:** two replicas; the rate limits count for each replica.
-- **CPU:** Tika (2), Zoekt and its indexer (1 each) have the limits of the Compose stack, because Java and Go size themselves
-  by the CPUs they see. The Python processes have a request and no limit; set one in your overlay if you want it.
 - **Purge:** daily. Until `BRAIN_PURGE_RETENTION_SECONDS` is set in the ConfigMap `brain-purge` it refuses with
   `refused: no retention policy` and removes nothing, so its job shows as failed.
 - **Bucket check:** weekly. A refusal leaves a failed job (`docs/developer-commands.md`, "Checking the bucket").
