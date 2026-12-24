@@ -95,7 +95,7 @@ ignore = [
   "tests/connectors/github/test_rate_limited.py",
 ]
 
-# The other connectors without the web memory tests and three SMB files.
+# The other connectors without the web memory tests and one SMB file.
 [[shard]]
 slug = "conn"
 paths = [
@@ -105,6 +105,7 @@ paths = [
   "tests/connectors/web",
 ]
 ignore = [
+  # Two SMB files that `oper` runs (M12-43).
   "tests/connectors/files/test_smb_busy.py",
   "tests/connectors/files/test_smb_busy_engine.py",
   "tests/connectors/files/test_smb_group_same.py",
