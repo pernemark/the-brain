@@ -1430,7 +1430,8 @@ title = "fix(api): slow search engines do not take every database connection of 
 key = "M10-14"
 issue = 540
 lane = "api"
-depends = ["M10-4", "M07-12"]
+# M12-56 first: a larger read holds its run longer, and both change the API's app.
+depends = ["M10-4", "M07-12", "M12-56"]
 security_critical = true
 title = "feat(api): read items over 1 MiB of stored text"
 
@@ -1989,14 +1990,6 @@ issue = 574
 lane = "api"
 depends = ["M10-13", "M10-7"]
 title = "fix(api): a frozen path to the database does not hold a run past its bound"
-
-# Found while planning M12-56: the worker, the commands and the server's side.
-[[item]]
-key = "M12-57"
-issue = 575
-lane = "core"
-depends = ["M02-5"]
-title = "fix(core): a dead database connection is noticed within a minute"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
