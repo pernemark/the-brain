@@ -66,8 +66,10 @@ def test_a_command_that_fails_shows_both_streams() -> None:
         say("out", "what it answered", "err", "why it stopped", status=3)
     text = str(failed.value)
     assert text.startswith("exit 3: ")
-    assert "what it answered" in text
-    assert "why it stopped" in text
+    # The error also shows the command, which holds both texts: what the command said follows it.
+    said = text.partition(" ...: ")[2]
+    assert "output: what it answered" in said
+    assert "error output: why it stopped" in said
 
 
 def test_the_answer_of_a_script_is_not_a_log_line(

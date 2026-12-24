@@ -16,7 +16,7 @@
 # Seconds of test time per shard under this map, from the JUnit artifacts of four green runs on
 # 2026-12-24 (M12-30: CI run 51543343253, three attempts, and run 51549881813): the highest medians
 # are `core` (about 550 s), `rest` (about 530), `ghmore` (about 520), `extr` (about 510) and `github`
-# (about 500). The highest median job times were 11.6 minutes (`core`) and 11.3 (`rest`); the
+# (about 500). The highest median job times were 11.5 minutes (`core`) and 11.4 (`rest`); the
 # slowest single job took 12.4 (`ghcyc`, run 51549881813). Before the rebalancing, `main` runs took
 # up to 18.3 minutes in `oper` (run 51541094013) and 14.6 in `extr` (run 51547565332). Single parts
 # that cannot be split: the mixed worst case of connectors/web/test_pass_memory.py (up to about 475),
@@ -70,7 +70,7 @@ paths = [
 ]
 
 # The rest of the GitHub connector and most of the worker, whose tests start real processes (about
-# 410 to 565 s, the high end on a slow runner). A new file of the connector or the worker lands
+# 410 to 570 s, the high end on a slow runner). A new file of the connector or the worker lands
 # here.
 [[shard]]
 slug = "github"
@@ -164,7 +164,7 @@ ignore = [
   "tests/extraction/test_adapter_runtime.py",
 ]
 
-# The rest of the core and one worker file (about 450 to 580 s).
+# The rest of the core and one worker file (about 450 to 595 s).
 [[shard]]
 slug = "core"
 paths = ["tests/core", "tests/worker/test_console_end.py"]

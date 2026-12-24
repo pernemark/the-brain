@@ -279,8 +279,8 @@ jobs:
     # in `oper` (run 51541094013) and 14.6 in `extr` (run 51547565332). In four green runs of the
     # thirteen shards (CI run 51543343253, three attempts, and run 51549881813) the highest median
     # test times were about 550 s (`core`) and 530 s (`rest`), a job adds about 110 to 170 s of
-    # set-up, and runners vary by up to a factor of two. The highest median job times were 11.6
-    # minutes (`core`) and 11.3 (`rest`); the slowest single job took 12.4 (`ghcyc`).
+    # set-up, and runners vary by up to a factor of two. The highest median job times were 11.5
+    # minutes (`core`) and 11.4 (`rest`); the slowest single job took 12.4 (`ghcyc`).
     # 25 minutes is more than twice 12, the limit for a shard job; a shard over 12 minutes means the
     # map needs rebalancing (scripts/dev/ci-shards.toml), not a longer limit. tests/api and
     # tests/search/leak must stay in different shards: in one pytest process, in that order, leak
