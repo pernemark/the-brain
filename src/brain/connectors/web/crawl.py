@@ -27,12 +27,12 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from types import MappingProxyType
 
-from brain.connectors.web import budget_calc, identity_policy, page_read, title_policy, url_policy
+from brain.connectors.web import budget_calc, page_read, url_policy
 from brain.connectors.web.budget_calc import UrlBudget
 from brain.connectors.web.connector_config_policy import WebSettings
 from brain.connectors.web.dedup_calc import ContentIndex
 from brain.connectors.web.frontier_calc import Frontier
-from brain.connectors.web.page_policy import REASON_OF, TOO_LARGE, PageOutcome
+from brain.connectors.web.page_policy import REASON_OF, PageOutcome
 from brain.connectors.web.page_read import Clocks, PageRead, Site
 from brain.connectors.web.query_policy import QueryRules
 from brain.connectors.web.report_calc import CrawlReport, build_report
@@ -170,9 +170,9 @@ class Pass:
         read = await self._read(url)
         if read.kind == "redirected":
             await self._redirected(url, read.final)
-        revision = _revision(read)
+        revision = page_read.revision_of(read)
         first = revision is not None and self._index.observe(url, revision)
-        outcome = _outcome(url, depth, read, revision, first=first)
+        outcome = page_read.outcome_of(url, depth, read, revision, first=first)
         if outcome.kind == "item" and read.facts is not None:
             if not read.nofollow:
                 await self._links(url, depth, read.facts.base, read.facts.links)
@@ -206,9 +206,9 @@ class Pass:
         is counted. The second value is a page, with its revision, that was a duplicate of ``url``
         and is not any more, because ``url`` holds something else now."""
         read = await self._read(url)
-        revision = _revision(read)
+        revision = page_read.revision_of(read)
         first, heir = self._index.observe_again(url, revision)
-        return _outcome(url, 0, read, revision, first=first), heir
+        return page_read.outcome_of(url, 0, read, revision, first=first), heir
 
     def forget(self, url: WebUrl) -> tuple[WebUrl, str] | None:
         """``url`` is no page of this run any more; the second value of ``ask``, if there is one."""
@@ -246,31 +246,3 @@ class Pass:
             (self._sitemap.counts, self._sitemap.complete),
             self._counts,
         )
-
-
-def _revision(read: PageRead) -> str | None:
-    """The revision of a readable page's body."""
-    if read.kind != "item" or read.response is None:
-        return None
-    return identity_policy.revision_of(read.response.content)
-
-
-def _outcome(
-    url: WebUrl, depth: int, read: PageRead, revision: str | None, *, first: bool
-) -> PageOutcome:
-    """What ``read`` means; ``first``: no other URL of the run holds the same content first."""
-    if read.kind == "too_large":
-        return PageOutcome(url, depth, "too_large", read.observed_at, TOO_LARGE)
-    response = read.response
-    if revision is None or response is None:
-        return PageOutcome(url, depth, read.kind, read.observed_at)
-    if not first:
-        return PageOutcome(url, depth, "duplicate", read.observed_at, revision)
-    facts = read.facts
-    title = None
-    if facts is not None:
-        title = None if facts.title is None else title_policy.clean_title(facts.title)
-    media_type = response.media_type or "application/octet-stream"
-    return PageOutcome(
-        url, depth, "item", read.observed_at, revision, title, media_type, response.content
-    )
