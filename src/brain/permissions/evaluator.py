@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Collection, Iterable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 import psycopg
@@ -42,19 +42,22 @@ _log = logging.getLogger(__name__)
 Conn = psycopg.AsyncConnection[Any]
 Clock = Callable[[], datetime]
 
-# One query: the asset, its source, its collection and its current evidence row (joined on both
-# the evidence id and the asset id, so a pointer can only ever name the asset's own evidence).
-# ``deleted`` also holds for an item of a retired collection, and for one whose collection row
-# cannot be found (fail closed, D5); an asset without a collection is never retired (M12-12).
-_FACTS = (
-    "SELECT a.id, a.source_id, s.connector_type, s.enabled, "
-    "(a.deleted_at IS NOT NULL OR col.retired_at IS NOT NULL "
-    "OR (a.collection_id IS NOT NULL AND col.id IS NULL)), "
-    "a.current_evidence_id, e.status, e.principals, e.read_at "
+# The joins of a decision's facts: the asset, its source, its collection and its current evidence
+# row (joined on both the evidence id and the asset id, so a pointer can only ever name the asset's
+# own evidence). ``gone.deleted`` also holds for an item of a retired collection, and for one whose
+# collection row cannot be found (fail closed, D5); an asset without a collection is never retired
+# (M12-12). ``set_visibility`` groups the same text, so the two cannot read different facts.
+FACTS_FROM: Final = (
     "FROM assets a JOIN sources s ON s.id = a.source_id "
     "LEFT JOIN collections col ON col.id = a.collection_id AND col.source_id = a.source_id "
     "LEFT JOIN permission_evidence e ON e.id = a.current_evidence_id AND e.asset_id = a.id "
-    "WHERE a.id = ANY(%s)"
+    "CROSS JOIN LATERAL (SELECT a.deleted_at IS NOT NULL OR col.retired_at IS NOT NULL "
+    "OR (a.collection_id IS NOT NULL AND col.id IS NULL) AS deleted) gone "
+)
+_FACTS = (
+    "SELECT a.id, a.source_id, s.connector_type, s.enabled, gone.deleted, "
+    "a.current_evidence_id, e.status, e.principals, e.read_at "
+    f"{FACTS_FROM}WHERE a.id = ANY(%s)"
 )
 # The set-based form keeps only live assets of enabled sources in scope; the rule is still
 # applied to every row it returns.
