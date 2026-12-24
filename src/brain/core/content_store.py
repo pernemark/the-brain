@@ -123,8 +123,9 @@ class ContentStore(Protocol):
 
     ``delete`` removes the object, then its ledger row, on ``conn`` when the caller gives one: a
     caller that holds the row's lock would wait for itself on another connection. ``conn``'s
-    transaction is the caller's to end. ``delete`` of a missing blob does nothing. It returns, or
-    raises, only once the request to the store has ended, also when it is cancelled. It does not
+    transaction is the caller's to end. ``delete`` of a missing blob does nothing. It sends exactly
+    one request to the store, and returns, or raises, only once that request has ended, also when it
+    is cancelled: a request sent again could leave the first to land later. It does not
     look for references: only ``brain.core.content_purge`` calls it, under the owner's retention
     policy (spec D13).
     """

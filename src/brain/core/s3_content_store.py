@@ -53,8 +53,10 @@ def _quiet_client_logs() -> None:
             logger.setLevel(logging.WARNING)
 
 
-def _build_client(settings: Settings, *, attempts: int, timeout: float) -> Any:
-    """A client with credentials from the secret files; ``MissingSecret`` names the file only."""
+def _build_client(settings: Settings, *, requests: int, timeout: float) -> Any:
+    """A client with credentials from the secret files; ``MissingSecret`` names the file only.
+
+    ``requests``: how often one call may be sent, the first time included."""
     access_key = read_secret(ACCESS_KEY_SECRET, settings).get_secret_value()
     secret_key = read_secret(SECRET_KEY_SECRET, settings).get_secret_value()
     _quiet_client_logs()
@@ -68,7 +70,7 @@ def _build_client(settings: Settings, *, attempts: int, timeout: float) -> Any:
             s3={"addressing_style": "path"},
             request_checksum_calculation="when_required",
             response_checksum_validation="when_required",
-            retries={"max_attempts": attempts, "mode": "standard"},
+            retries={"total_max_attempts": requests, "mode": "standard"},
             connect_timeout=timeout,
             read_timeout=max(timeout, 10.0),
             user_agent_extra="brain",
@@ -114,7 +116,9 @@ class S3ContentStore:
     """A ``ContentStore`` on an S3-compatible bucket, with its ledger in PostgreSQL."""
 
     def __init__(self, settings: Settings, connect: ConnectionProvider) -> None:
-        self._client = _build_client(settings, attempts=3, timeout=5.0)
+        self._client = _build_client(settings, requests=4, timeout=5.0)
+        # A delete sent again could succeed while its first request has yet to land (M12-29).
+        self._delete_client = _build_client(settings, requests=1, timeout=5.0)
         self._bucket = settings.content_store_bucket
         self._region = settings.content_store_region
         self._connect = connect
@@ -192,13 +196,13 @@ class S3ContentStore:
     ) -> None:
         validate_hash(content_hash)
         key = object_key(content_hash)
-        await _to_its_end(lambda: self._client.delete_object(Bucket=self._bucket, Key=key))
+        await _to_its_end(lambda: self._delete_client.delete_object(Bucket=self._bucket, Key=key))
         await forget(self._connect, content_hash, conn)
 
 
 async def ping(settings: Settings) -> bool:
     """A fresh client and one ``HeadBucket``. Raises ``ContentStoreUnavailable``."""
-    client = _build_client(settings, attempts=1, timeout=CHECK_TIMEOUT_SECONDS)
+    client = _build_client(settings, requests=2, timeout=CHECK_TIMEOUT_SECONDS)
     bucket = settings.content_store_bucket
     try:
         async with asyncio.timeout(CHECK_TIMEOUT_SECONDS + 1):

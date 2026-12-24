@@ -1,5 +1,5 @@
-"""The purge of blobs nothing refers to (M12-6 decision 9; criteria 10, 12 and 13), on the fake and
-on the real store, with a real ledger. Synthetic content only.
+"""The purge of blobs nothing refers to (M12-29, criteria 1, 3 and 5), on the fake and on the
+real store, with a real ledger. Synthetic content only.
 
 Each test has a ledger of its own, since the purge reads all of it.
 """
@@ -171,6 +171,30 @@ async def test_a_row_whose_object_is_gone_is_collected(world: World) -> None:
     assert await world.held(content_hash) == (0, 0)
 
 
+async def test_the_blob_of_a_rolled_back_batch_is_collected_after_the_grace(world: World) -> None:
+    """The put is not part of the transaction that records the revision."""
+    data = secrets.token_bytes(48)
+    ref = await world.store.put(data, "text/plain")
+    async with provider(world.url)() as conn, conn.transaction():
+        await conn.execute(
+            "INSERT INTO sources (name, connector_type) VALUES ('batch', 'fake')",
+        )
+        await conn.execute(
+            "INSERT INTO assets (source_id, external_id, path) SELECT id, 'x', 'x' FROM sources"
+        )
+        await conn.execute(
+            "INSERT INTO asset_revisions (asset_id, source_revision, content_hash, crawl_status) "
+            "SELECT id, '1', %s, 'fetched' FROM assets",
+            (ref.content_hash,),
+        )
+        raise psycopg.Rollback
+    assert await world.purge() == 0
+    assert await world.held(ref.content_hash) == (1, 1)
+    await set_age(world.url, ref.content_hash, OLD)
+    assert await world.purge() == 1
+    assert await world.held(ref.content_hash) == (0, 0)
+
+
 async def test_every_page_is_read(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(content_purge, "BLOB_PAGE", 2)
     blobs = [(await world.blob())[1] for _ in range(5)]
@@ -242,7 +266,7 @@ async def test_a_connection_in_a_transaction_is_refused(world: World) -> None:
     assert await world.held(content_hash) == (1, 1)
 
 
-# --- A put and the purge at once (criterion 12) ---------------------------------------------------
+# --- A put and the purge at once (criterion 3) ---------------------------------------------------
 
 # A put: 0 before the first statement, 1 before its commit, 2 after it, 3 and 4 around the object
 # request, 5 before the second statement, 6 before its commit, 7 after it.

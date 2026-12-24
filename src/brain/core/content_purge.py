@@ -13,10 +13,13 @@ the age checked, look for references in a new statement, delete the object, dele
 A ``put`` of the same bytes waits at its first step until then (``brain.core.content_store``). A
 crash after the object leaves a row nothing refers to, and the next run finishes it.
 
-Residuals: a job that records its reference more than ``BLOB_GRACE`` after its ``put`` can lose the
-blob, and so can a ``put`` that waited while the purge lost its process, its database connection or
-the answer of the store in the middle of the request, since that request can still land later. The
-revision then shows as a ``blob_missing`` stall (M07-10).
+Accepted residuals (``docs/work/M12-29.md`` decision 4): a job that records its reference more than
+``BLOB_GRACE`` after its ``put`` can lose the blob, and so can a ``put`` that waited while the purge
+lost its process, its database connection or the answer of the store during its one request, since
+that request can still land later. ``get`` then raises ``BlobNotFound``; it never gives wrong bytes.
+A lost source blob shows as a ``blob_missing`` stall (M07-10) when an extraction has to read it. A
+lost result shows nothing, because its ledger row is there. Both last until the same bytes are put
+again.
 
 It logs nothing (its caller reports the count) and decides nothing about who may see content
 (ADR 0003).

@@ -1,4 +1,4 @@
-"""Stops for the tests of a ``put`` against the purge of the same blob (M12-6 criterion 12).
+"""Stops for the tests of a ``put`` against the purge of the same blob (M12-29 criterion 3).
 
 A :class:`Stop` counts the steps of one side and holds it at one of them, wherever that is: before
 or after a statement or a commit, or in the thread that sends the object request.
@@ -122,4 +122,5 @@ def stepped_store(base: ContentStore, settings: Any, connect: Any, stop: Stop) -
         return _SteppedFake(base, connect, stop)
     store = S3ContentStore(settings, connect)
     store._client = _SteppedClient(store._client, stop)
+    store._delete_client = _SteppedClient(store._delete_client, stop)
     return store
