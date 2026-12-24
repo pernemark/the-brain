@@ -14,8 +14,9 @@
 #       `container:` value of pid, ipc, network_mode, userns_mode, uts or cgroup;
 #     - it has an environment variable whose name matches the check-containers.sh secret pattern
 #       (PASSWORD, PASSWD, PASSPHRASE, PASS as a word end or part, SECRET, TOKEN, ACCESS_KEY, API_KEY,
-#       PRIVATE_KEY), unless it is a *_FILE variable pointing under /run/secrets, or exactly
-#       BRAIN_SOURCE_SECRETS_DIR=/data/source-credentials, which names a directory (M13-8);
+#       PRIVATE_KEY), unless it is a *_FILE variable pointing under /run/secrets with no line break in
+#       its value, or, in `worker` and `console` only, exactly
+#       BRAIN_SOURCE_SECRETS_DIR=/data/source-credentials, which names a directory (M13-8, M13-13);
 #     - its image tag is a `-full` variant (Tika's OCR and GIS extras are not wanted, M04-9);
 #     - it adds a capability outside its entry in `cap_allowed` below (samba: CHOWN, FOWNER, SETUID,
 #       SETGID, DAC_OVERRIDE; git-mirrors-init and source-credentials-init: CHOWN, FOWNER; everything else: none), or has a
@@ -210,17 +211,20 @@ group_add_allowed='{"zoekt-indexer":["0"]}'
 # How a service must end, by service (M13-8 decision 2): `init` so that a signal during the imports is not
 # lost on PID 1, and more time than the 9 seconds after which the console ends itself.
 ends='{"console":{"init":true,"stop_grace_period":"15s"}}'
-# What `worker` and `console` must have equal (M13-8 decision 8). Settings names have no case.
-shared_setting='^BRAIN_(SOURCE_SECRETS_DIR|LOCAL_ROOTS|EMBEDDINGS_CREDENTIAL_REF|MAX_ITEM_BYTES|GIT_.*|FETCH_.*)$'
+# What `worker` and `console` must have equal (M13-8 decision 8). Settings names have no case. The last
+# three are the SMB library's own: the file share connector refuses its calls on some of their values
+# (src/brain/connectors/files/smb_env_policy.py), so a test would not tell what a sync does.
+shared_setting='^(BRAIN_(SOURCE_SECRETS_DIR|LOCAL_ROOTS|EMBEDDINGS_CREDENTIAL_REF|MAX_ITEM_BYTES|GIT_.*|FETCH_.*)|LM_COMPAT_LEVEL|NTLM_ALLOW_WEAK_KEYS|PYSPNEGO_LOG_CFG)$'
 
 violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened" --argjson ro "$read_only" \
   --argjson capok "$cap_allowed" --argjson mounts "$mounts" --argjson keys "$keys" \
   --argjson secrets "$secrets" --argjson files "$secret_files" \
   --argjson groupok "$group_add_allowed" --argjson ends "$ends" --arg shared "$shared_setting" --arg root "$root" '
   def secretish: test("PASSWORD|PASSWD|PASSPHRASE|PASS($|_)|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY"; "i");
-  def file_secret($k; $v): ($k | endswith("_FILE")) and ($v | test("^/run/secrets/[^/]")) and ($v | contains("..") | not);
-  # The one name of the pattern that names a directory, and only with that directory.
-  def credential_dir($k; $v): $k == "BRAIN_SOURCE_SECRETS_DIR" and $v == "/data/source-credentials";
+  def file_secret($k; $v): ($k | endswith("_FILE")) and ($v | test("^/run/secrets/[^/]")) and ($v | contains("..") or test("[\\n\\r]") | not);
+  # The one name of the pattern that names a directory, only with that directory and in the two services
+  # that mount it.
+  def credential_dir($n; $k; $v): ($n | IN("worker", "console")) and $k == "BRAIN_SOURCE_SECRETS_DIR" and $v == "/data/source-credentials";
   def shared_settings: (.environment // {}) | with_entries(select(.key | test($shared; "i")));
   def num: if . == null then 0 elif type == "string" then (tonumber? // 0) else . end;
   # <name>[:<tag>] without a digest; the tag is after the last ":" of the last path component.
@@ -343,7 +347,7 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
                 end ]
             + [ ($s.environment // {}) | to_entries[]
                 | select((.key | secretish) and (file_secret(.key; .value // "") | not)
-                         and (credential_dir(.key; .value) | not))
+                         and (credential_dir($n; .key; .value) | not))
                 | "\($n): environment variable \(.key) looks like a secret" ]
             + [ if $tool then empty else
                   ( if ($s.healthcheck // null) == null or ($s.healthcheck.disable == true)
