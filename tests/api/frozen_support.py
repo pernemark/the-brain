@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Awaitable
-from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
 
 import httpx
-from fastapi import Depends
+from fastapi import Depends, FastAPI
 
 from brain.api.app import create_app
 from brain.api.request_metrics import RequestMetrics
@@ -32,6 +32,16 @@ BOUND = 1.0
 """The hold bound of the frozen runs, the setting's lower bound."""
 LIMIT = BOUND + 2 + 1.5
 """The bound, the two seconds that the ending may take, and the suite's slack."""
+
+Running = Callable[
+    [FastAPI, FakeAuthenticator, CountingAuthenticator], AbstractAsyncContextManager[object]
+]
+
+
+def _lifespan(
+    app: FastAPI, fake: FakeAuthenticator, counting: CountingAuthenticator
+) -> AbstractAsyncContextManager[object]:
+    return app.router.lifespan_context(app)
 
 
 class StuckStore:
@@ -63,7 +73,7 @@ class Frozen:
     factory: CountingFactory  # around the app's own pool
     store: StuckStore
     metrics: RequestMetrics
-    seen: list[RunContext] = field(default_factory=list)
+    served: object = None  # what ``running`` gave
 
     @property
     def token(self) -> str:
@@ -96,9 +106,15 @@ async def timed(
 
 @asynccontextmanager
 async def frozen_app(
-    url: str, secrets_dir: Path, store: ContentStore, **settings: Any
+    url: str,
+    secrets_dir: Path,
+    store: ContentStore,
+    *,
+    running: Running = _lifespan,
+    **settings: Any,
 ) -> AsyncIterator[Frozen]:
-    """The app, started, with one request answered so that its pool holds an open connection.
+    """The app, started by ``running``, with one request answered so that its pool holds an open
+    connection.
     ``GET /_test/run`` resolves a run context, as ``run_identity.resolve`` does."""
     async with freezing_proxy(url) as (proxy, proxied):
         fake = FakeAuthenticator()
@@ -118,11 +134,11 @@ async def frozen_app(
             return {"kind": ctx.subject.kind}
 
         app.add_api_route(TEST_ROUTE, test_run, methods=["GET"])
-        async with app.router.lifespan_context(app):
+        async with running(app, fake, counting) as served:
             reads = Reads(app, fake, counting)
             factory = CountingFactory(reads.config.connections)
             reads.configure(connections=factory)
-            made = Frozen(proxy, reads, factory, stuck, metrics)
+            made = Frozen(proxy, reads, factory, stuck, metrics, served)
             assert (await made.get(TEST_ROUTE)).status_code == 200
             try:
                 yield made
