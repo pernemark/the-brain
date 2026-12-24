@@ -173,6 +173,21 @@ def test_what_a_migration_sets_on_the_database_itself_is_seen(
     assert upgraded[part] != copied[part]
 
 
+def test_other_migrations_get_a_template_of_their_own(
+    own_templates: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    base = services.database_url()
+    with temporary_database(base):
+        pass  # the template of ``migrations/``
+    others = tmp_path / "migrations"
+    shutil.copytree(MIGRATIONS, others)
+    _next_migration(others, "added").write_text("CREATE TABLE made_by_the_added (x int);\n")
+    monkeypatch.setattr(postgres, "MIGRATIONS", others)
+    with temporary_database(base) as url, psycopg.connect(url) as conn:
+        found = conn.execute("SELECT to_regclass('made_by_the_added') IS NOT NULL").fetchone()
+        assert found == (True,)
+
+
 def test_what_is_made_in_one_database_is_not_in_the_next() -> None:
     base = services.database_url()
     with temporary_database(base) as first, psycopg.connect(first) as conn:
@@ -285,6 +300,21 @@ def test_a_failing_migration_leaves_no_template(
     broken.write_text("SELECT 1;\n")
     with temporary_database(base):
         assert _templates() == made[1:]
+
+
+def test_a_drop_that_raises_ends_neither_the_other_drops_nor_the_entry(
+    own_templates: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = services.database_url()
+    unreachable = "brain_test_tmpl_on_no_server"
+    # First in the order of the drops: no server listens on port 1.
+    postgres._templates[("unreachable",)] = (os.getpid(), with_port(base, 1), unreachable)
+    with temporary_database(base):
+        (_, name) = _templates()
+    postgres.drop_templates()
+    assert name not in _databases(base)
+    assert _templates() == []
+    assert capsys.readouterr().err == f"could not drop the template database {unreachable}\n"
 
 
 _CHILD = """
