@@ -58,15 +58,6 @@ def _everything(record: logging.LogRecord) -> str:
     return f"{record.getMessage()} {record.args!r} {record.__dict__!r}"
 
 
-def all_logged(records: Sequence[logging.LogRecord], questions: Sequence[Question]) -> str:
-    """All that ``records`` hold, without the ids that the questions name themselves."""
-    text = "\n".join(map(_everything, records))
-    for question in questions:
-        if question.item is not None:
-            text = text.replace(str(question.item), ASKED)
-    return text
-
-
 def _line(record: logging.LogRecord, own: str) -> tuple[str, str, str, str]:
     """What the platform's log says, without how long it took and the id asked for."""
     fields: dict[str, Any] = dict(getattr(record, "fields", None) or {})
@@ -104,9 +95,10 @@ class Watch:
             NO_STORE[1]
         ], case
         assert FORBIDDEN_HEADERS.isdisjoint(names), case
-        logged = all_logged(records, [question])
+        logged = "\n".join(map(_everything, records))
         assert "fresh_until" not in answer.text + logged, case
         own = ASKED if question.item is None else str(question.item)
+        logged = logged.replace(own, ASKED)
         assert named(answer.text, self.marks) == [], case
         assert named(logged, self.marks) == [], case
         return Seen(answer, tuple(_line(r, own) for r in records if r.name.startswith("brain")))

@@ -11,11 +11,12 @@ from __future__ import annotations
 import asyncio
 import json
 from contextvars import ContextVar
+from logging import LogRecord
 
 import pytest
 
 from tests.api.leak.marks import leaks, named
-from tests.api.leak.oracle import Watch, all_logged, every_log
+from tests.api.leak.oracle import ASKED, Watch, every_log
 from tests.api.leak.surface import Answer, Question, Run, Surface
 from tests.api.leak.target import EVERYONE, EXTRA, add_target, groups
 from tests.api.leak.test_between_requests import CARL
@@ -36,6 +37,15 @@ START = rpc(
 Key = tuple[Run, str, Question]
 ASKING: ContextVar[Run | None] = ContextVar("asking", default=None)
 """Whose call a log record belongs to: a call and all that it starts run in a context of its own."""
+
+
+def said(records: list[LogRecord], questions: list[Question]) -> str:
+    """All that the records hold, without the ids that the questions name themselves."""
+    text = "\n".join(f"{record.getMessage()} {record.__dict__!r}" for record in records)
+    for question in questions:
+        if question.item is not None:
+            text = text.replace(str(question.item), ASKED)
+    return text
 
 
 async def ask(surface: Surface, run: Run, question: Question) -> Answer:
@@ -100,6 +110,6 @@ async def test_two_callers_of_one_server(leak: ApiLeakWorld) -> None:
         records = log.take()
     # The records of the calls of ``carl``, and those that belong to no call.
     assert [record.name for record in records].count("brain.api") == 25
-    assert named(all_logged(records, asked), await leak.marks()) == []
+    assert named(said(records, asked), await leak.marks()) == []
     for key, answer in zip(order, answers, strict=True):
         assert answer == expected[key], key
