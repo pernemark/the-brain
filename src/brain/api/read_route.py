@@ -17,7 +17,7 @@ from brain.api.cited_calc import citable
 from brain.api.envelope import respond
 from brain.api.read_calc import answer, unavailable
 from brain.api.read_query_policy import InvalidQuery, ReadQuery, parse
-from brain.api.read_store import MAX_READ_BYTES, OneDocument
+from brain.api.read_store import MAX_READ_BYTES, DecodeThread
 from brain.api.refusals import invalid_request, not_found
 from brain.api.run_headers import path_id
 from brain.api.run_reads import RunSnapshot, read_in_run
@@ -107,7 +107,7 @@ def mount(
     """Add the route to ``app``; ``store`` gives the process's content store, or none, and each run
     holds one ``slot`` (``brain.api.hold_bound``) around its connection."""
 
-    documents = OneDocument()  # one per app
+    decoder = DecodeThread()  # one per app
 
     async def read_item(asset_id: str, request: Request, response: Response) -> Response:
         """The text of one item at a place, as a citation names it: ``revision`` and ``range`` are
@@ -147,7 +147,7 @@ def mount(
             found = store()
             if found is None:
                 raise StoreUnavailable("the content store is not available")
-            return await _answer(run, wanted, chosen, found, documents.work)
+            return await _answer(run, wanted, chosen, found, decoder.work)
 
         made = await read_in_run(request, response, read, admission=slot())
         if made is None:

@@ -156,8 +156,8 @@ async def text_for(
 
     Lines, and the whole of a plain text, source code or Markdown item, are its source text, exactly
     as decoded: for an HTML page the lines hold its markup. They need no extraction. Everything else
-    is the excerpt of the stored extraction, made by ``work``. Nothing over ``max_bytes`` is
-    loaded."""
+    is the excerpt of the stored extraction. ``work`` decodes and cuts, off the event loop. Nothing
+    over ``max_bytes`` is loaded."""
     check_range(start, limit)
     source = await source_for(conn, revision_id)
     if source is None:
@@ -186,4 +186,7 @@ async def text_for(
     content = await load_source(store, source)
     if content is None:
         return NoExcerpt("source_lost")
-    return await off_loop(partial(_source_excerpt, lines=anchor, start=start, limit=limit), content)
+    made: Excerpt | NoExcerpt = await work(
+        partial(_source_excerpt, lines=anchor, start=start, limit=limit), content
+    )
+    return made

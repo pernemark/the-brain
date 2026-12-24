@@ -360,7 +360,6 @@ ALLOWED: dict[str, frozenset[str]] = {
             "brain.config",
             "brain.core.s3_content_store",
             "brain.extraction.records",
-            "brain.extraction.slices",
         }
     ),
     "read_route": frozenset(
