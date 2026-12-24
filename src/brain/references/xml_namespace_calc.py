@@ -36,7 +36,8 @@ def namespace_spans(text: str) -> Spans:
     """Starts and ends of the quoted values, in order; they never overlap. A value ends before the
     next quote of its kind. Without one in ``MAX_VALUE`` characters, or with a character before it
     that the value cannot hold, the attribute is not recognised: so a quote that opens nothing, in
-    prose or in a program, hides no link."""
+    prose or in a program, hides no link. The exception is a schema location: it may hold white
+    space, so one without ``<`` before the next quote of its kind still hides the links there."""
     starts: list[int] = []
     ends: list[int] = []
     at = 0

@@ -64,13 +64,13 @@
 # credentials, and a lock-out of the operator with them (docs/developer-commands.md, "Dev stack").
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
 # agents' stacks: the memory limits of the long-running services of the default stack add up to
-# 7936 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
+# 8064 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
 # not slowed down.
 
 name: brain
 
 services:
-  brain:
+  brain: &brain
     build:
       context: .
     image: brain:dev
@@ -81,7 +81,7 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-    mem_limit: 384m
+    mem_limit: 512m
     cpus: 1
     ports:
       - "127.0.0.1:8000:8000"
@@ -125,6 +125,16 @@ services:
         condition: service_healthy
       s3-init:
         condition: service_completed_successfully
+
+  # The MCP server (M10-7, M12-37): `brain` with another command and port, on http://127.0.0.1:8001/mcp.
+  # In a profile of its own, not in the default stack: until an authentication of callers is chosen it
+  # refuses every tool call. Start it with `docker compose --profile mcp up -d --wait mcp`.
+  mcp:
+    <<: *brain
+    profiles: [mcp]
+    command: [python, -m, brain.mcp]
+    ports:
+      - "127.0.0.1:8001:8000"
 
   # One-shot: creates the content store bucket (BRAIN_CONTENT_STORE_BUCKET) if it does not exist,
   # then exits 0. Same image, user and secrets as `brain`; safe to run again.

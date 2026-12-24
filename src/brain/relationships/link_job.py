@@ -26,7 +26,7 @@ from brain.relationships.claims import RevisionRef
 
 JOB_KIND = "link_relationships"
 JOB_AFTER = extract_job.JOB_KIND
-METHOD_VERSION = 3  # 3: an unpaired namespace quote hides no links (M12-42)
+METHOD_VERSION = 4  # 4: unquoted links and numeric character references (M12-67)
 PAGE = 500
 
 _log = logging.getLogger(__name__)

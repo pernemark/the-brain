@@ -180,7 +180,7 @@ class CheckedConnector:
         result = await self._guard(lambda: self._inner.discover(source), _too_large_outside())
         if type(result) is not Discovery:
             raise ContractViolation("discover returned something other than a Discovery")
-        return connector_rebuild.discovery(result)
+        return await connector_rebuild.discovery(result)
 
     async def changes(self, source: Source, checkpoint: Checkpoint | None) -> CheckedBatch:
         self._check_source(source)

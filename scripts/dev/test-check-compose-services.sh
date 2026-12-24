@@ -42,7 +42,11 @@ good_template='
   "volumes": {"git-mirrors":{"name":"brain_git-mirrors"},"opensearch-data":{"name":"brain_opensearch-data"},"postgres-data":{"name":"brain_postgres-data"},"s3-data":{"name":"brain_s3-data"},"source-credentials":{"name":"brain_source-credentials"},"samba-share":{"name":"brain_samba-share"},"zoekt-index":{"name":"brain_zoekt-index"},"zoekt-spool":{"name":"brain_zoekt-spool"}}
 }
 '
-good="$(printf '%s' "$good_template" | jq -c --arg root "$root" 'walk(if type == "string" then sub("^@ROOT@"; $root) else . end)')"
+# `mcp` is `brain` with another command and port, in a profile of its own (M12-37).
+good="$(printf '%s' "$good_template" | jq -c --arg root "$root" '
+  walk(if type == "string" then sub("^@ROOT@"; $root) else . end)
+  | .services.mcp = (.services.brain + {"profiles": ["mcp"], "command": ["python", "-m", "brain.mcp"]})
+  | .services.mcp.ports[0].published = "8001"')"
 
 expect() { # expect pass|fail <description> <json> [text the message must contain]
   local want="$1" what="$2" json="$3" got=pass msg
@@ -165,7 +169,7 @@ expect fail "tika adds any capability" "$(mutate '.services.tika.cap_add = ["CHO
 expect fail "brain adds SYS_ADMIN" "$(mutate '.services.brain.cap_add = ["SYS_ADMIN"]')" "brain: adds capability SYS_ADMIN"
 expect fail "spool-init adds CHOWN" "$(mutate '.services["spool-init"].cap_add = ["CHOWN"]')" "spool-init: adds capability CHOWN"
 expect pass "samba with a smaller cap_add" "$(mutate '.services.samba.cap_add = ["CHOWN"]')"
-for svc in tika samba zoekt-index brain s3-init migrate worker console operator-identity source-credentials-init git-mirrors-init spool-init zoekt zoekt-indexer opensearch opensearch-secure; do
+for svc in tika samba zoekt-index brain mcp s3-init migrate worker console operator-identity source-credentials-init git-mirrors-init spool-init zoekt zoekt-indexer opensearch opensearch-secure; do
   expect fail "$svc without cap_drop" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].cap_drop)')" "$svc: cap_drop does not include ALL"
   expect fail "$svc without no-new-privileges" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].security_opt)')" "$svc: no-new-privileges is not set"
 done
@@ -176,7 +180,7 @@ expect fail "security_opt label=disable" "$(mutate '.services["zoekt-indexer"].s
 expect fail "security_opt on a service that has none" "$(mutate '.services.zoekt.security_opt = ["seccomp=unconfined"]')" "zoekt: security_opt other than"
 expect fail "no-new-privileges false" "$(mutate '.services.samba.security_opt = ["no-new-privileges:false"]')" "samba: no-new-privileges is not set"
 expect fail "no-new-privileges spelt with =" "$(mutate '.services.tika.security_opt = ["no-new-privileges=true"]')" "tika: security_opt other than"
-for svc in brain s3-init migrate worker console operator-identity source-credentials-init git-mirrors-init spool-init tika zoekt zoekt-index zoekt-indexer; do
+for svc in brain mcp s3-init migrate worker console operator-identity source-credentials-init git-mirrors-init spool-init tika zoekt zoekt-index zoekt-indexer; do
   expect fail "$svc root file system writable" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].read_only)')" "$svc: root file system is not read-only"
 done
 expect fail "tika switched to the -full image" "$(mutate '.services.tika.image = "apache/tika:4.3.0-full"')" "tika: image is a -full variant"
@@ -323,7 +327,7 @@ expect fail "a secret from the environment" "$(mutate '.secrets.postgres_passwor
 
 # Secrets: each service's exact row, and each top-level secret its own file (M08-17).
 server_key='{"source": "opensearch_server_key", "target": "server_key"}'
-for svc in worker brain; do
+for svc in worker brain mcp; do
   expect fail "the server key in $svc" "$(mutate ".services[\"$svc\"].secrets += [$server_key]")" "$svc: secret opensearch_server_key is not on its allowlist"
 done
 for name in opensearch_ca opensearch_password; do
@@ -343,6 +347,17 @@ expect fail "a CA key at top level" "$(mutate '.secrets.opensearch_ca_key = {"na
 # shellcheck disable=SC2016 # $root is a jq variable, not a shell one
 expect fail "the CA certificate's name on the server key's file" "$(mutate '.secrets.opensearch_ca.file = ($root + "/secrets/opensearch_server_key.pem")')" "secret opensearch_ca: must be exactly"
 expect fail "an external secret" "$(mutate '.secrets.opensearch_ca.external = true')" "secret opensearch_ca: must be exactly"
+
+# The MCP server has the secrets of `brain` and no volume (M12-37 decision 4).
+for name in operator_token smb_password opensearch_server_key s3_config; do
+  expect fail "$name in mcp" "$(mutate ".services.mcp.secrets += [{\"source\": \"$name\", \"target\": \"$name\"}]")" "mcp: secret $name is not on its allowlist"
+done
+expect fail "a secret missing from mcp" "$(mutate '.services.mcp.secrets |= map(select(.source != "opensearch_ca"))')" "mcp: secret opensearch_ca is missing"
+for volume in source-credentials git-mirrors zoekt-spool; do
+  expect fail "mcp mounts $volume" "$(mutate ".services.mcp.volumes = [{\"type\": \"volume\", \"source\": \"$volume\", \"target\": \"/data/$volume\", \"read_only\": true, \"volume\": {}}]")" "mcp: mount at /data/$volume is not on its allowlist"
+done
+expect fail "a source credential variable on mcp" "$(mutate '.services.mcp.environment.SOURCE_TOKEN = "x"')" "mcp: environment variable SOURCE_TOKEN"
+expect fail "mcp published on all interfaces" "$(mutate 'del(.services.mcp.ports[0].host_ip)')" "mcp: port 8000 is not published on 127.0.0.1"
 
 # Fail closed.
 expect fail "no services" '{"name": "brain", "services": {}}'

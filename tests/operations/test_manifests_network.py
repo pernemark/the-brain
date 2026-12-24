@@ -34,6 +34,7 @@ NOT_PUBLIC = {
 # What each pod may open, outside the namespace. The operator pod's DNS rule is in its own file.
 OUTGOING: dict[str, set[tuple[str, int]]] = {
     "api": {DATABASE, STORE, SEARCH, EMBEDDINGS},
+    "mcp": {DATABASE, STORE, SEARCH, EMBEDDINGS},
     "worker": {DATABASE, STORE, SEARCH, EMBEDDINGS, SOURCES},
     "console": {DATABASE, SOURCES},
     "metrics": {DATABASE},
@@ -48,12 +49,14 @@ OUTGOING: dict[str, set[tuple[str, int]]] = {
 # Inside the namespace: from, to, port.
 BETWEEN = {
     ("api", "zoekt", 6070),
+    ("mcp", "zoekt", 6070),
     ("worker", "zoekt", 6070),
     ("purge", "zoekt", 6070),  # the purge asks Zoekt what it still serves
     ("worker", "tika", 9998),
 }
 INTO = {
     ("namespace:ingress", "api", 8000),
+    ("namespace:ingress", "mcp", 8000),
     ("namespace:ingress", "console", 8081),
     ("namespace:monitoring", "metrics", 8081),
 }

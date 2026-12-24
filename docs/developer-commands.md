@@ -790,7 +790,7 @@ its pooled connection (M12-10). Settings:
 | `BRAIN_API_RATE_LIMIT_CLIENTS` | 10000 | Client keys kept in memory (least recently used, only idle keys are evicted) |
 | `BRAIN_API_TRUSTED_PROXIES` | empty | Networks (JSON list, at most 64) whose `X-Forwarded-For` is read |
 | `BRAIN_API_RUN_TIMEOUT_SECONDS` | 10 | Hold bound of one run: borrow, snapshot, scope and read (503 past it) |
-| `BRAIN_API_SEARCHES_MAX` | half of `BRAIN_DATABASE_POOL_MAX`, at least 1 | Searches that hold a pooled connection at once; 1 to `BRAIN_DATABASE_POOL_MAX` - 1 |
+| `BRAIN_API_SEARCHES_MAX` | half of `BRAIN_DATABASE_POOL_MAX`, at least 1 | Searches that hold a pooled connection at once; 1 to `BRAIN_DATABASE_POOL_MAX` - 1. Each further search at once takes about 25 MiB at 100,000 files, and more with more files: whoever raises it raises the memory limit too |
 
 - **Per process.** Limits are kept in each process, so N replicas allow N times the rate. An ingress may add its own limit, and
   an attack spread over many IPv6 /64 prefixes is the ingress's job.
@@ -916,7 +916,11 @@ curl -fsS localhost:8000/healthz  # the read API's own /healthz and /readyz; no 
 A process of its own over the read API: it builds the API's app, does not serve it, and turns each tool call into one request to
 it inside the process. It takes the API's settings and secret files, all of them, and its image is the same. Its database
 user is a member of `brain_api`, as the API's ("Database roles"). It opens a pool, engine clients and limits of its own, so a client has the rate limits, searches and reads of
-both processes. **Memory:** like the API it needs 384 MiB (measured: about 126 MiB idle and at most 204 with two reads at the bound at a time).
+both processes. **Memory:** like the API it needs 512 MiB (measured: about 126 MiB idle and at most 204 with two reads at the bound at a time;
+the rest is room for searches over many files, `docs/work/M12-37.md`, amendment, point 8).
+
+**In the Compose stack** the service is `mcp`, `brain` with another command on `http://127.0.0.1:8001/mcp`. It has a profile of its
+own and is not started with the stack: `docker compose --profile mcp up -d --wait mcp`. In a cluster: `deploy/README.md`.
 
 **Until an authenticator is chosen, it refuses every tool call with `401`**, as the API does. Listing the tools works with any
 well-formed token, because the list is a constant.
@@ -1706,8 +1710,8 @@ and `smbcontrol`, so the healthcheck and the tests need no other image; about 77
 HTTP request) and `ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963` (Zoekt, Apache-2.0, build files Apache-2.0; Alpine, non-root; one image holds the web server and the indexing tools; Zoekt has no release
 tags, this tag is one build's timestamp and commit and does not move). Docker Hub is anonymous and rate-limited per address: a `429` on a pull means wait, not that the image is gone.
 
-**Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 384 MiB, `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
-`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 1536 MiB (it parses Office files in a child process that may use up to 768 MiB; the other 768 MiB covers one answer being decoded at a time, as with the default `BRAIN_WORKER_CONCURRENCY` of 1, so raise the limit with it, M07-5), `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 7936 MiB (the one-shots: `s3-init` 128 MiB, `migrate` and `operator-identity` 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
+**Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 512 MiB (and so has `mcp`, profile `mcp`, which is not in the sum below), `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
+`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 1536 MiB (it parses Office files in a child process that may use up to 768 MiB; the other 768 MiB covers one answer being decoded at a time, as with the default `BRAIN_WORKER_CONCURRENCY` of 1, so raise the limit with it, M07-5), `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 8064 MiB (the one-shots: `s3-init` 128 MiB, `migrate` and `operator-identity` 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
 `docker stats --no-stream` after a run shows the peak against each limit. `check-compose-services.sh` (needs `jq`; `test-check-compose-services.sh` runs it on synthetic JSON without Docker) fails, naming the service and the rule
 and never a value, when any service has an image without an exact version tag or digest (`latest`, `main`, `3` and `3.2` are floating; `postgres`, `chrislusf/seaweedfs` and `quay.io/samba.org/samba-server` are exact at two numbers,
 listed in the script), a published port not on `127.0.0.1`, `privileged`, `volumes_from`, `devices`, a `host`, `service:` or `container:` value of `pid`, `ipc`, `network_mode`, `userns_mode`, `uts` or `cgroup`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under

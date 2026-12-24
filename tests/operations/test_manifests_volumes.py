@@ -73,7 +73,7 @@ def test_who_mounts_what(name: str) -> None:
             assert not any("subPath" in m for m in each["volumeMounts"]), key
             if mounted:
                 found[key] = mounted
-        if component == "api":
+        if component in ("api", "mcp"):
             assert [v["name"] for v in spec["volumes"]] == ["tmp", "secrets"]
         if component == "operator":
             emptied = {v["name"]: v["emptyDir"] for v in spec["volumes"] if "emptyDir" in v}
