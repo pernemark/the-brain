@@ -322,7 +322,7 @@ Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not co
 - the settings as the server holds them, for a change the lines that change, and what cannot be undone;
 - every place that the platform will read from, by the connector's own settings and not only what looks like an address (the `include` rules of a web source, a share, a directory): each as the guarded fetcher parses it, the host in its ASCII form and the port, beside the text as written;
 - the settings that decide who may see the content, marked as such, and that the pages of a web source are public;
-- which credentials are used: the fields to type now; one that was stored earlier, since when, and whether the settings, the address above all, have changed since it was entered or approved; a file of the deployment by its name;
+- which credentials are used: the fields to type now; one that was stored earlier, since when, and whether the settings, the address above all, have changed since it was entered or approved; a file of the deployment by its name, with the sources that use it and whether it would go to a new address;
 - the two `--allow` options of the bucket repair in words;
 - text that a client or a source supplied as text, marked, with control and direction characters made visible.
 
