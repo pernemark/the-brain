@@ -1,0 +1,266 @@
+# Everything is denied, then one rule for each pair that needs it (M12-11 decision 7). The rule of the
+# operator pod is in deploy/tools/operator-pod.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-dns
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, console, metrics, migrate, prepare-store, purge, content-check]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+# PostgreSQL: the address is an example, which reaches nothing. Set yours.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-database
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, console, metrics, migrate, purge, content-check]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock: {cidr: 192.0.2.10/32}
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+# The object store: the address is an example, which reaches nothing. Set yours.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-store
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, prepare-store, purge, content-check]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock: {cidr: 192.0.2.20/32}
+      ports:
+        - {protocol: TCP, port: 443}
+---
+# OpenSearch: the address is an example, which reaches nothing. Set yours.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-search
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock: {cidr: 192.0.2.30/32}
+      ports:
+        - {protocol: TCP, port: 9200}
+---
+# The embeddings service, if there is one: the address is an example, which reaches nothing. Set yours.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-embeddings
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock: {cidr: 192.0.2.40/32}
+      ports:
+        - {protocol: TCP, port: 443}
+---
+# The sources: public addresses on port 443. Narrow it, or add internal hosts together with
+# BRAIN_FETCH_ALLOW.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-sources
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [worker, console]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 224.0.0.0/3
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - ::1/128
+              - fc00::/7
+              - fe80::/10
+              - ff00::/8
+      ports:
+        - {protocol: TCP, port: 443}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-zoekt
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/component: zoekt}
+      ports:
+        - {protocol: TCP, port: 6070}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: from-callers-of-zoekt
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: zoekt}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge]}
+      ports:
+        - {protocol: TCP, port: 6070}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-tika
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: worker}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/component: tika}
+      ports:
+        - {protocol: TCP, port: 9998}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: from-callers-of-tika
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: tika}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/component: worker}
+      ports:
+        - {protocol: TCP, port: 9998}
+---
+# From the namespace of the ingress, which the operator labels brain.example/ingress: "true".
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-api-from-ingress
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: api}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {brain.example/ingress: "true"}
+      ports:
+        - {protocol: TCP, port: 8000}
+---
+# From the namespace of the ingress, which the operator labels brain.example/ingress: "true".
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-mcp-from-ingress
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: mcp}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {brain.example/ingress: "true"}
+      ports:
+        - {protocol: TCP, port: 8000}
+---
+# From the namespace of the ingress, which the operator labels brain.example/ingress: "true".
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-console-from-ingress
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: console}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {brain.example/ingress: "true"}
+      ports:
+        - {protocol: TCP, port: 8081}
+---
+# From the monitoring namespace, which the operator labels brain.example/monitoring: "true".
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-metrics-from-monitoring
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: metrics}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {brain.example/monitoring: "true"}
+      ports:
+        - {protocol: TCP, port: 8081}

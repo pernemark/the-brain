@@ -65,6 +65,11 @@ The operator listener accepts one bearer token, the content of the file `operato
   enabled and empty: no principals and no sources (`python -m brain.operations.operator_identity add operator`, below).
 - The name is a platform secret: no source can bind or read it.
 
+## Kubernetes and OpenShift manifests (M12-11)
+
+Installation and upgrade: [deploy/README.md](../deploy/README.md). Their tests need no service:
+`uv run pytest tests/operations/test_manifests*.py`.
+
 ## Database and migrations
 
 The service reads PostgreSQL settings from `BRAIN_DATABASE_HOST` (default `127.0.0.1`), `BRAIN_DATABASE_PORT` (5432),
@@ -294,12 +299,15 @@ the worker does not start (the message names `BRAIN_DATABASE_POOL_MAX` when the 
 started before and does not any more. Set `BRAIN_DATABASE_POOL_MAX` to at least `2 * (BRAIN_WORKER_CONCURRENCY + 1)` (so at
 least 4) or lower the concurrency; the defaults (10 and 1) fit.
 
-- One source has one running `sync` or `reconcile` at a time; its extraction and other jobs are not held.
+- In one worker process a source has one running `sync` or `reconcile` at a time; its extraction and other jobs are not held. Two
+  worker processes can run two of them at once. That is safe (their writes wait for each other), but a web source then gets two
+  requests at a time. Where that matters, run one worker and raise `BRAIN_WORKER_CONCURRENCY`.
 - A `reconcile` that has been due for an hour goes before further syncs of its source: they wait until it has run. Before that
   the syncs go on.
 - Two long syncs still hold up the sync of a third source (with the default of 1). Raising `BRAIN_WORKER_CONCURRENCY` is what
   helps then; its price is memory, since each further handler can be an extraction (`docs/work/M07-5.md`).
-- Web sources on one host take turns, request by request, so their passes take longer than one alone.
+- Web sources on one host take turns, request by request, so their passes take longer than one alone. This too holds in one
+  worker process.
 
 The `pool_too_small` message names `BRAIN_DATABASE_POOL_MAX` or `BRAIN_WORKER_CONCURRENCY`; the `fetch_ca_file` message names
 `BRAIN_FETCH_CA_FILE` only, never the path, the file's content or the TLS library's text.
@@ -782,7 +790,7 @@ its pooled connection (M12-10). Settings:
 | `BRAIN_API_RATE_LIMIT_CLIENTS` | 10000 | Client keys kept in memory (least recently used, only idle keys are evicted) |
 | `BRAIN_API_TRUSTED_PROXIES` | empty | Networks (JSON list, at most 64) whose `X-Forwarded-For` is read |
 | `BRAIN_API_RUN_TIMEOUT_SECONDS` | 10 | Hold bound of one run: borrow, snapshot, scope and read (503 past it) |
-| `BRAIN_API_SEARCHES_MAX` | half of `BRAIN_DATABASE_POOL_MAX`, at least 1 | Searches that hold a pooled connection at once; 1 to `BRAIN_DATABASE_POOL_MAX` - 1 |
+| `BRAIN_API_SEARCHES_MAX` | half of `BRAIN_DATABASE_POOL_MAX`, at least 1 | Searches that hold a pooled connection at once; 1 to `BRAIN_DATABASE_POOL_MAX` - 1. Each further search at once takes about 25 MiB at 100,000 files, and more with more files: whoever raises it raises the memory limit too |
 
 - **Per process.** Limits are kept in each process, so N replicas allow N times the rate. An ingress may add its own limit, and
   an attack spread over many IPv6 /64 prefixes is the ingress's job.
@@ -808,6 +816,12 @@ its pooled connection (M12-10). Settings:
   (`brain.api.request_metrics`) are for operators; no route of the caller-facing app serves the metrics.
 - **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
   the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
+  A run can take **two seconds more** than the bound (M12-56, `brain.core.run_bound`): a time-out cancels once, and on a
+  path to PostgreSQL that has frozen the `ROLLBACK` at the end then had no bound. So the run is cancelled again one and two
+  seconds after the bound, which closes a connection that does not answer. The same holds for
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` on the operator listener and the console. Not covered: the server's sessions, which end
+  only when the path is back (issue #575), and the console's connection test and the kept task that stores a credential,
+  which psycopg's own 10 seconds or the path's return end.
 - **Search bound (M10-13).** A search waits for its engines while its run holds a connection. At most
   `BRAIN_API_SEARCHES_MAX` searches per process (N replicas: N times as many) hold one, so slow engines leave the rest of the
   pool to other reads. With a pool of 1 nothing can be kept free. A search over the bound, after authentication and the rate
@@ -871,7 +885,8 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 - **Long texts.** While `next` is a number, ask again with `start` = `next` and the `revision` of the citation. If the file is
   extracted again by a newer extractor in between, an offset can point elsewhere in an extracted text; the citation stays right.
 - **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
-- **Untrusted.** `title`, `path`, `content` and the sheet name in an anchor are text of the source: evidence, never instructions.
+- **Untrusted.** `title`, `path`, `content`, a citation's `link` and `revision`, and the sheet name in an anchor are text of the
+  source: evidence, never instructions.
 - **Large items.** An item over 1 MiB of stored text is found by `/search` but not read here. The answer has its citation, so a
   person can follow the link.
 - **Bound.** At most two reads per process hold a connection and load content. A further one waits, without a connection, for at
@@ -895,7 +910,11 @@ curl -fsS localhost:8000/healthz  # the read API's own /healthz and /readyz; no 
 A process of its own over the read API: it builds the API's app, does not serve it, and turns each tool call into one request to
 it inside the process. It takes the API's settings and secret files, all of them, and its image is the same. Its database
 user is a member of `brain_api`, as the API's ("Database roles"). It opens a pool, engine clients and limits of its own, so a client has the rate limits, searches and reads of
-both processes. **Memory:** like the API it needs 384 MiB (measured: about 126 MiB idle and at most 204 with two reads at the bound at a time).
+both processes. **Memory:** like the API it needs 512 MiB (measured: about 126 MiB idle and at most 204 with two reads at the bound at a time;
+the rest is room for searches over many files, `docs/work/M12-37.md`, amendment, point 8).
+
+**In the Compose stack** the service is `mcp`, `brain` with another command on `http://127.0.0.1:8001/mcp`. It has a profile of its
+own and is not started with the stack: `docker compose --profile mcp up -d --wait mcp`. In a cluster: `deploy/README.md`.
 
 **Until an authenticator is chosen, it refuses every tool call with `401`**, as the API does. Listing the tools works with any
 well-formed token, because the list is a constant.
@@ -1715,8 +1734,8 @@ and `smbcontrol`, so the healthcheck and the tests need no other image; about 77
 HTTP request) and `ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963` (Zoekt, Apache-2.0, build files Apache-2.0; Alpine, non-root; one image holds the web server and the indexing tools; Zoekt has no release
 tags, this tag is one build's timestamp and commit and does not move). Docker Hub is anonymous and rate-limited per address: a `429` on a pull means wait, not that the image is gone.
 
-**Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 384 MiB, `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
-`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 1536 MiB (it parses Office files in a child process that may use up to 768 MiB; the other 768 MiB covers one answer being decoded at a time, as with the default `BRAIN_WORKER_CONCURRENCY` of 1, so raise the limit with it, M07-5), `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 7936 MiB (the one-shots: `s3-init` 128 MiB, `migrate` and `operator-identity` 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
+**Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 512 MiB (and so has `mcp`, profile `mcp`, which is not in the sum below), `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
+`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 1536 MiB (it parses Office files in a child process that may use up to 768 MiB; the other 768 MiB covers one answer being decoded at a time, as with the default `BRAIN_WORKER_CONCURRENCY` of 1, so raise the limit with it, M07-5), `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 8064 MiB (the one-shots: `s3-init` 128 MiB, `migrate` and `operator-identity` 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
 `docker stats --no-stream` after a run shows the peak against each limit. `check-compose-services.sh` (needs `jq`; `test-check-compose-services.sh` runs it on synthetic JSON without Docker) fails, naming the service and the rule
 and never a value, when any service has an image without an exact version tag or digest (`latest`, `main`, `3` and `3.2` are floating; `postgres`, `chrislusf/seaweedfs` and `quay.io/samba.org/samba-server` are exact at two numbers,
 listed in the script), a published port not on `127.0.0.1`, `privileged`, `volumes_from`, `devices`, a `host`, `service:` or `container:` value of `pid`, `ipc`, `network_mode`, `userns_mode`, `uts` or `cgroup`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
@@ -1774,7 +1793,9 @@ fixed synthetic values (commented in `.github/workflows/ci.yml`). Backend tests 
 fail in CI (`brain.testing.services` reads them: a missing variable skips the test locally and fails it when `CI=true`).
 
 Each test session gets a fresh database `brain_test_<random>` on that server with every migration applied, dropped at the end
-(`brain.testing.postgres`; the URL's role needs `CREATEDB`). Tests use the `pg_conn` fixture (rolled back after each test), or
+(`brain.testing.postgres`; the URL's role needs `CREATEDB`). A migrated database is a copy of a template, `brain_test_tmpl_<random>`,
+for which each test process runs `migrations/` once (for each server and user) and which it drops when it ends; a killed process
+leaves it, to be dropped by hand like its databases. Tests use the `pg_conn` fixture (rolled back after each test), or
 `empty_database_url` for a database of their own. The network guard (`brain.testing.netguard`) is installed from
 `tests/conftest.py` for the whole run: it blocks every non-loopback `connect`, `connect_ex` and `sendto` with
 `NetworkAccessBlocked`, never resolves names, and has no allowance for any host, so the `BRAIN_TEST_*` services must be

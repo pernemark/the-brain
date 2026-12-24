@@ -1,0 +1,159 @@
+# The two schedules. Neither may run while the database or the bucket is being restored: suspend them
+# (deploy/README.md). The purge removes nothing until BRAIN_PURGE_RETENTION_SECONDS is set; the bucket
+# check runs without a flag, and a refusal (exit 3) leaves a failed job to be seen.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: purge
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: schedules}
+spec:
+  schedule: "17 2 * * *"
+  # Written out, so that an apply switches on again what a `patch` suspended.
+  suspend: false
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 14400
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: purge}
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            - name: spool-directory
+              image: brain:set-your-tag
+              args: [/bin/sh, /etc/shared-directory/shared-directory.sh, /data/spool/requests]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 10m, memory: 16Mi}
+                limits: {memory: 32Mi}
+              volumeMounts:
+                - {name: zoekt-spool, mountPath: /data/spool}
+                - {name: shared-directory, mountPath: /etc/shared-directory, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          containers:
+            - name: purge
+              image: brain:set-your-tag
+              args: [python, -m, brain.operations.purge]
+              envFrom:
+                - configMapRef: {name: brain-database}
+                - configMapRef: {name: brain-store}
+                - configMapRef: {name: brain-search}
+                - configMapRef: {name: brain-purge}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {memory: 512Mi}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+                - {name: secrets, mountPath: /run/secrets, readOnly: true}
+                - {name: git-mirrors, mountPath: /data/git-mirrors}
+                - {name: zoekt-spool, mountPath: /data/spool}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 256Mi}
+            - name: shared-directory
+              configMap: {name: shared-directory}
+            - name: git-mirrors
+              persistentVolumeClaim: {claimName: git-mirrors}
+            - name: zoekt-spool
+              persistentVolumeClaim: {claimName: zoekt-spool}
+            - name: secrets
+              projected:
+                defaultMode: 0440
+                sources:
+                  - secret:
+                      name: brain-database-purge
+                      items: [{key: database_password, path: database_password}]
+                  - secret:
+                      name: brain-store-writer
+                      items:
+                        - {key: content_store_access_key, path: content_store_access_key}
+                        - {key: content_store_secret_key, path: content_store_secret_key}
+                  - secret:
+                      name: brain-search-writer
+                      items: [{key: search_password, path: search_password}]
+                  - secret:
+                      name: brain-ca
+                      items:
+                        - {key: database_ca.pem, path: database_ca.pem}
+                        - {key: search_ca.pem, path: search_ca.pem}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: content-check
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: schedules}
+spec:
+  schedule: "41 3 * * 0"
+  # Written out, so that an apply switches on again what a `patch` suspended.
+  suspend: false
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 14400
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: content-check}
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: content-check
+              image: brain:set-your-tag
+              args: [python, -m, brain.core.content_check]
+              envFrom:
+                - configMapRef: {name: brain-database}
+                - configMapRef: {name: brain-store}
+                - configMapRef: {name: brain-content-check}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {memory: 512Mi}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+                - {name: secrets, mountPath: /run/secrets, readOnly: true}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 256Mi}
+            - name: secrets
+              projected:
+                defaultMode: 0440
+                sources:
+                  - secret:
+                      name: brain-database-purge
+                      items: [{key: database_password, path: database_password}]
+                  - secret:
+                      name: brain-store-writer
+                      items:
+                        - {key: content_store_access_key, path: content_store_access_key}
+                        - {key: content_store_secret_key, path: content_store_secret_key}
+                  - secret:
+                      name: brain-ca
+                      items: [{key: database_ca.pem, path: database_ca.pem}]

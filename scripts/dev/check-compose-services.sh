@@ -74,10 +74,10 @@ short_version='{"postgres":2,"chrislusf/seaweedfs":2,"quay.io/samba.org/samba-se
 # The hardened services, by name. cap_drop ALL and no-new-privileges: every service that has them in
 # compose.yaml. The image of postgres and s3 needs root or its own capabilities; opensearch-plain keeps
 # the settings the backend tests always used.
-hardened='["opensearch","brain","s3-init","migrate","worker","console","operator-identity","source-credentials-init","git-mirrors-init","spool-init","samba","tika","zoekt","zoekt-index","zoekt-indexer","opensearch-secure"]'
+hardened='["opensearch","brain","mcp","s3-init","migrate","worker","console","operator-identity","source-credentials-init","git-mirrors-init","spool-init","samba","tika","zoekt","zoekt-index","zoekt-indexer","opensearch-secure"]'
 # Of those, the ones whose root file system is read-only (samba's, opensearch's and
 # opensearch-secure's must stay writable: they write their configuration at start-up).
-read_only='["brain","s3-init","migrate","worker","console","operator-identity","source-credentials-init","git-mirrors-init","spool-init","tika","zoekt","zoekt-index","zoekt-indexer"]'
+read_only='["brain","mcp","s3-init","migrate","worker","console","operator-identity","source-credentials-init","git-mirrors-init","spool-init","tika","zoekt","zoekt-index","zoekt-indexer"]'
 # Capabilities a service may add; a service not listed adds none. Each is commented in compose.yaml.
 cap_allowed='{"samba":["CHOWN","FOWNER","SETUID","SETGID","DAC_OVERRIDE"],"git-mirrors-init":["CHOWN","FOWNER"],"source-credentials-init":["CHOWN","FOWNER"]}'
 
@@ -89,6 +89,7 @@ cap_allowed='{"samba":["CHOWN","FOWNER","SETUID","SETGID","DAC_OVERRIDE"],"git-m
 # (source-credentials) are read-only in `worker`; only `console` and the init mount them otherwise.
 mounts='{
   "brain":         {"volumes": [], "tmpfs": ["/tmp"]},
+  "mcp":           {"volumes": [], "tmpfs": ["/tmp"]},
   "s3-init":       {"volumes": [], "tmpfs": ["/tmp"]},
   "migrate":       {"volumes": [], "tmpfs": ["/tmp"]},
   "worker":        {"volumes": [["volume", "zoekt-spool", "/data/spool", false],
@@ -118,10 +119,13 @@ mounts='{
 
 # The secrets allowlist (M08-17 decision 5): per service, its exact secrets as [source, target], the
 # target as Compose renders it. Only `opensearch` gets the server certificate and key; `worker` and
-# `brain` get the CA certificate and the password; the CA's key is no secret of the stack at all. Only
+# `brain` (and `mcp`, which is `brain` with another command, M12-37) get the CA certificate and the password; the CA's key is no secret of the stack at all. Only
 # `console` gets the operator token (M13-8), and nothing for the content store or the search index.
 secrets='{
   "brain":         [["postgres_password", "database_password"],
+                    ["s3_access_key", "content_store_access_key"], ["s3_secret_key", "content_store_secret_key"],
+                    ["opensearch_password", "search_password"], ["opensearch_ca", "search_ca.pem"]],
+  "mcp":           [["postgres_password", "database_password"],
                     ["s3_access_key", "content_store_access_key"], ["s3_secret_key", "content_store_secret_key"],
                     ["opensearch_password", "search_password"], ["opensearch_ca", "search_ca.pem"]],
   "s3-init":       [["s3_access_key", "content_store_access_key"], ["s3_secret_key", "content_store_secret_key"]],
@@ -168,6 +172,8 @@ secret_files='{
 keys='{
   "brain":   ["build","cap_drop","command","cpus","depends_on","entrypoint","environment","healthcheck","image",
               "mem_limit","networks","ports","read_only","secrets","security_opt","tmpfs","user"],
+  "mcp":     ["build","cap_drop","command","cpus","depends_on","entrypoint","environment","healthcheck","image",
+              "mem_limit","networks","ports","profiles","read_only","secrets","security_opt","tmpfs","user"],
   "s3-init": ["build","cap_drop","command","cpus","depends_on","entrypoint","environment","image","mem_limit",
               "networks","read_only","restart","secrets","security_opt","tmpfs","user"],
   "migrate": ["build","cap_drop","command","cpus","depends_on","entrypoint","environment","image","mem_limit",

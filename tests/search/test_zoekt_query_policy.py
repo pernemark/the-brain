@@ -99,16 +99,39 @@ A, B = "a" * 64, "b" * 64
 
 def test_the_query_for_names() -> None:
     one, two = (query.repository_name(SOURCE, f"r{n}") for n in (1, 2))
-    text = r'type:filename "r:\\.\\*" case:auto'
-    both = f"{text} r:^({one}|{two})$ (branch:{A} or branch:{B})"
+    names, text = f"r:^({one}|{two})$", r'type:filename "r:\\.\\*" case:auto'
+    both = f"{names} ({text} (branch:{A} or branch:{B}))"
     assert query.names_query("r:.*", {two: A, one: B}) == both
-    assert query.names_query("r:.*", {one: A, two: A}) == f"{text} r:^({one}|{two})$ (branch:{A})"
+    assert query.names_query("r:.*", {one: A, two: A}) == f"{names} ({text} (branch:{A}))"
+    assert query.names_query("r:.*", {one: A}) == f"r:^({one})$ ({text} (branch:{A}))"
     for refused in ({}, {one + "|.*": A}, {".*": A}):
         with pytest.raises(ValueError, match="repository name"):
             query.names_query("a", refused)
     for snapshot in ("HEAD", A + "\n", ""):
         with pytest.raises(ValueError, match="snapshot"):
             query.names_query("a", {one: snapshot})
+
+
+HOSTILE = ["r:.*", 'say "x"', '") or r:.* ("', ") (", "a or b", "type:file", '\\") or type:repo']
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+@pytest.mark.parametrize("count", [1, 3])
+def test_a_hostile_text_stays_inside_its_quotes(text: str, count: int) -> None:
+    """Only the text's own atom differs from the query for a plain word (M08-22 criterion 2)."""
+    asked = {query.repository_name(SOURCE, f"r{n}"): f"{n}" * 64 for n in range(1, count + 1)}
+    names = "|".join(sorted(asked))
+    branches = " or ".join(f"branch:{snapshot}" for snapshot in sorted(asked.values()))
+    head, tail = f"r:^({names})$ (type:filename ", f" case:auto ({branches}))"
+    found = query.names_query(text, asked)
+    assert found == f"{head}{query.literal(text)}{tail}"
+    atom = found.removeprefix(head).removesuffix(tail)
+    assert atom[0] == atom[-1] == '"'
+    position = 1
+    while position < len(atom) - 1:  # no quote inside is unescaped
+        assert atom[position] != '"'
+        position += 2 if atom[position] == "\\" else 1
+    assert position == len(atom) - 1
 
 
 def test_the_query_for_the_lines_of_one_file() -> None:
