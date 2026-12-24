@@ -11,17 +11,17 @@ import pytest
 from brain.core.single_thread import SingleThread
 
 pytestmark = pytest.mark.anyio
-NAME = "synthetic-single-thread"
-
-
-def running() -> list[threading.Thread]:
-    return [each for each in threading.enumerate() if each.name == NAME]
+# A name for each test. A result is handed over just before its thread ends, so a thread of an
+# earlier call can still be alive: no test waits for, or counts, threads by name alone.
+RESULT = "synthetic-single-thread-result"
+QUEUE = "synthetic-single-thread-queue"
+REFUSED = "synthetic-single-thread-refused"
 
 
 async def test_a_result_and_an_error_come_back_from_a_daemon_thread() -> None:
-    worker = SingleThread(NAME)
+    worker = SingleThread(RESULT)
     thread = await worker.run(threading.current_thread)
-    assert (thread.name, thread.daemon) == (NAME, True)
+    assert (thread.name, thread.daemon) == (RESULT, True)
     assert await worker.run(threading.current_thread) is not thread
 
     def fails() -> None:
@@ -30,18 +30,28 @@ async def test_a_result_and_an_error_come_back_from_a_daemon_thread() -> None:
     with pytest.raises(ValueError, match="synthetic") as info:
         await worker.run(fails)
     assert all(entry.name != "fails" for entry in info.traceback)  # its frames are not kept
-    assert repr(worker) == f"<SingleThread {NAME}>"
+    assert repr(worker) == f"<SingleThread {RESULT}>"
 
 
 async def test_the_next_waits_for_the_thread_also_when_its_caller_gave_up() -> None:
-    worker = SingleThread(NAME)
+    worker = SingleThread(QUEUE)
     gate = threading.Event()
     begun: list[int] = []
-    first = asyncio.create_task(worker.run(lambda: gate.wait(30), lambda: begun.append(1)))
+    ran: list[threading.Thread] = []  # the thread of the first call's work
+    before = set(threading.enumerate())
+
+    def started() -> list[threading.Thread]:
+        return [each for each in threading.enumerate() if each.name == QUEUE and each not in before]
+
+    def hangs() -> None:
+        ran.append(threading.current_thread())
+        gate.wait(30)
+
+    first = asyncio.create_task(worker.run(hangs, lambda: begun.append(1)))
     second = asyncio.create_task(worker.run(lambda: "second", lambda: begun.append(2)))
     try:
         async with asyncio.timeout(10):
-            while not running():
+            while not (begun and ran):
                 await asyncio.sleep(0.005)
         first.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -50,7 +60,8 @@ async def test_the_next_waits_for_the_thread_also_when_its_caller_gave_up() -> N
             async with asyncio.timeout(0.05):  # one that gives up in the queue leaves nothing
                 await worker.run(lambda: begun.append(3))
         assert begun == [1]
-        assert len(running()) == 1
+        assert started() == ran  # one thread at a time, and it is the first call's
+        assert len(ran) == 1
         assert not second.done()
     finally:
         gate.set()
@@ -61,7 +72,7 @@ async def test_the_next_waits_for_the_thread_also_when_its_caller_gave_up() -> N
 async def test_a_thread_that_does_not_start_gives_the_slot_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    worker = SingleThread(NAME)
+    worker = SingleThread(REFUSED)
 
     def refused(_: threading.Thread) -> None:
         raise RuntimeError("can't start new thread")

@@ -39,7 +39,8 @@ is stateless (``passes``): a pass walks the whole tree and reports files whose `
 backend's clock margin. When its walk missed something (a directory that could not be listed, a
 known file that gave no result) the sweep of the same pass deletes what lies below a refused
 directory and reads every other known file again, so none keeps earlier evidence
-(``docs/work/M04-24.md``).
+(``docs/work/M04-24.md``). A file in the state it knows is reported too while the
+catalog holds a grant other than the one the pass read (``kind_policy``, ``docs/work/M04-26.md``).
 
 Operators keep ``page_size`` (default 100) at or below the engine's ``BRAIN_SYNC_BATCH_SIZE``: the
 connector cannot read that setting, and a larger page stalls the source with ``BatchTooLarge``.

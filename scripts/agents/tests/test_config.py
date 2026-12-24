@@ -134,6 +134,12 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M12-28 was added flagged on 2026-12-24 from the PR #469 Security review, rule (a): which evidence is current.
 # M04-26 and M04-27 were added flagged the same day from the PR #488 reviews, rule (a): when a file's
 # evidence is read again. M07-11, M08-20, M12-30 and M12-31, added with them, are not flagged.
+# M04-28 was added flagged on 2026-12-24 (docs/work/M04-28.md), rule (a): when cached facts of the evidence are
+# kept. M12-32 to M12-34, added with it, are not flagged.
+# M12-36, split out of M12-11, was added flagged the same day, rule (a), as M08-18: database privileges of each
+# process. M09-17, M12-35 and M12-37, added with it, are not flagged.
+# M12-40 (rule (b): which names a source's settings may refer to) and M12-43 (rule (a): how a directory's
+# permission facts are read) were added flagged the same day. M12-38, M12-39, M12-41, M12-42 and M12-44 are not.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).
@@ -141,13 +147,13 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # amendment), rule (c): the child that parses untrusted Office files, with libraries that read XML themselves.
 SECURITY_CRITICAL_FROM_M04 = {
     "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M04-20", "M04-21",
-    "M04-23", "M04-24", "M04-25", "M04-26", "M04-27", "M05-1",
+    "M04-23", "M04-24", "M04-25", "M04-26", "M04-27", "M04-28", "M05-1",
     "M05-2", "M05-3", "M05-4", "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M05-11", "M05-13",
     "M05-14", "M05-16", "M05-17", "M05-18",
     "M05-19", "M05-20", "M05-21", "M05-22", "M05-23", "M06-1", "M06-2", "M06-5", "M06-6", "M06-9", "M06-10", "M07-5", "M08-2", "M08-4", "M08-5", "M08-7",
     "M08-10", "M08-11", "M08-16", "M08-17", "M08-18", "M09-10", "M09-11", "M09-14", "M09-15", "M09-16", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M12-1", "M12-3", "M12-6", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
-    "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M12-28", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
+    "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M12-28", "M12-36", "M12-40", "M12-43", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
     "M13-12", "M13-13",
 }
 

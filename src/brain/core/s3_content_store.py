@@ -23,14 +23,18 @@ import boto3
 import psycopg
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+from botocore.parsers import ResponseParserError
 
 from brain.config import MissingSecret, Settings, read_secret
 from brain.core.content_ledger import ConnectionProvider, forget, record, touch
 from brain.core.content_store import (
+    KEY_PREFIX,
     BlobNotFound,
     BlobRef,
     ContentIntegrityError,
     ContentStoreUnavailable,
+    PageBuilder,
+    StoredPage,
     blob_ref,
     hash_bytes,
     object_key,
@@ -88,7 +92,7 @@ async def _in_thread[T](operation: Callable[[], T]) -> T:
     """Run a blocking client call off the event loop; a client failure becomes one fixed error."""
     try:
         return await asyncio.to_thread(operation)
-    except (BotoCoreError, ClientError, OSError):
+    except (BotoCoreError, ClientError, ResponseParserError, OSError):
         raise ContentStoreUnavailable from None
 
 
@@ -188,6 +192,33 @@ class S3ContentStore:
                     return False
                 raise
             return True
+
+        return await _in_thread(run)
+
+    async def stored(self, after: str, limit: int) -> StoredPage:
+        page = PageBuilder(after, limit)
+
+        def run() -> StoredPage:
+            request: dict[str, Any] = {"Bucket": self._bucket, "Prefix": KEY_PREFIX}
+            if page.start_after:
+                request["StartAfter"] = page.start_after
+            tokens: set[str] = set()
+            while True:
+                response = self._client.list_objects_v2(**request)
+                truncated = response.get("IsTruncated")
+                # An answer that does not say whether it is the whole rest is not a listing.
+                if not isinstance(truncated, bool):
+                    raise ContentStoreUnavailable
+                for item in response.get("Contents", []):
+                    if page.add(item["Key"], item.get("Size")):
+                        return page.page()
+                if not truncated:
+                    return page.page()
+                token = response.get("NextContinuationToken")
+                if not token or token in tokens:
+                    raise ContentStoreUnavailable
+                tokens.add(token)
+                request["ContinuationToken"] = token
 
         return await _in_thread(run)
 

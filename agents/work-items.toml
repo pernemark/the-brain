@@ -538,6 +538,15 @@ depends = ["M04-15"]
 security_critical = true
 title = "feat(core): known items carry a digest of the evidence the catalog holds"
 
+# From the PR #500 Security review: a group's descriptors have no bound in bytes.
+[[item]]
+key = "M04-28"
+issue = 503
+lane = "connector/files"
+depends = ["M04-25"]
+security_critical = true
+title = "fix(connector/files): a cap on the descriptor bytes one SMB group holds"
+
 # ---- M05 -------------------------------------------------------------------------------
 
 [[item]]
@@ -885,17 +894,20 @@ title = "feat(extraction): Docling extractor for Office documents, slides and sh
 key = "M07-6"
 issue = 81
 lane = "extraction"
-depends = ["M07-5"]
+depends = ["M07-5", "M07-7"]
 shared = ["Dockerfile", "src/brain/config.py"]
 owner_gate = "the Docling PDF and OCR models: whether the platform may take model weights from a hosted hub (or which source), their licences and the runtime (docs/status.md, Waiting for the owner)"
+# Also the scanned half of M07's "done when": excerpts from a scanned PDF through M07-7's function.
 title = "feat(extraction): OCR for scanned PDFs and images with page anchors"
 
 [[item]]
 key = "M07-7"
 issue = 82
 lane = "extraction"
-depends = ["M07-4", "M07-6"]
-title = "feat(extraction): verifiable excerpts at an anchor for scanned PDFs and slide decks"
+# Narrowed on 2026-12-24 (docs/work/M07-7.md): it no longer waits for OCR, M07-6 and its owner gate,
+# which held up M08-8, M10-4, M10-6, M10-7, M10-8 and M12-11.
+depends = ["M07-4", "M07-5", "M07-11"]
+title = "feat(extraction): verifiable excerpts at an anchor of an extracted document"
 
 [[item]]
 key = "M07-8"
@@ -998,7 +1010,7 @@ title = "test(search): leak suite extended to titles, snippets, counts and cache
 key = "M08-8"
 issue = 90
 lane = "search"
-depends = ["M08-6", "M04-5", "M05-6", "M06-3", "M06-7", "M07-3", "M07-7", "M04-12", "M04-8"]
+depends = ["M08-6", "M04-5", "M05-6", "M06-3", "M06-7", "M07-3", "M07-7", "M04-12", "M04-8", "M08-21"]
 title = "test(search): relevant evidence from every source type over recorded fixtures"
 
 [[item]]
@@ -1119,6 +1131,14 @@ issue = 493
 lane = "search"
 depends = ["M08-15", "M08-16"]
 title = "perf(search): code search stays under two seconds above 1,000 repositories"
+
+# From the PR #516 reviews (M07-7): a hit on slide 3 cites slide 1. M10-4 and M08-8 wait for it.
+[[item]]
+key = "M08-21"
+issue = 522
+lane = "search"
+depends = ["M08-9", "M07-7"]
+title = "fix(search): a passage of a deck, document or workbook cites the place it stands"
 
 # ---- M09 -------------------------------------------------------------------------------
 
@@ -1249,6 +1269,14 @@ depends = ["M09-14", "M09-15"]
 security_critical = true
 title = "test(relationships): the log guard refuses borrowed loggers and package imports"
 
+# Found by the M09 verification.
+[[item]]
+key = "M09-17"
+issue = 510
+lane = "references"
+depends = ["M09-3", "M09-8"]
+title = "fix(references): an XML namespace name in a POM is recorded as a link"
+
 # ---- M10 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1281,7 +1309,8 @@ title = "feat(api): search operation with filters and limit over permission-filt
 key = "M10-4"
 issue = 106
 lane = "api"
-depends = ["M10-2", "M07-7", "M05-7", "M05-4", "M10-10", "M10-11"]
+# M08-21: criterion 4 reads at the anchor the search cites. It may be built beside it.
+depends = ["M10-2", "M07-7", "M05-7", "M05-4", "M10-10", "M10-11", "M08-21"]
 security_critical = true
 title = "feat(api): read operation by ref and range, pinned or labelled unavailable"
 
@@ -1305,9 +1334,10 @@ title = "test(api): leak suite on the read API: titles, snippets, counts, edges 
 key = "M10-7"
 issue = 109
 lane = "mcp"
+# Prepare 2026-12-24 (docs/work/M10-7.md): a process with the read API inside; no setting of its own.
 depends = ["M09-1", "M10-3", "M10-4", "M10-5"]
 security_critical = true
-shared = ["pyproject.toml", "uv.lock", "src/brain/config.py"]
+shared = ["pyproject.toml", "uv.lock"]
 title = "feat(mcp): MCP server over the read API with run identity at the edge"
 
 [[item]]
@@ -1513,8 +1543,8 @@ title = "feat(api): rate limit before authentication, request metrics and run ho
 key = "M12-11"
 issue = 127
 lane = "operations"
-depends = ["M09-1", "M04-12", "M10-7"]
-shared = ["pyproject.toml", "uv.lock"]
+# Narrowed 2026-12-24 (docs/work/M12-11.md): the MCP server is M12-37, the database roles are M12-36.
+depends = ["M09-1", "M04-12", "M12-32", "M12-36"]
 title = "feat(operations): Kubernetes and OpenShift manifests with a separate migration job"
 
 [[item]]
@@ -1580,7 +1610,9 @@ title = "fix(core): a batch that repeats its checkpoint ends the run, and other 
 [[item]]
 key = "M12-18"
 issue = 370
-lane = "cross"
+# Lane `core` since 2026-12-24 (docs/work/M12-18.md, decision 1): two test files and one docstring of
+# lane `permissions` are authorised out of lane.
+lane = "core"
 depends = ["M08-2", "M12-13", "M04-16"]
 title = "test(core): architecture rules for connector file access, test databases and moved scans"
 
@@ -1700,6 +1732,116 @@ issue = 495
 lane = "core"
 depends = ["M13-7"]
 title = "test(core): the single-thread test waits for its own thread"
+
+# The bucket check that M12-6 left out (docs/work/M12-6.md, "Out of scope / follow-ups").
+[[item]]
+key = "M12-32"
+issue = 504
+lane = "core"
+depends = ["M12-29"]
+title = "feat(core): check the bucket against the content ledger"
+
+# From the PR #489 reviews: a flaky purge test, and tests that M12-6 and M12-24 lack. M12-24 changes purge.py first.
+[[item]]
+key = "M12-33"
+issue = 505
+lane = "operations"
+depends = ["M12-24"]
+title = "fix(operations): the purge gives its run lock back before it ends"
+
+# From the red compose-smoke job on main at 38849dc.
+[[item]]
+key = "M12-34"
+issue = 506
+lane = "infra"
+depends = ["M13-13"]
+shared = [".github/workflows/ci.yml"]
+title = "test: the console smoke reads an answer from standard output alone"
+
+# From the Agent review of PR #507: the gate and the scheduler look at the first key only. Low priority.
+[[item]]
+key = "M12-35"
+issue = 511
+lane = "agents"
+depends = []
+title = "fix(agents): a pull request is judged by the strictest item it touches"
+
+# Split out of M12-11. Rule (a), as M08-18: the grants decide what a serving process can read.
+[[item]]
+key = "M12-36"
+issue = 512
+lane = "operations"
+depends = ["M10-11", "M12-8", "M12-24", "M13-7"]
+security_critical = true
+title = "feat(operations): database roles for each process with the least privileges"
+
+# Split out of M12-11.
+[[item]]
+key = "M12-37"
+issue = 513
+lane = "operations"
+depends = ["M12-11", "M10-7"]
+title = "feat(operations): the MCP server in the Kubernetes manifests"
+
+# From the reviews of PR #518: a page of the ledger sorts the table. Low priority.
+[[item]]
+key = "M12-38"
+issue = 524
+lane = "core"
+depends = ["M12-32"]
+shared = ["migrations/"]
+title = "perf(core): the bucket check pages the ledger through an index"
+
+# Runs queue behind superseded ones, and tests-core is over 12 minutes since M12-32.
+[[item]]
+key = "M12-39"
+issue = 525
+lane = "infra"
+depends = ["M12-30", "M12-34"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: cancel superseded pull request runs and rebalance the core shard"
+
+# From the M13 verification. Rule (b): a credential must not be stored as a name.
+[[item]]
+key = "M12-40"
+issue = 526
+lane = "operations"
+depends = ["M13-6", "M12-8"]
+security_critical = true
+title = "fix(operations): a credential pasted as a secret name is refused"
+
+# From the M13 verification. Low priority.
+[[item]]
+key = "M12-41"
+issue = 527
+lane = "console"
+depends = ["M13-12"]
+title = "fix(console): the message after switching a source on names the sync that starts now"
+
+# From the reviews of PR #521 (M09-17). Under M12, since M09 is verified. Low priority.
+[[item]]
+key = "M12-42"
+issue = 528
+lane = "references"
+depends = ["M09-17"]
+title = "fix(references): an unpaired xmlns in prose hides no links"
+
+# From M04-25's follow-ups. Rule (a): how a directory's permission facts are read.
+[[item]]
+key = "M12-43"
+issue = 529
+lane = "connector/files"
+depends = ["M04-25", "M04-28"]
+security_critical = true
+title = "fix(connector/files): a busy SMB directory is read again instead of given up"
+
+# From M04-22's follow-ups, the file share's part. After M12-43, in the same files. Low priority.
+[[item]]
+key = "M12-44"
+issue = 530
+lane = "connector/files"
+depends = ["M04-24", "M10-10", "M12-43"]
+title = "feat(connector/files): a pass that leaves out part of a share is reported partial"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 

@@ -210,6 +210,43 @@ async def test_an_item_that_is_not_due_under_the_locks_is_kept(
         await whole(world, item)
 
 
+@pytest.mark.parametrize(
+    "fragment",
+    ["UPDATE assets SET deleted_at = coalesce", POINTS["commit"]],
+    ids=["before-the-first-write", "before-the-commit"],
+)
+async def test_a_reinstate_waits_for_the_batchs_commit(
+    world: PurgeWorld, hooks: dict[str, Callable[[], Awaitable[None]]], fragment: str
+) -> None:
+    """It waits for the collection's row, and the items it was too late for are tombstones, which
+    the next reconcile brings back. Only the start before the first write shows the lock of
+    ``hold``: the later writes of the batch lock the row too, through the foreign key."""
+    await filled(world)
+    await world.hold.retire("A")
+    await world.expire()
+    started: list[asyncio.Task[None]] = []
+
+    async def start() -> None:
+        started.append(asyncio.ensure_future(world.hold.reinstate("A")))
+        await world.hold.wait_for_blocked("FROM collections WHERE id")  # ``pg_locks``
+        assert not started[0].done()
+
+    hooks[fragment] = start
+    report = await world.clean()
+    await started[0]
+    assert report.totals["retired"] == 2
+    assert await world.hold.retired_at("A") is None
+    for item in (A_ONE, A_TWO):
+        assert await world.hold.deleted(item), item
+    await world.hold.rig.sync()  # the checkpoint stayed where it was
+    for item in (A_ONE, A_TWO):
+        assert await world.hold.deleted(item), item
+    await world.hold.rig.reconcile()
+    for item in (A_ONE, A_TWO):
+        await whole(world, item)
+        assert await world.seen_by(item) == ["alice", "bob", "indexer"], item
+
+
 async def test_a_rebuild_makes_a_source_busy_and_the_next_one_is_done(
     world: PurgeWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
