@@ -352,7 +352,7 @@ In the order in which they give the owner something.
 | M13-23 | #636 | infra: the endpoint in Compose and Kubernetes | yes | M13-15 |
 | M13-20 | #633 | operations: `list_gaps`, `list_stalls`, `list_collections`, `get_collection`, `get_operator`, `check_database_roles` | yes | M13-15 |
 | M13-16 | #629 | core: the table of requests and its states, and the mark `unconfirmed` | yes | M12-36 |
-| M13-26 | #647 | operations: the console's own `enable` and `test` take `expected_digest` (a gap on main today) | yes | M12-62, M13-12 |
+| M13-26 | #647 | operations: the console's own `enable` and `test` take `expected_digest` (merged) | yes | M12-62, M13-12 |
 | M13-28 | #662 | operations: what a person is shown before settings that nobody has confirmed are used: the mark goes, `review`, the page's dialog, `--digest`, the route `check`; the console's answers read one source's settings alone | yes | M13-16, M13-26 |
 | M13-17 | #630 | operations: the six tools that write at once, what a client may change, the bounds of drafts, the limits, the records | yes | M13-28, M13-15 |
 | M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17 |

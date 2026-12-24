@@ -2424,7 +2424,7 @@ security_critical = true
 shared = ["migrations/"]
 title = "feat(core): operator requests that wait for a person's confirmation"
 
-# Rules (a) and (b). A gap on main today, between two operators; it has to be closed before M13-28.
+# Rules (a) and (b). A gap between two operators; closed before M13-28.
 [[item]]
 key = "M13-26"
 issue = 647
@@ -2441,7 +2441,7 @@ issue = 662
 lane = "operations"
 depends = ["M13-16", "M13-26"]
 security_critical = true
-title = "feat(operations): a person is shown settings that nobody has confirmed before they are used"
+title = "feat(operations): a person is shown settings nobody has confirmed before they are used"
 
 [[item]]
 key = "M13-17"
@@ -2466,7 +2466,7 @@ issue = 631
 lane = "operations"
 depends = ["M13-29"]
 security_critical = true
-title = "feat(operations): requests over MCP that a person confirms, and setting up a source with them"
+title = "feat(operations): a person confirms requests over MCP, and a source is set up with them"
 
 # Built against the contract in docs/work/M13-18.md, which is written before this starts.
 [[item]]
@@ -2483,7 +2483,7 @@ issue = 642
 lane = "operations"
 depends = ["M13-18", "M13-19", "M13-20"]
 security_critical = true
-title = "feat(operations): what else a person confirms over MCP: edit, remove, retire, reinstate, operators"
+title = "feat(operations): edit, remove, retire and operator identities as requests over MCP"
 
 # It gives the worker rights on the table of confirmations, and does an action that needs one.
 [[item]]
