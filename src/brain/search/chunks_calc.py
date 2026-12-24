@@ -14,11 +14,11 @@ from typing import Final
 
 from brain.extraction.anchor_calc import anchor_text
 from brain.extraction.document import Document, Element
+from brain.extraction.text_calc import JOIN, element_text, split_text
 
 CHUNK_CHARS: Final = 4_000
 MAX_CHUNKS: Final = 10_000
 MAX_ANCHORS: Final = 256
-_JOIN: Final = "\n\n"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -35,31 +35,6 @@ def title_of(title: str | None, path: str) -> str:
     return path.rstrip("/").rsplit("/", 1)[-1] or path
 
 
-def element_text(element: Element) -> str:
-    """The text of an element; a table's or sheet's cells follow it, tabs and newlines between."""
-    if element.rows is None:
-        return element.text
-    rows = "\n".join("\t".join(row) for row in element.rows)
-    return f"{element.text}\n{rows}" if element.text.strip() else rows
-
-
-def split_text(text: str, limit: int) -> Iterator[str]:
-    """``text`` in pieces of at most ``limit`` characters that join back to it."""
-    start = 0
-    while len(text) - start > limit:
-        cut = start + limit
-        for index in range(cut - 1, start - 1, -1):
-            if text[index].isspace():
-                cut = index + 1
-                break
-        # Never between the two halves of a surrogate pair.
-        if cut - 1 > start and "\ud800" <= text[cut - 1] <= "\udbff":
-            cut -= 1
-        yield text[start:cut]
-        start = cut
-    yield text[start:]
-
-
 @dataclass(slots=True)
 class _Open:
     """The chunk being filled."""
@@ -70,7 +45,7 @@ class _Open:
     size: int = 0
 
     def add(self, text: str, anchor: str, heading: bool) -> None:
-        self.size += len(text) + (len(_JOIN) if self.parts else 0)
+        self.size += len(text) + (len(JOIN) if self.parts else 0)
         self.parts.append(text)
         self.anchors.append(anchor)
         if heading:
@@ -80,7 +55,7 @@ class _Open:
         anchors = self.anchors
         if len(anchors) > MAX_ANCHORS:  # the last one stands for the end of the range
             anchors = [*anchors[: MAX_ANCHORS - 1], anchors[-1]]
-        return Chunk(_JOIN.join(self.parts), tuple(anchors), tuple(self.headings))
+        return Chunk(JOIN.join(self.parts), tuple(anchors), tuple(self.headings))
 
 
 def _chunks(elements: tuple[Element, ...], limit: int) -> Iterator[Chunk]:
@@ -94,7 +69,7 @@ def _chunks(elements: tuple[Element, ...], limit: int) -> Iterator[Chunk]:
         split = len(text) > limit
         for piece in pieces:
             # Pieces of one element never share a chunk: the join would change its text.
-            if current is not None and (split or current.size + len(_JOIN) + len(piece) > limit):
+            if current is not None and (split or current.size + len(JOIN) + len(piece) > limit):
                 yield current.close()
                 current = None
             if current is None:
