@@ -1,0 +1,126 @@
+# Non-secret settings. Every host here is an example: an operator replaces them in an overlay of
+# their own (deploy/README.md, "Your overlay"). No secret is ever a variable: secrets are files.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-database
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+data:
+  BRAIN_DATABASE_HOST: postgres.example.org
+  BRAIN_DATABASE_PORT: "5432"
+  BRAIN_DATABASE_NAME: brain
+  # Read by libpq: the server's certificate and name are checked. The platform has no setting of its own.
+  PGSSLMODE: verify-full
+  PGSSLROOTCERT: /run/secrets/database_ca.pem
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-store
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+data:
+  BRAIN_CONTENT_STORE_ENDPOINT: https://objects.example.org
+  BRAIN_CONTENT_STORE_BUCKET: brain-content
+---
+# For every process that reads or writes the document index. The settings of an embeddings service
+# (BRAIN_EMBEDDINGS_ENDPOINT, _MODEL, _MODEL_VERSION, _DIMENSION) belong here when there is one.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-search
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+data:
+  BRAIN_SEARCH_URL: https://opensearch.example.org:9200
+  BRAIN_SEARCH_CA_FILE: /run/secrets/search_ca.pem
+---
+# What the worker, the console and the operator pod must have alike: a connection test and a dry run
+# run a connector with these. Add BRAIN_FETCH_ALLOW, BRAIN_LOCAL_ROOTS, BRAIN_MAX_ITEM_BYTES,
+# BRAIN_EMBEDDINGS_CREDENTIAL_REF and so on here, never to one of the three alone.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-sources
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+data:
+  BRAIN_LOG_LEVEL: INFO
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-api
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+data:
+  BRAIN_DATABASE_USER: brain_api_user
+  BRAIN_SEARCH_USERNAME: brain-api
+  BRAIN_ZOEKT_URL: http://zoekt:6070
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-worker
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+data:
+  BRAIN_DATABASE_USER: brain_worker_user
+  BRAIN_SEARCH_USERNAME: brain-worker
+  # One further handler needs 1400 MiB more memory (deploy/base/worker.yaml), and the pool must be
+  # at least twice the concurrency plus two, or the worker does not start.
+  BRAIN_WORKER_CONCURRENCY: "1"
+  BRAIN_DATABASE_POOL_MAX: "10"
+  BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
+  BRAIN_SOURCE_SECRETS_DIR: /data/source-credentials/entered
+  BRAIN_ZOEKT_URL: http://zoekt:6070
+  BRAIN_ZOEKT_SPOOL_DIR: /data/spool/requests
+  BRAIN_TIKA_ENDPOINT: http://tika:9998
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-console
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+data:
+  BRAIN_DATABASE_USER: brain_console_user
+  BRAIN_OPERATOR_HTTP_HOST: 0.0.0.0
+  BRAIN_OPERATOR_IDENTITIES: '["operator"]'
+  BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
+  BRAIN_SOURCE_SECRETS_DIR: /data/source-credentials/entered
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-metrics
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+data:
+  BRAIN_DATABASE_USER: brain_metrics_user
+  BRAIN_OPERATOR_HTTP_HOST: 0.0.0.0
+  BRAIN_OPERATOR_IDENTITIES: '["operator"]'
+---
+# The purge. BRAIN_PURGE_RETENTION_SECONDS is unset on purpose: the window is
+# the operator's decision, and without it the purge refuses (exit 3) and removes nothing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-purge
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+data:
+  BRAIN_DATABASE_USER: brain_purge_user
+  BRAIN_SEARCH_USERNAME: brain-worker
+  BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
+  BRAIN_ZOEKT_URL: http://zoekt:6070
+  BRAIN_ZOEKT_SPOOL_DIR: /data/spool/requests
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-content-check
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+data:
+  BRAIN_DATABASE_USER: brain_purge_user
+---
+# The migration job: the owner of the tables, whose secret no other pod mounts.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brain-migrate
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+data:
+  BRAIN_DATABASE_USER: brain
