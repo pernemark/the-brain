@@ -176,12 +176,13 @@ async def test_the_first_read_without_a_move_counts(tree: Tree, wires: Wires) ->
     assert moving.asked == [3 * READS]
 
 
-async def test_a_directory_that_moves_in_every_read(tree: Tree, groups: Groups) -> None:
+@pytest.mark.parametrize("what", ["change", "attributes"])
+async def test_a_directory_that_moves_in_every_read(tree: Tree, groups: Groups, what: str) -> None:
     """24 requests and it is ``Vanished``: its files have no evidence, and none is deleted."""
     support.settle()
     first, _, checkpoint = await support.full_pass(tree.src, guard=False)
     assert len(first) == len(FILES)
-    moving = Moving(groups.wires, tree.d, IN_EVERY_READ)
+    moving = Moving(groups.wires, tree.d, IN_EVERY_READ, what=what)
     with pytest.raises(Vanished):
         await tree.access()
     assert moving.asked == [3 * READS]
