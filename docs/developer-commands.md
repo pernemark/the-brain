@@ -140,7 +140,8 @@ uv run python -m brain.operations.database_roles check   # changes nothing; prin
 ```
 
 `apply` takes every right on the platform's schema from the six roles and from `PUBLIC`, gives those of the list and checks the
-result, in one transaction. A process at work is not disturbed. What it cannot repair it refuses and names, with nothing changed: a role
+result, in one transaction. A process at work is not disturbed, as long as a
+release takes away only what the release before it no longer used: the old processes work with the new rights until they stop. What it cannot repair it refuses and names, with nothing changed: a role
 that is missing or has an attribute, a second membership, an object that a role owns, a right that somebody else gave, a table or a
 function that the list does not name. Exit codes: 0 applied or no difference, 1 the database failed, 2 usage, settings or a server
 older than 16, 3 a role is missing or a difference was found.
@@ -154,8 +155,16 @@ database and the server. Whatever is not expected is a finding, for the six role
 - A user may make a large object or, in a running session, a temporary table on a standard server. `apply` then refuses with
   `... owns large object ...` or `... owns table ...`. Find out who made it, end the session or drop the object, and run it again.
 
+**The roles bound only processes that connect as their users.** `BRAIN_DATABASE_USER` is `brain` by default, and the owner of the
+tables may do everything. For a process that still connects as the owner `apply` changes nothing, no process warns of it, and
+`check` says "no difference" all the same. This shows who is connected; the owner may only be there for a migration or this command:
+
+```sql
+SELECT usename, count(*) FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1;
+```
+
 **Not covered by `check`:** superusers, the owner of the tables, and a role that may give the six away without being a member, such as
-the one that created them; settings of the server, of a database or of a role, and `pg_hba.conf`; other databases of the server, except who may
+the one that created them; any other role that is none of the six and no user of one, but has an old grant on the platform's tables; settings of the server, of a database or of a role, and `pg_hba.conf`; other databases of the server, except who may
 create in them and connect; what an installed server lets everybody do; and a function made after the last `apply`, which `PUBLIC` may
 execute until the next one. Compose keeps its one user, who owns the tables.
 

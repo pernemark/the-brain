@@ -46,7 +46,8 @@ CATALOGS: Final = (
         object_id="o.attrelid",
         sub_id="o.attnum",
         part="o.attname",
-        more="JOIN pg_catalog.pg_class c ON c.oid = o.attrelid",
+        # The list of a dropped column stays: it gives nothing, and no statement can change it.
+        more="JOIN pg_catalog.pg_class c ON c.oid = o.attrelid AND NOT o.attisdropped",
         object_class="pg_class",
     ),
     Catalog(

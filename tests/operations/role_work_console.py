@@ -1,6 +1,6 @@
 """The work of the role ``console`` (M12-36 criteria 3 and 4): every request that the page makes, in
 the app that the console's process serves. The process itself is in
-``tests/worker/test_console_role.py``. Synthetic data only."""
+``tests/worker/test_database_roles.py``. Synthetic data only."""
 
 from __future__ import annotations
 

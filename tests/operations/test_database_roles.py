@@ -128,6 +128,34 @@ def test_check_names_each_change(roles: RoleSet, ready: str, change: str) -> Non
         assert acl(conn) != before
 
 
+def test_a_dropped_column_gives_no_right(roles: RoleSet, ready: str) -> None:
+    api, user = roles.role(Role.API), roles.user(Role.API)
+    with psycopg.connect(ready, autocommit=True) as conn:
+
+        def check() -> set[str]:
+            return set(database_roles.execute("check", roles.prefix, conninfo=ready))
+
+        for column in ("gone", "live"):
+            execute(conn, "ALTER TABLE jobs ADD COLUMN {} int", column)
+            for grantee in (api, user):
+                execute(conn, "GRANT SELECT ({}) ON jobs TO {}", column, grantee)
+            execute(conn, "GRANT SELECT ({}) ON jobs TO PUBLIC", column)
+        both = check()
+        conn.execute("ALTER TABLE jobs DROP COLUMN gone")
+        left = conn.execute("SELECT attacl FROM pg_attribute WHERE attisdropped")
+        assert [len(row[0]) for row in left if row[0]] == [3]  # the server keeps the list
+        found = check()
+        assert (len(both), len(found)) == (6, 3)
+        assert found < both
+        assert all("live" in each for each in found), found
+        conn.execute("ALTER TABLE jobs DROP COLUMN live")
+        assert check() == set()
+        assert database_roles.execute("apply", roles.prefix, conninfo=ready) == []
+        execute(conn, "GRANT SELECT ON jobs TO {}", api)
+        assert check() == {f"{api} has SELECT on table public.jobs"}
+        assert database_roles.execute("apply", roles.prefix, conninfo=ready) == []
+
+
 def test_check_names_what_a_role_lacks(roles: RoleSet, ready: str) -> None:
     with psycopg.connect(ready, autocommit=True) as conn:
         execute(conn, "REVOKE SELECT (enabled) ON sources FROM {}", roles.role(Role.API))
