@@ -160,7 +160,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M10-11 | #294 | `permissions` | M10-10, M03-4, M08-2, M12-12, M10-2 | yes | revision facts for citations, current or pinned, and partial sources |
 | M10-12 | #426 | `api` | M10-3 | - | a citation shows the item's current link when the link changed and the revision did not (added 2026-12-23 from recorded follow-ups; `docs/work/M10-12.md`) |
 | M10-13 | #427 | `api` | M10-3 | - | slow search engines do not take every database connection of the read API (added 2026-12-23 from recorded follow-ups; `docs/work/M10-13.md`) |
-| M10-14 | #540 | `api` | M10-4, M07-12, M12-56 | yes | items over 1 MiB of stored text are read (measured first, then a stop for the Architect; added 2026-12-24 from M10-4; `docs/work/M10-14.md`) |
+| M10-14 | #540 | `api` | M10-4, M07-12, M10-8, M12-56 | yes | items over 1 MiB of stored text are read (measured first, then a stop for the Architect; added 2026-12-24 from M10-4; `docs/work/M10-14.md`) |
 | M11-1 | #112 | `evaluation` | M09-1 | - | replayable task format and scorecard harness |
 | M11-2 | #113 | `evaluation` | M09-1, M04-5, M05-6, M06-7 | - | public benchmark corpus recorded as labelled fixtures (owner gate) |
 | M11-3 | #114 | `evaluation` | M11-1, M11-2 | - | 20 replayable tasks with reviewer-marked essential sources |

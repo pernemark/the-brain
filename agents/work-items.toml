@@ -1439,7 +1439,7 @@ key = "M10-14"
 issue = 540
 lane = "api"
 # M12-56 first: a larger read holds its run longer, and both change the API's app.
-depends = ["M10-4", "M07-12", "M12-56"]
+depends = ["M10-4", "M07-12", "M10-8", "M12-56"]
 security_critical = true
 title = "feat(api): read items over 1 MiB of stored text"
 
