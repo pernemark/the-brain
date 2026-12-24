@@ -359,10 +359,11 @@ permission-only changes are observed by reconcile only.
   others too.
 - **How long a right that was taken away can stay in force.** With everything healthy: up to a whole reconcile plus the whole sync
   after it. A sync reports a narrowed right whatever the window is, but in one worker no sync of a source runs beside its
-  reconcile. For a share near the sizes above the reconcile alone is hours, for a larger one longer; the sync goes over the whole
-  share as well (at least 25 minutes, computed, for the walk of 20,000 files at 5 ms; under load a request took 8). The window
-  counts when neither comes through: the server cannot be reached, a run fails, the worker stands still. Until then somebody who
-  has lost the right still finds the file. So do not set it longer than you accept that.
+  reconcile, nor while its reconcile has been due for an hour and waits for its turn. So with several large sources add the
+  reconciles of the others. For a share near the sizes above the reconcile alone is hours, for a larger one longer; the sync
+  goes over the whole share as well (at least 25 minutes, computed, for the walk of 20,000 files at 5 ms; under load a request
+  took 8). The window counts when neither comes through: the server cannot be reached, a run fails, the worker stands still.
+  Until then somebody who has lost the right still finds the file. So do not set it longer than you accept that.
 - Several sources for one share do not make it faster: a worker runs one reconcile at a time by default
   (`BRAIN_WORKER_CONCURRENCY`, "Runners and the pool").
 
@@ -1234,7 +1235,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **A pasted credential** under a `*_ref` key has the form of a name when it holds only letters, digits, `_`, `.` and `-`. Adding or
   editing a source, by the command below too, refuses a name that looks like a credential (M12-40): over 64 characters; a part
   between `_`, `.` and `-` of 16 or more characters that are not letters of one case; 20 or more characters with a lower-case letter,
-  an upper-case letter and a digit; or a UUID anywhere in the name (M12-54), as in a token that is a short prefix and a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
+  an upper-case letter and a digit; or a UUID that stands by itself between `_`, `.` or `-` or at an end of the name (M12-54), as in a token that is a short prefix and a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
   joined by `_`: a name such as `confluenceProductionToken` is refused too. **A limit:** a short token, a password made of words, a
   token of letters of one case and a token cut into short parts are still taken for a name, and operators see them. One that was stored before stays visible until
   the settings are edited, and an edit that keeps it is refused. Replace it, and rotate the credential at its source.
