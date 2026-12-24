@@ -73,14 +73,13 @@ def check_zoekt(world: LeakWorld, asked: Asked, case: str) -> None:
         where = f"{case}, {item.condition}"
         name = item.shard.name
         known = CONDITIONS.get(item.condition)
-        # The list names the repositories with a manifest only (M08-14 decision 4), so the shard
-        # without one is never listed; that Zoekt serves it is checked by the caller.
-        expected = "unlisted" if known is None else known.zoekt
-        assert listed.get(name) == (None if expected == "unlisted" else {item.shard.snapshot}), (
-            where
-        )
-        assert any(name in query for query in queries) is (expected == "offered"), where
-        assert (name in offered) is (expected == "offered"), where
+        # The list names the repositories only that may be read in full (M08-24), so neither a
+        # hidden one nor the shard without a manifest; that Zoekt serves both is checked by the
+        # caller.
+        read = known is not None and known.zoekt == "offered"
+        assert listed.get(name) == ({item.shard.snapshot} if read else None), where
+        assert any(name in query for query in queries) is read, where
+        assert (name in offered) is read, where
         assert not any(name in query for query in asked.line_queries()), where
 
 
@@ -98,8 +97,8 @@ async def test_a_hidden_item_changes_nothing(
     assert problems(issued()) == []
     await controls(world)
     await world.hide()
-    for item in world.ghosts:
-        if item.shard is not None:  # the shard without a manifest: Zoekt does hold it
+    for item in [*world.hidden, *world.ghosts]:
+        if item.shard is not None:  # Zoekt does hold it, also the one without a manifest
             served = await world.both.code.served(item.source)
             assert served[f"r{item.shard.repo}"] == {item.shard.snapshot}
 

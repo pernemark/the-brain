@@ -7,7 +7,8 @@ whatever writes settings asks :func:`credential_refusal` first.
 **A heuristic, on purpose without a list of vendors' prefixes.** :func:`looks_like_credential` knows
 four shapes. A short token, a password made of words and a token cut into short parts are still
 taken for a name. A real name can be refused (``confluenceProductionToken``): its file is renamed.
-Lower-case words joined by ``_`` always pass, up to 64 characters.
+Lower-case words joined by ``_`` always pass, up to 64 characters. A UUID anywhere in the name is
+one of the shapes (``docs/work/M12-54.md``).
 
 It judges what is written, never what is stored: ``is_secret_name`` stays the rule of the engine.
 """
@@ -33,7 +34,11 @@ SHAPE_TEXT: Final = (
 _SEPARATORS: Final = re.compile(r"[_.-]")
 _ONE_CASE: Final = re.compile(r"[a-z]*|[A-Z]*")
 _CLASSES: Final = (re.compile(r"[a-z]"), re.compile(r"[A-Z]"), re.compile(r"[0-9]"))
-_UUID: Final = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+# Anywhere in the name, since some tokens are a short prefix and a UUID. With a letter or a digit
+# directly beside them the five groups are no UUID (M12-54).
+_UUID: Final = re.compile(
+    r"(?<![0-9A-Za-z])[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Za-z])"
+)
 
 
 def looks_like_credential(name: str) -> bool:
@@ -45,7 +50,7 @@ def looks_like_credential(name: str) -> bool:
             for part in _SEPARATORS.split(name)
         )
         or (len(name) >= LONG_MIXED and all(each.search(name) for each in _CLASSES))
-        or _UUID.fullmatch(name) is not None
+        or _UUID.search(name) is not None
     )
 
 

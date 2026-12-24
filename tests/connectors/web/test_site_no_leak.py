@@ -142,7 +142,7 @@ async def test_canary_in_the_body_of_a_500(caplog: pytest.LogCaptureFixture) -> 
     )
     frontier, report = await drive(r, caplog)
     assert frontier.pop() is None  # robots.txt unreachable: nothing is admitted
-    assert dict(report.counts)["sitemap_location_refused"] == 1
+    assert dict(report.counts)["sitemap_failed"] == 1
 
 
 async def test_canary_in_a_failing_sitemap_body(caplog: pytest.LogCaptureFixture) -> None:

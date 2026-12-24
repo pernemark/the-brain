@@ -135,3 +135,21 @@ def test_programming_errors() -> None:
         index.observe("https://site.test/x", A)  # type: ignore[arg-type]
     with pytest.raises(connector_api.InvalidValue):
         index.representative(page)
+
+
+def test_a_page_read_again() -> None:
+    """M12-53: what the first URL of a digest held goes to the next URL when it changes."""
+    index = ContentIndex()
+    a, b, c = (url(f"https://site.test/{name}") for name in "abc")
+    old, new = revision_of(b"old"), revision_of(b"new")
+    assert index.observe_again(a, old) == (True, None)
+    assert index.observe_again(b, old) == (False, None)
+    assert index.observe_again(c, old) == (False, None)
+    assert index.observe_again(a, old) == (True, None)  # unchanged, and still the first
+    assert index.observe_again(b, old) == (False, None)
+    assert index.observe_again(c, None) == (False, None)  # it was not the first of anything
+    assert index.observe_again(a, new) == (True, (b, old))
+    assert index.observe_again(b, new) == (False, None)  # nobody else held the old one
+    assert index.observe_again(a, None) == (False, (b, new))
+    assert index.observe_again(a, None) == (False, None)
+    assert index.observe_again(a, old) == (True, None)
