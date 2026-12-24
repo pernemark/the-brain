@@ -4,7 +4,8 @@
   revision, ``ctime_ns`` and the evidence: ``known`` followed by every principal in sorted order,
   or the single part ``unknown`` when the facts were read and give unknown evidence, or ``unread``
   when they could not be read (:func:`unread_digest`, ``docs/work/M04-24.md``, amendment). Framing
-  (an 8-byte length before each part, :func:`framed`) keeps two part lists from ever giving one input.
+  (an 8-byte length before each part, :func:`framed`) keeps two part lists from ever
+  giving one input.
 - Link: ``<link>`` is the SHA-256 of the framed previous key (the view's ``change_key``, or the
   key reported earlier in the same page), or of a fixed marker when there is none.
 - Key: ``fs2:<state>:<link>``. Because the link changes with every event of the item, a state that
