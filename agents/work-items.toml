@@ -1863,7 +1863,7 @@ title = "fix(connector/files): a busy SMB directory is read again instead of giv
 key = "M12-44"
 issue = 530
 lane = "connector/files"
-depends = ["M04-24", "M10-10", "M12-43"]
+depends = ["M04-24", "M10-10", "M12-43", "M12-49"]
 title = "feat(connector/files): a pass that leaves out part of a share is reported partial"
 
 # From run 51573670153: the test is red at random. Early.
@@ -1880,6 +1880,59 @@ issue = 542
 lane = "core"
 depends = ["M12-18"]
 title = "test(core): the entry-point rule sees every deciding name as an attribute"
+
+# M12-47 to M12-52: from the verification of M04 (docs/status.md, "M04 verified"). M12-47 and M12-51 early.
+# M12-47 is flagged under rule (a): which pages of a site may be called public.
+[[item]]
+key = "M12-47"
+issue = 548
+lane = "connector/web"
+depends = ["M04-5"]
+security_critical = true
+title = "fix(connector/web): an exclude rule without a port covers every port"
+
+# Rule (a): when a page stops being public. Same lane as M12-47, after it.
+[[item]]
+key = "M12-48"
+issue = 549
+lane = "connector/web"
+depends = ["M12-47"]
+security_critical = true
+title = "fix(connector/web): a page that now redirects to a refused address goes with the pass that sees it"
+
+# Rule (a): which security descriptors count as evidence. Before M12-44, in the same files.
+[[item]]
+key = "M12-49"
+issue = 550
+lane = "connector/files"
+depends = ["M04-20", "M12-43"]
+security_critical = true
+title = "fix(connector/files): an access list of revision 3 is read"
+
+# Rule (a), as M12-3: an unfiltered read for operators.
+[[item]]
+key = "M12-50"
+issue = 551
+lane = "operations"
+depends = ["M12-3"]
+security_critical = true
+title = "feat(operations): the gap report counts items whose permissions could not be read"
+
+[[item]]
+key = "M12-51"
+issue = 552
+lane = "core"
+depends = ["M02-5", "M04-12"]
+shared = ["src/brain/config.py"]
+title = "feat(core): a long job of one source does not hold up the syncs of the others"
+
+# A measurement. The remedy is planned from its figures.
+[[item]]
+key = "M12-52"
+issue = 553
+lane = "connector/files"
+depends = ["M12-43", "M12-49"]
+title = "test(connector/files): what an SMB reconcile costs for each file"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
