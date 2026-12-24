@@ -9,7 +9,8 @@ import pytest
 from starlette.requests import Request
 from starlette.types import Receive, Scope, Send
 
-from brain.mcp.inner_call import Answer, forwarded, get, values
+from brain.core.asgi_call import Answer, get, values
+from brain.mcp.inner_call import forwarded
 
 pytestmark = pytest.mark.anyio
 
