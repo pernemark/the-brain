@@ -105,7 +105,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M07-10 | #367 | `extraction` | M07-4 | - | one revision that fails every attempt does not hold up its source (added 2026-12-23 from recorded follow-ups) |
 | M07-11 | #492 | `extraction` | M07-5 | - | a Word table that Docling cannot read is reported as lost (added 2026-12-24 from the PR #478 reviews; `docs/work/M07-11.md`) |
 | M07-12 | #539 | `extraction` | M07-5, M07-7, M10-4 | - | decoding a stored document holds it once, not three times (added 2026-12-24 from M10-4; M10-14 waits for it; `docs/work/M07-12.md`; **Implemented**, see below) |
-| M07-13 | #613 | `extraction` | M07-12, M10-14 | - | a stored document that is read in parts, so that a page or a range does not need the whole (added 2026-12-24 from the ruling on M10-14, issue #540; the work file follows after M10-14) |
+| M07-13 | #613 | `extraction` | M07-12, M10-14 | - | a stored document that is read in parts, so that a page or a range does not need the whole (added 2026-12-24 from the ruling on M10-14, issue #540; `docs/work/M07-13.md`) |
 | M08-1 | #83 | `core` | - | - | embeddings adapter over one HTTP interface with a deterministic fake |
 | M08-2 | #84 | `permissions` | M03-4 | yes | index filter terms and per-hit verification for search paths |
 | M08-3 | #85 | `search` | M07-2, M08-1, M08-2, M04-11, M04-12 | - | OpenSearch document index with keyword and vector fields, rebuildable |

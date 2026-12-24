@@ -951,12 +951,13 @@ depends = ["M07-5", "M07-7", "M10-4"]
 title = "perf(extraction): decoding a stored document holds it once"
 
 # From the Architect ruling on M10-14 (issue #540): ordinary files stay over any bound that holds in
-# memory. Its work file is written after M10-14 has merged.
+# memory. First of two: M10-15 serves it.
 [[item]]
 key = "M07-13"
 issue = 613
 lane = "extraction"
 depends = ["M07-12", "M10-14"]
+shared = ["migrations/"]
 title = "feat(extraction): a stored document that is read in parts"
 
 # ---- M08 -------------------------------------------------------------------------------
