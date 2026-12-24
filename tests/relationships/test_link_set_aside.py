@@ -284,7 +284,9 @@ async def test_only_what_the_parse_needs_counts(
 
     await lose_result(world, module_revision)
     before = await state(world, module, module_revision)
-    monkeypatch.setattr(link_job, "METHOD_VERSION", 2)  # every revision is pending again
+    monkeypatch.setattr(
+        link_job, "METHOD_VERSION", link_job.METHOD_VERSION + 1
+    )  # every revision is pending again
     await world.link(repo)
     assert await state(world, module, module_revision) == before
     assert set_aside(caplog)[-1]["revision_id"] == str(module_revision)
@@ -324,7 +326,7 @@ async def test_an_outage_or_a_database_error_still_fails_the_job(
         asset, revision, _ = await add(world, repo, "o/r/a.md", "[x](x.md)\n", MARKDOWN)
     await world.sync(repo)
     before = await state(world, asset, revision)
-    monkeypatch.setattr(link_job, "METHOD_VERSION", 2)
+    monkeypatch.setattr(link_job, "METHOD_VERSION", link_job.METHOD_VERSION + 1)
 
     async def unavailable(*args: Any) -> Any:
         raise ContentStoreUnavailable

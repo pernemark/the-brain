@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from brain.config import Settings
 from brain.core.fetch_config import no_bool_number
+from brain.extraction import text_calc
 from brain.extraction.anchors import LineAnchor
 from brain.extraction.document import Document, Element
 from brain.search import bulk_calc, chunks_calc
@@ -61,12 +62,12 @@ def test_refused_settings(values: dict[str, object]) -> None:
 
 def test_split_keeps_every_character() -> None:
     text = "alpha beta gammadeltaepsilon zeta"
-    pieces = list(chunks_calc.split_text(text, 8))
+    pieces = list(text_calc.split_text(text, 8))
     assert "".join(pieces) == text
     assert all(len(piece) <= 8 for piece in pieces)
     assert pieces[:3] == ["alpha ", "beta ", "gammadel"]
-    assert list(chunks_calc.split_text("ab\U0001f600cd", 3)) == ["ab\U0001f600", "cd"]
-    assert list(chunks_calc.split_text("ab\ud800\udc00cd", 3)) == ["ab", "\ud800\udc00c", "d"]
+    assert list(text_calc.split_text("ab\U0001f600cd", 3)) == ["ab\U0001f600", "cd"]
+    assert list(text_calc.split_text("ab\ud800\udc00cd", 3)) == ["ab", "\ud800\udc00c", "d"]
 
 
 def test_long_element_pieces_keep_the_anchor_and_do_not_share_a_chunk() -> None:

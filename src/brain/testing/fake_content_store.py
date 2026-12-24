@@ -17,6 +17,8 @@ from brain.core.content_store import (
     BlobNotFound,
     BlobRef,
     ContentIntegrityError,
+    PageBuilder,
+    StoredPage,
     blob_ref,
     hash_bytes,
     object_key,
@@ -49,6 +51,13 @@ class FakeContentStore:
 
     async def exists(self, content_hash: str) -> bool:
         return object_key(content_hash) in self._objects
+
+    async def stored(self, after: str, limit: int) -> StoredPage:
+        page = PageBuilder(after, limit)
+        for key in sorted(self._objects):
+            if key > page.start_after and page.add(key, len(self._objects[key])):
+                break
+        return page.page()
 
     async def delete(
         self, content_hash: str, conn: psycopg.AsyncConnection[Any] | None = None

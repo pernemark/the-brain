@@ -16,6 +16,7 @@ import pytest
 from docling.backend.msword_backend import MsWordDocumentBackend
 from docling.datamodel.base_models import DocumentStream, InputFormat
 from docling.document_converter import DocumentConverter, WordFormatOption
+from docling_core.types.doc.document import DoclingDocument
 from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls, qn
 
@@ -227,6 +228,24 @@ async def test_a_memory_error_below_the_limit_is_still_reported(tmp_path: Path) 
 
     assert texts(made) == ["First", "before", "after"]
     assert lost(made) == [("section=1", "too_large")]
+
+
+def test_a_memory_error_leaves_the_table_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M07-11 decision 2: it goes on up to Docling and the child, and the mark is already there."""
+
+    def fail(self: object, element: object, doc: object) -> NoReturn:
+        raise MemoryError
+
+    monkeypatch.setattr(MsWordDocumentBackend, "_handle_tables", fail)
+    backend: Any = MarkingWordBackend.__new__(MarkingWordBackend)  # the step alone, no package
+    backend.parents, backend.content_layer = {-1: None}, None
+    monkeypatch.setattr(backend, "_get_level", lambda: 0, raising=False)
+    made = DoclingDocument(name="input")
+
+    with pytest.raises(MemoryError):
+        backend._handle_tables(None, made)
+
+    assert [lost_table(group) for group in made.groups] == ["too_large"]
 
 
 def test_docling_still_calls_the_method_that_is_replaced(monkeypatch: pytest.MonkeyPatch) -> None:
