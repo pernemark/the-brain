@@ -519,6 +519,25 @@ depends = ["M04-20", "M04-24"]
 security_critical = true
 title = "perf(connector/files): cache directory facts within one SMB pass"
 
+# From the PR #488 reviews. The contract goes first, on its own (M04-27). Both rule (a): what tells a
+# connector that the catalog holds other evidence than its walk read. M04-25 changes the same functions
+# and started first.
+[[item]]
+key = "M04-26"
+issue = 491
+lane = "connector/files"
+depends = ["M04-24", "M04-25", "M04-27"]
+security_critical = true
+title = "fix(connector/files): a pass notices evidence stored outside its walk"
+
+[[item]]
+key = "M04-27"
+issue = 490
+lane = "core"
+depends = ["M04-15"]
+security_critical = true
+title = "feat(core): known items carry a digest of the evidence the catalog holds"
+
 # ---- M05 -------------------------------------------------------------------------------
 
 [[item]]
@@ -904,6 +923,14 @@ depends = ["M07-4"]
 shared = ["migrations/", "docs/developer-commands.md"]
 title = "fix(extraction): one revision that fails every attempt does not hold up its source"
 
+# From the PR #478 reviews (M07-5). Not flagged: it changes what the parser reports, not its sandbox or bounds.
+[[item]]
+key = "M07-11"
+issue = 492
+lane = "extraction"
+depends = ["M07-5"]
+title = "fix(extraction): a Word table that Docling cannot read is reported as lost"
+
 # ---- M08 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1084,6 +1111,14 @@ lane = "search"
 depends = ["M08-9", "M08-11"]
 shared = ["docs/developer-commands.md"]
 title = "fix(search): a rebuild moves the alias on an OpenSearch with its security plugin on"
+
+# From M08-15's measurements (PR #487): over two seconds with 3,000 readable repositories.
+[[item]]
+key = "M08-20"
+issue = 493
+lane = "search"
+depends = ["M08-15", "M08-16"]
+title = "perf(search): code search stays under two seconds above 1,000 repositories"
 
 # ---- M09 -------------------------------------------------------------------------------
 
@@ -1648,6 +1683,23 @@ lane = "core"
 depends = ["M12-26"]
 security_critical = true
 title = "fix(core): a clock that steps back does not keep an earlier grant over a newer read"
+
+# From the PR #487 Architect review: three shard jobs pass 12 minutes since M07-5 and M12-29.
+[[item]]
+key = "M12-30"
+issue = 494
+lane = "infra"
+depends = ["M13-14"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: rebalance the test shards after the Docling and purge tests"
+
+# A flaky test (CI run 51511648789).
+[[item]]
+key = "M12-31"
+issue = 495
+lane = "core"
+depends = ["M13-7"]
+title = "test(core): the single-thread test waits for its own thread"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 

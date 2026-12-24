@@ -132,6 +132,8 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M12-25, the engine half of M12-20, was split off the same day and keeps its flag, rule (a).
 # M12-26 was added flagged the same day, rule (a), as M12-22; M08-19 is not flagged.
 # M12-28 was added flagged on 2026-12-24 from the PR #469 Security review, rule (a): which evidence is current.
+# M04-26 and M04-27 were added flagged the same day from the PR #488 reviews, rule (a): when a file's
+# evidence is read again. M07-11, M08-20, M12-30 and M12-31, added with them, are not flagged.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).
@@ -139,7 +141,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # amendment), rule (c): the child that parses untrusted Office files, with libraries that read XML themselves.
 SECURITY_CRITICAL_FROM_M04 = {
     "M04-1", "M04-4", "M04-6", "M04-7", "M04-8", "M04-10", "M04-16", "M04-20", "M04-21",
-    "M04-23", "M04-24", "M04-25", "M05-1",
+    "M04-23", "M04-24", "M04-25", "M04-26", "M04-27", "M05-1",
     "M05-2", "M05-3", "M05-4", "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M05-11", "M05-13",
     "M05-14", "M05-16", "M05-17", "M05-18",
     "M05-19", "M05-20", "M05-21", "M05-22", "M05-23", "M06-1", "M06-2", "M06-5", "M06-6", "M06-9", "M06-10", "M07-5", "M08-2", "M08-4", "M08-5", "M08-7",
