@@ -177,7 +177,7 @@ A column `unconfirmed` of `sources` (M13-16) is true for a source that was added
 - Over MCP the settings of a source are changed directly only while it is `unconfirmed`. After that every change of them is a request. So **the settings of a source that is not `unconfirmed` are always settings that a person wrote or confirmed**, whether it is on, off or without an approval. Switching off, changing the address and asking for an approval does not get around that.
 - Whether it is so is decided in the operation, under the row lock.
 - **The mark goes in one statement,** under the row lock and with the digest that the person sent, and that commits before anything is done with the settings. The connection test holds no lock while it runs, so for it the commit comes before the connector is built. Otherwise the mark could go from settings that the client wrote in between.
-- **The console's own buttons:** the client can change a draft while a person looks at it. So `enable` and `test` take `expected_digest`, as `credentials` and `approve` do. That is a gap on main today, between two operators, and M13-26 closes it before M13-17. And for a source that is `unconfirmed` the page first shows its settings, with the address, and asks. `onboard enable` and `onboard dry-run` refuse such a source without `--digest`, which `onboard show` gives. M13-17 brings this together with the first tool that writes.
+- **The console's own buttons:** the client can change a draft while a person looks at it. So `enable` and `test` take `expected_digest`, as `credentials` and `approve` do. That is a gap on main today, between two operators, and M13-26 closes it before M13-17. And for a source that is `unconfirmed` the page first shows its settings, with the address, and asks; in the form before the first request that writes, whatever the person has changed there (added 2026-12-24, `docs/work/M13-17.md` decision 8). `onboard enable` and `onboard dry-run` refuse such a source without `--digest`, which `onboard show` gives. M13-17 brings this together with the first tool that writes.
 
 ## What hostile text can still do
 
@@ -306,7 +306,7 @@ Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not co
 **What the page shows** (M13-18, M13-19):
 
 - the settings as the server holds them, for a change the lines that change, and what cannot be undone;
-- each address as the guarded fetcher parses it, the host in its ASCII form and the port, beside the text as written;
+- every place that the platform will read from, by the connector's own settings and not only what looks like an address (the `include` rules of a web source, a share, a directory): each as the guarded fetcher parses it, the host in its ASCII form and the port, beside the text as written;
 - the settings that decide who may see the content, marked as such, and that the pages of a web source are public;
 - which credentials are used: the fields to type now; one that was stored earlier, since when, and whether the settings, the address above all, have changed since it was entered or approved; a file of the deployment by its name;
 - the two `--allow` options of the bucket repair in words;
@@ -321,8 +321,8 @@ Each tool call leaves one record: the tool, the outcome, `channel: mcp`, the sou
 ## Deployment
 
 - **The same token in both files:** the endpoint refuses, but the client then holds the console's token, which goes on working at `/api`. The documentation says to replace both, not only the new one.
-- **Off until it is wanted:** without the file `operator_mcp_token` and the enabled identity `operator-mcp` the endpoint refuses everything.
-- M13-15 brings the token's key into the console's volume in the manifests, optional, so that the pod starts without it. M13-23, right after it: the token's secret in Compose, the identity in `BRAIN_OPERATOR_IDENTITIES` and a one-shot that makes it as `operator-identity` does, in Compose and Kubernetes. A proxy in front must not log bodies.
+- **Off until it is wanted:** without the file `operator_mcp_token` the endpoint refuses everything; without the enabled identity `operator-mcp` it refuses every call of a tool. *Corrected 2026-12-24 with the work file of M13-23:* with the token and without the identity, `initialize`, `ping` and `tools/list` answer, with constants of the code.
+- M13-15 brings the token's key into the console's volume in the manifests, optional, so that the pod starts without it. M13-23, right after it: the token's secret in Compose, the identity in `BRAIN_OPERATOR_IDENTITIES` and what makes it, as `operator` is made: a one-shot in Compose, a person's command in the operator pod in Kubernetes (*corrected 2026-12-24:* a job there would make it unasked). A proxy in front must not log bodies.
 - M13-22 brings its own process: one replica, the purge's network rules, no way in. It is stopped beside a restore, as the schedules are, and it starts without a bucket.
 - Connections: a tool call holds one of the console's pool at a time. The runner holds two at most.
 - Memory: the MCP library comes into the console's process; M13-15 measures it against the 384 MiB.
