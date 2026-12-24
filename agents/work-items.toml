@@ -1822,7 +1822,9 @@ key = "M12-37"
 issue = 513
 lane = "operations"
 depends = ["M12-11", "M10-7"]
-title = "feat(operations): the MCP server in the Kubernetes manifests"
+# It adds the process to Compose too (2026-12-24): M10-7 left that to it.
+shared = ["compose.yaml"]
+title = "feat(operations): the MCP server in Compose and the Kubernetes manifests"
 
 # From the reviews of PR #518: a page of the ledger sorts the table. Low priority.
 [[item]]
@@ -1979,6 +1981,22 @@ lane = "connector/web"
 depends = ["M12-47"]
 security_critical = true
 title = "fix(connector/web): an exclude rule covers every spelling of a path"
+
+# From the PR #570 Agent review. Early: as soon as the lane is free.
+[[item]]
+key = "M12-56"
+issue = 574
+lane = "api"
+depends = ["M10-13", "M10-7"]
+title = "fix(api): a frozen path to the database does not hold a run past its bound"
+
+# Found while planning M12-56: the worker, the commands and the server's side.
+[[item]]
+key = "M12-57"
+issue = 575
+lane = "core"
+depends = ["M02-5"]
+title = "fix(core): a dead database connection is noticed within a minute"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
