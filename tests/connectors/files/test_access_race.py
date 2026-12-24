@@ -232,8 +232,8 @@ async def test_an_acl_change_after_a_stirred_read_is_seen(
 async def test_a_refused_read_is_never_compared_with(
     open_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The ACL is changed and changed back in the second read, after its value was taken. Neither that read nor the one
-    before it stands for the third, so the fourth is the first that counts."""
+    """The ACL is changed and changed back in the second read, after its value was taken. Neither
+    that read nor the one before it stands for the third: the fourth is the first that counts."""
     ref = _tree(open_root)
     directory = open_root / "d"
     set_acl(directory, closed_to_others(FIRST_GROUP))
