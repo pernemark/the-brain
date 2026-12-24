@@ -9,11 +9,15 @@ printed, never asserted. Prints counts and times only, no path, account or share
 
 ``MEASURE_SIZES`` (200,1000), ``MEASURE_DEPTHS`` (0,3,5: the directory levels below
 ``share_path``; 0 is one directory, else 20 directories of files), ``MEASURE_DELAYS_MS`` (0,5),
-``MEASURE_RUNS`` (5).
+``MEASURE_RUNS`` (5; one number, or one for each delay). With ``MEASURE_LOCK`` set to a path, the
+timed runs without delay hold an exclusive ``flock`` of that file, so measurements on one machine
+take turns.
 """
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import os
 import time
 from collections.abc import Iterator
@@ -48,6 +52,17 @@ LEVELS = {0: (), 3: (2, 2, 5), 5: (2, 2, 5, 1, 1)}
 
 def _numbers(name: str, default: str) -> list[int]:
     return [int(value) for value in os.environ.get(name, default).split(",")]
+
+
+@contextlib.contextmanager
+def _turn(delay: int) -> Iterator[None]:
+    path = os.environ.get("MEASURE_LOCK")
+    if delay or not path:
+        yield
+        return
+    with open(path, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file is closed
+        yield
 
 
 @pytest.fixture
@@ -172,24 +187,26 @@ async def test_reconcile_cost(
         assert known[0] == files
         meter = metered.Meter()
         metered.install(meter, monkeypatch)
-        for delay in _numbers("MEASURE_DELAYS_MS", "0,5"):
+        counts = _numbers("MEASURE_RUNS", "5")
+        for position, delay in enumerate(_numbers("MEASURE_DELAYS_MS", "0,5")):
             meter.delay_s = delay / 1000
             runs: list[tuple[float, float, metered.Meter]] = []
-            for number in range(_numbers("MEASURE_RUNS", "5")[0]):
-                meter.reset()
-                load = os.getloadavg()[0]
-                wall, cpu = time.perf_counter(), time.process_time()
-                await rig.reconcile()
-                wall, cpu = time.perf_counter() - wall, time.process_time() - cpu
-                kept = metered.Meter()
-                kept.__dict__.update(meter.__dict__)
-                runs.append((wall, cpu, kept))
-                print(
-                    f"\nrun {files} files, depth {depth}, {delay} ms, {number + 1}: "
-                    f"{wall:.1f} s, CPU {cpu:.1f} s, load {load:.1f} to "
-                    f"{os.getloadavg()[0]:.1f} on {os.cpu_count()} cores, "
-                    f"{sum(kept.requests.values())} requests"
-                )
+            with _turn(delay):
+                for number in range(counts[min(position, len(counts) - 1)]):
+                    meter.reset()
+                    load = os.getloadavg()[0]
+                    wall, cpu = time.perf_counter(), time.process_time()
+                    await rig.reconcile()
+                    wall, cpu = time.perf_counter() - wall, time.process_time() - cpu
+                    kept = metered.Meter()
+                    kept.__dict__.update(meter.__dict__)
+                    runs.append((wall, cpu, kept))
+                    print(
+                        f"\nrun {files} files, depth {depth}, {delay} ms, {number + 1}: "
+                        f"{wall:.1f} s, CPU {cpu:.1f} s, load {load:.1f} to "
+                        f"{os.getloadavg()[0]:.1f} on {os.cpu_count()} cores, "
+                        f"{sum(kept.requests.values())} requests"
+                    )
             assert all(run[2].requests == runs[0][2].requests for run in runs)
             _report(f"{files} files, depth {depth}, {delay} ms", files, runs)
         assert await _state(rig) == known
