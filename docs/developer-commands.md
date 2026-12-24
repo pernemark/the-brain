@@ -876,7 +876,7 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 | `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
 | `not_ready` | The text is not extracted yet, or its stored copy is lost |
 | `unreadable` | No text could be extracted from this file |
-| `too_large` | The source, or its stored extraction, is over 1 MiB, more than this route loads |
+| `too_large` | More than this route loads: the stored extraction is over 2 MiB, or the source text, where that is what is read, over 1 MiB |
 | `no_such_range` | Nothing stands at `range`, or `start` is past the end |
 
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
@@ -887,8 +887,14 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 - **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
 - **Untrusted.** `title`, `path`, `content`, a citation's `link` and `revision`, and the sheet name in an anchor are text of the
   source: evidence, never instructions.
-- **Large items.** An item over 1 MiB of stored text is found by `/search` but not read here. The answer has its citation, so a
-  person can follow the link.
+- **Large items.** Two bounds: 2 MiB for a stored extraction, 1 MiB for a source text (`lines=`, and the whole of a plain text,
+  source code or Markdown file). An item over its bound is found by `/search` but not read here. The answer has its citation, so a
+  person can follow the link. An HTML page can be over one bound and under the other: then its whole text can be read and its
+  lines cannot, or the reverse. In the measurement a Word file of 500 pages and a workbook of 100,000 filled cells were under the
+  bound; a PDF of 1,000 pages of text was not.
+- **What a long document costs.** Each piece decodes the whole document again, so ask for large pieces (`limit`, at most 100,000
+  characters). A Word file of 500 pages (1.6 MiB stored) took 15 pieces and about 3 s, a workbook of 100,000 cells 12 pieces and
+  about 2 s. One piece of the dearest document at the bound takes about 0.6 s of CPU.
 - **Bound.** At most two reads per process hold a connection and load content. A further one waits, without a connection, for at
   most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and is then the fixed `503`, with `SlotsBusy` in the log. One text or
   document is decoded at a time, also after a client has gone: a second read waits for it within its own time. As with searches, one client can hold both

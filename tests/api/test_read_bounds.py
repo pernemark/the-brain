@@ -1,6 +1,7 @@
 """The two bounds of ``read`` (M10-14): what is read at each, what is not over it, and what reads at
 the bounds cost the process. Real PostgreSQL and the real route; synthetic data only. The numbers in
-the docstrings are the acceptance criteria of ``docs/work/M10-14.md``.
+the docstrings are the acceptance criteria of ``docs/work/M10-14.md``. The bounds stand here as
+numbers, so that a constant that is changed alone is red whatever it costs.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,7 @@ from brain.extraction.extractor import ExtractionRequest
 from brain.extraction.result import ExtractionFailure, ExtractionResult
 from tests.api.item_support import FAKE, PLAIN, Item, ItemWorld, item_world
 from tests.api.read_blobs import WIDE, dearest_result, dearest_text
+from tests.api.read_support import NOT_FOUND_BODY
 from tests.extraction.adapter_support import Turns
 from tests.extraction.job_support import Adapter
 
@@ -33,7 +36,10 @@ HTML = "text/html"
 MARKDOWN = "text/markdown"
 WORKBOOK = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 LIMIT = 100_000  # characters, the most that one read gives
-BETWEEN = (MAX_RESULT_BYTES + MAX_SOURCE_BYTES) // 2
+MIB = 1024 * 1024
+RESULT = 2 * MIB
+SOURCE = 1 * MIB
+BETWEEN = 3 * MIB // 2  # over the bound of a source text, under the one of a result
 SMALL = 1000
 
 
@@ -113,15 +119,15 @@ async def refused(w: ItemWorld, item: Item, **params: str) -> None:
 
 
 async def test_a_result_of_the_bound_is_read_whole_and_one_byte_more_is_not(w: ItemWorld) -> None:
-    document = text_document(MAX_RESULT_BYTES)
-    assert result_size(document) == MAX_RESULT_BYTES
+    document = text_document(RESULT)
+    assert result_size(document) == RESULT
     item = await stored(w, b"at the bound", FAKE, document)
 
     pieces = await w.pieces(item, LIMIT)
 
     assert len(pieces) > 2
     assert "".join(pieces) == "\n\n".join(element.text for element in document.elements)
-    over = await stored(w, b"over it", FAKE, text_document(MAX_RESULT_BYTES + 1))
+    over = await stored(w, b"over it", FAKE, text_document(RESULT + 1))
     await refused(w, over)
 
 
@@ -129,8 +135,8 @@ async def test_a_result_of_the_bound_is_read_whole_and_one_byte_more_is_not(w: I
 async def test_a_source_of_the_bound_is_read_whole_and_one_byte_more_is_not(
     w: ItemWorld, params: dict[str, str]
 ) -> None:
-    content = source_text(MAX_SOURCE_BYTES)
-    assert len(content) == MAX_SOURCE_BYTES
+    content = source_text(SOURCE)
+    assert len(content) == SOURCE
     item = await stored(w, content, PLAIN)
 
     pieces = await w.pieces(item, LIMIT, **params)
@@ -146,14 +152,14 @@ async def test_a_source_of_the_bound_is_read_whole_and_one_byte_more_is_not(
 LINES = {"range": "lines=1-2"}
 WHICH: dict[str, tuple[str, int, int, dict[str, str], str]] = {
     # media type, bytes of the source, bytes of the result, range, status
-    "lines of a page": (HTML, BETWEEN, MAX_RESULT_BYTES + 1, LINES, "ok"),
-    "lines of a page over it": (HTML, MAX_SOURCE_BYTES + 1, SMALL, LINES, "too_large"),
-    "a whole page": (HTML, MAX_SOURCE_BYTES + 1, MAX_RESULT_BYTES, {}, "ok"),
-    "a whole page over it": (HTML, SMALL, BETWEEN, {}, "too_large"),
-    "a whole Markdown file": (MARKDOWN, BETWEEN, 0, {}, "ok"),
-    "a whole Markdown file over it": (MARKDOWN, MAX_SOURCE_BYTES + 1, 0, {}, "too_large"),
-    "a workbook": (WORKBOOK, MAX_SOURCE_BYTES + 1, MAX_RESULT_BYTES, {}, "ok"),
-    "a workbook over it": (WORKBOOK, SMALL, BETWEEN, {}, "too_large"),
+    "lines of a page": (HTML, SOURCE, RESULT + 1, LINES, "ok"),
+    "lines of a page over it": (HTML, BETWEEN, SMALL, LINES, "too_large"),
+    "a whole page": (HTML, BETWEEN, BETWEEN, {}, "ok"),
+    "a whole page over it": (HTML, SMALL, RESULT + 1, {}, "too_large"),
+    "a whole Markdown file": (MARKDOWN, SOURCE, 0, {}, "ok"),
+    "a whole Markdown file over it": (MARKDOWN, BETWEEN, 0, {}, "too_large"),
+    "a workbook": (WORKBOOK, 5 * MIB, BETWEEN, {}, "ok"),
+    "a workbook over it": (WORKBOOK, SMALL, RESULT + 1, {}, "too_large"),
 }
 
 
@@ -163,8 +169,7 @@ WHICH: dict[str, tuple[str, int, int, dict[str, str], str]] = {
 async def test_which_bound_applies(
     w: ItemWorld, media_type: str, source: int, result: int, params: dict[str, str], status: str
 ) -> None:
-    """The sizes between the two bounds are over one and under the other."""
-    assert MAX_RESULT_BYTES < BETWEEN < MAX_SOURCE_BYTES
+    """2, 3: 1.5 MiB of a result are read, and 1.5 MiB of a source text are not."""
     document = None
     if result:
         longer = len(media_type) - len(FAKE)  # the media type stands in the result
@@ -176,21 +181,52 @@ async def test_which_bound_applies(
         await refused(w, item, **params)
 
 
+async def test_an_item_out_of_sight_is_one_404_whatever_its_size(
+    w: ItemWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """6: and the ledger is not asked for a size."""
+    small = await stored(w, b"small", PLAIN)
+    text = await stored(w, source_text(BETWEEN), PLAIN)
+    result = await stored(w, b"large", FAKE, text_document(RESULT + 1))
+    await refused(w, text)
+    await refused(w, result)
+    asked: list[str] = []
+    for name in ("source_for", "any_extraction_for", "blob_size"):
+        real = getattr(excerpts, name)
+
+        def noted(*args: Any, name: str = name, real: Any = real) -> Any:
+            asked.append(name)
+            return real(*args)
+
+        monkeypatch.setattr(excerpts, name, noted)
+
+    answers = [
+        await w.get(asset, "eve") for asset in (small.asset, text.asset, result.asset, uuid4())
+    ]
+
+    assert [(a.status_code, a.content) for a in answers] == [(404, NOT_FOUND_BODY)] * 4
+    assert asked == []
+    await refused(w, result)
+    assert asked == ["source_for", "any_extraction_for", "blob_size"]
+
+
 # ---- 4: the memory -------------------------------------------------------------------------------
 
-PAIR, RESULT, TEXT = 103, 88, 55  # MiB over the idle process: a quarter over what was measured
+# MiB over the idle process. Measured: 77 for both, 70 for the document, 11 for the text. The limits
+# are a quarter over that, and 5 MiB over it for the text.
+PAIR, ALONE, TEXT = 96, 88, 16
 
 
 @pytest.mark.parametrize(
     ("names", "limit"),
-    [(["result", "text"], PAIR), (["result"], RESULT), (["text"], TEXT)],
+    [(["result", "text"], PAIR), (["result"], ALONE), (["text"], TEXT)],
     ids=["both", "result", "text"],
 )
 def test_reads_at_the_bounds_stay_in_the_memory_budget(
     tmp_path: Path, names: list[str], limit: int
 ) -> None:
-    """4: ten rounds of the dearest blobs, in a process of their own. Each bound has a limit of its
-    own, so that raising one constant alone by half is red."""
+    """4: ten rounds of the dearest blobs, in a process of their own. The blobs grow with the
+    constants, so a constant that is raised is red here."""
     blobs = {"result": dearest_result(MAX_RESULT_BYTES), "text": dearest_text(MAX_SOURCE_BYTES)}
     assert [len(blob) for blob in blobs.values()] == [MAX_RESULT_BYTES, MAX_SOURCE_BYTES]
     decode(blobs["result"])
@@ -214,13 +250,14 @@ def test_reads_at_the_bounds_stay_in_the_memory_budget(
 
 
 class Working:
-    """The real work of the decode thread, counted: how many pieces began, how many ran at once, and
-    the turns that the event loop took while each ran."""
+    """The real work of the decode thread, counted: how many pieces began, how many ran at once, the
+    turns that the event loop took while each ran, and which of them ran in the loop's thread."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, turns: Turns) -> None:
         self.turns = turns
         self.started = self.inside = self.peak = 0
         self.taken: dict[str, int] = {}
+        self.loop, self.in_loop = threading.get_ident(), list[str]()
         for name in ("_stored_excerpt", "_source_excerpt"):
             monkeypatch.setattr(excerpts, name, self.counted(name, getattr(excerpts, name)))
 
@@ -229,6 +266,8 @@ class Working:
             self.started += 1
             self.inside += 1
             self.peak = max(self.peak, self.inside)
+            if threading.get_ident() == self.loop:
+                self.in_loop.append(name)
             before = self.turns.count
             try:
                 return real(*args, **kwargs)
@@ -260,7 +299,9 @@ async def test_the_loop_stays_free_while_reads_at_the_bounds_are_worked_on(
         assert after["status"] == "ok"
         assert (working.started, working.peak) == (2, 1)
     assert working.taken["_stored_excerpt"] >= 20
-    assert working.taken["_source_excerpt"] >= 1
+    # The cut of a text at its bound takes a few milliseconds, too few to count turns in.
+    assert set(working.taken) == {"_stored_excerpt", "_source_excerpt"}
+    assert working.in_loop == []
 
 
 def decoded(result: bytes) -> Document:
