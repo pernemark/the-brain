@@ -11,6 +11,8 @@ Synthetic data only.
 from __future__ import annotations
 
 import asyncio
+import gc
+import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
@@ -170,29 +172,47 @@ async def beside(step: Callable[[], None]) -> AsyncIterator[None]:
 
 
 @asynccontextmanager
-async def holds(clock: Callable[[], float] = time.thread_time) -> AsyncIterator[list[float]]:
-    """How long the event loop was held, by ``clock``: a task sleeps for 10 ms again and again.
+async def holds() -> AsyncIterator[list[float]]:
+    """How long the event loop was held between two of its turns, one figure for each piece of
+    work, the last one up to the end of the block.
 
-    By default in CPU seconds of the loop's thread. The check only computes, so that is what it
-    holds the loop for on a machine with nothing else to do, and another process cannot add to it.
+    In CPU seconds of the loop's thread, so another process cannot add to it, and without those of
+    Python's garbage collector: a full collection goes through every object of the process, so
+    behind some thousand other tests it takes several times as long as a piece of the check.
     """
     found: list[float] = []
+    loop_thread = threading.get_ident()
+    collected = 0.0  # CPU seconds of the collector on the loop's thread so far
+    began = 0.0
 
-    async def watch() -> None:
-        while True:
-            before = clock()
-            await asyncio.sleep(0.01)
-            found.append(clock() - before)
+    def collector(phase: str, info: dict[str, int]) -> None:
+        nonlocal collected, began
+        if threading.get_ident() != loop_thread:
+            return  # it took none of the loop's CPU seconds
+        if phase == "start":
+            began = time.thread_time()
+        else:
+            collected += time.thread_time() - began
 
-    task = asyncio.create_task(watch())
-    await asyncio.sleep(0.03)
+    def worked() -> float:
+        return time.thread_time() - collected
+
+    last = 0.0
+
+    def step() -> None:
+        nonlocal last
+        now = worked()
+        found.append(now - last)
+        last = now
+
+    gc.callbacks.append(collector)
     try:
-        yield found
-        await asyncio.sleep(0.03)  # the watcher sees the end of the last piece of work
+        async with beside(step):
+            found.clear()
+            yield found
+            await asyncio.sleep(0)  # the turn that ends the last piece
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        gc.callbacks.remove(collector)
 
 
 def facts(error: BaseException) -> tuple[Any, ...]:
