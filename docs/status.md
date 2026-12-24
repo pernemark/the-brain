@@ -697,7 +697,7 @@ The owner asked on 2026-12-22 for a user interface to add sources, check the las
 
   | Part of "done when" | Shown by |
   |---|---|
-  | an operator adds a source in the browser, enters its credential, approves, tests, switches on, sees its last sync, queues a sync and removes it | `smoke-console-browser.sh` in `compose-smoke` (@RUN@) |
+  | an operator adds a source in the browser, enters its credential, approves, tests, switches on, sees its last sync, queues a sync and removes it | `smoke-console-browser.sh` in `compose-smoke` (first in run 51481299242) |
   | afterwards its content is invisible | the same run: found for the tracker's group and for no other subject before, for nobody after, with the reason `out_of_scope` and a warm cache |
   | its entered credentials are gone | the same run: one file of the source in the volume before, none after; over HTTP `smoke-console.sh` (M13-8) |
   | without a valid operator token a request gets no source data | the tests of M13-5 and M13-6, `smoke-console.sh` (M13-8) |
