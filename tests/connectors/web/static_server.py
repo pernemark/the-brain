@@ -34,12 +34,19 @@ class Request:
 
 class StaticServer:
     """``pages`` maps a path to a ``Page``; an unknown path answers 404. ``delay`` seconds pass
-    before each answer (the same for every path)."""
+    before each answer (the same for every path).
+
+    ``spans`` holds (path, arrived, answered) of every request, in the order they were answered,
+    and ``most_at_once`` the most that were under way together. A request is over just before
+    its answer is sent."""
 
     def __init__(self, pages: dict[str, Page] | None = None, *, delay: float = 0.0) -> None:
         self.pages: dict[str, Page] = {"/robots.txt": ROBOTS_OPEN} | (pages or {})
         self.delay = delay
         self.requests: list[Request] = []
+        self.spans: list[tuple[str, float, float]] = []
+        self.most_at_once = 0
+        self._busy = 0
         self._lock = threading.Lock()
         self._server = http.server.ThreadingHTTPServer((LOOPBACK, 0), _handler(self))
         self._server.daemon_threads = True
@@ -69,6 +76,16 @@ class StaticServer:
     def record(self, request: Request) -> None:
         with self._lock:
             self.requests.append(request)
+
+    def enter(self) -> None:
+        with self._lock:
+            self._busy += 1
+            self.most_at_once = max(self.most_at_once, self._busy)
+
+    def leave(self, path: str, arrived: float) -> None:
+        with self._lock:
+            self._busy -= 1
+            self.spans.append((path, arrived, time.time()))
 
     def log(self) -> list[Request]:
         with self._lock:
@@ -103,9 +120,12 @@ def _handler(site: StaticServer) -> type[http.server.BaseHTTPRequestHandler]:
             """Silence the default stderr log."""
 
         def do_GET(self) -> None:
-            site.record(Request("GET", self.path, self.headers.get("Host", ""), time.time()))
+            arrived = time.time()
+            site.record(Request("GET", self.path, self.headers.get("Host", ""), arrived))
+            site.enter()
             if site.delay:
                 time.sleep(site.delay)
+            site.leave(self.path, arrived)
             page = site.page(self.path.split("?", 1)[0]) or Page(404, (), b"not found")
             self.send_response(page.status, REASONS.get(page.status, "Status"))
             for name, value in page.headers:
