@@ -1783,6 +1783,66 @@ lane = "operations"
 depends = ["M12-11", "M10-7"]
 title = "feat(operations): the MCP server in the Kubernetes manifests"
 
+# From the reviews of PR #518: a page of the ledger sorts the table. Low priority.
+[[item]]
+key = "M12-38"
+issue = 524
+lane = "core"
+depends = ["M12-32"]
+shared = ["migrations/"]
+title = "perf(core): the bucket check pages the ledger through an index"
+
+# Runs queue behind superseded ones, and tests-core is over 12 minutes since M12-32.
+[[item]]
+key = "M12-39"
+issue = 525
+lane = "infra"
+depends = ["M12-30", "M12-34"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: cancel superseded pull request runs and rebalance the core shard"
+
+# From the M13 verification. Rule (b): a credential must not be stored as a name.
+[[item]]
+key = "M12-40"
+issue = 526
+lane = "operations"
+depends = ["M13-6", "M12-8"]
+security_critical = true
+title = "fix(operations): a credential pasted as a secret name is refused"
+
+# From the M13 verification. Low priority.
+[[item]]
+key = "M12-41"
+issue = 527
+lane = "console"
+depends = ["M13-12"]
+title = "fix(console): the message after switching a source on names the sync that starts now"
+
+# From the reviews of PR #521 (M09-17). Under M12, since M09 is verified. Low priority.
+[[item]]
+key = "M12-42"
+issue = 528
+lane = "references"
+depends = ["M09-17"]
+title = "fix(references): an unpaired xmlns in prose hides no links"
+
+# From M04-25's follow-ups. Rule (a): how a directory's permission facts are read.
+[[item]]
+key = "M12-43"
+issue = 529
+lane = "connector/files"
+depends = ["M04-25", "M04-28"]
+security_critical = true
+title = "fix(connector/files): a busy SMB directory is read again instead of given up"
+
+# From M04-22's follow-ups, the file share's part. After M12-43, in the same files. Low priority.
+[[item]]
+key = "M12-44"
+issue = 530
+lane = "connector/files"
+depends = ["M04-24", "M10-10", "M12-43"]
+title = "feat(connector/files): a pass that leaves out part of a share is reported partial"
+
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
 [[item]]
