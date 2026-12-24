@@ -756,7 +756,8 @@ names more than 500 repositories, except the job's one request for repositories 
 A caller's search covers only repositories of which they may read **every** indexed file. One file that is hidden from them, deleted
 since the last index run or of unknown permission evidence keeps its whole repository out of their results. A shard whose branch is
 not its snapshot (made before the indexer set it) is not searched until the next `code_index` job of its source has replaced it. A
-search that Zoekt could not finish in 10 s is an error, never a partial answer.
+search that Zoekt could not finish in 10 s is an error of `search_code`, never a partial answer; the combined search then gives the
+documents alone and says that something may be missing (M08-23, "Search over HTTP").
 
 Without `BRAIN_ZOEKT_URL` the combined search still covers every item, because every file is also in the document index, and it
 does not mark its answer as incomplete. What is lost is a way to match: literal matching inside code, matching lines and their line
@@ -901,7 +902,16 @@ its pooled connection (M12-10). Settings:
 `GET /search?query=<text>&limit=<n>` answers as the caller: the documents and code files that match and that the caller may see,
 best first, each with its citation and the first matching passage or lines. `query` is required (1 to 512 characters, no control
 characters, searched as sent); `limit` is 1 to 50, default 10. Any other parameter is a `400`. The sources to search are those of
-`X-Brain-Sources`; there is no filter parameter. A failure of either index is a `503`, never a partial answer.
+`X-Brain-Sources`; there is no filter parameter. A failure of the document index is a `503`, never a partial answer.
+
+**Without the code index (M08-23).** When Zoekt cannot be reached, answers 5xx, takes too long or cuts its answer short, the
+documents that were found come as a `200` with the warning `scope_incomplete`; without any it is the `503`, so that a failure never
+looks like "nothing found". So a count of `503` does not show a stopped Zoekt. Look for `search without the code index`
+(logger `brain.search.combined_search`, `error` is `CodeIndexUnavailable`): one line for each such `200`, and `run read unavailable`
+with the same class name for each such `503`. A search that asks Zoekt nothing, because the caller may read no indexed repository
+in full, leaves neither. An answer of Zoekt that is wrong (`CodeIndexRejected`) stays a `503`. The requests to Zoekt must be over at
+three quarters of `BRAIN_API_RUN_TIMEOUT_SECONDS`, counted from the start of the run: over a very large scope, where choosing the
+repositories takes that long, the line comes although Zoekt runs.
 
 **The query string can hold what the caller is working on.** The service logs the path without it; a proxy in front of the
 service may log the whole address, and should not.

@@ -156,8 +156,9 @@ def build(
     """The envelope of ``items`` (rank order kept) for the run ``context``.
 
     ``partial`` adds the run warning ``scope_incomplete``: the answer rests on a source whose
-    latest pass did not observe all of it (M10-11). The caller computes it from what the answer
-    shows and never names or counts such a source.
+    latest pass did not observe all of it (M10-11), or a part of the search could not be asked
+    (M08-23). The caller computes it from what the answer shows and never names or counts such a
+    source.
     """
     if (
         not is_exactly(context, RunContext)

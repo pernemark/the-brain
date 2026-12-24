@@ -291,7 +291,7 @@ async def test_nothing_of_the_content_is_logged_or_shown_by_repr(
         await both.search("canary-text", pages, repo, who=who, **documents)
     shown += [str(caught.value), repr(caught.value)]
     without = await both.search("canary-text", pages, repo, who=who, **code)
-    assert [path_of(hit) for hit in without.hits] == ["canary-path.md"]
+    assert len(without.hits) == 2  # the document index finds the file by its path
     shown += [repr(without), *map(repr, without.hits)]
     ours = [r.getMessage() + str(r.__dict__) for r in caplog.records if r.name.startswith("brain")]
     assert "canary" not in " ".join(shown + ours)

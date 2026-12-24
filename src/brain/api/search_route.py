@@ -1,13 +1,18 @@
 """``GET /search``: spec section 5, ``search(query, filters, limit)`` (``docs/work/M10-3.md``).
 
 ``combined_search.search`` decides what the run may see; the one run has one read-only snapshot.
-Only hits that an answer can cite are counted. Nothing is cached or logged.
+Only hits that an answer can cite are counted. Nothing is cached or logged here.
+
+The requests to the code index must be over at :data:`CODE_SHARE` of the run's hold bound; the rest
+is for the checks and the answer. When it does not answer, the documents come with the warning
+``scope_incomplete`` (``docs/work/M08-23.md``).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from typing import Final
 
 from fastapi import FastAPI, Request, Response
 
@@ -18,6 +23,8 @@ from brain.api.run_reads import RunSnapshot, read_in_run
 from brain.api.search_engines import SearchEngines
 from brain.api.search_query_policy import InvalidQuery, SearchQuery, parse
 from brain.search.combined_search import search
+
+CODE_SHARE: Final = 0.75
 
 
 class EnginesUnavailable(Exception):
@@ -39,6 +46,7 @@ async def _answer(run: RunSnapshot, query: SearchQuery, engines: SearchEngines) 
         code=engines.code,
         cache=run.cache,
         usable=citable,
+        code_until=run.share_ends(CODE_SHARE),
     )
     # The first piece is the one cited and shown; an empty text (the path matched) is no content.
     items = [

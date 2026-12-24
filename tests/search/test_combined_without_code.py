@@ -118,6 +118,7 @@ async def test_the_documents_come_without_the_code_index(
 ) -> None:
     """1 and 7: whichever way it is unavailable, and one warning in the log for each search."""
     world = await made(half, ["code.py"])
+    warned(caplog)
     whole = await world.search()
     assert set(ids(whole)) == {world.page, world.files["code.py"]}
     assert (whole.partial, whole.more, warned(caplog)) == (False, False, [])
@@ -217,6 +218,7 @@ async def test_without_any_result_it_is_the_error(
         read = revision_facts.current
 
         async def changed(*args: Any, **kwargs: Any) -> Any:
+            monkeypatch.setattr(revision_facts, "current", read)  # once
             await act(world)
             return await read(*args, **kwargs)
 
@@ -267,6 +269,7 @@ async def test_no_request_once_the_time_is_over(
 ) -> None:
     """Amendment 2."""
     world = await made(half, ["code.py"])
+    warned(caplog)
     fails = Fails(world.zoekt.tapped, "list", refused)
     found = await world.search(fails, asking=ends_in(-1))
     assert (ids(found), found.partial, fails.asked) == ([world.page], True, [])
@@ -308,7 +311,7 @@ async def test_nothing_of_the_content_is_logged(
     pages, repo = await half.world.source(), await half.code.source()
     await half.world.add(pages, f"{MARK}.md", lines(MARK), title=MARK)
     shard = await half.files(repo, 1, {f"{MARK}.py": MARK.encode()})
-    await half.index(pages, repo)
+    await half.index(pages)
     zoekt = Zoekt({shard.name: (shard.snapshot, [f"{MARK}.py"])})
     caplog.set_level(logging.DEBUG)
     caplog.clear()
