@@ -4,20 +4,31 @@ server, through the real worker, PostgreSQL and the object store (M04-12's compo
 The server is ``StaticServer`` on ``127.0.0.1``; the settings hold one ``fetch_allow`` entry for
 the source, its host, its port and ``127.0.0.1/32``, and nothing else is reachable. Every wait is
 a bounded poll. Synthetic pages only.
+
+Criteria 4 and 5 of M12-47 are here too: an exclude rule without a port, on a source whose pages are
+visible already and on the source's own seed.
 """
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 from brain.connectors.web import identity_policy
 from brain.connectors.web.url_policy import WebUrl, normalise
+from brain.core import connector_api, db, engine_source, item_reads, item_writes, job_types
+from brain.core.catalog import snapshot
+from brain.core.engine_counts import Counts
+from brain.core.engine_env import Env
+from brain.core.s3_content_store import S3ContentStore
+from brain.operations import dry_run
 from tests.worker.support import until
 
-from .crawl_support import redirect, status
+from .crawl_support import Page, redirect, status
 from .sync_support import (
     FAR_OFF,
     PAGES,
@@ -30,6 +41,7 @@ from .sync_support import (
     rows,
     worker,
 )
+from .test_scheduled_partial import reconfigure
 
 pytestmark = pytest.mark.anyio
 
@@ -225,3 +237,106 @@ async def test_batch_above_sync_batch_size_fails_closed(tmp_path: Path) -> None:
                 r.url, "SELECT checkpoint FROM sync_checkpoints WHERE source_id = %s", r.source.id
             )
             assert all(row[0] is None for row in checkpoint)
+
+
+def shut_site() -> dict[str, Page]:
+    names = ("open", "shut/a", "shut/b")
+    return {"/": home(*names)} | {f"/{name}": body_of(name) for name in names}
+
+
+async def shown_paths(r: Rig) -> set[str]:
+    return {(v.canonical_url or "").removeprefix(r.server.base) for v in await r.visible()}
+
+
+async def read_as_the_engine(r: Rig, external_id: str, path: str) -> str:
+    """The engine's own read of one item's permissions, recorded as a sync or reconcile does."""
+    database = db.Database(r.settings)
+    await database.open()
+    try:
+        store = S3ContentStore(r.settings, database.connection)
+        env = Env(r.settings, database.connection, store, job_types.utc_now)
+        loaded = await engine_source.load_source(env, r.source.id)
+        assert loaded is not None
+        read = await item_reads.read_permissions(
+            engine_source.connector_for(loaded.row),
+            engine_source.source_for(loaded, r.settings),
+            connector_api.ItemRef(external_id, path, None),
+            env.clock,
+        )
+        async with database.connection() as conn, conn.transaction():
+            state = await snapshot.lock_asset(conn, r.source.id, external_id)
+            assert state is not None
+            await item_writes.record_read(conn, state.id, read, Counts())
+        return read.status
+    finally:
+        await database.close()
+
+
+async def test_a_rule_without_a_port_shuts_out_pages_that_were_visible(tmp_path: Path) -> None:
+    """Criterion 4 of M12-47. The server's port is never the default one."""
+    with registered_web():
+        async with rig(tmp_path, pages=shut_site()) as r, worker(r.settings):
+            await r.sync_once()
+            a, b, still = ids(r, "shut/a", "shut/b", "open").values()
+            assert await shown_paths(r) == {"/", "/open", "/shut/a", "/shut/b"}
+            before = {name: await r.changes(name) for name in (a, b)}
+            await reconfigure(r, exclude=[{"path_prefix": "/shut/"}])
+            asked = len(r.server.log())
+            # A sync neither asks for the pages nor reports them, so it leaves them as they are.
+            await r.sync_once()
+            assert "/open" in {q.path for q in r.server.log()[asked:]}
+            assert {name: await r.changes(name) for name in (a, b)} == before
+            assert await shown_paths(r) == {"/", "/open", "/shut/a", "/shut/b"}
+            # A read of the permissions hides a page before any reconcile.
+            assert await read_as_the_engine(r, a, "127.0.0.1/shut/a") == item_reads.UNKNOWN
+            assert await shown_paths(r) == {"/", "/open", "/shut/b"}
+            await r.reconcile_once()
+            assert await shown_paths(r) == {"/", "/open"}
+            after = await r.assets()
+            assert [after[name]["deleted"] for name in (a, b, still)] == [True, True, False]
+            assert not {q.path for q in r.server.log()[asked:]} & {"/shut/a", "/shut/b"}
+
+
+async def test_a_stored_rule_that_covers_the_seed_fails_every_run_and_deletes_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Criterion 5 of M12-47: the row is stored as it was before the upgrade, with no check."""
+    canary = "LEAK-CANARY-EXCLUDE"
+    caplog.set_level(logging.DEBUG)
+    with registered_web():
+        async with rig(tmp_path, pages=shut_site()) as r, worker(r.settings):
+            await r.sync_once()
+            before = await r.assets()
+            rules = [{"host": "127.0.0.1"}, {"path_prefix": f"/{canary}/"}]
+            await reconfigure(r, exclude=rules)
+            asked = len(r.server.log())
+            for run in (
+                await r.sync_once(expect="failed"),
+                await r.reconcile_once(expect="failed"),
+            ):
+                assert run[4]["error_class"] == "WebConfigError"
+                assert canary not in str(run)
+            assert len(r.server.log()) == asked
+            assert await r.assets() == before
+            assert not any(asset["deleted"] for asset in before.values())
+            async with await psycopg.AsyncConnection.connect(r.url) as conn:
+                found = await conn.execute("SELECT last_error FROM jobs WHERE state <> 'succeeded'")
+                errors = await found.fetchall()
+            assert errors
+            assert canary not in str(errors)
+            # The dry run is where an operator sees it before the next job.
+            database = db.Database(r.settings)
+            await database.open()
+            try:
+                report = await dry_run.dry_run(database.connection, r.settings, r.source.name)
+            finally:
+                await database.close()
+            assert not report.passed
+            assert (report.failed_call, report.failed_code) == ("discover", "connector-error")
+    logged = "".join(f"{x.getMessage()} {x.exc_text} {x.__dict__}" for x in caplog.records)
+    captured = capsys.readouterr()
+    for text in (logged, captured.out):
+        assert "WebConfigError" in text
+        assert canary not in text
+        assert "entry 1 is invalid" not in text
+    assert canary not in captured.err

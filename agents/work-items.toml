@@ -1159,8 +1159,18 @@ title = "perf(search): code search asks Zoekt about fewer repositories in one re
 key = "M08-23"
 issue = 555
 lane = "search"
-depends = ["M08-22", "M10-3"]
+depends = ["M08-24", "M10-3", "M10-6"]
+security_critical = true
 title = "feat(search): document results still come when the code index does not answer"
+
+# Rule (a): which repositories a search asks about. From the PR #562 reviews; directly after M08-22.
+[[item]]
+key = "M08-24"
+issue = 563
+lane = "search"
+depends = ["M08-22"]
+security_critical = true
+title = "fix(search): Zoekt is asked only about repositories the caller may read"
 
 # ---- M09 -------------------------------------------------------------------------------
 
@@ -1886,7 +1896,7 @@ title = "test(connector/github): the retry time is not found in a random source 
 key = "M12-46"
 issue = 542
 lane = "core"
-depends = ["M12-18"]
+depends = ["M12-18", "M12-51"]
 title = "test(core): the entry-point rule sees every deciding name as an attribute"
 
 # M12-47 to M12-53: from the verification of M04 (docs/status.md, "M04 verified"). M12-47 and M12-51 early.
@@ -1899,12 +1909,12 @@ depends = ["M04-5"]
 security_critical = true
 title = "fix(connector/web): an exclude rule without a port covers every port"
 
-# Rule (a): when a page stops being public. Same lane as M12-47, after it.
+# Rule (a): when a page stops being public. Same lane as M12-47 and M12-53, after both.
 [[item]]
 key = "M12-48"
 issue = 549
 lane = "connector/web"
-depends = ["M12-47"]
+depends = ["M12-47", "M12-53"]
 security_critical = true
 title = "fix(connector/web): a page that now redirects to a refused address goes with the pass that sees it"
 
@@ -1942,14 +1952,24 @@ lane = "connector/files"
 depends = ["M12-43", "M12-49"]
 title = "test(connector/files): what an SMB reconcile costs for each file"
 
-# Rule (a): whether a page that a pass did not see stays visible.
+# Rule (a): whether a page that a pass did not see stays visible. Early (live pages
+# are deleted): the same lane as M12-47, directly after it.
 [[item]]
 key = "M12-53"
 issue = 558
 lane = "connector/web"
-depends = ["M04-15", "M04-22", "M12-48"]
+depends = ["M04-15", "M04-22", "M12-47"]
 security_critical = true
 title = "fix(connector/web): a page that a cut pass did not reach is not deleted"
+
+# Rule (b): which names are taken for a credential. From the PR #557 reviews (M12-40).
+[[item]]
+key = "M12-54"
+issue = 561
+lane = "operations"
+depends = ["M12-40"]
+security_critical = true
+title = "fix(operations): a UUID behind a prefix is refused as a secret name"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
