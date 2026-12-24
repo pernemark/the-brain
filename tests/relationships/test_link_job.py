@@ -19,7 +19,14 @@ from brain.config import Settings
 from brain.core.engine_env import Env
 from brain.permissions import collection_states
 from brain.references import MAX_SQL_BYTES, Parsed, text_scan
-from brain.relationships import link_job, link_parse, link_store, store, vocabulary_policy
+from brain.relationships import (
+    link_job,
+    link_parse,
+    link_store,
+    link_targets,
+    store,
+    vocabulary_policy,
+)
 from brain.relationships.claims import RevisionRef
 from brain.testing import services
 from brain.testing.fake_content_store import FakeContentStore
@@ -423,6 +430,23 @@ async def test_a_link_an_earlier_version_lost_is_found(
 
     monkeypatch.setattr(link_parse, "parse_revision", refuse)
     await world.link(repo)
+
+
+async def test_an_unquoted_link_missed_at_version_3_is_found(
+    world: LinkWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = await world.connector()
+    text = "<p><a href=page.html>next</a></p>\n"
+    page, _ = await world.page(repo, "org/repo/a.html", text, media_type="text/html")
+    with monkeypatch.context() as earlier:  # version 3: only quoted values were read
+        earlier.setattr(link_job, "METHOD_VERSION", 3)
+        earlier.setattr(text_scan, "unquoted_values", lambda _: iter(()))
+        earlier.setattr(link_targets, "unquoted_values", lambda _: iter(()))
+        await world.sync(repo)
+    assert await world.keys(page) == set()
+
+    await world.link(repo)
+    assert await world.keys(page) == {"loc:org/repo/page.html"}
 
 
 async def test_retired_tracker_collection_changes_nothing(world: LinkWorld) -> None:

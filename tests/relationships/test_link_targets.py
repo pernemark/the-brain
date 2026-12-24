@@ -3,6 +3,7 @@
 import pytest
 
 from brain.relationships.link_targets import decode_numeric, target_key
+from tests.references.support import parse_text
 
 PAGE = "org/repo/docs/a.md"
 WEB = "https://example.org/a/"
@@ -98,3 +99,27 @@ def test_numeric_references_are_decoded_in_links_only(text: str, expected: str) 
     assert out == expected
     assert out.count("\n") == text.count("\n")
     assert len(out) <= len(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("<a href=p?a=1&#38;b=2>", "<a href=p?a=1&amp;b=2>"),
+        ("<a href=p?a&#38;amp;b>", "<a href=p?a&amp;amp;b>"),
+        ("<a href=a&#35;b>", "<a href=a#b>"),
+        ("<a href=a&#32;b>", "<a href=a b>"),
+        ("<p>A&#38;B href=a&#38;b", "<p>A&#38;B href=a&#38;b"),
+        ("<a href={a&#38;b}>", "<a href={a&#38;b}>"),
+    ],
+)
+def test_unquoted_values_are_prepared_like_quoted_ones(text: str, expected: str) -> None:
+    assert decode_numeric(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["<a href=p?a&#38;amp;b>", '<a href="p?a&#38;amp;b">'],
+)
+def test_nothing_is_decoded_twice(text: str) -> None:
+    (reference,) = parse_text(decode_numeric(text)).references
+    assert key(reference.target, from_html=True) == "loc:org/repo/docs/p?a&amp;b"
