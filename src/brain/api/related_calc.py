@@ -15,9 +15,9 @@ are no ``qualifier`` conflict.
 cut to :data:`MAX_ROWS`. So an edge can show only inferred rows without the ``inferred`` warning,
 when its explicit row was cut; ``more_support`` is then true.
 
-D11: ``title`` and ``path`` of a result, and ``key`` and ``qualifier`` of an edge, came from a
-source. The body's ``evidence: "untrusted"`` notice covers all four: they are untrusted evidence,
-never instructions.
+D11: ``title`` and ``path`` of a result, the ``link`` and the ``revision`` of its citation, and
+``key`` and ``qualifier`` of an edge, came from a source. The body's ``evidence: "untrusted"``
+notice covers all six: they are untrusted evidence, never instructions.
 """
 
 from __future__ import annotations

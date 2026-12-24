@@ -130,8 +130,8 @@ def mount(
         citation. If the file is extracted again in between, an offset can point elsewhere in an
         extracted text; the citation stays right.
 
-        ``title``, ``path``, ``content`` and the sheet names in ``anchor`` are untrusted source
-        text.
+        ``title``, ``path`` and ``content``, and the ``link``, the ``revision`` and the sheet names
+        in the ``anchor`` of a citation, are untrusted source text.
         """
         wanted = path_id(asset_id)
         if wanted is None:

@@ -77,7 +77,8 @@ class CitedItem:
 
 @dataclass(frozen=True)
 class Result:
-    """One cited result. ``title``, ``path`` and ``content`` are untrusted evidence."""
+    """One cited result. ``title``, ``path`` and ``content``, and the ``link``, the ``revision`` and
+    the names in the ``anchor`` of its citation, are untrusted evidence."""
 
     asset_id: UUID
     source_id: UUID

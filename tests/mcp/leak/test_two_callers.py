@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextvars import ContextVar
 
 import pytest
 
-from tests.api.leak.marks import leaks
-from tests.api.leak.oracle import Watch, every_log
-from tests.api.leak.surface import Answer, Question, Run
+from tests.api.leak.marks import leaks, named
+from tests.api.leak.oracle import Watch, all_logged, every_log
+from tests.api.leak.surface import Answer, Question, Run, Surface
 from tests.api.leak.target import EVERYONE, EXTRA, add_target, groups
 from tests.api.leak.test_between_requests import CARL
 from tests.api.leak.world import ApiLeakWorld
@@ -33,6 +34,13 @@ START = rpc(
     clientInfo={"name": "test", "version": "0"},
 )
 Key = tuple[Run, str, Question]
+ASKING: ContextVar[Run | None] = ContextVar("asking", default=None)
+"""Whose call a log record belongs to: a call and all that it starts run in a context of its own."""
+
+
+async def ask(surface: Surface, run: Run, question: Question) -> Answer:
+    ASKING.set(run)
+    return await surface.ask(run, question)
 
 
 async def alone(leak: ApiLeakWorld, asked: list[Question]) -> dict[Key, Answer]:
@@ -84,8 +92,14 @@ async def test_two_callers_of_one_server(leak: ApiLeakWorld) -> None:
     async with serving_mcp(leak.both, extra=SESSION, api_run_timeout_seconds=120) as app:
         groups(app, ALICE, EXTRA)
         surfaces = {mode: by(app.mcp, "header", mode=mode) for mode in MODES}
-        answers = await asyncio.gather(
-            *(surfaces[mode].ask(run, question) for run, mode, question in order)
-        )
+        with every_log() as log:
+            log.addFilter(lambda _: ASKING.get() != EVERYONE)
+            answers = await asyncio.gather(
+                *(ask(surfaces[mode], run, question) for run, mode, question in order)
+            )
+        records = log.take()
+    # The records of the calls of ``carl``, and those that belong to no call.
+    assert [record.name for record in records].count("brain.api") == 25
+    assert named(all_logged(records, asked), await leak.marks()) == []
     for key, answer in zip(order, answers, strict=True):
         assert answer == expected[key], key
