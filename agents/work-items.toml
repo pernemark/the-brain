@@ -1839,6 +1839,14 @@ depends = ["M13-13"]
 shared = [".github/workflows/ci.yml"]
 title = "test: the console smoke reads an answer from standard output alone"
 
+# From a red run on main (5b446a9). At once.
+[[item]]
+key = "M12-80"
+issue = 657
+lane = "infra"
+depends = ["M13-13", "M12-34"]
+title = "test: the console smoke's tracker writes each log line in one piece"
+
 # From the Agent review of PR #507: the gate and the scheduler look at the first key only. Low priority.
 [[item]]
 key = "M12-35"
