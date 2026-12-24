@@ -11,6 +11,7 @@ import json
 import os
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -186,7 +187,7 @@ async def purge_work(place: Place) -> AsyncIterator[Work]:
         "git_mirror_dir": code_directory / "mirrors",
     }
     async with purge_world(place.url, place.tmp, **more) as world:
-        code = CodeWorld(place.url, code_directory)
+        code = CodeWorld(place.url, code_directory, Path(spool))
         code.store = world.env.store  # type: ignore[assignment]
         secrets = place.tmp / "purge-secrets"
         fields = {**world.fields, **database_fields(place.as_role(Role.PURGE), secrets)}
@@ -217,7 +218,7 @@ async def purge_work(place: Place) -> AsyncIterator[Work]:
         async def repository() -> None:
             source = await code.source()
             await code.repository(source, 1, {b"kept.txt": b"kept", b"gone.txt": b"gone"})
-            await code.run(source)
+            await code.index(source)
             await code.delete(source, 1, b"gone.txt")
 
         async def work() -> None:
@@ -229,6 +230,7 @@ async def purge_work(place: Place) -> AsyncIterator[Work]:
             assert found["deleted"] >= 2, found
             assert found["retired"] >= 1, found
             assert found["removed"] >= 1, found
+            assert found["repositories"] >= 1, found  # archived again
             stray = uuid4().bytes
             key = object_key(hashlib.sha256(stray).hexdigest())
             world.client.put_object(Bucket=world.bucket, Key=key, Body=stray)

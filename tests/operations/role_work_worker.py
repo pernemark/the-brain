@@ -28,7 +28,7 @@ from brain.worker import composition
 from tests.operations.onboard_support import DeskConnector
 from tests.operations.purge_support import DIMENSION, bucket_of_its_own, rows_of
 from tests.operations.role_work import Place, Work, object_store
-from tests.search.code_support import SPOOL_DIR, CodeWorld
+from tests.search.code_support import CodeWorld, real_world
 from tests.worker.support import enqueue, restored_logging
 
 BOUND = 120.0
@@ -196,7 +196,7 @@ async def worker_work(place: Place) -> AsyncIterator[Work]:
         stack.enter_context(restored_logging())
         directory = place.tmp / "worker"
         directory.mkdir()
-        code = CodeWorld(place.url, directory)
+        code = await stack.enter_async_context(real_world(place.url, directory))
         fields = {
             **object_store(bucket),
             "scheduler_tick_seconds": 1,
@@ -208,7 +208,7 @@ async def worker_work(place: Place) -> AsyncIterator[Work]:
             "embeddings_model_version": "1",
             "embeddings_dimension": DIMENSION,
             "zoekt_url": code.zoekt_url,
-            "zoekt_spool_dir": services.require(SPOOL_DIR),
+            "zoekt_spool_dir": str(code.spool),
             "git_mirror_dir": code.mirrors,
         }
         code.store = S3ContentStore(  # type: ignore[assignment]
