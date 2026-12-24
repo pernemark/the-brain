@@ -28,9 +28,7 @@ import psycopg
 
 from brain.core.embeddings import Embedder
 from brain.core.principals import Subject
-from brain.extraction.anchor_calc import parse_anchor
 from brain.extraction.anchors import Anchor, LineAnchor, PageAnchor
-from brain.extraction.errors import InvalidAnchor
 from brain.permissions import revision_facts, source_notes
 from brain.permissions.decision_cache import DecisionCache
 from brain.permissions.permission_policy import Freshness
@@ -43,6 +41,7 @@ from brain.search.document_results import DocumentHit
 from brain.search.document_search import search_documents
 from brain.search.fusion_calc import fused_assets
 from brain.search.opensearch_client import OpenSearchClient
+from brain.search.place_calc import parsed_anchors
 from brain.search.search_errors import IndexRejected
 from brain.search.zoekt_client import ZoektClient
 
@@ -62,21 +61,16 @@ def _utc_now() -> datetime:
 
 def _anchor(texts: Sequence[str]) -> Anchor | None:
     """The anchor that cites a passage: the whole range when all are pages or all are lines,
-    otherwise the first."""
-    found: list[Anchor] = []
-    try:
-        found = [parse_anchor(text) for text in texts]
-        unusable = False
-    except InvalidAnchor:
-        unusable = True
-    if unusable:
-        raise IndexRejected  # outside the handler: nothing of the anchor is chained
+    otherwise the one anchor they all are. A passage of anything else is ``IndexRejected``."""
+    found = parsed_anchors(texts)
     if not found:
         return None
     for kind in (PageAnchor, LineAnchor):
         ranges = [anchor for anchor in found if type(anchor) is kind]
         if len(ranges) == len(found):
             return kind(min(one.first for one in ranges), max(one.last for one in ranges))
+    if any(one != found[0] for one in found):
+        raise IndexRejected
     return found[0]
 
 

@@ -34,6 +34,8 @@ class Stored:
 
     anchors: tuple[str, ...]
     body: str
+    starts: object
+    """As stored, unchecked: ``place_calc`` judges it after the anchors have parsed."""
 
 
 def current_index(alias: str, found: Mapping[str, object]) -> tuple[str, str | None]:
@@ -116,7 +118,7 @@ def _stored(doc: object, wanted: Candidate) -> Stored | None:
         return None
     if any(type(anchor) is not str or len(anchor) > MAX_ANCHOR_TEXT for anchor in anchors):
         return None
-    return Stored(tuple(anchors), body)
+    return Stored(tuple(anchors), body, source.get("starts"))
 
 
 def stored(answer: Mapping[str, Any], wanted: Sequence[Candidate]) -> list[Stored | None]:
