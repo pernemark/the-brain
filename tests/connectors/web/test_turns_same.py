@@ -281,6 +281,24 @@ async def test_a_turn_comes_before_anything_of_the_entry(monkeypatch: pytest.Mon
     assert set(unasked[started:]) == {unasked[-1]}
 
 
+@pytest.mark.parametrize("name", PLACES)
+async def test_no_turn_between_the_rules_and_the_question(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``SiteRules.load`` and the ``check`` of the same address follow each other: rules that end
+    in a turn between them would not be read again."""
+    loop = Loop(monkeypatch, each_reading=1)
+    place = PLACES[name]
+    w = place.site()
+    seen: list[str] = []
+    costly(monkeypatch, (SiteRules, "load"), lambda: seen.append("load"))
+    costly(monkeypatch, (SiteRules, "check"), lambda: seen.append("check"))
+    loop.in_turn = lambda: seen.append("turn")
+    await place.run(w)
+    assert seen.count("turn") >= ENTRIES
+    assert ("load", "turn", "check") not in zip(seen, seen[1:], seen[2:], strict=False)
+
+
 def address(raw: str) -> WebUrl:
     found = url_policy.normalise(raw)
     assert isinstance(found, WebUrl)

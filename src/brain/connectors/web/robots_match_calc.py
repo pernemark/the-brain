@@ -14,7 +14,8 @@ There are two kinds, each prepared once:
 - **A wildcard pattern,** every other one. All of them are walked together, once over the target.
   A state is one bit: "this pattern has matched up to here". Every character of the target moves all
   the bits by one place, and keeps those whose pattern goes on with that character, and those that
-  stand at a ``*``.
+  stand at a ``*``. The characters of the patterns are kept in the seven bits of their code, one
+  integer for each, so that the memory does not grow with the alphabet.
 
 So what one address costs depends on how many characters the wildcard patterns have
 (``wildcard_characters``) and how long the target is, and not on which characters they are: no

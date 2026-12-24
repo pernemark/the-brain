@@ -1456,8 +1456,9 @@ setting for it.
   not yours to change, leave that host out of the scope.
 - **What a costly site takes from the worker's other jobs.** A site within the bound can still make each address cost some milliseconds,
   and a page can link 5,000 of them: up to about 25 seconds of CPU for such a page, and days for a source of thousands of them. No job loses
-  its lease by that, but each wait of the worker's other jobs can last 50 ms longer, so they are slower as long as such a pass runs. The
-  remedies are a lower `max_pages`, a narrower scope, or disabling the source.
+  its lease by that, but each wait of the worker's other jobs can last 50 ms longer, so they are much slower as long as such a pass runs: a
+  sync of 100 short pages that takes 6 seconds alone took 25 to 150 beside one (one CPU, as in Compose). The remedies are a lower `max_pages`, a
+  narrower scope, or disabling the source.
 - **Upgrade:** a site that was read up to M12-77 and is past the bound is closed from then on. Look for the warning after the first sync.
 
 ## Retiring a collection

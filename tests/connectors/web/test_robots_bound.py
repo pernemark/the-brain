@@ -99,6 +99,11 @@ SHUT: dict[str, list[str]] = {
         *lines("Allow", wild(HALF, "a")),
         *lines("Disallow", wild(HALF + 1, "d")),
     ],
+    "over with the same rules on both sides": [
+        STAR,
+        *lines("Allow", wild(HALF + 1)),
+        *lines("Disallow", wild(HALF + 1)),
+    ],
     # ``é`` is one letter, and six characters in the normal form
     "over in the normal form alone": [STAR, *lines("Disallow", wild(BOUND - 7)), "Disallow: /*éz"],
     "over with a dollar": [STAR, *lines("Disallow", wild(BOUND - 2)), "Disallow: /*a$"],
