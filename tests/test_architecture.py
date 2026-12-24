@@ -1598,6 +1598,243 @@ def check_connector_files(root: Path) -> list[Violation]:
     return found
 
 
+# M12-18 part 2: tests connect to PostgreSQL only with a fixture's URL (standing rule 1).
+DATABASE_VARIABLE = "BRAIN_TEST_DATABASE_URL"
+CONNECT_OWNERS = ("psycopg", "Connection", "AsyncConnection")
+SERVER_KEYWORDS = ("host", "hostaddr", "port", "service", "user", "password", "dbname")
+CONNINFO_BUILDER = "make_conninfo"
+CONNINFO_PATH = ("testing", "postgres.py")
+DATABASE_VARIABLE_PATH = ("testing", "services.py")
+ENVIRON_READS = ("get", "pop", "setdefault", "__getitem__")
+
+
+def without_subscripts(node: ast.expr) -> ast.expr:
+    """``a.B[C].d`` as ``a.B.d``."""
+    if isinstance(node, ast.Subscript):
+        return without_subscripts(node.value)
+    if isinstance(node, ast.Attribute):
+        return ast.Attribute(without_subscripts(node.value), node.attr)
+    return node
+
+
+def opens_a_connection(node: ast.Call, bound: dict[str, str]) -> bool:
+    name = dotted(without_subscripts(node.func), bound)
+    if name is None:
+        return False
+    parts = name.split(".")
+    if parts[-1].endswith("ConnectionPool"):
+        return True
+    return len(parts) > 1 and parts[-1] == "connect" and parts[-2] in CONNECT_OWNERS
+
+
+Values = dict[str, list[ast.expr]]
+
+
+def assigned_values(nodes: Iterator[ast.AST]) -> Values:
+    """Each name assigned among ``nodes``, with every value given to it (``+=`` as a ``+``)."""
+    values: Values = {}
+    for node in nodes:
+        pairs: list[tuple[ast.expr, ast.expr | None]] = []
+        if isinstance(node, ast.Assign):
+            pairs = [(target, node.value) for target in node.targets]
+        elif isinstance(node, ast.AnnAssign | ast.NamedExpr):
+            pairs = [(node.target, node.value)]
+        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add):
+            pairs = [(node.target, ast.BinOp(node.target, node.op, node.value))]
+        elif isinstance(node, ast.arguments):
+            positional = [*node.posonlyargs, *node.args]
+            defaults = zip(positional[::-1], node.defaults[::-1], strict=False)
+            for argument, default in [
+                *defaults,
+                *zip(node.kwonlyargs, node.kw_defaults, strict=True),
+            ]:
+                if default is not None:
+                    values.setdefault(argument.arg, []).append(default)
+        for target, value in pairs:
+            if isinstance(target, ast.Name) and value is not None:
+                values.setdefault(target.id, []).append(value)
+    return values
+
+
+def module_level(node: ast.AST) -> Iterator[ast.AST]:
+    """The nodes of a module outside every function and class."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
+            continue
+        yield child
+        yield from module_level(child)
+
+
+def calls_with_values(tree: ast.Module) -> Iterator[tuple[ast.Call, Values]]:
+    """Each call, with the values of the names assigned at module level and in the functions
+    around it."""
+
+    def walk(node: ast.AST, values: Values) -> Iterator[tuple[ast.Call, Values]]:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            merged = {name: list(found) for name, found in values.items()}
+            for name, found in assigned_values(ast.walk(node)).items():
+                merged.setdefault(name, []).extend(found)
+            values = merged
+        if isinstance(node, ast.Call):
+            yield node, values
+        for child in ast.iter_child_nodes(node):
+            yield from walk(child, values)
+
+    yield from walk(tree, assigned_values(module_level(tree)))
+
+
+def built_by_hand(node: ast.expr, values: Values, bound: dict[str, str], seen: set[str]) -> bool:
+    """Whether a connection string is missing or written in the code, not handed over."""
+
+    def again(inner: ast.expr) -> bool:
+        return built_by_hand(inner, values, bound, seen)
+
+    if isinstance(node, ast.Constant):
+        return node.value is None or isinstance(node.value, str | bytes)
+    if isinstance(node, ast.JoinedStr):
+        return True
+    if isinstance(node, ast.BinOp):
+        return isinstance(node.op, ast.Add | ast.Mod)
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Attribute) and (
+            func.attr in ("format", "format_map")
+            or (func.attr == "join" and isinstance(func.value, ast.Constant))
+        ):
+            return True
+        last = (dotted(func, bound) or called_name(node)).rpartition(".")[2]
+        if last == CONNINFO_BUILDER:
+            return True
+        return last == "check_conninfo" and bool(node.args) and again(node.args[0])
+    if isinstance(node, ast.IfExp):
+        return again(node.body) or again(node.orelse)
+    if isinstance(node, ast.BoolOp):
+        return any(again(value) for value in node.values)
+    if isinstance(node, ast.NamedExpr | ast.Await):
+        return again(node.value)
+    if isinstance(node, ast.Name) and node.id not in seen:
+        seen.add(node.id)
+        return any(again(value) for value in values.get(node.id, []))
+    return False
+
+
+def server_keywords(node: ast.Call) -> Iterator[str]:
+    """The keywords of a connecting call that name the server or the login, also inside a pool's
+    ``kwargs=`` or a ``**`` dictionary written out."""
+    for keyword in node.keywords:
+        if keyword.arg in SERVER_KEYWORDS:
+            yield keyword.arg
+        elif keyword.arg in (None, "kwargs") and isinstance(keyword.value, ast.Dict):
+            for key in keyword.value.keys:
+                if isinstance(key, ast.Constant) and key.value in SERVER_KEYWORDS:
+                    yield str(key.value)
+
+
+def connection_problems(tree: ast.Module, bound: dict[str, str]) -> Iterator[tuple[int, str]]:
+    for node, values in calls_with_values(tree):
+        if not opens_a_connection(node, bound):
+            continue
+        conninfo = node.args[0] if node.args else None
+        conninfo = conninfo or next((k.value for k in node.keywords if k.arg == "conninfo"), None)
+        if conninfo is None:
+            yield node.lineno, "connects without a connection string"
+        elif built_by_hand(conninfo, values, bound, set()):
+            yield node.lineno, "connects with a connection string built by hand"
+        for name in server_keywords(node):
+            yield node.lineno, f"connects with the keyword {name}"
+
+
+def conninfo_builder_uses(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    for node in ast.walk(tree):
+        if (
+            (isinstance(node, ast.Name) and node.id == CONNINFO_BUILDER)
+            or (isinstance(node, ast.Attribute) and node.attr == CONNINFO_BUILDER)
+            or (isinstance(node, ast.alias) and node.name == CONNINFO_BUILDER)
+            or (
+                isinstance(node, ast.Call)
+                and called_name(node) == "getattr"
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value == CONNINFO_BUILDER
+            )
+        ):
+            yield getattr(node, "lineno", 1), f"uses {CONNINFO_BUILDER}"
+
+
+def database_variable_reads(tree: ast.Module, bound: dict[str, str]) -> Iterator[tuple[int, str]]:
+    """Each read of the variable from the environment (``environ[...]``, ``environ.get``,
+    ``getenv``); setting and deleting it are not reads."""
+    constants = assigned_values(ast.walk(tree))
+
+    def names_it(node: ast.expr, seen: set[str]) -> bool:
+        if isinstance(node, ast.Constant):
+            return node.value == DATABASE_VARIABLE
+        if (dotted(node, bound) or "").endswith(".services.DATABASE_URL"):
+            return True
+        if isinstance(node, ast.Name) and node.id not in seen:
+            seen.add(node.id)
+            return any(names_it(value, seen) for value in constants.get(node.id, []))
+        return False
+
+    def is_environ(node: ast.expr) -> bool:
+        return (dotted(node, bound) or "").rpartition(".")[2] == "environ"
+
+    for node in ast.walk(tree):
+        key: ast.expr | None = None
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+            key = node.slice if is_environ(node.value) else None
+        elif isinstance(node, ast.Call) and node.args:
+            func = node.func
+            if called_name(node) == "getenv" or (
+                isinstance(func, ast.Attribute)
+                and func.attr in ENVIRON_READS
+                and is_environ(func.value)
+            ):
+                key = node.args[0]
+        if key is not None and names_it(key, set()):
+            yield getattr(node, "lineno", 1), f"reads {DATABASE_VARIABLE}"
+
+
+def helper_and_test_modules(root: Path) -> Iterator[tuple[tuple[str, ...], str, ast.Module]]:
+    """(path under ``brain`` or ``()`` for a test, shown path, tree) of every module under
+    ``brain/testing`` and under the repository's ``tests``."""
+    for path, shown, tree in modules(root):
+        parts = path.relative_to(root).parts
+        if parts[0] == "testing":
+            yield parts, shown, tree
+    repository = root.parent.parent if root.parent.name == "src" else root.parent
+    if (repository / "tests").is_dir():
+        for _, shown, tree in modules(repository / "tests"):
+            yield (), shown, tree
+
+
+def check_test_database(root: Path) -> list[Violation]:
+    """Under ``tests/`` and ``brain.testing``, a PostgreSQL connection is opened only with a
+    connection string handed to the call (a fixture, an attribute, ``services.database_url()``):
+    the socket guard cannot see libpq. At ``psycopg.connect``, ``Connection.connect``,
+    ``AsyncConnection.connect`` and a connection pool, refused: no connection string; a literal,
+    an f-string, a concatenation, a ``%`` or ``.format`` result or a ``make_conninfo`` call,
+    directly or through a name assigned so in the function or at module level; and a keyword that
+    names the server or the login. ``make_conninfo`` is used only in ``testing/postgres.py``;
+    ``BRAIN_TEST_DATABASE_URL`` is read only in ``testing/services.py``. A connection string that
+    no call opens is allowed.
+
+    It does NOT catch: a string that comes from another function or module; an aliased class or
+    function (``C = psycopg.Connection``); ``**`` arguments that are not written out; a value
+    unpacked from a tuple or a loop; or the environment reached other than by the forms above."""
+    found: list[Violation] = []
+    for parts, shown, tree in helper_and_test_modules(root):
+        bound = import_bindings(tree)
+        problems = list(connection_problems(tree, bound))
+        if parts != CONNINFO_PATH:
+            problems += conninfo_builder_uses(tree)
+        if parts != DATABASE_VARIABLE_PATH:
+            problems += database_variable_reads(tree, bound)
+        for line, detail in sorted(set(problems)):
+            found.append(Violation(shown, line, "test-database", detail))
+    return found
+
+
 # --- M09-1: the package table and the rules the new packages need -----------------------------
 
 ALL_PACKAGES = frozenset(
@@ -2045,6 +2282,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "config": check_config,
     "connector-registry": check_connector_registry,
     "connector-files": check_connector_files,
+    "test-database": check_test_database,
 }
 
 
@@ -2621,6 +2859,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "core/x.py": "import xml.etree.ElementTree\n",
             "connectors/github/r.py": "from brain.core.connector_api import get\n",
             "connectors/github/o.py": "x = open('/run/secrets/x')\n",
+            "testing/d.py": "import psycopg\n\npsycopg.connect('dbname=x')\n",
             "connectors/github/m.py": "from brain.core.connector_api import MirrorStore\n"
             "store = MirrorStore(None, None)\n",
             "connectors/github/k.py": "from brain.core.connector_api import KnownItems\n"
@@ -5086,3 +5325,155 @@ def test_the_exempt_files_are_pinned_and_each_needs_its_exemption() -> None:
         assert path.is_file(), parts
         tree = ast.parse(path.read_text(encoding="utf-8"))
         assert list(file_access_uses(tree, package_of(SRC_ROOT, path))), parts
+
+
+# --- M12-18 part 2: tests build no connection string ------------------------------------------
+
+PG = "import psycopg\n\n\n"
+POOL = "from psycopg_pool import AsyncConnectionPool, ConnectionPool\n\n\n"
+
+DATABASE_BAD = {
+    "no argument": PG + "psycopg.connect()\n",
+    "only autocommit": PG + "psycopg.connect(autocommit=True)\n",
+    "conninfo None": PG + "psycopg.connect(None)\n",
+    "literal": PG + "psycopg.connect('postgresql://u@localhost/x')\n",
+    "bytes literal": PG + "psycopg.connect(b'dbname=x')\n",
+    "conninfo keyword": PG + "psycopg.connect(conninfo='dbname=x')\n",
+    "f-string": PG + "def f(port):\n    psycopg.connect(f'port={port}')\n",
+    "concatenation": PG + "def f(url):\n    psycopg.connect(url + '/other')\n",
+    "percent": PG + "def f(x):\n    psycopg.connect('dbname=%s' % x)\n",
+    "format": PG + "def f(t):\n    psycopg.connect(t.format('x'))\n",
+    "format_map": PG + "def f(t):\n    psycopg.connect(t.format_map({}))\n",
+    "join": PG + "def f(p):\n    psycopg.connect(' '.join(p))\n",
+    "make_conninfo": PG + "from psycopg.conninfo import make_conninfo as mk\n"
+    "def f(url):\n    psycopg.connect(mk(url))\n",
+    "checked literal": PG + "psycopg.connect(check_conninfo('dbname=x'))\n",
+    "either branch": PG + "def f(url):\n    psycopg.connect(url if url else 'dbname=x')\n",
+    "or a literal": PG + "def f(url):\n    psycopg.connect(url or 'dbname=x')\n",
+    "walrus": PG + "psycopg.connect(u := 'dbname=x')\n",
+    "name in the function": PG + "def f():\n    url = 'dbname=x'\n    psycopg.connect(url)\n",
+    "name at module level": PG + "URL = 'dbname=x'\n\ndef f():\n    psycopg.connect(URL)\n",
+    "annotated name": PG + "URL: str = 'dbname=x'\npsycopg.connect(URL)\n",
+    "name of a name": PG + "A = 'dbname=x'\nB = A\npsycopg.connect(B)\n",
+    "augmented name": PG + "def f(url):\n    url += '/x'\n    psycopg.connect(url)\n",
+    "default value": PG + "def f(url='dbname=x'):\n    psycopg.connect(url)\n",
+    "keyword default": PG + "def f(*, url='dbname=x'):\n    psycopg.connect(url)\n",
+    "enclosing function": PG + "def f():\n    url = 'dbname=x'\n\n    def g():\n"
+    "        psycopg.connect(url)\n",
+    "Connection": PG + "psycopg.Connection.connect('dbname=x')\n",
+    "AsyncConnection": PG + "async def f():\n    await psycopg.AsyncConnection.connect('a=b')\n",
+    "subscripted class": PG + "psycopg.Connection[tuple].connect('dbname=x')\n",
+    "imported connect": "from psycopg import connect as dial\n\ndial('dbname=x')\n",
+    "imported class": "from psycopg import AsyncConnection as A\n\nA.connect('dbname=x')\n",
+    "pool": POOL + "ConnectionPool('dbname=x')\n",
+    "async pool": POOL + "AsyncConnectionPool[object](conninfo='dbname=x')\n",
+    "pool without a string": POOL + "ConnectionPool(min_size=1)\n",
+    **{
+        f"keyword {name}": PG + f"def f(url):\n    psycopg.connect(url, {name}='x')\n"
+        for name in SERVER_KEYWORDS
+    },
+    "pool kwargs": POOL + "def f(url):\n    ConnectionPool(url, kwargs={'dbname': 'x'})\n",
+    "unpacked dictionary": PG + "def f(url):\n    psycopg.connect(url, **{'host': 'h'})\n",
+    "make_conninfo imported": "from psycopg.conninfo import make_conninfo\n",
+    "make_conninfo attribute": "from psycopg import conninfo\n\nm = conninfo.make_conninfo\n",
+    "make_conninfo getattr": "def f(m):\n    return getattr(m, 'make_conninfo')\n",
+    "environ item": "import os\n\nu = os.environ['BRAIN_TEST_DATABASE_URL']\n",
+    "environ get": "import os\n\nu = os.environ.get('BRAIN_TEST_DATABASE_URL')\n",
+    "environ pop": "from os import environ\n\nu = environ.pop('BRAIN_TEST_DATABASE_URL')\n",
+    "getenv": "import os\n\nu = os.getenv('BRAIN_TEST_DATABASE_URL')\n",
+    "from getenv": "from os import getenv\n\nu = getenv('BRAIN_TEST_DATABASE_URL')\n",
+    "read by the constant": "import os\nfrom brain.testing import services\n\n"
+    "u = os.environ[services.DATABASE_URL]\n",
+    "read by an imported constant": "import os\nfrom brain.testing.services import "
+    "DATABASE_URL\n\nu = os.environ.get(DATABASE_URL)\n",
+    "read by a name": "import os\n\nNAME = 'BRAIN_TEST_DATABASE_URL'\nu = os.getenv(NAME)\n",
+}
+
+DATABASE_GOOD = {
+    "a fixture": PG + "def test(url):\n    psycopg.connect(url, autocommit=True)\n",
+    "an attribute": PG + "def test(rig):\n    psycopg.connect(rig.url)\n",
+    "database_url()": PG + "from brain.testing import services\n"
+    "def f():\n    psycopg.connect(services.database_url())\n",
+    "a name handed over": PG + "def f(rig):\n    url = rig.url\n    psycopg.connect(url)\n",
+    "a name that assigns itself": PG + "def f(url):\n    url = url\n    psycopg.connect(url)\n",
+    "a literal in another function": PG + "def g():\n    url = 'dbname=x'\n\n"
+    "def f(url):\n    psycopg.connect(url)\n",
+    "a pool": POOL + "def f(url):\n    ConnectionPool(url, kwargs={'autocommit': True})\n",
+    "a pool annotation": POOL + "pool: AsyncConnectionPool[object]\n",
+    "a string no call opens": "URL = 'postgresql://u:p@192.0.2.9:5432/db'\n",
+    "another object's connect": "def f(world):\n    world.connect()\n",
+    "setting the variable": "def f(monkeypatch):\n"
+    "    monkeypatch.setenv('BRAIN_TEST_DATABASE_URL', 'x')\n",
+    "storing and deleting it": "import os\n\nos.environ['BRAIN_TEST_DATABASE_URL'] = 'x'\n"
+    "del os.environ['BRAIN_TEST_DATABASE_URL']\n",
+    "naming the variable": "from brain.testing import services\n\n"
+    "services.require(services.DATABASE_URL, {})\n",
+    "another variable": "import os\n\nu = os.environ.get('BRAIN_TEST_S3_ENDPOINT')\n",
+    "a dictionary of the same key": "def f(env):\n    return env['BRAIN_TEST_DATABASE_URL']\n",
+}
+
+DATABASE_PLACES = ("tests/api/test_x.py", "brain/testing/deep/helper.py")
+
+
+def database_tree(tmp_path: Path, place: str, source: str) -> Path:
+    root = build_tree(tmp_path, {})
+    path = tmp_path / place
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    return root
+
+
+@pytest.mark.parametrize("place", DATABASE_PLACES)
+@pytest.mark.parametrize("source", DATABASE_BAD.values(), ids=DATABASE_BAD.keys())
+def test_database_rule_fails_on(tmp_path: Path, place: str, source: str) -> None:
+    found = check_test_database(database_tree(tmp_path, place, source))
+    assert found
+    assert {(v.path, v.rule) for v in found} == {(place, "test-database")}
+
+
+@pytest.mark.parametrize("place", DATABASE_PLACES)
+@pytest.mark.parametrize("source", DATABASE_GOOD.values(), ids=DATABASE_GOOD.keys())
+def test_database_rule_allows(tmp_path: Path, place: str, source: str) -> None:
+    assert check_test_database(database_tree(tmp_path, place, source)) == []
+
+
+def test_database_rule_reports_file_and_line(tmp_path: Path) -> None:
+    root = database_tree(tmp_path, "tests/test_x.py", PG + "psycopg.connect('dbname=x')\n")
+    assert check_test_database(root) == [
+        Violation(
+            "tests/test_x.py",
+            4,
+            "test-database",
+            "connects with a connection string built by hand",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "allowed"),
+    [
+        ("from psycopg.conninfo import make_conninfo\n", "brain/testing/postgres.py"),
+        (
+            "import os\n\nu = os.environ['BRAIN_TEST_DATABASE_URL']\n",
+            "brain/testing/services.py",
+        ),
+    ],
+)
+def test_database_rule_names_one_file_for_each(tmp_path: Path, source: str, allowed: str) -> None:
+    others = ("brain/testing/other.py", "tests/testing/postgres.py", "tests/testing/services.py")
+    for n, place in enumerate((allowed, *others)):
+        base = tmp_path / str(n)
+        base.mkdir()
+        found = check_test_database(database_tree(base, place, source))
+        assert bool(found) == (place != allowed), place
+
+
+def test_database_rule_reads_only_tests_and_helpers(tmp_path: Path) -> None:
+    source = PG + "psycopg.connect('dbname=x')\n"
+    root = build_tree(tmp_path, {"core/db.py": source})
+    assert check_test_database(root) == []
+
+
+def test_database_rule_sees_the_real_tests_and_helpers() -> None:
+    shown = {shown for _, shown, _ in helper_and_test_modules(SRC_ROOT)}
+    assert {"tests/conftest.py", "tests/test_architecture.py", "brain/testing/postgres.py"} <= shown
