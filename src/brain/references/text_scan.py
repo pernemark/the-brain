@@ -3,7 +3,8 @@
 A candidate is ``(position, kind, value)``: ``kind`` is a reference kind and ``value`` its target,
 or ``kind`` is ``None`` and ``value`` the reason it was refused. The text of a refused candidate is
 never kept. Candidates are keyed by the position where the target text starts, so a link target
-and the bare URL it holds are one candidate and a refusal is counted once.
+and the bare URL it holds are one candidate and a refusal is counted once. No link and no URL starts
+inside the value of an XML namespace declaration (M09-17).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from brain.references.token_calc import (
     wiki_target,
 )
 from brain.references.url_calc import URL_START, cut_run, normalize_url, run_end, trim_url
+from brain.references.xml_namespace_calc import Spans, namespace_spans, value_end
 
 Candidate = tuple[int, str | None, str]
 Found = dict[tuple[int, int], Candidate]
@@ -74,11 +76,14 @@ def _scan_links(text: str, found: Found) -> None:
         _put_link(found, begin, raw)
 
 
-def _scan_bare_urls(text: str, found: Found) -> None:
+def _scan_bare_urls(text: str, found: Found, spans: Spans) -> None:
     pos = 0
     run_stop = -1
     while (match := URL_START.search(text, pos)) is not None:
         start = match.start()
+        if (skip := value_end(spans, start)) is not None:
+            pos = skip  # a URL after the closing quote is still found
+            continue
         if start >= run_stop:
             run_stop = run_end(text, start)
         end = cut_run(text, start, run_stop)
@@ -121,7 +126,10 @@ def scan_text(text: str, project_keys: frozenset[str]) -> list[Candidate]:
     """Every candidate in ``text``, in order of position."""
     found: Found = {}
     _scan_links(text, found)
-    _scan_bare_urls(text, found)
+    spans = namespace_spans(text)
+    for key in [key for key in found if value_end(spans, key[0]) is not None]:
+        del found[key]  # only links so far: each candidate of a link pattern, refused ones too
+    _scan_bare_urls(text, found, spans)
     _scan_wiki(text, found)
     _scan_tokens(text, project_keys, found)
     return [found[key] for key in sorted(found)]
