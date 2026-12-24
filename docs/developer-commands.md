@@ -923,9 +923,14 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **Names, never values.** A credential entered in the console is shown as `console:<field>`, a reserved name that is not the
   source's own as `console:(not usable)`, and a file the operator placed by its name.
 - **Settings the catalog would refuse** can only be in a row written with SQL. A value under a `*_ref` key that is no secret name,
-  and any value under a key such as `password`, is shown as null. **A limit:** a token of only letters, digits, `_`, `.` and `-`
-  pasted under a `*_ref` key has the form of a name. The catalog accepts it, and operators see it as the name of a placed file.
-  Replace it, and rotate the token at its source.
+  and any value under a key such as `password`, is shown as null.
+- **A pasted credential** under a `*_ref` key has the form of a name when it holds only letters, digits, `_`, `.` and `-`. Adding or
+  editing a source, by the command below too, refuses a name that looks like a credential (M12-40): over 64 characters; a part
+  between `_`, `.` and `-` of 16 or more characters that are not letters of one case; 20 or more characters with a lower-case letter,
+  an upper-case letter and a digit; or a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
+  joined by `_`: a name such as `confluenceProductionToken` is refused too. **A limit:** a short token, a password made of words and
+  a token cut into short parts are still taken for a name, and operators see them. One that was stored before stays visible until
+  the settings are edited, and an edit that keeps it is refused. Replace it, and rotate the credential at its source.
 - **Settings that cannot be read at all** (a number of over 4300 digits, or one too large for a float) can only be written with SQL too.
   That source is listed with the credential state `outdated`, its detail is 503, and `source settings not readable` is logged with its
   id. Every other source works. It can be switched off in the list; its page does not load, so to remove it repair the row with
@@ -976,8 +981,9 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **A test of a dead file share** ends in time, but its thread stays until the share answers or the process ends.
 - **A key path of the settings** (`config.sites[0].token_ref`) has at most 512 characters, by the command below too. A stored source with a
   longer one keeps working and must be shortened at its next edit.
-- **An address with a user name or password in it** (`https://user:...@host`) is refused in the settings, by the command below too. Other
-  shapes of a pasted secret are not found.
+- **An address with a user name or password in it** (`https://user:...@host`) is refused in the settings, by the command below too. So is a
+  name under a `*_ref` key that looks like a credential ("A pasted credential", above). Under any other key a pasted secret is not
+  found: operators see it, so remove it and rotate it at its source.
 - **Log.** `console write` (action, source id, changed or not) after each commit, `console write refused` with the code, `console write
   not stored` when an audit record of onboarding came from a transaction that was then not committed, and `outdated approval removed`.
 - **Database rights** of the process (M12-11): `SELECT` on what `/metrics` and the dry run read, `INSERT` and `UPDATE` on `sources`, `INSERT`,

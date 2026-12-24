@@ -14,8 +14,9 @@ use too. Here they get the form the page sees (:func:`shown_name`):
 would refuse, or what is a name:
 
 - under a ``*_ref`` key, a value that is no secret name is null: it might be a pasted secret. A
-  token of only letters, digits and ``_`` has the form of a name, so it is shown as one; the
-  writer accepts it too;
+  token of only letters, digits, ``_``, ``.`` and ``-`` has the form of a name. Most are refused
+  before they are written (``credential_name_policy``, a heuristic); one that it takes for a name,
+  and one that is stored already, is shown as a name;
 - under a key the writer refuses (``password``, ``apiKey``, ``Token_REF``), a value is null;
 - in an object or a list at such a place every value is null, and only names under inner
   ``*_ref`` keys are shown. So the names in the shown settings are always exactly the shown forms
