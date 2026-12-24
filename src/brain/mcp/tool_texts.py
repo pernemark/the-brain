@@ -40,11 +40,11 @@ _CITE: Final = (
     "Cite a result by its `citation`: `link`, `revision` and `anchor` (the place in the item)."
 )
 _WARNINGS: Final = (
-    "Warnings of the whole answer: `scope_incomplete` (a source was left out or not fully synced, "
-    "so something can be missing), `permission_unverified` (the run is a service, not a person: "
-    "check a person's own access before passing the answer on). Warnings of one result: `stale` "
-    "(the source has a newer revision than the one cited), `inferred` (it rests on a guessed "
-    "link)."
+    "Warnings of the whole answer: `scope_incomplete` (a source was left out, is not fully synced "
+    "or could not be searched, so something can be missing), `permission_unverified` (the run is a "
+    "service, not a person: check a person's own access before passing the answer on). Warnings of "
+    "one result: `stale` (the source has a newer revision than the one cited), `inferred` (it "
+    "rests on a guessed link)."
 )
 _ERRORS: Final = (
     "Errors: `invalid_request` (an argument is wrong), `invalid_sources`, `sources_not_in_run` "
