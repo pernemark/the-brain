@@ -117,7 +117,8 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # permission evidence and which repositories stay visible), M08-16 (the set-based visibility read)
 # and M12-20 (when a failed read replaces evidence). M08-14, M08-15 and M13-11 are not.
 # M12-6 was flagged the same day by its prepare (docs/work/M12-6.md), rule (a): it writes the deletion
-# mark and the evidence of retired items (docs/work/M12-12.md, decision 6).
+# mark and the evidence of retired items (docs/work/M12-12.md, decision 6). M12-29, its blob part, split off on
+# 2026-12-24, writes neither and is not flagged.
 # On 2026-12-23 their prepare flagged M12-3 (rule (a): an unfiltered read for operators only) and M12-19
 # (rule (b): the readiness check sends the OpenSearch password). Added flagged, rule (b): M08-17 and
 # M08-18 (the Compose stack's OpenSearch credential, and the role of the platform's user). M12-21 is not
