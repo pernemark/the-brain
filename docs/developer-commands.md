@@ -339,6 +339,33 @@ is observed by the `permissions()` reads of reconcile, not by `changes`.
 `BRAIN_PERMISSION_FRESHNESS__jira` must not exceed the reconcile interval of any `jira` source: deletions, moves out and
 permission-only changes are observed by reconcile only.
 
+`BRAIN_PERMISSION_FRESHNESS__files` may be longer than the reconcile interval, and for a large share over SMB it has to be:
+
+- **How large an SMB source may be.** With the default window of a day: about 20,000 files when a request takes about 5 ms, and at
+  most 100,000 on the same network segment (well under 1 ms) and no more than five directories deep. These are starting points and
+  no bounds: they are half of what a day covered on a stand-in ("What a reconcile costs", issue #553). They err in both
+  directions. The machine was under load, which made them too low. The files had 9 bytes, which makes them too high: every
+  reconcile reads the whole content of the share, up to `max_item_bytes` for each file, so add the time that takes. No real server
+  was measured. Look at how long the first reconcile took (the source's runs) before you rely on them, and plan reconciles more
+  often than once a day.
+- **Why it must fit.** A sync reads the rights of every file but records only what changed. For a file whose rights are the same,
+  only a reconcile renews the time at which they were read, and when that is longer ago than the window the file is hidden from
+  everybody. So this must fit in the window: the reconcile interval, plus the time one reconcile takes, plus how long it can wait
+  for its turn (an hour and more, see above; with several large sources, the reconciles of the others too). The scheduler's warning
+  (`reconcile schedule cannot meet the permission freshness window`) compares only the gap between two reconciles with the
+  window: no warning does not mean that it fits.
+- **For a larger share** set the window to more than that sum, so to more than twice the time that one reconcile takes. The runs of
+  the source show it. The setting holds for every source of the type `files`: one large share lengthens the window of all the
+  others too.
+- **How long a right that was taken away can stay in force.** With everything healthy: up to a whole reconcile plus the whole sync
+  after it. A sync reports a narrowed right whatever the window is, but in one worker no sync of a source runs beside its
+  reconcile. For a share near the sizes above the reconcile alone is hours, for a larger one longer; the sync goes over the whole
+  share as well (at least 25 minutes, computed, for the walk of 20,000 files at 5 ms; under load a request took 8). The window
+  counts when neither comes through: the server cannot be reached, a run fails, the worker stands still. Until then somebody who
+  has lost the right still finds the file. So do not set it longer than you accept that.
+- Several sources for one share do not make it faster: a worker runs one reconcile at a time by default
+  (`BRAIN_WORKER_CONCURRENCY`, "Runners and the pool").
+
 ## Fetch layer (outbound HTTP)
 
 Connectors reach the network only through `Source.fetcher` (M04-1, `brain.core.connector_api.Fetcher`): every hop's URL, port and
