@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from brain.core.connector_api import MAX_TITLE_BYTES, SecretReader, Source, SourceLimits
 from brain.testing.connector_contract import Scenario, Step
@@ -76,8 +76,9 @@ def source(
     root: object,
     settings: dict[str, object],
     secrets: SecretReader,
+    source_id: UUID | None = None,
 ) -> Source:
-    source_id = uuid4()
+    source_id = source_id or uuid4()
     fetcher = replay_fetcher(
         transport, source_id=source_id, answers={"api.github.com": (FAKE_PUBLIC_ADDRESS,)}
     )
