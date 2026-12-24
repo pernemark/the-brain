@@ -60,22 +60,30 @@ LINES = lines("one", "two")
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("document", "anchors", "body", "headings"),
+    ("document", "anchors", "starts", "body", "headings"),
     [
-        pytest.param(LINES, ["lines=1", "lines=2"], "one\n\ntwo", [], id="lines"),
+        pytest.param(LINES, ["lines=1", "lines=2"], [], "one\n\ntwo", [], id="lines"),
         pytest.param(
             _sections(),
             ["section=1", "section=1", "section=1.1", "section=1.1"],
+            [0, 8, 33, 39],
             "Orders\n\nEach order_id is unique.\n\nKeys\n\nColumns\nname\ttype\nid\tuuid",
             ["Orders", "Keys"],
             id="sections",
         ),
-        pytest.param(_paged(), ["page=1", "page=2"], "first page\n\nleft\tright", [], id="paged"),
-        pytest.param(_sheets(), ["sheet=Stock!A1:B2"], "item\tqty\nbolt\t41", [], id="sheets"),
+        pytest.param(
+            _paged(), ["page=1", "page=2"], [], "first page\n\nleft\tright", [], id="paged"
+        ),
+        pytest.param(_sheets(), ["sheet=Stock!A1:B2"], [0], "item\tqty\nbolt\t41", [], id="sheets"),
     ],
 )
 async def test_documents_of_each_layout(
-    world: World, document: Document, anchors: list[str], body: str, headings: list[str]
+    world: World,
+    document: Document,
+    anchors: list[str],
+    starts: list[int],
+    body: str,
+    headings: list[str],
 ) -> None:
     source = await world.source()
     asset = await world.add(source, "dir/file.bin", document, title="The title")
@@ -90,6 +98,7 @@ async def test_documents_of_each_layout(
         "extraction_id": str(extraction),
         "chunk": 0,
         "anchors": anchors,
+        "starts": starts,
         "title": "The title",
         "path": "dir/file.bin",
         "headings": headings,
