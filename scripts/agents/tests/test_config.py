@@ -141,7 +141,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M12-40 (rule (b): which names a source's settings may refer to) and M12-43 (rule (a): how a directory's
 # permission facts are read) were added flagged the same day. M12-38, M12-39, M12-41, M12-42 and M12-44 are not.
 # M10-14 (rule (a): a route that gives stored content to a caller, as M10-4) was added flagged the same day.
-# M07-12 and M08-22, added with it, are not flagged.
+# M07-12, M08-22 and M12-46, added with it, are not flagged.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).

@@ -1874,6 +1874,13 @@ lane = "connector/github"
 depends = ["M05-21"]
 title = "test(connector/github): the retry time is not found in a random source id"
 
+[[item]]
+key = "M12-46"
+issue = 542
+lane = "core"
+depends = ["M12-18"]
+title = "test(core): the entry-point rule sees every deciding name as an attribute"
+
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
 [[item]]
