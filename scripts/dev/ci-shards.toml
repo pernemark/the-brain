@@ -123,6 +123,7 @@ ignore = [
   "tests/search/test_code_index_repair.py",
   "tests/search/test_code_index_groups.py",
   "tests/search/test_code_search_hidden_content.py",
+  "tests/search/sources",
 ]
 
 # Extraction without the files of `office`, the core's Git tests and five other of its files, and two
@@ -164,10 +165,11 @@ ignore = [
   "tests/extraction/test_adapter_runtime.py",
 ]
 
-# The rest of the core and one worker file (about 450 to 595 s).
+# The rest of the core, one worker file and the search over every source type (M08-8, about 3
+# minutes of its own; it registers no fake under a real connector type, and neither does the core).
 [[shard]]
 slug = "core"
-paths = ["tests/core", "tests/worker/test_console_end.py"]
+paths = ["tests/core", "tests/worker/test_console_end.py", "tests/search/sources"]
 ignore = [
   "tests/core/test_git_api.py",
   "tests/core/test_git_bounds.py",
