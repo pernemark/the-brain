@@ -127,16 +127,20 @@ async def test_the_share_declaration_narrows_the_evidence(area: NtArea) -> None:
 async def test_a_descriptor_changed_between_the_two_readings_is_vanished(
     area: NtArea, wires: Wires
 ) -> None:
-    """The basic information after the descriptor shows another change time (a seam: the stand-in
-    answers a handle's facts as of its open)."""
+    """The basic information after the descriptor shows another change time (a seam). A file is read
+    once; a directory is read again, and is vanished only when the time moves in every read
+    (``docs/work/M12-43.md``)."""
     area.file("f", GROUP)
     src = area.source()
+    async with open_backend(src) as backend:
+        quiet = await backend.root_access()
     seen: dict[bytes, int] = {}
+    every_read = False
 
     def later(name: str, args: tuple[Any, ...], result: Any) -> Any:
         if name == "query_info" and args[1:3] == (w.INFO_FILE, w.FILE_BASIC):
             seen[args[0]] = seen.get(args[0], 0) + 1
-            if seen[args[0]] == 2:
+            if seen[args[0]] == 2 or (every_read and seen[args[0]] % 2 == 0):
                 change = struct.unpack_from("<Q", result, 24)[0]
                 return result[:24] + struct.pack("<Q", change + 10) + result[32:]
         return result
@@ -146,8 +150,11 @@ async def test_a_descriptor_changed_between_the_two_readings_is_vanished(
     async with open_backend(src) as backend:
         with pytest.raises(Vanished):
             await backend.access(("f",), int(ref.external_id.removeprefix("fid:")))
+        assert await backend.root_access() == quiet
+        every_read = True
         with pytest.raises(Vanished):
             await backend.root_access()
+    every_read = False
     assert await _permissions(src, ref) is None
 
 
