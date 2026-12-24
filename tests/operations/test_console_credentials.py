@@ -37,6 +37,7 @@ from tests.operations.console_write_support import (
     VALUE,
     Bench,
     BlockedCall,
+    seen,
     until,
 )
 from tests.operations.onboard_support import Desk
@@ -150,7 +151,7 @@ async def test_an_old_approval_does_not_come_back(bench: Bench, desk: Desk, back
     now = await bench.detail(source)
     assert (now["settings"], now["credential_state"]) == (A, "unapproved")
     assert await bench.job_reads(source) is None
-    found = await bench.refused("POST", f"/{source['id']}/enable", {})
+    found = await bench.refused("POST", f"/{source['id']}/enable", seen(source))
     assert found == (409, "not_ready", None)
 
 

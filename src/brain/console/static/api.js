@@ -188,8 +188,10 @@ export const updateSource = async (which, id, body) => answerOf(which, "PUT", ba
 export const removeSource = async (which, id) => answerOf(which, "DELETE", base(id), undefined, id);
 export const approve = async (which, id, body) =>
   answerOf(which, "POST", `${base(id)}/approve`, body, id);
-export const switchSource = async (which, id, on) =>
-  answerOf(which, "POST", `${base(id)}/${on ? "enable" : "disable"}`, {}, id);
+/** Switch on the settings of `digest`, else `changed`. Switching off needs no digest. */
+export const switchSource = async (which, id, on, digest) => (on
+  ? answerOf(which, "POST", `${base(id)}/enable`, { expected_digest: digest }, id)
+  : answerOf(which, "POST", `${base(id)}/disable`, {}, id));
 
 export async function storeCredential(which, id, field, body) {
   if (!FIELD.test(field)) throw new Failure("This credential has no valid name.");
@@ -198,8 +200,10 @@ export async function storeCredential(which, id, field, body) {
 export async function queueSync(which, id) {
   return (await request(which, "POST", `${base(id)}/sync`, {})).value.queued === true;
 }
-export async function testSource(which, id) {
-  const { value } = await request(which, "POST", `${base(id)}/test`, {}, TEST_LIMIT);
+/** Test the settings of `digest`, else `changed`. */
+export async function testSource(which, id, digest) {
+  const { value } = await request(which, "POST", `${base(id)}/test`, { expected_digest: digest },
+    TEST_LIMIT);
   if (value.report === null || typeof value.report !== "object") throw unreadable();
   return value.report;
 }

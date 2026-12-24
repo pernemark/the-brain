@@ -13,7 +13,7 @@ import pytest
 from brain.core.connector_api import ConnectorError, FetchRefused, Source
 from brain.operations import console_dry_run, console_reads, dry_run
 from tests.operations.console_support import BlockedListing
-from tests.operations.console_write_support import VALUE, Bench, until
+from tests.operations.console_write_support import VALUE, Bench, seen, until
 from tests.operations.support import UNAVAILABLE_BODY, fetch
 
 pytestmark = pytest.mark.anyio
@@ -96,8 +96,8 @@ async def test_a_time_out_in_the_sample_is_a_report(
     source = await bench.add("wiki", {})
     real = dry_run.dry_run
 
-    async def shorter(*args: Any) -> Any:
-        return await real(*args, timeout_seconds=0.3)
+    async def shorter(*args: Any, **kwargs: Any) -> Any:
+        return await real(*args, **kwargs, timeout_seconds=0.3)
 
     async def slow(*_: Any) -> Any:
         await asyncio.sleep(30)
@@ -113,7 +113,8 @@ async def test_a_time_out_in_the_sample_is_a_report(
 async def test_an_unregistered_type_is_refused(bench: Bench) -> None:
     source = await bench.add("wiki", {})
     await bench.rows("UPDATE sources SET connector_type = 'gone'")
-    found = await bench.refused("POST", f"/{source['id']}/test", {})
+    source = await bench.detail(source)
+    found = await bench.refused("POST", f"/{source['id']}/test", seen(source))
     assert found == (422, "invalid", "connector_type")
 
 
@@ -129,7 +130,7 @@ async def test_one_test_at_a_time(bench: Bench) -> None:
     first = asyncio.create_task(bench.post(source, "test"))
     await entered.wait()
     assert bench.console.connections.active == 0
-    response = await bench.send("POST", f"/{source['id']}/test", {})
+    response = await bench.send("POST", f"/{source['id']}/test", seen(source))
     assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
     assert (await bench.detail(source))["id"] == source["id"]  # other requests go on
     go.set()
@@ -155,22 +156,24 @@ async def test_a_connector_that_swallows_the_cancellation_keeps_the_place(
     if ending == "time-out":
         monkeypatch.setattr(console_dry_run, "wait_seconds", 0.5)
         started = time.monotonic()
-        response = await bench.send("POST", path, {})
+        response = await bench.send("POST", path, seen(source))
         assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
         assert time.monotonic() - started < 10
     else:
-        asking = asyncio.create_task(bench.send("POST", path, {}))
+        asking = asyncio.create_task(bench.send("POST", path, seen(source)))
         await entered.wait()
         asking.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asking
     assert entered.is_set()
-    assert (await bench.send("POST", path, {})).status_code == 503  # the place is still taken
+    assert (
+        await bench.send("POST", path, seen(source))
+    ).status_code == 503  # the place is still taken
     go.set()
     bench.connector.hook = None
     monkeypatch.setattr(console_dry_run, "wait_seconds", 30.0)
     async with asyncio.timeout(10):
-        while (await bench.send("POST", path, {})).status_code != 200:
+        while (await bench.send("POST", path, seen(source))).status_code != 200:
             await asyncio.sleep(0.01)
 
 
@@ -179,11 +182,11 @@ async def test_an_unexpected_error_of_a_connector_is_the_fixed_503(
 ) -> None:
     source = await bench.add("wiki", {})
 
-    async def broken(*_: Any) -> Any:
+    async def broken(*_: Any, **__: Any) -> Any:
         raise RuntimeError("canary")
 
     monkeypatch.setattr(console_dry_run, "dry_run", broken)
-    response = await bench.send("POST", f"/{source['id']}/test", {})
+    response = await bench.send("POST", f"/{source['id']}/test", seen(source))
     assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
 
 
@@ -199,7 +202,7 @@ async def test_a_directory_that_cannot_be_read_stops_the_test_before_the_connect
     else:
         blocked = BlockedListing(monkeypatch)
     try:
-        asking = asyncio.create_task(used.send("POST", f"/{source['id']}/test", {}))
+        asking = asyncio.create_task(used.send("POST", f"/{source['id']}/test", seen(source)))
         if blocked is not None:
             await until(blocked.entered.is_set)
             assert (await fetch(used.console.app, "/healthz", [])).status_code == 200
@@ -223,7 +226,7 @@ async def test_a_test_of_a_removed_source_reads_no_directory(
     blocked = BlockedListing(monkeypatch)
     try:
         path = f"/{source['id']}/test"
-        assert await bench.refused("POST", path, {}) == (409, "removed", None)
+        assert await bench.refused("POST", path, seen(source)) == (409, "removed", None)
         assert blocked.threads == []
         assert bench.connector.sources == []
     finally:

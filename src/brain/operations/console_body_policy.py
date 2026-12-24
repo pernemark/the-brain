@@ -88,6 +88,8 @@ _KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         EDIT: frozenset({_DIGEST, "schedule", "reconcile_schedule", _SETTINGS}),
         CREDENTIAL: frozenset({_DIGEST, VALUE}),
         APPROVE: frozenset({_DIGEST, REFERENCES}),
+        TEST: frozenset({_DIGEST}),
+        ENABLE: frozenset({_DIGEST}),
     }
 )
 _TEXT_KEYS: Final = ("name", "connector_type", VALUE)

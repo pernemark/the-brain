@@ -430,20 +430,23 @@ def test_an_approval_that_answers_another_digest(
 def test_no_other_answer_gives_the_form_a_digest(
     operator: Operator, page: Page, stub: Stub, fake: FakeConsole
 ) -> None:
-    """A test and a switch of the form answer after a change elsewhere; the digest stays."""
+    """A server that does not check answers the switch after a change elsewhere; the digest of the
+    form stays, and every request has it."""
     row = fake.row("eng-wiki").approve()
     operator.edit(row)
     digest = row.digest
     press(operator)
     page.wait_text("Test passed")
     elsewhere(row)
+    fake.checks_digest = False
     press(operator)
     page.wait_text("eng-wiki is on.")
+    fake.checks_digest = True
     page.tick()
     page.quiet()
     page.fill("Access token", "late")
     press(operator)
-    assert bodies(operator)[-1]["expected_digest"] == digest != row.digest
+    assert {body["expected_digest"] for body in bodies(operator)} == {digest} != {row.digest}
     page.wait_text("The settings were changed since they were read.")
 
 

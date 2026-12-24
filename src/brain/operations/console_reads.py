@@ -27,17 +27,21 @@ dead mount can block an operation for ever, so:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable, Iterable, Sequence
+from typing import Final
 from uuid import UUID
 
 from brain.config import Settings
 from brain.core import source_secrets
 from brain.core.catalog import source_overview, sources
+from brain.core.catalog.source_overview import SourceOverview
 from brain.core.secret_refs import Secret
 from brain.core.single_thread import SingleThread
 from brain.core.source_secrets import Held, Written
 from brain.operations.console_answer_calc import RUNS_LIMIT, Directory, SourceFacts
+from brain.operations.console_settings_policy import settings_digest
 from brain.operations.read_snapshot import Connection
 
 THREAD_NAME = "operator-credential-directory"
@@ -46,6 +50,8 @@ THREAD_NAME = "operator-credential-directory"
 directory_timeout_seconds: float = 5.0
 
 _log = logging.getLogger("brain.operations.console")
+
+_SETTINGS: Final = "SELECT id, config::text FROM sources"
 
 _Found = dict[UUID, Held]
 
@@ -80,6 +86,22 @@ async def read_source(
     runs = await source_overview.recent_runs(conn, source_id, RUNS_LIMIT)
     unreadable = tuple(each.id for each in listed if each.unreadable)
     return SourceFacts(overview, stored.config, runs, unreadable)
+
+
+async def read_digests(conn: Connection, listed: Iterable[SourceOverview]) -> dict[UUID, str]:
+    """The ``settings_digest`` of each of the ``listed`` sources whose settings can be read. One
+    statement for all; the caller gives the snapshot in which the overview was read, so a state and
+    its digest are of one moment (``docs/work/M13-26.md``). The settings come as text and are
+    parsed only for a source that the overview could read, so another one does no harm here."""
+    readable = {each.id: each for each in listed if not each.unreadable}
+    cursor = await conn.execute(_SETTINGS)
+    return {
+        source_id: settings_digest(
+            found.connector_type, json.loads(stored), found.schedule, found.reconcile_schedule
+        )
+        for source_id, stored in await cursor.fetchall()
+        if (found := readable.get(source_id)) is not None
+    }
 
 
 class CredentialDirectory:

@@ -67,7 +67,9 @@ def test_the_console_process(roles: RoleSet, database: str, tmp_path: Path) -> N
         }
         process.source("POST", f"/{source['id']}/approve", approval)
         for action, code in (("test", 200), ("enable", 200), ("sync", 202), ("disable", 200)):
-            answer = process.send("POST", f"{API}/{source['id']}/{action}", {})
+            body = {"expected_digest": source["settings_digest"]}
+            sent = body if action in ("test", "enable") else {}
+            answer = process.send("POST", f"{API}/{source['id']}/{action}", sent)
             assert answer.status_code == code, (answer.text, process.shown())
         assert process.send("GET", "/metrics").status_code == 200
         assert process.send("DELETE", f"{API}/{source['id']}").status_code == 200

@@ -12,6 +12,7 @@ import pytest
 
 from brain.core.secret_refs import Secret
 from brain.core.source_secrets import store
+from brain.operations.console_settings_policy import settings_digest
 from tests.operations.console_support import (
     Console,
     add,
@@ -165,7 +166,11 @@ async def seed(conn: AConn, changes: dict[str, Any]) -> list[dict[str, Any]]:
     await configure(conn, partial, config)
     await approve(conn, partial, "a_placed_file")
     expect(partial, "credential partial", "draft", "unapproved")
-    return expected
+    cursor = await conn.execute(
+        "SELECT id, connector_type, config, schedule, reconcile_schedule FROM sources"
+    )
+    digests = {str(row[0]): settings_digest(*row[1:]) for row in await cursor.fetchall()}
+    return [{**each, "settings_digest": digests[each["id"]]} for each in expected]
 
 
 async def test_every_case_gives_exactly_the_expected_json(

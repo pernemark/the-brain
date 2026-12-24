@@ -10,7 +10,7 @@ import { holdToConfirm } from "./motion.js";
 import { runsTable } from "./runs_table.js";
 import { showBadge } from "./source_card.js";
 import { attention, detailLine, reconcileLine, syncLine } from "./source_text.js";
-import { sourceSwitch } from "./switch_control.js";
+import { readAgain, sourceSwitch } from "./switch_control.js";
 import { reportBox } from "./test_report.js";
 import { say, warn } from "./toasts.js";
 
@@ -55,10 +55,11 @@ function statusCard(view, id, heading, answered) {
     setWaiting(testButton, true);
     try {
       report.running();
-      report.show(await testSource(task(view), id));
+      report.show(await testSource(task(view), id, source.settings_digest));
     } catch (error) {
       report.clear();
       told(error);
+      if (error.code === "changed") readAgain(id, answered);
     } finally {
       setWaiting(testButton, false);
     }
@@ -155,11 +156,8 @@ export function openDetail(shell, id) {
     if (status === null) {
       removedShape = "";
       status = statusCard(view, id, identify(shell.header.heading), (next, at) => {
-        if (status === null) return; // removed while the switch waited
-        source = { ...next };
-        view.now = at;
-        status.update(source, at, false);
-        runs.update(source);
+        // Removed while the switch waited, or the page shows another view by now.
+        if (status !== null && !view.closed) show({ source: next, now: at }, false);
       });
       content.replaceChildren(status.element, runs.element, removeCard());
     }
@@ -194,13 +192,14 @@ export function openDetail(shell, id) {
     setText(removedLine, `Removed ${ago(now, source.removed_at)}`);
   }
 
-  function show(answer) {
+  /** `fresh` is false for an answer that is no refresh. */
+  function show(answer, fresh = true) {
     if (!content.isConnected) box.append(content);
     source = answer.source;
     view.now = answer.now;
     shell.header.set(source.name, detailLine(source), source.name);
     if (source.state === "removed") showRemoved(answer.now);
-    else showLive(answer.now, true);
+    else showLive(answer.now, fresh);
     runs.update(source);
   }
 
