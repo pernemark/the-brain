@@ -99,6 +99,14 @@ The SMB backend (``docs/work/M04-20.md``; ``smb_backend``, ``smb_ops``, ``smb_pa
   again after the use; the library's own symbolic-link redirect is off. A junction the
   server follows and names, a swap or a link is ``Vanished``. A file the server lists under
   another name than its own (Samba's alias for ``CON`` or ``a:b``) is ``skipped``.
+  In a pass (``docs/work/M04-25.md``) the walk and the sweep take their files in groups of at most
+  250 (``groups``). Within a group ``access`` and ``stat_path`` check each directory above their
+  files once and keep its id, ``ChangeTime`` and attributes (``smb_facts``). After the last file
+  every such directory is opened again with all checks and must be as it was; the ``ChangeTime``
+  also shows a swap that was undone. Only then does anything of the group count: otherwise its
+  result is dropped and the files are done again one by one, each with its own re-check. Nothing
+  is kept after a group, and ``read_file``, ``list_directory``, ``root_access``, ``permissions``
+  and ``fetch`` never use it.
 - *Windows servers are not verified.* The name check, which refuses a junction the server follows
   on the way to a file, is shown against a test seam and not against a Windows server. Until a
   recorded test against one shows that it holds, a share on a Windows server must hold no junction
@@ -107,7 +115,10 @@ The SMB backend (``docs/work/M04-20.md``; ``smb_backend``, ``smb_ops``, ``smb_pa
   every directory from the share root down, together with ``share_access``. A principal is
   ``fs:sid/<principal_host>/<SID>``. A deny entry for the right asked for, a generic bit in an
   entry, a SID whose members depend on the request or the way of logging on, a missing or refused
-  descriptor: unknown, so no access. Everyone, Network and Authenticated Users stand for each
+  descriptor: unknown, so no access. In a group a directory's descriptor is read once, and compared
+  with a second reading before the group counts, so evidence is from descriptors that held for
+  the whole group; the evidence the core stores comes from ``permissions``, always a fresh read.
+  Everyone, Network and Authenticated Users stand for each
   other and never become ``public``.
 - *The mapping provider's obligation.* A subject holds ``fs:sid/<host>/<SID>`` for its own SID and
   for each group SID its token holds on that server, well-known and ``BUILTIN`` groups included,

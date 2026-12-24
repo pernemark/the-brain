@@ -3,8 +3,10 @@
 
 The walk is M04-6's (order, cursor, bounds, listing errors). Visits are taken in chunks of at most
 :data:`LOOKUP_CHUNK` and the ids of their files looked up in the source's known items at once
-(``source.known.lookup``; within ``MAX_KNOWN_LOOKUP``). For every regular file on the root's volume
-with one link (a file with more is not an item: the sweep removes a known one):
+(``source.known.lookup``; within ``MAX_KNOWN_LOOKUP``). A chunk is one group (``groups``,
+``docs/work/M04-25.md``): it works on a copy of the page, which counts only when the group is
+confirmed. For every regular file on the root's volume with one link (a file with more is not an
+item: the sweep removes a known one):
 
 1. revision: the ``meta:`` marker when its link does not fit; else, when ``scan_calc.needs_hash``,
    the file is read (``scan.assess``; one that changes while read is left to the next pass); else
@@ -36,12 +38,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import aclosing
-from dataclasses import dataclass, field
 from enum import Enum
 from typing import Final, Literal
 
 from brain.connectors.files import (
     evidence_read,
+    groups,
     key_calc,
     links_policy,
     names_policy,
@@ -50,11 +52,12 @@ from brain.connectors.files import (
 from brain.connectors.files.backend import ShareBackend
 from brain.connectors.files.config_policy import ShareConfig
 from brain.connectors.files.listing import COLLECTION_ID
+from brain.connectors.files.page import Budget, Page
 from brain.connectors.files.scan import assess
 from brain.connectors.files.walk import Visit, WalkStats, walk
 from brain.core.connector_api import Change, KnownItem, KnownItems
 
-LOOKUP_CHUNK = 250
+LOOKUP_CHUNK = groups.SIZE
 Kind = Literal["added", "changed", "renamed"]
 
 
@@ -67,25 +70,6 @@ class Nothing(Enum):
 
 UNCHANGED: Final = Nothing.UNCHANGED
 NO_RESULT: Final = Nothing.NO_RESULT
-
-
-@dataclass(frozen=True)
-class Budget:
-    page_size: int
-    visits: int
-    hashed: int
-
-
-@dataclass
-class Page:
-    """What one call found so far (the walk phase; the sweep of an incomplete pass)."""
-
-    since: int | None
-    found: list[Change] = field(default_factory=list)
-    reported: dict[str, Change] = field(default_factory=dict)  # this page's last change per id
-    visited: int = 0
-    hashed: int = 0
-    incomplete: bool = False
 
 
 def is_meta(known: KnownItem) -> bool:
@@ -225,9 +209,29 @@ async def _chunk(
     visits: list[Visit],
     budget: Budget,
 ) -> tuple[str, ...] | None:
-    """Handle ``visits`` in order; the cursor to resume after when the page is full, else None."""
+    """Handle ``visits`` as one group; the cursor to resume after when the page is full."""
     ids = [scan_calc.external_id(visit.entry.file_id) for visit in visits]
     found: Mapping[str, KnownItem] = await known.lookup(ids) if ids else {}
+
+    async def attempt() -> tuple[Page, tuple[str, ...] | None]:
+        tried = page.copy()
+        return tried, await _handled(backend, config, max_bytes, found, tried, visits, budget)
+
+    tried, stop = await groups.run(backend, attempt)
+    page.take(tried)
+    return stop
+
+
+async def _handled(
+    backend: ShareBackend,
+    config: ShareConfig,
+    max_bytes: int,
+    found: Mapping[str, KnownItem],
+    page: Page,
+    visits: list[Visit],
+    budget: Budget,
+) -> tuple[str, ...] | None:
+    """Handle ``visits`` in order into ``page``; the cursor when it is full, else None."""
     for visit in visits:
         page.visited += 1
         item_id = scan_calc.external_id(visit.entry.file_id)

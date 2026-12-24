@@ -21,7 +21,7 @@ from brain.extraction.errors import ExtractionError
 from brain.extraction.result import ExtractionFailure
 
 DOCLING_VERSION = "2.159.1"
-VERSION = f"1/docling-{DOCLING_VERSION}"
+VERSION = f"2/docling-{DOCLING_VERSION}"
 """The adapter version: its own (the leading number) and the pinned Docling's."""
 
 _OOXML = "application/vnd.openxmlformats-officedocument."

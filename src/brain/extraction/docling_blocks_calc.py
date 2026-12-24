@@ -24,20 +24,40 @@ from brain.extraction.document_policy import (
 )
 
 MAX_DOCUMENT_CELLS = 500_000
-"""Table and sheet cells of one document, repeats of merged cells included (M07-5): with the other
-bounds at their largest, the parent's peak stays near the worker's 768 MiB share."""
+"""Table and sheet cells of one document, repeats of merged cells included (M07-5). It does not
+keep the parent inside the worker's 768 MiB share: for a stub child's answer at 500 000 cells and
+198 000 elements of 4-byte characters with nested section anchors the parent's peak is 1253 MiB,
+and 1400 MiB with 99 000 part failures added (``docs/work/M07-5.md``, amendment 18)."""
+
+
+LOST_TABLE_MARK = "brain:lost-table:"
+"""The start of the name of the group that stands where a Word table could not be read
+(``docling_word``). No name Docling takes from a file starts so."""
+
+
+def lost_table(item: object) -> str | None:
+    """The reason in the name of such a mark; ``None`` for any other item."""
+    name = getattr(item, "name", None)
+    if type(name) is not str or not name.startswith(LOST_TABLE_MARK):
+        return None
+    return name.removeprefix(LOST_TABLE_MARK)
 
 
 class TooManyCells(Exception):
     """The document's tables hold more than :data:`MAX_DOCUMENT_CELLS` cells."""
 
 
+def _cells_of(row: Sized) -> int:
+    """The cells a row counts for: an empty row counts as one, it costs memory too."""
+    return max(len(row), 1)
+
+
 def over_cell_bound(tables: Iterable[Sequence[Sized]]) -> bool:
-    """True if the rows of ``tables`` hold too many cells; an empty row counts as one."""
+    """True if the rows of ``tables`` hold too many cells, counted as :func:`bounded` does."""
     cells = 0
     for rows in tables:
         for row in rows:
-            cells += max(len(row), 1)
+            cells += _cells_of(row)
             if cells > MAX_DOCUMENT_CELLS:
                 return True
     return False
@@ -106,7 +126,7 @@ def bounded(items: Iterable[Block | Lost]) -> tuple[list[Block], list[Lost]]:
             if len(blocks) >= MAX_ELEMENTS or characters + size > MAX_DOCUMENT_CHARS:
                 lost.append(Lost(item.anchor, "too_large"))
                 break
-            cells += sum(max(len(row), 1) for row in item.rows or ())
+            cells += sum(map(_cells_of, item.rows or ()))
             if cells > MAX_DOCUMENT_CELLS:
                 raise TooManyCells
             blocks.append(item)

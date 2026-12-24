@@ -14,6 +14,9 @@ non-directory option. Right after each open, on that handle:
 - its ``IndexNumber`` is the one expected (the file's ``file_id``, or the directory's id from the
   first pass when re-checking); a file also has ``NumberOfLinks`` 1, and an id of 0 is refused.
 
+Within a group of a pass the first pass over the directories and the re-check are shared by the
+group's files (``smb_facts``, ``docs/work/M04-25.md``).
+
 A failed check is :class:`Vanished`; a status is mapped by ``smb_status_policy``; any other wire
 failure is :class:`BackendFailure`. Each is raised outside the ``except`` block, so no library or
 wire exception is chained. Every handle opened here is closed before the call returns.

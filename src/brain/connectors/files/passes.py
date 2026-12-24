@@ -31,6 +31,7 @@ from brain.connectors.files.backend import ShareBackend
 from brain.connectors.files.checkpoint_policy import SWEEP, WALK, PassState
 from brain.connectors.files.config_policy import ShareConfig
 from brain.connectors.files.errors import ListingFailed
+from brain.connectors.files.page import Budget, Page
 from brain.core import connector_api
 from brain.core.connector_api import ChangeBatch, Checkpoint, KnownItems
 
@@ -77,8 +78,8 @@ async def changes(
         assert state.start is not None  # every pass state has a start
         done = PassState(state.start - backend.clock_margin_ns, None)
         return ChangeBatch(found, _checkpoint(done), True)
-    page = walk_phase.Page(state.since, incomplete=state.incomplete)
-    budget = walk_phase.Budget(config.page_size, VISIT_BUDGET, HASH_BUDGET)
+    page = Page(state.since, incomplete=state.incomplete)
+    budget = Budget(config.page_size, VISIT_BUDGET, HASH_BUDGET)
     stop = await walk_phase.walk_page(backend, config, max_bytes, known, page, state.cursor, budget)
     if stop is None:
         resume = PassState(state.since, state.start, SWEEP, incomplete=page.incomplete)
