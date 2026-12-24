@@ -8,8 +8,8 @@ most :data:`MAX_BODY_BYTES` (413). Only then does the SDK see the request, its b
 
 The token is not verified here: a tool call passes it on to the read API, and nothing else that the
 SDK answers depends on the caller. When the read API refuses the caller, the tool notes the status
-with :func:`refuse_request`, and the whole request is answered with that status in place of the
-SDK's answer, so that a client can renew its token.
+with ``brain.core.asgi_edge.refuse_request``, and the whole request is answered with that status in
+place of the SDK's answer, so that a client can renew its token.
 
 Every answer has ``Cache-Control: no-store`` exactly once. An exception ends here: 503, and its
 class name in the log.
@@ -24,30 +24,24 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from brain.api.refusals import NO_STORE, refusal
+from brain.api.refusals import refusal
 from brain.api.run_headers import InvalidRunHeader, bearer_token
+from brain.core.asgi_call import values
+from brain.core.asgi_edge import (
+    Gone,
+    TooLarge,
+    no_store,
+    read_already,
+    read_body,
+    unless_refused,
+)
 from brain.core.identity import MAX_CREDENTIAL_LENGTH
-from brain.mcp.inner_call import values
 
 PATH: Final = "/mcp"
 HEALTH: Final = frozenset({"/healthz", "/readyz"})
 MAX_BODY_BYTES: Final = 64 * 1024
-_REFUSED: Final = "brain.mcp.refused"
 
 _log = logging.getLogger("brain.mcp.edge")
-
-
-class _TooLarge(Exception):
-    """The body is over the bound. Fixed text."""
-
-
-class _Gone(Exception):
-    """The client left before its body had come. Fixed text."""
-
-
-def refuse_request(scope: Scope, status: int) -> None:
-    """Answer the request ``scope`` with the read API's fixed refusal ``status`` (401 or 403)."""
-    scope[_REFUSED] = status
 
 
 def _token_ok(scope: Scope) -> bool:
@@ -83,46 +77,11 @@ async def _answer(refused: HTTPException, send: Send) -> None:
     await send({"type": "http.response.body", "body": made.body})
 
 
-async def _body(receive: Receive) -> bytes:
-    held = bytearray()
-    while True:
-        message = await receive()
-        if message["type"] != "http.request":
-            raise _Gone
-        held.extend(message.get("body", b""))
-        if len(held) > MAX_BODY_BYTES:
-            raise _TooLarge
-        if not message.get("more_body", False):
-            return bytes(held)
-
-
-def _read_already(body: bytes, receive: Receive) -> Receive:
-    """``receive`` with ``body`` first; after it, what the client does (it can leave)."""
-    pending = [body]
-
-    async def replay() -> Message:
-        if pending:
-            return {"type": "http.request", "body": pending.pop(), "more_body": False}
-        return await receive()
-
-    return replay
-
-
-def _unless_refused(scope: Scope, send: Send) -> Send:
-    """``send``, but the answer is the refusal that a tool call noted (:func:`refuse_request`).
+async def _refuse(status: int, send: Send) -> None:
+    """The read API's fixed refusal ``status`` (401 or 403), which a tool call noted.
 
     The SDK sends an answer only when the call has ended, so nothing has been sent by then."""
-    replaced = False
-
-    async def send_or_refuse(message: Message) -> None:
-        nonlocal replaced
-        if message["type"] == "http.response.start" and _REFUSED in scope:
-            replaced = True
-            await _answer(refusal(scope[_REFUSED]), send)
-        elif not replaced:
-            await send(message)
-
-    return send_or_refuse
+    await _answer(refusal(status), send)
 
 
 class Edge:
@@ -136,27 +95,25 @@ class Edge:
         if scope["type"] != "http":  # the listener serves no WebSocket
             return
         started = False
+        send_no_store = no_store(send)
 
-        async def no_store(message: Message) -> None:
+        async def send_out(message: Message) -> None:
             nonlocal started
             if message["type"] == "http.response.start":
                 started = True
-                sent = message.get("headers", ())
-                kept = [pair for pair in sent if pair[0].lower() != b"cache-control"]
-                message = {**message, "headers": [*kept, (b"cache-control", NO_STORE.encode())]}
-            await send(message)
+            await send_no_store(message)
 
         error = ""
         try:
-            await self._serve(dict(scope), receive, no_store)
+            await self._serve(dict(scope), receive, send_out)
             return
-        except _Gone:
+        except Gone:
             return
         except Exception as exc:
             error = type(exc).__name__
         _log.error("request not served", extra={"fields": {"error": error}})
         if not started:
-            await _answer(refusal(503), no_store)
+            await _answer(refusal(503), send_out)
 
     async def _serve(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["method"] == "GET" and scope["path"] in HEALTH:
@@ -166,10 +123,10 @@ class Edge:
         body = b""
         if refused is None:
             try:
-                body = await _body(receive)
-            except _TooLarge:
+                body = await read_body(receive, MAX_BODY_BYTES)
+            except TooLarge:
                 refused = HTTPException(413, "too_large")
         if refused is not None:
             await _answer(refused, send)
             return
-        await self._tools(scope, _read_already(body, receive), _unless_refused(scope, send))
+        await self._tools(scope, read_already(body, receive), unless_refused(scope, send, _refuse))
