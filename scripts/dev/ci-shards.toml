@@ -136,11 +136,12 @@ ignore = [
   "tests/search/sources",
 ]
 
-# The search over every source type (M08-8) and two SMB files of `conn`. The directory has a shard
-# of its own for its time (about 4 minutes) and because its rigs replace process-wide seams: only
-# files that register no fake under a real connector type may join it. The leak suite of the read API
-# (M10-6) registers none. It imports the world of tests/search/leak but not its tests, and sets the
-# level of every logger itself, so the order against tests/api or tests/search cannot matter to it.
+# The search over every source type (M08-8), two SMB files of `conn`, the MCP server (M10-7) and the
+# leak suite of the read API (M10-6). Test time in CI: 67 s, 54 s, 64 s and 176 s, about 6 minutes;
+# the job adds 2 for its set-up. The rigs of the first replace process-wide seams: only files that
+# register no fake under a real connector type may join it. The leak suite registers none. It imports
+# the world of tests/search/leak but not its tests, and sets the level of every logger itself, so the
+# order against tests/api or tests/search cannot matter to it.
 [[shard]]
 slug = "srcs"
 paths = [
@@ -148,6 +149,7 @@ paths = [
   "tests/connectors/files/test_smb_group_races.py",
   "tests/connectors/files/test_smb_limits.py",
   "tests/search/sources",
+  "tests/mcp",
 ]
 
 # Extraction without the files of `office`, the core's Git tests and five other of its files, and two

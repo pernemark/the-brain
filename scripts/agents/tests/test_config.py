@@ -148,7 +148,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M12-51 and M12-52, added with them, are not flagged. M08-23 was flagged on 2026-12-24 (rule (a): a warning
 # that must not depend on a hidden repository), and M08-24 (rule (a): which repositories a search asks about)
 # was added flagged. M12-54 (rule (b): which names are taken for a
-# credential, as M12-40) was added flagged the same day.
+# credential, as M12-40) and M12-55 (rule (a): which pages an exclude rule covers) were added flagged the same day.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).
@@ -163,7 +163,7 @@ SECURITY_CRITICAL_FROM_M04 = {
     "M08-10", "M08-11", "M08-16", "M08-17", "M08-18", "M08-23", "M08-24", "M09-10", "M09-11", "M09-14", "M09-15", "M09-16", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M10-14", "M12-1", "M12-3", "M12-6", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
     "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M12-28", "M12-36", "M12-40", "M12-43",
-    "M12-47", "M12-48", "M12-49", "M12-50", "M12-53", "M12-54", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
+    "M12-47", "M12-48", "M12-49", "M12-50", "M12-53", "M12-54", "M12-55", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
     "M13-12", "M13-13",
 }
 
