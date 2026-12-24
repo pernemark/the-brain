@@ -133,6 +133,17 @@ ignore = [
   "tests/search/sources",
 ]
 
+# The search over every source type (M08-8) and two SMB files of `conn`. The directory has a shard
+# of its own for its time (about 4 minutes) and because its rigs replace process-wide seams: only
+# files that register no fake under a real connector type may join it.
+[[shard]]
+slug = "srcs"
+paths = [
+  "tests/connectors/files/test_smb_group_races.py",
+  "tests/connectors/files/test_smb_limits.py",
+  "tests/search/sources",
+]
+
 # Extraction without the files of `office`, the core's Git tests and five other of its files, and two
 # search files. Both lists name files of tests/core one by one: a new file there
 # lands in `core`, and a new extraction file here.
@@ -255,15 +266,4 @@ paths = [
   "tests/search/test_combined_evidence.py",
   "tests/search/test_combined_search.py",
   "tests/search/test_combined_usable.py",
-]
-
-# The search over every source type (M08-8) and two SMB files of `conn`. The directory has a shard
-# of its own for its time (about 4 minutes) and because its rigs replace process-wide seams: only
-# files that register no fake under a real connector type may join it.
-[[shard]]
-slug = "srcs"
-paths = [
-  "tests/connectors/files/test_smb_group_races.py",
-  "tests/connectors/files/test_smb_limits.py",
-  "tests/search/sources",
 ]
