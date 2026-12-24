@@ -188,6 +188,32 @@ uv run pytest -q tests/operations/test_role_runs.py tests/operations/test_databa
 uv run python -m tests.operations.role_minimum purge   # a line for each right; ends with "0 superfluous"
 ```
 
+## Locks that guard a write outside PostgreSQL
+
+A session lock or a row lock ends with its database session. The process that held it learns that at its next statement on that
+connection, and what it writes until then to a file, an object, a mirror or an index lands beside the work of the next holder
+(M12-63, `docs/work/M12-63.md`). Whoever adds such a lock, or a write under one, adds a row here, with one of three endings: a
+test, a risk that the Architect accepted, or an issue. `tests/core/lost_lock_support.py` ends the session of a holder between two
+of its steps and lets the second work at that moment.
+
+| Lock and holder | What is still written, beside the next holder | Ending |
+| --- | --- | --- |
+| Row of the source, `console_credentials` | The credential file, also after the source was changed or removed | Issue #589, and `docs/work/M12-62.md` decision 5 |
+| Run lock of the purge, `purge._alone` | The rest of the run: its steps have connections and locks of their own. It leaves no record of itself (exit 1) | `test_two_purges_at_once_purge_what_one_does` |
+| Row of a blob, `content_purge` | One delete; a `put` of the same bytes at that moment can lose its object | Accepted, `docs/work/M12-29.md` decision 4 |
+| Index lock and lock of the source: index job, `reindex`, the purge's documents | The requests of one bulk call, over newer documents | Issue #622 |
+| Index lock (exclusive), rebuild lock, create lock: rebuild until its switch, the purge of replaced indexes, a first index job | Indexes deleted, the alias | Issue #623 |
+| Rebuild lock, a rebuild in its grace | The deletes of the indexes it replaced, whose names never come back | `test_a_rebuild_in_its_grace_deletes_only_what_it_replaced` |
+| Code lock, and in its transaction the source's row (`code_manifest.hold_source`): `code_index_job`, `code_purge` | The next holder's request in the spool can go, until the next job or purge | Accepted (1), `test_a_late_removal_takes_a_request_until_the_next_job` |
+| The same | An older archive, put in place before the next holder had deleted the drafts. No search gives it, but it can stay, with text that was purged meanwhile, until the first code index job or purge run after the indexer has taken it | Issue #641. The drafts: `test_the_draft_of_an_older_archive_is_deleted`, `test_the_draft_with_purged_files_is_deleted`, `test_an_archive_put_in_place_while_the_purge_looks_goes_with_the_next` |
+| Checkpoint row, a sync's batch | Blobs that nothing names; the purge takes them after 24 hours | `test_the_late_blob_of_a_batch_changes_nothing_and_goes_with_the_purge` |
+| The same | A mirror that a purge removed is back, until the next purge | Accepted (2), `test_a_late_sync_brings_a_mirror_back_until_the_next_purge` |
+| The same | A mirror's head is moved. The next sync does not report what changed up to it: until the next reconcile a deleted file stays visible, and an edited one is found with its older text | Accepted (5), `docs/work/M05-4.md` |
+| Checkpoint row: the purge's mirrors, and a sync's batch that then fails | The mirror of a repository that is there is gone, until the next sync. Until the code index job after it the repository can be missing from the code search, and a file deleted at the source before that sync stays visible until the next reconcile | Accepted (3), `test_a_late_removal_takes_a_mirror_until_the_next_sync` |
+| Checkpoint row, a failed sync or reconcile | `error` evidence, on a new connection: the item is hidden until its next permission read | Accepted (4) |
+
+"Accepted (n)" is point n of the amendment in `docs/work/M12-63.md`. The tests are the three files `test_lost_locks.py` in `tests/core/`, `tests/operations/` and `tests/search/`.
+
 ## Content store
 
 Blobs (the copies of what sources hold) are stored content-addressed in an S3-compatible bucket (`brain.core.content_store`,
@@ -1406,6 +1432,8 @@ same.
   nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
 - **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the
   reconcile with nothing deleted and no known page asked.
+- **Until M12-77** give a worker with large web sources `BRAIN_WORKER_CONCURRENCY` 1 (the default): several such reconciles at once can cost
+  one its lease. And add no site whose content you do not control: its robots.txt can hold up the worker for minutes.
 - **Upgrade:** up to M12-53 a reconcile deleted the pages that a cut pass did not reach. They come back by themselves, as the same items,
   with the first sync or reconcile that reaches them. A page that no pass reaches does not: raise `max_pages` or `max_depth`, or add a seed.
 
@@ -1465,6 +1493,12 @@ uv run python -m brain.operations.purge [--json]
   spool (`BRAIN_ZOEKT_SPOOL_DIR`) mounted read-write; without a mirror directory or a spool setting that step does nothing.
 - **Scheduling.** Nothing in the platform starts it; the deployment does, once a day for example. Run `--dry-run` first after every
   change of the window. One run at a time: a second one is refused. It can run beside the worker. A stopped run is finished by the next.
+- **When a removal has to be certain, run it again.** A run that lost its own database session has a failed step (`record`, `mirrors`
+  or another) and ends with 1. A run can also end with 0, and without a failed step, although a sync or a code index job of the source
+  lost its session meanwhile: a mirror or a blob of what the run removed can be back, or a shard can still be there, though no search
+  gives it, or an archive in the spool of the code index can still hold it. The next run removes a mirror or a shard (what is still in
+  the spool only once the indexer has taken it: run it again after that), the first run more than 24 hours later a blob ("Locks that
+  guard a write outside PostgreSQL").
 - **Output.** `name: count` lines on stdout (`due name: count` with `--dry-run`), or one JSON object with `--json`. `waiting` counts
   the repositories that Zoekt still serves until its indexer has worked; the next run should show 0. Each step that did not finish has
   a line `busy: STEP source ID (CLASS)` or `failed: ...`, and the run goes on with the rest. Logs go to stderr. Neither holds a name,

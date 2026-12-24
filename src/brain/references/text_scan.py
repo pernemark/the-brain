@@ -5,13 +5,15 @@ or ``kind`` is ``None`` and ``value`` the reason it was refused. The text of a r
 never kept. Candidates are keyed by the position where the target text starts, so a link target
 and the bare URL it holds are one candidate and a refusal is counted once. No link and no URL starts
 inside the value of an XML namespace declaration (M09-17). Numeric character references in links
-and URLs are decoded before the target is cut (M12-67).
+and URLs are decoded before the target is cut (M12-67). A link begins only where the text itself
+has its beginning, never at a decoded character (M12-74).
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from typing import NamedTuple
 
 from brain.references.html_link_calc import (
     Shifts,
@@ -40,6 +42,13 @@ _REF_DEF = re.compile(r"^ {0,3}\[[^\]\n]{1,999}\]:[ \t]*(?=<?[^\s<>])", re.MULTI
 _HREF = re.compile(r"""\bhref[ \t\r\n]*=[ \t\r\n]*(?=["'])""", re.IGNORECASE)
 _AUTOLINK = re.compile(r"<(?=[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s])")
 _BAD_ATTRIBUTE = re.compile(r"[\s<>]")
+_SPACE = re.compile(r"\s")
+
+
+class _Beginnings(NamedTuple):
+    links: list[int]  # where the target of a link, a definition or an autolink starts
+    quoted: list[Span]
+    unquoted: list[Span]
 
 
 def _put(found: Found, at: int, kind: str | None, value: str, group: int = 0) -> None:
@@ -85,12 +94,18 @@ def _quoted_values(text: str) -> Iterator[Span]:
             yield begin, end
 
 
-def _decoded(text: str) -> tuple[str, Shifts]:
+def _beginnings(text: str) -> _Beginnings:
+    return _Beginnings(
+        list(_link_starts(text)), list(_quoted_values(text)), list(unquoted_values(text))
+    )
+
+
+def _decoded(text: str, at: _Beginnings) -> tuple[str, Shifts]:
     """``text`` with the numeric character references of its links and URLs decoded."""
     if "&#" not in text:
         return text, ([], [])
-    spans = [*_quoted_values(text), *unquoted_values(text)]
-    for start in _link_starts(text):
+    spans = [*at.quoted, *at.unquoted]
+    for start in at.links:
         stop = _TARGET_STOP.search(text, start + text.startswith("<", start))
         spans.append((start, len(text) if stop is None else stop.start()))
     start_of_url = 0
@@ -100,17 +115,27 @@ def _decoded(text: str) -> tuple[str, Shifts]:
     return decode_references(text, spans, "&")
 
 
-def _scan_links(text: str, found: Found) -> None:
-    for start in _link_starts(text):
-        begin, raw = _target_at(text, start)
+def _moved(shifts: Shifts, span: Span) -> Span:
+    return decoded_position(shifts, span[0]), decoded_position(shifts, span[1])
+
+
+def _scan_links(text: str, shifts: Shifts, at: _Beginnings, found: Found) -> None:
+    """Links of the decoded ``text``; ``at`` holds their beginnings in the original one."""
+    for start in at.links:
+        begin, raw = _target_at(text, decoded_position(shifts, start))
         _put_link(found, begin, raw)
-    for begin, end in _quoted_values(text):
+    for span in at.quoted:
+        begin, end = _moved(shifts, span)
         value = text[begin:end]
         _put_link(found, begin, "" if _BAD_ATTRIBUTE.search(value) else value)
-    for begin, end in unquoted_values(text):
-        # An absolute URL is left to the bare URL scan, which found it before unquoted values
-        # were read: as a link it would keep a last "." or ")" and so lose the target found then.
-        if not URL_START.match(text, begin):
+    for span in at.unquoted:
+        begin, end = _moved(shifts, span)
+        if (space := _SPACE.search(text, begin, end)) is not None:  # decoding made it
+            end = space.start()
+        # "{" is a template's, also when decoded. An absolute URL is left to the bare URL scan,
+        # which found it before unquoted values were read: as a link it would keep a last "."
+        # or ")" and so lose the target found then.
+        if not text.startswith("{", begin) and not URL_START.match(text, begin):
             _put_link(found, begin, text[begin:end])
 
 
@@ -135,21 +160,22 @@ def _scan_bare_urls(text: str, found: Found, spans: Spans) -> None:
 def _links_and_urls(text: str, spans: Spans) -> Found:
     """Candidates of the links and bare URLs of ``text``, keyed by their position in it. ``spans``
     are the namespace values of ``text``, taken before it is decoded."""
-    decoded, shifts = _decoded(text)
+    at = _beginnings(text)
+    decoded, shifts = _decoded(text, at)
     starts, ends = spans
     spans = (
         [decoded_position(shifts, at) for at in starts],
         [decoded_position(shifts, at) for at in ends],
     )
     found: Found = {}
-    _scan_links(decoded, found)
+    _scan_links(decoded, shifts, at, found)
     for key in [key for key in found if value_end(spans, key[0]) is not None]:
         del found[key]  # only links so far: each candidate of a link pattern, refused ones too
     _scan_bare_urls(decoded, found, spans)
     moved: Found = {}
-    for (at, group), (_, kind, value) in found.items():
-        at = original_position(shifts, at)
-        moved[at, group] = (at, kind, value)
+    for (position, group), (_, kind, value) in found.items():
+        position = original_position(shifts, position)
+        moved[position, group] = (position, kind, value)
     return moved
 
 
