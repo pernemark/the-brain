@@ -1043,7 +1043,8 @@ docker compose down -v                           # stop and delete the stack's d
   containers reach it too, and need the token. **In a checkout from before M13-8, run `scripts/dev/make-dev-secrets.sh` again** before the
   next `up`: it adds `secrets/operator_token` and keeps the others. Without that file `up` fails with "bind source path does not exist".
   - **Two one-shots.** `operator-identity` runs `operator_identity add operator`, so a fresh stack has its operator. It exits 3, and the console does
-    not start, when the identity holds principals or sources. `source-credentials-init` gives the volume below to `${BRAIN_UID}:0` with
+    not start, when the enabled identity holds principals or sources. An identity that is disabled counts as disabled, whatever it holds: the
+    console starts and answers 403. `source-credentials-init` gives the volume below to `${BRAIN_UID}:0` with
     mode 2770 and exits 1 when the mount point is a link or not a directory, and then neither `console` nor `worker` starts.
   - **The volume `source-credentials`** (`/data/source-credentials`, `BRAIN_SOURCE_SECRETS_DIR`) holds the credentials typed in the console: read-write in
     `console`, read-only in `worker`, in no other service. They are not encrypted, and `docker compose down -v` deletes them.
@@ -1076,7 +1077,8 @@ docker compose down -v                           # stop and delete the stack's d
     next `up` makes the identity again, enabled, and the same token works. **If the token leaked, rotate it before you run `enable`, and
     before an `up` that follows a `down -v`.**
   - **Settings of a connection test** must be equal in `worker` and `console`, or the test does not tell what a sync does:
-    `BRAIN_SOURCE_SECRETS_DIR`, `BRAIN_LOCAL_ROOTS`, `BRAIN_EMBEDDINGS_CREDENTIAL_REF`, `BRAIN_MAX_ITEM_BYTES`, every `BRAIN_GIT_*` and every `BRAIN_FETCH_*`.
+    `BRAIN_SOURCE_SECRETS_DIR`, `BRAIN_LOCAL_ROOTS`, `BRAIN_EMBEDDINGS_CREDENTIAL_REF`, `BRAIN_MAX_ITEM_BYTES`, every `BRAIN_GIT_*` and every `BRAIN_FETCH_*`,
+    and the SMB library's `LM_COMPAT_LEVEL`, `NTLM_ALLOW_WEAK_KEYS` and `PYSPNEGO_LOG_CFG`.
     `check-compose-services.sh` fails otherwise.
   - `scripts/dev/smoke-console.sh` checks all of this on the running stack. It makes a new operator token and restarts services.
 - **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker` and `console` (M13-8: a connection test of a GitHub source uses the mirrors and their locks) only, at `/data/git-mirrors`, and
@@ -1181,12 +1183,21 @@ scripts/dev/smoke-zoekt-indexer.sh                                       # the r
 scripts/dev/smoke-git-mirrors.sh                                         # the running stack: the mirror volume, a synthetic sync, the init's refusals
 scripts/dev/smoke-console.sh                                             # the running stack: the console, its volume and mounts, lock-out, rotation, stops, leaks
 scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
+scripts/dev/smoke-console-browser.sh                                     # the running stack in Chrome: a source added, synced and removed in the console (below)
 ```
+
+`smoke-console-browser.sh` (M13-13) needs Chrome (`BRAIN_TEST_CHROME`, or in the `PATH`) and the Python environment of `uv sync --locked`, and
+fails without them. It goes the operator's whole way on the console's page, against a synthetic issue tracker in a container that only the
+script adds. It checks that nothing is fetched without an entry in `BRAIN_FETCH_ALLOW`, who finds the synced issue before and after the removal, and
+that neither the entered credential nor the operator token is in an answer, a log, `docker inspect` or a dump of the database.
+**It makes `worker` and `console` again twice**: with the entry for the tracker, and at the end with the committed configuration. It takes about a
+minute and removes its source, container and files, also when it fails or is stopped by a signal; what a killed run left, the next run removes.
+The row of the removed source stays. With `--interrupted`, as in CI, it is first stopped once and killed once in the middle.
 
 `compose-config.sh` is `docker compose --profile '*' config` of the repository (set `COMPOSE_FILE` for other files): every
 profile, so a service under any of them is checked. `check-pinned-images.sh` treats a registry port as a port, not a tag: `localhost:5000/img` is unpinned, `registry.example:5000/team/img:1.2`
 and `name@sha256:<digest>` are pinned. `check-containers.sh` allows a `*_FILE` variable that points under `/run/secrets` and
-`BRAIN_SOURCE_SECRETS_DIR=/data/source-credentials` (this name with this value), and nothing else that matches the pattern; its message names the variable and never prints the value. It also fails on input with no JSON value and
+`BRAIN_SOURCE_SECRETS_DIR=/data/source-credentials` (this name with this value), and nothing else that matches the pattern. A line break in such a value is always a violation. The message names the variable and never prints the value. It also fails on input with no JSON value and
 on an entry that is not a container. `check-build-context.sh` plants sentinel files in
 `secrets/` and as `.env.<random>`, builds `scripts/dev/context-probe.Dockerfile` (it copies the whole context) with the repository's
 `.dockerignore`, and fails if a sentinel or any top-level entry outside the allow-list is in it.
@@ -1304,6 +1315,8 @@ built by hand from some other string is not checked, so take the URL from `servi
 | `BRAIN_TEST_OPENSEARCH_SECURE_CA_FILE` | PEM file of the synthetic CA that signed its certificate (`localhost`, `127.0.0.1`) |
 | `BRAIN_TEST_OPENSEARCH_SECURE_USERNAME` | Its user (`admin`) |
 | `BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE` | Path of a file holding that user's password; the password itself is never in a variable |
+
+Tests of `tests/connectors/files/` that need known evidence fail with one message when the suite runs as the kernel's overflow user or group (65534, `nobody`), which never becomes a principal; use another unprivileged user.
 
 Agent framework:
 

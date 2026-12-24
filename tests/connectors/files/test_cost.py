@@ -118,6 +118,7 @@ async def test_smb_requests_are_bounded_by_the_depth(monkeypatch: pytest.MonkeyP
 async def test_local_system_calls(
     open_root: Path, recorder: OsRecorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    support.needs_known_evidence()
     _tree(open_root)
     extra: dict[str, object] = {"principal_host": smb_support.PRINCIPAL_HOST}
     src = support.source_with(open_root, extra)

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from brain.connectors.files import FileShareConnector, local_access, local_backend
+from brain.connectors.files import FileShareConnector, access_calc, local_access, local_backend
 from brain.core import local_roots_policy
 from brain.core.connector_api import (
     Change,
@@ -51,6 +51,11 @@ OUTSIDE_CANARY = b"LEAK-CANARY-OUT-CONTENT"
 OUTSIDE_NAME = "LEAK-CANARY-OUT-0"
 MARGIN = local_backend.CLOCK_MARGIN_NS
 MAX_PAGES = 10_000
+OVERFLOW_USER = (
+    "this test needs known evidence, and the suite runs as the kernel's overflow user or group: "
+    "access_calc never maps that id to a principal, so the evidence of every file made here is "
+    "unknown by design; run it as another unprivileged user"
+)
 
 
 def _no_secret(name: str) -> str:
@@ -305,6 +310,23 @@ def is_root() -> bool:
         except PermissionError:
             return False
         return True
+
+
+def runs_as_overflow(uid: int, gid: int) -> bool:
+    """Whether the evidence of a file owned by ``uid`` and ``gid`` is unknown by design
+    (``docs/work/M04-7.md`` decision 5)."""
+    kernel = {
+        int(Path(f"/proc/sys/fs/{name}").read_text(encoding="ascii"))
+        for name in ("overflowuid", "overflowgid")
+    }
+    return bool({uid, gid} & (kernel | {access_calc.DEFAULT_OVERFLOW}))
+
+
+def needs_known_evidence() -> None:
+    """Fail, never skip, with one message when this process cannot make a file whose evidence is
+    known (``docs/work/M04-23.md`` decision 6). Called first by every test that needs one."""
+    if runs_as_overflow(os.geteuid(), os.getegid()):
+        pytest.fail(OVERFLOW_USER, pytrace=False)
 
 
 def mount_id_of(path: Path) -> int:

@@ -6,6 +6,18 @@ is decided only in ``brain.permissions``, from this evidence. Unknown evidence m
 a NULL ``current_evidence_id``, a status of ``unknown`` or ``error``, and a ``known`` status with no
 principals all read as no access. Nothing here grants anything.
 
+**Which read is current** (``docs/work/M12-28.md``). ``read_at`` orders the reads of an asset, and
+it is a clock's: after a step back, or between two hosts, a later read can have the earlier time. So
+the engine records what it read through :func:`record_known`: a ``known`` read that does not become
+current and lacks a principal of the ``known`` evidence that stays is taken for a narrowing, and the
+asset gets ``unknown`` evidence. It is hidden until a read dated at or after that row. The rule asks
+no clock, because the times alone do not tell a late report from a step back.
+
+Still open: a read that *does* become current is not compared. Of two runs that overlap, on hosts
+with different clocks or with a step back between their reads, the first can read the old grant with
+the later ``read_at`` and write it after the second wrote the narrowing: the old grant is then
+current until the asset's next evidence read. Closing it needs an order that is not from the clocks.
+
 Nothing in this module logs, and no error message carries a principal or a database row.
 """
 
@@ -167,7 +179,8 @@ async def record(
 
     The row and the pointer change in one transaction. A read older than the one already current
     is stored but does not become current, so a late, stale report cannot undo a newer one
-    (for example a revocation). Principals other than ``known`` evidence must be empty.
+    (for example a revocation). Principals other than ``known`` evidence must be empty. The engine
+    does not leave it at that when the current evidence grants more: :func:`record_known`.
     """
     if type(status) is not str or status not in STATUSES:  # exact str: no foreign __eq__
         raise InvalidInput("unknown evidence status")
@@ -176,6 +189,43 @@ async def record(
         raise InvalidInput("principals are only stored with status known")
     read_at = _checked_read_at(read_at)
     return await _write(conn, asset_id, status, stored, read_at, not_before_current=False)
+
+
+def lacks_a_principal(read: Collection[str], held: Collection[str]) -> bool:
+    """Whether ``held`` has a principal that ``read`` does not. Whole strings, no meaning: also
+    ``public`` is only a string here, and who sees what is not decided."""
+    return not set(held) <= set(read)
+
+
+async def record_known(
+    conn: psycopg.AsyncConnection[Any],
+    asset_id: UUID,
+    principals: Collection[str],
+    read_at: datetime,
+    now: datetime,
+) -> RecordedEvidence:
+    """Store one ``known`` read; never leave a grant current that it does not confirm.
+
+    :func:`record`, and if the read did not become current while the current evidence is ``known``
+    with a principal that the read lacks, ``unknown`` evidence through :func:`record_unreadable`
+    (dated the later of ``now``, the platform's clock at the read, and the current ``read_at``).
+    All in one transaction, under the asset row lock that ``record`` takes and the transaction
+    keeps. Any other current evidence stays, so a late report never undoes a newer revocation.
+    Returns what became of the read itself.
+    """
+    async with conn.transaction():
+        recorded = await record(conn, asset_id, "known", principals, read_at)
+        if not recorded.is_current:
+            cursor = await conn.execute(
+                "SELECT e.principals FROM assets a "
+                "JOIN permission_evidence e ON e.id = a.current_evidence_id "
+                "WHERE a.id = %s AND e.status = 'known'",
+                (asset_id,),
+            )
+            held = await cursor.fetchone()
+            if held is not None and lacks_a_principal(principals, held[0]):
+                await record_unreadable(conn, asset_id, "unknown", now)
+    return recorded
 
 
 async def record_unreadable(
