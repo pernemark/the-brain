@@ -2107,6 +2107,14 @@ depends = []
 security_critical = true
 title = "fix(core): checking a long listing does not hold the event loop"
 
+# Tests alone, at once: the test of M12-69 is red on main now and then.
+[[item]]
+key = "M12-79"
+issue = 648
+lane = "core"
+depends = ["M12-69"]
+title = "test(core): the test of listing turns measures turns, not the machine"
+
 # Rule (b): its entries say whether a credential can reach the wrong address. First of three: M12-63, M12-62, M12-57.
 [[item]]
 key = "M12-63"
