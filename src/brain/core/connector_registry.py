@@ -105,17 +105,6 @@ def checked_namespaces(namespaces: object) -> frozenset[str]:
     return namespaces
 
 
-def _retry_after(error: RateLimited) -> object:
-    """The number the connector's error holds, or None if reading it raises: a subclass may have
-    made it a property, and an error that cannot be read is still a limit."""
-    try:
-        return error.retry_after
-    except BaseException as raised:
-        if guard_exceptions.propagates(raised, guard_exceptions.cancelling()):
-            raise
-    return None
-
-
 class CheckedConnector:
     """A registered connector, with every result checked against the contract."""
 
@@ -167,7 +156,7 @@ class CheckedConnector:
                 raise
             replacement = ConnectorError("the connector failed")
         if limit is not None:  # read outside the ``except`` block, so nothing is the context
-            replacement = RateLimited(_retry_after(limit))
+            replacement = connector_rebuild.rate_limited(limit)
             limit = None  # the raised error's traceback keeps this frame, not the connector's error
         raise replacement from None
 
