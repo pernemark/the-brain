@@ -136,8 +136,8 @@ ignore = [
   "tests/search/sources",
 ]
 
-# The search over every source type (M08-8), two SMB files of `conn` and one file of the database
-# roles (M12-36). The directory takes about 60 s and is not in `search` because its rigs replace
+# The search over every source type (M08-8), two SMB files of `conn`, one file of the database roles
+# (M12-36) and one of the gap report (M12-50). The directory takes about 60 s and is not in `search` because its rigs replace
 # process-wide seams: only files that register no fake under a real connector type may join it. The
 # two SMB files take about 55 s, the roles about 95 s (CI run 51596535571); the shard's job took
 # about 4 minutes before the roles joined.
@@ -147,6 +147,7 @@ paths = [
   "tests/connectors/files/test_smb_group_races.py",
   "tests/connectors/files/test_smb_limits.py",
   "tests/operations/test_database_roles_check.py",
+  "tests/operations/test_gap_permissions.py",
   "tests/search/sources",
 ]
 
@@ -254,13 +255,14 @@ paths = [
   "tests/operations/test_purge_stopped.py",
 ]
 
-# The operator operations without two purge files and two files of the database roles (about 420 to
-# 620 s). A new file of operations lands here.
+# The operator operations without two purge files, two files of the database roles and one of the gap
+# report (about 420 to 620 s). A new file of operations lands here.
 [[shard]]
 slug = "oper"
 paths = ["tests/operations", "tests/api/test_read_end_to_end.py"]
 ignore = [
   "tests/operations/test_database_roles_check.py",
+  "tests/operations/test_gap_permissions.py",
   "tests/operations/test_role_minimum.py",
   "tests/operations/test_purge_races.py",
   "tests/operations/test_purge_stopped.py",

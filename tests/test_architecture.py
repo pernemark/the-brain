@@ -1474,43 +1474,56 @@ SOURCE_OVERVIEW_MODULES = (
     "brain.core.catalog.source_removal",
 )
 SOURCE_OVERVIEW_USERS = ("brain.operations", "brain.testing")
-SOURCE_OVERVIEW_NAMES = ("gap_counts", "source_overview", "source_removal")
-SOURCE_OVERVIEW_STRING = re.compile(
-    r"([\w.]*\.)?(gap_counts|source_overview|source_removal)(\.[\w.]*)?"
-)
+SOURCE_OVERVIEW_NAMES = frozenset({"gap_counts", "source_overview", "source_removal"})
+# M12-50 decision 3: one function of the evidence module gives an unfiltered count. Only
+# ``gap_counts`` calls it, so ``brain.operations`` is not among its users.
+UNREADABLE_COUNT = "count_unreadable"
+UNREADABLE_COUNT_MODULE = "brain.core.catalog.evidence"
+UNREADABLE_COUNT_USERS = ("brain.core.catalog.gap_counts", "brain.testing")
 
 
 def check_source_overview(root: Path) -> list[Violation]:
     """``source_overview``, ``source_removal`` and ``gap_counts`` are reached only by
     ``brain.operations``, ``brain.testing`` and, each, itself: nobody else imports one or a name in
     it, reaches it through ``brain.core.catalog`` (a ``*`` import, the attribute or a string naming
-    it), or has a dynamic import without a literal name."""
+    it), or has a dynamic import without a literal name. In the same forms,
+    ``evidence.count_unreadable`` is reached only by ``gap_counts`` and ``brain.testing``."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         module = module_name(root, path)
-        if any(under(module, user) for user in SOURCE_OVERVIEW_USERS):
-            continue
-        barred = [name for name in SOURCE_OVERVIEW_MODULES if name != module]
+        operator = any(under(module, user) for user in SOURCE_OVERVIEW_USERS)
+        counts = any(under(module, user) for user in UNREADABLE_COUNT_USERS)
+        barred = [] if operator else [name for name in SOURCE_OVERVIEW_MODULES if name != module]
+        names = frozenset() if operator else SOURCE_OVERVIEW_NAMES
+        if not counts:
+            names |= {UNREADABLE_COUNT}
 
         def add(line: int, detail: str, shown: str = shown) -> None:
             found.append(Violation(shown, line, "source-overview", detail))
 
         for ref in imports_of(tree, package_of(root, path)):
             if ref.name is None:
-                add(ref.line, "dynamic import without a literal name")
-            elif ref.name == "brain.core.catalog.*" or any(under(ref.name, b) for b in barred):
+                if not operator:
+                    add(ref.line, "dynamic import without a literal name")
+            elif (
+                (ref.name == "brain.core.catalog.*" and not operator)
+                or any(under(ref.name, b) for b in barred)
+                or (ref.name == f"{UNREADABLE_COUNT_MODULE}.*" and not counts)
+                or (UNREADABLE_COUNT in ref.name.split(".") and not counts)
+            ):
                 add(ref.line, f"imports {ref.name}")
         for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and node.attr in SOURCE_OVERVIEW_NAMES:
+            if isinstance(node, ast.Attribute) and node.attr in names:
                 add(node.lineno, f"attribute {node.attr}")
-            elif isinstance(node, ast.Name) and node.id in SOURCE_OVERVIEW_NAMES:
+            elif isinstance(node, ast.Name) and node.id in names:
                 add(node.lineno, f"name {node.id}")
             elif (
                 isinstance(node, ast.Constant)
                 and isinstance(node.value, str)
-                and SOURCE_OVERVIEW_STRING.fullmatch(node.value)
+                and re.fullmatch(r"[\w.]+", node.value)
+                and not names.isdisjoint(node.value.split("."))
             ):
-                add(node.lineno, "a string naming a source-overview module")
+                add(node.lineno, "a string naming a source-overview module or function")
     return found
 
 
@@ -4780,6 +4793,58 @@ def test_source_overview_rule_allows_the_modules_the_operator_and_testing(tmp_pa
         "testing/console.py": uses,
         "core/note.py": '"""The console uses source_overview for this."""\n',
         "core/other.py": "from brain.core.catalog.sources import get\n",
+    }
+    assert check_source_overview(build_tree(tmp_path, files)) == []
+
+
+UNREADABLE_COUNT_BAD = {
+    "from": "from brain.core.catalog.evidence import count_unreadable\n",
+    "from as": "from brain.core.catalog.evidence import record, count_unreadable as c\n",
+    "star": "from brain.core.catalog.evidence import *\n",
+    "attribute": "from brain.core.catalog import evidence as e\nx = e.count_unreadable\n",
+    "dotted": "import brain.core.catalog.evidence\n"
+    "x = brain.core.catalog.evidence.count_unreadable\n",
+    "string": "from brain.core.catalog import evidence\n"
+    'x = getattr(evidence, "count_unreadable")\n',
+    "dotted string": 'x = "brain.core.catalog.evidence.count_unreadable"\n',
+    "re-exported": "from brain.core.catalog.gap_counts import count_unreadable\n",
+    "in a function": "def f() -> None:\n"
+    "    from brain.core.catalog.evidence import count_unreadable\n",
+}
+
+
+@pytest.mark.parametrize("source", UNREADABLE_COUNT_BAD.values(), ids=UNREADABLE_COUNT_BAD.keys())
+@pytest.mark.parametrize(
+    "module",
+    [
+        "api/app.py",
+        "search/app.py",
+        "core/engine.py",
+        "core/catalog/sources.py",
+        "core/catalog/gap_counts2.py",
+        "operations/gaps.py",
+        "permissions/app.py",
+        "worker/app.py",
+    ],
+)
+def test_the_unreadable_count_is_reached_only_by_the_gap_counts(
+    tmp_path: Path, module: str, source: str
+) -> None:
+    found = check_source_overview(build_tree(tmp_path, {module: source}))
+    assert found
+    assert {v.rule for v in found} == {"source-overview"}
+
+
+def test_the_unreadable_count_is_allowed_in_its_module_the_gap_counts_and_testing(
+    tmp_path: Path,
+) -> None:
+    uses = UNREADABLE_COUNT_BAD["from"] + "x = count_unreadable\n"
+    files = {
+        "core/catalog/evidence.py": "async def count_unreadable() -> None: ...\n",
+        "core/catalog/gap_counts.py": uses,
+        "testing/rows.py": uses,
+        "core/engine.py": "from brain.core.catalog.evidence import record_unreadable\n",
+        "operations/gaps.py": "from brain.core.catalog import evidence, gap_counts\n",
     }
     assert check_source_overview(build_tree(tmp_path, files)) == []
 

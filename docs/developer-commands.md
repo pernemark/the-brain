@@ -1311,8 +1311,8 @@ uv run python -m brain.core.content_check [--json]
 
 ## Finding gaps
 
-`python -m brain.operations.gaps` (M12-3) shows, per source and collection, how many items are in each state, why, and what
-extraction and indexing left out.
+`python -m brain.operations.gaps` (M12-3) shows, per source and collection, how many items are in each state, why, what
+extraction and indexing left out, and how many items nobody can see because their permissions could not be read.
 
 ```sh
 uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeout-seconds N]   # N: 1 to 120, default 60
@@ -1331,7 +1331,7 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 - **`reason` lines** say why items are `stale`, `denied`, `skipped` or `failed`. A reason is shown only when it is a code (letters,
   digits and `_`, at most 100). `other` counts every other text a connector gave, and the reasons after the 50 most frequent
   of a collection and state. No answer to a user holds a reason.
-- **`gap` lines** count live items whose current revision was fetched. An item can be in several:
+- **`gap` lines** count live items whose current revision was fetched. An item can be in several; a count of zero has no line:
 
 | `gap` | Meaning |
 |---|---|
@@ -1340,6 +1340,18 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 | `extraction_failed` | The extraction failed; `code` says how |
 | `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
 | `index_incomplete` | Vectors or chunks are missing; `code` says why |
+| `permission_unknown` | The connector could not establish the permissions from what the source says, or a late read contradicts the current one. Nobody sees the item (M12-50) |
+| `permission_error` | The read of the permissions failed, or a change of the item could not be applied and the platform hid it. Nobody sees the item |
+| `permission_missing` | The item has no permission evidence at all. Nobody sees the item |
+
+- **What to do about a `permission_` line.** The items are stored and stay hidden until a sync or reconcile reads their
+  permissions. `permission_error`: check that the source answers, that its credential may read permissions, and the
+  `reason` lines; a pass that reads the permissions again clears the line. `permission_unknown`: look at the permissions in the source itself (for a file share,
+  a file whose owner or group has fewer rights than others, for example), mend them and sync. `permission_missing`:
+  queue a reconcile; if the line stays, it is a defect to report. The report names no item and no reason; the dry run of a source
+  counts them before it is switched on. A line that stays the same is not always a fault: a source can hold items whose rights
+  the platform does not calculate, and those stay hidden on purpose. Items with `known` permissions are not counted, even when these let
+  nobody in, nor are permissions that are too old (the scheduler warns of those). A retired collection has no `permission_` line.
 
 - **`--only-gaps`** leaves out the collections whose every item is `indexed` and that have no `gap` line.
 - **Output.** Lines on stdout, fields separated by TAB, one block per source; `--json` prints one object, `{"sources": [...]}`.

@@ -17,6 +17,7 @@ from brain.core.catalog.gap_counts import (
     FinishedPass,
     ReasonCount,
     SourceGaps,
+    Unreadable,
     read,
 )
 from brain.core.coverage import CollectionCounts, counts
@@ -84,7 +85,7 @@ async def test_every_field(aconn: AConn, source_id: UUID) -> None:
         source_id,
         FinishedPass(AT, partial=True),
         (
-            CollectionGaps(None, None, none, (ReasonCount("failed", "Broke", 1),)),
+            CollectionGaps(None, None, none, (ReasonCount("failed", "Broke", 1),), Unreadable()),
             CollectionGaps(
                 "ext",
                 "Name",
@@ -97,6 +98,7 @@ async def test_every_field(aconn: AConn, source_id: UUID) -> None:
                     ReasonCount("stale", "newer_revision", 1),
                     ReasonCount("stale", OTHER, 1),
                 ),
+                Unreadable(),  # no item here has a revision
             ),
         ),
     )
@@ -116,6 +118,8 @@ def test_the_answer_has_no_field_for_an_item_and_no_name_the_counts_rule_bars() 
         "name",
         "counts",
         "reasons",
+        "unreadable",
     }
+    assert {each.name for each in fields(Unreadable)} == {"unknown", "error", "missing"}
     assert {each.name for each in fields(SourceGaps)} == {"source_id", "last_pass", "collections"}
     assert not [name for name in vars(gap_counts) if "coverage" in name.lower()]
