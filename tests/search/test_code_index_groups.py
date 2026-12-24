@@ -263,8 +263,7 @@ async def test_the_requests_of_one_search_share_a_deadline(
 ) -> None:
     """Each request is within the time of one; the two together are not."""
     source, snapshots = await five(code)
-    # Five groups: more than are asked at once (M08-20), so two answers never fit in the time.
-    monkeypatch.setattr(zoekt_client, "GROUP", 1)
+    monkeypatch.setattr(zoekt_client, "GROUP", 3)
     monkeypatch.setattr(zoekt_client, "QUERY_TIMEOUT", 1.0)
     monkeypatch.setattr(zoekt_client, "_TRANSFER_TIMEOUT", 0.0)
     zoekt = Zoekt(snapshots)
