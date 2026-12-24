@@ -15,7 +15,7 @@ from typing import Any
 
 from brain.extraction.anchor_calc import parse_anchor
 from brain.extraction.anchors import SectionAnchor
-from brain.extraction.docling_blocks_calc import Block, Lost
+from brain.extraction.docling_blocks_calc import Block, Lost, over_cell_bound
 from brain.extraction.document import Document, Element, PartFailure
 from brain.extraction.errors import ExtractionError
 from brain.extraction.result import ExtractionFailure
@@ -84,6 +84,11 @@ def _list(value: object) -> list[Any]:
     return value
 
 
+def _rows_of(rows: object) -> list[list[Any]]:
+    """An element's rows as lists, for the cell count; none for an element without a table."""
+    return [] if rows is None else [_list(row) for row in _list(rows)]
+
+
 def _section(text: object) -> SectionAnchor | None:
     if text is None:
         return None
@@ -102,7 +107,7 @@ def _element(value: object) -> Element:
         _section(found["section"]),
         found["text"],
         found["level"],
-        None if rows is None else tuple(tuple(_list(row)) for row in _list(rows)),
+        None if rows is None else tuple(tuple(row) for row in _rows_of(rows)),
     )
 
 
@@ -117,8 +122,11 @@ def decode_answer(answer: bytes) -> Document | ExtractionFailure:
     if type(parsed) is dict and parsed.keys() == {"failure"}:
         return ExtractionFailure(parsed["failure"])
     found = _object(parsed, _DOCUMENT_KEYS)
+    elements = [_object(item, _ELEMENT_KEYS) for item in _list(found["elements"])]
+    if over_cell_bound(_rows_of(item["rows"]) for item in elements):
+        raise ExtractionError("the Docling child's answer has too many cells")
     return Document(
         found["layout"],
-        tuple(_element(item) for item in _list(found["elements"])),
+        tuple(_element(item) for item in elements),
         tuple(_part(item) for item in _list(found["failures"])),
     )

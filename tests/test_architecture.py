@@ -679,6 +679,17 @@ DOTTED_PROCESS_MODULES = tuple(m for m in PROCESS_MODULES if "." in m)
 # M07-5 decision 4: the `docling` adapter starts its parser child, by this one call only.
 DOCLING_PROCESS_PATH = ("extraction", "docling_extractor.py")
 DOCLING_PROCESS_NAMES = ("asyncio.subprocess", "create_subprocess_exec")
+# What the adapter may reach through that module: its one call and what the call takes. Every
+# name is matched whole, so ``asyncio.subprocess.create_subprocess_shell`` is not allowed.
+DOCLING_PERMITTED = frozenset(
+    (
+        *DOCLING_PROCESS_NAMES,
+        *(
+            f"asyncio.subprocess.{name}"
+            for name in ("DEVNULL", "PIPE", "Process", "create_subprocess_exec")
+        ),
+    )
+)
 
 
 def check_git_process(root: Path) -> list[Violation]:
@@ -692,14 +703,14 @@ def check_git_process(root: Path) -> list[Violation]:
         parts = path.relative_to(root).parts
         if parts == GIT_PROCESS_PATH:
             continue
-        allowed = DOCLING_PROCESS_NAMES if parts == DOCLING_PROCESS_PATH else ()
+        allowed = DOCLING_PERMITTED if parts == DOCLING_PROCESS_PATH else frozenset[str]()
         for ref in imports_of(tree, package_of(root, path)):
-            if ref.name is None or any(under(ref.name, name) for name in allowed):
+            if ref.name is None or ref.name in allowed:
                 continue
             if any(under(ref.name, m) for m in PROCESS_MODULES):
                 found.append(Violation(shown, ref.line, "git", f"imports {ref.name}"))
         for line, name in banned_uses(tree, PROCESS_CALLS, DOTTED_PROCESS_MODULES):
-            if not any(under(name, one) for one in allowed):
+            if name not in allowed:
                 found.append(Violation(shown, line, "git", f"uses {name}"))
     return found
 
@@ -3180,6 +3191,22 @@ DOCLING_ALLOWED = (
 def test_git_rule_allows_the_docling_adapter_one_call(tmp_path: Path, name: str) -> None:
     root = build_tree(tmp_path, {"extraction/docling_extractor.py": GIT_BAD[name]})
     assert (check_git_process(root) == []) is (name in DOCLING_ALLOWED)
+
+
+DOCLING_REACHES_PAST = {
+    "shell by attribute chain": "import asyncio.subprocess\n\n"
+    "asyncio.subprocess.create_subprocess_shell('x')\n",
+    "shell imported": "from asyncio.subprocess import create_subprocess_shell\n",
+    "the stdlib module by chain": "import asyncio.subprocess\n\n"
+    "asyncio.subprocess.subprocess.run(['x'])\n",
+    "the stdlib module imported": "from asyncio.subprocess import subprocess\n",
+}
+
+
+@pytest.mark.parametrize("source", DOCLING_REACHES_PAST.values(), ids=DOCLING_REACHES_PAST.keys())
+def test_git_rule_refuses_the_docling_adapter_anything_else(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"extraction/docling_extractor.py": source})
+    assert check_git_process(root) != []
 
 
 GIT_GOOD = {

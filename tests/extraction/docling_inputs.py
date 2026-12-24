@@ -345,3 +345,35 @@ def pictured_workbook() -> bytes:
     sheet["A1"] = "Before the picture."
     sheet.add_image(pictures.Image(io.BytesIO(_PICTURE)), "C3")
     return _saved(made)
+
+
+def merged_word(tables: int, rows: int, span: int) -> bytes:
+    """``tables`` tables of ``rows`` rows, each row one real cell merged over ``span`` columns."""
+    names: Any = importlib.import_module("docx.oxml.ns")
+    made = docx.Document()
+    for _ in range(tables):
+        table = made.add_table(rows=rows, cols=1)
+        for row in table.rows:
+            cell = row._tr.tc_lst[0]
+            found = cell.get_or_add_tcPr()
+            grid = found.makeelement(names.qn("w:gridSpan"), {names.qn("w:val"): str(span)})
+            found.append(grid)
+            cell.p_lst[0].add_r().text = "ab"
+        made.add_paragraph("Between.")
+    return _saved(made)
+
+
+def ragged_slides(tables: int, rows: int, width: int) -> bytes:
+    """One table a slide: a first row of ``width`` cells, then rows of one cell each. Docling
+    makes the grid ``rows`` by ``width``."""
+    made = pptx.Presentation()
+    for _ in range(tables):
+        slide = made.slides.add_slide(made.slide_layouts[6])
+        shape = slide.shapes.add_table(rows, width, 0, 0, Inches(9), Inches(5))
+        head, *others = list(shape.table.rows)
+        head.cells[0].text = "ab"
+        for row in others:
+            row.cells[0].text = "ab"
+            for extra in row._tr.tc_lst[1:]:
+                row._tr.remove(extra)
+    return _saved(made)
