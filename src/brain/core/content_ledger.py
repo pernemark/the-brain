@@ -1,12 +1,15 @@
 """The ``content_objects`` ledger: one row per blob in the content store (migration 0004).
 
-Used by every ``ContentStore`` implementation, so the real store and the fake write the same rows.
+Used by every ``ContentStore`` implementation, so the real store and the fake write the same rows,
+and by the bucket check (``brain.core.content_check``), which reads it in pages and gives an object
+without a row one.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from datetime import datetime
 from typing import Any
 
 import psycopg
@@ -16,6 +19,21 @@ from brain.core.content_store import BlobRef, validate_hash
 # Opens a connection that commits when the block ends: ``Database.connection`` in the service.
 ConnectionProvider = Callable[[], AbstractAsyncContextManager[psycopg.AsyncConnection[Any]]]
 _FORGET = "DELETE FROM content_objects WHERE content_hash = %s"
+# The media type of a row that the bucket check adds: the object does not say, and nothing reads it.
+ADOPTED_MEDIA_TYPE = "application/octet-stream"
+# `COLLATE "C"`: the pages are merged with a listing in byte order, whatever the database's locale.
+_PAGE = (
+    'SELECT content_hash, stored_at <= %s FROM content_objects WHERE content_hash COLLATE "C" > %s '
+    'ORDER BY content_hash COLLATE "C" LIMIT %s'
+)
+_ADOPT = (
+    "INSERT INTO content_objects (content_hash, size, media_type) VALUES (%s, %s, %s) "
+    "ON CONFLICT (content_hash) DO NOTHING RETURNING 1"
+)
+_NAMED = (
+    "SELECT EXISTS (SELECT 1 FROM asset_revisions WHERE content_hash = %s), "
+    "EXISTS (SELECT 1 FROM extractions WHERE result_hash = %s)"
+)
 
 
 async def touch(connect: ConnectionProvider, content_hash: str) -> None:
@@ -51,3 +69,27 @@ async def forget(
         return
     async with connect() as own:
         await own.execute(_FORGET, (content_hash,))
+
+
+async def ledger_page(
+    conn: psycopg.AsyncConnection[Any], before: datetime, after: str, limit: int
+) -> list[tuple[str, bool]]:
+    """The next rows after ``after`` in the order of their hashes: the hash, and whether the blob
+    was last put at or before ``before``."""
+    cursor = await conn.execute(_PAGE, (before, after, limit))
+    return [(str(content_hash), bool(old)) for content_hash, old in await cursor.fetchall()]
+
+
+async def adopt(conn: psycopg.AsyncConnection[Any], content_hash: str, size: int) -> bool:
+    """Add a row, stored now, for an object that has none; whether one was added. On ``conn``, in
+    its caller's transaction."""
+    validate_hash(content_hash)
+    cursor = await conn.execute(_ADOPT, (content_hash, size, ADOPTED_MEDIA_TYPE))
+    return await cursor.fetchone() is not None
+
+
+async def named_by(conn: psycopg.AsyncConnection[Any], content_hash: str) -> tuple[bool, bool]:
+    """Whether a revision names the blob as its source, and an extraction as its result."""
+    row = await (await conn.execute(_NAMED, (content_hash, content_hash))).fetchone()
+    assert row is not None  # a SELECT of two EXISTS has exactly one row
+    return bool(row[0]), bool(row[1])

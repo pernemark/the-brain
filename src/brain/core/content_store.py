@@ -113,6 +113,63 @@ def blob_ref(data: bytes, media_type: str) -> BlobRef:
     return BlobRef(hash_bytes(data), len(data), media_type)
 
 
+# Every key that `object_key` makes begins with this, and a listing asks for nothing else.
+KEY_PREFIX = "sha256/"
+
+
+@dataclass(frozen=True, slots=True)
+class StoredBlob:
+    """One object of a listing: the hash its key names, and its size."""
+
+    content_hash: str
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
+class StoredPage:
+    """A page of :meth:`ContentStore.stored`. Fewer blobs than the limit: the listing has ended.
+
+    ``foreign`` counts the keys under ``sha256/`` that are not the key of a hash, between
+    ``after`` and the page's last blob, or the end of the listing when the page is short."""
+
+    blobs: tuple[StoredBlob, ...]
+    foreign: int
+
+
+class PageBuilder:
+    """Makes one :class:`StoredPage` of keys in key order, for every ``ContentStore``.
+
+    A hash that does not ascend, or a size that is none, is an unusable answer: a listing in another
+    order would make objects look missing."""
+
+    def __init__(self, after: str, limit: int) -> None:
+        if limit < 1:
+            raise ValueError("the limit of a page must be positive")
+        # The listing starts behind this key; "" is the beginning.
+        self.start_after = object_key(after) if after else ""
+        self._last = after
+        self._limit = limit
+        self._blobs: list[StoredBlob] = []
+        self._foreign = 0
+
+    def add(self, key: str, size: object) -> bool:
+        """Take the next key of the listing; whether the page is full."""
+        if not key.startswith(KEY_PREFIX):
+            return False
+        content_hash = key.rsplit("/", 1)[-1]
+        if HASH_PATTERN.fullmatch(content_hash) is None or key != object_key(content_hash):
+            self._foreign += 1
+            return False
+        if content_hash <= self._last or not isinstance(size, int) or size < 0:
+            raise ContentStoreUnavailable
+        self._last = content_hash
+        self._blobs.append(StoredBlob(content_hash, size))
+        return len(self._blobs) == self._limit
+
+    def page(self) -> StoredPage:
+        return StoredPage(tuple(self._blobs), self._foreign)
+
+
 class ContentStore(Protocol):
     """Content-addressed blob storage.
 
@@ -128,6 +185,10 @@ class ContentStore(Protocol):
     is cancelled: a request sent again could leave the first to land later. It does not
     look for references: only ``brain.core.content_purge`` calls it, under the owner's retention
     policy (spec D13).
+
+    ``stored`` lists what the store holds: the next ``limit`` blobs in the order of their hashes,
+    after the hash ``after`` ("" for the first page). It raises ``ContentStoreUnavailable`` when the
+    store's answer failed or was cut: a page is never silently incomplete.
     """
 
     async def put(self, data: bytes, media_type: str) -> BlobRef: ...
@@ -135,6 +196,8 @@ class ContentStore(Protocol):
     async def get(self, content_hash: str) -> bytes: ...
 
     async def exists(self, content_hash: str) -> bool: ...
+
+    async def stored(self, after: str, limit: int) -> StoredPage: ...
 
     async def delete(
         self, content_hash: str, conn: psycopg.AsyncConnection[Any] | None = None

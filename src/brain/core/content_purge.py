@@ -19,6 +19,7 @@ lost its process, its database connection or the answer of the store during its 
 that request can still land later. ``get`` then raises ``BlobNotFound``; it never gives wrong bytes.
 A lost source blob shows as a ``blob_missing`` stall (M07-10) when an extraction has to read it. A
 lost result shows nothing, because its ledger row is there. Both last until the same bytes are put
+again; the bucket check (``brain.core.content_check``) deletes the row, so that a result is made
 again.
 
 It logs nothing (its caller reports the count) and decides nothing about who may see content
@@ -35,7 +36,7 @@ from psycopg.pq import TransactionStatus
 
 from brain.core.content_store import ContentStore
 
-__all__ = ["BLOB_GRACE", "BLOB_PAGE", "blob_cutoff", "purge_blobs"]
+__all__ = ["BLOB_GRACE", "BLOB_PAGE", "blob_cutoff", "lock_old_blob", "purge_blobs"]
 
 BLOB_GRACE = timedelta(hours=24)
 BLOB_PAGE = 1000
@@ -84,12 +85,20 @@ async def purge_blobs(
     return total
 
 
+async def lock_old_blob(
+    conn: psycopg.AsyncConnection[Any], content_hash: str, before: datetime
+) -> bool:
+    """Lock the blob's row until ``conn``'s transaction ends, if it has one that was last put at or
+    before ``before``; a ``put`` of the same bytes then waits at its first step."""
+    return await (await conn.execute(_LOCK, (content_hash, before))).fetchone() is not None
+
+
 async def _purge_one(
     conn: psycopg.AsyncConnection[Any], store: ContentStore, content_hash: str, before: datetime
 ) -> bool:
     """Whether the blob was deleted: not when it was put again or gained a reference."""
     async with conn.transaction():
-        if await (await conn.execute(_LOCK, (content_hash, before))).fetchone() is None:
+        if not await lock_old_blob(conn, content_hash, before):
             return False
         # A new statement: it sees what was committed while the lock was waited for.
         found = await (await conn.execute(_IS_REFERENCED.encode(), (content_hash,))).fetchone()
