@@ -89,6 +89,9 @@ Migrations are forward-only, numbered from `0001` without gaps or duplicates, ea
 PostgreSQL advisory lock, and recorded in `schema_migrations(version, name, checksum, applied_at)`. A changed, renamed or
 missing applied file, a gap, a duplicate, or a pending file older than the latest applied one makes `upgrade` fail before it applies
 anything. Never edit an applied file; add a new migration. A file must not contain its own `BEGIN` or `COMMIT`.
+**Large deployments:** migrations 0024 and 0026 build indexes with a plain `CREATE INDEX`, which blocks writes to the
+table while it runs: `asset_revisions` and the extraction tables (0024), `content_objects` (0026: 1.5 s for 1,000,000 rows, in a
+test with the data in memory; not tried on a larger installation). Upgrade with the worker stopped.
 `/readyz` includes a `database` check (a fresh connection and `SELECT 1`, 3 s timeout) and is 503 while PostgreSQL is down.
 
 Check `/readyz` against the Compose stack (the `brain` container needs the image from `docker compose build`; run migrations
@@ -696,7 +699,7 @@ its pooled connection (M12-10). Settings:
   `BRAIN_API_RUN_TIMEOUT_SECONDS` (the hold bound starts once it has the slot). Then it is answered with the fixed
   `503 unavailable` of any failed run, and the log has the class name `SlotsBusy`. One client can hold every slot while the
   engines are slow, so other clients' searches get 503. `/related` keeps working while a connection is free: `/read` holds up to
-  two more (below), so with the default pool of 10 three are left, but with a pool of 2 or 3, or with `BRAIN_API_SEARCHES_MAX`
+  two more (below), so with the default pool of 10 three are left, but with a pool of 4 or fewer, or with `BRAIN_API_SEARCHES_MAX`
   within two of the pool, searches and reads together can hold every connection.
 
 ## Search over HTTP (M10-3)
@@ -981,8 +984,8 @@ The console process ("Operator console", above) serves these routes: `create_ope
   editing a source, by the command below too, refuses a name that looks like a credential (M12-40): over 64 characters; a part
   between `_`, `.` and `-` of 16 or more characters that are not letters of one case; 20 or more characters with a lower-case letter,
   an upper-case letter and a digit; or a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
-  joined by `_`: a name such as `confluenceProductionToken` is refused too. **A limit:** a short token, a password made of words and
-  a token cut into short parts are still taken for a name, and operators see them. One that was stored before stays visible until
+  joined by `_`: a name such as `confluenceProductionToken` is refused too. **A limit:** a short token, a password made of words, a
+  token of letters of one case and a token cut into short parts are still taken for a name, and operators see them. One that was stored before stays visible until
   the settings are edited, and an edit that keeps it is refused. Replace it, and rotate the credential at its source.
 - **Settings that cannot be read at all** (a number of over 4300 digits, or one too large for a float) can only be written with SQL too.
   That source is listed with the credential state `outdated`, its detail is 503, and `source settings not readable` is logged with its
