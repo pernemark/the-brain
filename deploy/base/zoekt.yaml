@@ -56,7 +56,7 @@ spec:
             capabilities: {drop: [ALL]}
           resources:
             requests: {cpu: 100m, memory: 256Mi}
-            limits: {memory: 512Mi}
+            limits: {cpu: 1, memory: 512Mi}
           startupProbe:
             exec:
               command: [wget, -q, -O, /dev/null, "http://127.0.0.1:6070/healthz"]
@@ -89,7 +89,7 @@ spec:
             capabilities: {drop: [ALL]}
           resources:
             requests: {cpu: 100m, memory: 512Mi}
-            limits: {memory: 1024Mi}
+            limits: {cpu: 1, memory: 1024Mi}
           startupProbe:
             exec:
               command: [/bin/sh, -c, '[ -n "$(find /tmp/indexer-alive -mmin -1 2>/dev/null)" ]']

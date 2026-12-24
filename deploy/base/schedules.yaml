@@ -8,6 +8,8 @@ metadata:
   labels: {app.kubernetes.io/name: brain, brain.example/phase: schedules}
 spec:
   schedule: "17 2 * * *"
+  # Written out, so that an apply switches on again what a `patch` suspended.
+  suspend: false
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 1
@@ -99,6 +101,8 @@ metadata:
   labels: {app.kubernetes.io/name: brain, brain.example/phase: schedules}
 spec:
   schedule: "41 3 * * 0"
+  # Written out, so that an apply switches on again what a `patch` suspended.
+  suspend: false
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 1

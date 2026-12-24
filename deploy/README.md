@@ -64,7 +64,7 @@ patches:
 
 Never remove a setting of one of `worker`, `console` and the operator pod alone: what a connector runs with
 (`BRAIN_FETCH_*`, `BRAIN_LOCAL_ROOTS`, `BRAIN_MAX_ITEM_BYTES`, `BRAIN_GIT_*`, `BRAIN_EMBEDDINGS_CREDENTIAL_REF`) belongs in
-the ConfigMap `brain-sources`, which all three read. A generated ConfigMap has no hash in its name, so after a change of a
+the ConfigMap `brain-sources`, which these three and the API read. A generated ConfigMap has no hash in its name, so after a change of a
 setting or a script run `kubectl rollout restart deployment -l app.kubernetes.io/name=brain`.
 
 ## Secrets
@@ -149,6 +149,8 @@ authentication: these rules are what keeps others out, so **the cluster's networ
 - Label the namespace of the ingress `brain.example/ingress=true` and that of the monitoring `brain.example/monitoring=true`.
   Without the labels nothing reaches the API, the console or the metrics listener.
 - DNS is allowed to `kube-system` (`openshift-dns` on OpenShift). A node-local DNS cache needs a rule of its own.
+- The listeners speak plain HTTP, and TLS ends at the ingress or proxy (ADR 0004). The tokens of callers and the operator
+  token pass between that and the pod, so the way there has to be trusted.
 - The console is not published: no Ingress and no Route. Who may reach it is your decision (ADR 0004). The metrics listener has
   no limit before authentication.
 
@@ -190,6 +192,7 @@ reading an entered credential fails.
 kubectl patch -n brain cronjob purge -p '{"spec":{"suspend":true}}'
 kubectl patch -n brain cronjob content-check -p '{"spec":{"suspend":true}}'
 kubectl scale -n brain deployment/worker --replicas=0       # migrations can build indexes that block writes
+kubectl wait -n brain --for=delete pod -l app.kubernetes.io/component=worker --timeout=11m
 kubectl delete -n brain job/migrate                          # a Job cannot be changed
 kubectl apply -n brain -k overlay -l brain.example/phase=setup
 kubectl apply -n brain -k overlay -l brain.example/phase=migrate
@@ -199,7 +202,9 @@ kubectl apply -n brain -k overlay -l brain.example/phase=schedules
 ```
 
 The other processes go on meanwhile. Suspend both CronJobs also **before a restore** of the database or the bucket, and keep
-them suspended until it is complete.
+them suspended until it is complete. Suspending does not stop a job that already runs: look with `kubectl get jobs -n brain`
+and wait for it to end, above all before a restore. Start the schedules again with the last line above; it sets
+`suspend: false`. Who wants one off for good sets `suspend: true` in the overlay, not with `patch`.
 
 ## Commands a person runs
 
@@ -217,7 +222,9 @@ kubectl delete -n brain pod/operator
 A definition file for `onboard` goes in with `kubectl cp` to `/tmp`. The pod's Git mirrors are its own and go with it.
 
 On Kubernetes the pod runs as the image's user 10001 and needs no `fsGroup` to read the entered credentials, which that user
-wrote.
+wrote. On OpenShift a pod that a cluster administrator creates directly may get another security context constraint than
+the deployments, and so the image's user, who may not read them (not tried): ask for the restricted one with the annotation
+`openshift.io/required-scc`.
 
 Every entry point of the image:
 
@@ -267,6 +274,8 @@ Every entry point of the image:
 - **Start:** every container with a liveness probe has five minutes to start (a startup probe). Tika took two on a loaded
   machine; after that the probes are those of the Compose stack.
 - **API:** two replicas; the rate limits count for each replica.
+- **CPU:** Tika (2), Zoekt and its indexer (1 each) have the limits of the Compose stack, because Java and Go size themselves
+  by the CPUs they see. The Python processes have a request and no limit; set one in your overlay if you want it.
 - **Purge:** daily. Until `BRAIN_PURGE_RETENTION_SECONDS` is set in the ConfigMap `brain-purge` it refuses with
   `refused: no retention policy` and removes nothing, so its job shows as failed.
 - **Bucket check:** weekly. A refusal leaves a failed job (`docs/developer-commands.md`, "Checking the bucket").

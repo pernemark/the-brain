@@ -54,10 +54,14 @@ WITHOUT_OBJECT = {
     "git-mirrors-init": "the volume's group (fsGroup) gives the write right",
     "spool-init": "it needs root; the init container of each pod makes the directory",
 }
-# Commands, probes and memory limits that differ from Compose, each with its reason.
+# Commands, probes and limits that differ from Compose, each with its reason.
 DIFFERENCES = {
     ("brain", "probe"): "HTTP probes: /healthz for liveness, /readyz for readiness",
     ("zoekt-indexer", "command"): "the spool is the subdirectory that the init container makes",
+    **{
+        (service, "cpu"): "a Python process: a request is enough, and an operator can set a limit"
+        for service in ("brain", "s3-init", "migrate", "worker", "console")
+    },
 }
 
 
@@ -106,6 +110,10 @@ def test_a_process_is_as_in_compose(service: str) -> None:
     assert ("command" in differs) == (made["args"] != _command(service))
     assert "command" not in made  # `args` keeps the image's entrypoint, as Compose's `command`
     assert _memory(made["resources"]["limits"]["memory"]) == _memory(compose["mem_limit"])
+    # Java and Go size themselves by the CPUs they see, so theirs are those of Compose.
+    cpu = made["resources"]["limits"].get("cpu")
+    assert ("cpu" in differs) == (cpu is None)
+    assert cpu is None or cpu == compose["cpus"]
     if "healthcheck" not in compose:
         assert "livenessProbe" not in made
         return
@@ -147,6 +155,7 @@ def test_the_probes_of_the_api_and_the_grace_periods() -> None:
     for name in ("purge", "content-check"):
         cron = by_name["CronJob", name]["spec"]
         assert cron["concurrencyPolicy"] == "Forbid"
+        assert cron["suspend"] is False  # or an apply leaves a suspended schedule off
         assert cron["jobTemplate"]["spec"]["activeDeadlineSeconds"] > 0
         assert cron["successfulJobsHistoryLimit"] <= 3
     assert by_name["CronJob", "purge"]["spec"]["schedule"].split()[2:] == ["*", "*", "*"]
