@@ -951,12 +951,13 @@ depends = ["M07-5", "M07-7", "M10-4"]
 title = "perf(extraction): decoding a stored document holds it once"
 
 # From the Architect ruling on M10-14 (issue #540): ordinary files stay over any bound that holds in
-# memory. Its work file is written after M10-14 has merged.
+# memory. First of two: M10-15 serves it.
 [[item]]
 key = "M07-13"
 issue = 613
 lane = "extraction"
 depends = ["M07-12", "M10-14"]
+shared = ["migrations/"]
 title = "feat(extraction): a stored document that is read in parts"
 
 # ---- M08 -------------------------------------------------------------------------------
@@ -2106,6 +2107,14 @@ depends = []
 security_critical = true
 title = "fix(core): checking a long listing does not hold the event loop"
 
+# Tests alone, at once: the test of M12-69 is red on main now and then.
+[[item]]
+key = "M12-79"
+issue = 648
+lane = "core"
+depends = ["M12-69"]
+title = "test(core): the test of listing turns measures turns, not the machine"
+
 # Rule (b): its entries say whether a credential can reach the wrong address. First of three: M12-63, M12-62, M12-57.
 [[item]]
 key = "M12-63"
@@ -2129,7 +2138,7 @@ title = "fix(operations): no edit or approval passes a credential that is still 
 key = "M12-57"
 issue = 575
 lane = "core"
-depends = ["M12-56", "M12-62", "M12-63", "M12-64"]
+depends = ["M12-56", "M12-62", "M12-63", "M12-64", "M12-75", "M12-76"]
 security_critical = true
 title = "fix(core): the platform and the server notice a dead database connection within minutes"
 
@@ -2141,12 +2150,21 @@ lane = "core"
 depends = ["M12-46", "M12-51"]
 title = "fix(core): a stopping worker takes no new job, and two weak tests"
 
+# Rule (c): a site's robots.txt is untrusted input, and permissions() asks its rules. Before M12-68.
+[[item]]
+key = "M12-77"
+issue = 639
+lane = "connector/web"
+depends = ["M12-53"]
+security_critical = true
+title = "fix(connector/web): a robots.txt cannot hold up the worker"
+
 # Rule (a), as M12-53: what a listing names. Before the first web source whose content the operator does not control.
 [[item]]
 key = "M12-68"
 issue = 601
 lane = "connector/web"
-depends = ["M12-53"]
+depends = ["M12-53", "M12-77"]
 security_critical = true
 title = "fix(connector/web): a source that makes new addresses for ever stops growing"
 
@@ -2158,6 +2176,25 @@ lane = "core"
 depends = ["M12-62"]
 security_critical = true
 title = "fix(core): a secrets volume that hangs does not stop the process"
+
+# Rule (a), by what it prevents: withdrawn text found again. Early: text comes back
+# today. May be built beside M08-23.
+[[item]]
+key = "M12-75"
+issue = 622
+lane = "search"
+depends = ["M12-4"]
+shared = ["migrations/"]
+security_critical = true
+title = "fix(search): a late write of an index job that lost its lock changes nothing"
+
+[[item]]
+key = "M12-76"
+issue = 623
+lane = "search"
+depends = ["M12-75"]
+security_critical = true
+title = "fix(search): a job that lost its lock deletes no live index and makes no second alias"
 
 # Low priority. From the measurements of M12-69.
 [[item]]
