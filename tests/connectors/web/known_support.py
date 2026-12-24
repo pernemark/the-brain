@@ -9,7 +9,7 @@ content store. Synthetic pages under ``.test`` only.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -67,6 +67,11 @@ def changing(w: Web) -> ChangingTransport:
 def path_of(external_id: str) -> str:
     """``/a`` for a page of ``SITE``; the whole address for another host's."""
     return external_id.removeprefix(SITE)
+
+
+def addressed(pages: Mapping[str, Page]) -> dict[str, Page]:
+    """``pages`` by address; a path is one of ``SITE``."""
+    return {(SITE + path if path.startswith("/") else path): page for path, page in pages.items()}
 
 
 def sitemap(*paths: str) -> Page:
@@ -143,11 +148,17 @@ class Engine:
             self.source_id,
         )
 
+    def put(self, pages: Mapping[str, Page]) -> None:
+        self.w.transport.pages.update(addressed(pages))
+
     def asked_by(self) -> list[str]:
         """The pages asked for since the last call, in order, without robots.txt."""
         found = [path_of(url) for url in self.w.asked() if not url.endswith("/robots.txt")]
         self.w.reset_requests()
         return found
+
+
+Start = Callable[..., AbstractAsyncContextManager[Engine]]  # ``engine`` over the test database
 
 
 @asynccontextmanager
@@ -162,7 +173,7 @@ async def engine(
     **settings: Any,
 ) -> AsyncIterator[Engine]:
     """``pages`` by path (``/a``) or whole address, and their source in the database at ``url``."""
-    served = {(SITE + path if path.startswith("/") else path): page for path, page in pages.items()}
+    served = addressed(pages)
     async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
         name = f"m1253-{id(served)}-{datetime.now().timestamp()}"
         stored = settings_with(config)

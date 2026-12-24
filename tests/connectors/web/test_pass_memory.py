@@ -112,7 +112,35 @@ class Rig:
         )
 
 
-def rig(page: Callable[[str], tuple[int, Any, bytes]], config: dict[str, Any]) -> Rig:
+class ManyKnown:
+    """A view of ``count`` pages that nothing links, made as they are read."""
+
+    def __init__(self, count: int = 0, length: int = 0) -> None:
+        self.count = count
+        self.length = length
+
+    def address(self, n: int) -> str:
+        head = f"{SITE}/k{n:06d}"
+        return head + "x" * (self.length - len(head))
+
+    async def lookup(self, external_ids: tuple[str, ...]) -> dict[str, connector_api.KnownItem]:
+        raise AssertionError("discover reads the view in pages")
+
+    async def live_after(
+        self, after: str | None, limit: int
+    ) -> tuple[connector_api.KnownItem, ...]:
+        first = 0 if after is None else int(after[len(SITE) + 2 :][:6]) + 1
+        return tuple(
+            connector_api.KnownItem(self.address(n), self.address(n)[8:], False, "r", "k", "d")
+            for n in range(first, min(first + limit, self.count))
+        )
+
+
+def rig(
+    page: Callable[[str], tuple[int, Any, bytes]],
+    config: dict[str, Any],
+    known: ManyKnown | None = None,
+) -> Rig:
     source_id = uuid4()
     transport = Generated([], page=page)
     fetcher = replay_fetcher(transport, source_id=source_id, answers=AnyHost())
@@ -132,6 +160,7 @@ def rig(page: Callable[[str], tuple[int, Any, bytes]], config: dict[str, Any]) -
         no_secrets(),
         limits=connector_api.SourceLimits(),
         fetcher=fetcher,
+        known=connector_api.KnownItems(source_id, known or ManyKnown()),
     )
     return Rig(source, FakeClock())
 
@@ -293,12 +322,13 @@ async def test_short_urls_until_the_url_budget(monkeypatch: pytest.MonkeyPatch) 
     await url_case(monkeypatch, "short URLs", len(f"{SITE}/a0000/b000"), page)
 
 
-async def test_long_urls_until_the_url_budget(monkeypatch: pytest.MonkeyPatch) -> None:
-    def child(n: int, m: int) -> str:
-        head = f"/a{n:04d}/b{m:03d}/"
-        return head + "x" * (MAX_URL_LENGTH - len(SITE) - len(head))
+def long_child(n: int, m: int) -> str:
+    head = f"/a{n:04d}/b{m:03d}/"
+    return head + "x" * (MAX_URL_LENGTH - len(SITE) - len(head))
 
-    await url_case(monkeypatch, "long URLs", MAX_URL_LENGTH, tree_site(100, 50, child))
+
+async def test_long_urls_until_the_url_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    await url_case(monkeypatch, "long URLs", MAX_URL_LENGTH, tree_site(100, 50, long_child))
 
 
 async def test_the_short_case_lists_max_listed_uncrawled(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -308,6 +338,39 @@ async def test_the_short_case_lists_max_listed_uncrawled(monkeypatch: pytest.Mon
     discovery = await r.connector().discover(r.source)
     skipped = [i for i in discovery.items if i.status == "skipped"]
     assert len(skipped) == MAX_LISTED_UNCRAWLED
+
+
+# ---------------------------------------------------------------------------------------------
+# A pass at its own budget, then the known pages it did not reach (M12-53 criterion 12).
+
+KNOWN = 100_000
+
+
+@pytest.mark.parametrize("length", [len(f"{SITE}/a0000/b000"), MAX_URL_LENGTH])
+async def test_a_view_of_100_000_pages(monkeypatch: pytest.MonkeyPatch, length: int) -> None:
+    if length == MAX_URL_LENGTH:
+        page = tree_site(100, 50, long_child)
+    else:
+        page = tree_site(MAX_LINKS_PER_PAGE, 20, lambda n, m: f"/a{n:04d}/b{m:03d}")
+
+    def answer(text: str) -> tuple[int, Any, bytes]:
+        return (200, TEXT, text.encode()) if text.startswith(f"{SITE}/k") else page(text)
+
+    r = rig(answer, {}, ManyKnown(KNOWN, length))
+    with traced(monkeypatch) as meter:
+        discovery = await r.connector().discover(r.source)
+        meter.phase("discover")
+        assert meter.at_listing is not None
+        after_pass = meter.at_listing[0]
+        held = (meter.peaks["discover"] - after_pass) / KNOWN
+    extra: dict[str, object] = {
+        "after the pass": f"{after_pass / MIB:.1f} MiB",
+        "items": len(discovery.items),
+        "bytes per known page": round(held),
+    }
+    report(f"known pages of {length} characters", meter, extra)
+    known = [i for i in discovery.items if i.ref.external_id.startswith(f"{SITE}/k")]
+    assert [i.status for i in known] == ["available"] * KNOWN
 
 
 # ---------------------------------------------------------------------------------------------
