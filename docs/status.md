@@ -193,7 +193,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-32 | #504 | `core` | M12-29 | - | check the bucket against the content ledger: objects without a row, rows without an object (added 2026-12-24; `docs/work/M12-32.md`) |
 | M12-33 | #505 | `operations` | M12-24 | - | the purge gives its run lock back before it ends, and three tests that M12-6 and M12-24 lack (added 2026-12-24 from the PR #489 and #502 reviews; `docs/work/M12-33.md`) |
 | M12-34 | #506 | `infra` | M13-13 | - | the console smoke test reads an answer from standard output alone (added 2026-12-24 after a red `compose-smoke` on `main`; `docs/work/M12-34.md`) |
-| M12-35 | #511 | `agents` | - | - | a work-files pull request is judged by its strictest item (added 2026-12-24 from the PR #507 review; low priority; `docs/work/M12-35.md`) |
+| M12-35 | #511 | `agents` | - | - | a pull request is judged by the strictest item it touches (added 2026-12-24 from the PR #507 review; low priority; `docs/work/M12-35.md`) |
 | M12-36 | #512 | `operations` | M10-11, M12-8, M12-24, M13-7 | yes | database roles for each process with the least privileges (split out of M12-11 on 2026-12-24; `docs/work/M12-36.md`) |
 | M12-37 | #513 | `operations` | M12-11, M10-7 | - | the MCP server in the Kubernetes manifests (split out of M12-11 on 2026-12-24; `docs/work/M12-37.md`) |
 

@@ -1755,7 +1755,7 @@ key = "M12-35"
 issue = 511
 lane = "agents"
 depends = []
-title = "fix(agents): a work-files pull request is judged by its strictest item"
+title = "fix(agents): a pull request is judged by the strictest item it touches"
 
 # Split out of M12-11. Rule (a), as M08-18: the grants decide what a serving process can read.
 [[item]]
