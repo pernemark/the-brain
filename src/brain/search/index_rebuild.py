@@ -66,11 +66,16 @@ class _Built:
     switched_at: datetime
 
 
-async def _delete_abandoned(client: OpenSearchClient, alias: str, live: list[str]) -> None:
-    """Indexes of this alias that it does not name: a failed rebuild, a removed alias."""
+async def delete_unnamed(client: OpenSearchClient, alias: str, live: list[str]) -> int:
+    """Delete the indexes of this alias other than ``live``, those it names: a failed rebuild, a
+    removed alias. How many. The caller holds the rebuild lock and keeps index jobs from creating
+    an index meanwhile."""
+    deleted = 0
     for name in await client.alias_indexes(alias):
         if name not in live and mapping.is_owned_index(alias, name):
             await client.delete_index(name)
+            deleted += 1
+    return deleted
 
 
 async def _discard(client: OpenSearchClient, alias: str, new: str) -> None:
@@ -108,7 +113,7 @@ async def _build_and_switch(
     """Under the exclusive index lock: clean up, build, switch, and forget the other entries."""
     alias = env.settings.search_index
     old = await client.alias_targets(alias)
-    await _delete_abandoned(client, alias, old)
+    await delete_unnamed(client, alias, old)
     space = None if embedder is None else embedder.space
     new = index_job.new_generation(env, space)
     body = mapping.index_body(space, env.settings.search_index_replicas)

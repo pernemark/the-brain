@@ -90,6 +90,14 @@ async def record(
     return final
 
 
+async def forget(conn: psycopg.AsyncConnection[Any], asset_ids: Sequence[UUID]) -> None:
+    """Delete the rows of purged assets (``docs/work/M12-6.md``), in the purge's transaction, which
+    holds the source's ``sync_checkpoints`` row lock like every other writer here."""
+    if conn.info.transaction_status != TransactionStatus.INTRANS:
+        raise CoverageError("coverage is written inside the transaction of the catalog change")
+    await conn.execute("DELETE FROM coverage_items WHERE asset_id = ANY(%s)", (list(asset_ids),))
+
+
 async def finish_pass(
     conn: psycopg.AsyncConnection[Any], source_id: UUID, partial: bool, now: datetime
 ) -> None:
