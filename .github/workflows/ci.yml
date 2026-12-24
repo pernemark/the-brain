@@ -257,8 +257,8 @@ jobs:
       - name: Mypy (strict)
         run: uv run mypy
       # scripts/dev is outside `testpaths`, so its test is named here.
-      - name: Shard map tests
-        run: uv run python -m pytest scripts/dev/test_ci_shards.py -q
+      - name: Shard map and smoke script tests
+        run: uv run python -m pytest scripts/dev/test_ci_shards.py scripts/dev/test_console_stack.py -q
       # Every test id of the whole suite is in exactly one shard of the map (M01-10).
       - name: Every test is in exactly one shard
         run: uv run python scripts/dev/ci_shards.py check
@@ -275,12 +275,12 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # Measured (M12-30): before the rebalancing, `main` runs of 2026-12-24 took up to 13.5 minutes
-    # in `core`, 13.4 in `extr` and 12.2 in `search`. By the JUnit times of nine runs of that day,
-    # the thirteen shards hold up to about 500 s of tests at the median (the slowest: `core`,
-    # `rest`, `oper`, `ghcyc`), plus about 110 to 170 s of
-    # set-up, and runners vary by up to a factor of two. In three attempts of one run the slowest
-    # median job times were 11.4 minutes (`rest`) and 11.2 (`core`).
+    # Measured (M12-30): before the rebalancing, `main` runs of 2026-12-24 took up to 18.3 minutes
+    # in `oper` (run 51541094013) and 14.6 in `extr` (run 51547565332). In four green runs of the
+    # thirteen shards (CI run 51543343253, three attempts, and run 51549881813) the highest median
+    # test times were about 550 s (`core`) and 530 s (`rest`), a job adds about 110 to 170 s of
+    # set-up, and runners vary by up to a factor of two. The highest median job times were 11.5
+    # minutes (`core`) and 11.4 (`rest`); the slowest single job took 12.4 (`ghcyc`).
     # 25 minutes is more than twice 12, the limit for a shard job; a shard over 12 minutes means the
     # map needs rebalancing (scripts/dev/ci-shards.toml), not a longer limit. tests/api and
     # tests/search/leak must stay in different shards: in one pytest process, in that order, leak
