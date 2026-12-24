@@ -1159,8 +1159,18 @@ title = "perf(search): code search asks Zoekt about fewer repositories in one re
 key = "M08-23"
 issue = 555
 lane = "search"
-depends = ["M08-22", "M10-3"]
+depends = ["M08-24", "M10-3", "M10-6"]
+security_critical = true
 title = "feat(search): document results still come when the code index does not answer"
+
+# Rule (a): which repositories a search asks about. From the PR #562 reviews; directly after M08-22.
+[[item]]
+key = "M08-24"
+issue = 563
+lane = "search"
+depends = ["M08-22"]
+security_critical = true
+title = "fix(search): Zoekt is asked only about repositories the caller may read"
 
 # ---- M09 -------------------------------------------------------------------------------
 
