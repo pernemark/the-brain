@@ -183,11 +183,13 @@ class _Recorder:
 
 
 @asynccontextmanager
-async def listening(app: Any) -> AsyncIterator[str]:
-    """``app`` behind uvicorn on a loopback port, with the service's own options, but without its
-    lifespan (the caller runs it). Gives the address."""
+async def listening(app: Any, **changed: Any) -> AsyncIterator[str]:
+    """``app`` behind uvicorn on a loopback port, with the service's own options but for those
+    ``changed``, and without its lifespan (the caller runs it). Gives the address."""
     listener = socket.create_server(("127.0.0.1", 0))
-    options = {**server_options(Settings()), "ws": "none", "lifespan": "off"}
+    # As on a socket that uvicorn binds itself: else every answer waits 40 ms for the client's ACK.
+    listener.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    options = {**server_options(Settings()), "ws": "none", "lifespan": "off", **changed}
     server = uvicorn.Server(uvicorn.Config(app, **options))
     task = asyncio.create_task(server.serve(sockets=[listener]))
     try:
