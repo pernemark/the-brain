@@ -19,8 +19,9 @@ A scrape of ``/metrics``:
    statement_timeout`` (``brain.operations.operator_read``), always rolled back; an
    ``asyncio.timeout`` of the same length bounds the whole read. Inside it, the stored service
    identity must be enabled (403 otherwise), then the catalog metrics are read
-   (``brain.operations.catalog_metrics``, ``brain.operations.ingestion_metrics`` and
-   ``brain.operations.cost_metrics``) and every collector is called.
+   (``brain.operations.catalog_metrics``, ``brain.operations.ingestion_metrics``,
+   ``brain.operations.cost_metrics`` and ``brain.operations.purge_metrics``) and every collector is
+   called.
 3. The body is rendered (``brain.operations.exposition_calc``). Any failure in 2 or 3 is the one
    fixed 503: never a partial body.
 
@@ -52,7 +53,13 @@ from brain.config import Settings
 from brain.core.db import Database
 from brain.core.identity import CallerAuthenticator
 from brain.core.log import request_id_var
-from brain.operations import catalog_metrics, cost_metrics, ingestion_metrics, operator_access
+from brain.operations import (
+    catalog_metrics,
+    cost_metrics,
+    ingestion_metrics,
+    operator_access,
+    purge_metrics,
+)
 from brain.operations.console_page import HEADERS as PAGE_HEADERS
 from brain.operations.console_page import add_page_routes
 from brain.operations.console_routes import ConsoleReads, add_console_routes
@@ -177,6 +184,7 @@ class _Scrape:
         self.clock = clock
         self.window = settings.operator_run_window_seconds
         self.cache = _Cache(settings.operator_metrics_cache_seconds)
+        self.purge_policy_set = settings.purge_retention_seconds is not None
 
     def __repr__(self) -> str:
         return "<OperatorScrape>"
@@ -190,6 +198,7 @@ class _Scrape:
         catalog = list(await catalog_metrics.catalog_samples(conn, now, self.window))
         catalog.extend(await ingestion_metrics.ingestion_samples(conn, now, self.window))
         catalog.extend(await cost_metrics.cost_samples(conn, now, self.window))
+        catalog.extend(await purge_metrics.purge_samples(conn, self.purge_policy_set))
         collected: list[object] = []
         for collector in self.collectors:
             collected.extend(collector())
@@ -198,6 +207,7 @@ class _Scrape:
             *catalog_metrics.FAMILIES,
             *ingestion_metrics.FAMILIES,
             *cost_metrics.FAMILIES,
+            *purge_metrics.FAMILIES,
         )
         body, dropped = render(families, catalog, collected)
         if dropped:

@@ -752,6 +752,31 @@ attempt is `failed`). Values start with the upgrade: earlier jobs were not recor
 sum by (source_id) (increase(brain_job_attempt_seconds_total[1d])) / 3600   # worker hours per source and day
 ```
 
+### The last purge (M12-24)
+
+A record that the purge command writes ("Purging deleted content"), so that a scrape reads no item table. All are gauges and none
+has a source label.
+
+| Family | Value |
+|---|---|
+| `brain_purge_policy_set` | 1 when the operator process has `BRAIN_PURGE_RETENTION_SECONDS`, else 0 |
+| `brain_purge_last_success_timestamp_seconds` | When the last run without a failed step was recorded |
+| `brain_purge_last_run_timestamp_seconds` | When the last recorded run ended |
+| `brain_purge_last_run_failed_steps` | Failed or busy steps of that run (0 is exit code 0) |
+| `brain_purge_items{kind,state}` | Items of that run. `kind`: `deleted`, `retired`, `removed_source`; `state`: `due` at its start, `left` at its end |
+
+- Give the operator process and the purge the same `BRAIN_PURGE_RETENTION_SECONDS`: the first metric is the operator process's own
+  setting. Without it there is only that metric, with 0, also when an old record exists.
+- With a setting and no record there is only that metric, with 1. Until a run without a failed step there is no last success.
+  A missing value is never shown as 0.
+- A dry run, a refused run (exit 2 or 3) and a killed run record nothing: the age of the last success shows them.
+
+```promql
+time() - brain_purge_last_success_timestamp_seconds > 2 * 86400   # older than twice the schedule (here daily)
+brain_purge_policy_set == 1 unless brain_purge_last_success_timestamp_seconds   # a policy, and never a success
+min_over_time(brain_purge_items{state="left"}[3d]) > 0   # items stay after several runs
+```
+
 ## Operator console (M13-7)
 
 `python -m brain.worker.console` serves the console's page, its API and `/metrics` on the operator listener
@@ -993,6 +1018,9 @@ uv run python -m brain.operations.purge [--json]
   a path or an error's text.
 - **Exit codes.** 0 done; 1 a step failed or was busy, for example during a rebuild of the document index (run it again); 2 usage or
   settings; 3 `refused: no retention policy`, `refused: another purge is running` or `refused: the clocks disagree`, with nothing done.
+- **The record.** A real run ends by replacing the one row of `purge_record` with its times, how many steps failed and how many items
+  were due and are left ("The last purge" under "Operator metrics"). A count or the record that fails is the step `record`: exit 1,
+  what was purged stays purged, and the old row stays.
 - **What stays.**
   - The external id of a deleted or retired item, which can hold a path, with its collection: this is how the item is recognised
     when it returns. The name of a removed source stays taken, and its sync runs stay.
