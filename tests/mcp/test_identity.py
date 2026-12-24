@@ -33,8 +33,9 @@ class World:
 
 @pytest.fixture
 async def w() -> AsyncIterator[World]:
-    """Two sources with a page each, granted to ``alice``."""
-    async with search_world() as made:
+    """Two sources with a page each, granted to ``alice``. The hold bound is long: 50 searches at
+    once wait for the few slots, each at most a quarter of it, also on a busy machine."""
+    async with search_world(api_run_timeout_seconds=120) as made:
         first, second = await made.source(), await made.source()
         await made.page(first, "one.md")
         await made.page(second, "two.md")
