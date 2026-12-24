@@ -111,6 +111,9 @@ paths = [
   "tests/connectors/web",
 ]
 ignore = [
+  # Two SMB files that `office` runs (M12-43).
+  "tests/connectors/files/test_smb_busy.py",
+  "tests/connectors/files/test_smb_busy_engine.py",
   "tests/connectors/files/test_smb_group_same.py",
   "tests/connectors/web/test_pass_memory.py",
 ]
@@ -210,6 +213,9 @@ paths = [
   "tests/extraction/test_docling_lock.py",
   "tests/extraction/test_docling_lost_tables.py",
   "tests/extraction/test_docling_wire.py",
+  # Two SMB files (M12-43, about 20 s): `conn` is nearly full.
+  "tests/connectors/files/test_smb_busy.py",
+  "tests/connectors/files/test_smb_busy_engine.py",
   "tests/extraction/test_adapter_runtime.py",
   "tests/search/test_code_search_hidden_content.py",
   "tests/connectors/files/test_smb_group_same.py",
