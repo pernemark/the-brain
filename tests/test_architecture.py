@@ -1985,8 +1985,10 @@ def check_test_database(root: Path) -> list[Violation]:
 # the reference match itself. Search code narrows candidates with
 # ``index_terms_policy.query_filter`` and keeps hits only through ``hit_verification.verify_hits``;
 # it never calls ``permission_policy.decide``, the evaluator's decisions, ``matches`` or
-# ``terms_for``. Every name of ``FORBIDDEN`` is refused both imported and as an attribute or
-# ``getattr`` of anything under ``brain.permissions``, whichever module lists it (M12-46).
+# ``terms_for``. Every name of ``FORBIDDEN`` is refused imported from, and as an attribute or
+# ``getattr`` of, anything under ``brain.permissions``, whichever module lists it (M12-46, M12-60),
+# and so is a star import from there. A dynamic import of anything under ``brain.permissions``, or
+# of a name that cannot be read, is refused too; a relative literal is resolved first.
 PERMISSIONS = "brain.permissions"
 ENTRY_POINT_ALLOWED = ("permissions", "testing")
 # The names that decide, or stand for a decision, per module.
@@ -2027,8 +2029,33 @@ def bound_dotted(node: ast.expr, bound: dict[str, str]) -> str | None:
 
 def forbidden_import(name: str) -> bool:
     module, _, attribute = name.rpartition(".")
-    names = FORBIDDEN.get(module)
-    return names is not None and (attribute in names or attribute == "*")
+    return under(module, PERMISSIONS) and (attribute in FORBIDDEN_ATTRIBUTES or attribute == "*")
+
+
+def resolved_target(node: ast.Call, literal: str, package: str) -> str | None:
+    """The absolute module a dynamic import's literal stands for; None when it cannot be read.
+    A leading dot is relative to the ``package`` argument of ``import_module``. A ``level`` above 0
+    is ``__import__``'s, relative to ``package`` (the caller's own) when its globals are
+    ``globals()``."""
+    keywords = {k.arg: k.value for k in node.keywords}
+    level = node.args[4] if len(node.args) > 4 else keywords.get("level")
+    if level is not None and not (isinstance(level, ast.Constant) and level.value == 0):
+        given = node.args[1] if len(node.args) > 1 else keywords.get("globals")
+        own = (
+            isinstance(given, ast.Call)
+            and isinstance(given.func, ast.Name)
+            and given.func.id == "globals"
+        )
+        if own and isinstance(level, ast.Constant) and type(level.value) is int:
+            return resolve_from(package, level.value, literal or None)
+        return None
+    if not literal.startswith("."):
+        return literal
+    anchor = node.args[1] if len(node.args) > 1 else keywords.get("package")
+    if not isinstance(anchor, ast.Constant) or not isinstance(anchor.value, str):
+        return None
+    rest = literal.lstrip(".")
+    return resolve_from(anchor.value, len(literal) - len(rest), rest or None)
 
 
 def check_search_entry_points(root: Path) -> list[Violation]:
@@ -2053,6 +2080,8 @@ def check_search_entry_points(root: Path) -> list[Violation]:
                     add(node.lineno, f"uses {base}.{node.attr}")
             elif isinstance(node, ast.Call):
                 is_dynamic, literal = dynamic_target(node, aliases)
+                if literal is not None:
+                    literal = resolved_target(node, literal, package)
                 if is_dynamic and (literal is None or under(literal, PERMISSIONS)):
                     add(node.lineno, f"dynamic import of {literal or 'a computed name'}")
                 elif (
@@ -6318,6 +6347,36 @@ FLAGGED = {
     "dynamic computed import": (
         "import importlib\n\ndef load(name):\n    return importlib.import_module(name)\n"
     ),
+    # M12-60: a name the module only imports itself, and a relative literal.
+    "name another module imports": (
+        "from brain.permissions.evaluator import invisible, key_for, Decision\n"
+    ),
+    "name from the package": "from brain.permissions import decide\n",
+    "relative name another module imports": "from ..permissions.evaluator import key_for\n",
+    "star of another module": "from brain.permissions.views import *\n",
+    "relative dynamic": (
+        "from importlib import import_module\n\n"
+        "m = import_module('.evaluator', 'brain.permissions')\n"
+    ),
+    "relative dynamic keywords": (
+        "import importlib\n\n"
+        "m = importlib.import_module(name='.evaluator', package='brain.permissions')\n"
+    ),
+    "relative dynamic aliased": (
+        "from importlib import import_module as im\n\nm = im('.permissions', 'brain')\n"
+    ),
+    "relative dynamic two dots": (
+        "import importlib\n\nm = importlib.import_module('..permissions', 'brain.search')\n"
+    ),
+    "relative dynamic computed package": (
+        "import importlib\n\nm = importlib.import_module('.evaluator', __package__)\n"
+    ),
+    "relative dunder import": "m = __import__('permissions', globals(), None, ['views'], 2)\n",
+    "relative dunder import keywords": (
+        "m = __import__('permissions.evaluator', globals=globals(), level=2)\n"
+    ),
+    "relative dunder import computed globals": "m = __import__('x', scope, None, [], 1)\n",
+    "relative dunder import computed level": "m = __import__('x', globals(), level=depth)\n",
 }
 
 ALLOWED = {
@@ -6345,6 +6404,17 @@ ALLOWED = {
     "own attribute of the same name": (
         "class Search:\n    def visible(self):\n        return self.matches\n"
     ),
+    "permitted names of the deciding modules": (
+        "from brain.permissions.evaluator import user_entitlement as entitled\n"
+        "from brain.permissions.permission_policy import Freshness\n"
+    ),
+    "relative dynamic of another package": (
+        "import importlib\n\nm = importlib.import_module('.db', 'brain.core')\n"
+    ),
+    "relative dunder import of another package": (
+        "m = __import__('core.db', globals(), None, [], 2)\n"
+    ),
+    "absolute dunder import with level 0": "m = __import__('json', None, None, [], 0)\n",
 }
 
 
@@ -6432,7 +6502,7 @@ def test_a_forbidden_name_is_refused_on_any_permissions_module(
     for module in (*FORBIDDEN, "brain.permissions.views"):
         for name in sorted(FORBIDDEN_ATTRIBUTES - FORBIDDEN.get(module, frozenset())):
             forms = import_forms(module, name)
-            for form in ("attribute", "getattr"):
+            for form in ("import", "import aliased", "attribute", "getattr"):
                 cases[f"{module} {name} {form}"] = forms[form]
     refused(tmp_path, package, cases)
 
