@@ -45,6 +45,7 @@ IO_ALLOWED: dict[str, tuple[str, ...]] = {
     ),
     "extraction_store.py": ("psycopg",),
     "extraction_stalls.py": ("psycopg",),
+    "extraction_purge.py": ("psycopg",),  # M12-29: it deletes records, never a blob
     # M07-4: the one module that talks to the Tika service.
     "tika_extractor.py": ("httpx", "logging", "brain.core.library_logs.quiet_library_logs"),
     "records.py": (
@@ -302,6 +303,9 @@ def test_the_failure_names_the_line(tmp_path: Path) -> None:
         ("records.py", "from brain.core.content_store import hash_bytes\n", True),
         ("records.py", "from brain.core.engine_env import Env\n", False),
         ("extraction_store.py", "import os\n", False),
+        ("extraction_purge.py", "import psycopg\n", True),
+        ("extraction_purge.py", "from brain.core.content_store import ContentStore\n", False),
+        ("extraction_purge.py", "from brain.permissions import evaluator\n", False),
     ],
 )
 def test_each_io_module_has_its_own_allowance(

@@ -103,8 +103,14 @@ BRAIN_UID=$(id -u) docker compose up -d --wait && curl -fsS localhost:8000/ready
 Blobs (the copies of what sources hold) are stored content-addressed in an S3-compatible bucket (`brain.core.content_store`,
 adapter `brain.core.s3_content_store`, in-memory `brain.testing.fake_content_store`). The object key is `sha256/<aa>/<hash>`
 (lower-case hex SHA-256 of the bytes), so a blob never changes, and `content_objects` (migration `0004`) has one row per blob.
-`ContentStore` has `put`, `get`, `exists` and `delete`; `get` checks the hash of what it read. Nothing calls `delete` yet:
-purging is an owner retention decision (spec D13).
+`ContentStore` has `put`, `get`, `exists` and `delete`; `get` checks the hash of what it read. Only the purge of
+unused blobs calls `delete` (`brain.core.content_purge`, M12-29), and no command or process runs that purge yet: purging is an owner
+retention decision (spec D13).
+
+`content_objects.stored_at` is the time of the last `put` (since migration `0024`). A `put` sets it on an existing row and commits,
+writes the object, then inserts the row or sets it again. The purge deletes a blob only when no revision and no extraction record
+refers to it and its `stored_at` is at least 24 hours old, holding the ledger row's lock from the check to the commit, so a `put` of
+the same bytes either makes the blob too young or waits and writes it again. A `delete` is one request and is not sent again.
 
 Settings: `BRAIN_CONTENT_STORE_ENDPOINT` (default `http://127.0.0.1:8333`; Compose sets `http://s3:8333`), `BRAIN_CONTENT_STORE_BUCKET`
 (default `brain-content`) and `BRAIN_CONTENT_STORE_REGION` (default `us-east-1`). The credentials are only the secret files

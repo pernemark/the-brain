@@ -8,7 +8,11 @@ backdoors (to count objects, and to damage one behind the store's back).
 
 from __future__ import annotations
 
-from brain.core.content_ledger import ConnectionProvider, forget, record
+from typing import Any
+
+import psycopg
+
+from brain.core.content_ledger import ConnectionProvider, forget, record, touch
 from brain.core.content_store import (
     BlobNotFound,
     BlobRef,
@@ -30,7 +34,8 @@ class FakeContentStore:
 
     async def put(self, data: bytes, media_type: str) -> BlobRef:
         ref = blob_ref(data, media_type)
-        self._objects[object_key(ref.content_hash)] = data
+        await touch(self._connect, ref.content_hash)
+        await self._write(object_key(ref.content_hash), data)
         await record(self._connect, ref)
         return ref
 
@@ -45,10 +50,20 @@ class FakeContentStore:
     async def exists(self, content_hash: str) -> bool:
         return object_key(content_hash) in self._objects
 
-    async def delete(self, content_hash: str) -> None:
+    async def delete(
+        self, content_hash: str, conn: psycopg.AsyncConnection[Any] | None = None
+    ) -> None:
         validate_hash(content_hash)
-        self._objects.pop(object_key(content_hash), None)
-        await forget(self._connect, content_hash)
+        await self._remove(object_key(content_hash))
+        await forget(self._connect, content_hash, conn)
+
+    async def _write(self, key: str, data: bytes) -> None:
+        """The object request of ``put``: a test overrides it to stop there."""
+        self._objects[key] = data
+
+    async def _remove(self, key: str) -> None:
+        """The object request of ``delete``: a test overrides it to stop there."""
+        self._objects.pop(key, None)
 
     def keys(self, content_hash: str) -> list[str]:
         """Test backdoor: the object keys held for this hash (at most one)."""

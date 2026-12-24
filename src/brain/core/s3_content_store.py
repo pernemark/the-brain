@@ -20,11 +20,12 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import boto3
+import psycopg
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from brain.config import MissingSecret, Settings, read_secret
-from brain.core.content_ledger import ConnectionProvider, forget, record
+from brain.core.content_ledger import ConnectionProvider, forget, record, touch
 from brain.core.content_store import (
     BlobNotFound,
     BlobRef,
@@ -52,8 +53,10 @@ def _quiet_client_logs() -> None:
             logger.setLevel(logging.WARNING)
 
 
-def _build_client(settings: Settings, *, attempts: int, timeout: float) -> Any:
-    """A client with credentials from the secret files; ``MissingSecret`` names the file only."""
+def _build_client(settings: Settings, *, requests: int, timeout: float) -> Any:
+    """A client with credentials from the secret files; ``MissingSecret`` names the file only.
+
+    ``requests``: how often one call may be sent, the first time included."""
     access_key = read_secret(ACCESS_KEY_SECRET, settings).get_secret_value()
     secret_key = read_secret(SECRET_KEY_SECRET, settings).get_secret_value()
     _quiet_client_logs()
@@ -67,7 +70,7 @@ def _build_client(settings: Settings, *, attempts: int, timeout: float) -> Any:
             s3={"addressing_style": "path"},
             request_checksum_calculation="when_required",
             response_checksum_validation="when_required",
-            retries={"max_attempts": attempts, "mode": "standard"},
+            retries={"total_max_attempts": requests, "mode": "standard"},
             connect_timeout=timeout,
             read_timeout=max(timeout, 10.0),
             user_agent_extra="brain",
@@ -89,11 +92,33 @@ async def _in_thread[T](operation: Callable[[], T]) -> T:
         raise ContentStoreUnavailable from None
 
 
+async def _to_its_end(operation: Callable[[], object]) -> None:
+    """``_in_thread``, but a cancelled caller waits for the thread before the cancellation goes on:
+    the request can then not land after the caller's transaction has ended."""
+    # A plain future, not a task: a loop that shuts down cancels its tasks, and this must not end.
+    running = asyncio.get_running_loop().run_in_executor(None, operation)
+    cancelled: asyncio.CancelledError | None = None
+    while not running.done():
+        try:
+            await asyncio.wait({running})  # cancelling this wait leaves `running` alone
+        except asyncio.CancelledError as error:
+            cancelled = error
+    failure = running.exception()  # retrieved also when the caller gets the cancellation
+    if cancelled is not None:
+        raise cancelled
+    if isinstance(failure, (BotoCoreError, ClientError, OSError)):
+        raise ContentStoreUnavailable from None
+    if failure is not None:
+        raise failure
+
+
 class S3ContentStore:
     """A ``ContentStore`` on an S3-compatible bucket, with its ledger in PostgreSQL."""
 
     def __init__(self, settings: Settings, connect: ConnectionProvider) -> None:
-        self._client = _build_client(settings, attempts=3, timeout=5.0)
+        self._client = _build_client(settings, requests=4, timeout=5.0)
+        # A delete sent again could succeed while its first request has yet to land (M12-29).
+        self._delete_client = _build_client(settings, requests=1, timeout=5.0)
         self._bucket = settings.content_store_bucket
         self._region = settings.content_store_region
         self._connect = connect
@@ -125,6 +150,7 @@ class S3ContentStore:
     async def put(self, data: bytes, media_type: str) -> BlobRef:
         ref = blob_ref(data, media_type)
         key = object_key(ref.content_hash)
+        await touch(self._connect, ref.content_hash)  # before the object: see `content_store`
         # Always written: the same key and the same bytes, so one object and no change, and a
         # damaged copy is replaced. The media type lives in the ledger, not in the object.
         await _in_thread(lambda: self._client.put_object(Bucket=self._bucket, Key=key, Body=data))
@@ -165,16 +191,18 @@ class S3ContentStore:
 
         return await _in_thread(run)
 
-    async def delete(self, content_hash: str) -> None:
+    async def delete(
+        self, content_hash: str, conn: psycopg.AsyncConnection[Any] | None = None
+    ) -> None:
         validate_hash(content_hash)
         key = object_key(content_hash)
-        await _in_thread(lambda: self._client.delete_object(Bucket=self._bucket, Key=key))
-        await forget(self._connect, content_hash)
+        await _to_its_end(lambda: self._delete_client.delete_object(Bucket=self._bucket, Key=key))
+        await forget(self._connect, content_hash, conn)
 
 
 async def ping(settings: Settings) -> bool:
     """A fresh client and one ``HeadBucket``. Raises ``ContentStoreUnavailable``."""
-    client = _build_client(settings, attempts=1, timeout=CHECK_TIMEOUT_SECONDS)
+    client = _build_client(settings, requests=2, timeout=CHECK_TIMEOUT_SECONDS)
     bucket = settings.content_store_bucket
     try:
         async with asyncio.timeout(CHECK_TIMEOUT_SECONDS + 1):

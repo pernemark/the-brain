@@ -5,6 +5,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -34,6 +35,17 @@ def no_database() -> Any:
 
 
 @asynccontextmanager
+async def silent_database() -> AsyncIterator[Any]:
+    """A ``ConnectionProvider`` whose statements do nothing, for a test of the store alone."""
+
+    class Silent:
+        async def execute(self, *_: object) -> None:
+            return None
+
+    yield Silent()
+
+
+@asynccontextmanager
 async def broken_database() -> AsyncIterator[psycopg.AsyncConnection[Any]]:
     """A ``ConnectionProvider`` whose database is down."""
     raise RuntimeError("ledger down")
@@ -49,6 +61,15 @@ async def ledger_rows(url: str, content_hash: str) -> list[tuple[Any, ...]]:
         )
         rows: list[tuple[Any, ...]] = await cursor.fetchall()
         return rows
+
+
+async def set_age(url: str, content_hash: str, age: timedelta) -> None:
+    """Move the blob's stored time back: it was last put ``age`` ago, by the database's clock."""
+    async with provider(url)() as conn:
+        await conn.execute(
+            "UPDATE content_objects SET stored_at = now() - %s WHERE content_hash = %s",
+            (age, content_hash),
+        )
 
 
 def write_secrets(directory: Path, access_key: str, secret_key: str) -> Path:

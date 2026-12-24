@@ -7,10 +7,13 @@ objects of different tests never meet.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 from collections.abc import AsyncIterator
+from datetime import timedelta
 
+import psycopg
 import pytest
 
 from brain.core.content_store import (
@@ -22,7 +25,7 @@ from brain.core.content_store import (
 from brain.core.s3_content_store import S3ContentStore
 from brain.testing.fake_content_store import FakeContentStore
 from tests.core.conftest import S3Env
-from tests.core.content_store_support import Backdoor, ledger_rows, provider
+from tests.core.content_store_support import Backdoor, ledger_rows, provider, set_age
 
 pytestmark = pytest.mark.anyio
 
@@ -99,6 +102,34 @@ async def test_second_put_with_another_media_type_keeps_the_first_row(harness: H
     assert second.media_type == "text/markdown; charset=utf-8"
     rows = await ledger_rows(harness.url, first.content_hash)
     assert [(row[1], row[2]) for row in rows] == [(len(data), "text/plain")]
+
+
+async def test_a_second_put_moves_stored_at_and_nothing_else(harness: Harness) -> None:
+    data = fresh()
+    ref = await harness.store.put(data, "text/plain")
+    await set_age(harness.url, ref.content_hash, timedelta(days=9))
+    (before,) = await ledger_rows(harness.url, ref.content_hash)
+    await harness.store.put(data, "text/markdown")
+    (after,) = await ledger_rows(harness.url, ref.content_hash)
+    assert after[:3] == before[:3] == (ref.content_hash, len(data), "text/plain")
+    assert timedelta(days=8, hours=23) < after[3] - before[3] < timedelta(days=9, hours=1)
+
+
+async def test_delete_on_a_connection_is_part_of_its_transaction(harness: Harness) -> None:
+    """The caller may hold the row's lock, and a rollback keeps the row: the object is gone."""
+    ref = await harness.store.put(fresh(), "text/plain")
+    async with asyncio.timeout(30), provider(harness.url)() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                "SELECT 1 FROM content_objects WHERE content_hash = %s FOR UPDATE",
+                (ref.content_hash,),
+            )
+            await harness.store.delete(ref.content_hash, conn)
+            raise psycopg.Rollback
+        assert harness.backdoor.keys(ref.content_hash) == []
+        assert len(await ledger_rows(harness.url, ref.content_hash)) == 1
+        await harness.store.delete(ref.content_hash, conn)
+    assert await ledger_rows(harness.url, ref.content_hash) == []
 
 
 async def test_empty_and_large_blobs(harness: Harness) -> None:
