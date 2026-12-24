@@ -472,7 +472,9 @@ connection of its own. With `D` directories from the share root to the file's ow
 therefore follows the round trip to the server.
 
 Files a day's window (24 h, the default) covers, one reconcile after another, extrapolated from the elapsed time of each
-series **as measured under that load** (on the amendment of `docs/work/M12-52.md`, the fastest run is the better guess):
+series **as measured under that load** (on the amendment of `docs/work/M12-52.md`, the fastest run is the better guess).
+Each figure errs in a known way: against the load the file counts are too low (a quiet machine covers more), and against
+real files they are too high and the request counts too low (every file is read, and a larger one costs more).
 
 | added to each answer | `D` | files measured | runs | median run | fastest run |
 |---|---|---|---|---|---|
