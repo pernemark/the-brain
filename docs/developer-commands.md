@@ -1305,6 +1305,8 @@ built by hand from some other string is not checked, so take the URL from `servi
 | `BRAIN_TEST_OPENSEARCH_SECURE_USERNAME` | Its user (`admin`) |
 | `BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE` | Path of a file holding that user's password; the password itself is never in a variable |
 
+Tests of `tests/connectors/files/` that need known evidence fail with one message when the suite runs as the kernel's overflow user or group (65534, `nobody`), which never becomes a principal; use another unprivileged user.
+
 Agent framework:
 
 ```bash

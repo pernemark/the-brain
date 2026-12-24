@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 import anyio
 import pytest
@@ -81,6 +81,8 @@ class ShareUnderTest:
     node_key: Callable[[NodeAccess | NtNodeAccess], object]
     root_chain: Callable[[], tuple[object, ...]]
     operations: Callable[[], int]  # requests (SMB) or system calls (local) made so far
+    # What stays of a ``node_key`` above the root when other processes make files there
+    above_key: Callable[[Any], object] = lambda key: key
     links_listed: bool = True
     fifo_kinds: frozenset[str] = frozenset({"special"})
     fifo_refusals: tuple[type[BackendError], ...] = (Vanished,)
@@ -408,16 +410,12 @@ class BackendConformance:
         self, share: ShareUnderTest
     ) -> None:
         async with share.open() as backend:
-            for _ in range(20):  # compared only when no other process changed a directory above
-                chain = share.root_chain()
-                nodes = (await backend.root_access()).nodes
-                if share.root_chain() == chain:
-                    break
-            else:
-                pytest.fail("the directories above the root never stood still")
+            nodes = (await backend.root_access()).nodes
         assert nodes
         assert all(n.kind == "directory" for n in nodes)
-        assert tuple(share.node_key(n) for n in nodes) == chain
+        found, chain = [share.node_key(n) for n in nodes], share.root_chain()
+        assert found[-1] == chain[-1]  # the root itself, its change time included
+        assert [share.above_key(k) for k in found] == [share.above_key(k) for k in chain]
 
     async def test_root_access_releases_every_handle(self, share: ShareUnderTest) -> None:
         before = share.handles()
@@ -527,23 +525,13 @@ class AccessConformance(BackendConformance):
         share.writer.chmod("a/b/f", 0o640)
         file_id = (await _entries(share, ("a", "b")))["f"].file_id
         async with share.open() as backend:
-            for _ in range(20):
-                # Other processes write in the directories above the test's own (``/tmp``), which
-                # moves their change times: compare only a call they stood still around.
-                above = share.above()
-                access = posix(await backend.access(("a", "b", "f"), file_id))
-                if share.above() == above:
-                    break
-            else:
-                pytest.fail("the directories above the root never stood still")
-        expected = (
-            *above,
-            share.facts(""),
-            share.facts("a"),
-            share.facts("a/b"),
-            share.facts("a/b/f"),
-        )
-        assert tuple(facts_of(n) for n in access.nodes) == expected
+            access = posix(await backend.access(("a", "b", "f"), file_id))
+        found = [facts_of(n) for n in access.nodes]
+        above = share.above()
+        # Other processes write in the directories above the root (``/tmp``), which moves their
+        # change times and no other fact (``docs/work/M04-23.md`` decision 5).
+        assert [f[:-1] for f in found[:-4]] == [f[:-1] for f in above]
+        assert found[-4:] == [share.facts(p) for p in ("", "a", "a/b", "a/b/f")]
         assert access.nodes[0].kind == "directory"
         assert access.nodes[-1].kind == "file"
         assert access.nodes[-1].mode == 0o640

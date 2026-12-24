@@ -135,6 +135,7 @@ async def _unknown(src: Source, ref: ItemRef) -> None:
 async def test_without_a_fault_the_acl_is_read(
     tree: tuple[Path, ItemRef], faulty: FaultyOs
 ) -> None:
+    support.needs_known_evidence()
     root, ref = tree
     found = await _access(_src(root), ref)
     assert found.nodes[-1].acl is not None
@@ -168,6 +169,7 @@ async def test_no_such_acl(tree: tuple[Path, ItemRef], faulty: FaultyOs, name: s
 
 @pytest.mark.parametrize("name", NONE_CODES)
 async def test_no_attribute_names(tree: tuple[Path, ItemRef], faulty: FaultyOs, name: str) -> None:
+    support.needs_known_evidence()
     root, ref = tree
     faulty.failing = ("listxattr", NONE_CODES[name])
     found = await _access(_src(root), ref)
@@ -200,6 +202,7 @@ async def test_a_fact_changed_between_the_two_fstats(
 
 
 async def test_unchanged_fstats_give_evidence(tree: tuple[Path, ItemRef], faulty: FaultyOs) -> None:
+    support.needs_known_evidence()
     root, ref = tree
     faulty.change = ("st_mode", lambda v: v)
     await _access(_src(root), ref)

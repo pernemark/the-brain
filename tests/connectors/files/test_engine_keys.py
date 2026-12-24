@@ -47,6 +47,7 @@ async def test_a_directory_closed_opened_closed(
     engine_url: str, open_root: Path, monkeypatch: pytest.MonkeyPatch, closed: int
 ) -> None:
     """(a): after the third sync the file's evidence is the closed one again."""
+    support.needs_known_evidence()
     root = open_root
     path = _tree(root)
     ext = file_id(path)
@@ -84,6 +85,7 @@ async def test_evidence_unknown_known_unknown(
     engine_url: str, open_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """(b): a seam gives regular files another access-control mechanism while ``untrusted``."""
+    support.needs_known_evidence()
     root = open_root
     path = _tree(root)
     ext = file_id(path)

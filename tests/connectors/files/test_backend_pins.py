@@ -45,6 +45,8 @@ async def test_an_access_error_in_the_walk_is_unknown_evidence(
 ) -> None:
     """The file is reported with a new key, never left out as vanished."""
     backend, root, src = share
+    if backend is local_backend.LocalBackend:  # an SMB share's evidence knows no user of this host
+        support.needs_known_evidence()
     HostWriter(root).file("f", b"synthetic")
     (first,) = (await support.full_pass(src))[0]
 

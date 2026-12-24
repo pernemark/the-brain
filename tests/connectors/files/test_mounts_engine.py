@@ -15,7 +15,7 @@ from brain.testing import services
 from brain.testing.postgres import temporary_database
 from tests.connectors.files.engine_rig import files_rig, kinds
 from tests.connectors.files.mount_seam import OTHER_IDS, OTHER_NAMES, MountSeam
-from tests.connectors.files.support import file_id, umask_zero, write
+from tests.connectors.files.support import file_id, needs_known_evidence, umask_zero, write
 from tests.core.engine_support import Rig
 
 pytestmark = pytest.mark.anyio
@@ -59,6 +59,7 @@ async def test_nothing_below_another_mount_becomes_an_item(
 async def test_a_known_file_then_another_mount(
     engine_url: str, open_root: Path, monkeypatch: pytest.MonkeyPatch, other: int | None
 ) -> None:
+    needs_known_evidence()
     with umask_zero():
         path = write(open_root, "f.txt", b"synthetic")
         path.chmod(0o644)

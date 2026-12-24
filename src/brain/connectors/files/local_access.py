@@ -12,9 +12,12 @@ Every node is read on its own descriptor, never by path:
 3. per node (:func:`read_node`): ``fstat``; the attribute names and the
    ``system.posix_acl_access`` value through ``/proc/self/fd/<n>`` of that descriptor with
    ``follow_symlinks=True`` (the magic link resolves to the descriptor's own file); ``fstat``
-   again, a changed ``ctime``, mode, owner or group being :class:`Vanished`; the mount id from the
-   descriptor's own ``fdinfo`` (once per node; for a node below the root, the read that step 2
-   compared with the root's, ``docs/work/M04-21.md``);
+   again, a changed device, inode, mode, owner or group being :class:`Vanished`, and for a file a
+   changed ``ctime`` too. A directory's ``ctime`` also moves with every entry made or removed in
+   it, so a directory of which only that moved is read again, at most :data:`MAX_READS` times
+   (``docs/work/M04-23.md`` decisions 1 and 2); then the mount id from the descriptor's own
+   ``fdinfo`` (once per node, however often it is read; for a node below the root, the read that
+   step 2 compared with the root's, ``docs/work/M04-21.md``);
 4. the M04-6 re-lookup of every segment from the root descriptor, then the chain from ``/``
    opened again component-wise, each ``(st_dev, st_ino)`` equal to the one read (else
    :class:`Vanished`);
@@ -31,7 +34,7 @@ from __future__ import annotations
 import errno
 import os
 import stat
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from brain.connectors.files import local_proc
 from brain.connectors.files.backend import (
@@ -58,6 +61,7 @@ ACL_ATTRIBUTE = "system.posix_acl_access"
 # Decision 5: attributes of an access-control mechanism the evidence does not model.
 OTHER_MECHANISMS = frozenset({"system.nfs4_acl", "system.richacl", "security.NTACL", "user.NTACL"})
 MAX_ACL_BYTES = 65536
+MAX_READS = 4  # of one directory in one call, without a pause between them
 _NONE = (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP)
 _DENIED = (errno.EACCES, errno.EPERM)
 
@@ -95,24 +99,26 @@ def get_attribute(link: str) -> bytes | None:
     return None
 
 
-def _facts(status: os.stat_result) -> tuple[int, ...]:
-    return (
-        status.st_dev,
-        status.st_ino,
-        status.st_mode,
-        status.st_uid,
-        status.st_gid,
-        status.st_ctime_ns,
-    )
+def _lasting(status: os.stat_result) -> tuple[int, ...]:
+    """The facts another entry's activity in a directory does not move: all but ``ctime``."""
+    return (status.st_dev, status.st_ino, status.st_mode, status.st_uid, status.st_gid)
 
 
-def _same(before: os.stat_result, after: os.stat_result) -> bool:
-    return _facts(before) == _facts(after)
+@dataclass(frozen=True)
+class _Reading:
+    """One read of a node: ``fstat``, the attribute names, the ACL value, ``fstat`` (the last one
+    is ``status``). Its two ``fstat`` agree on every lasting fact."""
+
+    status: os.stat_result
+    acl: bytes | None
+    other_mechanism: bool
+    still: bool  # the two agree on ``ctime`` too
+
+    def facts(self) -> tuple[tuple[int, ...], bytes | None, bool]:
+        return _lasting(self.status), self.acl, self.other_mechanism
 
 
-def read_node(fd: int, kind: str) -> tuple[NodeAccess, os.stat_result]:
-    """The facts of the node open as ``fd`` (a directory or a regular file, as ``kind`` says), its
-    mount id left unknown: the caller sets it, from the one read of the descriptor's ``fdinfo``."""
+def _read_once(fd: int, kind: str) -> _Reading:
     before = syscall(os.fstat, fd)
     wanted = stat.S_ISDIR if kind == "directory" else stat.S_ISREG
     if kind not in ("directory", "file") or not wanted(before.st_mode):
@@ -123,19 +129,52 @@ def read_node(fd: int, kind: str) -> tuple[NodeAccess, os.stat_result]:
     if acl is not None and len(acl) > MAX_ACL_BYTES:
         raise TooLarge
     after = syscall(os.fstat, fd)
-    if not _same(before, after):
+    if _lasting(before) != _lasting(after):
         raise Vanished  # changed while it was read
+    other_mechanism = any(name in OTHER_MECHANISMS for name in names)
+    return _Reading(after, acl, other_mechanism, before.st_ctime_ns == after.st_ctime_ns)
+
+
+def _read_settled(fd: int, kind: str) -> _Reading:
+    """The read of the node that counts (``docs/work/M04-23.md`` decisions 1, 2 and 4).
+
+    A read during which the ``ctime`` stood still counts. For a file any other is
+    :class:`Vanished`. For a directory, a read during which only the ``ctime`` moved counts when the
+    read before it gave the same facts: an ACL may change under the same mode bits, and the moved
+    ``ctime`` is then the only sign of it. So the ACL returned was in force when it was read, in
+    this call, with the mode, owner and group returned; a change after that moment, as one after
+    the call, is seen by the next pass. When no read counts, the error is
+    :class:`BackendFailure`: the evidence is unknown, never what it was before.
+    """
+    previous: _Reading | None = None
+    for _ in range(MAX_READS):
+        reading = _read_once(fd, kind)
+        if reading.still:
+            return reading
+        if kind != "directory":
+            raise Vanished
+        if previous is not None and previous.facts() == reading.facts():
+            return reading
+        previous = reading
+    raise BackendFailure
+
+
+def read_node(fd: int, kind: str) -> tuple[NodeAccess, os.stat_result]:
+    """The facts of the node open as ``fd`` (a directory or a regular file, as ``kind`` says), its
+    mount id left unknown: the caller sets it, from the one read of the descriptor's ``fdinfo``."""
+    reading = _read_settled(fd, kind)
+    status = reading.status
     node = NodeAccess(
         kind="file" if kind == "file" else "directory",
-        uid=after.st_uid,
-        gid=after.st_gid,
-        mode=after.st_mode & 0o777,
-        ctime_ns=after.st_ctime_ns,
-        acl=acl,
-        other_mechanism=any(name in OTHER_MECHANISMS for name in names),
+        uid=status.st_uid,
+        gid=status.st_gid,
+        mode=status.st_mode & 0o777,
+        ctime_ns=status.st_ctime_ns,
+        acl=reading.acl,
+        other_mechanism=reading.other_mechanism,
         mount_id=None,
     )
-    return node, after
+    return node, status
 
 
 def _on_root_mount(node: NodeAccess, volume: Volume) -> NodeAccess:

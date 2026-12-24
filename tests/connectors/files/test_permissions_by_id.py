@@ -58,6 +58,7 @@ async def _unknown(src: Source, ref: ItemRef, recorder: OsRecorder) -> None:
 
 
 async def test_a_live_known_item_gives_its_files_evidence(root: Path) -> None:
+    support.needs_known_evidence()
     write(root, "d/f.txt")
     src = _src(root)
     item_id = file_id(root / "d" / "f.txt")

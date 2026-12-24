@@ -86,6 +86,7 @@ def _subjects() -> list[model.Subject]:
 
 @pytest.mark.parametrize("outer_mode", [0o700, 0o711])
 async def test_ancestors_above_the_root(tmp_path: Path, outer_mode: int) -> None:
+    support.needs_known_evidence()
     with umask_zero():
         outer = tmp_path.resolve() / "outer"
         outer.mkdir(0o755)

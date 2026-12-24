@@ -150,6 +150,7 @@ HOST = "share.test"
 
 
 async def test_permissions_success_closes_everything(root: Path) -> None:
+    support.needs_known_evidence()
     write(root, "a/b/c.txt", b"content")
     src = support.source(root, principal_host=HOST)
     ref = ItemRef(file_id(root / "a" / "b" / "c.txt"), "a/b/c.txt")
