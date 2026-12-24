@@ -119,8 +119,11 @@ async def test_a_full_access_is_contained(root: Path, recorder: OsRecorder) -> N
     assert fixed == sorted(PROC_FILES)  # each fixed file exactly once
     fdinfo = [int(path[len(FDINFO) :]) for path in proc if path.startswith(FDINFO)]
     listed = [fd for call, fd in recorder.attributes if call == "listxattr"]
-    assert len(fdinfo) == len(found.nodes) == len(listed)
-    assert fdinfo == listed  # each node's own descriptor, in node order
+    assert len(fdinfo) == len(found.nodes)
+    assert fdinfo == list(dict.fromkeys(listed))  # each node's own descriptor, in node order
+    # A directory another process writes in is read again (``docs/work/M04-23.md`` decision 1).
+    assert all(1 <= listed.count(fd) <= local_access.MAX_READS for fd in fdinfo)
+    assert listed.count(fdinfo[-1]) == 1  # the file
     assert len(set(fdinfo)) == len(fdinfo)
     # ``/``, every directory above the root, the root, a, b and the file
     assert len(found.nodes) == len(root.parts) + 2 + 1
@@ -148,6 +151,7 @@ async def test_mountinfo_read_last_with_nodes_open(root: Path, recorder: OsRecor
 async def test_the_mountinfo_read_after_the_fdinfo_reads_is_used(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    support.needs_known_evidence()
     ref = _tree(root)
     real = local_proc.mountinfo()
     assert real is not None
@@ -287,6 +291,7 @@ async def test_a_file_swapped_after_its_open(
 async def test_an_acl_changed_between_the_two_fstats(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    support.needs_known_evidence()
     file = write(root, "f.txt", b"inside")
     set_acl(file, acl(6, 4, 0, mask=4, groups=[(5001, 4)]))
     ref = ItemRef(file_id(file), "f.txt")
@@ -321,6 +326,7 @@ async def test_a_directory_moved_out_of_the_root_after_the_reads(
 async def test_an_ancestor_exchanged_after_the_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    support.needs_known_evidence()
     parent = tmp_path / "parent"
     root = parent / "share"
     file = write(root, "f.txt", b"inside")

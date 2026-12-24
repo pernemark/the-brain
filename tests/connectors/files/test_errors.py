@@ -217,6 +217,7 @@ def _granting(owner: int) -> bytes:
 async def test_every_unknown_permissions_path_is_clean(
     root: Path, records: Records, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    support.needs_known_evidence()
     if not acl_supported(root):
         pytest.skip("the test directory's filesystem stores no POSIX ACL")
     root.chmod(0o755)

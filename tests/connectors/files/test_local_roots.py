@@ -181,11 +181,13 @@ async def _lists(src: Source, root: Path) -> None:
 
 
 async def test_a_root_equal_to_an_allowed_root_works(tmp_path: Path) -> None:
+    support.needs_known_evidence()
     root = _share(tmp_path)
     await _lists(_src(root, local_roots_for(root)), root)
 
 
 async def test_a_root_under_an_allowed_root_works(tmp_path: Path) -> None:
+    support.needs_known_evidence()
     root = _share(tmp_path / "deeper" / "still")
     await _lists(_src(root, local_roots_for(tmp_path.resolve())), root)
 
@@ -193,6 +195,7 @@ async def test_a_root_under_an_allowed_root_works(tmp_path: Path) -> None:
 async def test_a_refusal_is_checked_on_every_call(tmp_path: Path) -> None:
     """The view is read on every contract call: the same configuration with another view is
     refused, and with the allowing one works again (nothing is cached)."""
+    support.needs_known_evidence()
     root = _share(tmp_path)
     allowed = _src(root, local_roots_for(root))
     await _lists(allowed, root)

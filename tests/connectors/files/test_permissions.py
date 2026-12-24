@@ -73,6 +73,7 @@ def _ref(root: Path, rel: str) -> ItemRef:
 
 
 async def test_no_evidence_without_io(root: Path, recorder: OsRecorder) -> None:
+    support.needs_known_evidence()
     readable = write(root, "readable.txt")
     world = write(root, "world.txt")
     world.chmod(0o644)
@@ -160,6 +161,7 @@ def tree(root: Path) -> Path:
 
 
 async def test_the_fixture_tree(tree: Path) -> None:
+    support.needs_known_evidence()
     uid, gid = _ids(tree / "open/f644")
     me, group, everyone = f"fs:uid/{HOST}/{uid}", f"fs:gid/{HOST}/{gid}", f"fs:other/{HOST}"
     src = _src(tree)
@@ -202,6 +204,7 @@ async def test_a_directory_without_search(tree: Path) -> None:
 
 
 async def test_targets_that_are_not_one_regular_file(root: Path, outside: Path) -> None:
+    support.needs_known_evidence()
     write(root, "f.txt")
     os.symlink(root / "f.txt", root / "link")
     os.mkfifo(root / "pipe")
@@ -217,6 +220,7 @@ async def test_targets_that_are_not_one_regular_file(root: Path, outside: Path) 
 
 
 async def test_discover_changes_and_fetch_refs(root: Path) -> None:
+    support.needs_known_evidence()
     write(root, "d/a.txt").chmod(0o640)
     src = _src(root)
     discovered = [i.ref for i in (await support.discover(src)).items]
@@ -237,6 +241,7 @@ async def test_a_rename_after_discover_is_unknown(root: Path) -> None:
 
 
 async def test_an_acl_change_after_discover_gives_the_new_evidence(root: Path) -> None:
+    support.needs_known_evidence()
     if not acl_supported(root):
         pytest.fail("the test filesystem stores no POSIX ACLs")
     path = write(root, "f.txt")
@@ -255,6 +260,7 @@ async def test_an_acl_change_after_discover_gives_the_new_evidence(root: Path) -
 async def test_read_at_is_after_the_backend_call(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    support.needs_known_evidence()
     write(root, "f.txt")
     src = _src(root)
     done: list[datetime] = []
@@ -301,6 +307,7 @@ def _granting(root: Path) -> tuple[Source, ItemRef]:
 
 
 async def test_a_shifted_uid_map(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    support.needs_known_evidence()
     src, ref = _granting(root)
     await _evidence(src, ref)
     monkeypatch.setattr(local_proc, "uid_map", lambda: "         0     100000      65536\n")
@@ -363,6 +370,7 @@ async def test_the_file_on_another_trusted_mount(
 ) -> None:
     """The same patch with an ``ext4`` line without ``idmapped`` (or with ``noidmapped-x``) gives
     evidence, so the cases above are refused for their line, not for the patch."""
+    support.needs_known_evidence()
     src, ref = _granting(root)
     _file_mount(monkeypatch, root, _line(SYNTHETIC_ID, "ext4", "rw,noidmapped-x"))
     await _evidence(src, ref)
@@ -400,6 +408,7 @@ async def test_mountinfo_unreadable(root: Path, monkeypatch: pytest.MonkeyPatch)
 
 
 async def test_a_user_ntacl_attribute(root: Path) -> None:
+    support.needs_known_evidence()
     src, ref = _granting(root)
     await _evidence(src, ref)
     os.setxattr(root / "f.txt", "user.NTACL", b"synthetic")
@@ -407,6 +416,7 @@ async def test_a_user_ntacl_attribute(root: Path) -> None:
 
 
 async def test_a_security_ntacl_attribute(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    support.needs_known_evidence()
     src, ref = _granting(root)
     await _evidence(src, ref)
     real = False
@@ -427,6 +437,7 @@ async def test_a_security_ntacl_attribute(root: Path, monkeypatch: pytest.Monkey
 
 
 async def test_an_ntacl_on_a_directory(root: Path) -> None:
+    support.needs_known_evidence()
     write(root, "d/f.txt").chmod(0o644)
     src = _src(root)
     ref = _ref(root, "d/f.txt")
@@ -436,6 +447,7 @@ async def test_an_ntacl_on_a_directory(root: Path) -> None:
 
 
 async def test_no_evidence_is_cached(root: Path) -> None:
+    support.needs_known_evidence()
     src, ref = _granting(root)
     first = _strings(await _evidence(src, ref))
     (root / "f.txt").chmod(0o000)

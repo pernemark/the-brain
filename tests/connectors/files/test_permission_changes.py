@@ -70,6 +70,7 @@ def _other_group(gid: int) -> int | None:
 
 
 async def test_changes_on_a_file(open_root: Path, clock: Clock) -> None:
+    support.needs_known_evidence()
     root = open_root
     if not acl_supported(root):
         pytest.fail("the test filesystem stores no POSIX ACLs (criterion 3 needs them)")
@@ -141,6 +142,7 @@ def _directory_tree(root: Path) -> None:
 
 async def test_other_execute_removed_from_a_directory(open_root: Path, clock: Clock) -> None:
     """Exactly the files below whose evidence changed: not the 0600 file, not the file beside."""
+    support.needs_known_evidence()
     root = open_root
     _directory_tree(root)
     passes = _passes(root, clock)
@@ -203,6 +205,7 @@ async def test_unknown_evidence_is_reported_and_refused(
 ) -> None:
     """A seam gives every regular file another access-control mechanism (the root has none, so
     the root guard passes): the file's evidence becomes unknown while it stays in the share."""
+    support.needs_known_evidence()
     root = open_root
     write(root, "f.txt").chmod(0o644)
     passes = _passes(root, clock)
@@ -216,6 +219,7 @@ async def test_unknown_evidence_is_reported_and_refused(
 
 
 async def test_an_mtime_change_is_no_permission_change(open_root: Path, clock: Clock) -> None:
+    support.needs_known_evidence()
     root = open_root
     path = write(root, "f.txt")
     path.chmod(0o644)

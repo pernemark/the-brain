@@ -192,6 +192,7 @@ def _check_acls(base: Path) -> None:
 
 
 async def test_the_kit_passes_as_a_snapshot_source(open_root: Path) -> None:
+    support.needs_known_evidence()
     _check_acls(open_root)
     world = World(open_root.parent, "kit")
     steps = _steps(world)
@@ -205,6 +206,7 @@ async def test_the_kit_passes_as_a_snapshot_source(open_root: Path) -> None:
 
 
 async def test_without_snapshot_it_fails_replay_earlier(open_root: Path) -> None:
+    support.needs_known_evidence()
     _check_acls(open_root)
     world = World(open_root.parent, "earlier")
     scenario = Scenario(world.source(), _steps(world), snapshot=False)

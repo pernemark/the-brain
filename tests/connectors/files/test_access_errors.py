@@ -49,6 +49,10 @@ ERROR_CODES: dict[str, tuple[int, type[BackendError]]] = {
 }
 
 
+FACTS = ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_ctime_ns")
+MAX_FSTATS = 1000  # a read without a bound ends here
+
+
 class FaultyOs:
     """``os`` for ``local_access``: ``call`` (``getxattr`` or ``listxattr``) raises ``OSError``
     with ``code`` for the descriptor of the file ``target`` names; ``fstat`` can be changed on its
@@ -85,12 +89,11 @@ class FaultyOs:
         if status.st_ino != self.target or self.change is None:
             return status
         self.fstats += 1
+        if self.fstats > MAX_FSTATS:
+            pytest.fail("a node is read again without a bound")
         if self.fstats % 2:
             return status  # the first fstat of the node
-        facts = {
-            name: getattr(status, name)
-            for name in ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_ctime_ns")
-        }
+        facts = {name: getattr(status, name) for name in (*FACTS, "st_mtime_ns")}
         field, value = self.change
         facts[field] = value(facts[field])
         return SimpleNamespace(**facts)
@@ -135,6 +138,7 @@ async def _unknown(src: Source, ref: ItemRef) -> None:
 async def test_without_a_fault_the_acl_is_read(
     tree: tuple[Path, ItemRef], faulty: FaultyOs
 ) -> None:
+    support.needs_known_evidence()
     root, ref = tree
     found = await _access(_src(root), ref)
     assert found.nodes[-1].acl is not None
@@ -168,6 +172,7 @@ async def test_no_such_acl(tree: tuple[Path, ItemRef], faulty: FaultyOs, name: s
 
 @pytest.mark.parametrize("name", NONE_CODES)
 async def test_no_attribute_names(tree: tuple[Path, ItemRef], faulty: FaultyOs, name: str) -> None:
+    support.needs_known_evidence()
     root, ref = tree
     faulty.failing = ("listxattr", NONE_CODES[name])
     found = await _access(_src(root), ref)
@@ -200,6 +205,7 @@ async def test_a_fact_changed_between_the_two_fstats(
 
 
 async def test_unchanged_fstats_give_evidence(tree: tuple[Path, ItemRef], faulty: FaultyOs) -> None:
+    support.needs_known_evidence()
     root, ref = tree
     faulty.change = ("st_mode", lambda v: v)
     await _access(_src(root), ref)

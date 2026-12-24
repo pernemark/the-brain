@@ -100,6 +100,7 @@ class TestLocalBackend(AccessConformance):
             can_deny=not is_root(),
             node_key=facts_of,
             root_chain=chain,
+            above_key=lambda key: key[:-1],  # all but the change time
             operations=lambda: len(recorder.calls),
             can_chown=is_root(),
             facts=lambda rel: _facts(root / rel, "file" if (root / rel).is_file() else "directory"),
