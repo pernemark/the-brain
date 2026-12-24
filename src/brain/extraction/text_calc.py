@@ -1,8 +1,8 @@
 """The text of elements, and the pieces a long text is cut into (pure: no I/O).
 
 The index (``brain.search.chunks_calc``) and the excerpts (``brain.extraction.excerpt_calc``) both
-make text this way, so a passage of a search result stands at the anchor it cites
-(``docs/work/M07-7.md`` decision 3).
+make text this way: the text of one anchor is the same in both, so a passage from one place is
+found again there (``docs/work/M07-7.md`` decision 3).
 """
 
 from __future__ import annotations

@@ -290,7 +290,11 @@ async def test_text_sources_give_their_lines(real: World, name: str, line: int, 
 
 
 @pytest.mark.parametrize("name", list(FILES))
-async def test_every_chunk_stands_at_the_place_it_cites(real: World, name: str) -> None:
+async def test_chunks_of_one_place_and_page_or_line_ranges_stand_there(
+    real: World, name: str
+) -> None:
+    """Criterion 4 covers these chunks alone: one over several slides, sections or sheet ranges
+    is skipped, since search cites its first anchor only."""
     document = (await extracted(real, *FILES[name])).document
     checked = 0
     for limit in (CHUNK_CHARS, 20):
