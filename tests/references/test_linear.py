@@ -3,13 +3,28 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 
 import pytest
 
 from tests.references.support import parse_text
 
 KEYS = frozenset({"AA"})
-SHAPES = {
+OPENINGS = {
+    "xmlns": 'xmlns="',
+    "prefixed-xmlns": 'xmlns:a="',
+    "target-namespace": 'targetNamespace="',
+    "a-schema-location": 'a:schemaLocation="',
+    "no-namespace-location": 'a:noNamespaceSchemaLocation="',
+}
+
+
+def _filled(opening: str, fill: str) -> Callable[[int], str]:
+    unit = opening + fill
+    return lambda n: unit * (n // len(unit))
+
+
+SHAPES: dict[str, Callable[[int], str]] = {
     "open-bracket": lambda n: "[" * n,
     "open-paren": lambda n: "(" * n,
     "double-bracket": lambda n: "[[" * (n // 2),
@@ -30,6 +45,15 @@ SHAPES = {
     "schema-location-repeated": lambda n: "a:schemaLocation='" * (n // 18),
     "xmlns-values-with-urls": lambda n: "xmlns='https://a " * (n // 17),
     "attribute-name-run": lambda n: "a:" * (n // 2),
+    **{
+        f"{name}-{shape}": _filled(unit, n_fill)
+        for name, unit in OPENINGS.items()
+        for shape, n_fill in (
+            ("bare", ""),
+            ("long-to-bracket", "a" * 8000 + "<"),
+            ("other-quotes", "'" * 1000),
+        )
+    },
     "wiki-open-close": lambda n: "[[" * (n // 4) + "]]" * (n // 4),
 }
 MAX_RATIO = 25.0

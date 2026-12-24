@@ -397,6 +397,34 @@ async def test_namespace_links_of_an_earlier_version_are_removed(
     await world.link(repo)
 
 
+async def test_a_link_an_earlier_version_lost_is_found(
+    world: LinkWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = await world.connector()
+    link = "https://real.example.test/page"
+    text = f'Write xmlns=" first, then see {link} and "more".\n'
+    page, _ = await world.page(repo, "org/repo/a.md", text, media_type=MARKDOWN)
+    with monkeypatch.context() as earlier:  # version 2: the value ran to the next quote
+        earlier.setattr(link_job, "METHOD_VERSION", 2)
+        earlier.setattr(
+            text_scan,
+            "namespace_spans",
+            lambda scanned: ([scanned.index('="') + 2], [scanned.index('"more')]),
+        )
+        await world.sync(repo)
+    lost = f"url:{link}"
+    assert lost not in {edge[1] for edge in await world.edges(page)}
+
+    await world.link(repo)
+    assert lost in {edge[1] for edge in await world.edges(page)}
+
+    async def refuse(*args: Any) -> Any:
+        raise AssertionError("a second run parses nothing")
+
+    monkeypatch.setattr(link_parse, "parse_revision", refuse)
+    await world.link(repo)
+
+
 async def test_retired_tracker_collection_changes_nothing(world: LinkWorld) -> None:
     jira = await world.connector("jira")
     collection = await world.collection(jira, "ABC")
