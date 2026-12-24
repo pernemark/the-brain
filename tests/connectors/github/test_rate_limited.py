@@ -4,11 +4,13 @@ Synthetic organisation (``org_fake``), real mirror store over its local transpor
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -56,6 +58,8 @@ FORMS = {
     "pull": f"{ITEM}/pull/2",
     "tree": f"repo/{EPSILON}/tree",
 }
+# every wait that ``raised_at`` allows, 3599 to 3602, is in this id (M12-45)
+HOLDS_THE_WAITS = UUID("35993600-3601-4602-8000-000000003602")
 Call = Callable[[CheckedConnector], Awaitable[Any]]
 
 
@@ -82,8 +86,14 @@ class Limited:
         return registry.get("github")()
 
 
+@pytest.fixture
+def source_id() -> UUID | None:
+    """The id of the source; a random one unless a test names it."""
+    return None
+
+
 @pytest.fixture(params=[False, True], ids=["token", "app"])
-async def made(request: pytest.FixtureRequest, tmp_path: Path) -> Limited:
+async def made(request: pytest.FixtureRequest, tmp_path: Path, source_id: UUID | None) -> Limited:
     model = GitHubModel()
     model.repos = {n: model.repos[n] for n in (ALPHA, BETA, EPSILON)}
     remotes = await build(model, tmp_path / "remotes")
@@ -94,9 +104,20 @@ async def made(request: pytest.FixtureRequest, tmp_path: Path) -> Limited:
     if request.param:
         settings = sync_app_config(settings)
     reads = KeyReads().reader() if request.param else Reads().reader()
-    built = with_known(source(transport, remotes, root, settings, reads))
+    built = with_known(source(transport, remotes, root, settings, reads, source_id))
     FORMS["commit"] = f"{ITEM}/commit/{remotes.heads[ALPHA]}"
     return Limited(transport, built)
+
+
+def without_ids(log: str, source_id: UUID) -> str:
+    """The records of ``log`` without what may hold any digits by chance: the time of the record,
+    and ``source_id`` where it is exactly the source's id."""
+    records = [json.loads(line) for line in log.splitlines()]
+    for record in records:
+        del record["ts"]
+        if "source_id" in record:
+            assert record.pop("source_id") == str(source_id)
+    return json.dumps(records)
 
 
 async def raised_at(made: Limited, connector: CheckedConnector, call: Call, at: int) -> None:
@@ -111,10 +132,11 @@ async def raised_at(made: Limited, connector: CheckedConnector, call: Call, at: 
     assert made.asked == at + 1  # nothing is asked after it
     assert (error.__cause__, error.__context__) == (None, None)
     secrets = [TOKEN, ORG, "api.github.com", "https://", *made.transport.model.minted]
-    reset = str(error.retry_after)
     for text in (*error_texts(error), logs.getvalue()):
         assert not [secret for secret in secrets if secret in text]
-    assert reset not in logs.getvalue()
+    reset = str(error.retry_after)
+    for text in (*error_texts(error), without_ids(logs.getvalue(), made.source.id)):
+        assert reset not in text
     assert '"rate_limited"' in logs.getvalue()  # the reason of the one record is as before
 
 
@@ -148,6 +170,13 @@ async def test_every_request_of_an_item(made: Limited, method: str, form: str) -
 
 
 async def test_every_request_of_discover(made: Limited) -> None:
+    assert await each_request(made, lambda connector: connector.discover(made.source)) >= 10
+
+
+@pytest.mark.parametrize("source_id", [HOLDS_THE_WAITS])
+async def test_an_id_that_holds_the_wait(made: Limited) -> None:
+    """The source's own id in a record is not read as the retry time."""
+    assert made.source.id == HOLDS_THE_WAITS
     assert await each_request(made, lambda connector: connector.discover(made.source)) >= 10
 
 

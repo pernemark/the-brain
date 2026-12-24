@@ -1843,6 +1843,14 @@ lane = "connector/files"
 depends = ["M04-24", "M10-10", "M12-43"]
 title = "feat(connector/files): a pass that leaves out part of a share is reported partial"
 
+# From run 51573670153: the test is red at random. Early.
+[[item]]
+key = "M12-45"
+issue = 534
+lane = "connector/github"
+depends = ["M05-21"]
+title = "test(connector/github): the retry time is not found in a random source id"
+
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
 [[item]]
