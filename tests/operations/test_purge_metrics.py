@@ -127,6 +127,23 @@ async def test_a_run_is_recorded_by_the_databases_time(world: PurgeWorld) -> Non
     assert again["finished_at"] > found["finished_at"]
 
 
+async def test_an_item_inside_the_window_is_not_left(world: PurgeWorld) -> None:
+    world.put_canary("old")
+    world.put("new", "# New\n\nDeleted just now.\n")
+    await world.settle()
+    world.hold.rig.backend.delete("old")
+    await world.hold.rig.sync()
+    await world.expire()
+    world.hold.rig.backend.delete("new")
+    await world.hold.rig.sync()
+    await world.clean()
+    assert await counted(world.url) == ([1, 0, 0], [0, 0, 0])
+    assert await world.rows(
+        "SELECT deleted_at IS NOT NULL, title IS NOT NULL, current_revision_id IS NOT NULL "
+        "FROM assets WHERE external_id = 'new'"
+    ) == [(True, True, True)]
+
+
 # --- 2: a failed run -----------------------------------------------------------------------------
 
 

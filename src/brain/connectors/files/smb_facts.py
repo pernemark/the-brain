@@ -14,6 +14,11 @@ held once more with all checks of ``smb_paths`` and asks for the same id, ``Chan
 attributes and descriptor. The ``ChangeTime`` is the sign of a swap that was undone: an entry
 added, removed or renamed moves that of its directory. When all are equal, each directory was as
 held from its first read to its confirmation, and every use lies between the two.
+
+The descriptors held take at most :data:`MAX_HELD_BYTES` (``docs/work/M04-28.md``): somebody who can
+write to the share decides how many and how long they are. Before one would pass the limit, all
+are dropped, none is held again, and the group is not confirmed, so it is done again without the
+cache. ``Seen`` is not counted: three integers a directory.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from brain.connectors.files.smb_paths import (
     close_quietly,
 )
 
+MAX_HELD_BYTES = 16 * 1024 * 1024  # 256 of the largest descriptors
 Full = tuple[str, ...]
 
 
@@ -83,7 +89,9 @@ class Facts:
         self._paths = paths
         self._seen: dict[Full, Seen] = {}
         self._nodes: dict[Full, NtNodeAccess] = {}
-        self._changed = False  # a directory already differed: the group cannot be confirmed
+        self._held = 0  # the bytes of the descriptors in ``_nodes``
+        self._over = False  # they would have passed the limit: none is held any more
+        self._changed = False  # a directory differed, or over: the group cannot be confirmed
 
     def _look(self, full: Full, expect: int | None = None) -> Seen:
         handle = self._paths.open_full(full, "directory", ATTRIBUTES, expect)
@@ -121,13 +129,26 @@ class Facts:
         """The access facts of each directory from the share root to ``below``."""
         found: list[NtNodeAccess] = []
         for full in self._directories(below):
-            if full not in self._nodes:
+            described = self._nodes.get(full)
+            if described is None:
                 seen, described = self._describe(full)
                 if self._seen.setdefault(full, seen) != seen:
                     self._changed = True
-                self._nodes[full] = described
-            found.append(self._nodes[full])
+                self._hold(full, described)
+            found.append(described)
         return found
+
+    def _hold(self, full: Full, described: NtNodeAccess) -> None:
+        """Keep ``described`` for the group's next files, within the limit."""
+        if self._over:
+            return
+        size = len(described.descriptor or b"")
+        if self._held + size > MAX_HELD_BYTES:
+            self._nodes.clear()
+            self._over = self._changed = True
+            return
+        self._held += size
+        self._nodes[full] = described
 
     def confirm(self) -> bool:
         """Whether every directory held is still exactly as it was held. ``BackendFailure`` is
