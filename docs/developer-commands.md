@@ -1190,23 +1190,39 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
   1 anything else, with fixed text on stderr.
 
-### Exclude rules of a web source (M12-47)
+### Exclude rules of a web source (M12-47, M12-55)
 
 `exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and
 `subdomains`. A page that a rule covers is not part of the source, whatever `include`, a link or a sitemap says.
 
 - **What a rule does not name, it does not limit.** Without `port` it covers every port, without `host` every host, without `scheme` both
   schemes. Write `port` to shut out one port only. In an `include` rule a missing `port` still means the default port of the scheme.
-- **`path_prefix` is a plain, case-sensitive prefix:** `/private/` covers `/private/a`, not `/private`, and not
-  `//private/a` or `/private%2Fa`, which many servers answer with the same page.
+- **`path_prefix` covers every spelling of its paths that servers commonly answer with the same page.** `/private/` covers `/private/a`,
+  `//private/a`, `/private%2Fa`, `/private%5Ca`, `/private%252Fa`, `/PRIVATE/a`, `/private;v=1/a` and `/;x/private/a`, not `/private` or
+  `/privateer/a`. On a server that keeps upper and lower case apart this shuts out more than the rule says; the pass counts such a page as
+  `excluded`. An `include` rule compares plain text, with case.
+- **An unclear path is covered by every exclude rule whose scheme, host and port fit, whatever its prefix,** and by an `include` rule only
+  when its prefix is `/`: servers take it for different pages. Unclear are an encoded `..` or one with a `;` (`/x/..%2Fprivate/a`,
+  `/x/..;/private/a`), a slash or backslash that is encoded behind a `;` (`/;%2Fx/a`), and more than three levels of encoding.
+- **A prefix that spells out a form means that form:** `//` covers `//a`, not `/a`; `/;x/` covers `/;x/a` alone; `/docs;v=1/` does not cover
+  `/docs/a`.
+- **Not covered,** because only the server knows: a rewrite or an alias, `index.html` for `/`, a page that takes its path from the query,
+  trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8. To be sure, name
+  what belongs to the source with `include`, or shut the area out at the server.
+- **A redirect to an excluded address is still followed:** the pass requests the address (each time it reads the page that redirects, and
+  again after a 429, a 503 or a timeout) and drops the answer. The page is not stored, named or shown. An exclude rule says what is part of
+  the source, not what may be requested: do not rely on it for an address where a request does something.
 - **Pages that are indexed already** stay visible until the next reconcile that ends, or until the permission freshness window ends. A
   sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
 - **A rule that covers a seed, or an address of `sitemaps`,** contradicts the settings: from then on every sync and reconcile fails
   (`WebConfigError`) and nothing is deleted. Storing the settings does not check this; the dry run does (`discover` fails with
   `connector-error`). A sitemap that robots.txt or a sitemap index names is only left out.
 - **Upgrade:** up to M12-47 an exclude rule without `port` covered the default port only. A stored source with such a rule and pages on
-  another port excludes more after the upgrade. Run the dry run of such a source after the upgrade, and of any source after a change of
-  its rules.
+  another port excludes more after the upgrade. Up to M12-55 `path_prefix` was a plain, case-sensitive prefix. A stored source whose seed
+  or `sitemaps` address is another spelling of an excluded path (`/Docs/` excluded, `/docs/` the seed) fails from then on; one whose other
+  pages are loses them with the next reconcile that ends. **A source without any exclude rule can be hit too:** an unclear address below an
+  `include` prefix other than `/`, also one derived from the seeds, is out of scope now, so such a page leaves the source and such a seed
+  makes it fail. Run the dry run of a web source after the upgrade, and after a change of its rules.
 
 ## Retiring a collection
 

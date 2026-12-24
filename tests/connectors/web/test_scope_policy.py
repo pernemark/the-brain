@@ -228,7 +228,7 @@ EXCLUDES: dict[str, tuple[dict[str, object], tuple[str, str], tuple[str, str]]] 
     "an encoded slash": (
         {"path_prefix": "/a%2fb/"},
         ("site.test", "/a%2Fb/x"),
-        ("site.test", "/a/b/x"),
+        ("site.test", "/a/c/x"),
     ),
 }
 
