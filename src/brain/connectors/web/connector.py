@@ -4,7 +4,8 @@
 ``checkpoint_policy``); a fresh instance replays the pass's first steps without reporting them.
 ``discover`` runs one whole pass (``discovery``) and, after an incomplete one, asks each known page
 it did not reach (``known_pages``). Every ``ChangeBatch`` is ``partial`` when the pass
-so far is not complete (``report_calc``; M04-22). ``fetch`` returns a body
+so far is not complete (``report_calc``; M04-22) or left a new page out because the source is full
+(``room``; M12-68). ``fetch`` returns a body
 ``changes`` held or reads the page again. ``permissions`` gives ``public`` only for a URL in
 normal form, in the current scope, allowed by robots, whose latest observation on this instance
 (by the pass, ``fetch`` or ``permissions``) is an anonymous 2xx answer; a newer request always
@@ -127,10 +128,13 @@ class WebConnector:
         run = self._run
         if run is None or run.epoch != epoch or run.crawl.position != position:
             run = _Run(epoch, await self._start(source, settings))
+            run.crawl.room.replay = True
             while run.crawl.position < position:
                 if await discovery.step(run.crawl, self._observed) is None:
                     return self._finished(source, epoch, [], run.crawl)
+            run.crawl.room.replay = False
             self._run = run
+        run.crawl.room.use(source.known)
         changes: list[connector_api.Change] = []
         for _ in range(settings.batch_pages):
             outcome = await discovery.step(run.crawl, self._observed)
@@ -141,8 +145,7 @@ class WebConnector:
                 changes.append(change)
             self._hold(outcome)
         next_checkpoint = checkpoint_policy.checkpoint_of(epoch, run.crawl.position)
-        partial = not run.crawl.report().complete
-        return connector_api.ChangeBatch(changes, next_checkpoint, False, partial=partial)
+        return connector_api.ChangeBatch(changes, next_checkpoint, False, partial=run.crawl.partial)
 
     def _finished(
         self,
@@ -154,8 +157,7 @@ class WebConnector:
         discovery.over(source, crawl)
         self._run = None
         following = checkpoint_policy.checkpoint_of(epoch + 1, 0)
-        partial = not crawl.report().complete
-        return connector_api.ChangeBatch(changes, following, True, partial=partial)
+        return connector_api.ChangeBatch(changes, following, True, partial=crawl.partial)
 
     def _hold(self, outcome: PageOutcome) -> None:
         content = outcome.content

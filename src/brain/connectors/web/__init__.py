@@ -3,12 +3,13 @@
 M04-2 built the pure rules, M04-3 the polite fetcher, robots.txt and sitemaps, and M04-4 the crawl
 pass and the connector class. Every module is either a pure ``*_policy.py`` or ``*_calc.py`` (no
 I/O, no network, no name lookup, no logging) or one of the async modules ``polite_fetch``,
-``site_rules``, ``sitemaps``, ``page_read``, ``crawl``, ``known_pages``, ``discovery``, ``turns``
-and ``connector``. ``known_pages`` (M12-53) and ``discovery`` (M12-77) alone log: one warning each,
-with a source id and a number. From ``brain`` they import only ``brain.core.connector_api`` and this
-package. Only ``PoliteFetcher.get`` calls ``Source.fetcher`` (the SSRF-guarded fetch layer of
-M04-1). Nothing in this package registers a connector type: ``src/brain/worker/connectors.py``
-registers ``connector.CONNECTOR_TYPE`` with ``connector.factory`` (M04-5).
+``site_rules``, ``sitemaps``, ``page_read``, ``crawl``, ``known_pages``, ``discovery``, ``room``,
+``turns`` and ``connector``. ``known_pages`` (M12-53) and ``discovery`` (M12-77, M12-68) alone log:
+each warning has a source id and a number. From ``brain`` they import only
+``brain.core.connector_api`` and this package. Only ``PoliteFetcher.get`` calls ``Source.fetcher``
+(the SSRF-guarded fetch layer of M04-1). Nothing in this package registers a connector type:
+``src/brain/worker/connectors.py`` registers ``connector.CONNECTOR_TYPE`` with ``connector.factory``
+(M04-5).
 
 **Who may read a page.** The connector sends no credential, reads no secret and keeps no cookie.
 It reports ``public`` for a URL only when that URL is in normal form, in the source's current scope,
@@ -40,7 +41,7 @@ Pure rules:
 - ``html_policy``: links, title and robots directives of a page, bounded and linear.
 - ``title_policy``: a page title as text the core accepts.
 - ``page_policy``: the outcome of a page request.
-- ``budget_calc``: the per-pass memory budget.
+- ``budget_calc``: the per-pass memory budget, and what the known pages of a source may take.
 - ``observation_calc``: the latest observation per URL and the bodies held for ``fetch``.
 - ``report_calc``: the pass report.
 - ``checkpoint_policy``: the ``changes`` checkpoint.
@@ -54,6 +55,7 @@ Async modules:
 - ``sitemaps``: ``SitemapReader``.
 - ``page_read``: one page request and its outcome.
 - ``crawl``: ``Pass``, one crawl pass in frontier order.
+- ``room``: ``Room``, whether the source has room for a new page.
 - ``known_pages``: ``KnownPages``, the known pages that an incomplete pass did not reach.
 - ``discovery``: what ``discover`` lists of one whole pass.
 - ``connector``: ``WebConnector`` with ``discover``, ``changes``, ``fetch`` and ``permissions``.

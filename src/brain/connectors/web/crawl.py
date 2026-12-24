@@ -7,8 +7,12 @@ frontier's admission never meets an unknown origin. ``Pass.step`` pops one URL, 
 ``page_read.read_page`` (one request at a time, in pop order: decision 1), classifies it, follows
 the links of an HTML item without ``nofollow`` and reports the outcome; ``None`` once the frontier
 is empty. A redirect makes the requested URL an alias and offers the final URL, which is read when
-it is popped. Duplicate content is decided by first observation in the pass (decision 5), and a
-duplicate's links are not followed.
+it is popped. Duplicate content is decided by first observation in the pass (decision 5), and the
+links of equal content are followed once.
+
+A source at the bound takes in no new page (``room``; M12-68): the outcome of one that is left out
+is ``silent``, and all else about the pass is as without the bound. So what a step follows and
+offers never depends on the catalog, and a replay takes the same steps.
 
 Every URL the pass holds is charged against ``budget_calc`` (decision 9); a URL refused for a
 budget cut (``page_limit``, ``too_deep``, ``url_budget``, ``origin_limit``) is retained, up to
@@ -32,10 +36,11 @@ from brain.connectors.web.budget_calc import UrlBudget
 from brain.connectors.web.connector_config_policy import WebSettings
 from brain.connectors.web.dedup_calc import ContentIndex
 from brain.connectors.web.frontier_calc import Frontier
-from brain.connectors.web.page_policy import REASON_OF, PageOutcome
+from brain.connectors.web.page_policy import DELETIONS, REASON_OF, PageOutcome
 from brain.connectors.web.page_read import Clocks, PageRead, Site
 from brain.connectors.web.query_policy import QueryRules
 from brain.connectors.web.report_calc import CrawlReport, build_report
+from brain.connectors.web.room import Room
 from brain.connectors.web.sitemaps import SITEMAP_DEPTH, SitemapReader, SitemapReport
 from brain.connectors.web.turns import Turns
 from brain.connectors.web.url_policy import WebUrl
@@ -71,7 +76,8 @@ class Pass:
         self._site: Site | None = None
         self._frontier: Frontier | None = None
         self._sitemap = SitemapReport(MappingProxyType({}), True)
-        self._index = ContentIndex()
+        self.room = Room()  # what the pass may add to its source
+        self._index = ContentIndex(self.room.holds, self.room.admit)
         self._budget = UrlBudget()
         self._counts: Counter[str] = Counter()
         self._retained: dict[str, tuple[WebUrl, str]] = {}
@@ -94,6 +100,7 @@ class Pass:
         """Wire the pass, offer the seeds, then read the sitemaps and offer their entries."""
         if self._site is not None:
             raise connector_api.InvalidValue("the pass was already started")
+        await self.room.count(self._source.known, self.turns)
         site = page_read.open_site(self._source, self._settings, self._clocks)
         self._site = site
         self._frontier = Frontier(self._crawl, admit=site.rules.check)
@@ -160,8 +167,10 @@ class Pass:
         return self._settle(url, frontier.offer(url, depth), cost)
 
     async def step(self) -> PageOutcome | None:
-        """Read the next URL of the frontier and return its outcome, or ``None`` when empty."""
+        """Read the next URL of the frontier and return its outcome, or ``None`` when empty. A view
+        that cannot answer raises before the URL is taken."""
         _, frontier = self._wired()
+        await self.room.look(frontier.waiting())
         popped = frontier.pop()
         if popped is None:
             return None
@@ -171,9 +180,11 @@ class Pass:
         if read.kind == "redirected":
             await self._redirected(url, read.final)
         revision = page_read.revision_of(read)
+        followed = revision is None or self._index.seen(revision)
         first = revision is not None and self._index.observe(url, revision)
-        outcome = page_read.outcome_of(url, depth, read, revision, first=first)
-        if outcome.kind == "item" and read.facts is not None:
+        outcome = self._outcome(url, depth, read, revision, first=first)
+        self.room.read(url.text)
+        if not followed and read.facts is not None:
             if not read.nofollow:
                 await self._links(url, depth, read.facts.base, read.facts.links)
             if read.facts.links_truncated:
@@ -183,10 +194,25 @@ class Pass:
             self._counts[reason] += 1
         return outcome
 
+    def _outcome(
+        self, url: WebUrl, depth: int, read: PageRead, revision: str | None, *, first: bool
+    ) -> PageOutcome:
+        """What ``read`` means for the source, which may have no room for the page."""
+        text = url.text
+        if read.kind == "too_large":  # reported under its marker, so it needs a place too
+            self.room.admit(text)
+        out = self.room.out(text)
+        outcome = page_read.outcome_of(url, depth, read, revision, first=first or out)
+        if out or (outcome.kind in DELETIONS and not self.room.live(text)):
+            return PageOutcome(url, depth, outcome.kind, outcome.observed_at, silent=True)
+        return outcome
+
     async def _redirected(self, url: WebUrl, final: WebUrl | None) -> None:
         reason = "out_of_scope" if final is None else await self._offer(final, 0, requested=url)
         if reason in _SCOPE_REASONS:
             self._counts["redirect_out_of_scope"] += 1
+        waits = final is not None and self._wired()[1].waits(final)
+        await self.room.moved(url.text, None if final is None else final.text, waits=waits)
 
     @property
     def query(self) -> QueryRules:
@@ -208,7 +234,7 @@ class Pass:
         read = await self._read(url)
         revision = page_read.revision_of(read)
         first, heir = self._index.observe_again(url, revision)
-        return page_read.outcome_of(url, 0, read, revision, first=first), heir
+        return self._outcome(url, 0, read, revision, first=first), heir
 
     def forget(self, url: WebUrl) -> tuple[WebUrl, str] | None:
         """``url`` is no page of this run any more; the second value of ``ask``, if there is one."""
@@ -238,6 +264,11 @@ class Pass:
     def uncrawled(self) -> tuple[tuple[WebUrl, str], ...]:
         """The URLs retained for listing, in refusal order, with their budget-cut reason."""
         return tuple(self._retained.values())
+
+    @property
+    def partial(self) -> bool:
+        """Whether the pass, so far, did not see the whole site or left a page of it out."""
+        return not self.report().complete or self.room.left_out > 0
 
     def report(self) -> CrawlReport:
         _, frontier = self._wired()
