@@ -84,7 +84,10 @@ async def test_a_rerun_with_no_change_sends_two_reads(world: World) -> None:
     transport = Recording()
     await world.run(source, embedder, transport)
     name = (await world.indexes())[0]
-    assert transport.requests == [f"GET /_alias/{world.alias}", f"GET /{name}/_mapping"]
+    assert transport.requests == [
+        f"GET /{world.alias}/_alias/{world.alias}",
+        f"GET /{name}/_mapping",
+    ]
     assert (len(embedder.calls), len(world.store.gets)) == (calls, gets)
 
 

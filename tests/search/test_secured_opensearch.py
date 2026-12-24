@@ -22,6 +22,7 @@ import trustme
 
 from brain.config import MissingSecret, Settings
 from brain.core import fetch_transport, jobs, worker
+from brain.core.embeddings import Embedder
 from brain.search import index_job
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.search_credential import SEARCH_PASSWORD_SECRET
@@ -203,10 +204,12 @@ async def _tls_error(settings: Settings) -> str:
     return str(caught.value)
 
 
-async def _run_job(world: World, settings: Settings) -> tuple[BaseException, str]:
+async def _run_job(
+    world: World, settings: Settings, embedder: Embedder | None = None
+) -> tuple[BaseException, str]:
     """One index job through the real queue: what its handler raised, and the stored error."""
     client = OpenSearchClient(settings)
-    handler = index_job.build_handler(world.env, None, client)
+    handler = index_job.build_handler(world.env, embedder, client)
     raised: list[BaseException] = []
 
     async def recording(found: Any) -> None:
