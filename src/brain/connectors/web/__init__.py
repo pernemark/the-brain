@@ -3,7 +3,8 @@
 M04-2 built the pure rules, M04-3 the polite fetcher, robots.txt and sitemaps, and M04-4 the crawl
 pass and the connector class. Every module is either a pure ``*_policy.py`` or ``*_calc.py`` (no
 I/O, no network, no name lookup, no logging) or one of the async modules ``polite_fetch``,
-``site_rules``, ``sitemaps``, ``page_read``, ``crawl``, ``discovery`` and ``connector``. From
+``site_rules``, ``sitemaps``, ``page_read``, ``crawl``, ``known_pages``, ``discovery`` and
+``connector``. ``known_pages`` alone logs: one warning with a source id and a number (M12-53). From
 ``brain`` they import only ``brain.core.connector_api`` and this package. Only
 ``PoliteFetcher.get`` calls ``Source.fetcher`` (the SSRF-guarded fetch layer of M04-1). Nothing in
 this package registers a connector type: ``src/brain/worker/connectors.py`` registers
@@ -51,6 +52,7 @@ Async modules:
 - ``sitemaps``: ``SitemapReader``.
 - ``page_read``: one page request and its outcome.
 - ``crawl``: ``Pass``, one crawl pass in frontier order.
+- ``known_pages``: ``KnownPages``, the known pages that an incomplete pass did not reach.
 - ``discovery``: what ``discover`` lists of one whole pass.
 - ``connector``: ``WebConnector`` with ``discover``, ``changes``, ``fetch`` and ``permissions``.
 """

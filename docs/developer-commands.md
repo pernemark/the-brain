@@ -1292,6 +1292,31 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   `include` prefix other than `/`, also one derived from the seeds, is out of scope now, so such a page leaves the source and such a seed
   makes it fail. Any exclude rule whose scheme, host and port fit shuts out an unclear seed too, whatever its prefix, and the source fails. Run the dry run of a web source after the upgrade, and after a change of its rules.
 
+### A web source over its limits (M12-53)
+
+A pass is incomplete when `max_pages`, `max_depth` or another limit cut it, or when it could not read a sitemap or the links of a page. It
+says nothing about the pages it did not reach. After such a pass a reconcile asks for each page that the source holds and the pass did not
+request, once. A dry run does the same.
+
+- **What happens to such a page.** It answers: it stays, with its present content. It is gone, denied, `noindex`, a redirect or a copy of
+  another page, or the rules shut it out: it is deleted. It fails, or is not asked: it is kept, and nobody can see it until a sync or a
+  reconcile reads it again.
+- **A host that goes down in the middle** hides its pages that were not asked yet, until the next reconcile that can read them. After 20
+  known pages that failed on one host the rest of that host is not asked either. Other hosts go on.
+- **At most `max_pages` such pages are asked in one run,** and a tenth of that more for pages that are hidden. First those that readers can
+  see, then hidden ones in random order. The rest stays hidden. The worker then logs the warning `web known pages left unasked` with the
+  source id and the number (`count`). The remedy is a higher `max_pages`, or a narrower scope.
+- **The cost** is one request for each page asked, with the crawl delay between two, and up to four for one that fails. A reconcile can take
+  twice as long as the pass alone. So can a dry run: raise `--timeout` (default 120 seconds). With 10,000 pages in the pass and 10,000 more
+  asked, a crawl delay over four seconds makes a reconcile longer than a day, the freshness window, and pages are hidden meanwhile: narrow
+  the scope, or split the source.
+- **A page that lost its last link** goes with the first complete pass. On a site that no pass sees whole it stays while it answers 200:
+  nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
+- **A passing failure in the pass itself** (429, 5xx, no answer, a robots.txt that cannot be read) still ends the reconcile with nothing
+  deleted and no known page asked.
+- **Upgrade:** up to M12-53 a reconcile deleted the pages that a cut pass did not reach. They come back by themselves, as the same items,
+  with the first sync or reconcile that reaches them. A page that no pass reaches does not: raise `max_pages` or `max_depth`, or add a seed.
+
 ## Retiring a collection
 
 `python -m brain.operations.retire` (M12-5) is the operator's command that hides a whole collection and can show it again.

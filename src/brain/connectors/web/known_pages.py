@@ -134,14 +134,14 @@ class KnownPages:
         """Ask for the pages while there are places, and keep the rest. Returns the places used:
         one for each page asked for, none for a page left out by a failure."""
         used = 0
-        rules, polite = self._crawl.site.rules, self._crawl.site.polite
+        rules = self._crawl.site.rules
         ids.reverse()
         while ids:  # an id goes when its page has an entry in the listing
             if len(ids) % _YIELD_EVERY == 0:
                 await asyncio.sleep(0)
             url = url_policy.normalise(ids.pop(), query=self._crawl.query)
             assert type(url) is WebUrl
-            if self._given_up(url.host):
+            if self._given_up(url.host):  # neither a request nor a place
                 self._keep(url, "fetch_failed", "failed")
                 continue
             if used >= places:
@@ -150,7 +150,7 @@ class KnownPages:
                 continue
             await self._settle(url.host)
             await rules.load(url)  # again after its time to live
-            if polite.given_up(url.host):
+            if self._given_up(url.host):  # it can have ended just now
                 self._keep(url, "fetch_failed", "failed")
             elif self._passes(url, rules.check(url)):
                 used += 1
