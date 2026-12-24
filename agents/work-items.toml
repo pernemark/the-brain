@@ -951,12 +951,13 @@ depends = ["M07-5", "M07-7", "M10-4"]
 title = "perf(extraction): decoding a stored document holds it once"
 
 # From the Architect ruling on M10-14 (issue #540): ordinary files stay over any bound that holds in
-# memory. Its work file is written after M10-14 has merged.
+# memory. First of two: M10-15 serves it.
 [[item]]
 key = "M07-13"
 issue = 613
 lane = "extraction"
 depends = ["M07-12", "M10-14"]
+shared = ["migrations/"]
 title = "feat(extraction): a stored document that is read in parts"
 
 # ---- M08 -------------------------------------------------------------------------------
@@ -2141,12 +2142,21 @@ lane = "core"
 depends = ["M12-46", "M12-51"]
 title = "fix(core): a stopping worker takes no new job, and two weak tests"
 
+# Rule (c): a site's robots.txt is untrusted input, and permissions() asks its rules. Before M12-68.
+[[item]]
+key = "M12-77"
+issue = 639
+lane = "connector/web"
+depends = ["M12-53"]
+security_critical = true
+title = "fix(connector/web): a robots.txt cannot hold up the worker"
+
 # Rule (a), as M12-53: what a listing names. Before the first web source whose content the operator does not control.
 [[item]]
 key = "M12-68"
 issue = 601
 lane = "connector/web"
-depends = ["M12-53"]
+depends = ["M12-53", "M12-77"]
 security_critical = true
 title = "fix(connector/web): a source that makes new addresses for ever stops growing"
 
