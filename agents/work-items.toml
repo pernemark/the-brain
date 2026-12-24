@@ -1958,7 +1958,7 @@ title = "test(connector/files): what an SMB reconcile costs for each file"
 key = "M12-53"
 issue = 558
 lane = "connector/web"
-depends = ["M04-15", "M04-22", "M12-47"]
+depends = ["M04-15", "M04-22", "M12-55"]
 security_critical = true
 title = "fix(connector/web): a page that a cut pass did not reach is not deleted"
 
@@ -1970,6 +1970,15 @@ lane = "operations"
 depends = ["M12-40"]
 security_critical = true
 title = "fix(operations): a UUID behind a prefix is refused as a secret name"
+
+# Rule (a): which pages are part of a source and called public. Before M12-53: the same lane.
+[[item]]
+key = "M12-55"
+issue = 566
+lane = "connector/web"
+depends = ["M12-47"]
+security_critical = true
+title = "fix(connector/web): an exclude rule covers every spelling of a path"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
