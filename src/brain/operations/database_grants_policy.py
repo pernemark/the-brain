@@ -226,7 +226,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "search_index_entries": {
         WORKER: _on(*_CHANGED),
         OPERATOR: _on(*_CHANGED),
-        PURGE: _on(SELECT, DELETE),
+        PURGE: {**_on(SELECT, DELETE), UPDATE: ("index_name",)},  # the mark before a bulk call
     },
     "code_index_snapshots": {
         API: _read("source_id", "repo_key", "snapshot", "files"),
@@ -242,7 +242,11 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "brain_instance": {},
     "schema_migrations": {},
 }
-SEQUENCES: Final = ("asset_changes_seq_seq",)  # an identity column needs no right on it
+# ``USAGE`` allows the next number; nobody may set one back.
+SEQUENCES: Final[Mapping[str, tuple[Role, ...]]] = {
+    "asset_changes_seq_seq": (),  # an identity column needs no right on it
+    "search_index_writes_seq": (WORKER, OPERATOR, PURGE),
+}
 # The first two are called by the constraints of a credential's binding, as the role that writes it.
 FUNCTIONS: Final[Mapping[str, tuple[Role, ...]]] = {
     "secret_names_are_names(text[])": (CONSOLE, OPERATOR),
@@ -277,6 +281,9 @@ def rights(role: Role) -> frozenset[Right]:
         for privilege, columns in held.get(role, {}).items():
             named = [None] if columns == EVERY else columns
             found |= {Right("table", table, column, privilege) for column in named}
+    for sequence, roles in SEQUENCES.items():
+        if role in roles:
+            found.add(Right("sequence", sequence, None, "USAGE"))
     for function, roles in FUNCTIONS.items():
         if role in roles:
             found.add(Right("function", function, None, "EXECUTE"))

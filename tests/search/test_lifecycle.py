@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from uuid import uuid4
 
 import pytest
@@ -74,7 +75,7 @@ async def test_a_new_link_or_title_rewrites(world: World) -> None:
 
 
 @pytest.mark.anyio
-async def test_a_rerun_with_no_change_sends_two_reads(world: World) -> None:
+async def test_a_rerun_with_no_change_sends_two_reads_and_counts(world: World) -> None:
     source = await world.source()
     await world.add(source, "a")
     embedder = FakeEmbedder()
@@ -87,18 +88,22 @@ async def test_a_rerun_with_no_change_sends_two_reads(world: World) -> None:
     assert transport.requests == [
         f"GET /{world.alias}/_alias/{world.alias}",
         f"GET /{name}/_mapping",
+        *await world.counted(),
     ]
     assert (len(embedder.calls), len(world.store.gets)) == (calls, gets)
 
 
 @pytest.mark.anyio
 async def test_the_same_catalog_gives_the_same_bulk_bytes(world: World) -> None:
+    """But for the version, which each call has of its own (M12-75)."""
     source = await world.source()
     await world.add(source, "a")
     first, second = Recording(), Recording()
     await world.run(source, FakeEmbedder(8), first)
     await world.execute("DELETE FROM search_index_entries")
     await world.run(source, FakeEmbedder(8), second)
-    assert [b for b in first.bodies if b.startswith(b'{"index"')] == [
-        b for b in second.bodies if b.startswith(b'{"index"')
+    sent = [
+        [re.sub(rb'"version":\d+', b"", body) for body in bodies if body.startswith(b'{"index"')]
+        for bodies in (first.bodies, second.bodies)
     ]
+    assert sent[0] == sent[1] != []

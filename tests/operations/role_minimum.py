@@ -33,6 +33,8 @@ def statement(right: Right, verb: str, role: str) -> sql.Composed:
     elif right.kind == "function":
         name, _, arguments = right.name.partition("(")
         on = sql.SQL("FUNCTION {}.{}({}").format(schema, sql.Identifier(name), sql.SQL(arguments))
+    elif right.kind == "sequence":
+        on = sql.SQL("SEQUENCE {}.{}").format(schema, sql.Identifier(right.name))
     else:
         on = sql.SQL("TABLE {}.{}").format(schema, sql.Identifier(right.name))
     column = sql.SQL("" if right.column is None else " ({})").format(

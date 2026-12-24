@@ -117,6 +117,11 @@ class World:
         }
         return Settings(**{**base, **values})
 
+    async def counted(self) -> list[str]:
+        """What an index job sends beside its two reads when there is nothing to write (M12-75)."""
+        index = await self.index()
+        return [f"POST /{index}/_refresh", f"POST /{index}/_count"]
+
     @property
     def env(self) -> Env:
         return Env(self.settings, self.connect, self.store, lambda: datetime.now(UTC) + self.skew)

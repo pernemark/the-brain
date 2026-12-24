@@ -3,9 +3,10 @@
 Level-triggered and idempotent (``brain.core.job_registry``): it takes every asset of the source
 whose ledger entry differs from the catalog, never a run's change list. It removes what left the
 index (a deletion, a revision that is not fetched, anything ``brain.permissions`` leaves out, such
-as a retired collection), then writes what is pending. One job per source at a time holds an
-advisory lock, and every job holds the index lock shared, which a rebuild takes exclusively
-(``index_locks``; ``docs/work/M08-9.md``). The permission terms are those of
+as a retired collection), then writes what is pending, and ends with a count: documents that no
+entry describes are swept away (``index_sweep.settle``; ``docs/work/M12-75.md``). One job per
+source at a time holds an advisory lock, and every job holds the index lock shared, which a rebuild
+takes exclusively (``index_locks``; ``docs/work/M08-9.md``). The permission terms are those of
 ``brain.permissions``; this package decides nothing about access, and no index content is shown
 before ``verify_hits`` (M08-2).
 """
@@ -28,7 +29,9 @@ from brain.permissions.index_terms_policy import TERMS_VERSION
 from brain.search import index_ledger as ledger
 from brain.search import index_locks as locks
 from brain.search import index_mapping_policy as mapping
+from brain.search.index_compare import compare
 from brain.search.index_content import Content, asset_content
+from brain.search.index_sweep import settle
 from brain.search.index_writer import Writer
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.search_errors import IndexRejected, IndexStale
@@ -157,6 +160,7 @@ def writer_for(
 async def write_source(writer: Writer, embedder: Embedder | None) -> None:
     """Make the writer's index follow the catalog for its source."""
     await _remove_departed(writer)
+    await compare(writer)
     await _write_pending(writer, embedder)
 
 
@@ -166,10 +170,11 @@ async def index_source(
     client: OpenSearchClient,
     source_id: UUID,
     *,
-    finish: Callable[[Writer], Awaitable[None]] | None = None,
+    finish: Callable[[Writer], Awaitable[None]] = settle,
 ) -> None:
     """The index job of one source. While a rebuild holds the index it does nothing: the
-    rebuild's catch-up does this work. ``finish`` runs after the writes, under the same locks."""
+    rebuild's catch-up does this work. ``finish`` runs after the last write, under the same locks,
+    also when there was nothing to write; it takes the documents that no entry describes."""
     async with env.connect() as conn:  # holds the locks; a second one is the store's, if it asks
         connector_type = await ledger.source_type(conn, source_id)
         if connector_type is None:
@@ -182,8 +187,7 @@ async def index_source(
                 index = await _ensure_index(env, conn, client, embedder)
                 writer = writer_for(env, conn, client, source_id, connector_type, index)
                 await write_source(writer, embedder)
-                if finish is not None:
-                    await finish(writer)
+                await finish(writer)
 
 
 def build_handler(

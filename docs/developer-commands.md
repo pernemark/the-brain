@@ -201,7 +201,9 @@ of its steps and lets the second work at that moment.
 | Row of the source, `console_credentials` | The credential file, also after the source was changed or removed | Issue #589, and `docs/work/M12-62.md` decision 5 |
 | Run lock of the purge, `purge._alone` | The rest of the run: its steps have connections and locks of their own. It leaves no record of itself (exit 1) | `test_two_purges_at_once_purge_what_one_does` |
 | Row of a blob, `content_purge` | One delete; a `put` of the same bytes at that moment can lose its object | Accepted, `docs/work/M12-29.md` decision 4 |
-| Index lock and lock of the source: index job, `reindex`, the purge's documents | The requests of one bulk call, over newer documents | Issue #622 |
+| Index lock and lock of the source: index job, `reindex`, the purge's documents, the sweep | The requests of one bulk call. The index refuses them over newer documents, by their version | `test_a_late_index_job`, `test_a_late_reindex_or_one_that_is_second`, `test_a_late_purge_of_an_item_that_is_back`, `test_the_documents_that_a_purge_took_stay_away`, `test_a_late_sweep` |
+| The same | Documents that nobody wrote since: a chunk past the present count, of the present revision, can be found and shown until the source's next index job | Accepted, `docs/work/M12-75.md` decision 5; `test_the_next_index_job_takes_what_a_late_call_left` |
+| The same, the update of the permission fields | Older permission fields, until the item's next evidence. It can hide the item, and gives nobody access | Accepted, `docs/work/M12-75.md` decision 3; `test_a_late_refresh_changes_permission_fields_only` |
 | Index lock (exclusive), rebuild lock, create lock: rebuild until its switch, the purge of replaced indexes, a first index job | Indexes deleted, the alias | Issue #623 |
 | Rebuild lock, a rebuild in its grace | The deletes of the indexes it replaced, whose names never come back | `test_a_rebuild_in_its_grace_deletes_only_what_it_replaced` |
 | Code lock, and in its transaction the source's row (`code_manifest.hold_source`): `code_index_job`, `code_purge` | The next holder's request in the spool can go, until the next job or purge | Accepted (1), `test_a_late_removal_takes_a_request_until_the_next_job` |
@@ -212,7 +214,8 @@ of its steps and lets the second work at that moment.
 | Checkpoint row: the purge's mirrors, and a sync's batch that then fails | The mirror of a repository that is there is gone, until the next sync. Until the code index job after it the repository can be missing from the code search, and a file deleted at the source before that sync stays visible until the next reconcile | Accepted (3), `test_a_late_removal_takes_a_mirror_until_the_next_sync` |
 | Checkpoint row, a failed sync or reconcile | `error` evidence, on a new connection: the item is hidden until its next permission read | Accepted (4) |
 
-"Accepted (n)" is point n of the amendment in `docs/work/M12-63.md`. The tests are the three files `test_lost_locks.py` in `tests/core/`, `tests/operations/` and `tests/search/`.
+"Accepted (n)" is point n of the amendment in `docs/work/M12-63.md`. The tests are the three files `test_lost_locks.py` in `tests/core/`, `tests/operations/` and `tests/search/`,
+and `test_late_writes.py`, `test_late_leftovers.py` and `test_late_refresh.py` in `tests/search/`.
 
 ## Content store
 
@@ -717,11 +720,12 @@ Run it:
 - after changing the embeddings model;
 - after upgrading to mapping version 2 (M08-21): until then a search gets `IndexStale` and `index` jobs fail with it, so an
   index of version 1 is never served;
-- when `check` reports `no_index`, `stale` or `count`.
+- when `check` reports `no_index`, `stale` or `count`;
+- **always after the database was restored from a backup, or the index from a snapshot** ("After a restore" below).
 
 `check` changes nothing and reads no content. It prints `ok <index> <documents> documents`, or `not ok` with the first
 problem: `no_index` (nothing behind the alias; run `rebuild`), `stale` (run `rebuild`), `pending <n>` (the next index job of
-each source clears it) or `count` (the index and the ledger differ; a job writing at that moment can cause it, so run
+each source clears it; it follows the source's next sync that succeeds) or `count` (the index and the ledger differ; a job writing at that moment can cause it, so run
 `check` again, then `rebuild`). It does not report documents of a disabled source (no search returns them; `rebuild` removes
 them).
 
@@ -736,6 +740,28 @@ index for the searches in flight.
 Exit codes: `0` success (`check`: ok); `1` a failure (the error's class name on stderr), including a failed catch-up after
 the switch; `2` usage or settings; `3` another rebuild or check runs, or index jobs kept the index too long; `4` `check`
 found the index not ok.
+
+**Writes that come too late (M12-75).** Every write of whole documents carries a version from the sequence `search_index_writes_seq`
+in PostgreSQL, taken by the holder of the source's index lock. OpenSearch refuses a lower one, so the late request of a job that has
+lost its database session changes nothing the next job wrote. Such a job fails with `IndexOvertaken` (`a document was written by
+another call since; ...`) and is repeated; nothing is to be done, unless it comes back at every attempt, which means a sequence behind
+the index ("After a restore" below). Each index job ends with a count of the source's documents and deletes those that no entry
+describes, when the number is not what the entries say.
+
+**Upgrading to M12-75.** Stop the worker of the old version before the new one starts: an old one writes without a version. Run no
+`rebuild_index`, `reindex` or purge of the old version either. Then `check` says `pending <n>`, with every item of the enabled sources,
+until each source has had its next index job, which follows its next sync. That job compares the source's documents with the entries
+once and logs `index_compared` with `source_id`, `compared` (items) and `rewritten` (those that were wrong). Only the text of the wrong
+ones is embedded again. Search works all the time; what an earlier late write has left wrong, withdrawn text included, can be found
+until that job. So run `check` again after the next syncs, and `python -m brain.worker.reindex --source NAME` for a source that stays
+pending, for example because its syncs fail. A source whose syncs succeed needs neither a `reindex` nor a `rebuild`, which embed
+everything again. A disabled source is compared after it is enabled again.
+
+**After a restore.** Run `rebuild_index rebuild` whenever the database was restored from a backup, before you trust a search. Its
+sequence and its entries are then behind the index. A write over a newer document fails with `IndexOvertaken`; but where the entry
+equals the older catalog nothing is written, no error comes, and the newer document stays, with text that the restored catalog does not
+have. `check` can say `ok` then. Do not restore the index from a snapshot of its own: withdrawn text would be back in it while the
+entries say that all is right. Build it again with `rebuild`; a new index has no versions to be behind of.
 
 ### Reindexing one source (M12-4)
 
