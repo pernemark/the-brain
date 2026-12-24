@@ -1090,6 +1090,22 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
   1 anything else, with fixed text on stderr.
 
+### Exclude rules of a web source (M12-47)
+
+`exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and
+`subdomains`. A page that a rule covers is not part of the source, whatever `include`, a link or a sitemap says.
+
+- **What a rule does not name, it does not limit.** Without `port` it covers every port, without `host` every host, without `scheme` both
+  schemes. Write `port` to shut out one port only. In an `include` rule a missing `port` still means the default port of the scheme.
+- **`path_prefix` is a plain, case-sensitive prefix:** `/private/` covers `/private/a`, not `/private`.
+- **Pages that are indexed already** stay visible until the next reconcile that ends, or until the permission freshness window ends. A
+  sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
+- **A rule that covers a seed of the source** contradicts the settings: from then on every sync and reconcile fails (`WebConfigError`) and
+  nothing is deleted. Storing the settings does not check this; the dry run does (`discover` fails with `connector-error`).
+- **Upgrade:** up to M12-47 an exclude rule without `port` covered the default port only. A stored source with such a rule and pages on
+  another port excludes more after the upgrade. Run the dry run of such a source after the upgrade, and of any source after a change of
+  its rules.
+
 ## Retiring a collection
 
 `python -m brain.operations.retire` (M12-5) is the operator's command that hides a whole collection and can show it again.

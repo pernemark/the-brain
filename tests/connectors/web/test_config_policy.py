@@ -290,6 +290,16 @@ def test_error_texts_name_the_setting_and_the_entry_only() -> None:
     )
 
 
+@pytest.mark.parametrize("port", ["", ":8088"])
+@pytest.mark.parametrize("rule", [{"path_prefix": "/guide/"}, {"host": "site.test"}])
+def test_a_seed_that_an_exclude_rule_covers_is_refused(rule: dict[str, object], port: str) -> None:
+    """Criterion 5 of M12-47: on a port of its own as on the default port."""
+    seeds = [{"url": "https://other.test/"}, {"url": f"https://site.test{port}/guide/"}]
+    config: dict[str, object] = {"seeds": seeds, "exclude": [rule]}
+    assert refused(config) == "web setting 'seeds' entry 2 is invalid"
+    parse_config(config | {"exclude": [rule | {"port": 9099}]})
+
+
 def test_a_bool_is_not_an_int() -> None:
     for key in ("max_depth", "max_pages", "max_query_variants"):
         assert refused(good(**{key: True})) == f"web setting '{key}' is invalid"
