@@ -319,13 +319,16 @@ whose SIDs the descriptors use. `share_access` lists the SIDs the share itself a
 - Privileges on the server (backup, take ownership, Samba `admin users`) are not reflected in the evidence.
 
 **When the rights of a file are unknown,** nobody sees it, and the dry run of an onboarding counts it as `unknown`. Look at the
-file and at every directory above it, up to the share's root; `smbcacls --numeric` shows a node's list. One of these is enough:
+file and at every directory above it, up to the share's root; `smbcacls --numeric` shows the entries of a
+node's list (its `REVISION` line is the descriptor's, not the list's). One of these is enough:
 
 - an access list that is missing (a NULL DACL, which lets everybody in), or a descriptor without an owner or a group;
-- a list with an entry other than a plain allow or deny: conditional, object, callback, compound or audit entries;
+- a list with an entry other than a plain allow or deny (conditional, object, callback, compound or audit entries), even one
+  that is inherit-only;
 - a deny entry that applies to the node and takes away what is needed to get there: reading data on the file, traversing on a directory;
-- an entry with a generic right (`GENERIC_READ` and the like) instead of the file rights it stands for, or for a SID that depends
-  on the owner or the kind of logon (Creator Owner, Owner Rights, Interactive);
+- an entry that applies to the node (an inherit-only one, as Windows directories often have, does not) and has a generic right
+  (`GENERIC_READ` and the like) instead of the file rights it stands for, or is for a SID that depends on the owner or the kind of
+  logon (Creator Owner, Owner Rights, Interactive);
 - a list of another revision than 2, 3 or 4. `smbcacls` makes lists of revision 3; they are read (M12-49);
 - a descriptor that the server refuses to give to the platform's account, or one over 64 KiB;
 - no `principal_host` or no `share_access` in the source's configuration: then every file is unknown.
