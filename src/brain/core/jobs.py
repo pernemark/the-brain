@@ -33,6 +33,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
+from brain.core import lease_sources
 from brain.core.job_types import (
     DEFAULT_MAX_ATTEMPTS,
     Clock,
@@ -95,13 +96,20 @@ _BURY = (
     "UPDATE jobs SET state = 'dead', lease_owner = NULL, lease_until = NULL, "
     "last_error = %(error)s, updated_at = %(now)s FROM doomed WHERE jobs.id = doomed.id"
 )
-_LEASE = (
-    "WITH picked AS MATERIALIZED (SELECT id FROM jobs WHERE " + _DUE + " "
-    "ORDER BY run_after, created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) "
-    "UPDATE jobs SET state = 'running', lease_owner = %(owner)s, lease_until = %(until)s, "
-    "attempts = jobs.attempts + 1, updated_at = %(now)s FROM picked WHERE jobs.id = picked.id "
-    "RETURNING " + ", ".join("jobs." + c for c in _COLUMNS.split(", "))
-)
+
+
+def _pick(condition: str) -> str:
+    return (
+        "WITH picked AS MATERIALIZED (SELECT id FROM jobs WHERE " + condition + " "
+        "ORDER BY run_after, created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) "
+        "UPDATE jobs SET state = 'running', lease_owner = %(owner)s, lease_until = %(until)s, "
+        "attempts = jobs.attempts + 1, updated_at = %(now)s FROM picked WHERE jobs.id = picked.id "
+        "RETURNING " + ", ".join("jobs." + c for c in _COLUMNS.split(", "))
+    )
+
+
+_LEASE = _pick(_DUE)
+_LEASE_PER_SOURCE = _pick("(" + _DUE + ") AND " + lease_sources.NOT_HELD)
 
 
 async def enqueue(
@@ -171,6 +179,7 @@ async def lease(
     lease_seconds: float,
     *,
     clock: Clock = utc_now,
+    per_source: bool = False,
 ) -> Job | None:
     """Take the oldest due job of one of ``kinds`` (None: any kind), or return None.
 
@@ -178,6 +187,9 @@ async def lease(
     lease. The job becomes ``running`` for ``worker_id`` until ``now + lease_seconds`` and its
     ``attempts`` goes up by one. A job whose lease expired on its last attempt is set ``dead``
     instead of being leased again, so a job that kills its worker cannot loop for ever.
+
+    With ``per_source`` the job is the oldest due one that the rules of
+    ``brain.core.lease_sources`` do not hold back: one source, one job.
     """
     owner = check_text("worker_id", worker_id)
     wanted = check_kinds(kinds)
@@ -186,9 +198,11 @@ async def lease(
         return None
     now = read_clock(clock)
     params = {"owner": owner, "kinds": wanted, "now": now, "until": now + length}
+    params["overdue"] = now - lease_sources.RECONCILE_WAIT
+    query = _LEASE_PER_SOURCE if per_source else _LEASE
     async with conn.transaction():
         await conn.execute(_BURY.encode(), {**params, "error": EXHAUSTED_TEXT})
-        cursor = await conn.execute(_LEASE.encode(), params)
+        cursor = await conn.execute(query.encode(), params)
         row = await cursor.fetchone()
     return None if row is None else job_from_row(row)
 

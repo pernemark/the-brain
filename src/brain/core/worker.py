@@ -1,7 +1,9 @@
 """The job worker: lease jobs, dispatch them by kind to handlers, complete or fail them.
 
 ``run(connect, handlers, stop_event)`` starts ``concurrency`` runners (default 1: one handler at a
-time). Each runner loops: ``jobs.lease`` (any kind, or only ``kinds``), run the job's handler,
+time), and one more when ``extra_kinds`` names the kinds for it (the engine: ``sync``, so that a
+long job of one source does not hold up the syncs of the others). Each runner loops:
+``jobs.lease`` (any kind, or only ``kinds``), run the job's handler,
 ``complete`` it, or ``fail`` it with a safe error text. A job whose kind has no handler fails with
 ``no handler`` (it is retried like any other failure, so a worker that has the handler can still
 take it); the worker keeps running. The runners hold a database connection only for each queue call,
@@ -57,55 +59,39 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from collections.abc import Awaitable, Callable, Collection, Mapping
-from contextlib import AbstractAsyncContextManager, suppress
-from dataclasses import dataclass
-from typing import Any
+from collections.abc import Collection, Mapping
+from contextlib import suppress
 from uuid import uuid4
 
-import psycopg
+from brain.core import guard_exceptions, jobs
+from brain.core.job_types import Clock, InvalidJob, Job, check_lease_seconds, utc_now
+from brain.core.worker_job import (
+    NO_HANDLER,
+    Config,
+    Connect,
+    Handler,
+    OnComplete,
+    Sleep,
+    failure_text,
+    process,
+)
 
-from brain.core import guard_exceptions, job_costs, jobs
-from brain.core.connector_errors import RateLimited
-from brain.core.engine_counts import class_name
-from brain.core.job_types import Clock, InvalidJob, Job, LeaseLost, check_lease_seconds, utc_now
+__all__ = [
+    "DEFAULT_LEASE_SECONDS",
+    "DEFAULT_POLL_SECONDS",
+    "NO_HANDLER",
+    "Connect",
+    "Handler",
+    "OnComplete",
+    "Sleep",
+    "failure_text",
+    "run",
+]
 
-Handler = Callable[[Job], Awaitable[None]]
-Connect = Callable[[], AbstractAsyncContextManager[psycopg.AsyncConnection[Any]]]
-Sleep = Callable[[float], Awaitable[None]]
-OnComplete = Callable[[psycopg.AsyncConnection[Any], Job], Awaitable[None]]
-
-NO_HANDLER = "no handler"
 DEFAULT_LEASE_SECONDS = 60.0
 DEFAULT_POLL_SECONDS = 1.0
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class _Config:
-    connect: Connect
-    handlers: Mapping[str, Handler]
-    kinds: Collection[str] | None
-    lease_seconds: float
-    heartbeat_seconds: float
-    poll_seconds: float
-    clock: Clock
-    sleep: Sleep
-    on_complete: OnComplete | None
-
-
-def failure_text(exc: BaseException) -> str:
-    """What is recorded for a failed job: the exception's class name if it passes the rule of the
-    guards (one implementation, ``engine_reasons.is_class_name``), else ``Exception``."""
-    return class_name(exc)
-
-
-def _log(level: int, message: str, job: Job, error: BaseException | None = None) -> None:
-    fields: dict[str, Any] = {"job_id": str(job.id), "kind": job.kind, "attempts": job.attempts}
-    if error is not None:
-        fields["error_class"] = failure_text(error)
-    logger.log(level, message, extra={"fields": fields})  # never exc_info: it walks __context__
 
 
 def _positive(name: str, value: float) -> float:
@@ -114,118 +100,39 @@ def _positive(name: str, value: float) -> float:
     return float(value)
 
 
-async def _call(handler: Handler, job: Job) -> None:
-    await handler(job)
-
-
-async def _heartbeats(cfg: _Config, job: Job) -> None:
-    """Extend the lease until it is lost (returns) or the task is cancelled."""
-    while True:
-        await cfg.sleep(cfg.heartbeat_seconds)
-        try:
-            async with cfg.connect() as conn:
-                await jobs.heartbeat(conn, job, cfg.lease_seconds, clock=cfg.clock)
-        except LeaseLost:
-            _log(logging.WARNING, "lease lost", job)
-            return
-        except Exception as exc:  # the database may be briefly away; the next beat may succeed
-            _log(logging.WARNING, "heartbeat failed", job, exc)
-
-
-async def _complete(cfg: _Config, job: Job) -> None:
-    """Complete the job and run the hook in one transaction. A hook that raised leaves the job
-    failed (new transaction) with the hook error's class name."""
-    hook_error: Exception | None = None
-    try:
-        async with cfg.connect() as conn, conn.transaction():
-            await jobs.complete(conn, job, clock=cfg.clock)
-            if cfg.on_complete is not None:
-                try:
-                    await cfg.on_complete(conn, job)
-                except Exception as exc:
-                    hook_error = exc
-                    raise
-            await job_costs.record(conn, job, "succeeded", cfg.clock)  # last: locks a shared row
-    except Exception:
-        if hook_error is None:
-            raise
-    if hook_error is not None:
-        _log(logging.WARNING, "completion hook failed", job, hook_error)
-        await _fail(cfg, job, failure_text(hook_error))
-
-
-async def _fail(cfg: _Config, job: Job, error: str, retry_after: int | None = None) -> None:
-    async with cfg.connect() as conn, conn.transaction():
-        await jobs.fail(conn, job, error, retry_after=retry_after, clock=cfg.clock)
-        await job_costs.record(conn, job, "failed", cfg.clock)
-
-
-async def _finish(
-    cfg: _Config, job: Job, error: str | None, retry_after: int | None = None
-) -> None:
-    """Complete the job (``error`` None) or fail it; a lost lease or outage leaves it to expiry."""
-    try:
-        if error is None:
-            await _complete(cfg, job)
-        else:
-            await _fail(cfg, job, error, retry_after)
-    except LeaseLost:
-        _log(logging.WARNING, "lease lost before the job was recorded", job)
-    except Exception as exc:
-        _log(logging.ERROR, "job outcome not recorded", job, exc)
-
-
-async def _process(cfg: _Config, job: Job) -> None:
-    handler = cfg.handlers.get(job.kind)
-    if handler is None:
-        _log(logging.WARNING, "no handler", job)
-        await _finish(cfg, job, NO_HANDLER)
-        return
-    work = asyncio.create_task(_call(handler, job))
-    beat = asyncio.create_task(_heartbeats(cfg, job))
-    try:
-        await asyncio.wait({work, beat}, return_when=asyncio.FIRST_COMPLETED)
-        handler_ended = work.done()
-    finally:  # also when this task is cancelled: nothing is left running, then it re-raises
-        for task in (work, beat):
-            task.cancel()
-        await asyncio.gather(work, beat, return_exceptions=True)
-    if not handler_ended:  # the heartbeat ended first: the lease is lost, the job is not ours
-        return
-    if guard_exceptions.cancelling() > 0:  # this runner is being cancelled: record nothing
-        raise asyncio.CancelledError
-    if work.cancelled():  # the handler raised CancelledError itself; this task was not cancelled
-        error: BaseException | None = asyncio.CancelledError()
-    else:
-        error = work.exception()
-    if error is not None and guard_exceptions.propagates(error, 0) and not work.cancelled():
-        raise error  # a group holding KeyboardInterrupt or SystemExit: nothing is recorded
-    if error is None:
-        _log(logging.INFO, "job succeeded", job)
-        await _finish(cfg, job, None)
-    else:
-        _log(logging.WARNING, "job failed", job, error)
-        wait = error.retry_after if type(error) is RateLimited else None
-        await _finish(cfg, job, failure_text(error), wait)
-
-
 async def _idle(stop_event: asyncio.Event, seconds: float) -> None:
     with suppress(TimeoutError):
         await asyncio.wait_for(stop_event.wait(), timeout=seconds)
 
 
-async def _serve(cfg: _Config, owner: str, stop_event: asyncio.Event) -> None:
+async def _serve(
+    cfg: Config,
+    owner: str,
+    stop_event: asyncio.Event,
+    kinds: Collection[str] | None,
+    turn: asyncio.Lock,
+    per_source: bool,
+) -> None:
     while not stop_event.is_set():
         job: Job | None = None
         try:
-            async with cfg.connect() as conn:
-                job = await jobs.lease(conn, owner, cfg.kinds, cfg.lease_seconds, clock=cfg.clock)
+            # One runner of this process leases at a time, so that two never pass the check of
+            # one source together; none holds a connection while it waits for its turn.
+            async with turn, cfg.connect() as conn:
+                job = await jobs.lease(
+                    conn,
+                    owner,
+                    kinds,
+                    cfg.lease_seconds,
+                    clock=cfg.clock,
+                    per_source=per_source,
+                )
         except Exception as exc:  # database unavailable: wait and try again
             logger.warning("lease failed", extra={"fields": {"error_class": failure_text(exc)}})
         if job is None:
             await _idle(stop_event, cfg.poll_seconds)
         else:
-            await _process(cfg, job)
+            await process(cfg, job)
 
 
 async def run(
@@ -242,12 +149,16 @@ async def run(
     clock: Clock = utc_now,
     sleep: Sleep = asyncio.sleep,
     on_complete: OnComplete | None = None,
+    extra_kinds: Collection[str] | None = None,
+    per_source: bool = False,
 ) -> None:
     """Work jobs until ``stop_event`` is set (see the module text).
 
     ``connect`` gives a connection per call (for example ``Database.connection``). ``kinds``
     limits what is leased; None leases every kind, so a kind without a handler is failed visibly.
-    ``heartbeat_seconds`` defaults to a third of ``lease_seconds``.
+    ``heartbeat_seconds`` defaults to a third of ``lease_seconds``. ``extra_kinds`` starts one
+    runner more than ``concurrency``, which leases these kinds only. ``per_source`` is the rule of
+    ``jobs.lease``: one source, one job.
     """
     if type(concurrency) is not int or concurrency < 1:
         raise ValueError("concurrency must be an integer of at least 1")
@@ -257,10 +168,9 @@ async def run(
         beat = _positive("heartbeat_seconds", heartbeat_seconds)
     if beat >= lease:
         raise InvalidJob("heartbeat_seconds must be shorter than lease_seconds")
-    cfg = _Config(
+    cfg = Config(
         connect=connect,
         handlers=dict(handlers),
-        kinds=None if kinds is None else list(kinds),
         lease_seconds=lease,
         heartbeat_seconds=beat,
         poll_seconds=_positive("poll_seconds", poll_seconds),
@@ -269,10 +179,15 @@ async def run(
         on_complete=on_complete,
     )
     base = worker_id if worker_id is not None else f"worker-{uuid4()}"
+    wanted = [None if kinds is None else list(kinds)] * concurrency
+    if extra_kinds is not None:
+        wanted.append(list(extra_kinds))
+    turn = asyncio.Lock()
     try:
         async with asyncio.TaskGroup() as group:
-            for index in range(concurrency):
-                group.create_task(_serve(cfg, f"{base}-{index}", stop_event))
+            for index, own in enumerate(wanted):
+                runner = _serve(cfg, f"{base}-{index}", stop_event, own, turn, per_source)
+                group.create_task(runner)
     except BaseExceptionGroup as caught:
         for member in caught.exceptions:  # the TaskGroup wraps what a runner raised
             if not isinstance(member, asyncio.CancelledError) and guard_exceptions.propagates(

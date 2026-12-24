@@ -114,6 +114,27 @@ async def test_lease_and_bury_use_indexes(big: Db, kinds: list[str] | None) -> N
         print("PLAN", "bury" if query is jobs._BURY else "lease", kinds, tops(found))
 
 
+@pytest.mark.parametrize("kinds", [None, ["sync"]])
+async def test_the_lease_of_one_source_one_job_uses_indexes(
+    big: Db, kinds: list[str] | None
+) -> None:
+    """M12-51 criterion 8: the queue is read in order through ``jobs_due_idx``, the running jobs
+    and the overdue reconciles through an index too."""
+    # Every seeded source has an overdue reconcile, so its syncs are held; this one has none.
+    await jobs.enqueue(big.conn, "sync", {"source_id": "free"}, "free", clock=lambda: NOW - HOUR)
+    params = {**LEASE, "kinds": kinds, "overdue": NOW - HOUR}
+    found = await plan(big, jobs._LEASE_PER_SOURCE, params)
+    assert_no_seq_scan(found)
+    assert "jobs_due_idx" in [n.get("Index Name") for n in found]
+    print("PLAN lease per source", kinds, [n.get("Index Name") for n in found])
+    started = time.perf_counter()
+    job = await jobs.lease(big.conn, "w", kinds, 60, clock=lambda: NOW, per_source=True)
+    elapsed = time.perf_counter() - started
+    print(f"LEASE per source {elapsed * 1000:.1f} ms")
+    assert job is not None
+    assert elapsed < 2
+
+
 async def test_heartbeat_uses_the_primary_key(big: Db) -> None:
     job_id = await big.one("SELECT id FROM jobs WHERE state = 'running' LIMIT 1")
     query = (
