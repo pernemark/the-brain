@@ -505,7 +505,10 @@ the directories again for every file, and it was `23 D + 49`. Elapsed time follo
 
 Files a day's window (24 h, the default) covers, one reconcile after another, extrapolated from the elapsed time of 200 files
 of 9 bytes **as measured under load** (the fastest run is the better guess). Against the load the file counts are too low (a
-quiet machine covers more). Against real files they are too high: the content has to be read as well.
+quiet machine covers more). Against real files they are too high: the content has to be read as well. Against a larger share
+they are too high too: before M12-71, measured under load and not again since, a series of 1,000 files covered fewer files a
+day than one of 200 at the same `D`: 18 % fewer at `D` = 2 and 42 % at `D` = 7 without delay, 8 % at `D` = 7 with 5 ms (at
+`D` = 5 the runs differed too much to say).
 
 | added to each answer | `D` | runs | median run | fastest run | load, 4 cores |
 |---|---|---|---|---|---|
@@ -518,11 +521,13 @@ quiet machine covers more). Against real files they are too high: the content ha
 
 In brackets: the slowest and fastest run of that series differ by more than a factor of 1.5, so its elapsed time does not
 decide. Evidence older than the window hides an item, so each reconcile, and the pause before the next, must fit in the window:
-**a share of 100,000 files does not fit in half the window at 5 ms a request.**
+**a share of 100,000 files does not fit in half the window at 5 ms a request** in any series measured (`D` = 2, 5 and 7).
 
 The content (one run each, 200 files of 1 MiB, `D` = 5): 124 requests a file, since the 64 MiB of a group's files end it
 earlier. Without delay the requests on the files took 42 ms a file instead of 26, with 5 ms 269 instead of 273: on the same
-host reading costs little beside the requests. A real network adds the time to carry the bytes, which was not measured.
+host reading costs little beside the requests. This does not cover larger files: one read asks for at most 1 MiB, so each
+further MiB is one more request beside `13 D + 49`, and more where the server allows only smaller reads. A real network adds
+the time to carry the bytes, which was not measured.
 
 ```bash
 # the SMB and PostgreSQL stand-ins (BRAIN_TEST_SMB_*, BRAIN_TEST_DATABASE_URL); hours for the whole matrix
