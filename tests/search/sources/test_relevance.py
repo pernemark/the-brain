@@ -50,6 +50,9 @@ async def test_the_world_holds_every_item_live_extracted_and_indexed(
         or not state[asset][3]
     }
     assert not wrong
+    total, without_vector = await world.chunks()
+    assert total >= len(ITEMS)
+    assert not without_vector
     assert not await world.rows("SELECT kind, state FROM jobs WHERE state <> 'succeeded'")
     code = await world.rows("SELECT asset_id FROM code_index_files")
     assert {key for key in ITEMS if is_code(key)} <= {keys[row[0]] for row in code}

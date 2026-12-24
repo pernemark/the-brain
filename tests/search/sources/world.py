@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import psycopg
+import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from brain.config import Settings
@@ -34,6 +35,7 @@ from brain.extraction.document_codec import decode
 from brain.extraction.excerpt_calc import stands_at
 from brain.permissions import evaluator
 from brain.permissions.scope_policy import EffectiveScope, intersect
+from brain.search import document_search
 from brain.search.combined_results import SearchHit, SearchResults
 from brain.search.combined_search import search
 from brain.search.opensearch_client import OpenSearchClient
@@ -118,6 +120,17 @@ class World:
             await self._served(feed.source_id)
         await self._refresh()
 
+    async def chunks(self) -> tuple[int, int]:
+        """How many chunks the index holds, and how many of them hold no vector."""
+        without = {"query": {"bool": {"must_not": {"exists": {"field": "vector"}}}}}
+        async with httpx.AsyncClient(base_url=self.values["search_url"], trust_env=False) as client:
+            counts = []
+            for body in (None, without):
+                answer = await client.post(f"/{self.alias}/_count", json=body)
+                answer.raise_for_status()
+                counts.append(int(answer.json()["count"]))
+        return counts[0], counts[1]
+
     async def _refresh(self) -> None:
         """Make every write to the index visible to searches."""
         async with httpx.AsyncClient(base_url=self.values["search_url"], trust_env=False) as client:
@@ -197,25 +210,40 @@ class World:
         documents = OpenSearchClient(settings)
         code = ZoektClient(settings)
         embedder = HttpEmbedder(settings) if vectors else None
-        try:
-            async with await psycopg.AsyncConnection.connect(self.url, autocommit=True) as conn:
-                return await search(
-                    conn,
-                    who,
-                    within,
-                    text,
-                    limit=10,
-                    freshness=q.DAY,
-                    documents=documents,
-                    alias=self.alias,
-                    embedder=embedder,
-                    code=code,
-                )
-        finally:
-            await documents.aclose()
-            await code.aclose()
-            if embedder is not None:
-                await embedder.aclose()
+        # The search is keyword only, and says nothing, when it has no vector for the text: a run
+        # with vectors records what each query was given.
+        used: list[object] = []
+        real = document_search._query_vector
+
+        async def spy(*args: Any) -> Any:
+            used.append(await real(*args))
+            return used[-1]
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(document_search, "_query_vector", spy)
+            try:
+                async with await psycopg.AsyncConnection.connect(self.url, autocommit=True) as conn:
+                    found = await search(
+                        conn,
+                        who,
+                        within,
+                        text,
+                        limit=10,
+                        freshness=q.DAY,
+                        documents=documents,
+                        alias=self.alias,
+                        embedder=embedder,
+                        code=code,
+                    )
+                if vectors:
+                    assert used, f"searched without a vector: {text}"
+                    assert None not in used, f"searched without a vector: {text}"
+                return found
+            finally:
+                await documents.aclose()
+                await code.aclose()
+                if embedder is not None:
+                    await embedder.aclose()
 
     # --- what a hit says ------------------------------------------------------------------------
 
