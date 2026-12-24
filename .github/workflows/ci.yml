@@ -275,10 +275,11 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # Measured (M13-14): before the rebalancing, `main` runs of 2026-12-23 took up to 18.6 minutes
-    # in `github`, 16.2 in `rest` and 15.6 in `search`. In the first run of the twelve shards the
-    # slowest were `conn` (10.9 minutes), `oper` (10.3) and `search` (10.1): a shard holds up to
-    # about 530 s of tests plus 100 to 170 s of set-up, and runners vary by up to a factor of two.
+    # Measured (M12-30): before the rebalancing, `main` runs of 2026-12-24 took up to 13.5 minutes
+    # in `core`, 13.4 in `extr` and 12.2 in `search`. By the JUnit times of those runs and of the
+    # pull requests of M12-6 and M08-18, the thirteen shards hold about 415 to 495 s of tests at the
+    # median (the slowest: `rest`, `page`, `conn`; the mixed worst case of the web memory tests
+    # alone about 310), plus 100 to 170 s of set-up, and runners vary by up to a factor of two.
     # 25 minutes is more than twice 12, the limit for a shard job; a shard over 12 minutes means the
     # map needs rebalancing (scripts/dev/ci-shards.toml), not a longer limit. tests/api and
     # tests/search/leak must stay in different shards: in one pytest process, in that order, leak
