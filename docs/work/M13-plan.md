@@ -127,7 +127,7 @@ The open questions of the plan are decided, with their reasons, in ADR 0004, "De
 
 # Part two: everything over MCP
 
-Added 2026-12-24. The owner decided that The Brain has an MCP server and that everything one can do with The Brain can be done over MCP, reading and writing; whatever can be done on the command line is included. Spec: the amendment of 2026-12-24. Architecture: ADR 0005. This part is the design; the work files M13-15 to M13-26 bind the items. Written against main at 043dbbc and changed the same day after the three reviews of PR #638.
+Added 2026-12-24. The owner decided that The Brain has an MCP server and that everything one can do with The Brain can be done over MCP, reading and writing; whatever can be done on the command line is included. Spec: the amendment of 2026-12-24. Architecture: ADR 0005. This part is the design; the work files M13-15 to M13-27 bind the items. Written against main at 043dbbc and changed the same day after the three reviews of PR #638.
 
 ## What it is
 
@@ -332,7 +332,8 @@ In the order in which they give the owner something.
 
 | Key | Issue | What | Security-critical | Waits for |
 |---|---|---|---|---|
-| M13-15 | #628 | operations: the endpoint, its token and identity, the reading tools, the table and its test | yes | M10-8, M13-13 |
+| M13-27 | #650 | core: what an MCP edge needs apart from the SDK moves out of `brain.mcp`, without a change of behaviour | yes | M10-8 |
+| M13-15 | #628 | operations: the endpoint, its token and identity, the reading tools, the table and its test | yes | M13-27, M10-8, M13-13 |
 | M13-23 | #636 | operations: the endpoint in Compose and Kubernetes | yes | M13-15 |
 | M13-20 | #633 | operations: `list_gaps`, `list_collections`, `get_collection`, `get_operator`, `check_database_roles` | yes | M13-15 |
 | M13-16 | #629 | core: the table of requests and its states, and the mark `unconfirmed` | yes | M12-36 |
@@ -347,7 +348,8 @@ In the order in which they give the owner something.
 
 What the owner has after which item: reading over MCP in a deployment after M13-23, with gaps and collections after M13-20; adding, syncing and switching off after M13-17; a whole new source, credential included, after M13-18 and M13-19; everything after M13-24.
 
-- The items of the lane `operations` are built one after another. M12-62 has the lane when this is written, so M13-15 waits for it, but for its first part: the move of the shared code to `core/asgi_call.py` touches only `core` and `mcp` and can be a pull request of its own at once (`Part of #628`).
+- The items of the lane `operations` are built one after another. M12-62 has the lane when this is written, so M13-15 waits for it. M13-27 has the lane `core` and waits for nothing.
+- Each item has one pull request; the merge gate lets no second one through.
 - `migrations/` is held until a pull request has merged, so M13-16 and M12-75 are built one after the other, M12-75 first.
 - The work file of M13-18 is written before M13-19 starts; it holds the contract. Until the routes are there, the page shows no Requests.
 - M13-22 adds the runner's locks to the table of M12-63 in `docs/developer-commands.md`.

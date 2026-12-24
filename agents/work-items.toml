@@ -2343,11 +2343,20 @@ title = "test: the operator console end to end in the running development stack"
 # The owner's decision of 2026-12-24 (spec amendment of that date, ADR 0005, docs/work/M13-plan.md).
 # In the order in which they give the owner something. The work files of the others follow the plan.
 
+# Rule (c): code at the MCP edge. A move without a change of behaviour; it waits for nothing.
+[[item]]
+key = "M13-27"
+issue = 650
+lane = "core"
+depends = ["M10-8"]
+security_critical = true
+title = "refactor(core): the parts of an MCP edge that need no SDK move to core"
+
 [[item]]
 key = "M13-15"
 issue = 628
 lane = "operations"
-depends = ["M10-8", "M13-13"]
+depends = ["M13-27", "M10-8", "M13-13"]
 security_critical = true
 title = "feat(operations): the operator MCP server with its reading tools and the parity table"
 
