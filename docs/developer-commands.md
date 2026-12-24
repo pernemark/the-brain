@@ -343,15 +343,20 @@ permission-only changes are observed by reconcile only.
 
 - **How large an SMB source may be** (from the measurements of M12-52, issue #553, on a stand-in under load, not on a real
   server). With the default window of a day: about 20,000 files when a request takes about 5 ms, and at most 100,000 on the same
-  network segment (well under 1 ms). A reconcile of that size takes up to half a day, so plan it more often than once a day:
-  the time from the start of one to the end of the next must fit in the window, and a file whose rights were read longer ago than
-  that is hidden from everybody until they are read again.
+  network segment (well under 1 ms). A reconcile of that size takes up to half a day, so plan it more often than once a day.
+- **Why it must fit.** A sync reads the rights of every file but records only what changed. For a file whose rights are the same,
+  only a reconcile renews the time at which they were read, and when that is longer ago than the window the file is hidden from
+  everybody. So the time from the start of one reconcile to the end of the next must fit in the window. The scheduler's warning
+  (`reconcile schedule cannot meet the permission freshness window`) compares only the gap between two reconciles with the
+  window, not how long one takes: no warning does not mean that it fits.
 - **For a larger share** set the window to more than the reconcile interval plus the time that one reconcile takes, so at least
-  twice that time. The runs of the source show it.
-- **What a longer window means for rights that were taken away.** The syncs read the rights of every file, each pass, and report a
-  narrowed one whatever the window is. In one worker no sync of a source runs beside its reconcile, so a change can wait for
-  the rest of that reconcile and the sync after it. The window counts when neither comes through: the server cannot be reached, a run fails, the
-  worker stands still. Until then somebody who has lost the right still finds the file. So do not set it longer than you accept that.
+  twice that time. The runs of the source show it. The setting holds for every source of the type `files`: one large share
+  lengthens the window of all the others too.
+- **What a longer window means for rights that were taken away.** A sync reports a narrowed right whatever the window is. In one
+  worker no sync of a source runs beside its reconcile, so a change can wait for the rest of that reconcile and the whole sync
+  after it, which goes over the whole share as well (computed: 25 minutes for the walk of 20,000 files at 5 ms). The window counts
+  when neither comes through: the server cannot be reached, a run fails, the worker stands still. Until then somebody who has
+  lost the right still finds the file. So do not set it longer than you accept that.
 - Several sources for one share do not make it faster: a worker runs one reconcile at a time by default
   (`BRAIN_WORKER_CONCURRENCY`, "Runners and the pool").
 - Every reconcile reads the whole content of the share, up to `max_item_bytes` for each file.
