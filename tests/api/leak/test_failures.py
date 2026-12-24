@@ -5,13 +5,9 @@ Every way an engine, the store or the database fails, each with a canary in its 
 same bytes and the same log line with the hidden part there and without it, and never the canary.
 The statuses are not pinned here: what a failure of one engine gives is M08's to decide.
 
-TWO OPEN DEFECTS, both closed by M08-24 (issue #563). A caller whose sources hold an indexed
-repository, all of it hidden from them, gets another answer to a search than one whose sources
-hold none, because the code search does two things before it knows that the caller may read
-nothing there. It asks Zoekt for its list: with that request failing the case is left out here,
-and nothing else is (:data:`LEFT_OUT`, which M08-24 empties). And it reads the tables that the
-decision needs: with one of them failing and the rest of the database answering,
-:func:`test_the_open_defect_of_one_failing_table` pins the size, and M08-24 turns it around.
+That includes a caller of whose sources everything is hidden, repositories too: Zoekt is not asked,
+and the tables that decide are read whatever the sources hold (M08-24, issue #563; more ways to
+fail in ``test_unread_repositories.py``).
 """
 
 from __future__ import annotations
@@ -40,9 +36,6 @@ from tests.search.support import ALICE
 
 pytestmark = pytest.mark.anyio
 
-# M08-24: for a search whose sources hold hidden repositories alone, the request that fails.
-LEFT_OUT = ("zoekt", "/api/list")
-
 
 def quiet(answers: Sequence[Seen], case: str) -> None:
     """Neither an answer nor a line of the platform's log holds the text of the failure."""
@@ -50,15 +43,11 @@ def quiet(answers: Sequence[Seen], case: str) -> None:
         assert named(seen.answer.text + repr(seen.lines), {MARK: "the failure"}) == [], case
 
 
-async def engine_failures(
-    leak: ApiLeakWorld, run: Run, marks: Any, left_out: tuple[str, str] | None = None
-) -> dict[str, Seen]:
+async def engine_failures(leak: ApiLeakWorld, run: Run, marks: Any) -> dict[str, Seen]:
     """The answer to one search for each failure of each request to an engine."""
     found: dict[str, Seen] = {}
     for engine, (paths, _) in ENGINES.items():
         for path in paths:
-            if (engine, path) == left_out:
-                continue
             for name, (answer, _) in FAILURES.items():
                 case = f"{engine}, {path}, {name}"
                 transport: dict[str, Any] = {engine: Failing(path, answer)}
@@ -78,12 +67,12 @@ async def test_a_failing_engine(leak: ApiLeakWorld) -> None:
     the same source when it held nothing."""
     alone = EVERYONE.over(leak.disabled)
     before = await engine_failures(leak, EVERYONE, {})
-    empty = await engine_failures(leak, alone, {}, LEFT_OUT)
+    empty = await engine_failures(leak, alone, {})
     assert {seen.answer.status for case, seen in before.items() if case.startswith("open")} == {503}
     await add_target(leak)
     marks = await leak.marks()
     assert await engine_failures(leak, EVERYONE, marks) == before
-    assert await engine_failures(leak, alone, marks, LEFT_OUT) == empty
+    assert await engine_failures(leak, alone, marks) == empty
     assert len(before) == 5 * len(FAILURES)
 
 
@@ -171,7 +160,7 @@ TABLES = (
 )
 
 
-# What the decision on the files of a repository reads, and an empty source never does.
+# What the decision on the files of a repository reads: a search over an empty source reads it too.
 DECISION = frozenset(
     {"assets", "collections", "permission_evidence", "asset_revisions", "code_index_files"}
 )
@@ -182,11 +171,10 @@ def of_table(table: str) -> Fails:
     return lambda _, text: named_in.search(text) is not None
 
 
-async def test_the_open_defect_of_one_failing_table(leak: ApiLeakWorld, app: App) -> None:
-    """OPEN DEFECT, not an accepted signal: M08-24 (issue #563) closes it and turns this test
-    around, to one answer for every table. Until then it keeps the signal from growing: a search
-    over a source that holds hidden repositories alone, against the same source when it was
-    empty, is the fixed 503 against the answer of no match, and only for :data:`DECISION`."""
+async def test_one_failing_table(leak: ApiLeakWorld, app: App) -> None:
+    """A search over a source that holds hidden repositories alone is the search over the same
+    source when it was empty, whichever table fails: also those that only the decision on the
+    files of a repository reads, :data:`DECISION` (M08-24)."""
     url, run = leak.both.world.connect.url, EVERYONE.over(leak.disabled)
 
     async def answers(watch: Watch) -> dict[str, Seen]:
@@ -203,14 +191,13 @@ async def test_the_open_defect_of_one_failing_table(leak: ApiLeakWorld, app: App
         empty = await answers(watch)
         await add_target(leak)
         watch.marks = await leak.marks()
-        for table, after in (await answers(watch)).items():
-            if table in DECISION:
-                assert empty[table].answer == no_match, table
-                assert (after.answer.status, after.answer.body) == (503, UNAVAILABLE_BODY), table
-                assert after.answer == empty["sources"].answer, table
-            else:
-                assert after == empty[table], table
-            quiet([after], table)
+        after = await answers(watch)
+    assert after == empty
+    for table in DECISION:
+        answer = empty[table].answer
+        assert (answer.status, answer.body) == (503, UNAVAILABLE_BODY), table
+    for table, seen in after.items():
+        quiet([seen], table)
 
 
 async def test_a_failing_database(leak: ApiLeakWorld, app: App) -> None:
@@ -218,43 +205,45 @@ async def test_a_failing_database(leak: ApiLeakWorld, app: App) -> None:
     permission is decided, what could not be decided is not shown. It is the same with the hidden
     part and without."""
     url = leak.both.world.connect.url
+    alone = EVERYONE.over(leak.disabled)
 
-    async def broken(watch: Watch, question: Question) -> list[Seen]:
+    async def broken(watch: Watch, run: Run, question: Question) -> list[Seen]:
         """The connection, then each table."""
         rules: list[Fails] = [lambda number, _: number == 0, *map(of_table, TABLES)]
         answers = []
         for rule in rules:
             app.reads.configure(connections=failing(url, rule)[0])
-            answers.append(await watch.ask(EVERYONE, question))
+            answers.append(await watch.ask(run, question))
         return answers
 
-    async def in_turn(watch: Watch, question: Question) -> list[Seen]:
+    async def in_turn(watch: Watch, run: Run, question: Question) -> list[Seen]:
         answers: list[Seen] = []
         for at in range(200):
             connect, sent = failing(url, lambda number, _, at=at: number == at)  # type: ignore[misc]
             app.reads.configure(connections=connect)
-            answers.append(await watch.ask(EVERYONE, question, f"statement {at}"))
+            answers.append(await watch.ask(run, question, f"statement {at}"))
             if at > sent[0]:  # it was not reached: the answer without a failure
                 break
         assert len(answers) > 5
         return answers
 
     whole_search, _, around, _, *itself = questions(leak, leak.planned()[0])
-    asked = [whole_search, around, *itself]
+    asked = [(EVERYONE, question) for question in (whole_search, around, *itself)]
+    asked.append((alone, whole_search))
     with every_log() as log:
         watch = Watch(app.surface, log)
-        before = [(await broken(watch, one), await in_turn(watch, one)) for one in asked]
+        before = [(await broken(watch, *one), await in_turn(watch, *one)) for one in asked]
         await add_target(leak)
         watch.marks = await leak.marks()
-        for question, (whole, stepwise) in zip(asked, before, strict=True):
+        for (run, question), (whole, stepwise) in zip(asked, before, strict=True):
             assert whole[0].answer.status == 503
-            after = await broken(watch, question)
+            after = await broken(watch, run, question)
             alike(whole[:1], after[:1], [question])
             assert [seen.answer for seen in after] == [seen.answer for seen in whole], question
             # KNOWN LIMIT (amendment to M10-6): with the hidden part there are more statements, so
             # more places to fail at, and ``related`` of a hidden item can be the 503 where that
             # of a missing one is the 404 already. Each is an answer that is there without it too.
-            later = await in_turn(watch, question)
+            later = await in_turn(watch, run, question)
             alike(stepwise[-1:], later[-1:], [question])
             assert {s.answer for s in later} == {s.answer for s in stepwise}, question
             if question.item == leak.hidden[0].asset:

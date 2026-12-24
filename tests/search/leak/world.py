@@ -129,8 +129,9 @@ class Item:
 @dataclass(frozen=True)
 class Condition:
     """How an item is hidden, and what the engines still say of it afterwards. OpenSearch either
-    names it in a search answer, or its filter refuses it. Zoekt lists its repository but is not
-    asked about it, or is asked and offers it, or does not even list it."""
+    names it in a search answer, or its filter refuses it. Zoekt serves its repository: it is
+    kept out of every request, its list included (M08-24), or it is asked and offers it; "unlisted"
+    is kept out as well, because its source is not searched."""
 
     hide: Callable[[Both, Item], Awaitable[None]]
     opensearch: Literal["offered", "filtered"] = "offered"
