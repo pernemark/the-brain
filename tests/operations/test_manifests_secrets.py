@@ -33,6 +33,7 @@ STORE = ("content_store_access_key", "content_store_secret_key")
 READS = {
     "migrate": {OWN},
     "api": {OWN, *STORE, "search_password"},
+    "mcp": {OWN, *STORE, "search_password"},
     "worker": {OWN, *STORE, "search_password"},
     "console": {OWN, "operator_token"},
     "metrics": {OWN},
@@ -117,7 +118,7 @@ def test_the_read_api_has_the_store_user_that_reads() -> None:
     }
     readers = {name for name, secrets in found.items() if "brain-store-reader" in secrets}
     writers = {name for name, secrets in found.items() if "brain-store-writer" in secrets}
-    assert readers == {"api", "operator"}
+    assert readers == {"api", "mcp", "operator"}
     assert writers == {"worker", "purge", "content-check", "prepare-store"}
 
 

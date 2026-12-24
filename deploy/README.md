@@ -12,10 +12,18 @@ Manifests for every process of the image, for Zoekt and its indexer, and for Apa
 
 **You bring** PostgreSQL 16 or later, an S3-compatible object store, OpenSearch with its security plugin and TLS, and, if
 wanted, an embeddings service. **You decide** the image and its registry, the hosts and addresses, the sizes, who may reach
-the API and the console, how callers are authenticated, the purge's retention window, and backups.
+the API, the MCP server and the console, how callers are authenticated, the purge's retention window, and backups.
 
-**Until an authenticator is chosen, the read API answers every run with `401`, and the metrics listener every scrape.** That is
-an open decision of the platform's owner. Only the console works, with its operator token.
+**Until an authenticator is chosen, the read API answers every run with `401`, the MCP server every tool call, and the metrics
+listener every scrape.** That is an open decision of the platform's owner. Only the console works, with its operator token.
+To leave the MCP server out until then, set its replicas to 0 in your overlay:
+
+```yaml
+# leave out the MCP server: under patches in your overlay
+  - target: {kind: Deployment, name: mcp}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 0}
+```
 
 ## What was tried, and what was not
 
@@ -26,7 +34,10 @@ reachable pairs were those of "Network". The `openshift` overlay was run in a se
 arbitrary user id in group 0: every pod was ready (Tika needed several minutes on a loaded machine).
 
 **They were not tried on OpenShift, on a cluster with more than one node, with a storage class that offers
-`ReadWriteMany`, or with a real source system, and the upgrade of a running installation was not tried.** The claims for
+`ReadWriteMany`, or with a real source system, and the upgrade of a running installation was not tried.** That installation
+ran before the CPU limits of Tika, Zoekt and its indexer and `suspend: false` of the schedules were added, and before the MCP
+server: **the MCP server was not tried on any cluster.** It was tried as the Compose service `mcp`, and its manifests were
+rendered and checked against the schemas. The claims for
 `ReadWriteMany` were `ReadWriteOnce` in that run. A run on a real cluster is the integration gate, which the owner marks.
 A network policy does nothing without a CNI that enforces it:
 check yours.
@@ -65,7 +76,7 @@ patches:
 
 Never remove a setting of one of `worker`, `console` and the operator pod alone: what a connector runs with
 (`BRAIN_FETCH_*`, `BRAIN_LOCAL_ROOTS`, `BRAIN_MAX_ITEM_BYTES`, `BRAIN_GIT_*`, `BRAIN_EMBEDDINGS_CREDENTIAL_REF`) belongs in
-the ConfigMap `brain-sources`, which these three and the API read. A generated ConfigMap has no hash in its name, so after a change of a
+the ConfigMap `brain-sources`, which these three, the API and the MCP server read. A generated ConfigMap has no hash in its name, so after a change of a
 setting or a script run `kubectl rollout restart deployment -l app.kubernetes.io/name=brain`.
 
 ## Secrets
@@ -80,19 +91,19 @@ is also seen.
 | Secret | Keys | Mounted by |
 |---|---|---|
 | `brain-database-owner` | `database_password` | migrate |
-| `brain-database-api` | `database_password` | api |
+| `brain-database-api` | `database_password` | api, mcp |
 | `brain-database-worker` | `database_password` | worker |
 | `brain-database-console` | `database_password` | console |
 | `brain-database-metrics` | `database_password` | metrics |
 | `brain-database-purge` | `database_password` | purge, content-check |
 | `brain-database-operator` | `database_password` | operator |
-| `brain-store-reader` | `content_store_access_key`, `content_store_secret_key` | api, operator |
+| `brain-store-reader` | `content_store_access_key`, `content_store_secret_key` | api, mcp, operator |
 | `brain-store-writer` | `content_store_access_key`, `content_store_secret_key` | worker, purge, content-check, prepare-store |
-| `brain-search-reader` | `search_password` | api |
+| `brain-search-reader` | `search_password` | api, mcp |
 | `brain-search-writer` | `search_password` | worker, purge, operator |
 | `brain-operator-token` | `operator_token` | console |
-| `brain-ca` | `database_ca.pem`, `search_ca.pem` | migrate, api, worker, console, metrics, purge, content-check, operator |
-| `brain-embeddings` (optional) | every key | api, worker, operator |
+| `brain-ca` | `database_ca.pem`, `search_ca.pem` | migrate, api, mcp, worker, console, metrics, purge, content-check, operator |
+| `brain-embeddings` (optional) | every key | api, mcp, worker, operator |
 | `brain-source-secrets` (optional) | every key | worker, console, operator |
 
 - `brain-ca` holds the certificates that PostgreSQL and OpenSearch are checked against. The console and the metrics listener get
@@ -105,12 +116,12 @@ is also seen.
 ### Database users
 
 The owner of the tables (`brain`) runs the migrations. Make the six roles and one login user for each process, as
-`docs/developer-commands.md`, "Database roles", says, with the user names of the ConfigMaps: `brain_api_user`,
+`docs/developer-commands.md`, "Database roles", says, with the user names of the ConfigMaps: `brain_api_user` (the MCP server too),
 `brain_worker_user`, `brain_console_user`, `brain_metrics_user`, `brain_operator_user`, `brain_purge_user`.
 
 ### Store users
 
-Two users of the object store. The read API and the operator pod must not have the one that writes. The policies, for the
+Two users of the object store. The read API, the MCP server and the operator pod must not have the one that writes. The policies, for the
 bucket `brain-content`:
 
 The user that reads (`brain-store-reader`). `s3:ListBucket` is for `/readyz`, and without it a missing object is answered as
@@ -148,10 +159,12 @@ authentication: these rules are what keeps others out, so **the cluster's networ
 - `to-sources` opens port 443 to public addresses for the worker and the console. For an internal source add its address here
   and its host to `BRAIN_FETCH_ALLOW`; an SMB share needs port 445.
 - Label the namespace of the ingress `brain.example/ingress=true` and that of the monitoring `brain.example/monitoring=true`.
-  Without the labels nothing reaches the API, the console or the metrics listener.
+  Without the labels nothing reaches the API, the MCP server, the console or the metrics listener.
+- The MCP server may reach what the API may reach, and the same namespace may reach it.
 - DNS is allowed to `kube-system` (`openshift-dns` on OpenShift). A node-local DNS cache needs a rule of its own.
 - Behind an ingress set `BRAIN_API_TRUSTED_PROXIES` (ConfigMap `brain-api`) to the ingress's own addresses and no others;
-  without it all callers share the rate limit of the ingress (`docs/developer-commands.md`, "Client key").
+  without it all callers share the rate limit of the ingress (`docs/developer-commands.md`, "Client key"). The MCP server
+  reads the same setting.
 - The listeners speak plain HTTP, and TLS ends at the ingress or proxy (ADR 0004). The tokens of callers and the operator
   token pass between that and the pod, so the way there has to be trusted.
 - The console is not published: no Ingress and no Route. Who may reach it is your decision (ADR 0004). The metrics listener has
@@ -239,7 +252,8 @@ patches:
       - {op: replace, path: /spec/egress/4/to/0/ipBlock/cidr, value: 198.51.100.40/32}
 ```
 
-On OpenShift the DNS rule of this pod is different too; without it the pod resolves no name:
+On OpenShift the DNS rule of this pod is different too (without it the pod resolves no name), and the pod asks for its
+security context constraint:
 
 ```yaml
 # on OpenShift, under patches
@@ -254,6 +268,9 @@ On OpenShift the DNS rule of this pod is different too; without it the pod resol
           ports:
             - {protocol: UDP, port: 5353}
             - {protocol: TCP, port: 5353}
+  - target: {kind: Pod, name: operator}
+    patch: |-
+      - {op: add, path: /metadata/annotations, value: {openshift.io/required-scc: restricted-v2}}
 ```
 
 Delete the pod afterwards; it ends by itself after 8 hours.
@@ -270,7 +287,8 @@ A definition file for `onboard` goes in with `kubectl cp` to `/tmp`. The pod's G
 On Kubernetes the pod runs as the image's user 10001 and needs no `fsGroup` to read the entered credentials, which that user
 wrote. On OpenShift a pod that a cluster administrator creates directly may get another security context constraint than
 the deployments, and so the image's user, who may not read them (not tried): ask for the restricted one with the annotation
-`openshift.io/required-scc`.
+`openshift.io/required-scc: restricted-v2` on the pod, which the OpenShift patches above set (`metadata.annotations` of
+`tools/operator-pod.yaml`).
 
 A Job made from the CronJob `purge` with `kubectl create job --from=cronjob/purge` is a **real** purge. To count what is due
 and change nothing:
@@ -278,7 +296,14 @@ and change nothing:
 ```bash
 kubectl create job -n brain purge-dry-run --from=cronjob/purge --dry-run=client -o json \
   | jq '.spec.template.spec.containers[0].args += ["--dry-run"]' | kubectl create -n brain -f -
+kubectl wait -n brain --for=condition=complete --timeout=30m job/purge-dry-run
+kubectl logs -n brain job/purge-dry-run      # a line for each class: due <name>: <count>
+kubectl delete -n brain job/purge-dry-run    # before the next dry run: the name is taken until then
 ```
+
+Without a retention window the job fails instead: its log says `refused: no retention policy`, and `kubectl wait` runs into
+its time limit. The command that makes the job was tried against a stub of the Kubernetes API only, not on a cluster; the
+three lines after it were not tried.
 
 Every entry point of the image:
 
@@ -299,9 +324,74 @@ Every entry point of the image:
 | `python -m brain.operations.gaps` | operator pod |
 | `python -m brain.worker.reindex` | operator pod |
 | `python -m brain.worker.rebuild_index` | operator pod |
-| `python -m brain.mcp` | not deployed yet: M12-37 adds its manifest |
+| `python -m brain.mcp` | deployment `mcp` |
 | `python -m brain.evaluation.embedding_main` | the embeddings evaluation, not part of a deployment |
 | `python -m brain.extraction.docling_child` | started by the worker; never by hand |
+
+## The ingress in front of the MCP server and the API
+
+The base publishes nothing: the Ingress or Route is yours. In front of the MCP server it must:
+
+- pass the `Authorization` header (and `X-Brain-Sources`), and set `X-Forwarded-For` itself;
+- never log a request body, and not the `Authorization` header;
+- limit the connections of one client and of all together, and the time that the headers and the body may take. A request
+  with a well-formed but invalid token can hold up to 64 KiB for each connection until its body is there, and the server
+  itself sets no time limit for it.
+
+An example for nginx. The figures are examples, the names reach nothing, and it was not run against this server:
+
+```nginx
+limit_conn_zone $binary_remote_addr zone=per_client:10m;
+limit_conn_zone $server_name        zone=all_clients:1m;
+log_format brief '$remote_addr [$time_local] "$request_method $uri" $status $request_time';  # no query, header or body
+
+server {
+    listen 443 ssl;
+    server_name brain-mcp.example.org;
+    access_log /var/log/nginx/mcp.log brief;
+
+    limit_conn per_client 20;
+    limit_conn all_clients 200;
+    client_header_timeout 10s;    # for all of the headers
+    client_body_timeout 10s;      # between two reads of the body, not for all of it
+    client_max_body_size 64k;
+
+    location = /mcp {             # /healthz and /readyz are not published
+        proxy_request_buffering on;   # the pod gets a request only when nginx has all of its body
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_pass http://mcp:8000;
+    }
+}
+```
+
+nginx does not bound the time of a whole body; `limit_conn` bounds how many such requests it holds, and with
+`proxy_request_buffering on` none of them reaches the pod. An ingress without that buffering needs a time limit for the whole
+request. `/readyz` of the API and of the MCP server needs no token and opens a database connection for each call ("Database
+connections"): do not publish it.
+
+## Database connections
+
+Each process has a pool of its own, of at most `BRAIN_DATABASE_POOL_MAX` connections (10; the pool opens 1 and grows under
+load). The most that all processes together can open with the settings of the base, while an upgrade rolls:
+
+| Process | Pods at once | Connections of each | Most |
+|---|---|---|---|
+| `api` | 3 (two replicas and one more) | 10, and 1 for each `/readyz` that runs | 33 |
+| `mcp` | 3 (two replicas and one more) | 10, and 1 for each `/readyz` that runs | 33 |
+| `worker` | 1 (`Recreate`) | 10 | 10 |
+| `console` | 1 (`Recreate`) | 10 | 10 |
+| `metrics` | 2 (one replica and one more) | 10 | 20 |
+| `purge` | 1 | 2 | 2 |
+| `content-check` | 1 | 1 | 1 |
+| **Together** | | | **109** |
+
+`max_connections` of PostgreSQL is 100 by default, and 3 of those are kept for superusers: **set it to 150 or more**, or lower
+`BRAIN_DATABASE_POOL_MAX` (in the ConfigMap `brain-api` for both servers; as many searches run at once in each as half of
+it). The figure does not hold the migration (1, while the worker is stopped), the operator pod (1 or 2 for most commands, up to
+10 for `rebuild_index`), your own clients, or more `/readyz` calls at once than the kubelet's one, which the ingress has to
+keep away. It is counted from the code, not measured.
 
 ## Volumes
 
@@ -324,12 +414,15 @@ Every entry point of the image:
 
 - **Not here:** PostgreSQL, the object store, OpenSearch and the sources are yours. `operator-identity` is a step of a
   person, and the three `*-init` services are replaced by init containers and `fsGroup`.
-- **Probes:** the API has HTTP probes (`/healthz` for liveness, `/readyz` for readiness), and every liveness probe waits for
+- **Probes:** the API and the MCP server have HTTP probes (`/healthz` for liveness, `/readyz` for readiness), and every liveness probe waits for
   a startup probe.
 - **Indexer:** its command names the subdirectory `requests` of the spool.
 - **CPU:** the Python processes have a request and no limit (Compose limits them to 1); set one in your overlay if you want
   it. Tika (2), Zoekt and its indexer (1 each) have Compose's limits, because Java and Go size themselves by the CPUs they see.
-- **Replicas:** the API has two. **Volumes:** the console has Git mirrors of its own ("Volumes").
+- **Init process:** in place of Compose's `init: true` the console pod has `shareProcessNamespace`, so that the pause
+  container reaps children.
+- **MCP server:** in Compose it is in a profile of its own, `mcp`, and is not started with the stack; here it is deployed.
+- **Replicas:** the API and the MCP server have two. **Volumes:** the console has Git mirrors of its own ("Volumes").
 
 ## Processes
 
@@ -339,6 +432,9 @@ Every entry point of the image:
 - **Start:** every container with a liveness probe has five minutes to start (a startup probe). Tika took two on a loaded
   machine; after that the probes are those of the Compose stack.
 - **API:** two replicas; the rate limits count for each replica.
+- **MCP server:** the pod of the API with another command: the same image, settings, Secrets, database role, probes and limits,
+  no volume but `/tmp` and its secrets. Tools at `/mcp`, port 8000 of the Service `mcp`; no session and no session affinity; two
+  replicas, and the rate limits count for each, and apart from the API's. What the ingress in front of it must do is below.
 - **Purge:** daily. Until `BRAIN_PURGE_RETENTION_SECONDS` is set in the ConfigMap `brain-purge` it refuses with
   `refused: no retention policy` and removes nothing, so its job shows as failed.
 - **Bucket check:** weekly. A refusal leaves a failed job (`docs/developer-commands.md`, "Checking the bucket").

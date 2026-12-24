@@ -17,6 +17,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import psycopg
+from fastapi import FastAPI
 
 from brain.api.app import create_app
 from brain.config import Settings
@@ -30,7 +31,7 @@ from brain.testing.fake_identity import FakeAuthenticator
 from tests.api.item_support import FAKE, ItemWorld, Recorder, fake
 from tests.api.read_support import WIDE_LIMITS, CountingFactory, Reads
 from tests.api.run_support import FORBIDDEN_BODY, CountingAuthenticator, connections_to
-from tests.api.search_support import CAPTURED, assets_of, people, search_world
+from tests.api.search_support import CAPTURED, SearchWorld, assets_of, people, search_world
 from tests.api.test_related_route import World as RelatedWorld
 from tests.extraction.job_support import World as Extraction
 from tests.operations import support as operator_support
@@ -101,10 +102,25 @@ def denials() -> Iterator[list[str]]:
 # --- the API --------------------------------------------------------------------------------------
 
 
+@dataclass
+class ApiWorld:
+    """The read API's app as ``brain_api``, not yet started, and synthetic data behind it."""
+
+    app: FastAPI
+    world: SearchWorld
+    reads: Reads
+    items: ItemWorld
+    texts: dict[UUID, tuple[str, str | None]]
+    found: set[str]
+    """What a search for ``needle`` finds for ``alice``: a page and a file of code."""
+    root: str
+    """A document with two edges in two steps, one stale."""
+    robot: str
+
+
 @asynccontextmanager
-async def api_work(place: Place) -> AsyncIterator[Work]:
-    """The app with its own pool and content store: ``/readyz``, ``/search`` over documents and
-    code, ``/related`` and ``/read`` for a user and for a service identity, and the refusals."""
+async def api_world(place: Place) -> AsyncIterator[ApiWorld]:
+    """The app with its own pool and content store, over documents, code, relations and items."""
     fake = FakeAuthenticator()
     async with contextlib.AsyncExitStack() as stack:
         _, bucket = stack.enter_context(bucket_of_its_own())
@@ -134,18 +150,27 @@ async def api_work(place: Place) -> AsyncIterator[Work]:
         await service_identities.upsert(conn, robot)
         await service_identities.set_principals(conn, robot, [ALICE])
         await service_identities.set_sources(conn, robot, [source, items.source])
+        wanted = {str(page.asset), *(str(item.asset) for item in code.values())}
+        root = related.docs["root"].id
+        yield ApiWorld(app, world, reads, items, texts, wanted, root, robot)
+
+
+@asynccontextmanager
+async def api_work(place: Place) -> AsyncIterator[Work]:
+    """``/readyz``, ``/search`` over documents and code, ``/related`` and ``/read`` for a user and
+    for a service identity, and the refusals."""
+    async with api_world(place) as made:
+        world, reads, items = made.world, made.reads, made.items
+        texts, robot = made.texts, made.robot
 
         async def work() -> None:
             ready = await reads.get("/readyz")
             assert (ready.status_code, ready.json()["status"]) == (200, "ok"), ready.text
             for token in (reads.token("user", "alice"), reads.token("service", robot)):
                 found = await world.answer(token=token)
-                wanted = {str(page.asset), *(str(item.asset) for item in code.values())}
-                assert set(assets_of(found)) == wanted
+                assert set(assets_of(found)) == made.found
                 assert CAPTURED.strftime("%Y-%m-%dT%H:%M:%S") in str(found)
-                around = await reads.get(
-                    f"/related/{related.docs['root'].id}", token, params={"depth": "2"}
-                )
+                around = await reads.get(f"/related/{made.root}", token, params={"depth": "2"})
                 assert around.status_code == 200, around.text
                 assert len(around.json()["edges"]) == 2
                 for asset, (status, content) in texts.items():
@@ -160,7 +185,7 @@ async def api_work(place: Place) -> AsyncIterator[Work]:
             for asset in texts:
                 assert (await items.get(asset, who="eve")).status_code == 404
 
-        async with app.router.lifespan_context(app):
+        async with made.app.router.lifespan_context(made.app):
             yield work
 
 
