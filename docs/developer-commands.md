@@ -1753,7 +1753,9 @@ fixed synthetic values (commented in `.github/workflows/ci.yml`). Backend tests 
 fail in CI (`brain.testing.services` reads them: a missing variable skips the test locally and fails it when `CI=true`).
 
 Each test session gets a fresh database `brain_test_<random>` on that server with every migration applied, dropped at the end
-(`brain.testing.postgres`; the URL's role needs `CREATEDB`). Tests use the `pg_conn` fixture (rolled back after each test), or
+(`brain.testing.postgres`; the URL's role needs `CREATEDB`). A migrated database is a copy of a template, `brain_test_tmpl_<random>`,
+for which each test process runs `migrations/` once (for each server and user) and which it drops when it ends; a killed process
+leaves it, to be dropped by hand like its databases. Tests use the `pg_conn` fixture (rolled back after each test), or
 `empty_database_url` for a database of their own. The network guard (`brain.testing.netguard`) is installed from
 `tests/conftest.py` for the whole run: it blocks every non-loopback `connect`, `connect_ex` and `sendto` with
 `NetworkAccessBlocked`, never resolves names, and has no allowance for any host, so the `BRAIN_TEST_*` services must be
