@@ -390,11 +390,12 @@ ORIGINS = [SITE] + [f"https://h{n:03d}.site.test" for n in range(1, 200)]
 
 
 def robots_body() -> bytes:
-    """The rules that take the most memory with ``ROBOTS_PASS_BYTES`` spent on 198 origins (one is
-    left over; the site itself has a short file, since its thousands of addresses would cost this
-    test minutes): ``MAX_ROBOTS_WILDCARD_CHARS`` characters in a third as many bytes (``"`` is
-    ``%22``), with every character that an address can have, and short rules in the rest of the
-    file. None matches a page of the site."""
+    """Costly rules, with ``ROBOTS_PASS_BYTES`` spent on 198 origins (one is left over; the site
+    itself has a short file, since its thousands of addresses would cost this test minutes):
+    ``MAX_ROBOTS_WILDCARD_CHARS`` characters in a third as many bytes (``"`` is ``%22``), with every
+    character that an address can have, and short rules in the rest of the file. None matches a page
+    of the site. They are not the rules that take the most memory: 17 files of 19,990 short prefixes
+    each took 39 MiB, and these take 26 (Security review of PR #661)."""
     signs = "".join(chr(code) for code in range(0x21, 0x7F) if chr(code) not in '"#%*<>[\\]^`{|}')
     last = f"/*%{signs}"  # ``%25`` in the normal form
     room = MAX_ROBOTS_WILDCARD_CHARS - (len(last) - 1 + 2)

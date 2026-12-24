@@ -367,3 +367,27 @@ async def test_the_sitemap_lines_of_an_origin_are_taken_once(
     assert len(calls) - before == 103
     counts = one.report().counts
     assert (counts["sitemap_location_refused"], counts["sitemap_limit"]) == (103, 1)
+
+
+async def test_two_origins_of_one_host_have_lines_of_their_own() -> None:
+    """The scheme and the port are part of an origin (``http`` on 443 differs in the scheme alone).
+    Lines that were passed over in silence would leave the pass complete, and a reconcile would then
+    delete the pages that only that sitemap lists."""
+    origins = [SITE, f"{SITE}:8443", "http://site.test:443"]
+    pages: dict[str, Page] = {}
+    for number, origin in enumerate(origins):
+        pages[f"{origin}/"] = html(title=f"Home {number}")
+        pages[f"{origin}/robots.txt"] = text(f"Sitemap: {origin}/map{number}.xml\n")
+        pages[f"{origin}/map{number}.xml"] = text(
+            f"<urlset><url><loc>{origin}/only{number}</loc></url></urlset>",
+            content_type="application/xml",
+        )
+        pages[f"{origin}/only{number}"] = html(title=f"Only {number}")
+    include = [
+        {"scheme": scheme, "host": "site.test", "port": port}
+        for scheme, port in (("https", 443), ("https", 8443), ("http", 443))
+    ]
+    seeds = [{"url": f"{origin}/"} for origin in origins]
+    w = web(pages, {"include": include, "seeds": seeds}, fetch_ports=[443, 8443])
+    listed = {item.ref.external_id for item in (await discover(w)).items}
+    assert {f"{origin}/only{number}" for number, origin in enumerate(origins)} <= listed

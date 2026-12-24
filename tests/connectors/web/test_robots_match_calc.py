@@ -128,6 +128,8 @@ def test_the_longest_of_several() -> None:
     assert Patterns(["/a****", "/ab"]).longest("/ab") == 6
     assert Patterns(["/a", "/a*", "/ab", "/abc"]).longest("/abd") == 3
     assert Patterns(["/abc$", "/a*c"]).longest("/abc") == 5
+    # a pattern begins where the address begins, and not where another one has ended
+    assert Patterns(["/a*bc$", "/x*y"]).longest("/abc//xy") == -1
     assert Patterns(["/abc$", "/a*c$", "/a**c"]).longest("/abc") == 5
     assert Patterns(["/x*b", "/*b", "/***b"]).longest("/ab") == 5
     assert Patterns([]).longest("/a") == -1
