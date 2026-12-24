@@ -47,7 +47,7 @@ class KnownPages:
     """One run over the known pages of ``source``, after the last step of ``crawl``.
 
     ``listing`` is what the pass lists, by external id; it is completed and corrected here.
-    ``readable`` holds the pages of each host that the pass could read."""
+    ``readable`` holds, as text, the pages of each host that the pass could read."""
 
     def __init__(
         self,
@@ -55,7 +55,7 @@ class KnownPages:
         crawl: Pass,
         observed: Observations,
         listing: dict[str, connector_api.DiscoveredItem],
-        readable: dict[str, deque[WebUrl]],
+        readable: dict[str, deque[str]],
         *,
         shuffle: Callable[[list[str]], None],
         wall_clock: Callable[[], datetime],
@@ -139,8 +139,7 @@ class KnownPages:
         while ids:  # an id goes when its page has an entry in the listing
             if len(ids) % _YIELD_EVERY == 0:
                 await asyncio.sleep(0)
-            url = url_policy.normalise(ids.pop(), query=self._crawl.query)
-            assert type(url) is WebUrl
+            url = self._url(ids.pop())
             if self._given_up(url.host):  # neither a request nor a place
                 self._keep(url, "fetch_failed", "failed")
                 continue
@@ -158,8 +157,14 @@ class KnownPages:
                 if outcome.kind in FAILURES:
                     self._failed[url.host] += 1
                 elif outcome.kind in READABLE:
-                    self._readable.setdefault(url.host, deque()).append(url)
+                    self._readable.setdefault(url.host, deque()).append(url.text)
         return used
+
+    def _url(self, text: str) -> WebUrl:
+        """The URL of a text that this run has found to be in normal form."""
+        url = url_policy.normalise(text, query=self._crawl.query)
+        assert type(url) is WebUrl
+        return url
 
     def _given_up(self, host: str) -> bool:
         return self._failed[host] >= MAX_FAILED_PAGES or self._crawl.site.polite.given_up(host)
@@ -169,7 +174,7 @@ class KnownPages:
         sets the fetcher's count back; without such a page the count goes on."""
         pages = self._readable.get(host)
         if pages and self._crawl.site.polite.backoffs(host):
-            outcome = await self._read(pages[0])
+            outcome = await self._read(self._url(pages[0]))
             if outcome.kind not in READABLE:
                 pages.popleft()
 

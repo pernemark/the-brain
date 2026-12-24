@@ -18,7 +18,6 @@ from brain.connectors.web.crawl import Pass
 from brain.connectors.web.known_pages import KnownPages
 from brain.connectors.web.observation_calc import Observations
 from brain.connectors.web.page_policy import READABLE, CrawlIncomplete, PageOutcome
-from brain.connectors.web.url_policy import WebUrl
 from brain.core import connector_api
 
 
@@ -40,13 +39,13 @@ async def discover(
 ) -> connector_api.Discovery:
     """Every step of a started pass, listed (see the module docstring)."""
     listing: dict[str, connector_api.DiscoveredItem] = {}
-    readable: dict[str, deque[WebUrl]] = {}
+    readable: dict[str, deque[str]] = {}
     while (outcome := await step(crawl, observed)) is not None:
         listed = listing_policy.listing_of(outcome)
         if listed is not None:
             listing[outcome.url.text] = listed
         if outcome.kind in READABLE:
-            readable.setdefault(outcome.url.host, deque()).append(outcome.url)
+            readable.setdefault(outcome.url.host, deque()).append(outcome.url.text)
     report = crawl.report()
     if report.transient:
         raise CrawlIncomplete
