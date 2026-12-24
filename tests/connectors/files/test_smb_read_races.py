@@ -29,6 +29,11 @@ pytestmark = pytest.mark.anyio
 TREE = ("in", "in/d", "in/d/g")  # the first directory of the path, one in the middle, the files'
 OUTSIDE = b"LEAK-CANARY-OUTSIDE-THE-ROOT"
 OUTSIDE_REVISION = scan_calc.sha256_revision(OUTSIDE)
+# A silent junction that stays is not among them: nothing tells it, without groups either.
+RACES = [
+    *(pytest.param(k, False, id=f"{k}-stays") for k in ("directory", "link", "junction")),
+    *(pytest.param(k, True, id=f"{k}-undone") for k in ("directory", "link", "junction", "silent")),
+]
 Found = list[tuple[str | None, ...]] | str
 
 
@@ -144,6 +149,15 @@ async def _walk(src: Source) -> Callable[[], Awaitable[Any]]:
     return lambda: _changes(src, None)
 
 
+async def _bare_walk(src: Source) -> Callable[[], Awaitable[Any]]:
+    """Without a ``principal_host`` nothing but the reads takes a directory from the group."""
+    config = {key: value for key, value in src.config.items() if key != "principal_host"}
+    bare = Source(
+        src.id, "files", config, src.secrets, src.limits, fetcher=src.fetcher, known=src.known
+    )
+    return lambda: _changes(bare, None)
+
+
 async def _sweep(src: Source) -> Callable[[], Awaitable[Any]]:
     """The sweep of an incomplete first pass, which reads every file again."""
     _, checkpoint = await to_sweep(src, None)
@@ -173,9 +187,10 @@ def _at_the_start_of_the_group(monkeypatch: pytest.MonkeyPatch, actions: list[An
 
 
 @pytest.mark.parametrize("at", TREE)
-@pytest.mark.parametrize("undone", [False, True], ids=["stays", "undone"])
-@pytest.mark.parametrize("kind", ["directory", "link", "junction", "silent"])
-@pytest.mark.parametrize("method", [_discover, _walk, _sweep], ids=["discover", "walk", "sweep"])
+@pytest.mark.parametrize(("kind", "undone"), RACES)
+@pytest.mark.parametrize(
+    "method", [_discover, _walk, _bare_walk, _sweep], ids=["discover", "walk", "bare", "sweep"]
+)
 async def test_a_directory_exchanged_during_the_reads(
     area: Area,
     groups: Groups,
@@ -185,8 +200,6 @@ async def test_a_directory_exchanged_during_the_reads(
     undone: bool,
     at: str,
 ) -> None:
-    if kind == "silent" and not undone:
-        pytest.skip("nothing of a server that lies about every name tells; nor without groups")
     # The sweep takes the files in the order of their ids; one is read before the exchange.
     names = ["a", "b"]
     if method is _sweep:
