@@ -157,6 +157,21 @@ async def test_a_result_over_the_size_is_not_loaded(world: World) -> None:
     assert world.store.gets == []
 
 
+async def test_a_result_is_decoded_and_cut_in_one_call_of_the_given_work(world: World) -> None:
+    """So that a caller can bound how many documents are in memory at once."""
+    _, revision = await extracted(world)
+    given: list[object] = []
+
+    async def work(function: Any, value: Any) -> Any:
+        given.append(value)
+        return function(value)
+
+    found = await read(world, revision, LineAnchor(1, 1), work=work)
+
+    assert isinstance(found, FoundExcerpt)
+    assert [type(one) for one in given] == [bytes]
+
+
 # --- the text of a revision (M10-4 decision 4) ----------------------------------------------------
 
 BIG = 1_000_000

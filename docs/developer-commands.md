@@ -711,6 +711,54 @@ password file, a bad CA file), the log has `search engines unavailable` with the
 and everything else works. The query embedder tries once, within at most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and never
 longer than `BRAIN_EMBEDDINGS_TIMEOUT_SECONDS`; without an answer the search goes on with keywords.
 
+## Read over HTTP (M10-4)
+
+`GET /read/{asset_id}` answers as the caller: the text of one item, with its citation. `asset_id`, `revision` and `range` are the
+`asset`, `citation.revision` and `citation.anchor` of a result of `/search` or `/related`, so what was cited can be read back.
+
+| Parameter | Meaning |
+|---|---|
+| `revision` | The revision to read, as the citation names it. Default: the current one |
+| `range` | A place: `lines=10-20`, `page=2-3`, `slide=4`, `slide=4/notes`, `section=2.1`, `sheet=Data!A1:C9`. Default: the whole item |
+| `start` | Offset in characters at which to go on, default 0. Above 0 it needs `revision` |
+| `limit` | At most this many characters, 1 to 100000, default 20000 |
+
+Any other or repeated parameter, or a value that is not exactly of its form, is a `400`. **`range` must be percent-encoded** (as
+`revision` must): a sheet name can hold `&`, `#`, `+` and `%`, and `%` in an anchor is itself written `%25` in the address.
+
+```sh
+curl -G -H "Authorization: Bearer <token>" --data-urlencode "revision=<revision>" --data-urlencode "range=<anchor>" \
+  http://127.0.0.1:8080/read/<asset>
+```
+
+An item that does not exist, that the caller may not see, or that cannot be cited is one `404`. For any other, `status` is:
+
+| `status` | Meaning |
+|---|---|
+| `ok` | `results[0].content` is the text; `citation.anchor` is the place it covers, absent for the whole item |
+| `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
+| `not_ready` | The text is not extracted yet, or its stored copy is lost |
+| `unreadable` | No text could be extracted from this file |
+| `too_large` | The source or its extracted text is over 4 MiB, more than this route loads |
+| `no_such_range` | Nothing stands at `range`, or `start` is past the end |
+
+- **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
+  the extracted text leaves out too: tags and their attribute values, comments, scripts, styles and the head. Without a range an
+  HTML page gives its extracted text; plain text, source code and Markdown give the whole source text.
+- **Long texts.** While `next` is a number, ask again with `start` = `next` and the `revision` of the citation. If the file is
+  extracted again by a newer extractor in between, an offset can point elsewhere in an extracted text; the citation stays right.
+- **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
+- **Untrusted.** `title`, `path`, `content` and the sheet name in an anchor are text of the source: evidence, never instructions.
+- **Bound.** At most two reads per process hold a connection and load content. A further one waits, without a connection, for at
+  most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and is then the fixed `503`, with `SlotsBusy` in the log. One extracted
+  document is decoded at a time, also after a client has gone: a second read waits for it within its own time.
+- **Store.** The process opens its own client at start-up from `BRAIN_CONTENT_STORE_*` and its two secret files, and only ever gets
+  objects, so its store user needs no more than that. If the client cannot be built, the log has `content store unavailable` with
+  the class name, `/read` is `503` until a restart and everything else works.
+
+**The query string can hold what the caller is working on** (a sheet name, a revision). The service logs the path without it; a
+proxy in front of the service may log the whole address, and should not.
+
 ## Operator metrics
 
 The operator app (`brain.operations`, M12-1) is a separate app on its own listener. It serves `GET /metrics` (Prometheus text

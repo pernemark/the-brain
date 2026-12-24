@@ -356,7 +356,12 @@ ALLOWED: dict[str, frozenset[str]] = {
         }
     ),
     "read_store": frozenset(
-        {"brain.config", "brain.core.s3_content_store", "brain.extraction.records"}
+        {
+            "brain.config",
+            "brain.core.s3_content_store",
+            "brain.extraction.records",
+            "brain.extraction.slices",
+        }
     ),
     "read_route": frozenset(
         {
@@ -370,6 +375,7 @@ ALLOWED: dict[str, frozenset[str]] = {
             "brain.api.run_reads",
             "brain.extraction.excerpts",
             "brain.extraction.records",
+            "brain.extraction.slices",
             "brain.permissions.revision_facts",
             "brain.permissions.source_notes",
         }

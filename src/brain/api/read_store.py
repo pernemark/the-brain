@@ -5,53 +5,75 @@ When it cannot be built (a missing credential file), one line with the class nam
 ``read`` is unavailable until a restart. Everything else of the app works. The client keeps nothing
 open that must be closed: at shutdown it is dropped.
 
-The route gets a :class:`ReadOnlyStore`: it can get a blob and do nothing else.
+The route gets a :class:`ReadOnlyStore`: it can get a blob and do nothing else. It decodes stored
+documents through :class:`OneDocument`, one at a time.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any, Final
 
 from brain.config import Settings
 from brain.core.s3_content_store import S3ContentStore
 from brain.extraction.records import Blobs
+from brain.extraction.slices import off_loop
 
 READS_MAX: Final = 2
 """Reads of one process that hold a connection and load content at once."""
-MAX_READ_BYTES: Final = 8 * 1024 * 1024
+MAX_READ_BYTES: Final = 4 * 1024 * 1024
 """The largest source or result blob that a read loads."""
 
 _log = logging.getLogger("brain.api.read_store")
 
 
-class ReadOnlyStore:
-    """``get`` of ``store``, at most :data:`READS_MAX` at once.
+class _Places:
+    """At most ``places`` pieces of thread work at once. A thread cannot be stopped, so a run that
+    leaves (its client went away, or its hold bound passed) leaves the work behind; that keeps its
+    place until it has ended. Waiting for a place is on the event loop."""
 
-    The client is blocking, so a run that ends at its hold bound leaves a request behind that still
-    holds a thread and the bytes that come. It keeps its place here until it has ended: a store
+    def __init__(self, places: int) -> None:
+        self._free = asyncio.Semaphore(places)
+
+    async def run[Made](self, begin: Callable[[], Awaitable[Made]]) -> Made:
+        await self._free.acquire()
+        working = asyncio.ensure_future(begin())
+        working.add_done_callback(self._ended)
+        return await asyncio.shield(working)
+
+    def _ended(self, working: asyncio.Future[Any]) -> None:
+        self._free.release()
+        if not working.cancelled():
+            working.exception()  # seen: a run that has left does not wait for it
+
+
+class OneDocument:
+    """``off_loop`` for one stored document at a time: decoded, a document needs up to about fifty
+    times the bytes it is stored in, so two at once could end the process."""
+
+    def __init__(self) -> None:
+        self._places = _Places(1)
+
+    async def work(self, function: Callable[[Any], Any], value: Any) -> Any:
+        return await self._places.run(lambda: off_loop(function, value))
+
+
+class ReadOnlyStore:
+    """``get`` of ``store``, at most :data:`READS_MAX` at once, those left behind included: a store
     that hangs costs the process that many threads and no more."""
 
     def __init__(self, store: Blobs) -> None:
         self._store = store
-        self._places = asyncio.Semaphore(READS_MAX)
+        self._places = _Places(READS_MAX)
 
     def __repr__(self) -> str:
         return "<ReadOnlyStore>"
 
     async def get(self, key: str, /) -> bytes:
-        await self._places.acquire()
-        request = asyncio.ensure_future(self._store.get(key))
-        request.add_done_callback(self._ended)
-        return await asyncio.shield(request)
-
-    def _ended(self, request: asyncio.Future[bytes]) -> None:
-        self._places.release()
-        if not request.cancelled():
-            request.exception()  # seen: a run that has left does not wait for it
+        return await self._places.run(lambda: self._store.get(key))
 
 
 def _no_ledger() -> Any:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -22,7 +23,7 @@ from brain.api.read_store import MAX_READ_BYTES, READS_MAX, ReadOnlyStore, Store
 from brain.config import Settings
 from brain.core.content_store import ContentStoreUnavailable
 from brain.core.s3_content_store import S3ContentStore
-from brain.extraction import records
+from brain.extraction import excerpts, records
 from brain.testing.fake_identity import FakeMappingProvider
 from tests.api.item_support import (
     FAKE,
@@ -280,6 +281,109 @@ async def test_a_failure_nobody_waits_for_is_not_logged(caplog: pytest.LogCaptur
     assert [one for one in caplog.records if one.levelno >= logging.WARNING] == []
 
 
+class Decoding:
+    """The decoding of stored documents, each held in its thread until ``release``. The wait is
+    bounded, so a decoding on the event loop fails the test instead of hanging it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.release = threading.Event()
+        self.started = self.inside = self.peak = 0
+        lock = threading.Lock()
+        real = excerpts._stored_excerpt
+
+        def held(*args: Any, **kwargs: Any) -> Any:
+            with lock:
+                self.started += 1
+                self.inside += 1
+                self.peak = max(self.peak, self.inside)
+            try:
+                self.release.wait(20)
+                return real(*args, **kwargs)
+            finally:
+                with lock:
+                    self.inside -= 1
+
+        monkeypatch.setattr(excerpts, "_stored_excerpt", held)
+
+
+async def one_document(w: ItemWorld) -> Item:
+    return await w.item("doc", fake("layout lines", "at lines=1", "text one"), FAKE, extract=True)
+
+
+async def test_two_documents_are_never_decoded_at_once(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The amendment of decision 7: both fetch at once and both answer; source text needs no
+    turn."""
+    async with item_world(db_url) as w:
+        item, plain = await one_document(w), await w.item("plain")
+        decoding = Decoding(monkeypatch)
+        running = [asyncio.create_task(w.body(item)) for _ in range(2)]
+        try:
+            await until(lambda: len(w.store.gets) == 2 and decoding.started == 1)
+            await asyncio.sleep(0.2)
+            assert decoding.started == 1
+            decoding.release.set()
+            assert [body["status"] for body in await asyncio.gather(*running)] == ["ok", "ok"]
+        finally:
+            decoding.release.set()
+        assert (decoding.started, decoding.peak) == (2, 1)
+
+        decoding.release.clear()
+        waiting = asyncio.create_task(w.body(item))
+        try:
+            await until(lambda: decoding.started == 3)
+            assert (await w.body(plain))["status"] == "ok"
+            assert not waiting.done()
+        finally:
+            decoding.release.set()
+        assert (await waiting)["status"] == "ok"
+
+
+async def test_a_read_that_left_keeps_its_turn_until_its_thread_ends(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with item_world(db_url) as w:
+        item = await one_document(w)
+        decoding = Decoding(monkeypatch)
+        gone = asyncio.create_task(w.get(item.asset))
+        try:
+            await until(lambda: decoding.started == 1)
+            gone.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await gone
+            assert (decoding.inside, w.factory.open) == (1, 0)
+            following = asyncio.create_task(w.body(item))
+            await until(lambda: len(w.store.gets) == 2)
+            await asyncio.sleep(0.2)
+            assert decoding.started == 1
+        finally:
+            decoding.release.set()
+        assert (await following)["status"] == "ok"
+        assert (decoding.started, decoding.peak) == (2, 1)
+
+
+async def test_a_wait_for_the_turn_ends_at_the_hold_bound(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with item_world(db_url) as w:
+        item = await one_document(w)
+        decoding = Decoding(monkeypatch)
+        w.reads.configure(run_timeout=0.7)
+        first = asyncio.create_task(w.get(item.asset))
+        try:
+            await until(lambda: decoding.started == 1)
+            second = await w.get(item.asset)
+            assert (second.status_code, second.content) == (503, UNAVAILABLE_BODY)
+            assert raw(await first) == raw(second)
+            assert (decoding.started, w.factory.open) == (1, 0)
+        finally:
+            decoding.release.set()
+        w.reads.configure(run_timeout=10.0)
+        assert (await w.body(item))["status"] == "ok"
+        assert decoding.peak == 1
+
+
 async def test_a_revocation_during_a_read_shows_in_the_next(db_url: str) -> None:
     """12: one run, one snapshot."""
     async with held(db_url) as (w, item):
@@ -301,7 +405,7 @@ async def test_the_loop_stays_free_while_a_document_at_the_bound_is_decoded(
     """12: a stored result just under ``MAX_READ_BYTES``, of many small elements."""
     async with item_world(db_url) as w:
         element = "text one small element of a large document"
-        item = await w.item("big", fake("layout lines", "at lines=1", *[element] * 60_000), FAKE)
+        item = await w.item("big", fake("layout lines", "at lines=1", *[element] * 30_000), FAKE)
         await w.extract()
         [(size,)] = await w.extraction.rows(
             "SELECT c.size FROM revision_extractions l JOIN extractions e "

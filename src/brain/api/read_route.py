@@ -17,12 +17,13 @@ from brain.api.cited_calc import citable
 from brain.api.envelope import respond
 from brain.api.read_calc import answer, unavailable
 from brain.api.read_query_policy import InvalidQuery, ReadQuery, parse
-from brain.api.read_store import MAX_READ_BYTES
+from brain.api.read_store import MAX_READ_BYTES, OneDocument
 from brain.api.refusals import invalid_request, not_found
 from brain.api.run_headers import path_id
 from brain.api.run_reads import RunSnapshot, read_in_run
 from brain.extraction.excerpts import text_for
 from brain.extraction.records import Blobs
+from brain.extraction.slices import OffLoop
 from brain.permissions.revision_facts import (
     UNAVAILABLE,
     RevisionFacts,
@@ -73,7 +74,9 @@ async def _facts(
     return found if found is not None and citable(found) else None
 
 
-async def _answer(run: RunSnapshot, asset: UUID, query: ReadQuery, store: Blobs) -> bytes | None:
+async def _answer(
+    run: RunSnapshot, asset: UUID, query: ReadQuery, store: Blobs, work: OffLoop
+) -> bytes | None:
     """The body for ``asset``, or ``None`` when the run may not see it or cannot cite it."""
     context = run.context
     facts = await _facts(run, asset, query.revision)
@@ -89,6 +92,7 @@ async def _answer(run: RunSnapshot, asset: UUID, query: ReadQuery, store: Blobs)
         start=query.start,
         limit=query.limit,
         max_bytes=MAX_READ_BYTES,
+        work=work,
     )
     source = facts.asset.source_id
     partial = await partial_sources(run.conn, context.subject, context.scope, [source])
@@ -103,6 +107,8 @@ def mount(
     """Add the route to ``app``; ``store`` gives the process's content store, or none, and each run
     holds one ``slot`` (``brain.api.hold_bound``) around its connection."""
 
+    documents = OneDocument()  # one per app
+
     async def read_item(asset_id: str, request: Request, response: Response) -> Response:
         """The text of one item at a place, as a citation names it: ``revision`` and ``range`` are
         its ``revision`` and ``anchor``. Without them, the current revision and the whole item.
@@ -114,8 +120,9 @@ def mount(
         cited. For an item it may see, ``status`` says whether the text is given. A revision that
         cannot be read is ``revision_unavailable``, never another revision and never the reason.
 
-        ``lines=`` gives the exact lines of the source, for an HTML page its markup. Every other
-        range, and the whole of a web page or an office file, gives the extracted text.
+        ``lines=`` gives the exact lines of the source: for an HTML page with all that its extracted
+        text leaves out (tags and attribute values, comments, scripts, styles, the head). Every
+        other range, and the whole of a web page or an office file, gives the extracted text.
         ``missing`` names the parts there that could not be read, at most 100 of them.
 
         A long text comes in pieces: go on with ``start`` = ``next`` and the ``revision`` of the
@@ -140,7 +147,7 @@ def mount(
             found = store()
             if found is None:
                 raise StoreUnavailable("the content store is not available")
-            return await _answer(run, wanted, chosen, found)
+            return await _answer(run, wanted, chosen, found, documents.work)
 
         made = await read_in_run(request, response, read, admission=slot())
         if made is None:

@@ -231,6 +231,8 @@ def test_no_public_read_takes_a_hash() -> None:
         "extraction_for",
         "any_extraction_for",
         "source_for",
+        "load_result",
+        "document_in",
         "load_document",
         "load_source",
     }

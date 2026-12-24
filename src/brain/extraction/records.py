@@ -114,13 +114,29 @@ async def load_source(store: Blobs, source: RevisionSource) -> bytes | None:
         return None
 
 
-async def load_document(store: Blobs, record: RevisionExtraction) -> Document | None:
-    """The document of an ``extracted`` record; ``None`` if its blob is gone or does not decode.
-    A store that cannot be reached raises, as everywhere."""
+async def load_result(store: Blobs, record: RevisionExtraction) -> bytes | None:
+    """The stored result of an ``extracted`` record, for :func:`document_in`; ``None`` if its blob
+    is gone or damaged. A store that cannot be reached raises, as everywhere."""
     if record.outcome != "extracted" or record.result_hash is None:
         return None
     try:
-        outcome = (await off_loop(decode, await store.get(record.result_hash))).outcome
-    except (BlobNotFound, ContentIntegrityError, DocumentDecodeError):
+        return await store.get(record.result_hash)
+    except (BlobNotFound, ContentIntegrityError):
+        return None
+
+
+def document_in(result: bytes) -> Document | None:
+    """The document of a stored result; ``None`` if it does not decode. Pure, and long: call it
+    off the event loop."""
+    try:
+        outcome = decode(result).outcome
+    except DocumentDecodeError:
         return None
     return outcome if type(outcome) is Document else None
+
+
+async def load_document(store: Blobs, record: RevisionExtraction) -> Document | None:
+    """The document of an ``extracted`` record; ``None`` if its blob is gone or does not decode.
+    A store that cannot be reached raises, as everywhere."""
+    result = await load_result(store, record)
+    return None if result is None else await off_loop(document_in, result)
