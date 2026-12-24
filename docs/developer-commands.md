@@ -299,12 +299,15 @@ the worker does not start (the message names `BRAIN_DATABASE_POOL_MAX` when the 
 started before and does not any more. Set `BRAIN_DATABASE_POOL_MAX` to at least `2 * (BRAIN_WORKER_CONCURRENCY + 1)` (so at
 least 4) or lower the concurrency; the defaults (10 and 1) fit.
 
-- One source has one running `sync` or `reconcile` at a time; its extraction and other jobs are not held.
+- In one worker process a source has one running `sync` or `reconcile` at a time; its extraction and other jobs are not held. Two
+  worker processes can run two of them at once. That is safe (their writes wait for each other), but a web source then gets two
+  requests at a time. Where that matters, run one worker and raise `BRAIN_WORKER_CONCURRENCY`.
 - A `reconcile` that has been due for an hour goes before further syncs of its source: they wait until it has run. Before that
   the syncs go on.
 - Two long syncs still hold up the sync of a third source (with the default of 1). Raising `BRAIN_WORKER_CONCURRENCY` is what
   helps then; its price is memory, since each further handler can be an extraction (`docs/work/M07-5.md`).
-- Web sources on one host take turns, request by request, so their passes take longer than one alone.
+- Web sources on one host take turns, request by request, so their passes take longer than one alone. This too holds in one
+  worker process.
 
 The `pool_too_small` message names `BRAIN_DATABASE_POOL_MAX` or `BRAIN_WORKER_CONCURRENCY`; the `fetch_ca_file` message names
 `BRAIN_FETCH_CA_FILE` only, never the path, the file's content or the TLS library's text.
@@ -813,6 +816,12 @@ its pooled connection (M12-10). Settings:
   (`brain.api.request_metrics`) are for operators; no route of the caller-facing app serves the metrics.
 - **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
   the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
+  A run can take **two seconds more** than the bound (M12-56, `brain.core.run_bound`): a time-out cancels once, and on a
+  path to PostgreSQL that has frozen the `ROLLBACK` at the end then had no bound. So the run is cancelled again one and two
+  seconds after the bound, which closes a connection that does not answer. The same holds for
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` on the operator listener and the console. Not covered: the server's sessions, which end
+  only when the path is back (issue #575), and the console's connection test and the kept task that stores a credential,
+  which psycopg's own 10 seconds or the path's return end.
 - **Search bound (M10-13).** A search waits for its engines while its run holds a connection. At most
   `BRAIN_API_SEARCHES_MAX` searches per process (N replicas: N times as many) hold one, so slow engines leave the rest of the
   pool to other reads. With a pool of 1 nothing can be kept free. A search over the bound, after authentication and the rate
@@ -1749,7 +1758,9 @@ fixed synthetic values (commented in `.github/workflows/ci.yml`). Backend tests 
 fail in CI (`brain.testing.services` reads them: a missing variable skips the test locally and fails it when `CI=true`).
 
 Each test session gets a fresh database `brain_test_<random>` on that server with every migration applied, dropped at the end
-(`brain.testing.postgres`; the URL's role needs `CREATEDB`). Tests use the `pg_conn` fixture (rolled back after each test), or
+(`brain.testing.postgres`; the URL's role needs `CREATEDB`). A migrated database is a copy of a template, `brain_test_tmpl_<random>`,
+for which each test process runs `migrations/` once (for each server and user) and which it drops when it ends; a killed process
+leaves it, to be dropped by hand like its databases. Tests use the `pg_conn` fixture (rolled back after each test), or
 `empty_database_url` for a database of their own. The network guard (`brain.testing.netguard`) is installed from
 `tests/conftest.py` for the whole run: it blocks every non-loopback `connect`, `connect_ex` and `sendto` with
 `NetworkAccessBlocked`, never resolves names, and has no allowance for any host, so the `BRAIN_TEST_*` services must be

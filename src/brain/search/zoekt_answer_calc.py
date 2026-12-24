@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import Any, Final
 
 from brain.extraction.anchors import MAX_LINE
@@ -115,6 +117,14 @@ def _files(answer: object) -> list[tuple[FileMatch, object]]:
 def file_matches(answer: object, budget: int) -> list[FileMatch]:
     """The first ``budget`` files of a search answer, in Zoekt's order."""
     return [match for match, _ in _files(answer)[:budget]]
+
+
+def by_place(groups: Sequence[Sequence[FileMatch]], bound: int) -> list[FileMatch]:
+    """At most ``bound`` of the files of ``groups``, taken by place: the first of every group, then
+    the second of every group, and so on (M08-22 decision 3). No group is preferred; only a tie at
+    the last place goes to the group that comes first."""
+    rows = zip_longest(*groups)
+    return [match for row in rows for match in row if match is not None][:bound]
 
 
 def matching_lines(answer: object, wanted: FileMatch) -> tuple[CodeLines, ...] | None:

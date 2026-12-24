@@ -34,7 +34,6 @@ then 400, then 403 and 503. No other request header (``X-Brain-Identity``,
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
@@ -71,6 +70,7 @@ from brain.core.identity import (
     map_principals,
 )
 from brain.core.principals import Subject
+from brain.core.run_bound import run_bound
 
 # The fixed details, under the names they had before ``brain.api.refusals`` held them.
 INVALID_CREDENTIALS: Final = refusals.INVALID_CREDENTIALS
@@ -244,16 +244,16 @@ async def resolve(
     refused: int | None = None
     error = ""
     try:
-        async with asyncio.timeout(config.run_timeout):
-            async with (
-                config.connections() as conn,
-                snapshot(conn, statement_timeout_ms=timeout_ms(config.run_timeout)),
-            ):
-                try:
-                    context = await scope_in(conn, run)
-                except HTTPException as exc:
-                    refused = exc.status_code  # 403 or 503, already logged by scope_in
-                    raise
+        async with (
+            run_bound(config.run_timeout),
+            config.connections() as conn,
+            snapshot(conn, statement_timeout_ms=timeout_ms(config.run_timeout)),
+        ):
+            try:
+                context = await scope_in(conn, run)
+            except HTTPException as exc:
+                refused = exc.status_code  # 403 or 503, already logged by scope_in
+                raise
         return context
     except Exception as exc:
         error = type(exc).__name__

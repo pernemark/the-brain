@@ -29,6 +29,7 @@ from typing import Protocol
 
 from brain.config import Settings
 from brain.core.identity import CallerAuthenticator
+from brain.core.run_bound import run_bound
 from brain.operations import operator_access
 from brain.operations.onboard_source import Refused
 from brain.operations.read_snapshot import Connection, read_snapshot
@@ -61,11 +62,12 @@ class Budget:
 
     @asynccontextmanager
     async def spend(self) -> AsyncIterator[None]:
-        """``TimeoutError`` when what is left is used up inside the block."""
+        """``TimeoutError`` when what is left is used up inside the block, which then has two more
+        seconds to end (``brain.core.run_bound``)."""
         loop = asyncio.get_running_loop()
         started = loop.time()
         try:
-            async with asyncio.timeout(self._left):
+            async with run_bound(self._left):
                 yield
         finally:
             if self._left is not None:

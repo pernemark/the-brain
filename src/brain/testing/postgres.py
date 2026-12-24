@@ -1,14 +1,20 @@
 """A fresh PostgreSQL database per test session, with every migration applied.
 
 ``temporary_database`` creates ``brain_test_<random>`` on the server named by
-``BRAIN_TEST_DATABASE_URL``, optionally applies ``migrations/``, and drops it afterwards (the URL's
-role needs ``CREATEDB``). Tests never share rows: use a transaction that is rolled back
+``BRAIN_TEST_DATABASE_URL`` and drops it afterwards (the URL's role needs ``CREATEDB``). A migrated
+database is a copy of a template, ``brain_test_tmpl_<random>``, that a process makes by running
+``migrations/`` once for each server and user, and drops when it ends (M12-58). A killed process
+leaves it. Tests never share rows: use a transaction that is rolled back
 (``rolled_back_connection``) or a database of their own.
 """
 
 from __future__ import annotations
 
+import atexit
+import os
 import secrets
+import sys
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -47,22 +53,81 @@ def _admin(base_url: str) -> psycopg.Connection[tuple[object, ...]]:
     return psycopg.connect(check_conninfo(base_url), autocommit=True, connect_timeout=5)
 
 
+def _drop(base_url: str, name: str) -> None:
+    drop = sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name))
+    with _admin(base_url) as admin:
+        admin.execute(drop)
+
+
+# The templates of this process: what they are for -> (the process that made it, URL, name).
+_templates: dict[tuple[object, ...], tuple[int, str, str]] = {}
+_templates_lock = threading.Lock()
+
+
+def _template_key(base_url: str) -> tuple[object, ...]:
+    """What one template serves: everything in ``base_url`` but the database, and the migrations."""
+    parts = conninfo_to_dict(base_url)
+    parts.pop("dbname", None)
+    return (MIGRATIONS, *sorted(parts.items()))
+
+
+def _template(base_url: str) -> str:
+    """The name of the migrated database that databases of ``base_url`` are copied from.
+
+    Made at the first call. Nobody gets its address and it accepts no connection, so no test can
+    change what the next one starts from.
+    """
+    key = _template_key(base_url)
+    with _templates_lock:
+        if key not in _templates:
+            name = f"brain_test_tmpl_{secrets.token_hex(8)}"
+            ident = sql.Identifier(name)
+            with _admin(base_url) as admin:
+                admin.execute(sql.SQL("CREATE DATABASE {}").format(ident))
+            try:
+                upgrade(MIGRATIONS, with_database(base_url, name))
+                with _admin(base_url) as admin:
+                    closed = sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS false")
+                    admin.execute(closed.format(ident))
+            except BaseException:
+                _drop(base_url, name)
+                raise
+            _templates[key] = (os.getpid(), base_url, name)
+        return _templates[key][2]
+
+
+def drop_templates() -> None:
+    """Drop the templates this process made (also run when it ends); the next call makes anew.
+
+    A role that made one cannot be dropped before this. A forked child leaves its parent's alone.
+    """
+    with _templates_lock:
+        for key, (pid, base_url, name) in list(_templates.items()):
+            if pid == os.getpid():
+                try:
+                    _drop(base_url, name)
+                except psycopg.Error:
+                    print(f"could not drop the template database {name}", file=sys.stderr)
+            del _templates[key]
+
+
+atexit.register(drop_templates)
+
+
 @contextmanager
 def temporary_database(base_url: str, *, migrate: bool = True) -> Iterator[str]:
     """Create ``brain_test_<random>``, yield its conninfo, drop it on exit."""
     check_conninfo(base_url)  # before CREATE DATABASE and before any connection
     name = f"brain_test_{secrets.token_hex(8)}"
-    ident = sql.Identifier(name)
+    create = sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name))
+    if migrate:
+        create += sql.SQL(" TEMPLATE {}").format(sql.Identifier(_template(base_url)))
     with _admin(base_url) as admin:
-        admin.execute(sql.SQL("CREATE DATABASE {}").format(ident))
+        admin.execute(create)
     try:
-        url = with_database(base_url, name)
-        if migrate:
-            upgrade(MIGRATIONS, url)
-        yield url
+        yield with_database(base_url, name)
     finally:
-        with _admin(base_url) as admin:
-            admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(ident))
+        _drop(base_url, name)
 
 
 @contextmanager

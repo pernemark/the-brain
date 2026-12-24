@@ -35,7 +35,7 @@ def named(query: str) -> list[str]:
 
 
 def kind(query: str) -> str:
-    if query.startswith("type:filename"):
+    if query.startswith("r:^(") and "$ (type:filename " in query:
         return "names"
     if query.startswith("brain") or " -r:" in query or "r[0-9]+" in query:
         return "unknown"
@@ -102,6 +102,7 @@ async def test_no_request_of_the_job_or_a_search_names_more_than_a_group(
     alone = await code.find("needle", source, transport=q.Tapped(Zoekt(snapshots).handle))
     assert len(alone.hits) == REPOSITORIES
     monkeypatch.setattr(zoekt_client, "GROUP", 2)
+    monkeypatch.setattr(zoekt_client, "NAMES_GROUP", 2)
 
     unknown = {c.repository_name(source, 99): "0" * 64}
     job = q.Tapped(Zoekt(snapshots, unknown).handle)
@@ -130,7 +131,7 @@ async def test_no_request_of_the_job_or_a_search_names_more_than_a_group(
 async def test_step_one_drops_what_its_request_did_not_ask_for(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(zoekt_client, "GROUP", 2)
+    monkeypatch.setattr(zoekt_client, "NAMES_GROUP", 2)
     names = [c.repository_name(UUID(int=1), repo) for repo in range(1, 4)]
     snapshots = dict.fromkeys(names, "a" * 64)
     client = zoekt_client.ZoektClient(
@@ -234,6 +235,7 @@ async def test_a_failing_group_fails_the_whole_search(
 ) -> None:
     source, snapshots = await five(code)
     monkeypatch.setattr(zoekt_client, "GROUP", 2)
+    monkeypatch.setattr(zoekt_client, "NAMES_GROUP", 2)
     with pytest.raises(FAILURES[how]) as caught:
         await code.find("needle", source, transport=second_fails(snapshots, query_kind, how))
     assert str(caught.value) == FAILURES[how].text  # type: ignore[attr-defined]
@@ -264,6 +266,7 @@ async def test_the_requests_of_one_search_share_a_deadline(
     """Each request is within the time of one; the two together are not."""
     source, snapshots = await five(code)
     monkeypatch.setattr(zoekt_client, "GROUP", 3)
+    monkeypatch.setattr(zoekt_client, "NAMES_GROUP", 3)
     monkeypatch.setattr(zoekt_client, "QUERY_TIMEOUT", 1.0)
     monkeypatch.setattr(zoekt_client, "_TRANSFER_TIMEOUT", 0.0)
     zoekt = Zoekt(snapshots)
