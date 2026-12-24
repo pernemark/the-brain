@@ -19,7 +19,6 @@ than decision 3's bounds is a question for the Architect, not a reason to add a 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
@@ -258,33 +257,3 @@ NAMES: Final[Mapping[str, frozenset[str]]] = {
     "sequence": frozenset(SEQUENCES),
     "function": frozenset(FUNCTIONS),
 }
-
-
-@dataclass(frozen=True)
-class Right:
-    """One right on the schema (``kind`` ``schema``, no name) or an object in it."""
-
-    kind: str
-    name: str
-    column: str | None
-    privilege: str
-
-    def __str__(self) -> str:
-        column = "" if self.column is None else f" ({self.column})"
-        return f"{self.privilege}{column} on {self.kind} {self.name}".rstrip()
-
-
-def rights(role: Role) -> frozenset[Right]:
-    """Every right of ``role``, one for each column that is named."""
-    found = {Right("schema", "", None, "USAGE")}
-    for table, held in TABLES.items():
-        for privilege, columns in held.get(role, {}).items():
-            named = [None] if columns == EVERY else columns
-            found |= {Right("table", table, column, privilege) for column in named}
-    for sequence, roles in SEQUENCES.items():
-        if role in roles:
-            found.add(Right("sequence", sequence, None, "USAGE"))
-    for function, roles in FUNCTIONS.items():
-        if role in roles:
-            found.add(Right("function", function, None, "EXECUTE"))
-    return frozenset(found)

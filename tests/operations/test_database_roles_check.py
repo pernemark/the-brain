@@ -21,7 +21,8 @@ from brain.operations import database_access_policy as access
 from brain.operations import database_role_reads as reads
 from brain.operations import database_roles
 from brain.operations.database_acl_catalogs import CATALOGS, Catalog
-from brain.operations.database_grants_policy import EVERY, NAMES, TABLES, Role, rights
+from brain.operations.database_grants_policy import EVERY, NAMES, TABLES, Role
+from brain.operations.database_rights_policy import rights
 from brain.testing import services
 from brain.testing.postgres import (
     MIGRATIONS,
