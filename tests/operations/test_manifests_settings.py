@@ -15,6 +15,7 @@ from tests.operations.manifest_support import (
     config_maps,
     environment,
     installed,
+    overlay,
     pods,
 )
 
@@ -63,6 +64,14 @@ def test_the_example_values_of_each_process_are_valid(
                 assert settings.operator_http_host == "0.0.0.0"  # reachable through the service
             if component == "purge":
                 assert settings.purge_retention_seconds is None  # the operator's decision
+
+
+def test_the_purge_can_remove_what_zoekt_still_serves() -> None:
+    # Without one of the three the purge leaves its code step out and still ends with exit 0.
+    assert "purge" in pods(overlay("kubernetes"))
+    values = environment(overlay("kubernetes"), "purge")
+    for name in ("BRAIN_ZOEKT_URL", "BRAIN_ZOEKT_SPOOL_DIR", "BRAIN_GIT_MIRROR_DIR"):
+        assert values.get(name), name
 
 
 def test_who_runs_a_connector_has_the_same_settings_for_it() -> None:

@@ -171,7 +171,7 @@ The order matters, and Kustomize has no hooks, so each step selects its objects 
    kubectl apply -n brain -k overlay -l brain.example/phase=schedules
    ```
 
-The worker and the purge read entered credentials from a directory that the console makes: until the console has started once,
+The worker and the operator pod read entered credentials from a directory that the console makes: until the console has started once,
 reading an entered credential fails.
 
 ## Upgrade
