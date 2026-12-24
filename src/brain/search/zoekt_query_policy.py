@@ -115,10 +115,13 @@ def names_query(text: str, asked: Mapping[str, str]) -> str:
     ``asked``, by name, each at its snapshot. ``type:filename`` makes Zoekt give their names and
     nothing of their content.
 
-    The repositories are an atom of the top level: only then does Zoekt leave the shards of all
-    others alone before it reads anything."""
+    The repositories stand outside the brackets of the type (M08-22 decision 1). A ``type:`` atom
+    takes in all of the list it is written in and becomes the root of the query, and only for an
+    ``r:`` atom that is a direct child of an ``and`` at the root does Zoekt leave the shards of all
+    other repositories alone before it reads anything."""
     repositories = _repositories(asked)
-    return f"type:filename {literal(text)} case:auto {repositories} ({_branches(asked.values())})"
+    branches = _branches(asked.values())
+    return f"{repositories} (type:filename {literal(text)} case:auto ({branches}))"
 
 
 def lines_query(text: str, repository: str, snapshot: str, path: str) -> str:

@@ -162,9 +162,7 @@ async def _candidates(
         return []
     asked = {name: key.snapshot for name, key in readable.items()}
     offered = [
-        (readable[match.repository], match)
-        for match in await client.candidates(text, asked)
-        if asked.get(match.repository) == match.version
+        (readable[match.repository], match) for match in await client.candidates(text, asked)
     ]
     rows = await manifest.rows(caller.conn, [(key, match.name) for key, match in offered])
     hits: dict[UUID, Hit[FileMatch]] = {}
