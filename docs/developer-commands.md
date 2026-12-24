@@ -441,10 +441,18 @@ time of a pass over 200 files, on both backends.
 bounds; not measured on a real server). A reconcile reads every file in `discover` and then asks `permissions` for each
 file, on a connection of its own. With `D` directories from the share root to the file's own (both counted), that is about
 `23 D + 49` requests a file plus the listings (101 at `D` = 2, 171 at `D` = 5, 232 at `D` = 7). Elapsed time therefore
-follows the round trip to the server. Files a day's window (24 h, the default) covers, one reconcile after another:
-about 0.35 to 0.65 million with the stand-in on the same host, and only about **90,000 (`D` = 2) or fewer (deeper)** when
-each answer takes 5 ms longer. Evidence older than the window hides an item, so a source needs each reconcile, and the
-pause before the next, to fit in the window: a share of 100,000 files does not at 5 ms a request.
+follows the round trip to the server. Files a day's window (24 h, the default) covers, one reconcile after another, as
+**measured on the stand-in under that load** (the fastest run is the better guess):
+
+| added to each answer | `D` = 2 | `D` = 5 |
+|---|---|---|
+| nothing (same host) | about 650,000 | about 500,000 |
+| 5 ms | about 90,000 | about 55,000 |
+
+Without the load the 5 ms row would be higher (computed, not measured: about 130,000 and 80,000), because a delayed answer
+also waited about 3 ms for a processor. Evidence older than the window hides an item, so each reconcile, and the pause
+before the next, must fit in the window: **a share of 100,000 files does not fit in half the window at 5 ms a request**,
+measured or computed.
 
 ```bash
 # the SMB and PostgreSQL stand-ins (BRAIN_TEST_SMB_*, BRAIN_TEST_DATABASE_URL); hours for the whole matrix
