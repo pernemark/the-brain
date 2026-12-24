@@ -350,12 +350,13 @@ permission-only changes are observed by reconcile only.
   often than once a day.
 - **Why it must fit.** A sync reads the rights of every file but records only what changed. For a file whose rights are the same,
   only a reconcile renews the time at which they were read, and when that is longer ago than the window the file is hidden from
-  everybody. So the time from the start of one reconcile to the end of the next must fit in the window. The scheduler's warning
+  everybody. So this must fit in the window: the reconcile interval, plus the time one reconcile takes, plus how long it can wait
+  for its turn (an hour and more, see above; with several large sources, the reconciles of the others too). The scheduler's warning
   (`reconcile schedule cannot meet the permission freshness window`) compares only the gap between two reconciles with the
-  window, not how long one takes: no warning does not mean that it fits.
-- **For a larger share** set the window to more than the reconcile interval plus the time that one reconcile takes, so at least
-  twice that time. The runs of the source show it. The setting holds for every source of the type `files`: one large share
-  lengthens the window of all the others too.
+  window: no warning does not mean that it fits.
+- **For a larger share** set the window to more than that sum, so to more than twice the time that one reconcile takes. The runs of
+  the source show it. The setting holds for every source of the type `files`: one large share lengthens the window of all the
+  others too.
 - **How long a right that was taken away can stay in force.** With everything healthy: up to a whole reconcile plus the whole sync
   after it. A sync reports a narrowed right whatever the window is, but in one worker no sync of a source runs beside its
   reconcile. For a share near the sizes above the reconcile alone is hours, for a larger one longer; the sync goes over the whole
