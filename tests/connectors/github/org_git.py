@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -58,7 +59,10 @@ class Remotes:
         point(self.paths[repository_id], head)
 
 
-async def build(model: GitHubModel, root: Path) -> Remotes:
+async def build(
+    model: GitHubModel, root: Path, given: Mapping[str, dict[bytes, Content]] | None = None
+) -> Remotes:
+    """``given``: the files of a repository's first commit, by repository name."""
     urls: dict[str, Path] = {}
     paths: dict[int, Path] = {}
     heads: dict[int, str] = {}
@@ -66,7 +70,10 @@ async def build(model: GitHubModel, root: Path) -> Remotes:
     for repo in model.repos.values():
         path = root / f"{repo.id}.git"
         files: dict[bytes, Content] = {b"README.md": f"# Synthetic {repo.name}\n".encode()}
-        (first,) = await make_repository(path, [FIRST if repo.name == "alpha" else files])
+        if repo.name == "alpha":
+            files = FIRST
+        files = (given or {}).get(repo.name, files)
+        (first,) = await make_repository(path, [files])
         urls[f"https://github.com/{repo.owner}/{repo.name}.git"] = path
         paths[repo.id] = path
         heads[repo.id] = first

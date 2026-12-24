@@ -119,6 +119,10 @@ The SMB backend (``docs/work/M04-20.md``; ``smb_backend``, ``smb_ops``, ``smb_pa
   descriptor: unknown, so no access. In a group a directory's descriptor is read once, and compared
   with a second reading before the group counts, so evidence is from descriptors that held for
   the whole group; the evidence the core stores comes from ``permissions``, always a fresh read.
+  A descriptor counts only when the node's ``ChangeTime`` and attributes stood still while it was
+  read. A directory in which entries come and go is read again for that, at most 8 times on one
+  handle, else its files have no evidence in that pass (``docs/work/M12-43.md``); a file is read
+  once.
   Everyone, Network and Authenticated Users stand for each
   other and never become ``public``.
 - *The mapping provider's obligation.* A subject holds ``fs:sid/<host>/<SID>`` for its own SID and

@@ -15,7 +15,9 @@ and 8); each blocks the calling thread and closes every handle it opened.
   and times before the read with those of a third checked open after it (a server may answer
   from the facts it took at open time), and re-checks the chain.
 - ``access`` and ``root_access`` read each node on its own checked handle: basic information,
-  the descriptor (owner, group, DACL; never the SACL), basic information again.
+  the descriptor (owner, group, DACL; never the SACL), basic information again. What moved during
+  its read is ``Vanished``; a directory only when it moved in each of ``smb_facts.MAX_READS`` reads
+  (``docs/work/M12-43.md``).
 - ``stat_path`` lists the parent with the name as the pattern and keeps the exact match, so the
   entry is the one a listing gives, and never opens a link.
 - In a group (``facts``, ``docs/work/M04-25.md``) ``access`` and ``stat_path`` take the directories
