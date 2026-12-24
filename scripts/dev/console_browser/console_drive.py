@@ -303,6 +303,8 @@ class Drive:
     def visible(self, probe: Probe) -> None:
         def indexed() -> dict[str, Any]:
             found = probe.ask()
+            for subject in ("other", "signed_in"):  # at no moment, not only once it is indexed
+                need(not found["found"][subject], f"the subject {subject} finds the issue")
             whole = found["found"]["granted"] and found["live_assets"] == ITEMS
             return found if whole else {}
 
