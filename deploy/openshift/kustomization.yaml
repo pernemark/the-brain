@@ -1,0 +1,18 @@
+# OpenShift: no user or group ids. The restricted policy of the cluster gives an arbitrary user,
+# group 0 and an fsGroup of the namespace. Only the DNS rule differs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+patches:
+  - target: {kind: NetworkPolicy, name: to-dns}
+    patch: |-
+      - op: replace
+        path: /spec/egress/0
+        value:
+          to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: openshift-dns}
+          ports:
+            - {protocol: UDP, port: 5353}
+            - {protocol: TCP, port: 5353}

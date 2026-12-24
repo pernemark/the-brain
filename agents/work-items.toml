@@ -1180,6 +1180,16 @@ lane = "search"
 depends = ["M08-23"]
 title = "test(search): what the snapshot atoms cost in Zoekt"
 
+# Rule (a): which repositories a search asks about, kept instead of read from every file. Its work file comes
+# after M08-24 and M08-25, which change that read and measure around it.
+[[item]]
+key = "M08-26"
+issue = 600
+lane = "search"
+depends = ["M08-24", "M08-25"]
+security_critical = true
+title = "perf(search): the repositories a caller may search in a very large scope"
+
 # ---- M09 -------------------------------------------------------------------------------
 
 [[item]]
@@ -2005,7 +2015,15 @@ key = "M12-58"
 issue = 577
 lane = "infra"
 depends = ["M12-39"]
-title = "ci: tests take their database from a template, and the shards are balanced again"
+title = "ci: tests take their database from a template"
+
+# The map, by measured times. Split out of M12-58, which is the template alone.
+[[item]]
+key = "M12-65"
+issue = 595
+lane = "infra"
+depends = ["M12-58", "M10-8", "M12-53"]
+title = "ci: the test shards are balanced again"
 
 # Rule (a): which pages an exclude rule covers. From the PR #578 Security review; directly after M12-53.
 [[item]]
@@ -2049,7 +2067,7 @@ depends = ["M13-6"]
 security_critical = true
 title = "fix(operations): no edit or approval passes a credential that is still being stored"
 
-# When a lock ends that guards a stored credential or a deletion. After M12-63 and M12-62.
+# When a lock ends that guards a stored credential or a deletion. After M12-64, M12-63 and M12-62.
 [[item]]
 key = "M12-57"
 issue = 575
@@ -2065,6 +2083,32 @@ issue = 585
 lane = "core"
 depends = ["M12-46", "M12-51"]
 title = "fix(core): a stopping worker takes no new job, and two weak tests"
+
+# Rule (a), as M12-53: what a listing names. Before the first large web source.
+[[item]]
+key = "M12-68"
+issue = 601
+lane = "connector/web"
+depends = ["M12-53", "M12-59", "M12-48"]
+security_critical = true
+title = "fix(connector/web): a source that makes new addresses for ever stops growing"
+
+# Rule (b): when and where a source's credentials are read.
+[[item]]
+key = "M12-66"
+issue = 598
+lane = "core"
+depends = ["M12-62"]
+security_critical = true
+title = "fix(core): a secrets volume that hangs does not stop the process"
+
+# Low priority.
+[[item]]
+key = "M12-67"
+issue = 599
+lane = "references"
+depends = ["M12-42"]
+title = "fix(references): unquoted links and numeric character references in links"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
