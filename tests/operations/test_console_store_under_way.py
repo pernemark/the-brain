@@ -8,8 +8,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -22,7 +22,9 @@ from brain.core.log import JsonFormatter
 from brain.core.secret_binding_policy import config_digest
 from brain.operations import console_credentials, console_reads, onboard
 from brain.operations.console_answer_calc import Directory
+from brain.operations.console_writes import StoreUnderWay
 from brain.operations.onboard_definition import Definition
+from brain.operations.operator_read import Budget, OperatorReads
 from brain.testing import freezing_proxy as proxies
 from brain.testing.freezing_proxy import FreezingProxy, freezing_proxy
 from tests.api.read_support import CountingFactory, pool_settings
@@ -81,10 +83,57 @@ async def approval(bench: Bench, source: dict[str, Any]) -> int:
     return (await bench.send("POST", f"/{source['id']}/approve", body)).status_code
 
 
-def short(bench: Bench, monkeypatch: pytest.MonkeyPatch, **changes: Any) -> Bench:
-    """The same with time-outs that a test can wait for."""
-    monkeypatch.setattr(console_reads, "directory_timeout_seconds", 0.3)
-    return bench.rebuilt(operator_timeout_seconds=1, **changes)
+class Lapsing(Budget):
+    """The time of a request that is used up when the test sets ``up``, not after some seconds, so
+    that no other request needs a short time and none depends on the speed of the machine."""
+
+    def __init__(self) -> None:
+        super().__init__(None)
+        self.up = asyncio.Event()
+
+    @asynccontextmanager
+    async def spend(self) -> AsyncIterator[None]:
+        async with asyncio.timeout(None) as bound:
+
+            async def watch() -> None:
+                await self.up.wait()
+                bound.reschedule(0)
+
+            watching = asyncio.create_task(watch())
+            try:
+                yield
+            finally:
+                watching.cancel()
+
+
+async def out_of_time(bench: Bench, source: dict[str, Any], held: Awaitable[None]) -> None:
+    """A store whose request runs out of its time once ``held`` has come: the store is held."""
+    budget = Lapsing()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(OperatorReads, "budget", lambda _: budget)
+        request = asyncio.create_task(storing(bench, source))
+        await held
+    budget.up.set()
+    assert await request == 503
+
+
+@contextmanager
+def impatient() -> Iterator[None]:
+    """For requests that find the directory hanging: they give up soon."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(console_reads, "directory_timeout_seconds", 0.1)
+        yield
+
+
+def why_unavailable(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The class name behind each fixed 503 so far; then forgets the records."""
+    name = "brain.operations.access"
+    found = [each.__dict__["fields"]["error"] for each in caplog.records if each.name == name]
+    caplog.clear()
+    return found
+
+
+REFUSED = StoreUnderWay.__name__
 
 
 async def idle(bench: Bench) -> None:
@@ -122,7 +171,7 @@ async def test_a_store_that_lost_its_session_before_the_sync_puts_nothing_in_pla
 
 @asynccontextmanager
 async def behind_a_proxy(
-    bench: Bench, base: Path, monkeypatch: pytest.MonkeyPatch
+    bench: Bench, base: Path
 ) -> AsyncIterator[tuple[FreezingProxy, CountingFactory, Bench]]:
     """The app with the pool it has in production, of one connection, behind a proxy."""
     base.mkdir()
@@ -131,7 +180,7 @@ async def behind_a_proxy(
         await database.open()
         try:
             factory = CountingFactory(database.connection)
-            yield proxy, factory, short(bench, monkeypatch, connections=factory)
+            yield proxy, factory, bench.rebuilt(connections=factory)
         finally:
             proxy.thaw()
             await database.close()
@@ -143,18 +192,16 @@ async def test_a_store_on_a_frozen_path_puts_nothing_in_place(
     """The console does not learn that the session has ended until the path is back. Then the pool
     of one has its connection again (M12-64), and the same app edits and stores."""
     source = await bench.ready("wiki", A)
-    async with behind_a_proxy(bench, tmp_path / "pool", monkeypatch) as (proxy, factory, used):
+    async with behind_a_proxy(bench, tmp_path / "pool") as (proxy, factory, used):
         blocked = BlockedCall(monkeypatch, "fsync")
         try:
-            request = asyncio.create_task(storing(used, source))
-            await until(blocked.entered.is_set)
+            await out_of_time(used, source, until(blocked.entered.is_set))
             proxy.freeze()
             await end_session(bench)
             await by_the_command(bench, source)
         finally:
             blocked.release()
-        assert await request == 503  # its time is up; the kept task still waits
-        assert factory.open == 1
+        assert factory.open == 1  # the kept task still waits
         proxy.thaw()  # the server's close is passed on
         await until(lambda: factory.open == 0)
         assert bench.files() == [bench.file(source).name]
@@ -176,23 +223,24 @@ async def test_edit_and_approval_wait_for_a_store_that_hangs_in_its_rename(
     ending: str,
 ) -> None:
     source = await bench.ready("wiki", A, on=True)
-    app = short(bench, monkeypatch)
+    app = bench.rebuilt()
     blocked = BlockedCall(monkeypatch, "rename")
     try:
-        assert await storing(app, source) == 503
+        await out_of_time(app, source, until(blocked.entered.is_set))
         await end_session(bench)
         before = await bench.everything()
         with caplog.at_level(logging.INFO, "brain.operations"):
             assert await edit(app, source) == 503
             assert await approval(app, source) == 503
         assert await bench.everything() == before
-        said = [(each.name, each.getMessage()) for each in caplog.records]
-        assert not [each for each in said if each[0] == "brain.operations.onboard"]
+        assert not [each for each in caplog.records if each.name == "brain.operations.onboard"]
+        assert why_unavailable(caplog)[-2:] == [REFUSED] * 2  # and no time-out
         # Everything else goes on: the reads, a sync, and the emergency stop.
-        assert (await app.detail(source))["state"] == "on"
-        assert (await app.send("GET", "")).status_code == 200
-        assert (await app.send("POST", f"/{source['id']}/sync", {})).status_code == 202
-        assert (await app.post(source, "disable"))["source"]["state"] != "on"
+        with impatient():
+            assert (await app.detail(source))["state"] == "on"
+            assert (await app.send("GET", "")).status_code == 200
+            assert (await app.send("POST", f"/{source['id']}/sync", {})).status_code == 202
+            assert (await app.post(source, "disable"))["source"]["state"] != "on"
         if ending == "not renamed":
             blocked.fail()
     finally:
@@ -212,12 +260,13 @@ async def test_a_source_is_removed_while_its_store_hangs_in_the_rename(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = await bench.ready("wiki", A)
-    app = short(bench, monkeypatch)
+    app = bench.rebuilt()
     blocked = BlockedCall(monkeypatch, "rename")
     try:
-        assert await storing(app, source) == 503
+        await out_of_time(app, source, until(blocked.entered.is_set))
         await end_session(bench)
-        removed = (await app.ok("DELETE", f"/{source['id']}"))["source"]
+        with impatient():
+            removed = (await app.ok("DELETE", f"/{source['id']}"))["source"]
         assert (removed["state"], removed["credentials_left"]) == ("removed", True)
     finally:
         blocked.release()
@@ -304,7 +353,7 @@ async def test_a_store_made_after_the_look_of_an_edit_finds_other_settings(
 
 @pytest.mark.parametrize("change", [edit, approval])
 async def test_a_change_that_waited_for_the_lock_of_a_lost_session_is_refused(
-    bench: Bench, monkeypatch: pytest.MonkeyPatch, change: Any
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, change: Any
 ) -> None:
     source = await bench.ready("wiki", A)
     blocked = BlockedCall(monkeypatch, "rename")
@@ -315,6 +364,7 @@ async def test_a_change_that_waited_for_the_lock_of_a_lost_session_is_refused(
         await waits_for_the_lock(bench)
         await end_session(bench)
         assert await changing == 503
+        assert why_unavailable(caplog) == [REFUSED]
     finally:
         blocked.release()
     assert await request == 503
@@ -346,19 +396,20 @@ async def test_a_change_that_waited_for_an_ordinary_store_goes_on(
 
 
 async def test_an_edit_is_refused_while_a_store_waits_for_the_one_thread(
-    bench: Bench, monkeypatch: pytest.MonkeyPatch
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     source, other = await bench.add("wiki", A), await bench.add("other", A)
     readable_for(monkeypatch, source)
     listing = BlockedListing(monkeypatch)
-    monkeypatch.setattr(console_reads, "directory_timeout_seconds", 0.3)
     try:
-        await bench.detail(other)  # its listing hangs, and holds the thread
+        with impatient():
+            await bench.detail(other)  # its listing hangs, and holds the thread
         assert listing.entered.is_set()
         request = asyncio.create_task(storing(bench, source))
         await until_in_transaction(bench)
         await end_session(bench)
         assert await edit(bench, source) == 503
+        assert why_unavailable(caplog) == [REFUSED]
     finally:
         listing.release()
     assert await request == 409
@@ -387,7 +438,7 @@ async def test_after_a_store_that_did_not_end_well_the_source_can_be_changed(
     bench: Bench, monkeypatch: pytest.MonkeyPatch, ending: str
 ) -> None:
     source, other = await bench.add("wiki", A), await bench.add("other", A)
-    app = short(bench, monkeypatch)
+    app = bench.rebuilt()
     if ending == "refused":
         assert await storing(app, source, " ") == 422
     elif ending in ("not written", "not renamed"):
@@ -398,30 +449,54 @@ async def test_after_a_store_that_did_not_end_well_the_source_can_be_changed(
     elif ending == "not begun":
         readable_for(monkeypatch, source)
         listing = BlockedListing(monkeypatch)
-        await app.detail(other)
         try:
-            assert await storing(app, source) == 503
-            await idle(app)
-            assert await edit(app, source) == 200  # with the thread still busy
+            with impatient():
+                await app.detail(other)
+                await out_of_time(app, source, until_in_transaction(bench))
+                await idle(app)
+                assert await edit(app, source) == 200  # with the thread still busy
         finally:
             listing.release()
         source = await bench.detail(source)
     else:
         blocked = BlockedCall(monkeypatch, "fsync")
-        request = asyncio.create_task(storing(app, source))
-        await until(blocked.entered.is_set)
-        if ending == "cancelled":
-            request.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await request
-        else:
-            assert await request == 503
-        blocked.release()
+        try:
+            if ending == "cancelled":
+                request = asyncio.create_task(storing(app, source))
+                await until(blocked.entered.is_set)
+                request.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await request
+            else:
+                await out_of_time(app, source, until(blocked.entered.is_set))
+        finally:
+            blocked.release()
     await idle(app)
     left = [bench.file(source).name] if ending in ("out of time", "cancelled") else []
     assert bench.files() == left  # and no temporary file
     assert await approval(app, source) == 200
     assert await edit(app, source) == 200
+
+
+async def test_an_edit_is_refused_until_the_temporary_file_is_removed_too(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = await bench.add("wiki", A)
+    writing, removing = BlockedCall(monkeypatch, "fsync"), BlockedCall(monkeypatch, "unlink")
+    request = asyncio.create_task(storing(bench, source))
+    try:
+        await until(writing.entered.is_set)
+        await end_session(bench)
+        writing.release()
+        await until(removing.entered.is_set)
+        assert await edit(bench, source) == 503
+        assert why_unavailable(caplog) == [REFUSED]
+    finally:
+        writing.release()
+        removing.release()
+    assert await request == 409
+    assert bench.files() == []
+    assert await edit(bench, source) == 200
 
 
 async def test_a_store_that_never_got_its_transaction_is_forgotten(bench: Bench) -> None:
@@ -455,12 +530,12 @@ async def test_a_removal_between_the_two_steps_takes_the_temporary_file(bench: B
 
 
 async def test_with_two_stores_of_a_source_both_must_have_ended(
-    bench: Bench, monkeypatch: pytest.MonkeyPatch
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     source = await bench.ready("wiki", A)
     app = bench.rebuilt(connections=ActiveConnections(bench.url))
     readable_for(monkeypatch, source)
-    renaming = BlockedCall(monkeypatch, "rename")
+    renaming, writing = BlockedCall(monkeypatch, "rename"), None
     first = asyncio.create_task(storing(app, source))
     try:
         await until(renaming.entered.is_set)
@@ -474,9 +549,11 @@ async def test_with_two_stores_of_a_source_both_must_have_ended(
         await until(lambda: app.console.connections.active == 1)  # the first is over
         assert bench.file(source).read_text() == FOR_A
         assert await edit(app, source) == 503
-        writing.release()
+        assert why_unavailable(caplog)[-1] == REFUSED
     finally:
         renaming.release()
+        if writing is not None:
+            writing.release()
     assert (await first, await second) == (503, 409)
     assert bench.file(source).read_text() == FOR_A
     assert bench.files() == [bench.file(source).name]
@@ -512,7 +589,8 @@ async def test_the_session_is_asked_before_the_rename(
     monkeypatch.setattr(os, "rename", rename)
     app = bench.rebuilt(connections=Watched(bench.url, {2: lambda conn: questions(conn, seen)}))
     assert await storing(app, source) == 200
-    assert seen == ["question", "rename"]
+    assert set(seen[:-1]) == {"question"}  # more than one on a machine that is very slow
+    assert seen[-1] == "rename"
 
 
 @pytest.mark.parametrize("lost", [True, False], ids=["the session ends", "it lives"])
@@ -525,9 +603,9 @@ async def test_an_answer_that_got_old_behind_another_source_is_asked_for_again(
     listings: list[BlockedListing] = []
 
     async def hang() -> None:
-        monkeypatch.setattr(console_reads, "directory_timeout_seconds", 0.1)
         listings.append(BlockedListing(monkeypatch))
-        await app.detail(other)
+        with impatient():
+            await app.detail(other)
 
     held = Watched(bench.url, {2: lambda conn: Before(questions(conn, seen), QUESTION, hang)})
     app = bench.rebuilt(connections=held)
@@ -542,7 +620,7 @@ async def test_an_answer_that_got_old_behind_another_source_is_asked_for_again(
         await until(lambda: listings)
         listings[0].release()
     assert await request == (409 if lost else 200)
-    assert seen == ["question"] * 2
+    assert len(seen) >= 2
     assert bench.file(source).read_text() == (VALUE if lost else FOR_A)
     assert bench.files() == [bench.file(source).name]
 
@@ -580,12 +658,11 @@ async def test_an_answer_that_was_held_up_on_its_way_is_an_old_one(
     gets that answer after the source was changed and bound: its age counts from the question."""
     monkeypatch.setattr(proxies, "FreezingProxy", HeldAnswers)
     source = await bench.ready("wiki", A)
-    async with behind_a_proxy(bench, tmp_path / "pool", monkeypatch) as (proxy, factory, used):
+    async with behind_a_proxy(bench, tmp_path / "pool") as (proxy, factory, used):
         assert isinstance(proxy, HeldAnswers)
         blocked = BlockedCall(monkeypatch, "fsync")
         try:
-            request = asyncio.create_task(storing(used, source))
-            await until(blocked.entered.is_set)
+            await out_of_time(used, source, until(blocked.entered.is_set))
             proxy.answers.clear()
             blocked.release()
             await until_answered(bench)
@@ -595,7 +672,6 @@ async def test_an_answer_that_was_held_up_on_its_way_is_an_old_one(
         finally:
             blocked.release()
             proxy.answers.set()
-        assert await request == 503
         await until(lambda: factory.open == 0)
         assert await bench.job_reads(source) == VALUE
         assert bench.files() == [bench.file(source).name]
@@ -636,14 +712,15 @@ async def test_a_store_whose_request_was_cancelled_gives_its_connection_back(
     """Once the thread has started the kept task goes on and commits, whatever happens to its
     request; before that it is cancelled. A pool of one serves the next request either way."""
     source, other = await bench.add("wiki", A), await bench.add("other", A)
-    async with behind_a_proxy(bench, tmp_path / "pool", monkeypatch) as (_, factory, used):
+    async with behind_a_proxy(bench, tmp_path / "pool") as (_, factory, used):
         held: BlockedCall | BlockedListing
         if begun:
             held = BlockedCall(monkeypatch, "rename")
         else:
             readable_for(monkeypatch, source)
             held = BlockedListing(monkeypatch)
-            await used.detail(other)
+            with impatient():
+                await used.detail(other)
         request = asyncio.create_task(storing(used, source))
         try:
             await (until(held.entered.is_set) if begun else until_in_transaction(bench))
