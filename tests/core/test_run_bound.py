@@ -39,8 +39,14 @@ async def test_up_to_three_waits_are_cut_and_end_as_a_time_out(cleanups: int) ->
         async with run_bound(BOUND):
             await hang(cleanups, ended)
 
+    running = asyncio.create_task(run())
+    done, _ = await asyncio.wait({running}, timeout=5)
+    if not done:  # a wait that was left over: cut it, so that the test ends
+        running.cancel()
+        await asyncio.wait({running}, timeout=5)
+    assert done
     with pytest.raises(TimeoutError):
-        await run()
+        running.result()
     assert len(ended) == cleanups + 1
     task = asyncio.current_task()
     assert task is not None
