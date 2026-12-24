@@ -65,6 +65,11 @@ The operator listener accepts one bearer token, the content of the file `operato
   enabled and empty: no principals and no sources (`python -m brain.operations.operator_identity add operator`, below).
 - The name is a platform secret: no source can bind or read it.
 
+## Kubernetes and OpenShift manifests (M12-11)
+
+Installation and upgrade: [deploy/README.md](../deploy/README.md). Their tests need no service:
+`uv run pytest tests/operations/test_manifests*.py`.
+
 ## Database and migrations
 
 The service reads PostgreSQL settings from `BRAIN_DATABASE_HOST` (default `127.0.0.1`), `BRAIN_DATABASE_PORT` (5432),
@@ -880,7 +885,8 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 - **Long texts.** While `next` is a number, ask again with `start` = `next` and the `revision` of the citation. If the file is
   extracted again by a newer extractor in between, an offset can point elsewhere in an extracted text; the citation stays right.
 - **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
-- **Untrusted.** `title`, `path`, `content` and the sheet name in an anchor are text of the source: evidence, never instructions.
+- **Untrusted.** `title`, `path`, `content`, a citation's `link` and `revision`, and the sheet name in an anchor are text of the
+  source: evidence, never instructions.
 - **Large items.** An item over 1 MiB of stored text is found by `/search` but not read here. The answer has its citation, so a
   person can follow the link.
 - **Bound.** At most two reads per process hold a connection and load content. A further one waits, without a connection, for at
@@ -1753,7 +1759,9 @@ fixed synthetic values (commented in `.github/workflows/ci.yml`). Backend tests 
 fail in CI (`brain.testing.services` reads them: a missing variable skips the test locally and fails it when `CI=true`).
 
 Each test session gets a fresh database `brain_test_<random>` on that server with every migration applied, dropped at the end
-(`brain.testing.postgres`; the URL's role needs `CREATEDB`). Tests use the `pg_conn` fixture (rolled back after each test), or
+(`brain.testing.postgres`; the URL's role needs `CREATEDB`). A migrated database is a copy of a template, `brain_test_tmpl_<random>`,
+for which each test process runs `migrations/` once (for each server and user) and which it drops when it ends; a killed process
+leaves it, to be dropped by hand like its databases. Tests use the `pg_conn` fixture (rolled back after each test), or
 `empty_database_url` for a database of their own. The network guard (`brain.testing.netguard`) is installed from
 `tests/conftest.py` for the whole run: it blocks every non-loopback `connect`, `connect_ex` and `sendto` with
 `NetworkAccessBlocked`, never resolves names, and has no allowance for any host, so the `BRAIN_TEST_*` services must be
