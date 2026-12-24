@@ -187,7 +187,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-27 | #452 | `core` | M12-25 | - | one unreadable source row does not stop the scheduler (added 2026-12-23 from the PR #445 reviews; `docs/work/M12-27.md`) |
 | M12-28 | #477 | `core` | M12-26 | yes | a clock that steps back does not keep an earlier grant over a newer read (added 2026-12-24 from the PR #469 Security review; `docs/work/M12-28.md`) |
 | M12-30 | #494 | `infra` | M13-14 | - | rebalance the test shards: `tests-core`, `tests-extr` and `tests-search` took 12.2 to 13.5 minutes (added 2026-12-24; `docs/work/M12-30.md`) |
-| M12-31 | #495 | `core` | M13-7, M07-5 | - | the single-thread test owns its thread, and the process rule has no gap (added 2026-12-24; `docs/work/M12-31.md`) |
+| M12-31 | #495 | `core` | M13-7 | - | the single-thread test waits for its own thread (added 2026-12-24; `docs/work/M12-31.md`) |
 
 
 ## Plan for M13
