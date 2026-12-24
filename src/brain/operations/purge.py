@@ -89,13 +89,24 @@ async def _moment(conn: Conn, window: int, clock: Clock) -> Moment:
     return Moment(row[0], row[0] - timedelta(seconds=window))
 
 
-async def _alone(conn: Conn) -> None:
-    """Take the run's own lock, without waiting. It goes with the session, at the end of the run."""
+@contextlib.asynccontextmanager
+async def _alone(conn: Conn) -> AsyncIterator[None]:
+    """The run's own lock, taken without waiting and given back by a statement when the run ends,
+    however it ends: a closed session holds its locks until the server has ended it, a moment
+    later."""
     async with conn.transaction():
         cursor = await conn.execute("SELECT pg_try_advisory_lock(%s)", (RUN_LOCK,))
         row = await cursor.fetchone()
     if row != (True,):
         raise Refused(RUNNING)
+    try:
+        yield
+    finally:
+        try:
+            async with conn.transaction():
+                await conn.execute("SELECT pg_advisory_unlock(%s)", (RUN_LOCK,))
+        except psycopg.Error:
+            await conn.close()  # the lock goes with the session, the outcome stays
 
 
 async def execute(settings: Settings, *, dry_run: bool, clock: Clock = utc_now) -> Report:
@@ -109,7 +120,7 @@ async def execute(settings: Settings, *, dry_run: bool, clock: Clock = utc_now) 
         moment = await _moment(conn, window, clock)
         if dry_run:
             return Report(await catalog.count_due(conn, moment.cutoff))
-        await _alone(conn)
+        await resources.enter_async_context(_alone(conn))  # over every write of the run
         env = Env(settings, connect, S3ContentStore(settings, connect), clock)
         search = OpenSearchClient(settings)
         resources.push_async_callback(search.aclose)

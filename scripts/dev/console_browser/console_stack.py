@@ -44,21 +44,37 @@ def until[T](what: str, limit: float, found: Callable[[], T]) -> T:
     return value
 
 
-def run(*command: str, env: dict[str, str] | None = None, limit: float = 300) -> bytes:
+def tail(stream: bytes) -> str:
+    return stream[-600:].decode(errors="replace")
+
+
+def outcome(
+    *command: str, env: dict[str, str] | None = None, limit: float = 300, joined: bool = False
+) -> subprocess.CompletedProcess[bytes]:
+    """A command that succeeded, its two streams apart: ``joined`` puts standard error into
+    standard output, for a caller that reads both."""
     done = subprocess.run(
         command,
         cwd=ROOT,
         env={**os.environ, **(env or {})},
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stderr=subprocess.STDOUT if joined else subprocess.PIPE,
         timeout=limit,
         check=False,
     )
     if done.returncode != 0:
         shown = " ".join(command[:6])
-        raise Failed(f"exit {done.returncode}: {shown} ...: {done.stdout[-600:].decode()}")
-    return done.stdout
+        said = f"output: {tail(done.stdout)}"
+        if not joined:
+            said += f"\nerror output: {tail(done.stderr)}"
+        raise Failed(f"exit {done.returncode}: {shown} ...: {said}")
+    return done
+
+
+def run(*command: str, env: dict[str, str] | None = None, limit: float = 300) -> bytes:
+    """The standard output of a command: its answer, without what it says beside it."""
+    return outcome(*command, env=env, limit=limit).stdout
 
 
 @dataclass
@@ -205,7 +221,7 @@ class Stack:
 
     def log(self, container: str) -> bytes:
         """The whole log, standard output and error."""
-        return run("docker", "logs", container)
+        return outcome("docker", "logs", container, joined=True).stdout
 
     def records(self, service: str, source_id: str = "") -> list[dict[str, Any]]:
         """The JSON records of a service's log, of this source only when one is given."""
@@ -232,10 +248,14 @@ class Stack:
     # Asking.
 
     def python(self, service: str, script: str, *arguments: str) -> str:
-        """The last line that a script of this directory prints in the container."""
+        """The last line that a script of this directory prints on standard output in the
+        container."""
         text = (HERE / script).read_text()
-        shown = self.compose("exec", "-T", service, "python", "-c", text, *arguments, limit=60)
-        return shown.decode().strip().splitlines()[-1]
+        command = ("docker", "compose", "exec", "-T", service, "python", "-c", text, *arguments)
+        done = outcome(*command, env=self._env(), limit=60)
+        lines = done.stdout.decode().strip().splitlines()
+        need(lines, f"{script} in {service} printed no answer; error output: {tail(done.stderr)}")
+        return lines[-1]
 
     def sql(self, query: str) -> list[list[str]]:
         psql = ("psql", "-qAt", "-v", "ON_ERROR_STOP=1", "-U", "brain", "-d", "brain", "-c", query)
