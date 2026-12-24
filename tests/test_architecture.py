@@ -347,8 +347,11 @@ def resolve_from(package: str, level: int, module: str | None) -> str:
     return base + ("." + module if module else "")
 
 
-def dynamic_target(node: ast.Call) -> tuple[bool, str | None]:
-    """(is a dynamic import call, its literal module name or None)."""
+def dynamic_target(
+    node: ast.Call, aliases: frozenset[str] = frozenset()
+) -> tuple[bool, str | None]:
+    """(is a dynamic import call, its literal module name or None). ``aliases`` are further names
+    a bare call may use for an importer."""
     func = node.func
     called = (
         func.id
@@ -357,7 +360,8 @@ def dynamic_target(node: ast.Call) -> tuple[bool, str | None]:
         if isinstance(func, ast.Attribute)
         else ""
     )
-    if called not in DYNAMIC_IMPORTERS:
+    aliased = isinstance(func, ast.Name) and called in aliases
+    if called not in DYNAMIC_IMPORTERS and not aliased:
         return False, None
     arg = (
         node.args[0]
@@ -1981,7 +1985,8 @@ def check_test_database(root: Path) -> list[Violation]:
 # the reference match itself. Search code narrows candidates with
 # ``index_terms_policy.query_filter`` and keeps hits only through ``hit_verification.verify_hits``;
 # it never calls ``permission_policy.decide``, the evaluator's decisions, ``matches`` or
-# ``terms_for``.
+# ``terms_for``. Every name of ``FORBIDDEN`` is refused both imported and as an attribute or
+# ``getattr`` of anything under ``brain.permissions``, whichever module lists it (M12-46).
 PERMISSIONS = "brain.permissions"
 ENTRY_POINT_ALLOWED = ("permissions", "testing")
 # The names that decide, or stand for a decision, per module.
@@ -1993,9 +1998,7 @@ FORBIDDEN: dict[str, frozenset[str]] = {
     "brain.permissions.index_terms_policy": frozenset({"matches", "terms_for"}),
     "brain.permissions.decision_cache": frozenset({"key_for"}),
 }
-FORBIDDEN_ATTRIBUTES = frozenset(
-    {"decide", "visible", "visible_until", "facts_for", "matches", "terms_for", "remaining"}
-)
+FORBIDDEN_ATTRIBUTES = frozenset[str]().union(*FORBIDDEN.values())
 
 
 def bindings(tree: ast.AST, package: str) -> dict[str, str]:
@@ -2042,13 +2045,14 @@ def check_search_entry_points(root: Path) -> list[Violation]:
             if ref.name is not None and forbidden_import(ref.name):
                 add(ref.line, f"imports {ref.name}")
         bound = bindings(tree, package)
+        aliases = frozenset(_importer_names(tree))
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
                 base = bound_dotted(node.value, bound)
                 if base is not None and under(base, PERMISSIONS):
                     add(node.lineno, f"uses {base}.{node.attr}")
             elif isinstance(node, ast.Call):
-                is_dynamic, literal = dynamic_target(node)
+                is_dynamic, literal = dynamic_target(node, aliases)
                 if is_dynamic and (literal is None or under(literal, PERMISSIONS)):
                     add(node.lineno, f"dynamic import of {literal or 'a computed name'}")
                 elif (
@@ -6331,6 +6335,13 @@ ALLOWED = {
         "from brain.permissions.index_terms_policy import query_filter, QueryFilter, IndexTerms,"
         " FIELD_TERMS\n"
     ),
+    "freshness attribute": (
+        "from brain.permissions import permission_policy\n\nf = permission_policy.Freshness\n"
+    ),
+    "aliased import of another module": (
+        "from importlib import import_module as im\n\nload = __import__\n"
+        "a = im('json')\nb = load('json')\n"
+    ),
     "own attribute of the same name": (
         "class Search:\n    def visible(self):\n        return self.matches\n"
     ),
@@ -6368,6 +6379,96 @@ def test_permissions_and_testing_are_not_scanned(tmp_path: Path, package: str) -
         tmp_path,
         {f"{package}/__init__.py": "", f"{package}/inside.py": FLAGGED["policy decide"]},
     )
+    assert check_search_entry_points(root) == []
+
+
+# M12-46: generated from ``FORBIDDEN``, so a name added there is covered without a new case.
+def import_forms(module: str, name: str) -> dict[str, tuple[str, str]]:
+    """Each way to reach ``name`` of ``module``, with its source and the refusal expected."""
+    short = module.rpartition(".")[2]
+    imports = f"imports {module}.{name}"
+    uses = f"uses {module}.{name}"
+    return {
+        "import": (f"from {module} import {name}\n", imports),
+        "import aliased": (f"from {module} import {name} as other\n", imports),
+        "attribute": (f"from brain.permissions import {short}\n\nx = {short}.{name}\n", uses),
+        "attribute of alias": (f"from brain.permissions import {short} as m\nm.{name}\n", uses),
+        "attribute dotted": (f"import {module}\n\nx = {module}.{name}\n", uses),
+        "attribute relative": (f"from ..permissions import {short}\n\nx = {short}.{name}\n", uses),
+        "getattr": (
+            f"from brain.permissions import {short}\n\nx = getattr({short}, '{name}')\n",
+            f"getattr {module} {name}",
+        ),
+    }
+
+
+def refused(tmp_path: Path, package: str, cases: dict[str, tuple[str, str]]) -> None:
+    """Each case is a module of its own in ``package``; each must be refused with its detail."""
+    files = {f"{package}/c{n}.py": source for n, (source, _) in enumerate(cases.values())}
+    root = build_tree(tmp_path, {f"{package}/__init__.py": "", **files})
+    found: dict[str, set[str]] = {}
+    for violation in check_search_entry_points(root):
+        found.setdefault(violation.path, set()).add(violation.detail)
+    for n, (case, (_, detail)) in enumerate(cases.items()):
+        assert found.get(f"brain/{package}/c{n}.py") == {detail}, case
+
+
+@pytest.mark.parametrize("package", CALLER_PACKAGES)
+def test_every_forbidden_name_is_refused_in_every_form(tmp_path: Path, package: str) -> None:
+    cases = {
+        f"{module} {name} {form}": case
+        for module, names in FORBIDDEN.items()
+        for name in sorted(names)
+        for form, case in import_forms(module, name).items()
+    }
+    refused(tmp_path, package, cases)
+
+
+@pytest.mark.parametrize("package", CALLER_PACKAGES)
+def test_a_forbidden_name_is_refused_on_any_permissions_module(
+    tmp_path: Path, package: str
+) -> None:
+    cases = {}
+    for module in (*FORBIDDEN, "brain.permissions.views"):
+        for name in sorted(FORBIDDEN_ATTRIBUTES - FORBIDDEN.get(module, frozenset())):
+            forms = import_forms(module, name)
+            for form in ("attribute", "getattr"):
+                cases[f"{module} {name} {form}"] = forms[form]
+    refused(tmp_path, package, cases)
+
+
+@pytest.mark.parametrize("package", CALLER_PACKAGES)
+def test_an_aliased_importer_is_followed(tmp_path: Path, package: str) -> None:
+    importers = {
+        "imported as": ("from importlib import import_module as im\n", "im"),
+        "dunder assigned": ("load = __import__\n", "load"),
+        "function assigned": ("import importlib\n\nim = importlib.import_module\n", "im"),
+        "assigned twice": ("load = __import__\nagain = load\n", "again"),
+    }
+    cases = {}
+    for how, (header, call) in importers.items():
+        for module in FORBIDDEN:
+            cases[f"{how} {module}"] = (
+                f"{header}m = {call}('{module}')\n",
+                f"dynamic import of {module}",
+            )
+        cases[f"{how} computed"] = (
+            f"{header}\ndef f(name):\n    return {call}(name)\n",
+            "dynamic import of a computed name",
+        )
+    refused(tmp_path, package, cases)
+
+
+@pytest.mark.parametrize("package", CALLER_PACKAGES)
+def test_the_same_name_on_another_object_passes(tmp_path: Path, package: str) -> None:
+    files = {
+        f"{package}/c{n}.py": (
+            f"from brain.core import catalog\n\nclass C:\n    def f(self):\n"
+            f"        return self.{name}, catalog.{name}, getattr(catalog, '{name}')\n"
+        )
+        for n, name in enumerate(sorted(FORBIDDEN_ATTRIBUTES))
+    }
+    root = build_tree(tmp_path, {f"{package}/__init__.py": "", **files})
     assert check_search_entry_points(root) == []
 
 
