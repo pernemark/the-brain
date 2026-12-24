@@ -167,6 +167,27 @@ async def test_a_pending_archive_is_stale_too(quiet: CodeWorld) -> None:
     assert await manifests(quiet, source) == 0
 
 
+@pytest.mark.parametrize("enabled", [False, True], ids=["disabled", "enabled"])
+async def test_a_whole_pending_archive_is_not_stale(quiet: CodeWorld, enabled: bool) -> None:
+    source = await quiet.source()
+    await quiet.repository(source, 1, FILES)
+    await quiet.repository(source, 2, {KEPT: b"untouched\n"})
+    await quiet.run(source)
+    pending = {path.name: path.read_bytes() for path in quiet.spool.glob(f"brain-{source}-r2.*")}
+    assert [name.endswith(".tar") for name in pending] == [True]  # no indexer took it
+    whole = await quiet.newest(source, 2)
+    assert whole is not None
+    await quiet.delete(source, 1, GONE)
+    if not enabled:
+        await disable(quiet, source)
+    await expire(quiet.connect.url)
+    totals = await purged(quiet)
+    assert totals["repositories"] == 1  # the one that lost a file
+    for name, held in pending.items():
+        assert (quiet.spool / name).read_bytes() == held
+    assert await quiet.newest(source, 2) == whole
+
+
 async def test_another_connector_type_has_no_code_step(quiet: CodeWorld) -> None:
     source = await quiet.source("fake")
     name = quiet.spool / f"brain-{source}-r1.delete"
