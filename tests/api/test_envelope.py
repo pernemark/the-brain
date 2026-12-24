@@ -335,6 +335,50 @@ ALLOWED: dict[str, frozenset[str]] = {
             "brain.search.combined_search",
         }
     ),
+    "read_query_policy": frozenset(
+        {
+            "brain.core.text_policy",
+            "brain.extraction.anchor_calc",
+            "brain.extraction.anchors",
+            "brain.extraction.errors",
+        }
+    ),
+    "read_calc": frozenset(
+        {
+            "brain.api.cited_calc",
+            "brain.api.envelope",
+            "brain.api.run_identity",
+            "brain.extraction.anchor_calc",
+            "brain.extraction.document",
+            "brain.extraction.excerpt_calc",
+            "brain.extraction.excerpts",
+            "brain.permissions.revision_facts",
+        }
+    ),
+    "read_store": frozenset(
+        {
+            "brain.config",
+            "brain.core.s3_content_store",
+            "brain.extraction.records",
+        }
+    ),
+    "read_route": frozenset(
+        {
+            "brain.api.cited_calc",
+            "brain.api.envelope",
+            "brain.api.read_calc",
+            "brain.api.read_query_policy",
+            "brain.api.read_store",
+            "brain.api.refusals",
+            "brain.api.run_headers",
+            "brain.api.run_reads",
+            "brain.extraction.excerpts",
+            "brain.extraction.records",
+            "brain.extraction.slices",
+            "brain.permissions.revision_facts",
+            "brain.permissions.source_notes",
+        }
+    ),
     "related_route": frozenset(
         {
             "brain.api.cited_calc",

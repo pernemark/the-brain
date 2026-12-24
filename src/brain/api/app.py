@@ -1,13 +1,13 @@
 """FastAPI application factory: liveness and readiness, the run identity, the read settings and the
-read routes (``brain.api.related_route``, ``brain.api.search_route``).
+read routes (``brain.api.related_route``, ``brain.api.search_route``, ``brain.api.read_route``).
 
 Without an injected ``connections`` factory, runs borrow from the service's connection pool
 (``brain.core.db.Database``). The pool is built, opened and closed in the app's lifespan, never in
 :func:`create_app`, so building the app reads no secret; before startup, after shutdown, or when
 the pool could not be built, every run is 503.
 
-The clients of ``search`` (``brain.api.search_engines``) are opened and closed in the same lifespan,
-unless the caller of :func:`create_app` gives them.
+The clients of ``search`` (``brain.api.search_engines``) and of ``read`` (``brain.api.read_store``)
+are opened and closed in the same lifespan, unless the caller of :func:`create_app` gives them.
 """
 
 from __future__ import annotations
@@ -24,13 +24,14 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from brain.api import related_route, search_route
+from brain.api import read_route, related_route, search_route
+from brain.api.hold_bound import HoldBound
 from brain.api.rate_limiter import RateLimiter
+from brain.api.read_store import READS_MAX, StoreSlot
 from brain.api.refusals import invalid_request
 from brain.api.request_metrics import UNMATCHED, RequestMetrics
 from brain.api.run_identity import ConnectionFactory, RunIdentityConfig, install
 from brain.api.run_reads import ReadSettings
-from brain.api.search_bound import SearchBound
 from brain.api.search_engines import EngineSlot, SearchEngines
 from brain.api.snapshot import Connection
 from brain.config import Settings
@@ -38,6 +39,7 @@ from brain.core.db import Database
 from brain.core.health import Check, default_checks, run_checks
 from brain.core.identity import CallerAuthenticator, MappingProvider
 from brain.core.log import request_id_var
+from brain.extraction.records import Blobs
 from brain.permissions import evaluator
 from brain.search.search_readiness import search_checks
 
@@ -113,6 +115,7 @@ def create_app(
     connections: ConnectionFactory | None = None,
     metrics: RequestMetrics | None = None,
     engines: SearchEngines | None = None,
+    store: Blobs | None = None,
 ) -> FastAPI:
     """Build the app. ``checks`` default to ``default_checks(settings)`` and, when the deployment
     set ``search_url``, the check ``search`` (``brain.search.search_readiness``).
@@ -123,9 +126,10 @@ def create_app(
     opened in the lifespan. The routes that return data run as a caller.
 
     Every run is rate limited before authentication by a limiter built from ``settings``; there is
-    no switch that turns it off. ``engines`` are the clients of ``search``, for tests; by default
-    the lifespan opens them from the settings. ``metrics`` is the request recorder (a new one by
-    default): a composition root passes its own to read ``samples()``. No route here serves them.
+    no switch that turns it off. ``engines`` are the clients of ``search`` and ``store`` the content
+    store of ``read``, for tests; by default the lifespan opens them from the settings. ``metrics``
+    is the request recorder (a new one by default): a composition root passes its own to read
+    ``samples()``. No route here serves them.
     """
     readiness: Mapping[str, Check] = (
         {**default_checks(settings), **search_checks(settings)} if checks is None else checks
@@ -138,6 +142,7 @@ def create_app(
     else:
         factory = connections
     slot = EngineSlot(settings, engines)
+    content = StoreSlot(settings, store)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -145,6 +150,7 @@ def create_app(
             if pool is not None:
                 await stack.enter_async_context(pool.lifespan(app))
             await stack.enter_async_context(slot.lifespan())
+            await stack.enter_async_context(content.lifespan())
             yield
 
     app = FastAPI(
@@ -226,7 +232,8 @@ def create_app(
         return JSONResponse(body, status_code=200 if ready else 503)
 
     related_route.mount(app)
-    # One per app; a second search surface (the MCP ``search``, M10-7) takes this same object.
-    bound = SearchBound(settings.searches_max, settings.api_run_timeout_seconds / 4)
-    search_route.mount(app, slot.current, bound.slot)
+    # One of each per app; a second surface of the operation (MCP, M10-7) takes this same object.
+    wait = settings.api_run_timeout_seconds / 4
+    search_route.mount(app, slot.current, HoldBound(settings.searches_max, wait).slot)
+    read_route.mount(app, content.current, HoldBound(READS_MAX, wait).slot)
     return app

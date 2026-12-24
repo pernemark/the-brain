@@ -7,7 +7,8 @@
   :func:`reserved_refusal` give the fixed text; the settings-named embeddings credential is asked
   first, so a deployment whose setting names ``database_password`` gets the embeddings text.
 - **An address with a credential in it.** :func:`credential_address` finds one; every operator
-  would see it. A heuristic: other shapes of a pasted secret are not found.
+  would see it. A heuristic; a credential in the place of a name is for
+  ``credential_name_policy``, and a pasted one under another key is not found.
 - **The state of a binding.** :func:`plan` computes it with the same two functions as the engine
   (``effective_names``, ``binding_state``), so ``show`` and the enable gate cannot disagree with
   what a job would read.
