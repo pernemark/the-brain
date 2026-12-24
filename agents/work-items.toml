@@ -1261,6 +1261,14 @@ depends = ["M09-14", "M09-15"]
 security_critical = true
 title = "test(relationships): the log guard refuses borrowed loggers and package imports"
 
+# Found by the M09 verification.
+[[item]]
+key = "M09-17"
+issue = 510
+lane = "references"
+depends = ["M09-3", "M09-8"]
+title = "fix(references): an XML namespace name in a POM is recorded as a link"
+
 # ---- M10 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1317,9 +1325,10 @@ title = "test(api): leak suite on the read API: titles, snippets, counts, edges 
 key = "M10-7"
 issue = 109
 lane = "mcp"
+# Prepare 2026-12-24 (docs/work/M10-7.md): a process with the read API inside; no setting of its own.
 depends = ["M09-1", "M10-3", "M10-4", "M10-5"]
 security_critical = true
-shared = ["pyproject.toml", "uv.lock", "src/brain/config.py"]
+shared = ["pyproject.toml", "uv.lock"]
 title = "feat(mcp): MCP server over the read API with run identity at the edge"
 
 [[item]]
@@ -1525,8 +1534,8 @@ title = "feat(api): rate limit before authentication, request metrics and run ho
 key = "M12-11"
 issue = 127
 lane = "operations"
-depends = ["M09-1", "M04-12", "M10-7"]
-shared = ["pyproject.toml", "uv.lock"]
+# Narrowed 2026-12-24 (docs/work/M12-11.md): the MCP server is M12-37, the database roles are M12-36.
+depends = ["M09-1", "M04-12", "M12-32", "M12-36"]
 title = "feat(operations): Kubernetes and OpenShift manifests with a separate migration job"
 
 [[item]]
@@ -1592,7 +1601,9 @@ title = "fix(core): a batch that repeats its checkpoint ends the run, and other 
 [[item]]
 key = "M12-18"
 issue = 370
-lane = "cross"
+# Lane `core` since 2026-12-24 (docs/work/M12-18.md, decision 1): two test files and one docstring of
+# lane `permissions` are authorised out of lane.
+lane = "core"
 depends = ["M08-2", "M12-13", "M04-16"]
 title = "test(core): architecture rules for connector file access, test databases and moved scans"
 
@@ -1737,6 +1748,31 @@ lane = "infra"
 depends = ["M13-13"]
 shared = [".github/workflows/ci.yml"]
 title = "test: the console smoke reads an answer from standard output alone"
+
+# From the Agent review of PR #507: the gate and the scheduler look at the first key only. Low priority.
+[[item]]
+key = "M12-35"
+issue = 511
+lane = "agents"
+depends = []
+title = "fix(agents): a pull request is judged by the strictest item it touches"
+
+# Split out of M12-11. Rule (a), as M08-18: the grants decide what a serving process can read.
+[[item]]
+key = "M12-36"
+issue = 512
+lane = "operations"
+depends = ["M10-11", "M12-8", "M12-24", "M13-7"]
+security_critical = true
+title = "feat(operations): database roles for each process with the least privileges"
+
+# Split out of M12-11.
+[[item]]
+key = "M12-37"
+issue = 513
+lane = "operations"
+depends = ["M12-11", "M10-7"]
+title = "feat(operations): the MCP server in the Kubernetes manifests"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
