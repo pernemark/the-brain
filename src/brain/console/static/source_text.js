@@ -83,12 +83,24 @@ const named = (what, expression) => (expression === null || expression === undef
 export const detailLine = (source) => [typeLabel(source.connector_type),
   named("sync", source.schedule), named("reconcile", source.reconcile_schedule)].join(" · ");
 
+const absent = (value) => value === null || value === undefined;
+
+/** A source that is on. The scheduler takes the latest due time that has passed, so a source that
+ *  never synced, or missed a time while it was off, is synced at once. The page does not evaluate
+ *  the schedule, so it cannot know whether a time was missed. */
+function switchedOn(name, source, now) {
+  const on = `${name} is on.`;
+  if (absent(source.next_sync_at)) return on;
+  if (absent(source.last_sync) && absent(source.last_sync_success_at)) {
+    return `${on} Its first sync starts shortly.`;
+  }
+  return `${on} The next scheduled sync is ${ahead(now, source.next_sync_at)}; `
+    + "one missed while it was off starts shortly.";
+}
+
 /** The message after a switch, from the state the server answered. */
 export function switched(name, source, now) {
-  if (source.state === "on") {
-    return source.next_sync_at === null || source.next_sync_at === undefined
-      ? `${name} is on.` : `${name} is on. Next sync ${ahead(now, source.next_sync_at)}.`;
-  }
+  if (source.state === "on") return switchedOn(name, source, now);
   if (source.state === "off" || source.state === "draft") {
     return `${name} is off. Its content is hidden now.`;
   }
