@@ -19,6 +19,10 @@ any other resumes its phase after its cursor.
   without it): what the sweep keeps is then read again. When it ends the batch is
   complete and the next ``since`` is ``start - clock_margin_ns``.
 
+Every batch of the walk phase is ``partial`` when its own walk left out entries of an unknown
+number (``WalkStats.partial``, ``docs/work/M12-44.md``); a batch of the sweep never is. It changes
+nothing but the engine's note.
+
 A page ends incomplete with ``page_size`` changes, or after :data:`VISIT_BUDGET` visited entries
 or known items, or :data:`HASH_BUDGET` bytes hashed (always after at least one), with the cursor at
 its last visited entry or known item.
@@ -85,4 +89,4 @@ async def changes(
         resume = PassState(state.since, state.start, SWEEP, incomplete=page.incomplete)
     else:
         resume = PassState(state.since, state.start, WALK, stop, None, page.incomplete)
-    return ChangeBatch(page.found, _checkpoint(resume), False)
+    return ChangeBatch(page.found, _checkpoint(resume), False, partial=page.partial)

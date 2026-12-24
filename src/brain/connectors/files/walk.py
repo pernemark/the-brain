@@ -20,6 +20,12 @@ that it may have missed entries: a directory too large, unreadable or gone when 
 whether or not the cursor lets it be yielded, and a segment of the cursor that its directory no
 longer lists, or no longer as a directory (what lay below it after the cursor is not visited).
 ``too_deep`` and ``other_filesystem`` do not set it.
+
+``WalkStats.partial`` (``docs/work/M12-44.md`` decisions 1 and 2) answers another question: were
+entries left out whose number is not known? It is set by a directory too large or too deep, a path
+too long, and a segment before the last one of the cursor that is gone or no directory any more
+(also between its listing and its use). An unreadable directory, another file system, and the
+cursor's last segment being gone do not set it.
 """
 
 from __future__ import annotations
@@ -60,6 +66,7 @@ class Visit:
 class WalkStats:
     too_long: int = 0
     incomplete: bool = False  # something may have been missed (see the module docstring)
+    partial: bool = False  # entries of an unknown number were left out (see there)
 
 
 async def _list(
@@ -88,10 +95,13 @@ async def _enter(
     if not entry.same_volume:
         return scan_calc.OTHER_FILESYSTEM, ()
     if len(raw) > MAX_DEPTH:
+        stats.partial = True
         return scan_calc.TOO_DEEP, ()
     refused, entries = await _list(backend, raw)
     if refused is not None:
         stats.incomplete = True
+    if refused == scan_calc.DIRECTORY_TOO_LARGE:
+        stats.partial = True
     return refused, entries
 
 
@@ -114,9 +124,11 @@ async def _children(
             for segment, entry in listed
         ):
             stats.incomplete = True  # the place the walk resumes at is gone
+            stats.partial = stats.partial or entered  # a directory on the way: it may have moved
     for segment, entry in listed:
         if base + len(segment) > MAX_PATH_CHARS:
             stats.too_long += 1
+            stats.partial = True
             continue
         child = Visit(entry, (*raw, entry.name), (*segments, segment), ctimes)
         after = child.segments > cursor
@@ -128,6 +140,8 @@ async def _children(
             continue  # wholly before the cursor
         reason, listing = await _enter(backend, child.raw, entry, stats)
         if reason == _GONE:
+            on_the_way = len(cursor) > len(child.segments) and not after
+            stats.partial = stats.partial or on_the_way
             continue
         if after:
             yield Visit(entry, child.raw, child.segments, ctimes, reason)

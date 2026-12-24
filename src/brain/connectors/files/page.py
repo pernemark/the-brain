@@ -28,6 +28,7 @@ class Page:
     visited: int = 0
     hashed: int = 0
     incomplete: bool = False
+    partial: bool = False  # of this call's walk; no group's attempt sets or takes it
 
     def copy(self) -> Page:
         return replace(self, found=list(self.found), reported=dict(self.reported))
