@@ -219,17 +219,20 @@ async def test_a_hidden_page_that_is_gone_goes_some_day(start: Start) -> None:
         assert await e.live() == {"/", *pages[:11]}
 
 
+@pytest.mark.parametrize("asked", [0, 1], ids=["no robots.txt", "given up at its first page"])
 async def test_the_pages_of_a_dead_host_take_no_place(
-    start: Start, caplog: pytest.LogCaptureFixture
+    start: Start, caplog: pytest.LogCaptureFixture, asked: int
 ) -> None:
     away = [f"{OTHER}/x{n}" for n in range(4)]  # before those of the first host in the view
     pages = ["/a", "/b", "/c"]
     async with start(linked(*pages, *away), {"include": BOTH}) as e:
         await cut(e)
-        e.put({"/0": status(401), f"{OTHER}/robots.txt": status(500)})
-        await e.configure(max_pages=4)
+        late = status(503, (("Retry-After", "301"),))
+        e.put({f"{OTHER}/robots.txt": status(500)} if asked == 0 else {away[0]: late})
+        e.put({"/0": status(401)})
+        await e.configure(max_pages=4 + asked)
         caplog.clear()
         await e.reconcile()
-        assert e.asked_by() == ["/", "/0", *pages]
+        assert e.asked_by() == ["/", *away[:asked], "/0", *pages]
         assert unasked(caplog) == []
         assert await e.live() == {"/", *pages, *away}

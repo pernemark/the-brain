@@ -343,11 +343,16 @@ async def test_the_short_case_lists_max_listed_uncrawled(monkeypatch: pytest.Mon
 # ---------------------------------------------------------------------------------------------
 # A pass at its own budget, then the known pages it did not reach (M12-53 criterion 12).
 
-KNOWN = 100_000
 
-
-@pytest.mark.parametrize("length", [len(f"{SITE}/a0000/b000"), MAX_URL_LENGTH])
-async def test_a_view_of_100_000_pages(monkeypatch: pytest.MonkeyPatch, length: int) -> None:
+@pytest.mark.parametrize(
+    ("length", "count"),
+    # Traced, a page of 2048 characters takes 25 ms, so 100,000 would take most of an hour: the
+    # bytes of each page are what grows with their number, and 5,000 show them.
+    [(len(f"{SITE}/a0000/b000"), 100_000), (MAX_URL_LENGTH, 5_000)],
+)
+async def test_a_view_of_many_pages(
+    monkeypatch: pytest.MonkeyPatch, length: int, count: int
+) -> None:
     if length == MAX_URL_LENGTH:
         page = tree_site(100, 50, long_child)
     else:
@@ -356,21 +361,23 @@ async def test_a_view_of_100_000_pages(monkeypatch: pytest.MonkeyPatch, length: 
     def answer(text: str) -> tuple[int, Any, bytes]:
         return (200, TEXT, text.encode()) if text.startswith(f"{SITE}/k") else page(text)
 
-    r = rig(answer, {}, ManyKnown(KNOWN, length))
+    r = rig(answer, {}, ManyKnown(count, length))
     with traced(monkeypatch) as meter:
         discovery = await r.connector().discover(r.source)
         meter.phase("discover")
         assert meter.at_listing is not None
         after_pass = meter.at_listing[0]
-        held = (meter.peaks["discover"] - after_pass) / KNOWN
+        held = (meter.peaks["discover"] - after_pass) / count
     extra: dict[str, object] = {
         "after the pass": f"{after_pass / MIB:.1f} MiB",
         "items": len(discovery.items),
         "bytes per known page": round(held),
     }
-    report(f"known pages of {length} characters", meter, extra)
+    report(f"{count} known pages of {length} characters", meter, extra)
     known = [i for i in discovery.items if i.ref.external_id.startswith(f"{SITE}/k")]
-    assert [i.status for i in known] == ["available"] * KNOWN
+    assert [i.status for i in known] == ["available"] * count
+    # No more than what a pass charges for a page of its own (M04-4 decision 9).
+    assert held <= CHARGE_FACTOR * length + CHARGE_OVERHEAD
 
 
 # ---------------------------------------------------------------------------------------------
