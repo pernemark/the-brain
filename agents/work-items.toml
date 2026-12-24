@@ -947,7 +947,7 @@ title = "fix(extraction): a Word table that Docling cannot read is reported as l
 key = "M07-12"
 issue = 539
 lane = "extraction"
-depends = ["M07-5", "M07-7"]
+depends = ["M07-5", "M07-7", "M10-4"]
 title = "perf(extraction): decoding a stored document holds it once"
 
 # ---- M08 -------------------------------------------------------------------------------
