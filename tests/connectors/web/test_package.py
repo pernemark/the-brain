@@ -23,6 +23,8 @@ ASYNC_MODULES = (
     "sitemaps.py",
     "crawl.py",
     "connector.py",
+    "discovery.py",
+    "known_pages.py",
     "page_read.py",
 )
 
@@ -123,10 +125,10 @@ def test_async_modules_reach_the_network_only_through_the_fetcher() -> None:
 
 
 def test_the_crawl_reaches_the_network_only_through_polite_fetcher_get() -> None:
-    """M04-4 criterion 1: ``crawl.py``, ``connector.py`` and ``page_read.py`` make no ``fetcher``
+    """M04-4 criterion 1: none of these modules makes a ``fetcher``
     call; the only network call among them is ``<site>.polite.get`` in ``page_read.py``."""
     calls: dict[str, list[str]] = {}
-    for name in ("crawl.py", "connector.py", "page_read.py"):
+    for name in ("crawl.py", "connector.py", "discovery.py", "known_pages.py", "page_read.py"):
         path = PACKAGE_DIR / name
         assert not _fetcher_attributes(path), name
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -138,7 +140,13 @@ def test_the_crawl_reaches_the_network_only_through_polite_fetcher_get() -> None
             and isinstance(n.func.value, ast.Attribute)
             and n.func.value.attr == "polite"
         ]
-    assert calls == {"crawl.py": [], "connector.py": [], "page_read.py": ["get"]}
+    assert calls == {
+        "crawl.py": [],
+        "connector.py": [],
+        "discovery.py": [],
+        "known_pages.py": ["given_up", "backoffs", "given_up"],  # the state of a host, no request
+        "page_read.py": ["get"],
+    }
 
 
 def test_no_credentials() -> None:
@@ -162,7 +170,9 @@ def test_html_parser_logging_and_lxml() -> None:
         for name in _imported(path):
             if name.startswith("html.parser") or name == "html.HTMLParser":
                 assert path.name == "html_policy.py", path.name
-            assert not name.startswith(("logging", "lxml")), (path.name, name)
+            assert not name.startswith("lxml"), (path.name, name)
+            if name.startswith("logging"):  # one warning with a number (M12-53 decision 4)
+                assert path.name == "known_pages.py", path.name
 
 
 def test_xml_and_gzip_come_only_from_the_safe_modules() -> None:

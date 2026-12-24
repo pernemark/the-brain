@@ -96,3 +96,28 @@ def test_a_redirect_whose_final_url_is_disallowed() -> None:
     assert frontier.redirected(start, url(f"{SITE}/private/x")) == "robots_disallowed"
     assert frontier.refused["robots_disallowed"] == 1
     assert frontier.pop() == (start, 0) or frontier.pop() is None  # the alias is not an item
+
+
+def test_a_known_page_is_admitted_without_being_queued() -> None:
+    """M12-53 decision 2: no depth and no number of pages refuses it, and nothing is counted."""
+    frontier = Frontier(crawl_config(max_pages=1, max_depth=0, max_query_variants=2))
+    assert frontier.offer(url(f"{SITE}/a?n=1"), 0) is None
+    assert frontier.admit_known(url(f"{SITE}/b")) is None
+    assert frontier.admit_known(url(f"{SITE}/a?n=2")) is None
+    assert frontier.admit_known(url(f"{SITE}/a?n=3")) == "query_variants"  # the pass's is one
+    assert frontier.admit_known(url("https://elsewhere.test/a")) == "out_of_scope"
+    assert frontier.admit_known(url(f"{SITE}/" + "s/" * MAX_PATH_SEGMENTS + "a")) == "trap_segments"
+    assert frontier.admit_known(url(f"{SITE}/x/x/x/x")) == "trap_repeat"
+    assert dict(frontier.refused) == {}
+    assert frontier.complete
+    assert frontier.pop() == (url(f"{SITE}/a?n=1"), 0)
+    assert frontier.pop() is None
+
+
+@pytest.mark.parametrize("reason", ADMIT_REASONS)
+def test_admit_refuses_a_known_page_too(reason: str) -> None:
+    frontier = Frontier(crawl_config(max_query_variants=1), admit=returning(reason))
+    for _ in range(2):  # a refusal takes no query variant
+        assert frontier.admit_known(url(f"{SITE}/a?n=1")) == reason
+    with pytest.raises(connector_api.InvalidValue):
+        Frontier(crawl_config(), admit=returning("other")).admit_known(url(f"{SITE}/a"))

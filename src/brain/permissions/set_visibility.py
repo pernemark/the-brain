@@ -133,7 +133,11 @@ async def whole_sets(
 
     An empty set, an unknown id and anything that is not exactly a ``UUID`` make a set not whole. An
     id may occur twice, in one set or in several. A pair that ``answers_for`` refuses, or a scope
-    without sources, gives the empty answer before any read."""
+    without sources, gives the empty answer before any read: that follows from who asks.
+
+    **For anybody else a statement is always sent,** over empty arrays when there is nothing to
+    decide. PostgreSQL locks every table it names, so a table that cannot be read fails the call
+    whatever the sources hold, and the failure tells nothing of it (M08-24 decision 5)."""
     if not answers_for(subject, scope) or not scope.sources:
         return frozenset()
     given = {
@@ -141,12 +145,10 @@ async def whole_sets(
         for index, ids in enumerate(sets)
         if ids and all(type(one) is UUID for one in ids)
     }
-    if not given:
-        return frozenset()
     positions = [index for index, size in given.items() for _ in range(size)]
     wanted = [one for index in given for one in sets[index]]
     groups: list[_Group] = []
-    for first in range(0, len(wanted), MAX_IDS):
+    for first in range(0, max(len(wanted), 1), MAX_IDS):
         piece = slice(first, first + MAX_IDS)
         # Not prepared: a plan kept for arrays of any size would expect few ids.
         cursor = await conn.execute(

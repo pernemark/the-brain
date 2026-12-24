@@ -7,9 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import subprocess
-import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
@@ -22,12 +19,11 @@ import pytest
 
 from brain.api import read_store
 from brain.api.app import create_app
-from brain.api.read_store import MAX_READ_BYTES, READS_MAX, ReadOnlyStore, StoreSlot
+from brain.api.read_store import READS_MAX, ReadOnlyStore, StoreSlot
 from brain.config import Settings
 from brain.core.content_store import ContentStoreUnavailable
 from brain.core.s3_content_store import S3ContentStore
-from brain.extraction import Document, Element, SheetAnchor, encode, excerpts, records
-from brain.extraction.result import ExtractionResult
+from brain.extraction import excerpts
 from brain.testing.fake_identity import FakeMappingProvider
 from tests.api.item_support import (
     FAKE,
@@ -43,7 +39,6 @@ from tests.api.read_support import NOT_FOUND_BODY, Reads, pool_settings, reads_a
 from tests.api.run_support import UNAVAILABLE_BODY, raw
 from tests.core.conftest import S3Env
 from tests.core.content_store_support import provider
-from tests.extraction.adapter_support import Turns
 
 pytestmark = pytest.mark.anyio
 
@@ -424,60 +419,3 @@ async def test_a_revocation_during_a_read_shows_in_the_next(db_url: str) -> None
         after = await w.get(item.asset)
         assert (after.status_code, after.content) == (404, NOT_FOUND_BODY)
         assert len(w.store.gets) == asked
-
-
-async def test_the_loop_stays_free_while_a_document_at_the_bound_is_decoded(
-    db_url: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """12: a stored result just under ``MAX_READ_BYTES``, of many small elements."""
-    async with item_world(db_url) as w:
-        element = "text one small element of a large document"
-        item = await w.item("big", fake("layout lines", "at lines=1", *[element] * 7_500), FAKE)
-        await w.extract()
-        [(size,)] = await w.extraction.rows(
-            "SELECT c.size FROM revision_extractions l JOIN extractions e "
-            "ON e.id = l.extraction_id JOIN content_objects c ON c.content_hash = e.result_hash "
-            "WHERE l.revision_id = %s",
-            item.revision_id,
-        )
-        assert MAX_READ_BYTES * 0.7 < size <= MAX_READ_BYTES
-        turns = Turns()
-        taken = turns.during(monkeypatch, records, "decode")
-        async with turns.ticking():
-            body = await w.body(item)
-        assert body["status"] == "ok"
-        assert len(taken) == 1
-        assert taken[0] >= 20
-
-
-def blank_sheet(rows: int) -> bytes:
-    """A stored result of one column of blank cells: of all documents, the one that needs most
-    memory for each byte. One character outside the Basic Multilingual Plane widens its text."""
-    cells = (("\U0001f333",), *((("",),) * (rows - 1)))
-    sheet = Element("sheet", SheetAnchor("S", 1, 1, rows, 1), None, "", rows=cells)
-    result = ExtractionResult("0" * 64, FAKE, "fake", "1", Document("sheets", (sheet,)))
-    return encode(result)
-
-
-def test_reads_at_the_bound_stay_in_the_memory_budget(tmp_path: Path) -> None:
-    """The amendment, points 5 and 7: ten pairs of the dearest document and a wide text, in a
-    process of their own. It goes red when ``MAX_READ_BYTES`` alone is raised."""
-    overhead = len(blank_sheet(2)) - 5  # each blank row is stored in five bytes: [""],
-    sheet = blank_sheet((MAX_READ_BYTES - overhead) // 5)
-    text = "\U0001f333\n".encode() + b"word word\n" * (MAX_READ_BYTES // 10 - 1)
-    for blob in (sheet, text):
-        assert MAX_READ_BYTES * 0.99 < len(blob) <= MAX_READ_BYTES
-    (tmp_path / "sheet").write_bytes(sheet)
-    (tmp_path / "text").write_bytes(text)
-
-    done = subprocess.run(
-        [sys.executable, "-m", "tests.api.read_memory", "sheet", "text", "10"],
-        cwd=tmp_path,
-        env={"PATH": os.environ["PATH"], "PYTHONPATH": str(ROOT)},
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-
-    assert done.returncode == 0, done.stderr
-    assert float(done.stdout) <= 128

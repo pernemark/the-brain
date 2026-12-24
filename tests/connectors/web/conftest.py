@@ -2,12 +2,16 @@
 
 ``generated_urls`` is the seeded URL generator of criterion 7, as a fixture so later items (M04-4:
 the fetch layer must accept every URL this item admits) reuse the same inputs without importing
-a test module.
+a test module. ``start`` gives the engine tests of M12-53 their source (``known_support``).
 """
 
 import random
+from contextlib import AbstractAsyncContextManager
+from typing import Any
 
 import pytest
+
+from .known_support import Engine, Start, engine
 
 SEED = 20261221
 COUNT = 6000
@@ -127,3 +131,13 @@ def generate(count: int = COUNT, seed: int = SEED) -> list[str]:
 def generated_urls() -> list[str]:
     """At least 5000 URL texts, valid and invalid, from a fixed seed."""
     return generate()
+
+
+@pytest.fixture
+def start(migrated_database_url: str, monkeypatch: pytest.MonkeyPatch) -> Start:
+    """``known_support.engine`` over the session's test database."""
+
+    def build(*args: Any, **kwargs: Any) -> AbstractAsyncContextManager[Engine]:
+        return engine(migrated_database_url, monkeypatch, *args, **kwargs)
+
+    return build

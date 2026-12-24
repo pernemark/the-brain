@@ -148,7 +148,8 @@ async def text_for(
     *,
     start: int = 0,
     limit: int,
-    max_bytes: int,
+    max_result_bytes: int,
+    max_source_bytes: int,
     work: OffLoop = off_loop,
 ) -> Excerpt | NoExcerpt:
     """The text of any fetched revision of a live asset at ``anchor``, or of all of it (``None``),
@@ -156,8 +157,11 @@ async def text_for(
 
     Lines, and the whole of a plain text, source code or Markdown item, are its source text, exactly
     as decoded: for an HTML page the lines hold its markup. They need no extraction. Everything else
-    is the excerpt of the stored extraction. ``work`` decodes and cuts, off the event loop. Nothing
-    over ``max_bytes`` is loaded."""
+    is the excerpt of the stored extraction. ``work`` decodes and cuts, off the event loop.
+
+    Two bounds, since a stored result costs many times the memory of a source text of its size: a
+    source over ``max_source_bytes`` and a result over ``max_result_bytes``, by the ledger, are
+    ``too_large`` and not loaded."""
     check_range(start, limit)
     source = await source_for(conn, revision_id)
     if source is None:
@@ -175,13 +179,13 @@ async def text_for(
             start=start,
             limit=limit,
             older=True,
-            max_bytes=max_bytes,
+            max_bytes=max_result_bytes,
             work=work,
         )
         return found.excerpt if isinstance(found, FoundExcerpt) else found
     if source.size is None:
         return NoExcerpt("source_lost")
-    if source.size > max_bytes:
+    if source.size > max_source_bytes:
         return NoExcerpt("too_large")
     content = await load_source(store, source)
     if content is None:

@@ -89,7 +89,7 @@ async def test_every_status_of_read(
             await read("unreadable", broken)
             await read("no_such_range", text, range="lines=99")
             with monkeypatch.context() as patch:
-                patch.setattr(read_route, "MAX_READ_BYTES", 1)
+                patch.setattr(read_route, "MAX_SOURCE_BYTES", 1)
                 await read("too_large", text)
             for headers in (None, [*own, scope()], [*own, scope(uuid4())]):
                 asked = {"asset": str(hidden.asset)}
