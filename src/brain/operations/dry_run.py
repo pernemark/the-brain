@@ -24,6 +24,8 @@ from brain.config import Settings
 from brain.core import engine_source, known_binding
 from brain.core.connector_api import Change, ConnectorError, ItemRef, Source, registered_types
 from brain.core.content_ledger import ConnectionProvider
+from brain.operations.console_body_policy import CHANGED
+from brain.operations.console_settings_policy import source_digest
 from brain.operations.dry_run_calc import (
     DISCOVER,
     EVIDENCE,
@@ -123,15 +125,22 @@ async def dry_run(
     *,
     sample: int = DEFAULT_SAMPLE,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    expected_digest: str | None = None,
 ) -> Report:
     """Drive the connector of the source ``ref`` names. :class:`Refused` for an unknown or removed
     source and for a type this process has not registered. ``connect`` gives a connection that is
-    in no transaction."""
+    in no transaction.
+
+    With ``expected_digest`` (the console), a row with other settings is :class:`Refused`
+    (``changed``) before a connector is built or a secret is read. What was compared is what is
+    used: the row is loaded once, and a later change does not reach this run."""
     if not 0 < timeout_seconds <= MAX_TIMEOUT_SECONDS or not 1 <= sample <= MAX_SAMPLE:
         raise ValueError("the sample or the time-out of a dry run is out of range")
     async with connect() as conn:
         loaded = await load(conn, ref)
     row = live(loaded.row)
+    if expected_digest is not None and expected_digest != source_digest(row):
+        raise Refused(CHANGED, CHANGED, source_id=row.id)
     if row.connector_type not in registered_types():
         raise Refused(
             INVALID,

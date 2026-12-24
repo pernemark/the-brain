@@ -182,8 +182,9 @@ class ConsoleWrites(Actions):
         return credential_state(names, row.id, directory.fields(row.id), state)
 
     async def enable(self, ask: Ask) -> Answer:
-        """Switch the source on, only while every credential it names is stored and approved. A
-        source that is on stays on, whatever its approval says."""
+        """Switch the source on with the settings the operator saw, only while every credential they
+        name is stored and approved. A source that is on is compared too, and then stays on,
+        whatever its approval says."""
         _, facts = await self.facts(ask)
         if facts.overview.state == IS_REMOVED:
             raise Refused(REMOVED, REMOVED)
@@ -192,7 +193,7 @@ class ConsoleWrites(Actions):
             directory = await self.directory.read([ask.id])
 
         async def action(conn: Connection) -> Done:
-            row = await locked(conn, ask.id)
+            row = await self.unchanged(conn, ask)
             if row.enabled:
                 return await self.done(conn, row.id, changed=False)
             state = await self._credentials(conn, row, directory)

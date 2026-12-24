@@ -30,7 +30,12 @@ from brain.core.catalog.source_overview import SourceOverview, overview
 from brain.core.principals import is_name
 from brain.operations import operator_access
 from brain.operations.console_answer_calc import SourceFacts, detail_answer, list_answer
-from brain.operations.console_reads import CredentialDirectory, note_unreadable, read_source
+from brain.operations.console_reads import (
+    CredentialDirectory,
+    note_unreadable,
+    read_digests,
+    read_source,
+)
 from brain.operations.operator_read import OperatorReads
 from brain.operations.read_snapshot import Connection
 
@@ -93,17 +98,20 @@ class ConsoleReads:
         return "<ConsoleReads>"
 
     async def list_sources(self, authorization: list[str]) -> JSONResponse:
-        async def catalog(conn: Connection) -> tuple[datetime, list[SourceOverview]]:
+        async def catalog(
+            conn: Connection,
+        ) -> tuple[datetime, list[SourceOverview], dict[UUID, str]]:
             now = self.clock()  # after the check
             named = self.settings_named
-            return now, await overview(conn, settings_named=named, include_removed=True)
+            listed = await overview(conn, settings_named=named, include_removed=True)
+            return now, listed, await read_digests(conn, listed)
 
-        now, found = await self.reads.read(authorization, catalog)
+        now, found, digests = await self.reads.read(authorization, catalog)
         note_unreadable(each.id for each in found if each.unreadable)
 
         async def answer() -> dict[str, Any]:
             directory = await self.directory.read([each.id for each in found])
-            return list_answer(found, self.connector_types, now, directory)
+            return list_answer(found, digests, self.connector_types, now, directory)
 
         return await _rendered(answer)
 

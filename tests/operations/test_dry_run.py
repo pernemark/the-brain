@@ -383,7 +383,13 @@ async def test_no_connection_is_held_while_the_connector_works(desk: Desk) -> No
     report = await dry_run.dry_run(connect, desk.settings, (await desk.source()).id)
     assert report.passed
     assert seen == [0, 0]
-    for bad in ({"sample": 0}, {"sample": 21}, {"timeout_seconds": 0}, {"timeout_seconds": 901}):
+    refused: tuple[dict[str, Any], ...] = (
+        {"sample": 0},
+        {"sample": 21},
+        {"timeout_seconds": 0},
+        {"timeout_seconds": 901},
+    )
+    for bad in refused:
         with pytest.raises(ValueError, match="out of range"):
             await dry_run.dry_run(connect, desk.settings, "wiki", **bad)
 

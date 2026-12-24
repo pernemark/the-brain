@@ -122,8 +122,11 @@ def run_json(run: Run) -> dict[str, Any]:
     }
 
 
-def source_json(source: SourceOverview, now: datetime, directory: Directory) -> dict[str, Any]:
-    """One source of the list; the detail starts with the same keys."""
+def source_json(
+    source: SourceOverview, now: datetime, directory: Directory, digest: str | None
+) -> dict[str, Any]:
+    """One source of the list; the detail starts with the same keys. ``digest`` is the
+    ``settings_digest`` of its stored configuration, None when that cannot be read."""
     stored = directory.fields(source.id)
     credentials = credential_state(source.secret_names, source.id, stored, source.binding_state)
     if source.unreadable:  # which secrets it names is not known: never `not_needed`
@@ -144,22 +147,28 @@ def source_json(source: SourceOverview, now: datetime, directory: Directory) -> 
         "last_reconcile": None if reconcile is None else run_json(reconcile),
         "last_sync_success_at": _time(source.last_sync_success_at),
         "last_reconcile_success_at": _time(source.last_reconcile_success_at),
+        "settings_digest": digest,
     }
 
 
 def list_answer(
     sources: Iterable[SourceOverview],
+    digests: Mapping[UUID, str],
     connector_types: Iterable[str],
     now: datetime,
     directory: Directory,
 ) -> dict[str, Any]:
-    """``GET api/sources``. By name in code-point order, whatever the database's collation."""
+    """``GET api/sources``. By name in code-point order, whatever the database's collation.
+    ``digests`` has every source whose settings can be read; one that is missing is an error."""
     ordered = sorted(sources, key=lambda source: source.name)
     return {
         "now": shown_time(now),
         "credential_entry": directory.readable,
         "connector_types": sorted(connector_types),
-        "sources": [source_json(source, now, directory) for source in ordered],
+        "sources": [
+            source_json(source, now, directory, None if source.unreadable else digests[source.id])
+            for source in ordered
+        ],
     }
 
 
@@ -168,12 +177,12 @@ def detail_answer(facts: SourceFacts, now: datetime, directory: Directory) -> di
     ``references`` both come from the overview's names, so they cannot disagree."""
     source = facts.overview
     stored = directory.fields(source.id)
+    digest = settings_digest(
+        source.connector_type, facts.config, source.schedule, source.reconcile_schedule
+    )
     detail = {
-        **source_json(source, now, directory),
+        **source_json(source, now, directory, digest),
         "settings": shown_settings(facts.config, source.id),
-        "settings_digest": settings_digest(
-            source.connector_type, facts.config, source.schedule, source.reconcile_schedule
-        ),
         "references": references(source.secret_names, source.id, stored),
         "credentials_left": source.state == REMOVED and directory.left(source.id),
         "runs": [run_json(run) for run in facts.runs],

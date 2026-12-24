@@ -14,7 +14,7 @@ from uuid import UUID
 import pytest
 
 from brain.core import secret_refs
-from brain.operations import console_dry_run, console_reads, dry_run, onboard_source
+from brain.operations import console_reads, dry_run, onboard_source
 from tests.operations.console_support import ActiveConnections, Before, BlockedListing
 from tests.operations.console_write_support import VALUE, Bench, posted, seen
 from tests.operations.support import NOW, UNAVAILABLE_BODY, run
@@ -168,7 +168,7 @@ def at_the_load(
     monkeypatch: pytest.MonkeyPatch, change: Callable[[], Awaitable[object]], when: str
 ) -> None:
     """Commit ``change`` once, directly before or after the dry run loads its row."""
-    real, todo = dry_run.load, [change]
+    real, todo = onboard_source.load, [change]
 
     async def loads(*args: Any) -> Any:
         if when == "before" and todo:
@@ -178,7 +178,7 @@ def at_the_load(
             await todo.pop()()
         return loaded
 
-    monkeypatch.setattr(dry_run, "load", loads)
+    monkeypatch.setattr("brain.operations.dry_run.load", loads)
 
 
 @SOURCES
@@ -222,7 +222,7 @@ async def test_the_row_is_loaded_once_and_the_digest_goes_with_the_test(
 ) -> None:
     source = await make(bench, False)
     loads: list[object] = []
-    real_load, real_run = dry_run.load, console_dry_run.dry_run
+    real_load, real_run = onboard_source.load, dry_run.dry_run
 
     async def counted(*args: Any) -> Any:
         loads.append(args[1])
@@ -234,8 +234,8 @@ async def test_the_row_is_loaded_once_and_the_digest_goes_with_the_test(
         given.append(kwargs)
         return await real_run(*args, **kwargs)
 
-    monkeypatch.setattr(dry_run, "load", counted)
-    monkeypatch.setattr(console_dry_run, "dry_run", noted)
+    monkeypatch.setattr("brain.operations.dry_run.load", counted)
+    monkeypatch.setattr("brain.operations.console_dry_run.dry_run", noted)
     await bench.post(source, "test")
     assert loads == [UUID(source["id"])]
     assert given == [seen(source)]
@@ -320,7 +320,7 @@ async def test_the_list_makes_the_same_statements_for_one_source_and_for_fifty(
     made: list[tuple[Any, Any]] = []
     connections = ActiveConnections(bench.url, wrap=lambda conn: Counted(conn, made))
     counted = bench.rebuilt(connections=connections)
-    counts = []
+    counts: list[int] = []
     for number in (1, 50):
         for n in range(len(counts), number):
             await bench.add(f"s{number}-{n}", {"n": n})

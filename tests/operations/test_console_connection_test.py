@@ -113,6 +113,7 @@ async def test_a_time_out_in_the_sample_is_a_report(
 async def test_an_unregistered_type_is_refused(bench: Bench) -> None:
     source = await bench.add("wiki", {})
     await bench.rows("UPDATE sources SET connector_type = 'gone'")
+    source = await bench.detail(source)
     found = await bench.refused("POST", f"/{source['id']}/test", seen(source))
     assert found == (422, "invalid", "connector_type")
 

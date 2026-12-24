@@ -26,7 +26,7 @@ from brain.core.catalog.sources import Source
 from brain.operations.console_answer_calc import SourceFacts, detail_answer
 from brain.operations.console_body_policy import CHANGED
 from brain.operations.console_reads import CredentialDirectory, note_unreadable, read_source
-from brain.operations.console_settings_policy import settings_digest
+from brain.operations.console_settings_policy import source_digest
 from brain.operations.onboard_source import NOT_FOUND, Refused, locked
 from brain.operations.operator_read import Budget, Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
@@ -122,10 +122,7 @@ class Actions:
     @staticmethod
     def same(row: Source, ask: Ask) -> Source:
         """The locked row, when its settings are those the operator saw."""
-        current = settings_digest(
-            row.connector_type, row.config, row.schedule, row.reconcile_schedule
-        )
-        if ask.body["expected_digest"] != current:
+        if ask.body["expected_digest"] != source_digest(row):
             raise Refused(CHANGED, CHANGED)
         return row
 

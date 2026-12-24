@@ -209,7 +209,8 @@ async def test_every_other_path_is_the_fixed_404(bench: Bench) -> None:
             assert "location" not in dict(headers)
     assert await bench.everything() == before
     # The control: an encoded slash is a slash, so this path is one of the contract.
-    good, _ = await call(app, "POST", f"{LIST}/{known}%2Fenable", bearer, [b"{}"])
+    sent = json.dumps(seen(source)).encode()
+    good, _ = await call(app, "POST", f"{LIST}/{known}%2Fenable", bearer, [sent])
     assert good[0] == 200
 
 
