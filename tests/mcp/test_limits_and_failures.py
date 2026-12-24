@@ -43,7 +43,7 @@ UNAVAILABLE = Told("unavailable", True)
 CANARY = "LEAKCANARYM107"
 PEER = ("198.51.100.7", 40000)
 OTHER = ("198.51.100.8", 40000)
-SLOW = {"api_rate_limit_per_second": 0.05, "api_rate_limit_burst": 2}
+SLOW: dict[str, Any] = {"api_rate_limit_per_second": 0.05, "api_rate_limit_burst": 2}
 
 
 @asynccontextmanager
