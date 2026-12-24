@@ -6,6 +6,7 @@ after ``--end-of-options``. A path is looked up literally (``GIT_LITERAL_PATHSPE
 match on the returned entry's bytes), and only a regular file gives content. Output is read with
 ``-z`` and bounded: a listing over its byte cap or entry bound is ``MirrorFailed("too_many")``,
 a blob over ``max_bytes`` is ``ResponseTooLarge`` before any content is read. Reads take no lock.
+That blob is an answer and writes no log record (``docs/work/M12-61.md``); a failed read does.
 
 ``log(head_sha, *, limit)`` (``docs/work/M05-9.md`` decision 1) gives the first-parent chain from
 ``head_sha``, newest first, at most ``limit`` commits, in three ``git`` processes whatever
@@ -45,6 +46,17 @@ from brain.core.git_values import CommitInfo, TreeChange, TreeEntry
 LISTING_BYTES = 256 * 1024 * 1024
 COMMIT_BYTES = 16 * 1024 * 1024
 MAX_LOG_COMMITS = 1000
+
+
+class _OverBound:
+    """A blob over the caller's ``max_bytes``: an answer, so it passes ``guarded`` as a value
+    and writes no log record. A limit of the store is raised inside and does."""
+
+
+def _within[T](found: T | _OverBound) -> T:
+    if isinstance(found, _OverBound):
+        raise ResponseTooLarge()
+    return found
 
 
 class Mirror:
@@ -103,13 +115,15 @@ class Mirror:
     async def blob(self, blob_sha: str, *, max_bytes: int) -> bytes:
         checked = check_sha(blob_sha)
         limit = check_max_bytes(max_bytes, self._context.max_item_bytes)
-        return await self._guard("blob", lambda: self._blob(checked, limit))
+        return _within(await self._guard("blob", lambda: self._blob(checked, limit)))
 
     async def read_path(self, commit_sha: str, path: bytes, *, max_bytes: int) -> bytes | None:
         checked = check_sha(commit_sha)
         literal = check_path(path)
         limit = check_max_bytes(max_bytes, self._context.max_item_bytes)
-        return await self._guard("read_path", lambda: self._read_path(checked, literal, limit))
+        return _within(
+            await self._guard("read_path", lambda: self._read_path(checked, literal, limit))
+        )
 
     async def _guard[T](self, operation: str, work: Callable[[], Awaitable[T]]) -> T:
         async def run() -> T:
@@ -192,21 +206,21 @@ class Mirror:
         )
         return tree_changes(await self._listing(args))
 
-    async def _blob(self, sha: str, limit: int) -> bytes:
+    async def _blob(self, sha: str, limit: int) -> bytes | _OverBound:
         await self._expect(sha, "blob")
         sized = await self._context.local(self._path, ("cat-file", "-s", "--end-of-options", sha))
         text = sized.stdout.strip()
         if not text.isdigit():
             raise MirrorFailed("git")
         if int(text) > limit:
-            raise ResponseTooLarge()
+            return _OverBound()
         args = ("cat-file", "blob", "--end-of-options", sha)
         result = await self._context.local(self._path, args, stdout_limit=limit)
         if result.stdout_over:
-            raise ResponseTooLarge()
+            return _OverBound()
         return result.stdout
 
-    async def _read_path(self, sha: str, path: bytes, limit: int) -> bytes | None:
+    async def _read_path(self, sha: str, path: bytes, limit: int) -> bytes | _OverBound | None:
         await self._expect(sha, "commit")
         args = ("ls-tree", "-z", "-l", "--full-tree", "--end-of-options", sha, "--", path)
         result = await self._context.local(self._path, args, stdout_limit=64 * 1024)
