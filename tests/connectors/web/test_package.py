@@ -23,6 +23,7 @@ ASYNC_MODULES = (
     "sitemaps.py",
     "crawl.py",
     "connector.py",
+    "discovery.py",
     "page_read.py",
 )
 
@@ -123,10 +124,10 @@ def test_async_modules_reach_the_network_only_through_the_fetcher() -> None:
 
 
 def test_the_crawl_reaches_the_network_only_through_polite_fetcher_get() -> None:
-    """M04-4 criterion 1: ``crawl.py``, ``connector.py`` and ``page_read.py`` make no ``fetcher``
+    """M04-4 criterion 1: none of these modules makes a ``fetcher``
     call; the only network call among them is ``<site>.polite.get`` in ``page_read.py``."""
     calls: dict[str, list[str]] = {}
-    for name in ("crawl.py", "connector.py", "page_read.py"):
+    for name in ("crawl.py", "connector.py", "discovery.py", "page_read.py"):
         path = PACKAGE_DIR / name
         assert not _fetcher_attributes(path), name
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -138,7 +139,12 @@ def test_the_crawl_reaches_the_network_only_through_polite_fetcher_get() -> None
             and isinstance(n.func.value, ast.Attribute)
             and n.func.value.attr == "polite"
         ]
-    assert calls == {"crawl.py": [], "connector.py": [], "page_read.py": ["get"]}
+    assert calls == {
+        "crawl.py": [],
+        "connector.py": [],
+        "discovery.py": [],
+        "page_read.py": ["get"],
+    }
 
 
 def test_no_credentials() -> None:
