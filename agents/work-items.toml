@@ -1425,7 +1425,7 @@ depends = ["M10-3"]
 shared = ["src/brain/config.py"]
 title = "fix(api): slow search engines do not take every database connection of the read API"
 
-# Its way is chosen when M07-12's figures are there; the work file is written then.
+# It measures first and stops once for the Architect, who fixes the bounds (docs/work/M10-14.md).
 [[item]]
 key = "M10-14"
 issue = 540
