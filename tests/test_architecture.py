@@ -1493,6 +1493,111 @@ def check_platform_secrets(root: Path) -> list[Violation]:
     return found
 
 
+# M12-18 part 1: a connector opens no file itself (decision 2). ``os.environ`` stays allowed.
+FILE_MODULES = (
+    "posixpath",
+    "ntpath",
+    "shutil",
+    "tempfile",
+    "glob",
+    "mmap",
+    "fcntl",
+    "fileinput",
+    "linecache",
+    "zipfile",
+    "tarfile",
+    "sqlite3",
+    "ctypes",
+)
+# Modules that are allowed for some of their names only.
+PARTLY_FILE_MODULES = ("os", "pathlib", "io", "codecs", "builtins", "__builtins__")
+# The contained reads of the file-share connector, by exact path (decision 2 and the amendment of
+# 2026-12-24 for ``local_listing.py``).
+FILE_ACCESS_EXEMPT = tuple(
+    ("connectors", "files", f"local_{name}.py")
+    for name in ("access", "backend", "fs", "listing", "proc", "read", "volume")
+)
+
+
+def opens_files(name: str) -> bool:
+    """Whether the dotted ``name``, resolved through the imports, can reach a file."""
+    parts = name.split(".")
+    for index, part in enumerate(parts):
+        following = parts[index + 1] if index + 1 < len(parts) else None
+        if part in FILE_MODULES:
+            return True
+        if following is None:
+            continue
+        if part == "os" and following != "environ":
+            return True
+        if part == "pathlib" and not following.startswith("Pure"):
+            return True
+        if part in ("io", "codecs", "builtins", "__builtins__") and following in ("open", "*"):
+            return True
+    return False
+
+
+def reaches_a_file_module(name: str) -> bool:
+    """A literal dynamic import: the module object itself is handed out."""
+    return name.split(".")[0] in PARTLY_FILE_MODULES or opens_files(name)
+
+
+def file_access_uses(tree: ast.AST, package: str) -> Iterator[tuple[int, str]]:
+    """(line, detail) of each import or use that lets the module open a file."""
+    for ref in imports_of(tree, package):
+        if ref.name is not None and opens_files(ref.name):
+            yield ref.line, f"imports {ref.name}"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            is_dynamic, literal = dynamic_target(node)
+            if is_dynamic and literal is not None and reaches_a_file_module(literal):
+                yield node.lineno, f"dynamic import of {literal}"
+    bound = name_bindings(tree, package)
+    bases = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            root: ast.expr = node
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if not isinstance(root, ast.Name) or not (
+                root.id in bound or root.id == "__builtins__"
+            ):
+                continue  # ``source.mirrors.open``: a method of another object
+            name = dotted(node, bound)
+            if name is not None and opens_files(name):
+                yield node.lineno, f"uses {name}"
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            name = bound.get(node.id, node.id)
+            if name == "open" or opens_files(name):
+                yield node.lineno, f"uses {name}"
+            elif name in PARTLY_FILE_MODULES and id(node) not in bases:
+                yield node.lineno, f"uses the module {name} as a value"
+
+
+def check_connector_files(root: Path) -> list[Violation]:
+    """A module under ``brain.connectors`` opens no file itself (M12-18 decision 2): it reads
+    what the core hands it. Refused, as an import, a ``from`` import, an alias, an attribute or a
+    literal dynamic import: the builtin ``open``; ``io.open`` and ``codecs.open``; ``pathlib``
+    except its ``Pure*`` classes; every name of ``os`` except ``environ``; and the modules of
+    ``FILE_MODULES``. The modules ``os``, ``pathlib``, ``io``, ``codecs`` and ``builtins`` are not
+    used as values. ``open`` of another object, ``codecs.lookup``, ``errno`` and ``stat`` are
+    allowed. ``FILE_ACCESS_EXEMPT`` names the exempt files by exact path.
+
+    It guards against mistakes, not against hostile code. It does NOT catch a name built at run
+    time, ``io.FileIO``, or a file opened by a library on the connector's behalf."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        if len(parts) < 2 or parts[1] != "connectors":
+            continue
+        if path.relative_to(root).parts in FILE_ACCESS_EXEMPT:
+            continue
+        uses = set(file_access_uses(tree, package_of(root, path)))
+        for line, detail in sorted(uses):
+            found.append(Violation(shown, line, "connector-files", detail))
+    return found
+
+
 # --- M09-1: the package table and the rules the new packages need -----------------------------
 
 ALL_PACKAGES = frozenset(
@@ -1939,6 +2044,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "xml": check_xml,
     "config": check_config,
     "connector-registry": check_connector_registry,
+    "connector-files": check_connector_files,
 }
 
 
@@ -2514,6 +2620,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "references/m.py": "import os\n",
             "core/x.py": "import xml.etree.ElementTree\n",
             "connectors/github/r.py": "from brain.core.connector_api import get\n",
+            "connectors/github/o.py": "x = open('/run/secrets/x')\n",
             "connectors/github/m.py": "from brain.core.connector_api import MirrorStore\n"
             "store = MirrorStore(None, None)\n",
             "connectors/github/k.py": "from brain.core.connector_api import KnownItems\n"
@@ -4851,3 +4958,131 @@ def test_test_package_check_skips_directories_without_test_modules(tmp_path: Pat
         tmp_path, ("__init__.py", "data/sample.txt", "fixtures/case.json", "helpers/h.py")
     )
     assert check_test_package_parents(root) == []
+
+
+# --- M12-18 part 1: a connector opens no file itself ------------------------------------------
+
+FILES_BAD = {
+    "open": "x = open('/run/secrets/x')\n",
+    "open as a value": "reader = open\n",
+    "builtins.open": "import builtins\n\nx = builtins.open('/x')\n",
+    "from builtins import open": "from builtins import open as read\n",
+    "__builtins__": "x = __builtins__.open('/x')\n",
+    "builtins as a value": "import builtins\n\nf = getattr(builtins, 'open')\n",
+    "io.open": "import io\n\nx = io.open('/x')\n",
+    "from io import open": "from io import open\n",
+    "from io import *": "from io import *\n",
+    "io alias": "import io as streams\n\nx = streams.open('/x')\n",
+    "io as a value": "import io\n\nf = getattr(io, 'open')\n",
+    "codecs.open": "import codecs\n\nx = codecs.open('/x')\n",
+    "from codecs import open": "from codecs import open as copen\n",
+    "codecs.builtins.open": "import codecs\n\nx = codecs.builtins.open('/x')\n",
+    "pathlib.Path": "import pathlib\n\np = pathlib.Path('/x')\n",
+    "from pathlib import Path": "from pathlib import Path\n",
+    "from pathlib import PosixPath": "from pathlib import PosixPath as P\n",
+    "from pathlib import *": "from pathlib import *\n",
+    "pathlib alias": "import pathlib as p\n\nx = p.Path\n",
+    "pathlib as a value": "import pathlib\n\nm = pathlib\n",
+    "os.open": "import os\n\nfd = os.open('/x', 0)\n",
+    "os.path": "import os\n\nx = os.path.exists('/x')\n",
+    "import os.path": "import os.path\n",
+    "from os import path": "from os import path\n",
+    "from os import fdopen": "from os import fdopen as f\n",
+    "from os import *": "from os import *\n",
+    "os alias": "import os as system_os\n\nx = system_os.listdir('/x')\n",
+    "os as a value": "import os\n\nf = getattr(os, 'open')\n",
+    "os through another module": "import pathlib\n\nx = pathlib.os.open('/x', 0)\n",
+    **{f"import {name}": f"import {name}\n" for name in FILE_MODULES},
+    **{f"from {name}": f"from {name} import thing\n" for name in FILE_MODULES},
+    "submodule of a file module": "import ctypes.util\n",
+    "file module through a package": "from brain.core import connector_api\n\n"
+    "x = connector_api.shutil.rmtree\n",
+    **{
+        f"import_module {name}": f'import importlib\nm = importlib.import_module("{name}")\n'
+        for name in ("os", "pathlib", "io", "codecs", "builtins", "shutil")
+    },
+    "__import__": 'm = __import__("tempfile")\n',
+}
+
+FILES_GOOD = {
+    "open of another object": "def f(source):\n    return source.mirrors.open('r')\n",
+    "a method named open": "class C:\n    def open(self):\n        return self.open\n",
+    "codecs.lookup": "import codecs\n\nname = codecs.lookup('utf-8').name\n",
+    "from codecs import lookup": "from codecs import lookup\n",
+    "errno and stat": "import errno\nimport stat\n\nx = errno.ENOENT, stat.S_ISDIR\n",
+    "io.BytesIO": "import io\nfrom io import BytesIO\n\nb = io.BytesIO()\n",
+    "os.environ": "import os\n\nx = os.environ.get('X')\n",
+    "from os import environ": "from os import environ\n\nx = environ['X']\n",
+    "pure paths": "import pathlib\nfrom pathlib import PurePosixPath\n\n"
+    "p = pathlib.PureWindowsPath('a'), PurePosixPath('b')\n",
+    "an attribute named like a module": "def f(config):\n    return config.glob, config.tarfile\n",
+}
+
+CONNECTOR_PLACES = ("connectors/web/client.py", "connectors/web/deep/nested/mod.py")
+
+
+@pytest.mark.parametrize("place", CONNECTOR_PLACES)
+@pytest.mark.parametrize("source", FILES_BAD.values(), ids=FILES_BAD.keys())
+def test_connector_files_rule_fails_on(tmp_path: Path, place: str, source: str) -> None:
+    root = build_tree(tmp_path, {place: source})
+    found = check_connector_files(root)
+    assert found
+    assert {(v.path, v.rule) for v in found} == {(f"brain/{place}", "connector-files")}
+
+
+@pytest.mark.parametrize("place", CONNECTOR_PLACES)
+@pytest.mark.parametrize("source", FILES_GOOD.values(), ids=FILES_GOOD.keys())
+def test_connector_files_rule_allows(tmp_path: Path, place: str, source: str) -> None:
+    root = build_tree(tmp_path, {place: source})
+    assert check_connector_files(root) == []
+
+
+def test_connector_files_rule_reports_file_and_line(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"connectors/web/m.py": "import os\n\n\nfd = os.open('x', 0)\n"})
+    assert check_connector_files(root) == [
+        Violation("brain/connectors/web/m.py", 4, "connector-files", "uses os.open")
+    ]
+
+
+def test_connector_files_rule_is_for_connectors_and_covers_their_root(tmp_path: Path) -> None:
+    source = "x = open('x')\n"
+    root = build_tree(
+        tmp_path, {"core/a.py": source, "testing/b.py": source, "connectors/__init__.py": source}
+    )
+    assert [v.path for v in check_connector_files(root)] == ["brain/connectors/__init__.py"]
+
+
+@pytest.mark.parametrize("exempt", FILE_ACCESS_EXEMPT, ids=lambda parts: parts[-1])
+def test_an_exempt_name_in_another_connector_is_not_exempt(
+    tmp_path: Path, exempt: tuple[str, ...]
+) -> None:
+    source = "import os\n\nfd = os.open('x', 0)\n"
+    root = build_tree(
+        tmp_path,
+        {
+            "/".join(exempt): source,
+            f"connectors/web/{exempt[-1]}": source,
+            f"connectors/files/deep/{exempt[-1]}": source,
+        },
+    )
+    assert {v.path for v in check_connector_files(root)} == {
+        f"brain/connectors/web/{exempt[-1]}",
+        f"brain/connectors/files/deep/{exempt[-1]}",
+    }
+
+
+def test_the_exempt_files_are_pinned_and_each_needs_its_exemption() -> None:
+    assert {"/".join(parts) for parts in FILE_ACCESS_EXEMPT} == {
+        "connectors/files/local_access.py",
+        "connectors/files/local_backend.py",
+        "connectors/files/local_fs.py",
+        "connectors/files/local_listing.py",
+        "connectors/files/local_proc.py",
+        "connectors/files/local_read.py",
+        "connectors/files/local_volume.py",
+    }
+    for parts in FILE_ACCESS_EXEMPT:
+        path = SRC_ROOT.joinpath(*parts)
+        assert path.is_file(), parts
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        assert list(file_access_uses(tree, package_of(SRC_ROOT, path))), parts
