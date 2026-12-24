@@ -390,7 +390,7 @@ the client is built: with a user name set, a missing or empty file stops the wor
 | `BRAIN_SEARCH_URL` | `http://127.0.0.1:9200` | Base URL; no user, path, query or fragment. `https`, unless the host is `localhost`, in `127.0.0.0/8` or `::1` (so a Compose service name such as `http://opensearch:9200` is refused) |
 | `BRAIN_SEARCH_USERNAME` | unset | User for Basic authentication (1 to 128 printable ASCII characters, no `:`). Needs an `https` URL, on loopback too. Unset: no `Authorization` header. Set: the password is the secret file `search_password` (above) |
 | `BRAIN_SEARCH_CA_FILE` | unset | Absolute path of a PEM file with the CA of the OpenSearch certificate, trusted beside the system store. Needs an `https` URL. The certificate and its host name are always verified; no setting turns that off |
-| `BRAIN_SEARCH_INDEX` | `brain-documents` | Alias of the document index (`[a-z][a-z0-9-]{0,62}`); each physical index is `<alias>-m1-<space key or kw>-g<UTC time><6 hex>`, never reused |
+| `BRAIN_SEARCH_INDEX` | `brain-documents` | Alias of the document index (`[a-z][a-z0-9-]{0,62}`); each physical index is `<alias>-m2-<space key or kw>-g<UTC time><6 hex>`, never reused |
 | `BRAIN_SEARCH_TIMEOUT_SECONDS` | `30` | Each request (more than 0, at most 300) |
 | `BRAIN_SEARCH_INDEX_REPLICAS` | `1` | Replicas of an index the service creates (0 to 5; 0 on a single node) |
 
@@ -497,6 +497,8 @@ Run it:
 - after a `search_index_created` warning (an index job made an empty index because there was none: it fills only as each
   source's next job runs);
 - after changing the embeddings model;
+- after upgrading to mapping version 2 (M08-21): until then a search gets `IndexStale` and `index` jobs fail with it, so an
+  index of version 1 is never served;
 - when `check` reports `no_index`, `stale` or `count`.
 
 `check` changes nothing and reads no content. It prints `ok <index> <documents> documents`, or `not ok` with the first
