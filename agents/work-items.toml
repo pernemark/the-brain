@@ -1991,6 +1991,35 @@ lane = "connector/files"
 depends = ["M12-43", "M12-49"]
 title = "test(connector/files): what an SMB reconcile costs for each file"
 
+# The remedy, in three steps. Rules (a) and (c): one check of the directories above
+# a file serves a group of files.
+[[item]]
+key = "M12-71"
+issue = 617
+lane = "connector/files"
+depends = ["M12-52"]
+security_critical = true
+title = "perf(connector/files): a reconcile reads the directories of a share once for each group"
+
+# Rule (a): the evidence of several items in one call. The contract first, in its own
+# pull request. The work file follows from the figures of M12-71.
+[[item]]
+key = "M12-72"
+issue = 618
+lane = "core"
+depends = ["M12-71"]
+security_critical = true
+title = "feat(core): evidence for several items in one contract call"
+
+# Rules (a) and (c), as M12-71.
+[[item]]
+key = "M12-73"
+issue = 619
+lane = "connector/files"
+depends = ["M12-72"]
+security_critical = true
+title = "perf(connector/files): the rights of many files on one connection"
+
 # Rule (a): whether a page that a pass did not see stays visible. Early (live pages
 # are deleted): the same lane as M12-47, directly after it.
 [[item]]
@@ -2145,6 +2174,14 @@ issue = 599
 lane = "references"
 depends = ["M12-42"]
 title = "fix(references): unquoted links and numeric character references in links"
+
+# Low priority.
+[[item]]
+key = "M12-74"
+issue = 620
+lane = "references"
+depends = ["M12-67"]
+title = "fix(references): a decoded character reference does not open a link"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 

@@ -339,6 +339,23 @@ is observed by the `permissions()` reads of reconcile, not by `changes`.
 `BRAIN_PERMISSION_FRESHNESS__jira` must not exceed the reconcile interval of any `jira` source: deletions, moves out and
 permission-only changes are observed by reconcile only.
 
+`BRAIN_PERMISSION_FRESHNESS__files` may be longer than the reconcile interval, and for a large share over SMB it has to be:
+
+- **How large an SMB source may be** (from the measurements of M12-52, issue #553, on a stand-in under load, not on a real
+  server). With the default window of a day: about 20,000 files when a request takes about 5 ms, and at most 100,000 on the same
+  network segment (well under 1 ms). A reconcile of that size takes up to half a day, so plan it more often than once a day:
+  the time from the start of one to the end of the next must fit in the window, and a file whose rights were read longer ago than
+  that is hidden from everybody until they are read again.
+- **For a larger share** set the window to more than the reconcile interval plus the time that one reconcile takes, so at least
+  twice that time. The runs of the source show it.
+- **What a longer window means for rights that were taken away.** The syncs read the rights of every file, each pass, and report a
+  narrowed one whatever the window is. In one worker no sync of a source runs beside its reconcile, so a change can wait for the rest of that
+  reconcile and the sync after it. The window counts when neither comes through: the server cannot be reached, a run fails, the
+  worker stands still. Until then somebody who has lost the right still finds the file. So do not set it longer than you accept that.
+- Several sources for one share do not make it faster: a worker runs one reconcile at a time by default
+  (`BRAIN_WORKER_CONCURRENCY`, "Runners and the pool").
+- Every reconcile reads the whole content of the share, up to `max_item_bytes` for each file.
+
 ## Fetch layer (outbound HTTP)
 
 Connectors reach the network only through `Source.fetcher` (M04-1, `brain.core.connector_api.Fetcher`): every hop's URL, port and
