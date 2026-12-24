@@ -9,6 +9,18 @@ The content store is core-internal. It is not part of ``brain.core.connector_api
 nothing about who may see a blob: a caller asks ``brain.permissions`` first (ADR 0003).
 
 Every error message is fixed text. None carries a key, a credential, an endpoint or content.
+
+A ``put`` and the purge's ``delete`` of the same bytes may run at once, so ``put`` takes these
+steps, in this order (``docs/work/M12-6.md`` decision 9):
+
+1. set the ledger row's ``stored_at`` to now, if there is a row, and commit;
+2. write the object;
+3. insert the row, or set ``stored_at`` again.
+
+``brain.core.content_purge`` deletes only a blob whose row is old, under that row's lock. A ``put``
+that comes first makes the row young; one that comes later waits at step 1 until the delete has
+committed, then writes the object again. A first ``put`` adds its row only after the object, so a
+row never stands for an object that was not written yet.
 """
 
 from __future__ import annotations
@@ -16,7 +28,9 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
+
+import psycopg
 
 from brain.core.media_types import is_media_type
 
@@ -105,8 +119,15 @@ class ContentStore(Protocol):
     ``put`` of the same bytes again stores nothing new and returns an equal ``BlobRef``. ``get``
     raises ``BlobNotFound`` for a missing blob and ``ContentIntegrityError`` when what it read does
     not hash to the key. Every method raises ``ValueError`` for a hash that is not 64 lower-case hex
-    digits before it makes any request. ``delete`` of a missing blob does nothing. Whether anything
-    calls ``delete`` is a retention decision of the owner (spec D13), not made here.
+    digits before it makes any request.
+
+    ``delete`` removes the object, then its ledger row, on ``conn`` when the caller gives one: a
+    caller that holds the row's lock would wait for itself on another connection. ``conn``'s
+    transaction is the caller's to end. ``delete`` of a missing blob does nothing. It sends exactly
+    one request to the store, and returns, or raises, only once that request has ended, also when it
+    is cancelled: a request sent again could leave the first to land later. It does not
+    look for references: only ``brain.core.content_purge`` calls it, under the owner's retention
+    policy (spec D13).
     """
 
     async def put(self, data: bytes, media_type: str) -> BlobRef: ...
@@ -115,4 +136,6 @@ class ContentStore(Protocol):
 
     async def exists(self, content_hash: str) -> bool: ...
 
-    async def delete(self, content_hash: str) -> None: ...
+    async def delete(
+        self, content_hash: str, conn: psycopg.AsyncConnection[Any] | None = None
+    ) -> None: ...
