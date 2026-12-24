@@ -2031,33 +2031,40 @@ def _operands(node: ast.AST) -> list[ast.AST]:
     return [node]
 
 
-def _part(part: ast.AST) -> str:
-    """What one part of an f-string contributes to its fold."""
+def _part(part: ast.AST, specs: bool) -> str:
+    """What one part of an f-string contributes to its fold; with ``specs``, its format
+    specification too."""
     if _is_text(part):
-        return fold(part)
-    if isinstance(part, ast.FormattedValue) and foldable(part.value):
-        return fold(part.value)
-    return ""
+        return fold(part, specs)
+    if not isinstance(part, ast.FormattedValue):
+        return ""
+    value = fold(part.value, specs) if foldable(part.value) else ""
+    spec = fold(part.format_spec, specs) if specs and part.format_spec else ""
+    return value + spec
 
 
-def fold(node: ast.AST) -> str:
+def fold(node: ast.AST, specs: bool = False) -> str:
     """The text of a foldable expression; the parts that are not foldable contribute nothing."""
     if isinstance(node, ast.Constant) and isinstance(node.value, bytes):
         return node.value.decode("latin-1")
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.JoinedStr):
-        return "".join(_part(part) for part in node.values)
+        return "".join(_part(part, specs) for part in node.values)
     if _is_plus(node):
         operands = _operands(node)
-        return "".join(fold(part) if foldable(part) else "" for part in operands)
+        return "".join(fold(part, specs) if foldable(part) else "" for part in operands)
     return ""
 
 
 def texts(raw: bytes) -> Module:
     text, tree = read_module(raw)
+    # Each expression folded without and with its format specifications: either can violate.
     folded = [
-        (getattr(node, "lineno", 1), _norm(fold(node))) for node in ast.walk(tree) if foldable(node)
+        (getattr(node, "lineno", 1), value)
+        for node in ast.walk(tree)
+        if foldable(node)
+        for value in dict.fromkeys((_norm(fold(node)), _norm(fold(node, specs=True))))
     ]
     return Module(tree, _norm(text), folded)
 
@@ -2093,14 +2100,36 @@ def _fenced_import(target: str) -> bool:
     return target == FENCED or target.startswith(FENCED + ".")
 
 
-def _dynamic_import(node: ast.AST) -> bool:
-    """A call of ``import_module`` or ``__import__`` without a literal name, or with a fenced
-    one."""
+def _importer_names(tree: ast.AST) -> set[str]:
+    """``import_module``, ``__import__`` and every name either is imported as or assigned to."""
+    names = set(DYNAMIC)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names.update(a.asname for a in node.names if a.name in DYNAMIC and a.asname)
+    values = assigned_values(ast.walk(tree))
+    changed = True
+    while changed:
+        changed = False
+        for name, found in values.items():
+            if name not in names and any(
+                (isinstance(v, ast.Name) and v.id in names)
+                or (isinstance(v, ast.Attribute) and v.attr in DYNAMIC)
+                for v in found
+            ):
+                names.add(name)
+                changed = True
+    return names
+
+
+def _dynamic_import(node: ast.AST, importers: set[str]) -> bool:
+    """A call of a dynamic importer without a literal name, or with a fenced one."""
     if not isinstance(node, ast.Call):
         return False
     func = node.func
-    called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-    if called not in DYNAMIC:
+    if isinstance(func, ast.Name):
+        if func.id not in importers:
+            return False
+    elif getattr(func, "attr", None) not in DYNAMIC:
         return False
     first = node.args[0] if node.args else None
     if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
@@ -2124,16 +2153,37 @@ def _identifiers(node: ast.AST) -> list[str]:
     return []
 
 
+def _reaches_the_package(node: ast.AST, bases: set[int]) -> bool:
+    """An unaliased ``import brain.permissions.<x>`` (it binds ``brain``), the expression
+    ``brain.permissions``, or the name ``brain`` used as a value."""
+    if isinstance(node, ast.Import):
+        return any(
+            not alias.asname and alias.name.startswith("brain.permissions.") for alias in node.names
+        )
+    if isinstance(node, ast.Attribute):
+        return node.attr == "permissions" and receiver_is(node.value, ("brain",))
+    return (
+        isinstance(node, ast.Name)
+        and isinstance(node.ctx, ast.Load)
+        and node.id == "brain"
+        and id(node) not in bases
+    )
+
+
 def rule_a(rel: Path, module: Module) -> list[StateViolation]:
     if rel.parts[0] in OPERATOR_PACKAGES:
         return []
     path = rel.as_posix()
     found = []
+    importers = _importer_names(module.tree)
+    bases = {id(n.value) for n in ast.walk(module.tree) if isinstance(n, ast.Attribute)}
     for node in ast.walk(module.tree):
         line = getattr(node, "lineno", 1)
+        if _reaches_the_package(node, bases):
+            found.append(StateViolation("a", path, line))
         if any(_fenced_import(target) for target in _imported(node, rel)):
             found.append(StateViolation("a", path, line))
-        if _dynamic_import(node):
+        if _dynamic_import(node, importers):
             found.append(StateViolation("a", path, line))
         if any(FENCED_WORD in _norm(name) for name in _identifiers(node)):
             found.append(StateViolation("a", path, line))
@@ -6239,3 +6289,88 @@ def test_encoding_reading_matches_python() -> None:
     assert accepted > 0
     assert refused > 0
     assert differ == [], differ[:5]
+
+
+# --- M12-18 part 4: notes 1 to 3 of the PR #227 Security review -------------------------------
+
+WORKER = "import brain.worker.main\n\n"
+PACKAGE_REACHES = {
+    "unaliased-submodule": ("import brain.permissions.evaluator\n", 1),
+    "vars-after-submodule": (
+        "import brain.permissions.evaluator\n\nx = vars(brain.permissions)\n",
+        3,
+    ),
+    "vars-after-worker": (WORKER + "x = vars(brain.permissions)\n", 3),
+    "expression": (WORKER + "d = brain.permissions.evaluator.decide\n", 3),
+    "bare-brain": (WORKER + "x = vars(brain)\n", 3),
+    "brain-assigned": (WORKER + "top = brain\n", 3),
+}
+IMPORTER_ALIASES = {
+    "from-alias": ("from importlib import import_module as im\n\nm = im(name)\n", 3),
+    "dunder-alias": ("from builtins import __import__ as load\n\nm = load(name)\n", 3),
+    "assigned": ("import importlib\nload = importlib.import_module\nm = load(name)\n", 3),
+    "assigned-dunder": ("load = __import__\nm = load(name)\n", 2),
+    "assigned-twice": ("a = __import__\nb = a\nm = b(name)\n", 3),
+    "annotated": ("import importlib\nf: object = importlib.import_module\nm = f(name)\n", 3),
+    "walrus": ("(load := __import__)\nm = load(name)\n", 2),
+    "default": ("def f(name, load=__import__):\n    return load(name)\n", 2),
+    "alias-of-the-package": (
+        'from importlib import import_module as im\n\nm = im("brain.permissions")\n',
+        3,
+    ),
+}
+NOTE_FORMS = {**PACKAGE_REACHES, **IMPORTER_ALIASES}
+
+
+@pytest.mark.parametrize("form", list(NOTE_FORMS))
+def test_module_rule_fails_on_the_notes(tmp_path: Path, form: str) -> None:
+    source, line = NOTE_FORMS[form]
+    found = violations(tmp_path, "api/case.py", source)
+    assert StateViolation("a", "api/case.py", line) in found, found
+
+
+@pytest.mark.parametrize("package", ["operations", "testing", "permissions"])
+def test_module_rule_allows_the_notes_to_operators(tmp_path: Path, package: str) -> None:
+    for n, (source, _) in enumerate(NOTE_FORMS.values()):
+        assert violations(tmp_path / str(n), f"{package}/case.py", source) == [], source
+
+
+@pytest.mark.parametrize(
+    ("rel", "source"),
+    [
+        ("worker/__main__.py", WORKER + "brain.worker.main.main()\n"),
+        ("api/case.py", "import brain.permissions_like.thing\n"),
+        ("api/case.py", "from importlib import import_module as im\n\nm = im('json')\n"),
+        ("api/case.py", "load = print\nload(name)\n"),
+        ("api/case.py", "def f(x):\n    return x.permissions\n"),
+    ],
+)
+def test_module_rule_allows_beside_the_notes(tmp_path: Path, rel: str, source: str) -> None:
+    assert violations(tmp_path, rel, source) == []
+
+
+SPEC_WRITES = {
+    "nested-spec": """Q = f'UPDATE c SET {"x":{"retired_at"}}'\n""",
+    "spec-of-a-value": """Q = f'UPDATE c SET {x:{"retired_at"}}'\n""",
+    "literal-spec": 'Q = f"UPDATE c SET {x:retired_at}"\n',
+    "spec-splits-the-column": 'Q = f"UPDATE c SET {x:retired_}at"\n',
+    "words-in-a-spec": """Q = f'{x:{"UPDATE c SET "}}retired_at'\n""",
+    "spec-in-a-plus-chain": """Q = "UPDATE c SET " + f'{x:{"retired_at"}}'\n""",
+    "spec-in-a-nested-f-string": """Q = f"UPDATE c SET {f'{x:retired_at}'}"\n""",
+    # Caught without the specifications, and not with them alone.
+    "plain-fold-still-counts": """Q = f"UPDATE c SET ret{'ired':s}_at"\n""",
+}
+
+
+@pytest.mark.parametrize("form", list(SPEC_WRITES))
+def test_core_write_rule_reads_format_specs(tmp_path: Path, form: str) -> None:
+    found = violations(tmp_path, "core/case.py", SPEC_WRITES[form])
+    assert StateViolation("c", "core/case.py", 1) in found, found
+
+
+@pytest.mark.parametrize(
+    "source", ["""Q = f"ret{'ired':s}_at"\n""", 'Q = f"UPDATE c SET {x:retired_}at"\n']
+)
+def test_literal_rule_reads_both_folds(tmp_path: Path, source: str) -> None:
+    found = violations(tmp_path, "api/case.py", source)
+    assert StateViolation("b", "api/case.py", 1) in found, found
