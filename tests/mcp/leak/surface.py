@@ -23,7 +23,7 @@ from brain.api.refusals import RATE_LIMITED
 from brain.config import Settings
 from brain.mcp import tool_texts
 from brain.mcp.server import create_mcp_app
-from tests.api.leak.surface import Answer, Question, Run
+from tests.api.leak.surface import Answer, Question, Run, token_of
 from tests.api.leak.world import App, serving
 from tests.api.read_support import Reads
 from tests.api.run_support import REQUEST_ID
@@ -44,8 +44,8 @@ Way = Literal["header", "argument", "narrowed"]
 argument with a header that names more."""
 
 SCOPE: Final = "X-Brain-Sources"
-# Of uvicorn, the same for every answer of a process but for the time.
-_FREE: Final = frozenset({b"date", b"server"})
+# Of uvicorn. Any other ``server`` is compared like the rest.
+_LISTENER: Final = (b"server", b"uvicorn")
 _LISTS: Final = frozenset({"types"})
 # The routes' statuses that are a tool error, by its text.
 _STATUS: Final = {
@@ -142,8 +142,11 @@ class McpSurface:
     extra: Headers = field(default_factory=list)
 
     def caller(self, run: Run) -> Headers:
-        token = run.credential or self.reads.token(run.kind, run.who)
-        return [("X-Request-ID", REQUEST_ID), ("Authorization", f"Bearer {token}"), *self.extra]
+        return [
+            ("X-Request-ID", REQUEST_ID),
+            ("Authorization", f"Bearer {token_of(self.reads, run)}"),
+            *self.extra,
+        ]
 
     async def _whole(
         self, headers: Headers, method: str, params: Any, name: str | None
@@ -151,7 +154,11 @@ class McpSurface:
         body = json.dumps(message(method, params, self.mode)).encode()
         sent = [*protocol_headers(method, name, self.mode), *headers]
         response = await self.client.post("/mcp", content=body, headers=sent)
-        kept = tuple(pair for pair in response.headers.raw if pair[0].lower() not in _FREE)
+        kept = tuple(
+            pair
+            for pair in response.headers.raw
+            if pair[0].lower() != b"date" and pair != _LISTENER
+        )
         return response.status_code, kept, response.content
 
     async def ask(self, run: Run, question: Question) -> McpAnswer:

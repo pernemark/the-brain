@@ -171,9 +171,24 @@ def detail(body: bytes, mode: str) -> str:
     return text
 
 
+def late(name: str, text: str) -> list[str]:
+    """The attributes that an instance gets or changes after it was made."""
+    return [
+        f"{name}:{node.lineno}"
+        for made in ast.walk(ast.parse(text))
+        if isinstance(made, (ast.FunctionDef, ast.AsyncFunctionDef)) and made.name != "__init__"
+        for node in ast.walk(made)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.ctx, (ast.Store, ast.Del))
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "self"
+    ]
+
+
 def test_no_module_of_the_server_keeps_anything() -> None:
     """Criterion 5: the rule of the read API's modules (M10-6 decision 7) holds for ``brain.mcp``
-    too: no caching decorator, no container that code changes, nothing on an app's state."""
+    too: no caching decorator, no container that code changes, nothing on an app's state. And no
+    instance is given an attribute after it was made."""
     modules = sorted(MCP_ROOT.rglob("*.py"))
     assert {"server.py", "edge.py", "inner_call.py"} <= {path.name for path in modules}
     texts = {path.name: path.read_text() for path in modules}
@@ -182,4 +197,6 @@ def test_no_module_of_the_server_keeps_anything() -> None:
     assert [one for one in found if not one.endswith("global or nonlocal")] == []
     trees = [node for text in texts.values() for node in ast.walk(ast.parse(text))]
     assert not [node for node in trees if isinstance(node, ast.Global)]
+    assert [one for name, text in texts.items() for one in late(name, text)] == []
+    assert late("new.py", "class A:\n def f(self, x):\n  self._kept = {**self._kept, x: 1}\n")
     assert all(storage("server.py", text) for text in KEPT.values())
