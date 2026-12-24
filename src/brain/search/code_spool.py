@@ -105,10 +105,11 @@ class Spool:
         with _guarded():
             _clear(self._directory, name)
 
-    def pending(self, source_id: UUID) -> set[str]:
-        """The mirror keys of the source's repositories with a pending request. Drafts a crashed
-        job of this source left behind are deleted."""
-        found: set[str] = set()
+    def pending(self, source_id: UUID) -> dict[str, frozenset[str]]:
+        """By mirror key, the requests seen for the source's repositories that have one:
+        ``<snapshot>.tar`` or ``delete``. Drafts a crashed job of this source left behind are
+        deleted."""
+        found: dict[str, frozenset[str]] = {}
         with _guarded():
             for entry in os.listdir(self._directory):
                 if entry.startswith(f".brain-{source_id}-r") and entry.endswith(".tmp"):
@@ -116,6 +117,7 @@ class Spool:
                         os.unlink(self._directory / entry)
                 request = _REQUEST.fullmatch(entry)
                 parsed = None if request is None else query.parse_name(request[1])
-                if parsed is not None and parsed[0] == source_id:
-                    found.add(parsed[1])
+                if request is not None and parsed is not None and parsed[0] == source_id:
+                    asked = entry.removeprefix(f"{request[1]}.")
+                    found[parsed[1]] = found.get(parsed[1], frozenset()) | {asked}
         return found

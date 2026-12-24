@@ -4,8 +4,10 @@
 :func:`read` asks ``ShareBackend.access`` for the file at the raw names with that id and computes
 its principals with ``access_calc``. The result is ``vanished`` when the file is no longer there
 with that id (the walk then leaves it to the next pass), else its principals, or ``None`` when the
-evidence is unknown: any other backend error, an unknown or untrusted mount, an ACL or descriptor
-the parser refuses, facts of the variant the configured backend does not give
+evidence is unknown: any other backend error (``failed``: no facts were read, so nothing may be
+concluded from an equal earlier result; ``docs/work/M04-24.md``, amendment), an unknown or
+untrusted mount, an ACL or descriptor the parser refuses, facts of the variant the
+configured backend does not give
 (``evidence_calc``, ``docs/work/M04-20.md`` decision 8), or a set of principals the core would
 refuse. Nothing here raises a backend error.
 """
@@ -25,10 +27,12 @@ from brain.core.connector_api import InvalidPrincipal, InvalidValue, PermissionE
 class Read:
     vanished: bool
     principals: frozenset[str] | None
+    failed: bool = False  # a backend error: no facts were read
 
 
 VANISHED = Read(True, None)
 UNKNOWN = Read(False, None)
+FAILED = Read(False, None, failed=True)
 
 
 def _valid(principals: frozenset[str]) -> bool:
@@ -48,7 +52,7 @@ async def read(
     except Vanished:
         outcome = VANISHED
     except BackendError:
-        outcome = UNKNOWN
+        outcome = FAILED
     if outcome is not None:
         return outcome
     principals = evidence_calc.evidence(access, config, len(names))

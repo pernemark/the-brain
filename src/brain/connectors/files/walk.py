@@ -14,6 +14,12 @@ counted in :class:`WalkStats`.
 Listing errors (decision 9): any error listing the root is "root unavailable"; a directory that
 vanishes or stops being a directory between its listing and its use is omitted; any other error
 fails the whole call (a partial listing never reaches reconcile as complete).
+
+``WalkStats.incomplete`` (``docs/work/M04-24.md`` decision 2) is set as soon as the walk notices
+that it may have missed entries: a directory too large, unreadable or gone when it is listed,
+whether or not the cursor lets it be yielded, and a segment of the cursor that its directory no
+longer lists, or no longer as a directory (what lay below it after the cursor is not visited).
+``too_deep`` and ``other_filesystem`` do not set it.
 """
 
 from __future__ import annotations
@@ -53,6 +59,7 @@ class Visit:
 @dataclass
 class WalkStats:
     too_long: int = 0
+    incomplete: bool = False  # something may have been missed (see the module docstring)
 
 
 async def _list(
@@ -76,13 +83,16 @@ async def _list(
 
 
 async def _enter(
-    backend: ShareBackend, raw: tuple[str, ...], entry: Entry
+    backend: ShareBackend, raw: tuple[str, ...], entry: Entry, stats: WalkStats
 ) -> tuple[str | None, tuple[Entry, ...]]:
     if not entry.same_volume:
         return scan_calc.OTHER_FILESYSTEM, ()
     if len(raw) > MAX_DEPTH:
         return scan_calc.TOO_DEEP, ()
-    return await _list(backend, raw)
+    refused, entries = await _list(backend, raw)
+    if refused is not None:
+        stats.incomplete = True
+    return refused, entries
 
 
 async def _children(
@@ -96,7 +106,15 @@ async def _children(
     segments = parent.segments if parent else ()
     ctimes = (*parent.ancestor_ctimes, parent.entry.ctime_ns) if parent else ()
     base = len("/".join(segments)) + 1 if segments else 0
-    for segment, entry in sorted((names_policy.encode(e.name), e) for e in entries):
+    listed = sorted((names_policy.encode(e.name), e) for e in entries)
+    if len(cursor) > len(segments) and cursor[: len(segments)] == segments:
+        entered = len(cursor) > len(segments) + 1
+        if not any(
+            segment == cursor[len(segments)] and (entry.kind == "directory" or not entered)
+            for segment, entry in listed
+        ):
+            stats.incomplete = True  # the place the walk resumes at is gone
+    for segment, entry in listed:
         if base + len(segment) > MAX_PATH_CHARS:
             stats.too_long += 1
             continue
@@ -108,7 +126,7 @@ async def _children(
             continue
         if not after and cursor[: len(child.segments)] != child.segments:
             continue  # wholly before the cursor
-        reason, listing = await _enter(backend, child.raw, entry)
+        reason, listing = await _enter(backend, child.raw, entry, stats)
         if reason == _GONE:
             continue
         if after:

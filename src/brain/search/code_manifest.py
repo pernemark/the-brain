@@ -34,7 +34,9 @@ _REPOSITORIES = (
 _FILES = (
     "SELECT a.external_id, r.source_revision, a.id, r.id, o.size "
     f"{_CURRENT}LEFT JOIN content_objects o ON o.content_hash = r.content_hash "
-    f"{_LIVE} AND starts_with(a.external_id, %(prefix)s)"
+    # A range in the collation of ``assets_source_live_external_idx``, so that every plan can use
+    # that index (M08-15 decision 1).
+    f'{_LIVE} AND a.external_id COLLATE "C" >= %(first)s AND a.external_id COLLATE "C" < %(after)s'
 )
 _NEWEST = (
     "SELECT snapshot FROM code_index_snapshots WHERE source_id = %s AND repo_key = %s "
@@ -135,9 +137,11 @@ async def indexed(conn: Conn, sources: Collection[str]) -> list[tuple[UUID, str]
 async def live_files(conn: Conn, source_id: UUID, repo_key: str) -> list[CodeFile]:
     """The files of the repository that can be indexed, in path order: live assets whose current
     revision is fetched and names a blob, with a path an archive may hold."""
-    prefix = f"repo/{repo_key.removeprefix('r')}/file/"
+    repository = f"repo/{repo_key.removeprefix('r')}/file"
+    # "0" is the character after "/".
+    bounds = {"source": source_id, "first": f"{repository}/", "after": f"{repository}0"}
     async with conn.transaction():
-        cursor = await conn.execute(_FILES.encode(), {"source": source_id, "prefix": prefix})
+        cursor = await conn.execute(_FILES.encode(), bounds)
         rows = await cursor.fetchall()
     found: list[CodeFile] = []
     for external_id, revision, asset_id, revision_id, size in rows:
@@ -150,17 +154,26 @@ async def live_files(conn: Conn, source_id: UUID, repo_key: str) -> list[CodeFil
     return items.in_order(found)
 
 
+async def newest_rows(
+    conn: Conn, source_id: UUID, repo_key: str
+) -> tuple[str, set[tuple[str, UUID, UUID]]] | None:
+    """The snapshot of the newest manifest of the repository and its rows (``CodeFile.row``), or
+    ``None`` when it has none."""
+    async with conn.transaction():
+        newest = await (await conn.execute(_NEWEST.encode(), (source_id, repo_key))).fetchone()
+        if newest is None:
+            return None
+        cursor = await conn.execute(_ROWS.encode(), (source_id, repo_key, newest[0]))
+        rows = {(row[0], UUID(str(row[1])), UUID(str(row[2]))) for row in await cursor.fetchall()}
+    return str(newest[0]), rows
+
+
 async def is_newest(
     conn: Conn, source_id: UUID, repo_key: str, snapshot: str, files: Sequence[CodeFile]
 ) -> bool:
     """Whether the newest manifest of the repository is ``snapshot`` and holds ``files``."""
-    async with conn.transaction():
-        newest = await (await conn.execute(_NEWEST.encode(), (source_id, repo_key))).fetchone()
-        if newest is None or newest[0] != snapshot:
-            return False
-        cursor = await conn.execute(_ROWS.encode(), (source_id, repo_key, snapshot))
-        rows = {(row[0], UUID(str(row[1])), UUID(str(row[2]))) for row in await cursor.fetchall()}
-    return rows == {(file.escaped, file.asset_id, file.revision_id) for file in files}
+    found = await newest_rows(conn, source_id, repo_key)
+    return found == (snapshot, {file.row for file in files})
 
 
 async def hold_source(conn: Conn, source_id: UUID) -> bool:

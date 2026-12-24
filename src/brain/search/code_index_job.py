@@ -1,10 +1,10 @@
 """The ``code_index`` pipeline job: Zoekt holds each repository's current files (M08-5).
 
 Level-triggered and idempotent (``brain.core.job_registry``): for every repository of the source it
-compares the snapshot of the catalog's current files with the newest manifest and with what Zoekt
-serves, and when they differ, or the shards do not hold exactly the manifest's files, it writes a
-new archive to the indexer's spool (M08-14). A shard that is older than the catalog or missing,
-whatever the reason, is replaced by the next run. Until then its files map to
+asks whether an archive of the catalog's current files would hold what the newest manifest holds,
+and whether Zoekt serves that, completely, or its request is still the pending one. If not, it
+writes a new archive to the indexer's spool (M08-14, M08-15). A shard that is older than the
+catalog or missing, whatever the reason, is replaced by the next run. Until then its files map to
 revisions that are no longer current, which ``verify_hits`` drops.
 
 The manifest is written before its archive reaches the spool, and both while the source's row is
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from brain.core.engine_env import Env
-from brain.core.git_mirror import open_for_read
+from brain.core.git_mirror import Mirror, open_for_read
 from brain.core.job_registry import AFTER_RUN
 from brain.core.job_types import Job
 from brain.core.pipeline_trigger import trigger_payload
@@ -28,7 +28,7 @@ from brain.search import code_items_policy as items
 from brain.search import code_manifest as manifest
 from brain.search import index_ledger, index_locks
 from brain.search import zoekt_query_policy as query
-from brain.search.code_archive import write_archive
+from brain.search.code_archive import holds_exactly, write_archive
 from brain.search.code_items_policy import CodeFile
 from brain.search.code_spool import Spool
 from brain.search.zoekt_client import ZoektClient
@@ -39,7 +39,8 @@ JOB_AFTER = AFTER_RUN
 
 @dataclass(frozen=True, repr=False)
 class _Repository:
-    """One repository of a job. ``served`` is the snapshots Zoekt has of it."""
+    """One repository of a job. ``served`` is the snapshots Zoekt has of it, ``pending`` the
+    requests the spool held for it when the job began."""
 
     env: Env
     conn: manifest.Conn
@@ -49,6 +50,7 @@ class _Repository:
     served: frozenset[str]
     complete: bool  # the shards hold the files of the newest manifest, and nothing else
     listed: bool
+    pending: frozenset[str]
     force: bool  # archive again, even what Zoekt already serves (a reindex)
 
     @property
@@ -63,17 +65,31 @@ class _Repository:
             return False
         return await manifest.is_newest(self.conn, self.source_id, self.key, snapshot, files)
 
+    async def is_unchanged(self, mirror: Mirror, files: list[CodeFile], max_bytes: int) -> bool:
+        """Whether an archive of ``files`` would be the newest manifest's, and that is served or
+        waits to be indexed. No archive is made to know it, and as few blobs as can be are
+        read."""
+        newest = await manifest.newest_rows(self.conn, self.source_id, self.key)
+        if newest is None:
+            return False
+        snapshot, rows = newest
+        waiting = self.pending == {f"{snapshot}.tar"}
+        if not waiting and not (self.served == {snapshot} and self.complete):
+            return False
+        if not rows <= {file.row for file in files}:
+            return False
+        return await holds_exactly(mirror, files, snapshot, rows, max_bytes)
+
     async def update(self) -> None:
         files = await manifest.live_files(self.conn, self.source_id, self.key)
         settings = self.env.settings
         max_bytes = min(items.MAX_INDEXED_FILE_BYTES, settings.max_item_bytes)
         mirror = await open_for_read(settings, self.source_id, self.key) if files else None
-        plan = items.planned(files, max_bytes)
-        if mirror is None or plan == []:
+        if mirror is None:
             await self._remove()
             return
         # The archive of an unchanged repository is not made: that would read every blob.
-        if plan is not None and not self.force and await self.is_done(plan):
+        if not self.force and await self.is_unchanged(mirror, files, max_bytes):
             return
         with self.spool.draft(self.name) as draft:
             held = await write_archive(mirror, files, draft.file, max_bytes)
@@ -113,7 +129,8 @@ async def index_code(
             return
         async with index_locks.code_lock(conn, source_id):
             spool = Spool(directory)
-            keys = spool.pending(source_id) | await manifest.repositories(conn, source_id)
+            pending = spool.pending(source_id)
+            keys = pending.keys() | await manifest.repositories(conn, source_id)
             names = {key: query.repository_name(source_id, key) for key in keys}
             newest = await manifest.newest(conn, source_id)
             # Every answer of Zoekt is read before anything is spooled or removed.
@@ -133,7 +150,16 @@ async def index_code(
                 versions = frozenset[str]() if shards is None else shards.versions
                 listed = shards is not None or key in unknown
                 repository = _Repository(
-                    env, conn, spool, source_id, key, versions, complete, listed, force
+                    env,
+                    conn,
+                    spool,
+                    source_id,
+                    key,
+                    versions,
+                    complete,
+                    listed,
+                    pending.get(key, frozenset()),
+                    force,
                 )
                 await repository.update()
 

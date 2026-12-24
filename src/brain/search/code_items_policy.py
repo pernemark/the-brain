@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
@@ -61,6 +61,11 @@ class CodeFile:
 
     def __repr__(self) -> str:
         return "<CodeFile>"
+
+    @property
+    def row(self) -> tuple[str, UUID, UUID]:
+        """What a manifest says of this file."""
+        return self.escaped, self.asset_id, self.revision_id
 
 
 def _escape_segment(part: bytes) -> str:
@@ -127,23 +132,6 @@ def entry_bytes(name: str, size: int) -> int:
 def in_order(files: Iterable[CodeFile]) -> list[CodeFile]:
     """``files`` in the byte order of ``E(path)``, which is ASCII."""
     return sorted(files, key=lambda file: file.escaped)
-
-
-def planned(files: Sequence[CodeFile], max_bytes: int) -> list[CodeFile] | None:
-    """The files the archive will hold if the mirror has every blob, or ``None`` when a size is
-    not known."""
-    kept: list[CodeFile] = []
-    total = ARCHIVE_OVERHEAD
-    for file in files:
-        if file.size is None:
-            return None
-        if file.size > max_bytes:
-            continue
-        total += entry_bytes(file.name, file.size)
-        if total > MAX_ARCHIVE_BYTES:
-            break
-        kept.append(file)
-    return kept
 
 
 def snapshot_id(files: Iterable[CodeFile]) -> str:

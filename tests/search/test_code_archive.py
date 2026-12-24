@@ -74,7 +74,7 @@ async def test_the_archive_is_the_blobs_of_the_revisions(
 
         monkeypatch.setattr(Mirror, name, refuse)
     data, held = await archived(mirror, files)
-    assert held == files == items.planned(files, LIMIT)
+    assert held == files
     assert data == (await archived(mirror, files))[0]
     assert len(data) <= items.ARCHIVE_OVERHEAD + sum(
         items.entry_bytes(file.name, file.size or 0) for file in files
@@ -116,7 +116,6 @@ async def test_the_archive_ends_at_its_bound(
     monkeypatch.setattr(items, "MAX_ARCHIVE_BYTES", room)
     data, held = await archived(mirror, listed(files))
     assert [file.name for file in held] == ["a"]
-    assert held == items.planned(listed(files), LIMIT)
     assert len(data) <= room
 
 

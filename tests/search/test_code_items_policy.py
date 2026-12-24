@@ -145,17 +145,6 @@ def test_the_snapshot_id_follows_the_files() -> None:
     assert len({first, *(items.snapshot_id(other) for other in others)}) == 5
 
 
-def test_the_plan_leaves_out_large_files_and_stops_at_the_bound(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    files = [made("a", 10), made("b", 11), made("c", 10), made("d", 10)]
-    assert items.planned(files, 10) == [files[0], files[2], files[3]]
-    assert items.planned([made("a", None)], 10) is None
-    room = items.ARCHIVE_OVERHEAD + 2 * items.entry_bytes("a", 10)
-    monkeypatch.setattr(items, "MAX_ARCHIVE_BYTES", room)
-    assert items.planned(files, 10) == [files[0], files[2]]
-
-
 def test_files_are_ordered_by_the_bytes_of_the_escaped_path() -> None:
     names = ["b", "a/b", "a-b", "%C3%A5", "B"]
     assert [file.escaped for file in items.in_order(map(made, names))] == [

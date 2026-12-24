@@ -14,11 +14,7 @@ Nothing here decides access or reads a file's content.
 
 from __future__ import annotations
 
-import os
-import re
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Final
 from uuid import UUID
 
 from brain.core.engine_env import Env
@@ -28,10 +24,8 @@ from brain.search import index_locks
 from brain.search import zoekt_query_policy as query
 from brain.search.code_index_job import index_code
 from brain.search.code_spool import Spool
-from brain.search.search_errors import SpoolFailed
 from brain.search.zoekt_client import ZoektClient
 
-_ARCHIVE: Final = re.compile(rf"({query.NAME.pattern})\.(?P<snapshot>{query.SNAPSHOT})\.tar")
 _WHOLE = (
     "SELECT s.repo_key, s.snapshot FROM code_index_snapshots s WHERE s.source_id = %s "
     "AND s.files = (SELECT count(*) FROM code_index_files f WHERE f.source_id = s.source_id "
@@ -46,21 +40,6 @@ class CodePurge:
 
     repositories: int = 0
     waiting: int = 0
-
-
-def _spooled(directory: Path, source_id: UUID) -> set[tuple[str, str]]:
-    """``(repository, snapshot)`` of every pending archive of the source."""
-    try:
-        names = os.listdir(directory)
-    except OSError:
-        raise SpoolFailed from None
-    found: set[tuple[str, str]] = set()
-    for name in names:
-        archive = _ARCHIVE.fullmatch(name)
-        parsed = None if archive is None else query.parse_name(archive[1])
-        if archive is not None and parsed is not None and parsed[0] == source_id:
-            found.add((parsed[1], archive["snapshot"]))
-    return found
 
 
 async def _remove(conn: manifest.Conn, spool: Spool, source_id: UUID, key: str) -> None:
@@ -89,9 +68,13 @@ async def purge_code(
     async with env.connect() as conn, index_locks.code_lock(conn, source_id):
         spool = Spool(directory)
         # The spool before Zoekt: an archive the indexer takes meanwhile is seen in one of them.
-        keys = spool.pending(source_id)
-        there = _spooled(directory, source_id)
-        keys |= await manifest.repositories(conn, source_id)
+        pending = spool.pending(source_id)
+        there = {
+            (key, request.removesuffix(".tar"))
+            for key, requests in pending.items()
+            for request in requests - {"delete"}
+        }
+        keys = pending.keys() | await manifest.repositories(conn, source_id)
         names = {query.repository_name(source_id, key): key for key in keys}
         served = {names[name]: held for name, held in (await client.served(names)).items()}
         unknown = await client.unknown(source_id, set(names))
