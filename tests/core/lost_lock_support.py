@@ -82,8 +82,9 @@ async def end_session(url: str, lock: str) -> None:
         found = await holders()
         assert len(found) == 1, "one session holds the lock"
         await conn.execute("SELECT pg_terminate_backend(%s)", (found[0],))
-        while await holders():
-            await asyncio.sleep(0.01)
+        async with asyncio.timeout(AT_WORK):
+            while await holders():
+                await asyncio.sleep(0.01)
 
 
 @asynccontextmanager

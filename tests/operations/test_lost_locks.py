@@ -5,12 +5,14 @@ S3, OpenSearch, Git mirrors and spool; synthetic data only.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Coroutine, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from brain.connectors.github import mirror_sync
+from brain.connectors.github.sync_errors import MirrorMoved
 from brain.core import content_purge
 from brain.core.connector_errors import KnownItemsUnavailable
 from brain.core.git_mirror import MirrorStore
@@ -22,7 +24,7 @@ from tests.connectors.github.git_support import git  # noqa: F401
 from tests.connectors.github.kit_scenario import team
 from tests.connectors.github.org_engine_support import OrgRig, org_rig
 from tests.connectors.github.org_fake import ALPHA, ZETA
-from tests.core.lost_lock_support import CHECKPOINT_ROW, Gate, advisory, lost_lock
+from tests.core.lost_lock_support import CHECKPOINT_ROW, Awaited, Gate, advisory, lost_lock
 from tests.operations.purge_support import PurgeWorld, expire, purge_world
 from tests.operations.test_purge import A_ONE, B_ONE, cut, filled
 from tests.operations.test_purge_mirrors import ITEM, away, mirrored, purge
@@ -95,37 +97,68 @@ async def rig(
         yield made
 
 
+def failing_once(real: Awaited, gate: Gate) -> Awaited:
+    """The check after a sync, whose first call is held and then fails."""
+
+    async def check(*given: Any) -> None:
+        if not gate.reached.is_set():
+            await gate()
+            raise MirrorMoved
+        await real(*given)
+
+    return check
+
+
+@pytest.mark.parametrize("late", ["purge", "failed sync"])
 async def test_a_late_removal_takes_a_mirror_until_the_next_sync(
-    rig: OrgRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    rig: OrgRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: str
 ) -> None:
-    """The purge has seen that the repository is gone; it returns before the mirror is removed.
+    """The first is a purge that has seen that the repository is gone, or a sync whose check after
+    the fetch fails. The new clone has no earlier head, so a file that was deleted at the source
+    meanwhile goes with the next reconcile (accepted, ``docs/work/M12-63.md``).
     Mutation: ``git_items.synced_heads`` passes over a known repository without a mirror."""
     await rig.sync()
     items = await rig.live(ITEM)
-    alpha = await away(rig)
-    remove = Gate()
-    monkeypatch.setattr(MirrorStore, "remove", remove.before(MirrorStore.remove))
-    async with lost_lock(rig.url, CHECKPOINT_ROW, purge(rig, tmp_path), remove) as first:
+    (deleted,) = [item for item in items if item.endswith("/gone.md")]
+    both = {f"r{ALPHA}", f"r{ZETA}"}
+    gate = Gate()
+    if late == "purge":
+        alpha = await away(rig)
+        monkeypatch.setattr(MirrorStore, "remove", gate.before(MirrorStore.remove))
+        run: Coroutine[Any, Any, Any] = purge(rig, tmp_path)
+    else:
+        alpha = rig.model.repos[ALPHA]
+        monkeypatch.setattr(mirror_sync, "check", failing_once(mirror_sync.check, gate))
+        run = rig.sync()
+    async with lost_lock(rig.url, CHECKPOINT_ROW, run, gate) as first:
         rig.model.repos[ALPHA] = alpha
         await rig.sync()
         assert await rig.live(ITEM) == items
-        assert mirrored(tmp_path, rig) == {f"r{ALPHA}", f"r{ZETA}"}
-    assert {problem.step for problem in first.result().problems} == {"mirrors"}
+        assert mirrored(tmp_path, rig) == both
+    if late == "purge":
+        assert {problem.step for problem in first.result().problems} == {"mirrors"}
+    else:
+        assert isinstance(first.exception(), MirrorMoved)
     assert mirrored(tmp_path, rig) == {f"r{ZETA}"}
     assert await rig.live(ITEM) == items
     for item in items:
         assert await rig.visible(item, team(10)), item
         assert not await rig.visible(item), item
+    rig.remotes.push(ALPHA, rig.remotes.alpha["edit"])
     await rig.sync()
-    assert mirrored(tmp_path, rig) == {f"r{ALPHA}", f"r{ZETA}"}
-    assert await rig.live(ITEM) == items
+    assert mirrored(tmp_path, rig) == both
+    assert deleted in await rig.live(ITEM)
+    await rig.reconcile()
+    assert deleted not in await rig.live(ITEM)
+    assert not await rig.visible(deleted, team(10))
     assert (await purge(rig, tmp_path)).totals["mirrors"] == 0
 
 
 async def test_a_late_sync_brings_a_mirror_back_until_the_next_purge(
     rig: OrgRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The source is removed and purged while the sync is about to fetch.
+    """The source is removed and purged while the sync is about to fetch. The purge ends without
+    a problem.
     Mutation: ``Purge._mirrors`` only for a source of which the run purged an item."""
     await rig.sync()
     fetch = Gate()

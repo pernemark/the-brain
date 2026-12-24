@@ -5,12 +5,15 @@ OpenSearch, Git mirrors and spool; synthetic data only.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
-from brain.search import code_manifest
+from brain.search import code_manifest, code_spool
 from brain.search.code_purge import CodePurge, purge_code
 from brain.search.search_errors import SpoolFailed
 from brain.search.zoekt_client import ZoektClient
@@ -85,11 +88,12 @@ def writing(monkeypatch: pytest.MonkeyPatch, gate: Gate) -> list[str]:
 
 
 @pytest.mark.parametrize("second", ["archives", "has nothing to do"])
-async def test_an_older_archive_is_never_put_in_place(
+async def test_the_draft_of_an_older_archive_is_deleted(
     code: CodeWorld, monkeypatch: pytest.MonkeyPatch, second: str
 ) -> None:
-    """The next job deletes the draft of the first, whatever it does itself. What the first can
-    take is the request that waits; the next job makes it again.
+    """The next job deletes the draft of the first, whatever it does itself (an archive that was put
+    in place before it is issue #641). What the first can take is the request that waits; the
+    next job makes it again.
     Mutation: ``Spool.pending`` leaves the drafts."""
     source = await code.source()
     await add(code, source, ONE)
@@ -142,20 +146,20 @@ async def test_a_late_removal_takes_a_request_until_the_next_job(
     assert code.requests(source) == [f"r1.{newest}.tar"]
 
 
-async def purged(code: CodeWorld, source: UUID, served: str) -> CodePurge:
+async def purged(code: CodeWorld, source: UUID, *served: str) -> CodePurge:
     """The code step of one purge."""
     env = code.env()
-    client = ZoektClient(env.settings, serving(source, served))
+    client = ZoektClient(env.settings, serving(source, *served))
     try:
         return await purge_code(env, client, source, "github", enabled=True, removed=False)
     finally:
         await client.aclose()
 
 
-async def test_an_archive_of_purged_files_is_never_put_in_place(
+async def test_the_draft_with_purged_files_is_deleted(
     code: CodeWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The files that the first job has archived are purged before it puts the archive in place.
+    """The files that the first job has archived are purged before it can put the archive in place.
     What it can take is the purge's request to delete; the next purge makes it again.
     Mutation: ``Spool.pending`` leaves the drafts."""
     source = await code.source()
@@ -182,3 +186,43 @@ async def test_an_archive_of_purged_files_is_never_put_in_place(
         assert await hits(code, source, snapshot, ONE) == 0
     assert await purged(code, source, served) == CodePurge(1, 1)
     assert code.requests(source) == ["r1.delete"]
+
+
+async def test_an_archive_put_in_place_while_the_purge_looks_goes_with_the_next(
+    code: CodeWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first job renames its draft after the purge has listed the directory and before it
+    deletes the draft. No archive was indexed before (issue #641 is about one that is served).
+    Mutation: ``purge_code`` without the requests in the spool."""
+    source = await code.source()
+    await add(code, source, ONE)
+    gate = Gate()
+    snapshots = writing(monkeypatch, gate)
+    drafts: list[code_spool.Draft] = []
+
+    class Kept(code_spool.Draft):
+        def __init__(self, spool: Path, name: str) -> None:
+            super().__init__(spool, name)
+            drafts.append(self)
+
+    monkeypatch.setattr(code_spool, "Draft", Kept)
+    first_job = code.run(source, serving(source))
+    async with lost_lock(code.connect.url, ADVISORY, first_job, gate) as first:
+        await drop(code, source, ONE)
+        listdir = os.listdir
+
+        def looked(path: Any) -> list[str]:
+            found = listdir(path)
+            if path == code.spool:
+                monkeypatch.setattr(os, "listdir", listdir)
+                drafts[0].publish(f"{snapshots[0]}.tar")
+                monkeypatch.setattr(drafts[0], "publish", lambda _: None)  # it is done
+            return found
+
+        monkeypatch.setattr(os, "listdir", looked)
+        assert await purged(code, source) == CodePurge()
+    assert isinstance(first.exception(), psycopg.OperationalError)
+    assert code.requests(source) == [f"r1.{snapshots[0]}.tar"]
+    assert await hits(code, source, snapshots[0], ONE) == 0
+    assert (await purged(code, source)).repositories == 1
+    assert code.requests(source) == []
