@@ -65,6 +65,11 @@ The operator listener accepts one bearer token, the content of the file `operato
   enabled and empty: no principals and no sources (`python -m brain.operations.operator_identity add operator`, below).
 - The name is a platform secret: no source can bind or read it.
 
+## Kubernetes and OpenShift manifests (M12-11)
+
+Installation and upgrade: [deploy/README.md](../deploy/README.md). Their tests need no service:
+`uv run pytest tests/operations/test_manifests*.py`.
+
 ## Database and migrations
 
 The service reads PostgreSQL settings from `BRAIN_DATABASE_HOST` (default `127.0.0.1`), `BRAIN_DATABASE_PORT` (5432),

@@ -19,10 +19,16 @@ an open decision of the platform's owner. Only the console works, with its opera
 
 ## What was tried, and what was not
 
-The manifests were installed once on a `kind` cluster (one node, Kubernetes 1.30, the `kubernetes` overlay) with synthetic
-stand-ins for the four services. **They were not tried on OpenShift, on a cluster with more than one node, with a storage class
-that offers `ReadWriteMany`, or with a real source system.** A run on a real cluster is the integration gate, which the owner
-marks.
+The manifests were installed on a `kind` cluster (one node, Kubernetes 1.30, the `kubernetes` overlay) with synthetic
+stand-ins for the four services: the jobs ended, every pod was ready, the console answered, a synthetic web source was
+synced, extracted and indexed, the purge and the bucket check ran, and with a CNI that enforces network policies the
+reachable pairs were those of "Network". The `openshift` overlay was run in a second namespace of that cluster with one
+arbitrary user id in group 0: every pod was ready (Tika needed several minutes on a loaded machine).
+
+**They were not tried on OpenShift, on a cluster with more than one node, with a storage class that offers
+`ReadWriteMany`, or with a real source system.** The claims for `ReadWriteMany` were `ReadWriteOnce` in that run. A run on a
+real cluster is the integration gate, which the owner marks. A network policy does nothing without a CNI that enforces it:
+check yours.
 
 ## Your overlay
 
@@ -65,6 +71,10 @@ setting or a script run `kubectl rollout restart deployment -l app.kubernetes.io
 
 You make these Secrets in the namespace; no manifest holds a value. Each process mounts, at `/run/secrets` with mode 0440,
 the keys named here and no other. No secret is an environment variable.
+
+A secret volume holds each key as a link through `..data`. The readers of secrets follow a link that stays inside
+`/run/secrets` and refuse one that leaves it, so mount the volume itself, not single files with `subPath`: then a new value
+is also seen.
 
 | Secret | Keys | Mounted by |
 |---|---|---|
