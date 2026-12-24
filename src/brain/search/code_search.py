@@ -1,15 +1,19 @@
 """Code search over the Git mirrors' current files (spec D4, D5; ``docs/work/M08-5.md`` 4, 6, 7).
 
 Zoekt offers, the catalog decides. Zoekt knows no permissions, and what it reads decides its time,
-its budget of candidates and its errors. So it is asked only about repositories the caller may read
-in full: every file of the snapshot it serves is looked up in the manifest, and one that
-``whole_sets`` does not find visible keeps the whole repository out. That only chooses whom Zoekt is
-asked about. Zoekt first answers with names only. Its candidates are mapped by the manifest of the
-same snapshot and pass ``verify_hits`` at the revision archived, so a file changed since then is
-never shown, and only for a file that passes is Zoekt asked for the matching lines. The verified
-candidates are ranked by ``code_rank_calc``, never in Zoekt's order, and lines are asked for in that
-order (``docs/work/M08-6.md`` 4, 5). The path, title and link of a result are the catalog's; only
-the text of those lines is Zoekt's, and it is that of the revision named.
+its budget of candidates and its errors. So it is asked, for the list of what it serves too, only
+about repositories the caller may read in full: every file of a snapshot is looked up in its
+manifest, and one that ``whole_sets`` does not find visible keeps the snapshot out. This selection
+comes first and from the catalog alone, and its statements are sent also when the sources hold
+nothing, so no failure tells of a repository the caller may not read (``docs/work/M08-24.md``). It
+only chooses whom Zoekt is asked about.
+
+Zoekt first answers with names only. Its candidates are mapped by the manifest of the same snapshot
+and pass ``verify_hits`` at the revision archived, so a file changed since then is never shown, and
+only for a file that passes is Zoekt asked for the matching lines. The verified candidates are
+ranked by ``code_rank_calc``, never in Zoekt's order, and lines are asked for in that order
+(``docs/work/M08-6.md`` 4, 5). The path, title and link of a result are the catalog's; only the text
+of those lines is Zoekt's, and it is that of the revision named.
 
 Nothing here logs. Errors are ``ValueError`` for a bad limit, the fixed-text errors of
 ``search_errors``, and what the reads of the catalog raise.
@@ -17,7 +21,7 @@ Nothing here logs. Errors are ``ValueError`` for a bad limit, the fixed-text err
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -53,7 +57,7 @@ __all__ = [
 
 Conn = psycopg.AsyncConnection[Any]
 Clock = Callable[[], datetime]
-Served = Mapping[str, frozenset[str]]
+Held = Mapping[str, frozenset[str]]
 
 MAX_LIMIT: Final = 50
 # Candidates verified at once, at most ``hit_verification.MAX_HITS``.
@@ -115,39 +119,36 @@ class _Caller:
         )
 
 
-def _keys(served: Served, sources: frozenset[str]) -> dict[str, SnapshotKey]:
-    """By name, the repositories of ``sources`` that are served at exactly one snapshot."""
-    found: dict[str, SnapshotKey] = {}
-    for name, versions in served.items():
-        named = query.parse_name(name)
-        if named is None or str(named[0]) not in sources or len(versions) != 1:
-            continue
-        (version,) = versions
-        if query.is_snapshot(version):
-            found[name] = SnapshotKey(*named, version)
-    return found
-
-
-async def _readable(
-    caller: _Caller, served: Served, sources: frozenset[str]
-) -> dict[str, SnapshotKey]:
-    """By name, the served repositories the caller may read in full, each at its snapshot.
+async def _readable(caller: _Caller, sources: frozenset[str]) -> list[tuple[str, SnapshotKey]]:
+    """The snapshots of the repositories of ``sources`` that the caller may read in full, each with
+    its repository's name: none, one or both of the two kept.
 
     A file is readable when its asset may be seen at its *current* revision, whichever was
     archived: an older revision is visible exactly when its asset is. A manifest that lost a row
-    does not name every file of the shard, so nobody may read that shard."""
-    keys = _keys(served, sources)
-    manifests = await manifest.complete(caller.conn, list(keys.values()))
-    named = [(name, key) for name, key in keys.items() if key in manifests]
+    does not name every file of the shard, so nobody may read that shard.
+
+    Both reads are made whatever there is, and a failure of one is raised, never taken as nothing
+    readable (M08-24 decision 5)."""
+    manifests = await manifest.complete(caller.conn, sources)
     whole = await whole_sets(
         caller.conn,
         caller.subject,
         caller.scope,
-        [manifests[key] for _, key in named],
+        list(manifests.values()),
         freshness=caller.freshness,
         clock=caller.clock,
     )
-    return {name: key for index, (name, key) in enumerate(named) if index in whole}
+    return [
+        (query.repository_name(key.source_id, key.repo_key), key)
+        for index, key in enumerate(manifests)
+        if index in whole
+    ]
+
+
+def _served(readable: Iterable[tuple[str, SnapshotKey]], held: Held) -> dict[str, SnapshotKey]:
+    """By name, the repositories that Zoekt serves at exactly one snapshot, when that one is
+    readable. One entry for each name: of two readable snapshots only the one served."""
+    return {name: key for name, key in readable if held.get(name) == frozenset({key.snapshot})}
 
 
 async def _candidates(
@@ -155,15 +156,12 @@ async def _candidates(
 ) -> list[Hit[FileMatch]]:
     """The files that hold ``text`` in the repositories the caller may read in full, each once, at
     the revision archived."""
-    # A repository without a manifest is never asked, so only those with one are listed.
-    names = [query.repository_name(*one) for one in await manifest.indexed(caller.conn, sources)]
-    readable = await _readable(caller, await client.served(names), sources)
+    readable = await _readable(caller, sources)
     if not readable:
         return []
-    asked = {name: key.snapshot for name, key in readable.items()}
-    offered = [
-        (readable[match.repository], match) for match in await client.candidates(text, asked)
-    ]
+    asked = _served(readable, await client.served({name for name, _ in readable}))
+    matches = await client.candidates(text, {name: key.snapshot for name, key in asked.items()})
+    offered = [(asked[match.repository], match) for match in matches]
     rows = await manifest.rows(caller.conn, [(key, match.name) for key, match in offered])
     hits: dict[UUID, Hit[FileMatch]] = {}
     for key, match in offered:

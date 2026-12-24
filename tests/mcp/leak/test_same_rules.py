@@ -7,10 +7,6 @@ not as a copy, so that a rule exists once. Chosen are those whose outcome passes
 the next. What one answer holds (``test_read``, ``test_related``, ``test_search``) and a change
 during a request are the route's alone: the tool gives its bytes, which
 ``tests/mcp/test_same_answer.py`` and the matrix here show.
-
-The two open defects of the code search are carried over by the names that the suite of the routes
-gives them (M08-24, issue #563): :data:`LEFT_OUT` and ``test_the_open_defect_of_one_failing_table``.
-Closing them there closes them here.
 """
 
 from __future__ import annotations
@@ -24,7 +20,6 @@ from tests.api.leak import test_between_requests, test_failures, test_refusals
 from tests.api.leak.oracle import Seen, Watch, alike, every_log
 from tests.api.leak.target import EVERYONE, EXTRA, add_target, groups, questions
 from tests.api.leak.test_failures import (
-    LEFT_OUT,
     STORE,
     TABLES,
     Fails,
@@ -55,8 +50,9 @@ async def test_every_refusal_is_one_answer(leak: ApiLeakWorld, legacy: McpApp) -
     await test_refusals.test_every_refusal_is_one_answer(leak, legacy)
 
 
-async def test_the_open_defect_of_one_failing_table(leak: ApiLeakWorld, app: McpApp) -> None:
-    await test_failures.test_the_open_defect_of_one_failing_table(leak, app)
+async def test_one_failing_table(leak: ApiLeakWorld, app: McpApp) -> None:
+    """A hidden repository is not told by a table that cannot be read (M08-24, issue #563)."""
+    await test_failures.test_one_failing_table(leak, app)
 
 
 async def raising(*_: Any) -> Any:
@@ -84,7 +80,7 @@ async def test_an_error_never_tells(
     async def failures(marks: Any) -> dict[str, list[Seen]]:
         engines = partial(engine_failures, leak, marks=marks, serve=serving_mcp)
         found = {f"{name}, a": [seen] for name, seen in (await engines(EVERYONE)).items()}
-        for name, seen in (await engines(alone, left_out=LEFT_OUT)).items():
+        for name, seen in (await engines(alone)).items():
             found[f"{name}, b"] = [seen]
         with every_log() as log:
             watch = Watch(app.surface, log)

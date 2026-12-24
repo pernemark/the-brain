@@ -120,7 +120,7 @@ async def test_a_nested_index_is_counted_and_not_read() -> None:
     )
     report, admitted, _ = await run(r)
     assert dict(report.counts) == {"sitemap_nested": 1}
-    assert report.complete  # nesting is the protocol's rule, not a failure
+    assert not report.complete  # not to read it is our limit: its pages are not seen (M12-53)
     assert admitted == [f"{SITE}/"]
     assert f"{SITE}/deep.xml" not in r.asked()
 
@@ -296,7 +296,7 @@ async def test_a_redirect_of_a_sitemap_out_of_scope_is_refused() -> None:
         site=configured(f"{SITE}/s.xml"),
     )
     report, admitted, _ = await run(r)
-    assert dict(report.counts) == {"sitemap_location_refused": 1}
+    assert dict(report.counts) == {"sitemap_failed": 1}
     assert admitted == [f"{SITE}/"]
 
 
