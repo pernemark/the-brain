@@ -16,6 +16,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -76,7 +77,10 @@ class Handler(BaseHTTPRequestHandler):
     def _record(self, method: str, path: str, status: int, credential: str) -> None:
         client = self.client_address[0]
         record = {"client": client, "method": method, "path": path, "status": status}
-        print(json.dumps(record | {"credential": credential}), flush=True)
+        # One write for the whole line: every request has a thread of its own, and `print` writes
+        # the line break by itself, so another thread's record can get in between (M12-80).
+        sys.stdout.write(json.dumps(record | {"credential": credential}) + "\n")
+        sys.stdout.flush()
 
     def log_message(self, format: str, *args: object) -> None:
         """Nothing: the base class would log the request line with its query."""

@@ -1,5 +1,6 @@
 """Tests of how scripts/dev/console_browser/console_stack.py reads a command's output (M12-34), with
-synthetic commands and a stub of ``docker`` on the path. No Docker.
+synthetic commands and a stub of ``docker`` on the path, and of how console_tracker.py writes its
+log (M12-80). No Docker.
 
 Run: uv run python -m pytest scripts/dev/test_console_stack.py -q  (outside `testpaths`, so CI runs
 it by name in the `static` job).
@@ -7,7 +8,10 @@ it by name in the `static` job).
 
 from __future__ import annotations
 
+import json
+import shutil
 import sys
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 import pytest
@@ -105,3 +109,42 @@ def test_a_warning_is_not_part_of_the_rendering(
 ) -> None:
     monkeypatch.setenv("STUB_ERR", "synthetic warning\n")
     assert stack.rendered() == {"name": "synthetic"}
+
+
+class Writes:
+    """A standard output that keeps each write by itself."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def write(self, text: str) -> int:
+        self.texts.append(text)
+        return len(text)
+
+    def flush(self) -> None:
+        pass
+
+
+def test_the_tracker_writes_each_record_in_one_piece(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The module reads the file `credential` beside it when it is loaded, so a copy is loaded.
+    source = Path(__file__).parent / "console_browser" / "console_tracker.py"
+    copy = Path(shutil.copy(source, tmp_path))
+    (tmp_path / "credential").write_text("made-up-credential")
+    spec = spec_from_file_location("console_tracker_copy", copy)
+    assert spec is not None
+    assert spec.loader is not None
+    tracker = module_from_spec(spec)
+    spec.loader.exec_module(tracker)
+    handler = tracker.Handler.__new__(tracker.Handler)
+    handler.client_address = ("192.0.2.1", 50000)
+    out = Writes()
+    monkeypatch.setattr(sys, "stdout", out)
+
+    handler._record("GET", "/synthetic", 200, "right")
+    handler.log_error("not HTTP")
+
+    assert len(out.texts) == 2, out.texts
+    assert all(text.endswith("\n") and text.count("\n") == 1 for text in out.texts)
+    assert [json.loads(text)["status"] for text in out.texts] == [200, 400]
