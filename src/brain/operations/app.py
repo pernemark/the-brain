@@ -1,7 +1,10 @@
 """The operator app: ``GET /metrics`` for operators and ``GET /healthz`` (M12-1 decisions 1 to 8),
 and the console when the composition root passes the connector types: its page (M13-7,
 ``brain.operations.console_page``) and its routes (M13-5, ``brain.operations.console_routes``;
-M13-6, ``brain.operations.console_write_routes``).
+M13-6, ``brain.operations.console_write_routes``). With a second authenticator as well, the
+operator MCP server at ``POST /mcp`` (M13-15, ``brain.operations.mcp_server``), whose tools are
+requests to this same app through a door of their own. Such a request is refused before the
+framework looks for its route unless a tool is for it (``brain.operations.operator_door``).
 
 It is its own FastAPI app on its own listener (``python -m brain.operations``, or
 ``python -m brain.worker.console`` with the console), never mounted on the caller-facing app, and
@@ -42,7 +45,7 @@ import logging
 import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request, Response
@@ -52,7 +55,7 @@ from brain.config import Settings
 from brain.core.db import Database
 from brain.core.identity import CallerAuthenticator
 from brain.core.log import request_id_var
-from brain.operations import operator_access
+from brain.operations import operator_access, operator_door
 from brain.operations.console_page import HEADERS as PAGE_HEADERS
 from brain.operations.console_page import add_page_routes
 from brain.operations.console_routes import ConsoleReads, add_console_routes
@@ -137,6 +140,14 @@ def _request_id_from(header_value: str | None) -> str:
     return str(uuid.uuid4())
 
 
+def _is_served(app: FastAPI, request: Request) -> bool:
+    """False for a request that a tool made and no tool is for (``docs/work/M13-15.md``
+    decision 3). Nothing of it has been read by then."""
+    if operator_access.door_of(request.scope) == operator_access.CONSOLE:
+        return True
+    return operator_door.served(app.routes, request.scope)
+
+
 def create_operator_app(
     settings: Settings,
     *,
@@ -145,6 +156,7 @@ def create_operator_app(
     connections: ConnectionFactory | None = None,
     clock: Clock | None = None,
     connector_types: Collection[str] | None = None,
+    mcp_authenticator: CallerAuthenticator | None = None,
 ) -> FastAPI:
     """Build the operator app: ``GET /metrics`` (operators only) and ``GET /healthz``.
 
@@ -158,22 +170,33 @@ def create_operator_app(
     registered types, also an empty collection, add the reads and the writes of ``/api/sources``
     (``docs/work/M13-9.md`` decision 24) and the page. A value that is no type name raises
     ``InvalidConnectorTypes``, and a file of the page that cannot be read ``PageFileUnavailable``.
+
+    ``mcp_authenticator`` serves ``POST /mcp`` beside the console, and is for that door alone.
+    Without it, or without the console, the path is unknown and the MCP SDK is not imported.
     """
     pool: _Pool | None = None
     if connections is None:
         pool = _Pool(settings)
         connections = pool.connection
-    reads = OperatorReads(settings, authenticator, connections)
+    reads = OperatorReads(settings, authenticator, connections, mcp_authenticator)
     clock = clock or _utc_now
     headers = operator_access.NO_STORE if connector_types is None else PAGE_HEADERS
     scrape = Scrape(settings, reads, collectors, clock)
+    mcp: AbstractAsyncContextManager[None] = nullcontext()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # The server ends first, and its calls with it; an error of the pool leaves as it is.
+        async with nullcontext() if pool is None else pool.lifespan(app), mcp:
+            yield
+
     app = FastAPI(
         title="The Brain operator",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
         redirect_slashes=False,  # a redirect repeats the request's Host
-        lifespan=None if pool is None else pool.lifespan,
+        lifespan=lifespan,
     )
 
     @app.middleware("http")
@@ -184,7 +207,10 @@ def create_operator_app(
         token = request_id_var.set(request_id)
         try:
             try:
-                response = await call_next(request)
+                if _is_served(app, request):
+                    response = await call_next(request)
+                else:
+                    response = operator_access.refused(403)
             except Exception as exc:
                 _log.error("unhandled error", extra={"fields": {"error": type(exc).__name__}})
                 response = JSONResponse({"status": "error"}, status_code=500)
@@ -203,7 +229,9 @@ def create_operator_app(
 
     @app.get("/metrics")
     async def metrics(request: Request) -> Response:
-        body = await scrape.metrics(request.headers.getlist("authorization"))
+        body = await scrape.metrics(
+            request.headers.getlist("authorization"), operator_access.door_of(request.scope)
+        )
         return Response(body, media_type=CONTENT_TYPE)
 
     if connector_types is not None:
@@ -211,5 +239,11 @@ def create_operator_app(
         add_console_routes(app, console)
         add_write_routes(app, ConsoleWriteRoutes(settings, console))
         add_page_routes(app)
+    if connector_types is not None and mcp_authenticator is not None:
+        from brain.operations.mcp_server import OperatorMcp  # it loads the SDK
+
+        server = OperatorMcp(app, reads)
+        app.router.routes.append(server.route)
+        mcp = server.running()
 
     return app

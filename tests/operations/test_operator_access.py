@@ -224,10 +224,10 @@ async def test_names_are_compared_exactly(db_url: str, aconn: AConn) -> None:
         {OPERATOR.upper(), f"{OPERATOR} ", "\uff4f\uff50\uff53-monitor", OPERATOR[:-1]}
     )
     with pytest.raises(HTTPException) as refused:
-        await operator_access.authenticate_operator(fake, [f"Bearer {token}"], variants)
+        await operator_access.authenticate_operator(fake, [f"Bearer {token}"], variants, "console")
     assert refused.value.status_code == 403
     name = await operator_access.authenticate_operator(
-        fake, [f"Bearer {token}"], frozenset({OPERATOR})
+        fake, [f"Bearer {token}"], frozenset({OPERATOR}), "console"
     )
     assert name == OPERATOR
 

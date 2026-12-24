@@ -95,6 +95,8 @@ class Scrape:
         self.cache.put(now, body)
         return body
 
-    async def metrics(self, authorization: list[str]) -> str:
+    async def metrics(self, authorization: list[str], door: str) -> str:
         """The exposition body for an operator, or a fixed 401, 403 or 503."""
-        return await self.reads.read(authorization, lambda conn: self._read(conn, self.clock()))
+        return await self.reads.read(
+            authorization, door, lambda conn: self._read(conn, self.clock())
+        )

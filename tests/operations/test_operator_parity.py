@@ -1,0 +1,343 @@
+"""What can be done with a command or in the console can be done over MCP (``docs/work/M13-15.md``
+decision 7, criterion 7): the table ``operator_tools_policy`` against the code, both ways, and each
+way in which the two can differ, alone. No service."""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+
+import brain
+from brain.api.app import create_app
+from brain.config import Settings
+from brain.mcp import tool_texts
+from brain.operations import mcp_texts
+from brain.operations import operator_tools_policy as table
+from brain.operations.app import create_operator_app
+from brain.operations.console_routes import ConsoleReads
+from brain.operations.console_write_routes import ConsoleWriteRoutes
+from brain.operations.operator_read import OperatorReads
+from brain.operations.operator_tools_policy import (
+    ACTION,
+    DIRECT,
+    EXCEPTIONS,
+    KINDS,
+    LINES,
+    PERSON,
+    READ,
+    READ_API,
+    READING,
+    ROUTE,
+    Line,
+    Use,
+    served_routes,
+    served_tools,
+)
+from brain.testing.fake_identity import FakeAuthenticator
+from tests.operations.parity_support import actions, commands, problems, routes, runnable
+
+ROOT = Path(brain.__file__).parent
+TOOLS = {tool.name: frozenset(tool.input_schema["properties"]) for tool in mcp_texts.TOOLS}
+
+
+def operator_app() -> FastAPI:
+    """As ``brain.worker.console`` builds it. Nothing is opened."""
+    fake = FakeAuthenticator()
+    return create_operator_app(
+        Settings(), authenticator=fake, connector_types=["web"], mcp_authenticator=fake
+    )
+
+
+def operations() -> frozenset[str]:
+    """The keys of the console's own table of actions."""
+
+    def never() -> Any:
+        raise AssertionError("nothing is read")
+
+    reads = OperatorReads(Settings(), None, never)
+    console = ConsoleReads(Settings(), reads, ["web"], lambda: datetime.now(UTC))
+    return frozenset(ConsoleWriteRoutes(Settings(), console).operations)
+
+
+def of_operator(app: FastAPI, keys: frozenset[str]) -> set[str]:
+    return actions(ROUTE, routes(ROUTE, app.routes), keys)
+
+
+def of_reader(app: FastAPI) -> set[str]:
+    """Without the three routes for content, whose tools the reading server has."""
+    return routes(READ_API, app.routes) - set(READING)
+
+
+def imported(name: str, path: Path) -> ModuleType:
+    del path
+    return importlib.import_module(name)
+
+
+@pytest.fixture(scope="module")
+def found() -> frozenset[str]:
+    """Everything an operator can do."""
+    reader = of_reader(create_app(Settings(), {}))
+    return frozenset(commands(ROOT, imported) | of_operator(operator_app(), operations()) | reader)
+
+
+def differ(found: frozenset[str] | set[str], **changed: Any) -> list[str]:
+    given: dict[str, Any] = {"tools": TOOLS, "lines": LINES, "exceptions": EXCEPTIONS, **changed}
+    return problems(found, given.pop("tools"), given.pop("lines"), **given)
+
+
+def with_line(name: str, line: Line) -> Mapping[str, Line]:
+    return {**LINES, name: line}
+
+
+# --- the code as it is ----------------------------------------------------------------------------
+
+
+def test_every_command_action_and_route_has_a_line_and_the_other_way(
+    found: frozenset[str],
+) -> None:
+    assert differ(found) == []
+
+
+def test_the_finder_finds_what_there_is(found: frozenset[str]) -> None:
+    """Not by the table: names that a reader of the code can see. If it found nothing, or no
+    options, the test above would say that the table is wrong, not that it is right."""
+    modules = {name for name, _, _ in runnable(ROOT)}
+    assert {"brain.api", "brain.worker", "brain.worker.console", "brain.core.migrate"} <= modules
+    assert "brain.operations.operator_read" not in modules
+    assert {
+        "brain.worker.onboard bind --secret",
+        "brain.worker.onboard update FILE",
+        "brain.operations.retire list --after",
+        "brain.operations.purge",
+        "brain.operations.purge --dry-run",
+        "brain.core.migrate upgrade --dir",
+        "brain.core.s3_content_store",
+        ROUTE + "GET /metrics",
+        ROUTE + "GET /api/sources/{source_id:operator_rest}",
+        ACTION + "approve",
+        READ_API + "GET /readyz",
+    } <= found
+    assert not [name for name in found if "--json" in name or "--help" in name]
+
+
+def test_the_routes_for_content_have_a_tool_of_the_reading_server() -> None:
+    assert set(READING) <= routes(READ_API, create_app(Settings(), {}).routes)
+    assert set(READING.values()) == {tool.name for tool in tool_texts.TOOLS}
+
+
+def test_no_tool_has_the_name_of_one_of_the_reading_server() -> None:
+    """Criterion 8: a client that has both servers never takes one tool for the other."""
+    assert not {tool.name for tool in tool_texts.TOOLS} & set(KINDS)
+    assert len({tool_texts.NAME, mcp_texts.NAME}) == 2
+
+
+def test_what_is_served_now() -> None:
+    assert served_tools() == {"list_sources", "get_source", "get_metrics"} == set(TOOLS)
+    assert served_routes() == {
+        "operator app: GET /api/sources",
+        "operator app: GET /api/sources/{source_id:operator_rest}",
+        "operator app: GET /metrics",
+    }
+    assert {KINDS[name] for name in served_tools()} == {READ}
+    assert set(KINDS.values()) == {READ, DIRECT, PERSON}
+
+
+def test_the_table_is_read_only() -> None:
+    for each in (LINES, KINDS, EXCEPTIONS, READING):
+        with pytest.raises(TypeError):
+            each["x"] = "y"  # type: ignore[index]
+
+
+# --- a synthetic tree, for the commands -----------------------------------------------------------
+
+COMMAND = """\
+import argparse
+
+
+def parser():
+    made = argparse.ArgumentParser()
+    sub = made.add_subparsers(dest="command", required=True)
+    show = sub.add_parser("show")
+    show.add_argument("name")
+    show.add_argument("--json", action="store_true")
+    {more}
+    return made
+
+
+if __name__ == "__main__":
+    print("never run here")
+"""
+
+
+def tree(tmp_path: Path, files: dict[str, str]) -> Path:
+    root = tmp_path / "brain"
+    for name, text in {"plain.py": "x = 1\n", **files}.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    return root
+
+
+def loaded(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(f"synthetic_{name.replace('.', '_')}", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+SHOWN = {"brain.a.tool show", "brain.a.tool show NAME"}
+
+
+@pytest.mark.parametrize(
+    ("files", "more"),
+    [
+        ({}, set()),
+        ({"b/new.py": 'if __name__ == "__main__":\n    pass\n'}, {"brain.b.new"}),
+        ({"b/new.py": 'if "__main__" == __name__:\n    pass\n'}, {"brain.b.new"}),
+        ({"b/__main__.py": "x = 1\n"}, {"brain.b"}),
+        (
+            {"a/tool.py": COMMAND.format(more='sub.add_parser("wipe")')},
+            {"brain.a.tool wipe"},
+        ),
+        (
+            {"a/tool.py": COMMAND.format(more='show.add_argument("-d", "--deep", type=int)')},
+            {"brain.a.tool show --deep"},
+        ),
+        (
+            {"a/tool.py": COMMAND.format(more='show.add_argument("other", metavar="OTHER")')},
+            {"brain.a.tool show OTHER"},
+        ),
+        (
+            {"a/tool.py": COMMAND.format(more='made.add_argument("--all")')},
+            {"brain.a.tool --all"},
+        ),
+        (
+            {
+                "b/new.py": (
+                    "import argparse\n\n\ndef main():\n    argparse.ArgumentParser()\n\n\n"
+                    'if __name__ == "__main__":\n    main()\n'
+                )
+            },
+            {"brain.b.new (its parser cannot be built)"},
+        ),
+    ],
+    ids=[
+        *("as it was", "a module", "a module, turned", "a package", "a subcommand", "an option"),
+        *("an argument", "an option of all", "a parser that cannot be built"),
+    ],
+)
+def test_a_new_command_without_a_line_is_red(
+    tmp_path: Path, files: dict[str, str], more: set[str]
+) -> None:
+    root = tree(tmp_path, {"a/tool.py": COMMAND.format(more="pass"), **files})
+    lines = dict.fromkeys(SHOWN, LINES["brain.worker.onboard show"])
+    kinds = {"get_source": READ}
+    tools = {"get_source": TOOLS["get_source"]}
+    assert differ(commands(root, loaded), lines=lines, tools=tools, kinds=kinds) == [
+        f"{name}: not in the table" for name in sorted(more)
+    ]
+
+
+# --- each other way to differ, alone --------------------------------------------------------------
+
+
+def test_a_new_route_of_the_operator_app_is_red(found: frozenset[str]) -> None:
+    app = operator_app()
+
+    @app.get("/api/new")
+    async def new() -> None: ...
+
+    @app.patch("/api/sources")
+    async def changed() -> None: ...
+
+    @app.patch("/api/sources/{source_id:operator_rest}")
+    async def anything() -> None: ...
+
+    app.mount("/more", FastAPI())
+    assert differ(found | of_operator(app, operations())) == [
+        "operator app: GET /api/new: not in the table",
+        "operator app: Mount /more: not in the table",
+        "operator app: PATCH /api/sources/{source_id:operator_rest}: not in the table",
+        "operator app: PATCH /api/sources: not in the table",
+    ]
+
+
+def test_a_new_action_behind_a_route_that_is_there_is_red(found: frozenset[str]) -> None:
+    more = of_operator(operator_app(), operations() | {"wipe"})
+    assert differ(found | more) == ["console action: wipe: not in the table"]
+
+
+def test_a_new_route_of_the_read_api_is_red(found: frozenset[str]) -> None:
+    app = create_app(Settings(), {})
+
+    @app.get("/new")
+    async def new() -> None: ...
+
+    assert differ(found | of_reader(app)) == ["read API: GET /new: not in the table"]
+
+
+def test_a_tool_that_is_served_without_a_line_is_red(found: frozenset[str]) -> None:
+    more = {**TOOLS, "wipe": frozenset[str]()}
+    assert differ(found, tools=more, kinds={**KINDS, "wipe": DIRECT}) == [
+        "wipe: served without a line"
+    ]
+    planned = {**TOOLS, "purge": frozenset[str]()}  # its line says that it is still to come
+    assert differ(found, tools=planned) == ["purge: served without a line"]
+
+
+def test_a_line_whose_tool_or_argument_is_not_served_is_red(found: frozenset[str]) -> None:
+    name = "brain.worker.onboard show NAME"
+    fewer = {tool: having for tool, having in TOOLS.items() if tool != "get_metrics"}
+    assert differ(found, tools=fewer) == ["operator app: GET /metrics: get_metrics is not served"]
+    wrong = with_line(name, Line((Use("get_source", ("name",)),)))
+    assert differ(found, lines=wrong) == [f"{name}: get_source has no such argument"]
+    wrong = with_line(name, Line((Use("get_source", (), "later"),)))
+    assert differ(found, lines=wrong) == [f"{name}: planned without an item"]
+
+
+def test_a_line_for_a_command_that_is_gone_is_red(found: frozenset[str]) -> None:
+    gone = "brain.worker.reindex --source"
+    assert differ(found - {gone}) == [f"{gone}: not in the code"]
+
+
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        (Line(exception=9), "an exception without a reason"),
+        (Line(), "neither a tool nor an exception"),
+        (Line(no_action=True), "not on the list of what is no action"),
+    ],
+)
+def test_a_line_without_a_reason_is_red(found: frozenset[str], line: Line, said: str) -> None:
+    name = "brain.core.migrate upgrade"
+    assert differ(found, lines=with_line(name, line)) == [f"{name}: {said}"]
+
+
+def test_an_exception_whose_reason_is_empty_is_red(found: frozenset[str]) -> None:
+    lines = [name for name, line in LINES.items() if line.exception == 4]
+    assert differ(found, exceptions={**EXCEPTIONS, 4: " "}) == [
+        f"{name}: an exception without a reason" for name in lines
+    ]
+
+
+def test_a_tool_without_a_kind_is_red_and_is_not_served(
+    found: frozenset[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fewer = {name: kind for name, kind in KINDS.items() if name != "get_metrics"}
+    assert differ(found, kinds=fewer) == ["get_metrics: without a kind"]
+    monkeypatch.setattr(table, "KINDS", fewer)
+    assert served_tools() == {"list_sources", "get_source"}
+    assert ROUTE + "GET /metrics" not in served_routes()
+
+
+def test_a_kind_of_no_tool_is_red(found: frozenset[str]) -> None:
+    assert differ(found, kinds={**KINDS, "wipe": DIRECT}) == ["wipe: a kind of no tool"]

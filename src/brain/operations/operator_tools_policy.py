@@ -1,0 +1,252 @@
+"""What an operator can do, and over which tool (``docs/work/M13-15.md`` decision 7). Pure, no I/O.
+
+One line of :data:`LINES` for each capability: a command with its subcommand, each of its options,
+a route with its method, and each action behind the console's catch-all routes. It names the tools
+that do it, or says that nobody does it over MCP: one of the :data:`EXCEPTIONS`, or something that
+is no action of an operator. ``tests/operations/test_operator_parity.py`` finds the capabilities by
+itself and holds them against this table, so what is added later without a line is red. The same
+table as prose, with the reasons, is ``docs/work/M13-plan.md``, "Every command, action and tool".
+
+The table is also the bound of the door ``mcp``: :func:`served_routes` are the only requests that
+the operator app answers there (``brain.operations.operator_door``), and a tool without a kind, or
+without a line, is not served (:func:`served_tools`).
+
+This module names commands and rights and reaches nothing: it is exempt from the words that
+``tests/operations/test_operations_sql.py`` refuses, and imports only what that test allows.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Final
+
+READ: Final = "read"  # answered at once
+DIRECT: Final = "direct"  # carried out at once
+PERSON: Final = "person"  # stored as a request that a person confirms in the console
+
+KINDS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "list_sources": READ,
+        "get_source": READ,
+        "get_metrics": READ,
+        "check_source": READ,
+        "list_gaps": READ,
+        "list_collections": READ,
+        "get_collection": READ,
+        "get_operator": READ,
+        "check_database_roles": READ,
+        "add_source": DIRECT,
+        "edit_source": DIRECT,
+        "disable_source": DIRECT,
+        "sync_source": DIRECT,
+        "unapprove_source": DIRECT,
+        "test_source": DIRECT,
+        "reindex_source": DIRECT,
+        "check_index": DIRECT,
+        "count_purge": DIRECT,
+        "check_content_store": DIRECT,
+        "ensure_bucket": DIRECT,
+        "set_up_source": PERSON,
+        "remove_source": PERSON,
+        "retire_collection": PERSON,
+        "reinstate_collection": PERSON,
+        "change_operator": PERSON,
+        "rebuild_index": PERSON,
+        "purge": PERSON,
+        "repair_content_store": PERSON,
+    }
+)
+
+EXCEPTIONS: Final[Mapping[int, str]] = MappingProxyType(
+    {
+        1: "The click that confirms and the text of a credential protect against a client that "
+        "obeys hostile text.",
+        2: "Nobody could undo the disabling of the identity with which one confirms.",
+        3: "It needs the password of the owner of all tables, and runs with each installation.",
+        4: "It reads a test set and writes a report on the machine of whoever compares models.",
+        5: "The endpoint is in one of these processes; the deployment starts and stops them.",
+    }
+)
+
+
+@dataclass(frozen=True)
+class Use:
+    """A tool that does it, with its arguments. ``planned``: the item that brings the tool."""
+
+    tool: str
+    arguments: tuple[str, ...] = ()
+    planned: str = ""
+
+
+@dataclass(frozen=True)
+class Line:
+    """``exception`` beside ``uses`` is for one case of what the tools do."""
+
+    uses: tuple[Use, ...] = ()
+    exception: int | None = None
+    no_action: bool = False
+
+
+def _by(tool: str, *arguments: str) -> Line:
+    return Line((Use(tool, arguments),))
+
+
+def _planned(item: str, tool: str, *arguments: str) -> Line:
+    return Line((Use(tool, arguments, item),))
+
+
+def _never(exception: int) -> Line:
+    return Line(exception=exception)
+
+
+_NO_ACTION: Final = Line(no_action=True)
+_SOURCE_FILE: Final = ("name", "connector_type", "settings", "schedule", "reconcile_schedule")
+_EDIT: Final = Line((Use("edit_source", (), "M13-17"), Use("edit_source", (), "M13-25")))
+_TEST: Final = (Use("test_source", (), "M13-29"), Use("set_up_source", ("steps",), "M13-18"))
+_STEP: Final = _planned("M13-18", "set_up_source", "steps")
+_CHANGE: Final = _planned("M13-25", "change_operator")
+_ROLES: Final = "brain.operations.database_roles "
+
+ROUTE: Final = "operator app: "
+ACTION: Final = "console action: "
+READ_API: Final = "read API: "
+
+_ROUTES: Final[Mapping[str, Line]] = {
+    ROUTE + "GET /api/sources": _by("list_sources"),
+    ROUTE + "GET /api/sources/{source_id:operator_rest}": _by("get_source", "source"),
+    ROUTE + "GET /metrics": _by("get_metrics"),
+    ROUTE + "POST /api/sources": _planned("M13-17", "add_source"),
+    ROUTE + "GET /": _NO_ACTION,
+    ROUTE + "GET /static/{name:operator_rest}": _NO_ACTION,
+    ROUTE + "GET /healthz": _NO_ACTION,
+    ROUTE + "POST /mcp": _NO_ACTION,
+    ACTION + "add": _planned("M13-17", "add_source"),
+    ACTION + "edit": _EDIT,
+    ACTION + "credential": _STEP,
+    ACTION + "approve": _STEP,
+    ACTION + "test": Line(_TEST),
+    ACTION + "enable": _STEP,
+    ACTION + "disable": _planned("M13-17", "disable_source"),
+    ACTION + "sync": _planned("M13-17", "sync_source"),
+    ACTION + "remove": _planned("M13-25", "remove_source"),
+    READ_API + "GET /healthz": _NO_ACTION,
+    READ_API + "GET /readyz": _NO_ACTION,
+}
+
+READING: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        READ_API + "GET /search": "search",
+        READ_API + "GET /read/{asset_id}": "read",
+        READ_API + "GET /related/{asset_id}": "related",
+    }
+)
+"""The routes that the reading MCP server (``brain.mcp``) has a tool for: content, for callers."""
+
+_COMMANDS: Final[Mapping[str, Line]] = {
+    "brain.worker.onboard check": _planned("M13-17", "check_source"),
+    "brain.worker.onboard check FILE": _planned("M13-17", "check_source", *_SOURCE_FILE),
+    "brain.worker.onboard add": _planned("M13-17", "add_source"),
+    "brain.worker.onboard add FILE": _planned("M13-17", "add_source", *_SOURCE_FILE),
+    "brain.worker.onboard update": _EDIT,
+    "brain.worker.onboard update NAME": _planned("M13-17", "edit_source", "source"),
+    "brain.worker.onboard update FILE": _planned("M13-17", "edit_source", *_SOURCE_FILE[2:]),
+    "brain.worker.onboard show": _by("get_source"),
+    "brain.worker.onboard show NAME": _by("get_source", "source"),
+    "brain.worker.onboard bind": _STEP,
+    "brain.worker.onboard bind NAME": _planned("M13-18", "set_up_source", "source"),
+    "brain.worker.onboard bind --digest": _planned("M13-18", "set_up_source", "expected_digest"),
+    "brain.worker.onboard bind --secret": _STEP,
+    "brain.worker.onboard unbind": _planned("M13-17", "unapprove_source"),
+    "brain.worker.onboard unbind NAME": _planned("M13-17", "unapprove_source", "source"),
+    "brain.worker.onboard dry-run": Line(_TEST),
+    "brain.worker.onboard dry-run NAME": _planned("M13-29", "test_source", "source"),
+    "brain.worker.onboard dry-run --sample": _planned("M13-29", "test_source", "sample"),
+    "brain.worker.onboard dry-run --timeout": _planned("M13-29", "test_source", "timeout_seconds"),
+    "brain.worker.onboard enable": _STEP,
+    "brain.worker.onboard enable NAME": _planned("M13-18", "set_up_source", "source"),
+    "brain.operations.gaps": _planned("M13-20", "list_gaps"),
+    "brain.operations.gaps SOURCE": _planned("M13-20", "list_gaps", "source"),
+    "brain.operations.gaps --only-gaps": _planned("M13-20", "list_gaps", "only_gaps"),
+    "brain.operations.gaps --timeout-seconds": _planned("M13-20", "list_gaps", "timeout_seconds"),
+    "brain.operations.retire list": _planned("M13-20", "list_collections"),
+    "brain.operations.retire list SOURCE": _planned("M13-20", "list_collections", "source"),
+    "brain.operations.retire list --after": _planned("M13-20", "list_collections", "after"),
+    "brain.operations.retire list --limit": _planned("M13-20", "list_collections", "limit"),
+    "brain.operations.retire show": _planned("M13-20", "get_collection"),
+    "brain.operations.retire show SOURCE": _planned("M13-20", "get_collection", "source"),
+    "brain.operations.retire show COLLECTION": _planned("M13-20", "get_collection", "collection"),
+    **{
+        f"brain.operations.retire {command}{option}": _planned("M13-25", tool, *arguments)
+        for command, tool in (
+            ("retire", "retire_collection"),
+            ("reinstate", "reinstate_collection"),
+        )
+        for option, arguments in (
+            ("", ()),
+            (" SOURCE", ("source",)),
+            (" COLLECTION", ("collection",)),
+        )
+    },
+    "brain.operations.operator_identity show": _planned("M13-20", "get_operator"),
+    "brain.operations.operator_identity show NAME": _planned("M13-20", "get_operator", "name"),
+    "brain.operations.operator_identity add": _CHANGE,
+    "brain.operations.operator_identity add NAME": _CHANGE,
+    "brain.operations.operator_identity enable": _CHANGE,
+    "brain.operations.operator_identity enable NAME": _CHANGE,
+    "brain.operations.operator_identity disable": Line(_CHANGE.uses, exception=2),
+    "brain.operations.operator_identity disable NAME": Line(_CHANGE.uses, exception=2),
+    _ROLES + "check": _planned("M13-20", "check_database_roles"),
+    _ROLES + "check --prefix": _planned("M13-20", "check_database_roles", "prefix"),
+    _ROLES + "apply": _never(3),
+    _ROLES + "apply --prefix": _never(3),
+    "brain.worker.reindex": _planned("M13-21", "reindex_source"),
+    "brain.worker.reindex --source": _planned("M13-21", "reindex_source", "source"),
+    "brain.worker.rebuild_index check": _planned("M13-21", "check_index"),
+    "brain.worker.rebuild_index rebuild": _planned("M13-21", "rebuild_index"),
+    "brain.worker.rebuild_index rebuild --lock-wait-seconds": _planned(
+        "M13-21", "rebuild_index", "lock_wait_seconds"
+    ),
+    "brain.worker.rebuild_index rebuild --grace-seconds": _planned(
+        "M13-21", "rebuild_index", "grace_seconds"
+    ),
+    "brain.operations.purge": _planned("M13-22", "purge"),
+    "brain.operations.purge --dry-run": _planned("M13-22", "count_purge"),
+    "brain.core.content_check": _planned("M13-22", "repair_content_store"),
+    "brain.core.content_check --dry-run": _planned("M13-22", "check_content_store"),
+    "brain.core.content_check --allow-missing": _planned(
+        "M13-22", "repair_content_store", "allow_missing"
+    ),
+    "brain.core.content_check --allow-unknown": _planned(
+        "M13-22", "repair_content_store", "allow_unknown"
+    ),
+    "brain.core.s3_content_store": _planned("M13-22", "ensure_bucket"),
+    "brain.core.migrate upgrade": _never(3),
+    "brain.core.migrate upgrade --dir": _never(3),
+    "brain.evaluation.embedding_main": _never(4),
+    "brain.api": _never(5),
+    "brain.mcp": _never(5),
+    "brain.operations": _never(5),
+    "brain.worker": _never(5),
+    "brain.worker.console": _never(5),
+    "brain.extraction.docling_child": _NO_ACTION,
+}
+
+LINES: Final[Mapping[str, Line]] = MappingProxyType({**_ROUTES, **_COMMANDS})
+JSON_OPTION: Final = " --json"
+"""The option of a command that has no line of its own: every answer over MCP is JSON."""
+
+
+def _served(line: Line) -> set[str]:
+    return {use.tool for use in line.uses if not use.planned and use.tool in KINDS}
+
+
+def served_tools() -> frozenset[str]:
+    """The tools that a line names as there today and that have a kind. No other is served."""
+    return frozenset().union(*(_served(line) for line in LINES.values()))
+
+
+def served_routes() -> frozenset[str]:
+    """The routes and actions that such a tool does: all that the door ``mcp`` answers."""
+    return frozenset(name for name, line in _ROUTES.items() if _served(line))

@@ -31,6 +31,10 @@ RIGHTS_TABLE = "database_grants_policy.py"
 RIGHTS_RULES = "database_access_policy.py"
 _GRANTS = "brain.operations.database_grants_policy."
 RIGHTS_COMMAND = "database_roles.py"
+# M13-15 decision 7: the table of the operator's tools names commands (`onboard update`), and the
+# texts of the tools say what they do. Exempt from the words, by exact name, and not from the
+# tables; both reach no database.
+TEXTS = ("operator_tools_policy.py", "mcp_texts.py")
 WRITES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "CREATE", "DROP", "GRANT")
 _WRITE = re.compile(r"\b(" + "|".join(WRITES) + r")\b", re.IGNORECASE)
 # The whole of each literal of the command that holds such a word: rights, never rows or objects.
@@ -58,7 +62,7 @@ def problems(source: str, path: str = "synthetic.py") -> list[str]:
     for line, text in literals(source):
         lowered = text.lower()
         found.extend(f"{line}: {table}" for table in barred if table in lowered)
-        if path == RIGHTS_RULES or (path == RIGHTS_COMMAND and _RIGHTS.fullmatch(text)):
+        if path in (RIGHTS_RULES, *TEXTS) or (path == RIGHTS_COMMAND and _RIGHTS.fullmatch(text)):
             continue
         found.extend(f"{line}: {match.group(1).upper()}" for match in _WRITE.finditer(text))
     return found
@@ -72,8 +76,10 @@ def database_imports(source: str) -> list[str]:
             names.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             names.extend(f"{node.module}.{alias.name}" for alias in node.names)
-    allowed = ("collections.", "dataclasses.", "enum.", "typing.", "__future__.")
-    return [name for name in names if not name.startswith((*allowed, _GRANTS))]
+    allowed = ("collections.", "dataclasses.", "enum.", "types.", "typing.", "__future__.")
+    types = {f"mcp.types.{name}" for name in ("Tool", "ToolAnnotations")}  # plain models
+    left = [name for name in names if not name.startswith((*allowed, _GRANTS))]
+    return [name for name in left if name not in types]
 
 
 def test_the_package_exists_and_has_sql() -> None:
@@ -86,7 +92,7 @@ def test_the_package_exists_and_has_sql() -> None:
 @pytest.mark.parametrize("path", sorted(PACKAGE.rglob("*.py")), ids=lambda p: p.name)
 def test_no_literal_reaches_a_barred_table_or_writes(path: Path) -> None:
     source, name = path.read_text(encoding="utf-8"), str(path.relative_to(PACKAGE))
-    if name in (RIGHTS_TABLE, RIGHTS_RULES):
+    if name in (RIGHTS_TABLE, RIGHTS_RULES, *TEXTS):
         assert database_imports(source) == []
     if name != RIGHTS_TABLE:
         assert problems(source, name) == []
@@ -133,11 +139,21 @@ def test_the_rules_of_the_check_name_no_barred_table(table: str) -> None:
     assert problems('Q = "CREATE"\n', RIGHTS_RULES) == []
 
 
+@pytest.mark.parametrize("path", TEXTS)
+def test_the_texts_of_the_tools_may_name_a_change_and_no_barred_table(path: str) -> None:
+    assert problems('Q = "brain.worker.onboard update"\n', path) == []
+    for other in ("mcp_server.py", "sub/" + path, "x" + path):
+        assert problems('Q = "brain.worker.onboard update"\n', other), other
+    for table in BARRED_TABLES:
+        assert problems(f'Q = "the {table}"\n', path)
+
+
 def test_the_policy_of_the_rights_reaches_no_database() -> None:
     for line in (
         *("import psycopg", "from psycopg import sql", "from brain.core import db"),
         *("from brain.core.db import Database", "from brain.operations import database_roles"),
-        *("from . import database_roles", "import importlib"),
+        *("from . import database_roles", "import importlib", "import mcp.types"),
+        *("from mcp.server import Server", "from mcp.types import TextContent"),
     ):
         assert database_imports(f"{line}\n"), line
 
