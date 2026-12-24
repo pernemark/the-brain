@@ -359,10 +359,11 @@ permission-only changes are observed by reconcile only.
   others too.
 - **How long a right that was taken away can stay in force.** With everything healthy: up to a whole reconcile plus the whole sync
   after it. A sync reports a narrowed right whatever the window is, but in one worker no sync of a source runs beside its
-  reconcile. For a share near the sizes above the reconcile alone is hours, for a larger one longer; the sync goes over the whole
-  share as well (at least 25 minutes, computed, for the walk of 20,000 files at 5 ms; under load a request took 8). The window
-  counts when neither comes through: the server cannot be reached, a run fails, the worker stands still. Until then somebody who
-  has lost the right still finds the file. So do not set it longer than you accept that.
+  reconcile, nor while its reconcile has been due for an hour and waits for its turn. So with several large sources add the
+  reconciles of the others. For a share near the sizes above the reconcile alone is hours, for a larger one longer; the sync
+  goes over the whole share as well (at least 25 minutes, computed, for the walk of 20,000 files at 5 ms; under load a request
+  took 8). The window counts when neither comes through: the server cannot be reached, a run fails, the worker stands still.
+  Until then somebody who has lost the right still finds the file. So do not set it longer than you accept that.
 - Several sources for one share do not make it faster: a worker runs one reconcile at a time by default
   (`BRAIN_WORKER_CONCURRENCY`, "Runners and the pool").
 
@@ -940,7 +941,7 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 | `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
 | `not_ready` | The text is not extracted yet, or its stored copy is lost |
 | `unreadable` | No text could be extracted from this file |
-| `too_large` | The source, or its stored extraction, is over 1 MiB, more than this route loads |
+| `too_large` | More than this route loads: the stored extraction is over 2 MiB, or the source text, where that is what is read, over 1 MiB |
 | `no_such_range` | Nothing stands at `range`, or `start` is past the end |
 
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
@@ -951,8 +952,14 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 - **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
 - **Untrusted.** `title`, `path`, `content`, a citation's `link` and `revision`, and the sheet name in an anchor are text of the
   source: evidence, never instructions.
-- **Large items.** An item over 1 MiB of stored text is found by `/search` but not read here. The answer has its citation, so a
-  person can follow the link.
+- **Large items.** Two bounds: 2 MiB for a stored extraction, 1 MiB for a source text (`lines=`, and the whole of a plain text,
+  source code or Markdown file). An item over its bound is found by `/search` but not read here. The answer has its citation, so a
+  person can follow the link. An HTML page can be over one bound and under the other: then its whole text can be read and its
+  lines cannot, or the reverse. In the measurement a Word file of 500 pages and a workbook of 100,000 filled cells were under the
+  bound; a PDF of 1,000 pages of text was not.
+- **What a long document costs.** Each piece decodes the whole document again, so ask for large pieces (`limit`, at most 100,000
+  characters). A Word file of 500 pages (1.6 MiB stored) took 15 pieces and about 3 s, a workbook of 100,000 cells 12 pieces and
+  about 2 s. One piece of the dearest document at the bound takes about 0.6 s of CPU.
 - **Bound.** At most two reads per process hold a connection and load content. A further one waits, without a connection, for at
   most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and is then the fixed `503`, with `SlotsBusy` in the log. One text or
   document is decoded at a time, also after a client has gone: a second read waits for it within its own time. As with searches, one client can hold both
@@ -974,7 +981,7 @@ curl -fsS localhost:8000/healthz  # the read API's own /healthz and /readyz; no 
 A process of its own over the read API: it builds the API's app, does not serve it, and turns each tool call into one request to
 it inside the process. It takes the API's settings and secret files, all of them, and its image is the same. Its database
 user is a member of `brain_api`, as the API's ("Database roles"). It opens a pool, engine clients and limits of its own, so a client has the rate limits, searches and reads of
-both processes. **Memory:** like the API it needs 512 MiB (measured: about 126 MiB idle and at most 204 with two reads at the bound at a time;
+both processes. **Memory:** like the API it needs 512 MiB (measured: about 126 MiB idle and at most 207 with two reads at the bounds at a time;
 the rest is room for searches over many files, `docs/work/M12-37.md`, amendment, point 8).
 
 **In the Compose stack** the service is `mcp`, `brain` with another command on `http://127.0.0.1:8001/mcp`. It has a profile of its
@@ -1228,7 +1235,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **A pasted credential** under a `*_ref` key has the form of a name when it holds only letters, digits, `_`, `.` and `-`. Adding or
   editing a source, by the command below too, refuses a name that looks like a credential (M12-40): over 64 characters; a part
   between `_`, `.` and `-` of 16 or more characters that are not letters of one case; 20 or more characters with a lower-case letter,
-  an upper-case letter and a digit; or a UUID anywhere in the name (M12-54), as in a token that is a short prefix and a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
+  an upper-case letter and a digit; or a UUID that stands by itself between `_`, `.` or `-` or at an end of the name (M12-54), as in a token that is a short prefix and a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
   joined by `_`: a name such as `confluenceProductionToken` is refused too. **A limit:** a short token, a password made of words, a
   token of letters of one case and a token cut into short parts are still taken for a name, and operators see them. One that was stored before stays visible until
   the settings are edited, and an edit that keeps it is refused. Replace it, and rotate the credential at its source.

@@ -175,15 +175,14 @@ async def test_a_result_is_decoded_and_cut_in_one_call_of_the_given_work(world: 
 # --- the text of a revision (M10-4 decision 4) ----------------------------------------------------
 
 BIG = 1_000_000
+BOUNDS = {"limit": BIG, "max_result_bytes": BIG, "max_source_bytes": BIG}
 
 
 async def whole(
     world: World, revision: UUID, anchor: Anchor | None = None, **options: Any
 ) -> Excerpt | NoExcerpt:
     async with world.connect() as conn:
-        return await text_for(
-            conn, world.store, revision, anchor, **{"limit": BIG, "max_bytes": BIG, **options}
-        )
+        return await text_for(conn, world.store, revision, anchor, **{**BOUNDS, **options})
 
 
 SOURCE = b"\xef\xbb\xbfone\r\n\r\n\r\nfour\n"
@@ -245,10 +244,10 @@ async def test_the_source_text_is_bounded_and_can_be_lost(world: World) -> None:
     _, revision = await world.add(source, "item", SOURCE)
     assert await whole(world, revision, limit=4, start=0) == Excerpt("one\r", None, (), 4)
     assert await whole(world, revision, start=99) == NoExcerpt("nothing_there")
-    assert isinstance(await whole(world, revision, max_bytes=len(SOURCE)), Excerpt)
+    assert isinstance(await whole(world, revision, max_source_bytes=len(SOURCE)), Excerpt)
     world.store.gets.clear()
     for anchor in (None, LineAnchor(1, 1)):
-        small = await whole(world, revision, anchor, max_bytes=len(SOURCE) - 1)
+        small = await whole(world, revision, anchor, max_source_bytes=len(SOURCE) - 1)
         assert small == NoExcerpt("too_large")
     assert world.store.gets == []
     _, binary = await world.add(source, "binary", b"a\x00b")
@@ -261,6 +260,26 @@ async def test_the_source_text_is_bounded_and_can_be_lost(world: World) -> None:
     await world.store.delete(key)
     assert await whole(world, revision) == NoExcerpt("source_lost")
     assert await whole(world, uuid4()) == NoExcerpt("not_extracted")
+
+
+async def test_a_result_and_a_source_are_held_to_a_bound_each(world: World) -> None:
+    """The lines and the whole of a source text need no room for a result, an extracted text none
+    for its source."""
+    source = await world.source()
+    _, plain = await world.add(source, "plain", SOURCE)
+    _, page = await world.add(source, "page", document("alpha"), media_type="text/html")
+    await world.run(source, Adapter(essences=("text/html",)))
+
+    no_result: dict[str, Any] = {"max_result_bytes": 0}
+    no_source: dict[str, Any] = {"max_source_bytes": 0}
+    assert isinstance(await whole(world, plain, **no_result), Excerpt)
+    assert isinstance(await whole(world, page, LineAnchor(1, 1), **no_result), Excerpt)
+    assert isinstance(await whole(world, page, **no_source), Excerpt)
+    world.store.gets.clear()
+    assert await whole(world, plain, **no_source) == NoExcerpt("too_large")
+    assert await whole(world, page, LineAnchor(1, 1), **no_source) == NoExcerpt("too_large")
+    assert await whole(world, page, **no_result) == NoExcerpt("too_large")
+    assert world.store.gets == []
 
 
 async def test_source_text_is_decoded_and_cut_off_the_loop(

@@ -127,7 +127,8 @@ def mount(app: FastAPI) -> None:
         An edge shows at most 20 support rows (``more_support``). ``inferred`` is judged over all
         of them, so an edge can show only inferred rows without that warning.
 
-        ``key`` and ``qualifier``, like ``title`` and ``path``, are untrusted source text.
+        ``key`` and ``qualifier``, like ``title``, ``path`` and the ``link`` and the ``revision`` of
+        a citation, are untrusted source text.
         """
         wanted = path_id(asset_id)
         if wanted is None:

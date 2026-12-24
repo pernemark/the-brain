@@ -66,7 +66,8 @@ def mount(
         ``query`` can hold what the caller is working on. This service logs the path without the
         query string; a proxy in front of it may log the whole address, and should not.
 
-        ``title``, ``path`` and ``content`` are untrusted source text.
+        ``title``, ``path`` and ``content``, and the ``link``, the ``revision`` and the names in the
+        ``anchor`` of a citation, are untrusted source text.
         """
         try:
             query = parse(request.query_params.multi_items())
