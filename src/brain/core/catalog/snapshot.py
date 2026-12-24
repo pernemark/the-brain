@@ -11,8 +11,11 @@ statement, after the lock is held, so the counts it returns are those of the las
 ``changed`` says whether anything a sync or reconcile writes to an asset's content or state differs:
 the asset id, ``deleted_at``, ``current_revision_id`` and the number of ``asset_changes`` rows.
 Every such write goes through ``assets.apply_change`` or ``failures.record_failed``, and both log
-a change row; change rows are only ever added (the one way they go is the cascade when an asset
-row is deleted, a purge, M12). Coverage is not compared: every write of it goes with a change row.
+a change row. Change rows go only in the purge (``brain.core.catalog.purge``, M12-6), which takes
+the checkpoint lock too and exchanges the log of an item for one new row: ``changed`` sees that by
+``deleted_at``, the revision or the count, and could miss it only for an item that was deleted and
+had no revision, so nothing of it is lost or shown. Coverage is not compared: every write of it
+goes with a change row.
 Evidence-only writes log none and need none: reconcile records the evidence it read whatever else
 changed (``docs/work/M02-5.md``, amendment M02-11 10 d), but for an item whose current evidence is
 another row than here and is ``error`` (``evidence``, and ``docs/work/M05-21.md`` decision 1).
