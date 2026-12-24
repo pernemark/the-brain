@@ -32,6 +32,7 @@ STARTUP_SECONDS = 300
 # Compose service -> the component and the container that run it.
 OBJECTS = {
     "brain": ("api", "api"),
+    "mcp": ("mcp", "mcp"),
     "s3-init": ("prepare-store", "ensure-bucket"),
     "migrate": ("migrate", "upgrade"),
     "worker": ("worker", "worker"),
@@ -56,11 +57,14 @@ WITHOUT_OBJECT = {
 }
 # Commands, probes and limits that differ from Compose, each with its reason.
 DIFFERENCES = {
-    ("brain", "probe"): "HTTP probes: /healthz for liveness, /readyz for readiness",
+    **{
+        (service, "probe"): "HTTP probes: /healthz for liveness, /readyz for readiness"
+        for service in ("brain", "mcp")
+    },
     ("zoekt-indexer", "command"): "the spool is the subdirectory that the init container makes",
     **{
         (service, "cpu"): "a Python process: a request is enough, and an operator can set a limit"
-        for service in ("brain", "s3-init", "migrate", "worker", "console")
+        for service in ("brain", "mcp", "s3-init", "migrate", "worker", "console")
     },
 }
 
@@ -194,8 +198,7 @@ def test_every_entry_point_of_the_image_is_named() -> None:
         if each["args"][:2] == ["python", "-m"]
     }
     assert run <= listed
-    assert "brain.mcp" not in run  # M12-37
-    assert "M12-37" in README
+    assert "brain.mcp" in run
 
 
 def _restricted(obj: dict[str, Any]) -> None:
@@ -237,7 +240,7 @@ def _restricted(obj: dict[str, Any]) -> None:
 def test_every_pod_is_restricted(name: str) -> None:
     objects = build(DEPLOY / name) + build(DEPLOY / "tools")
     found = [each for each in objects if each["kind"] in POD_KINDS]
-    assert len(found) == 11
+    assert len(found) == 12
     for each in found:
         _restricted(each)
 

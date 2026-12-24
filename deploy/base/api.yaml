@@ -57,7 +57,7 @@ spec:
             capabilities: {drop: [ALL]}
           resources:
             requests: {cpu: 100m, memory: 256Mi}
-            limits: {memory: 384Mi}
+            limits: {memory: 512Mi}
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5

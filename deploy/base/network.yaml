@@ -17,7 +17,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/component, operator: In, values: [api, worker, console, metrics, migrate, prepare-store, purge, content-check]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, console, metrics, migrate, prepare-store, purge, content-check]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -36,7 +36,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/component, operator: In, values: [api, worker, console, metrics, migrate, purge, content-check]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, console, metrics, migrate, purge, content-check]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -53,7 +53,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/component, operator: In, values: [api, worker, prepare-store, purge, content-check]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, prepare-store, purge, content-check]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -70,7 +70,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/component, operator: In, values: [api, worker, purge]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -87,7 +87,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/component, operator: In, values: [api, worker]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -139,7 +139,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/component, operator: In, values: [api, worker, purge]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -161,7 +161,7 @@ spec:
     - from:
         - podSelector:
             matchExpressions:
-              - {key: app.kubernetes.io/component, operator: In, values: [api, worker, purge]}
+              - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge]}
       ports:
         - {protocol: TCP, port: 6070}
 ---
@@ -206,6 +206,23 @@ metadata:
 spec:
   podSelector:
     matchLabels: {app.kubernetes.io/component: api}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {brain.example/ingress: "true"}
+      ports:
+        - {protocol: TCP, port: 8000}
+---
+# From the namespace of the ingress, which the operator labels brain.example/ingress: "true".
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-mcp-from-ingress
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: mcp}
   policyTypes: [Ingress]
   ingress:
     - from:
