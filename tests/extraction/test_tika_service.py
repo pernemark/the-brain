@@ -9,8 +9,9 @@ import pytest
 from brain.config import Settings
 from brain.extraction import adapters, extract_job
 from brain.extraction.anchor_calc import anchor_text
+from brain.extraction.docling_extractor import DoclingExtractor
 from brain.extraction.document_codec import encode
-from brain.extraction.extractor import ExtractionRequest, Extractors
+from brain.extraction.extractor import ExtractionRequest, Extractor, Extractors
 from brain.extraction.extractor_guard import run
 from brain.extraction.records import extraction_for, load_document
 from brain.extraction.result import ExtractionFailure, ExtractionResult
@@ -164,10 +165,10 @@ async def test_the_job_extracts_with_the_production_adapters(world: World) -> No
     made = inputs()
     revisions = {}
     source = await world.source()
-    for name in ("pdf", "docx"):
+    for name, extractor in (("pdf", "tika"), ("odt", "tika"), ("docx", "docling")):
         media_type, content = made[name]
         _, revision = await world.add(source, name, content, media_type=media_type)
-        revisions[revision] = ("tika", media_type, content)
+        revisions[revision] = (extractor, media_type, content)
     _, revision = await world.add(source, "text", b"plain words\n", media_type=PLAIN)
     revisions[revision] = ("text", PLAIN, b"plain words\n")
 
@@ -178,6 +179,11 @@ async def test_the_job_extracts_with_the_production_adapters(world: World) -> No
             record = await extraction_for(conn, revision)
         assert record is not None
         assert record.extractor == name
-        adapter = TikaExtractor(url()) if name == "tika" else TextExtractor()
+        adapters_by_name: dict[str, Extractor] = {
+            "tika": TikaExtractor(url()),
+            "docling": DoclingExtractor(),
+            "text": TextExtractor(),
+        }
+        adapter = adapters_by_name[name]
         expected = await adapter.extract(ExtractionRequest(content, media_type))
         assert await load_document(world.store, record) == expected

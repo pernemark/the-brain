@@ -1,7 +1,8 @@
 """The ``git`` child process of the mirror store (M05-7 decisions 1, 5-7, 9).
 
-The only module under ``src/brain`` that starts a process (architecture rule ``git``) and the
-only one that builds a ``git`` argument list or environment. Every call runs
+The only module under ``src/brain`` that starts ``git`` or builds a ``git`` argument list or
+environment (architecture rule ``git``; its one other path is the ``docling`` adapter's child).
+Every call runs
 ``<git_binary> -c ... [--git-dir=<repo>] <subcommand> ...`` with the hardening options of
 decision 7 and exactly the environment of decision 6 (a credential only in ``GIT_CONFIG_*``
 variables for its origin), in its own process group under ``RLIMIT_FSIZE`` and a wall-clock

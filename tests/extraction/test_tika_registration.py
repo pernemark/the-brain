@@ -43,7 +43,8 @@ def offered(settings: Settings, media_type: str) -> list[SelectedExtractor]:
 
 
 def test_no_endpoint_no_tika_adapter() -> None:
-    assert all(not offered(Settings(), media_type) for media_type in CLAIMED)
+    for media_type in CLAIMED:
+        assert "tika" not in [info.name for info in offered(Settings(), media_type)]
 
 
 def test_tika_is_last_and_claims_exactly_its_types() -> None:
