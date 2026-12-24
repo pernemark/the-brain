@@ -132,13 +132,13 @@ class WebConnector:
             run = _Run(epoch, await self._start(source, settings))
             while run.crawl.position < position:
                 if await discovery.step(run.crawl, self._observed) is None:
-                    return self._finished(epoch, [], run.crawl)
+                    return self._finished(source, epoch, [], run.crawl)
             self._run = run
         changes: list[connector_api.Change] = []
         for _ in range(settings.batch_pages):
             outcome = await discovery.step(run.crawl, self._observed)
             if outcome is None:
-                return self._finished(epoch, changes, run.crawl)
+                return self._finished(source, epoch, changes, run.crawl)
             change = listing_policy.change_of(outcome, epoch)
             if change is not None:
                 changes.append(change)
@@ -148,8 +148,13 @@ class WebConnector:
         return connector_api.ChangeBatch(changes, next_checkpoint, False, partial=partial)
 
     def _finished(
-        self, epoch: int, changes: list[connector_api.Change], crawl: Pass
+        self,
+        source: connector_api.Source,
+        epoch: int,
+        changes: list[connector_api.Change],
+        crawl: Pass,
     ) -> connector_api.ChangeBatch:
+        discovery.over(source, crawl)
         self._run = None
         following = checkpoint_policy.checkpoint_of(epoch + 1, 0)
         partial = not crawl.report().complete

@@ -5,6 +5,9 @@ a file over the limit (by its listed size, or found so while reading) or one the
 read has the ``meta:`` marker. A file that vanishes or changes while it is read is None: it is left
 out of this listing and reported again by the next pass (its ``ctime`` then is at or after the next
 ``since``). Any other backend error fails the whole call (decision 9).
+
+The callers read in groups (``groups``, ``docs/work/M12-71.md``): what :func:`assess` gives counts
+only once its group is confirmed. The content is dropped here; its hash alone leaves.
 """
 
 from __future__ import annotations

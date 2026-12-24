@@ -4,6 +4,9 @@
 - ``Source.secret`` reads its file on the event loop, so a volume that hangs would stop the whole
   console. When the settings name an entered credential, the directory is therefore listed first,
   off the event loop and bounded. When that does not work, no connector is called.
+- Only the settings the operator saw are tested: the dry run compares the digest with the very row
+  that it builds the connector from (``docs/work/M13-26.md`` decision 3). The listing above comes
+  before that, so its refusal can come ahead of ``changed``.
 - One test at a time in the process; another one meanwhile is the fixed 503 at once.
 - The request waits :data:`wait_seconds` in all. A test that has not ended by then is cancelled
   and keeps the place until it has ended.
@@ -68,7 +71,12 @@ class ConsoleTest(Actions):
         listed = self.directory.configured and entered(facts)
         if listed and not (await self.directory.read([ask.id])).readable:
             raise Refused(ENTRY_OFF, UNREADABLE)
-        report = await dry_run(self.reads.connections, self.settings(), ask.id)
+        report = await dry_run(
+            self.reads.connections,
+            self.settings(),
+            ask.id,
+            expected_digest=ask.body["expected_digest"],
+        )
         return report.as_dict()
 
     def _ended(self, task: asyncio.Task[dict[str, Any]]) -> None:

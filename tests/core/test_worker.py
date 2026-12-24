@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -25,7 +26,7 @@ from brain.core.connector_api import ConnectorError
 from brain.core.job_types import InvalidJob
 from brain.core.jobs import Job
 from brain.core.log import JsonFormatter
-from tests.core.jobs_support import LEAK, T0, AConn, FakeClock, Ticker, scalar
+from tests.core.jobs_support import LEAK, T0, AConn, FakeClock, Ticker, scalar, snapshot
 
 pytestmark = pytest.mark.anyio
 Handler = Callable[[Job], Awaitable[None]]
@@ -680,15 +681,19 @@ async def test_no_more_handlers_run_at_once_than_concurrency_allows(
 ) -> None:
     active, peak, finished = 0, 0, 0
     full = asyncio.Event()  # set once ``concurrency`` handlers are inside together
+    # The runners queue for the turn in the order they start and there are jobs for all of them,
+    # so every runner there is leases one: a runner too many is a lease owner too many, however
+    # busy the machine is. No wait for a time decides the test.
+    owners: set[str | None] = set()
 
     async def handler(job: Job) -> None:
         nonlocal active, peak, finished
+        owners.add(job.lease_owner)
         active += 1
         peak = max(peak, active)
         if active == concurrency:
             full.set()
         await full.wait()  # however slowly the runners lease, none leaves before the last is in
-        await asyncio.sleep(0.02)  # the time in which a handler too many would show
         active -= 1
         finished += 1
         if finished == 8:
@@ -696,7 +701,8 @@ async def test_no_more_handlers_run_at_once_than_concurrency_allows(
 
     for n in range(8):
         await add(jconn, h.clock, "k", run_after=T0 - timedelta(minutes=n + 1))
-    await h.finish(h.start({"k": handler}, concurrency=concurrency))
+    await h.finish(h.start({"k": handler}, concurrency=concurrency, worker_id="node"))
+    assert owners == {f"node-{n}" for n in range(concurrency)}
     assert peak == concurrency
     assert await scalar(jconn, "SELECT count(*) FROM jobs WHERE state = 'succeeded'") == 8
 
@@ -737,6 +743,51 @@ async def test_every_runner_has_its_own_lease_owner(h: Harness, jconn: AConn) ->
         await add(jconn, h.clock, "k")
     await h.finish(h.start({"k": handler}, concurrency=3, worker_id="node"))
     assert sorted(o for o in owners if o) == ["node-0", "node-1", "node-2"]
+
+
+async def test_a_runner_waiting_for_its_turn_when_the_stop_comes_leases_nothing(
+    h: Harness, jconn: AConn
+) -> None:
+    first = await add(jconn, h.clock, "k", run_after=T0 - timedelta(minutes=2))
+    second = await add(jconn, h.clock, "k", run_after=T0 - timedelta(minutes=1))
+    untouched = await snapshot(jconn, second)
+    asked = 0
+
+    @asynccontextmanager
+    async def connect() -> AsyncIterator[AConn]:
+        nonlocal asked
+        asked += 1
+        leasing = asked == 1  # the first runner's lease: it holds the turn here
+        async with h.pool.connection() as conn:
+            yield conn
+        if leasing:
+            await asyncio.sleep(0)  # the other runner has started and waits for the turn
+            h.stop.set()
+
+    async def handler(job: Job) -> None:
+        pass
+
+    await h.finish(h.start({"k": handler}, concurrency=2, connect=connect))
+    assert await snapshot(jconn, second) == untouched  # no lease, no attempt counted
+    leased_before_the_stop = await row(jconn, first)
+    assert (leased_before_the_stop.state, leased_before_the_stop.attempts) == ("succeeded", 1)
+
+
+async def test_a_runner_waiting_for_a_connection_when_the_stop_comes_leases_nothing(
+    h: Harness, jconn: AConn
+) -> None:
+    job_ids = [await add(jconn, h.clock, "k") for _ in range(2)]
+    untouched = [await snapshot(jconn, job_id) for job_id in job_ids]
+
+    @asynccontextmanager
+    async def connect() -> AsyncIterator[AConn]:
+        await asyncio.sleep(0)
+        h.stop.set()  # the runner has its turn and no connection yet
+        async with h.pool.connection() as conn:
+            yield conn
+
+    await h.finish(h.start({"k": _never}, concurrency=2, connect=connect))
+    assert [await snapshot(jconn, job_id) for job_id in job_ids] == untouched
 
 
 async def test_cancelling_a_concurrent_worker_cancels_every_handler(

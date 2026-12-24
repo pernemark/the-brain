@@ -5,8 +5,9 @@ The walk is M04-6's (order, cursor, bounds, listing errors). Visits are taken in
 :data:`LOOKUP_CHUNK` and the ids of their files looked up in the source's known items at once
 (``source.known.lookup``; within ``MAX_KNOWN_LOOKUP``). A chunk is one group (``groups``,
 ``docs/work/M04-25.md``): it works on a copy of the page, which counts only when the group is
-confirmed. For every regular file on the root's volume with one link (a file with more is not an
-item: the sweep removes a known one):
+confirmed. The reads of its files' content belong to the group too (``docs/work/M12-71.md``). For
+every regular file on the root's volume with one link (a file with more is not an item: the sweep
+removes a known one):
 
 1. revision: the ``meta:`` marker when its link does not fit; else, when ``scan_calc.needs_hash``,
    the file is read (``scan.assess``; one that changes while read is left to the next pass); else

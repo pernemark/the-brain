@@ -5,9 +5,10 @@ is stored and every host is under ``.test``. ``tracemalloc`` traces everything t
 allocates, so the measured figures are gross: they include the replay fake, the fetch layer and the
 one body in flight. Three cases:
 
-- **mixed worst case**: 200 origins whose robots.txt is at the 512 KiB bound with every rule in
-  the crawler's group, one gzip sitemap of 16 MiB decompressed listing 2048-character URLs, URLs up
-  to the budget, held bodies at ``BATCH_BYTES``, and pages at ``MAX_HTML_BYTES`` with 5000 links;
+- **mixed worst case**: 200 origins whose robots.txt files spend ``ROBOTS_PASS_BYTES``, each at the
+  bound of its wildcard patterns, so that it stays open (M12-77), one gzip sitemap of 16 MiB
+  decompressed listing 2048-character URLs, URLs up to the budget, held bodies at ``BATCH_BYTES``,
+  and pages at ``MAX_HTML_BYTES`` with 5000 links;
 - **short URLs**: ``max_pages`` 1 000 000 and ``max_depth`` 50, about 28-character URLs offered
   until ``url_budget``, every page a 2xx with its own digest, then ``discover`` with the uncrawled
   listing at ``MAX_LISTED_UNCRAWLED``;
@@ -44,7 +45,9 @@ from brain.connectors.web.budget_calc import (
 from brain.connectors.web.connector import WebConnector
 from brain.connectors.web.crawl import Pass
 from brain.connectors.web.html_policy import MAX_HTML_BYTES, MAX_LINKS_PER_PAGE
-from brain.connectors.web.robots_policy import MAX_ROBOTS_BYTES, MAX_ROBOTS_RULES
+from brain.connectors.web.robots_match_calc import wildcard_characters
+from brain.connectors.web.robots_policy import MAX_ROBOTS_WILDCARD_CHARS, parse
+from brain.connectors.web.site_rules import ROBOTS_PASS_BYTES
 from brain.connectors.web.sitemaps import MAX_SITEMAP_BYTES
 from brain.connectors.web.url_policy import MAX_URL_LENGTH, WebUrl, normalise
 from brain.core import connector_api
@@ -387,24 +390,30 @@ ORIGINS = [SITE] + [f"https://h{n:03d}.site.test" for n in range(1, 200)]
 
 
 def robots_body() -> bytes:
-    """``MAX_ROBOTS_BYTES`` in the crawler's group: ``MAX_ROBOTS_RULES`` rules (none matches a
-    page of the site), their paths padded so the file is exactly at the bound."""
-    head = b"User-agent: *\n"
-    room = MAX_ROBOTS_BYTES - len(head)
-    lines = []
-    for n in range(MAX_ROBOTS_RULES):
-        verb = "Disallow" if n % 2 else "Allow"
-        line = f"{verb}: /r{n:05d}/*q$\n" if n % 2 else f"{verb}: /r{n:05d}/\n"
-        lines.append(line)
-    spare = room - sum(len(line) for line in lines)
-    assert spare >= 0
-    width, extra = divmod(spare, MAX_ROBOTS_RULES)
-    padded = [
-        line.replace("/r", "/" + "w" * (width + (1 if n < extra else 0)) + "r", 1)
-        for n, line in enumerate(lines)
-    ]
-    body = head + "".join(padded).encode()
-    assert len(body) == MAX_ROBOTS_BYTES
+    """Costly rules, with ``ROBOTS_PASS_BYTES`` spent on 198 origins (one is left over; the site
+    itself has a short file, since its thousands of addresses would cost this test minutes):
+    ``MAX_ROBOTS_WILDCARD_CHARS`` characters in a third as many bytes (``"`` is ``%22``), with every
+    character that an address can have, and short rules in the rest of the file. None matches a page
+    of the site. They are not the rules that take the most memory: 17 files of 19,990 short prefixes
+    each took 39 MiB, and these take 26 (Security review of PR #661)."""
+    signs = "".join(chr(code) for code in range(0x21, 0x7F) if chr(code) not in '"#%*<>[\\]^`{|}')
+    last = f"/*%{signs}"  # ``%25`` in the normal form
+    room = MAX_ROBOTS_WILDCARD_CHARS - (len(last) - 1 + 2)
+    lines = ["User-agent: *", f"Disallow: {last}"]
+    for n in range(17):
+        quotes, spare = divmod(room // (17 - n) - 3, 3)
+        lines.append(f"Disallow: /*{n:02d}" + '"' * quotes + "q" * spare)
+        room -= 3 + 3 * quotes + spare
+    size = ROBOTS_PASS_BYTES // 199 + 100  # the 199th does not fit any more
+    left = size - len("\n".join(lines)) - 1
+    while left >= 14:
+        lines.append(f"Allow:/r{len(lines):04d}")
+        left -= 13
+    body = ("\n".join(lines) + "\n" + "#" * left).encode()
+    assert len(body) == size
+    rules = parse(body).rules_for("brain")
+    assert wildcard_characters([*rules.disallow]) == MAX_ROBOTS_WILDCARD_CHARS
+    assert not rules.over_bound
     return body
 
 
@@ -461,6 +470,8 @@ def mixed_site() -> Callable[[str], tuple[int, Any, bytes]]:
     def page(text: str) -> tuple[int, Any, bytes]:
         origin, _, rest = text.partition("://")[2].partition("/")
         path = "/" + rest
+        if path == "/robots.txt" and text.startswith(SITE):
+            return 200, TEXT, b"User-agent: *\nAllow: /\n"
         if path == "/robots.txt":
             return 200, TEXT, robots
         if path == "/sitemap.xml.gz":

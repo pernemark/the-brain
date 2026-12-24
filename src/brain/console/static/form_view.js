@@ -137,7 +137,7 @@ export function openForm(shell, id) {
     third.skip.hidden = true;
     third.report.running();
     try {
-      const report = await testSource(which, form.id);
+      const report = await testSource(which, form.id, form.digest);
       third.report.show(report);
       if (report.passed === true) setStep(form.state === "on" ? DONE : SWITCH);
       else third.skip.hidden = form.state === "on";
@@ -148,7 +148,7 @@ export function openForm(shell, id) {
   });
 
   const switchOn = () => run(async (which) => {
-    const answer = await switchSource(which, form.id, true);
+    const answer = await switchSource(which, form.id, true, form.digest);
     form.state = answer.source.state;
     say(switched(inSentence(form.name), answer.source, answer.now));
     if (form.state === "on") setStep(DONE);

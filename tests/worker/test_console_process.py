@@ -127,7 +127,8 @@ def test_it_leases_no_job_and_queues_what_it_is_asked_to(site: Site) -> None:
     site.identity()
     with started(site) as process:
         source = process.add({})
-        assert process.send("POST", f"{API}/{source['id']}/enable", {}).status_code == 200
+        body = {"expected_digest": source["settings_digest"]}
+        assert process.send("POST", f"{API}/{source['id']}/enable", body).status_code == 200
         assert process.send("POST", f"{API}/{source['id']}/sync", {}).status_code == 202
         assert process.send("GET", "/metrics").text.startswith("# HELP brain_")
         listed = process.send("GET", API).json()
@@ -252,7 +253,7 @@ def test_a_full_default_pool_keeps_nobody_from_signing_in(site: Site) -> None:
     site.identity()
     with started(site) as process:
         source = process.add({"do": "pool", "threads": 40})  # over the pool's largest size
-        process.later("POST", f"{API}/{source['id']}/test", {})
+        process.later(*process.testing(source))
         for _ in range(5):
             process.heard("pool")
         until(lambda: threads(process.child.pid) >= pool_size())

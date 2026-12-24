@@ -1,4 +1,5 @@
-"""The cache changes nothing but the cost (``docs/work/M04-25.md`` criterion 2): over generated
+"""The cache changes nothing but the cost (``docs/work/M04-25.md`` criterion 2, and
+``docs/work/M12-71.md`` criterion 2 for ``discover`` and the reads of a first pass): over generated
 trees (fixed seeds) the changes, their keys, the deletions and the evidence of a pass are those of
 one with the cache switched off, for the first pass, an unchanged one and one after random changes,
 with and without a directory the platform may not list. Descriptors written over SMB; synthetic
@@ -11,10 +12,12 @@ import os
 import random
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 
-from brain.connectors.files import groups, smb_backend, walk_phase
+from brain.connectors.files import groups, links_policy, smb_backend, walk, walk_phase
+from brain.connectors.files.smb_backend import SmbBackend
 from brain.core.connector_api import Change, Checkpoint, Source
 from tests.connectors.files import nt_encode, smb_support, support
 from tests.connectors.files.group_seam import Evidence, without_cache
@@ -30,6 +33,7 @@ from tests.connectors.files.smb_nt import (
 
 pytestmark = pytest.mark.anyio
 FILES, DIRECTORIES = 14, 9
+LIMIT = 40  # ``max_item_bytes`` of the trees with everything that is no file to read
 Found = tuple[list[Change], dict[str, frozenset[str] | None]]
 
 
@@ -154,3 +158,75 @@ async def test_a_pass_with_the_cache_gives_what_one_without_gives(
     assert len(set(first[1].values())) > 2
     assert unchanged[0] == []
     assert {"added", "changed", "renamed", "deleted"} == {change.kind for change in changed[0]}
+
+
+def _everything(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Besides the files: symbolic links (the stand-in may leave them out of its listings), a name
+    SMB cannot carry, hard links, files the platform may not read or that are over the limit, one
+    whose link and one whose path is too long, and ids met in two places (a file and an entry that
+    is none, in either order)."""
+    area, pick = tree.area, tree.random.choice
+    host = smb_support.HostWriter(area.root)
+    for number in range(2):
+        host.symlink(f"{pick(tree.directories)}/s{number}".lstrip("/"), "missing")
+        linked = f"{pick(tree.directories)}/h{number}".lstrip("/")
+        host.file(linked, b"two links")
+        host.hard_link(f"{pick(tree.directories)}/i{number}".lstrip("/"), linked)
+        area.file(f"{pick(tree.directories)}/large{number}".lstrip("/"), data=b"x" * (LIMIT + 1))
+        closed = tree.random.sample(tree.files, 2)
+        area.writer.set_dacl(closed[0], [])
+        area.writer.set_dacl(closed[1], [allow(area.account, 0x0012_0080)])  # its attributes only
+    host.file("a:b", b"listed under an alias")
+    host.file("l" * 38, b"its link is too long")
+    host.file("p" * 60, b"its path is too long")
+    monkeypatch.setattr(links_policy, "MAX_LINK_CHARS", len(support.BASE_URL) + 36)
+    monkeypatch.setattr(walk, "MAX_PATH_CHARS", 45)
+    twins: dict[str, int] = {}
+    for name in ("0-first", "zz-last"):
+        host.file(name, b"another two links")
+        host.hard_link(f"{name}-again", name)
+        twins[name] = smb_support.inode(area.root / pick(tree.files))
+        twins[f"{name}-again"] = twins[name]
+    listing = SmbBackend.list_directory
+
+    async def list_directory(backend: SmbBackend, path: tuple[str, ...]) -> tuple[object, ...]:
+        found = await listing(backend, path)
+        return tuple(replace(e, file_id=twins.get(e.name, e.file_id)) for e in found)
+
+    monkeypatch.setattr(SmbBackend, "list_directory", list_directory)
+
+
+@pytest.mark.parametrize(("seed", "closed"), [(1, False), (2, True), (5, True)])
+async def test_a_reconcile_and_a_first_pass_with_groups_give_what_they_give_without(
+    area: NtArea, monkeypatch: pytest.MonkeyPatch, seed: int, closed: bool
+) -> None:
+    """Item by item and in the same order. ``closed``: the listing's walk leaves a directory out,
+    and the sweep of the pass reads every file again."""
+    monkeypatch.setattr(smb_backend, "CLOCK_MARGIN_NS", 0)
+    monkeypatch.setattr(walk_phase, "LOOKUP_CHUNK", 8)
+    monkeypatch.setattr(groups, "SIZE", 5)
+    tree = Tree(area, seed, closed)
+    _everything(tree, monkeypatch)
+    support.settle()
+    wires = smb_support.count_wires(monkeypatch)
+    evidence = Evidence(monkeypatch)
+    listed, passed, cost = [], [], []
+    for cached in (True, False):
+        src = smb_support.smb_source(area.stand, area.name, limit=LIMIT)
+        with monkeypatch.context() as patch:
+            if not cached:
+                without_cache(patch)
+            before = wires.total()
+            listed.append(await support.discover(src, guard=False))
+            cost.append(wires.total() - before)
+            passed.append((await _pass(src, None, evidence))[0])
+    assert list(listed[0].items) == list(listed[1].items)
+    assert listed[0] == listed[1]
+    assert passed[0] == passed[1]
+    assert cost[0] < cost[1]
+    assert listed[0].partial  # the path that is too long
+    reasons = {item.reason for item in listed[0].items}
+    assert reasons >= {None, "hard_link", "special_file", "link_too_long"}
+    assert ("unreadable_directory" in reasons) is closed
+    markers = [i for i in listed[0].items if i.reason is None and "meta:" in str(i.ref)]
+    assert len(markers) >= 3  # over the limit, and not to be read

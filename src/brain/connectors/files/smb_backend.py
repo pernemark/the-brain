@@ -90,7 +90,9 @@ class SmbBackend:
         return await self._run(smb_ops.list_directory, self._paths, tuple(path))
 
     async def read_file(self, path: tuple[str, ...], file_id: int, max_bytes: int) -> FileRead:
-        return await self._run(smb_ops.read_file, self._paths, tuple(path), file_id, max_bytes)
+        return await self._run(
+            smb_ops.read_file, self._paths, tuple(path), file_id, max_bytes, self._facts
+        )
 
     async def access(self, path: tuple[str, ...], file_id: int) -> NtItemAccess:
         return await self._run(smb_ops.access, self._paths, tuple(path), file_id, self._facts)

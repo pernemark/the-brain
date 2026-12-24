@@ -123,6 +123,7 @@ SOURCE: dict[str, Check] = {
     "last_reconcile": _or_null(obj),
     "last_sync_success_at": _or_null(time),
     "last_reconcile_success_at": _or_null(time),
+    "settings_digest": _or_null(filled),  # null: the stored settings cannot be read
 }
 DETAIL: dict[str, Check] = {
     **SOURCE,
@@ -168,6 +169,8 @@ def _source(value: Any, checks: dict[str, Check], where: str) -> list[str]:
     for key in ("last_sync", "last_reconcile"):
         if value[key] is not None:
             found += _keys(value[key], RUN, f"{where}.{key}")
+    if value["settings_digest"] is None and value["credential_state"] != "outdated":
+        found.append(f"{where}.settings_digest is null for settings that can be read")
     if (value["state"] == "removed") != (value["removed_at"] is not None):
         found.append(f"{where}.removed_at does not fit the state")
     for key, schedule in (

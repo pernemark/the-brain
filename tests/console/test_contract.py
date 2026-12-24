@@ -88,6 +88,10 @@ def _drop(*path: str | int) -> Callable[[dict[str, Any]], None]:
     ("name", "change"),
     [
         ("list", _drop("sources", 0, "schedule")),
+        ("list", _drop("sources", 0, "settings_digest")),
+        ("list", _set("sources", 0, "settings_digest", to="")),
+        ("list", _set("sources", 0, "settings_digest", to=None)),
+        ("list-unreadable", _set("sources", 0, "credential_state", to="ready")),
         ("list", _set("sources", 0, "extra", to=1)),
         ("list", _set("sources", 0, "state", to="paused")),
         ("list", _set("sources", 0, "credential_state", to="unknown")),
@@ -106,6 +110,7 @@ def _drop(*path: str | int) -> Callable[[dict[str, Any]], None]:
         ("detail-on", lambda value: value["body"]["source"]["runs"].reverse()),
         ("detail-on", _set("source", "credentials_left", to=True)),
         ("detail-on", _set("source", "settings_digest", to="")),
+        ("detail-outdated", _set("source", "settings_digest", to=None)),
         ("detail-on", _set("source", "credential_state", to="not_needed")),
         ("disabled", _set("source", "next_sync_at", to="2026-12-22T14:51:00Z")),
         ("detail-outdated", _set("source", "settings", "token_ref", to="ui.0.token")),
@@ -155,8 +160,8 @@ def test_the_fake_console_keeps_to_the_contract() -> None:
         (f"PUT {one}", {**same, **settings}),
         (f"PUT {one}/credentials/token", {**same, "value": "x"}),
         (f"POST {one}/approve", {**same, "references": ["console:token"]}),
-        (f"POST {one}/test", {}),
-        (f"POST {one}/enable", {}),
+        (f"POST {one}/test", same),
+        (f"POST {one}/enable", same),
         (f"POST {one}/disable", {}),
         (f"POST {one}/sync", {}),
         (f"DELETE {one}", None),
@@ -166,3 +171,10 @@ def test_the_fake_console_keeps_to_the_contract() -> None:
         answer = fake(Request(method, path.replace("{id}", row.id), {}, data))
         named = line.replace("credentials/token", "credentials/{field}")
         assert contract.problems_of(named, answer.status, answer.data) == [], line
+    # Two requests take the digest, and two do not, as the server has it.
+    row.state, row.removed_at = "on", None
+    for action, wrong in (("test", {}), ("enable", {}), ("disable", same), ("sync", same)):
+        answer = fake(
+            Request("POST", f"api/sources/{row.id}/{action}", {}, json.dumps(wrong).encode())
+        )
+        assert answer.status == 422

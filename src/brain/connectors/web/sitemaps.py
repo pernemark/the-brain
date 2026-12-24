@@ -12,7 +12,8 @@ whatever the reason: also when the robots.txt of its origin cannot be read, when
 scope, stands in an index below an index, or past the bound of ``Sitemap`` lines in a robots.txt. A
 location that is no URL, out of scope or disallowed is refused by a rule and leaves it complete
 (``docs/work/M12-53.md``, amendment). Only one document is held in memory at a time; no sitemap text
-other than a normalised URL leaves this module.
+other than a normalised URL leaves this module. Between two locations the event loop gets its turns
+(``turns``).
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from brain.connectors.web.config_policy import CrawlConfig
 from brain.connectors.web.polite_fetch import HostUnavailable, PoliteFetcher
 from brain.connectors.web.site_config_policy import SiteConfig, location_in_scope
 from brain.connectors.web.site_rules import OVER_BUDGET, UNREACHABLE, SiteRules
+from brain.connectors.web.turns import Turns
 from brain.connectors.web.url_policy import WebUrl
 from brain.core import connector_api
 
@@ -77,12 +79,14 @@ class SitemapReader:
         site: SiteConfig,
         rules: SiteRules,
         polite: PoliteFetcher,
+        turns: Turns | None = None,
     ) -> None:
         self._source = source
         self._crawl = crawl
         self._site = site
         self._rules = rules
         self._polite = polite
+        self._turns = turns or Turns()
         self._counts: Counter[str] = Counter()
 
     def _location(self, text: str, refused: str = "sitemap_location_refused") -> WebUrl | None:
@@ -94,16 +98,19 @@ class SitemapReader:
 
     async def _initial(self) -> list[WebUrl]:
         texts = [url.text for url in self._site.sitemaps]
-        ignored: dict[tuple[str, str, int], int] = {}
+        origins: set[tuple[str, str, int]] = set()
         if self._site.use_robots_sitemaps:
             for seed in self._crawl.seeds:
+                await self._turns.give()
                 await self._rules.load(seed)
-                texts.extend(self._rules.sitemaps(seed))
                 origin = (seed.scheme, seed.host, seed.effective_port)
-                ignored[origin] = self._rules.sitemaps_ignored(seed)
-        self._counts["sitemap_limit"] += sum(ignored.values())
+                if origin not in origins:  # its lines once, not once for each seed of it
+                    origins.add(origin)
+                    texts.extend(self._rules.sitemaps(seed))
+                    self._counts["sitemap_limit"] += self._rules.sitemaps_ignored(seed)
         found: dict[str, WebUrl] = {}
         for text in texts:
+            await self._turns.give()
             url = self._location(text)
             if url is not None:
                 found.setdefault(url.text, url)
@@ -139,7 +146,7 @@ class SitemapReader:
             self._counts["sitemap_truncated"] += 1
         return parsed
 
-    def _queue_index(
+    async def _queue_index(
         self,
         parsed: sitemap_policy.Sitemap,
         queue: deque[tuple[WebUrl, bool]],
@@ -148,6 +155,7 @@ class SitemapReader:
     ) -> None:
         room = max(self._site.max_sitemaps - fetched - len(queue), 0)
         for text in parsed.locations:
+            await self._turns.give()
             url = self._location(text)
             if url is None or url.text in seen:
                 continue
@@ -158,11 +166,12 @@ class SitemapReader:
             queue.append((url, True))
             room -= 1
 
-    def _offer(
+    async def _offer(
         self, parsed: sitemap_policy.Sitemap, offer: Callable[[WebUrl, int], str | None]
     ) -> bool:
         """Offer each entry; ``False`` once the frontier says ``page_limit``."""
         for text in parsed.locations:
+            await self._turns.give()
             url = url_policy.normalise(text, query=self._crawl.query)
             if type(url) is not WebUrl:
                 self._counts["sitemap_url_invalid"] += 1
@@ -177,6 +186,7 @@ class SitemapReader:
         fetched = 0
         stopped = False
         while queue and not stopped:
+            await self._turns.give()
             url, from_index = queue.popleft()
             if not await self._allowed(url):
                 continue
@@ -188,11 +198,11 @@ class SitemapReader:
             if parsed is None:
                 continue
             if parsed.kind == "urlset":
-                stopped = not self._offer(parsed, offer)
+                stopped = not await self._offer(parsed, offer)
             elif from_index:
                 self._counts["sitemap_nested"] += 1
             else:
-                self._queue_index(parsed, queue, seen, fetched)
+                await self._queue_index(parsed, queue, seen, fetched)
         complete = not stopped and not any(self._counts[reason] for reason in _INCOMPLETE)
         counts = {
             reason: self._counts[reason] for reason in SITEMAP_REASONS if self._counts[reason]

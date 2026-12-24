@@ -6,9 +6,13 @@ token and gives ``Rules``; ``Rules.allows(url)`` answers for a normalised URL. A
 or rule bound is ``unusable``, which means complete disallow (D5: fail closed).
 
 Matching is the longest-match rule of RFC 9309 section 2.2.2 over the URL's path and query, with
-``*`` and a final ``$`` as the only operators. It splits a pattern at ``*`` and looks for each
-piece with ``str.find``: no regular expression and no backtracking, so each rule costs at most
-(length of pattern) x (length of target) steps.
+``*`` and a final ``$`` as the only operators. ``robots_match_calc`` matches all patterns at once,
+with no regular expression and no backtracking: what one address costs depends on the characters of
+the patterns with a ``*`` before their end, and on the length of the target. Those characters have a
+bound, ``MAX_ROBOTS_WILDCARD_CHARS``: past it ``Rules.over_bound`` is true and ``site_rules`` closes
+the origin as for a file that cannot be used (``docs/work/M12-77.md`` decision 4). It counts every
+one but the ``*``, in the normal form (a letter outside ASCII is six or more), of the groups that
+apply to the crawler, each pattern once for ``allow`` and once for ``disallow``.
 
 Nothing here reads a robots line into an error text: the only error is ``InvalidValue`` with fixed
 text, for a ``content`` that is not ``bytes`` or is over ``MAX_ROBOTS_BYTES``.
@@ -16,9 +20,11 @@ text, for a ``content`` that is not ``bytes`` or is over ``MAX_ROBOTS_BYTES``.
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 
-from brain.connectors.web import percent_policy
+from brain.connectors.web import percent_policy, robots_match_calc
+from brain.connectors.web.robots_match_calc import Patterns
 from brain.connectors.web.url_policy import MAX_URL_LENGTH, WebUrl
 from brain.core import connector_api
 
@@ -26,6 +32,7 @@ MAX_ROBOTS_BYTES = 512 * 1024
 MAX_ROBOTS_GROUPS = 1000
 MAX_ROBOTS_RULES = 20_000
 MAX_ROBOTS_SITEMAPS = 100
+MAX_ROBOTS_WILDCARD_CHARS = 32 * 1024
 _WHITESPACE = " \t\n\r\x0b\x0c"
 _TOKEN_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-")
 _DIGITS = frozenset("0123456789")
@@ -57,25 +64,6 @@ class Group:
     delay: float | None
 
 
-def _matches(pattern: str, target: str) -> bool:
-    anchored = pattern.endswith("$")
-    pieces = (pattern[:-1] if anchored else pattern).split("*")
-    first, last = pieces[0], pieces[-1]
-    if not target.startswith(first):
-        return False
-    if len(pieces) == 1:
-        return target == first if anchored else True
-    position = len(first)
-    for piece in pieces[1:-1]:
-        found = target.find(piece, position)
-        if found < 0:
-            return False
-        position = found + len(piece)
-    if anchored:
-        return target.endswith(last) and len(target) - len(last) >= position
-    return last == "" or target.find(last, position) >= 0
-
-
 @dataclass(frozen=True)
 class Rules:
     """The rules that apply to the crawler: allow and disallow patterns, and the crawl delay."""
@@ -85,6 +73,18 @@ class Rules:
     delay: float | None = None
     deny_all: bool = False
 
+    @functools.cached_property
+    def over_bound(self) -> bool:
+        """Whether the patterns are past ``MAX_ROBOTS_WILDCARD_CHARS``. Nothing is prepared for the
+        answer, and a caller must not ask ``allows`` for many addresses then."""
+        count = robots_match_calc.wildcard_characters
+        return count(self.allow) + count(self.disallow) > MAX_ROBOTS_WILDCARD_CHARS
+
+    @functools.cached_property
+    def _prepared(self) -> tuple[Patterns, Patterns]:
+        """Both sides, prepared at the first question."""
+        return Patterns(self.allow), Patterns(self.disallow)
+
     def allows(self, url: WebUrl) -> bool:
         if type(url) is not WebUrl:
             raise connector_api.InvalidValue("url must be a WebUrl")
@@ -93,9 +93,8 @@ class Rules:
         if url.path == "/robots.txt":
             return True
         target = url.path if url.query is None else f"{url.path}?{url.query}"
-        best_allow = max((len(p) for p in self.allow if _matches(p, target)), default=-1)
-        best_deny = max((len(p) for p in self.disallow if _matches(p, target)), default=-1)
-        return best_allow >= best_deny
+        allow, disallow = self._prepared
+        return allow.longest(target) >= disallow.longest(target)
 
 
 @dataclass(frozen=True)

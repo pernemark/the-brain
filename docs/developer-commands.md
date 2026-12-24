@@ -377,7 +377,7 @@ permission-only changes are observed by reconcile only.
 
 - **How large an SMB source may be.** With the default window of a day: about 20,000 files when a request takes about 5 ms, and at
   most 100,000 on the same network segment (well under 1 ms) and no more than five directories deep. These are starting points and
-  no bounds: they are half of what a day covered on a stand-in ("What a reconcile costs", issue #553). They err in both
+  no bounds: they are less than half of what a day covered on a stand-in ("What a reconcile costs"). They err in both
   directions. The machine was under load, which made them too low. The files had 9 bytes, which makes them too high: every
   reconcile reads the whole content of the share, up to `max_item_bytes` for each file, so add the time that takes. No real server
   was measured. Look at how long the first reconcile took (the source's runs) before you rely on them, and plan reconciles more
@@ -526,41 +526,48 @@ the error names the variable.
 `uv run pytest -s tests/connectors/files/test_cost.py` prints the requests (SMB) or system calls (local) per file and the wall
 time of a pass over 200 files, on both backends.
 
-**What a reconcile costs** (M12-52; measured on the Samba stand-in on one shared, loaded machine; not measured on a real
-server). **All figures are for files of 9 bytes.** A reconcile reads every file in `discover`, so real content costs more
-time, and a larger file may need more requests. `discover` is followed by one `permissions` call for each file, on a
-connection of its own. With `D` directories from the share root to the file's own (both counted), that is about
-`23 D + 49` requests a file plus the listings (101 at `D` = 2, 171 at `D` = 5, 232 at `D` = 7; 200 files). Elapsed time
-therefore follows the round trip to the server.
+**What a reconcile costs** (M12-52, M12-71; measured on the Samba stand-in on one shared, loaded machine; not measured on a
+real server). A reconcile reads every file in `discover`, then makes one `permissions` call for each file, on a connection of
+its own. With `D` directories from the share root to the file's own (both counted), that is about `13 D + 49` requests a file,
+12 for each directory of a group of at most 250 entries, and the listings of the directories. Before M12-71 `discover` checked
+the directories again for every file, and it was `23 D + 49`. Elapsed time follows the round trip to the server.
 
-Files a day's window (24 h, the default) covers, one reconcile after another, extrapolated from the elapsed time of each
-series **as measured under that load** (on the amendment of `docs/work/M12-52.md`, the fastest run is the better guess).
-Each figure errs in a known way: against the load the file counts are too low (a quiet machine covers more), and against
-real files they are too high and the request counts too low (every file is read, and a larger one costs more).
+| `D` | requests a file | before M12-71 | of them `permissions` |
+|---|---|---|---|
+| 2 | 82 | 101 | 45 |
+| 5 | 123 | 171 | 84 |
+| 7 | 166 | 232 | 110 |
 
-| added to each answer | `D` | files measured | runs | median run | fastest run |
+Files a day's window (24 h, the default) covers, one reconcile after another, extrapolated from the elapsed time of 200 files
+of 9 bytes **as measured under load** (the fastest run is the better guess). Against the load the file counts are too low (a
+quiet machine covers more). Against real files they are too high: the content has to be read as well. Against a larger share
+they are too high too: before M12-71, measured under load and not again since, a series of 1,000 files covered fewer files a
+day than one of 200 at the same `D`: 18 % fewer at `D` = 2 and 42 % at `D` = 7 without delay, 8 % at `D` = 7 with 5 ms (at
+`D` = 5 the runs differed too much to say).
+
+| added to each answer | `D` | runs | median run | fastest run | load, 4 cores |
 |---|---|---|---|---|---|
-| nothing (same host) | 2 | 200 | 5 | 650,000 | 775,000 |
-| nothing | 2 | 1,000 | 5 | 535,000 | 555,000 |
-| nothing | 5 | 200 | 5 | 508,000 | 543,000 |
-| nothing | 5 | 1,000 | 5 | (266,000) | (321,000) |
-| nothing | 7 | 200 | 5 | 357,000 | 404,000 |
-| nothing | 7 | 1,000 | 3 | 206,000 | 216,000 |
-| 5 ms | 2 | 200 | 5 | 89,000 | 95,000 |
-| 5 ms | 5 | 200 | 5 | 54,000 | 60,000 |
-| 5 ms | 7 | 200 | 3 | 48,000 | 51,000 |
-| 5 ms | 7 | 1,000 | 1 | 44,000 (the one run) | |
+| nothing (same host) | 2 | 3 | 798,000 | 886,000 | 6 to 8 |
+| nothing | 5 | 3 | (563,000) | (726,000) | 18 to 20 |
+| nothing | 7 | 3 | 371,000 | 374,000 | 10 to 11 |
+| 5 ms | 2 | 1 | 145,000 (the one run) | | 9 to 11 |
+| 5 ms | 5 | 3 | 94,000 | 100,000 | 5 to 12 |
+| 5 ms | 7 | 1 | 68,000 (the one run) | | 9 to 10 |
 
 In brackets: the slowest and fastest run of that series differ by more than a factor of 1.5, so its elapsed time does not
-decide. Without the load the 5 ms figures would be higher (computed, not measured: about 130,000, 80,000 and 60,000 for
-`D` = 2, 5 and 7), because a delayed answer also waited for a processor. Evidence older than the window hides an item, so
-each reconcile, and the pause before the next, must fit in the window: **a share of 100,000 files does not fit in half the
-window at 5 ms a request**, measured or computed.
+decide. Evidence older than the window hides an item, so each reconcile, and the pause before the next, must fit in the window:
+**a share of 100,000 files does not fit in half the window at 5 ms a request** in any series measured (`D` = 2, 5 and 7).
+
+The content (one run each, 200 files of 1 MiB, `D` = 5): 124 requests a file, since the 64 MiB of a group's files end it
+earlier. Without delay the requests on the files took 42 ms a file instead of 26, with 5 ms 269 instead of 273: on the same
+host reading costs little beside the requests. This does not cover larger files: one read asks for at most 1 MiB, so each
+further MiB is one more request beside `13 D + 49`, and more where the server allows only smaller reads. A real network adds
+the time to carry the bytes, which was not measured.
 
 ```bash
 # the SMB and PostgreSQL stand-ins (BRAIN_TEST_SMB_*, BRAIN_TEST_DATABASE_URL); hours for the whole matrix
 MEASURE_SIZES=200 MEASURE_DEPTHS=3 MEASURE_DELAYS_MS=0,5 MEASURE_RUNS=5 \
-  uv run pytest -s tests/connectors/files/measure_reconcile.py   # not collected by CI
+  uv run pytest -s tests/connectors/files/measure_reconcile.py   # not collected by CI; MEASURE_FILE_BYTES=1048576 for content
 ```
 
 ## Git mirror store
@@ -1332,8 +1339,9 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `PUT /api/sources/{id}` | Replaces the settings and both schedules; the switch stays |
 | `PUT /api/sources/{id}/credentials/{field}` | Stores a credential that the settings name as `console:<field>` |
 | `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
-| `POST /api/sources/{id}/test` | One dry run, at most 135 seconds; one at a time in the process, another one is 503 |
-| `POST /api/sources/{id}/enable`, `/disable` | The switch; repeating is no error |
+| `POST /api/sources/{id}/test` | One dry run of the settings with the given `expected_digest`, else 409 `changed`; at most 135 seconds; one at a time in the process, another one is 503 |
+| `POST /api/sources/{id}/enable` | Switches on the settings with the given `expected_digest`, else 409 `changed`; repeating is no error |
+| `POST /api/sources/{id}/disable` | Switches off, whatever the settings are now; repeating is no error |
 | `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
 | `DELETE /api/sources/{id}` | Removes the source for good, then its credential files |
 
@@ -1482,10 +1490,37 @@ same.
   nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
 - **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the
   reconcile with nothing deleted and no known page asked.
-- **Until M12-77** give a worker with large web sources `BRAIN_WORKER_CONCURRENCY` 1 (the default): several such reconciles at once can cost
-  one its lease. And add no site whose content you do not control: its robots.txt can hold up the worker for minutes.
 - **Upgrade:** up to M12-53 a reconcile deleted the pages that a cut pass did not reach. They come back by themselves, as the same items,
   with the first sync or reconcile that reaches them. A page that no pass reaches does not: raise `max_pages` or `max_depth`, or add a seed.
+
+### A robots.txt over the bound (M12-77)
+
+What it costs to check one address grows with the rules of the site's robots.txt that have a `*` before their end, such as `/*?print=` or
+`/*.pdf$`. Those that apply to the crawler may have 32,768 characters together. That is about 1,300 rules of 25 characters. There is no
+setting for it.
+
+- **What counts:** every character of such a rule but the `*`, also a final `$`. A letter outside ASCII counts six or more, since it is
+  `%C3%A9` in the form that is compared; a rule with 25 such letters is 150 characters, and about 200 of them reach the bound. Each rule
+  counts once for `Allow` and once for `Disallow`. **What does not count:** rules without a `*`, or with one only at their end
+  (`/private/`, `/private/*`, `/page$`), repeated rules, and groups for other crawlers.
+- **Past the bound the host is closed,** as if its robots.txt could not be read: no page of it is asked for, whatever its rules allow, and
+  its `Sitemap` lines are not read. The worker logs one warning for each pass, `web robots rules over the bound`, with the source id and the
+  number of hosts (`count`; two ports or schemes of one host count twice). It names no address: look at the robots.txt of each host of the
+  source.
+- **Nothing is deleted.** Every reconcile that meets a seed, a link or a sitemap entry on that host ends as failed (`CrawlIncomplete`), also
+  for the other hosts of the source. The pages that are indexed stay visible until their permission evidence runs out
+  (the freshness window, a day by default), and are hidden then. They come back by themselves once the rules can be used again.
+- **The remedy is the site's:** fewer rules with a `*`, or a group for the crawler's own name with only the rules it needs. If the site is
+  not yours to change, leave that host out of the scope: the next reconcile that ends then deletes its indexed pages.
+- **What a costly site takes from the worker's other jobs.** A site within the bound can still make each address cost some milliseconds,
+  and a page can link 5,000 of them: up to about 25 seconds of CPU for such a page, and days for a source of thousands of them. No job loses
+  its lease by that, but each wait of the worker's other jobs can last 50 ms longer, so they are much slower as long as such a pass runs: a
+  sync of 100 short pages that takes 6 seconds alone took 25 to 150 beside one and up to 8 minutes beside three (one CPU, as in
+  Compose). These waits add up over the passes that run at once, so a large download or a new connection of another job can pass its time
+  limit (`BRAIN_FETCH_TOTAL_TIMEOUT_SECONDS`, `BRAIN_DATABASE_CONNECT_TIMEOUT`) and is tried again later. With the default
+  `BRAIN_WORKER_CONCURRENCY` of 1, two such passes can take both runners, and then the other jobs wait until one has ended ("Runners and the
+  pool"). The remedies are a lower `max_pages`, a narrower scope, or disabling the source.
+- **Upgrade:** a site that was read up to M12-77 and is past the bound is closed from then on. Look for the warning after the first sync.
 
 ## Retiring a collection
 

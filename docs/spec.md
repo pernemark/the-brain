@@ -155,3 +155,21 @@ The owner decided on 2026-12-24 that The Brain has an MCP server and that everyt
 **Section 6, addition to the row M13:** the work of part two is the operator MCP server, requests that a person confirms, and the process that carries out the purge on request. Part two is done when, in the development stack, an MCP client adds a source, asks for its credential, approval, test and switching on, which a person confirms in the console, sees its sync and its gaps, and asks for its removal, which a person confirms; a client that follows hostile text cannot do any action that needs a person; the credential of a caller and that of the operator MCP server open nothing of each other's; no source name or count of the operator tools reaches a caller; and the parity test names no open entry.
 
 The design is ADR 0005.
+
+### 2026-12-24: evidence for several items in one call
+
+Taken by the Architect. The sections above stand; this amendment adds to them.
+
+**Section 5, the connector interface, one optional call:**
+
+- `permissions_of(source, item_refs)`: for several items at once what `permissions` gives for one, that is, for each item its effective permission as normalised principals and the time at which this was read.
+
+What follows from it, and what stays:
+
+- **D2.** The four calls of section 5 stay the interface that every source implements. The fifth is an optional speed-up. A connector without it is asked item by item with `permissions`, and nothing else differs. Adding a source type still never changes the core.
+- **Who sees what.** Nobody sees an item because a connector has the call, and with a connector that passes the kit nobody loses one. It gathers evidence and decides nothing. Each answer counts for the item it names alone. An item without a usable answer counts as one whose permission could not be read, so nobody sees it (D5). When the whole call fails, none of its answers counts and each item is asked by itself.
+- **A rate limit of the source is the one exception.** The answers read before it count. An item without one is not reached: it is not marked as unread, keeps the evidence it has with that evidence's own time (D5), and is asked in a later run. The four calls still give no partial result there.
+- **The contract test kit** holds both ways to the same answers.
+- No component, external service, dependency or setting is added.
+
+The reason is cost: over SMB most requests for one file's permission are about its directories, which many files share (issue #553). The design is in `docs/work/M12-72.md`.

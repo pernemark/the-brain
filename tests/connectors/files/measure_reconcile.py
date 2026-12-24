@@ -9,9 +9,10 @@ printed, never asserted. Prints counts and times only, no path, account or share
 
 ``MEASURE_SIZES`` (200,1000), ``MEASURE_DEPTHS`` (0,3,5: the directory levels below
 ``share_path``; 0 is one directory, else 20 directories of files), ``MEASURE_DELAYS_MS`` (0,5),
-``MEASURE_RUNS`` (5; one number, or one for each delay). With ``MEASURE_LOCK`` set to a path, the
-timed runs without delay hold an exclusive ``flock`` of that file, so measurements on one machine
-take turns.
+``MEASURE_RUNS`` (5; one number, or one for each delay), ``MEASURE_FILE_BYTES`` (9: the size of
+each file, whose content a reconcile reads; ``docs/work/M12-71.md`` criterion 9). With
+``MEASURE_LOCK`` set to a path, the timed runs without delay hold an exclusive ``flock`` of that
+file, so measurements on one machine take turns.
 """
 
 from __future__ import annotations
@@ -83,8 +84,10 @@ def _tree(root: Path, files: int, depth: int) -> None:
         leaves = [f"{leaf}d{index}/" for leaf in leaves for index in range(width)]
         for leaf in leaves:
             writer.directory(leaf)
+    (size,) = _numbers("MEASURE_FILE_BYTES", "9")
+    content = (b"synthetic" * (size // 9 + 1))[:size]
     for number in range(files):
-        writer.file(f"{leaves[number % len(leaves)]}f{number}", b"synthetic")
+        writer.file(f"{leaves[number % len(leaves)]}f{number}", content)
     support.settle()
 
 
