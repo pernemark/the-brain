@@ -21,7 +21,8 @@ Pure rules:
 
 - ``host_policy``: host and port normal form (IDNA 2003 through the standard library).
 - ``percent_policy``: percent escapes and the characters a path or query may hold.
-- ``path_policy``: path normal form and RFC 3986 dot-segment removal.
+- ``path_policy``: path normal form, RFC 3986 dot-segment removal and the reading of a path that
+  exclude rules compare.
 - ``query_policy``: query normal form, dropped parameters and optional sorting.
 - ``reference_policy``: splitting a reference and resolving it against a base (RFC 3986 5.2.2).
 - ``url_policy``: ``normalise``, the one entry point that turns text into a ``WebUrl``.
