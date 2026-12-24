@@ -95,7 +95,7 @@ ignore = [
   "tests/connectors/github/test_rate_limited.py",
 ]
 
-# The other connectors without the web memory tests and one SMB file.
+# The other connectors without the web memory tests and three SMB files.
 [[shard]]
 slug = "conn"
 paths = [
@@ -105,6 +105,8 @@ paths = [
   "tests/connectors/web",
 ]
 ignore = [
+  "tests/connectors/files/test_smb_busy.py",
+  "tests/connectors/files/test_smb_busy_engine.py",
   "tests/connectors/files/test_smb_group_same.py",
   "tests/connectors/web/test_pass_memory.py",
 ]
@@ -217,11 +219,15 @@ paths = [
   "tests/operations/test_purge_stopped.py",
 ]
 
-# The operator operations without two purge files (about 355 to 525 s). A new file of operations
-# lands here.
+# The operator operations without two purge files (about 355 to 525 s), and two SMB files. A new file
+# of operations lands here.
 [[shard]]
 slug = "oper"
-paths = ["tests/operations"]
+paths = [
+  "tests/operations",
+  "tests/connectors/files/test_smb_busy.py",
+  "tests/connectors/files/test_smb_busy_engine.py",
+]
 ignore = [
   "tests/operations/test_purge_races.py",
   "tests/operations/test_purge_stopped.py",
