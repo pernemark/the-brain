@@ -117,7 +117,8 @@ async def test_a_table_that_cannot_be_read_is_one_answer_whatever_is_indexed() -
         connections = world.factory
 
         async def answers() -> list[Any]:
-            return list(await asyncio.gather(*[surface.ask(run, QUERY) for run in runs]))
+            """One after the other: each has the whole bound, also on a busy machine."""
+            return [await surface.ask(run, QUERY) for run in runs]
 
         before = await answers()
         assert [answer.status for answer in before] == [200] * 4
@@ -138,7 +139,7 @@ async def test_a_table_that_cannot_be_read_is_one_answer_whatever_is_indexed() -
         for table in TABLES:
             async with await psycopg.AsyncConnection.connect(url) as holder:
                 await holder.execute(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE".encode())
-                held = await answers()
+                held = list(await asyncio.gather(*[surface.ask(run, QUERY) for run in runs]))
                 await holder.rollback()
             assert (held[0].status, held[0].body) == (503, UNAVAILABLE_BODY), table
             assert held == [held[0]] * 4, table
