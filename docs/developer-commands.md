@@ -446,8 +446,8 @@ setup brain_index brain-worker worker/search_password
 setup brain_search brain-api api/search_password
 ```
 
-Then set `BRAIN_SEARCH_USERNAME` of the worker, and of the commands that use `brain_index`, to `brain-worker` and of the API to `brain-api`, and give each process its own
-`search_password`. Check that each user has its one role: `GET /_plugins/_security/authinfo` as that user. A cluster that maps a role
+Then set `BRAIN_SEARCH_USERNAME` of the worker, and of the commands that use `brain_index`, to `brain-worker` and of the API to
+`brain-api`, and give each process its own `search_password`. Check that each user has its one role: `GET /_plugins/_security/authinfo` as that user. A cluster that maps a role
 to every user (`"users": ["*"]`) adds that role's permissions to these.
 
 What the roles still allow:
@@ -465,7 +465,6 @@ What the roles still allow:
   another index gives both users that index.
 - `brain_search` can read all content of the platform's index, whoever may see it. The platform decides permission, never
   OpenSearch, so this credential belongs in the API's process only.
-
 - Either user can open scroll contexts (`_search?scroll=`), which `indices:data/read/search` includes, but not close them. Enough of
   them reach the node's limit (`search.max_open_scroll_context`, 500 by default), and then no user of the node can open a scroll until they
   expire. A lower `search.max_keep_alive` makes them expire sooner. The platform itself uses no scroll.
