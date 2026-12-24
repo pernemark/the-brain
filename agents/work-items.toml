@@ -2100,7 +2100,7 @@ issue = 598
 lane = "core"
 depends = ["M12-62"]
 security_critical = true
-title = "fix(core): a secrets volume that hangs fails one job and does not stop the process"
+title = "fix(core): a secrets volume that hangs does not stop the process"
 
 # Low priority.
 [[item]]
