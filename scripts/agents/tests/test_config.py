@@ -152,7 +152,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M12-59 (rule (a), as M12-55), M12-57 (when a lock that guards a stored credential ends), M12-62 (rule (b):
 # which stored credential a job reads) and M12-63 (rule (b): what is stored after a lock is lost) were added
 # flagged the same day. M12-56 (when a run ends, as M10-13), M12-58,
-# M12-60, M12-61 and M08-25 are not flagged.
+# M12-60, M12-61, M12-64 (how a connection goes back to the pool) and M08-25 are not flagged.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).

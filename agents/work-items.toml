@@ -2032,6 +2032,14 @@ depends = []
 security_critical = true
 title = "test(core): what a lock holder still writes after its database session has ended"
 
+# A process whose pool has lost its last connection answers nothing until it is started again.
+[[item]]
+key = "M12-64"
+issue = 592
+lane = "core"
+depends = ["M12-56"]
+title = "fix(core): a connection given back during a cancellation is not lost to the pool"
+
 # Rule (b): which stored credential a job reads.
 [[item]]
 key = "M12-62"
