@@ -916,7 +916,7 @@ curl -fsS localhost:8000/healthz  # the read API's own /healthz and /readyz; no 
 A process of its own over the read API: it builds the API's app, does not serve it, and turns each tool call into one request to
 it inside the process. It takes the API's settings and secret files, all of them, and its image is the same. Its database
 user is a member of `brain_api`, as the API's ("Database roles"). It opens a pool, engine clients and limits of its own, so a client has the rate limits, searches and reads of
-both processes. **Memory:** like the API it needs 512 MiB (measured: about 126 MiB idle and at most 204 with two reads at the bound at a time;
+both processes. **Memory:** like the API it needs 512 MiB (measured: about 126 MiB idle and at most 207 with two reads at the bounds at a time;
 the rest is room for searches over many files, `docs/work/M12-37.md`, amendment, point 8).
 
 **In the Compose stack** the service is `mcp`, `brain` with another command on `http://127.0.0.1:8001/mcp`. It has a profile of its

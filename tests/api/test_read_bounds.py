@@ -213,7 +213,8 @@ async def test_an_item_out_of_sight_is_one_404_whatever_its_size(
 # ---- 4: the memory -------------------------------------------------------------------------------
 
 # MiB over the idle process. Measured: 77 for both, 70 for the document, 11 for the text. The limits
-# are a quarter over that, and 5 MiB over it for the text.
+# are a quarter over that, and 5 MiB over it for the text. The 96 here is a quarter over the 77, not
+# the 96 by which the work file chooses a bound: that one is for the whole process in the image.
 PAIR, ALONE, TEXT = 96, 88, 16
 
 
