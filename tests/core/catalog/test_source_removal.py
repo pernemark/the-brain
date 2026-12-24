@@ -109,7 +109,7 @@ async def test_remove_disables_marks_and_unbinds_and_keeps_the_rest(aconn: AConn
     assert stored.removed_at is not None
     assert stored.removed_at == stored.updated_at > source.updated_at
     assert stored == await sources.get_by_name(aconn, source.name)  # an operator can see it
-    assert source.id not in {each.id for each in await sources.list_enabled(aconn)}
+    assert source.id not in {each.id for each in await sources.list_scheduled(aconn)}
     assert await state(aconn, other.id) == LIVE
     assert await kept(aconn, other.id) == untouched
 
