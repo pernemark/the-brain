@@ -75,6 +75,7 @@ REASON_OF: Mapping[str, str | None] = MappingProxyType(
 DELETIONS = frozenset({"duplicate", "noindex", "redirected", "gone", "denied"})
 GONE = frozenset({"noindex", "redirected", "gone"})
 READABLE = frozenset({"item", "duplicate"})
+FAILURES = frozenset({"failed", "unavailable"})
 TOO_LARGE = "too_large"
 HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 _KNOWN_DIRECTIVES_WITH_VALUE = frozenset(

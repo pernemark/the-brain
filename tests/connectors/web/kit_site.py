@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 
 from brain.connectors.web.connector import WebConnector
 from brain.core import connector_api
+from brain.core.connector_known import no_known_items
 from brain.testing.connector_contract import Scenario, Step
 
 from .crawl_support import HTML, SITE, Page, Web, html, redirect, status, web
@@ -190,7 +191,8 @@ def scenario(site: KitSite, *, snapshot: bool = True, duplicates: bool = False) 
         ),
     ]
     seed = ["/", *(f"/{name}" for name in NAMES)]
-    return Scenario(site.w.source, with_public_evidence(steps, seed), snapshot=snapshot)
+    source = replace(site.w.source, known=no_known_items())  # the kit brings its own view
+    return Scenario(source, with_public_evidence(steps, seed), snapshot=snapshot)
 
 
 def with_public_evidence(steps: list[Step], first_pages: list[str]) -> list[Step]:

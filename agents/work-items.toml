@@ -950,6 +950,15 @@ lane = "extraction"
 depends = ["M07-5", "M07-7", "M10-4"]
 title = "perf(extraction): decoding a stored document holds it once"
 
+# From the Architect ruling on M10-14 (issue #540): ordinary files stay over any bound that holds in
+# memory. Its work file is written after M10-14 has merged.
+[[item]]
+key = "M07-13"
+issue = 613
+lane = "extraction"
+depends = ["M07-12", "M10-14"]
+title = "feat(extraction): a stored document that is read in parts"
+
 # ---- M08 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1452,6 +1461,15 @@ lane = "api"
 depends = ["M10-4", "M07-12", "M10-8", "M12-56"]
 security_critical = true
 title = "feat(api): read items over 1 MiB of stored text"
+
+# Rule (a), as M10-14. Its work file is written after M07-13 has merged.
+[[item]]
+key = "M10-15"
+issue = 614
+lane = "api"
+depends = ["M10-14", "M07-13"]
+security_critical = true
+title = "feat(api): read a page or a range of a large document in parts"
 
 # ---- M11 -------------------------------------------------------------------------------
 
@@ -1973,6 +1991,35 @@ lane = "connector/files"
 depends = ["M12-43", "M12-49"]
 title = "test(connector/files): what an SMB reconcile costs for each file"
 
+# The remedy, in three steps. Rules (a) and (c): one check of the directories above
+# a file serves a group of files.
+[[item]]
+key = "M12-71"
+issue = 617
+lane = "connector/files"
+depends = ["M12-52"]
+security_critical = true
+title = "perf(connector/files): a reconcile reads the directories of a share once for each group"
+
+# Rule (a): the evidence of several items in one call. The contract first, in its own
+# pull request. The work file follows from the figures of M12-71.
+[[item]]
+key = "M12-72"
+issue = 618
+lane = "core"
+depends = ["M12-71"]
+security_critical = true
+title = "feat(core): evidence for several items in one contract call"
+
+# Rules (a) and (c), as M12-71.
+[[item]]
+key = "M12-73"
+issue = 619
+lane = "connector/files"
+depends = ["M12-72"]
+security_critical = true
+title = "perf(connector/files): the rights of many files on one connection"
+
 # Rule (a): whether a page that a pass did not see stays visible. Early (live pages
 # are deleted): the same lane as M12-47, directly after it.
 [[item]]
@@ -2112,6 +2159,14 @@ depends = ["M12-62"]
 security_critical = true
 title = "fix(core): a secrets volume that hangs does not stop the process"
 
+# Low priority. From the measurements of M12-69.
+[[item]]
+key = "M12-70"
+issue = 612
+lane = "core"
+depends = ["M12-69"]
+title = "perf(core): a reconcile reads the state of a large source in pieces"
+
 # Low priority.
 [[item]]
 key = "M12-67"
@@ -2119,6 +2174,14 @@ issue = 599
 lane = "references"
 depends = ["M12-42"]
 title = "fix(references): unquoted links and numeric character references in links"
+
+# Low priority.
+[[item]]
+key = "M12-74"
+issue = 620
+lane = "references"
+depends = ["M12-67"]
+title = "fix(references): a decoded character reference does not open a link"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 

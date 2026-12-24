@@ -194,10 +194,11 @@ async def test_only_repositories_that_are_all_readable_are_asked(code: CodeWorld
     listed = {name: await code.newest(source, repo) or "" for repo, name in names}
     tapped = c.scripted(listed=listed)
     assert await code.find("needle", source, transport=tapped) == EMPTY
+    assert [done.request["Q"] for done in tapped.of("/api/list")] == [f"r:^({mine})$"]
     assert asked(tapped) == [f"r:^({mine})$ (branch:{listed[mine]})"]
     tapped = c.scripted(listed={none: listed[none], part: listed[part]})
     assert await code.find("needle", source, transport=tapped) == EMPTY
-    assert [done.path for done in tapped.exchanges] == ["/api/list"]
+    assert [done.request["Q"] for done in tapped.exchanges] == [f"r:^({mine})$"]
 
 
 async def test_a_snapshot_without_a_whole_manifest_is_not_asked(code: CodeWorld) -> None:
@@ -224,7 +225,7 @@ async def test_a_snapshot_without_a_whole_manifest_is_not_asked(code: CodeWorld)
     assert await code.rows("SELECT path FROM code_index_files") == [("a",)]
     tapped = c.scripted(listed={name: snapshot})
     assert await code.find("needle", source, transport=tapped) == EMPTY
-    assert asked(tapped) == []
+    assert tapped.exchanges == []
 
 
 async def test_the_manifest_is_that_of_the_served_snapshot(code: CodeWorld) -> None:

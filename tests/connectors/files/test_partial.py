@@ -288,3 +288,39 @@ async def test_the_last_visited_directory_moves_behind_the_walk(
     partial, seen = await _rest(src, batch.next_checkpoint)
     assert not partial
     assert seen == {"e"}
+
+
+@PAGES
+async def test_a_directory_behind_the_place_to_resume_goes_between_listing_and_use(
+    root: Path, monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    """Not on the way, though the cursor is deeper than it: not partial."""
+    src, checkpoint = await _stopped(root, size)
+    write(root, "x/inner", b"inner")
+    Seam(monkeypatch).before_list[("x",)] = lambda: shutil.rmtree(root / "x")
+    assert not (await _rest(src, checkpoint))[0]
+
+
+# --- the flag is not taken back by what the same walk sees later --------------------------------
+
+
+@PAGES
+async def test_a_path_too_long_before_the_last_visited_file_is_gone(
+    root: Path, monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    src, checkpoint = await _stopped(root, size)
+    write(root, "abcdefghij", b"too long")  # before ``d``: seen before the cursor's directory
+    monkeypatch.setattr(walk, "MAX_PATH_CHARS", 5)
+    (root / f"d/f{size - 1}").unlink()
+    assert (await support.changes(src, checkpoint, guard=False)).partial
+
+
+async def test_a_directory_over_the_limit_before_one_that_goes(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    small_directories(monkeypatch)
+    (root / "a-big").mkdir()
+    fill(root / "a-big")
+    write(root, "x/inner", b"inner")
+    Seam(monkeypatch).before_list[("x",)] = lambda: shutil.rmtree(root / "x")
+    assert (await support.changes(support.source(root), None, guard=False)).partial

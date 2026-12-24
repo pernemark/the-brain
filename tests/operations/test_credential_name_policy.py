@@ -1,4 +1,4 @@
-"""Which names of a secret look like a credential, pure (M12-40 criteria 1 and 2)."""
+"""Which names of a secret look like a credential, pure (M12-40 criteria 1 and 2, M12-54)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ import pytest
 
 from brain.core.secret_names_policy import is_secret_name
 from brain.core.source_secret_names_policy import is_field, source_secret_name
+from brain.operations.console_settings_policy import CONSOLE_PREFIX, stored_name
 from brain.operations.credential_name_policy import credential_refusal, looks_like_credential
+from brain.operations.onboard_source import Refused
 from tests.operations.credential_samples import (
     BASE64URL,
     FIELD_TOKEN,
@@ -35,7 +37,17 @@ NAMES = [
     "github_app_private_key",
     "TEAM_WIKI_TOKEN",
     WORDS_63,
+    "sso.internal.wiki_2",  # 16 or more characters unless it is split at each `.`
 ]
+# Synthetic tokens of a made-up prefix or ending and a UUID (M12-54). No part of one is long.
+UUID_WITHIN = {
+    "behind a prefix": f"pat-xx1-{UUID_NAME}",
+    "before an ending": f"{UUID_NAME}-token",
+    "between both": f"pat-xx1-{UUID_NAME}-token",
+    "joined with _": f"pat_{UUID_NAME}_token",
+    "joined with .": f"pat.{UUID_NAME}.token",
+    "in upper case": f"PAT-XX1-{UUID_NAME.upper()}-TOKEN",
+}
 # Each limit at its value and one beside it.
 REFUSED = {
     "a part of 16 with a digit": "a" * 15 + "1",
@@ -65,6 +77,14 @@ ACCEPTED = {
     "a UUID that lacks a digit": UUID_NAME[:-1],
     "a UUID with one digit more": UUID_NAME + "0",
     "a UUID with another letter": UUID_NAME.replace("f", "g"),
+    # Five groups that are no UUID, since a letter or a digit stands directly beside them.
+    "a letter before a UUID": f"x{UUID_NAME}",
+    "a hexadecimal letter before a UUID": f"a{UUID_NAME}",
+    "a digit before a UUID": f"pat-1{UUID_NAME}",
+    "an upper-case letter before a UUID": f"X{UUID_NAME.upper()}",
+    "a letter after a UUID": f"{UUID_NAME}x",
+    "a digit after a UUID": f"{UUID_NAME}1-token",
+    "an upper-case letter after a UUID": f"{UUID_NAME.upper()}X",
 }
 
 
@@ -91,6 +111,30 @@ def test_each_limit_at_its_value_and_beside_it() -> None:
     assert [
         name for name in (*REFUSED.values(), *ACCEPTED.values()) if not is_secret_name(name)
     ] == []
+
+
+@pytest.mark.parametrize("where", UUID_WITHIN)
+def test_a_uuid_anywhere_in_the_name_is_refused(where: str) -> None:
+    name = UUID_WITHIN[where]
+    assert is_secret_name(name)  # the control: the catalog takes it for a name
+    assert looks_like_credential(name)
+    # Under `console:` it is refused before this rule: a field has no `-`.
+    assert not is_field(name)
+    with pytest.raises(Refused):
+        stored_name(CONSOLE_PREFIX + name, SOURCE, WHERE)
+
+
+def test_every_random_uuid_behind_a_prefix_is_refused() -> None:
+    rng = random.Random(SEED)
+    names = [
+        f"{text(rng, LOWER_DIGITS, rng.randint(1, 12))}{rng.choice('-_.')}"
+        f"{UUID(int=rng.getrandbits(128), version=4)}"
+        for _ in range(5_000)
+    ]
+    refused = sum(looks_like_credential(name) for name in names)
+    print(f"a prefix and a UUID: {refused} of {len(names)} names are refused")
+    assert all(is_secret_name(name) for name in names)
+    assert refused == len(names)
 
 
 def test_of_an_own_name_the_field_alone_is_judged() -> None:
