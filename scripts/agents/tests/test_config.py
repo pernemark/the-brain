@@ -117,7 +117,8 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # permission evidence and which repositories stay visible), M08-16 (the set-based visibility read)
 # and M12-20 (when a failed read replaces evidence). M08-14, M08-15 and M13-11 are not.
 # M12-6 was flagged the same day by its prepare (docs/work/M12-6.md), rule (a): it writes the deletion
-# mark and the evidence of retired items (docs/work/M12-12.md, decision 6).
+# mark and the evidence of retired items (docs/work/M12-12.md, decision 6). M12-29, its blob part, split off on
+# 2026-12-24, writes neither and is not flagged.
 # On 2026-12-23 their prepare flagged M12-3 (rule (a): an unfiltered read for operators only) and M12-19
 # (rule (b): the readiness check sends the OpenSearch password). Added flagged, rule (b): M08-17 and
 # M08-18 (the Compose stack's OpenSearch credential, and the role of the platform's user). M12-21 is not
@@ -130,6 +131,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # (rule (d): both change M09-11's leak suite). M10-12, M10-13, M12-24 and M12-27 are not flagged.
 # M12-25, the engine half of M12-20, was split off the same day and keeps its flag, rule (a).
 # M12-26 was added flagged the same day, rule (a), as M12-22; M08-19 is not flagged.
+# M12-28 was added flagged on 2026-12-24 from the PR #469 Security review, rule (a): which evidence is current.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).
@@ -143,7 +145,7 @@ SECURITY_CRITICAL_FROM_M04 = {
     "M05-19", "M05-20", "M05-21", "M05-22", "M05-23", "M06-1", "M06-2", "M06-5", "M06-6", "M06-9", "M06-10", "M07-5", "M08-2", "M08-4", "M08-5", "M08-7",
     "M08-10", "M08-11", "M08-16", "M08-17", "M08-18", "M09-10", "M09-11", "M09-14", "M09-15", "M09-16", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M12-1", "M12-3", "M12-6", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
-    "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
+    "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M12-28", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
     "M13-12", "M13-13",
 }
 
