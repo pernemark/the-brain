@@ -159,6 +159,8 @@ class Settings(
     job_retention_dead_seconds: Count = Field(default=2_592_000, ge=86_400, le=315_360_000)
     sync_run_stale_grace_seconds: Count = Field(default=300, ge=0, le=86_400)
     maintenance_interval_seconds: Seconds = Field(default=300.0, ge=10, le=86_400)
+    # The purge's window (M12-6, one day to 3650). Unset: no policy, so nothing is ever purged.
+    purge_retention_seconds: Count | None = Field(default=None, ge=86_400, le=315_360_000)
 
     # The Apache Tika server of the extraction fallback (M07-4, `BRAIN_TIKA_ENDPOINT`): a base URL
     # without credentials, query or fragment. Unset: there is no Tika adapter.

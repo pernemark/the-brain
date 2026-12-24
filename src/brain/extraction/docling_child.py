@@ -3,8 +3,8 @@
 Run as ``python -P -s -m brain.extraction.docling_child <essence>``: the content on stdin, one JSON
 answer (``docling_wire``) on stdout. Before Docling is imported the process confines itself
 (``docling_sandbox``): resource limits and no connections. The connection guard is at the Python
-level only and is defence in depth, not a network boundary. No other module imports Docling or
-its format libraries.
+level only and is defence in depth, not a network boundary. Only this module and ``docling_word``,
+which it alone imports, import Docling or its format libraries.
 
 No picture is decoded: the output holds nothing of one, so Pillow's ``Image.open`` is replaced
 with one that refuses every image, and no image decoder reads the content.
@@ -14,7 +14,8 @@ footnotes, comments, hidden text and pictures are not body content and are left 
 the *n*-th of the slide list, hidden slides and hidden shapes included, with its speaker notes.
 A sheet element is a table region Docling found (or the section label it split off one), with the
 cell range Docling gives as its position; values are the cached ones as Excel displays them.
-Merged cells are repeated in each row and column they span.
+Merged cells are repeated in each row and column they span. A Word table Docling cannot read is
+a part failure.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from typing import Any, NoReturn
 
 from brain.extraction.anchor_calc import SectionNumbering, anchor_text
 from brain.extraction.anchors import MAX_SLIDE, SectionAnchor, SheetAnchor, SlideAnchor
-from brain.extraction.docling_blocks_calc import Block, Lost, bounded
+from brain.extraction.docling_blocks_calc import Block, Lost, bounded, lost_table
 from brain.extraction.docling_sandbox import confine, memory_exhausted
 from brain.extraction.docling_wire import (
     DOCX,
@@ -88,6 +89,8 @@ def _convert(essence: str, content: bytes) -> Any:
         WordFormatOption,
     )
 
+    from brain.extraction.docling_word import MarkingWordBackend
+
     _refuse_images()
     shut = {"enable_remote_fetch": False, "enable_local_fetch": False}
     word = MsWordBackendOptions.model_validate(shut)
@@ -96,7 +99,7 @@ def _convert(essence: str, content: bytes) -> Any:
     converter = DocumentConverter(
         allowed_formats=[InputFormat.DOCX, InputFormat.PPTX, InputFormat.XLSX],
         format_options={
-            InputFormat.DOCX: WordFormatOption(backend_options=word),
+            InputFormat.DOCX: WordFormatOption(backend=MarkingWordBackend, backend_options=word),
             InputFormat.PPTX: PowerpointFormatOption(backend_options=powerpoint),
             InputFormat.XLSX: ExcelFormatOption(backend_options=excel),
         },
@@ -114,8 +117,9 @@ def _convert(essence: str, content: bytes) -> Any:
 
 
 def _walk(document: Any, node: Any, group: Any, pictures: bool) -> Iterator[tuple[Any, Any, str]]:
-    """``(item, enclosing named group, text)`` in document order. A table gives no children (its
-    cells hold their text), the runs of an inline group are one text, comments are skipped."""
+    """``(item, enclosing named group, text)`` in document order. A table gives no children but
+    the marks of tables lost in its cells, the runs of an inline group are one text, comments are
+    skipped."""
     from docling_core.types.doc.items.group import GroupItem, InlineGroup
     from docling_core.types.doc.items.picture.picture import PictureItem
     from docling_core.types.doc.items.table.table import TableItem
@@ -128,7 +132,7 @@ def _walk(document: Any, node: Any, group: Any, pictures: bool) -> Iterator[tupl
             if runs:
                 yield runs[0][0], group, "".join(text for _, _, text in runs)
             continue
-        if isinstance(item, GroupItem):
+        if isinstance(item, GroupItem) and not lost_table(item):
             if item.label != GroupLabel.COMMENT_SECTION:
                 named = item.label in (GroupLabel.SHEET, GroupLabel.CHAPTER)
                 yield from _walk(document, item, item if named else group, pictures)
@@ -137,8 +141,10 @@ def _walk(document: Any, node: Any, group: Any, pictures: bool) -> Iterator[tupl
             continue
         if not isinstance(item, PictureItem):
             yield item, group, getattr(item, "text", "")
-        if not isinstance(item, TableItem):
-            yield from _walk(document, item, group, pictures)
+        below = _walk(document, item, group, pictures)
+        if isinstance(item, TableItem):  # its cells hold their text
+            below = (found for found in below if lost_table(found[0]))
+        yield from below
 
 
 def _rows(table: Any) -> tuple[tuple[str, ...], ...] | None:
@@ -165,7 +171,9 @@ def _word(document: Any) -> Iterator[Block | Lost]:
                 level = min(max(item.level, 1), MAX_HEADING_LEVEL)
             section = anchor_text(SectionAnchor(numbering.path(level)))
         anchor = section or anchor_text(PREAMBLE)
-        if isinstance(item, TableItem):
+        if (reason := lost_table(item)) is not None:
+            yield Lost(anchor, reason)
+        elif isinstance(item, TableItem):
             rows = _rows(item)
             if rows is None:
                 yield Lost(anchor, "too_large")

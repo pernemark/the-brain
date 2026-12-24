@@ -23,6 +23,7 @@ STORE_MODULES = (
     "store.py",
     "store_rows.py",
     "store_reads.py",
+    "store_purge.py",
 )
 TRAVERSAL_MODULES = ("traversal.py", "graph_calc.py", "related_types.py")
 INFERENCE_MODULES = (

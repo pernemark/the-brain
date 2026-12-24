@@ -50,6 +50,7 @@ IO_ALLOWED: dict[str, tuple[str, ...]] = {
     "tika_extractor.py": ("httpx", "logging", "brain.core.library_logs.quiet_library_logs"),
     # M07-5: the child that parses Office files, and the limits it puts on itself.
     "docling_child.py": ("os", "io", "docling", "docling_core", "PIL"),
+    "docling_word.py": ("docling", "docling_core"),  # M07-11: the child's Word backend
     "docling_extractor.py": ("os", "signal"),  # to kill the child's process group
     "docling_sandbox.py": ("os", "socket"),
     "records.py": (
@@ -385,5 +386,5 @@ def test_only_the_child_imports_docling_and_only_its_adapter_starts_a_process() 
             for node in ast.walk(tree)
         ):
             starters.add(path.name)
-    assert importers == {"extraction/docling_child.py"}
+    assert importers == {"extraction/docling_child.py", "extraction/docling_word.py"}
     assert starters == {"docling_extractor.py"}
