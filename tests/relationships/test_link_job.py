@@ -18,7 +18,7 @@ import pytest
 from brain.config import Settings
 from brain.core.engine_env import Env
 from brain.permissions import collection_states
-from brain.references import MAX_SQL_BYTES, Parsed
+from brain.references import MAX_SQL_BYTES, Parsed, text_scan
 from brain.relationships import link_job, link_parse, link_store, store, vocabulary_policy
 from brain.relationships.claims import RevisionRef
 from brain.testing import services
@@ -360,8 +360,41 @@ async def test_what_makes_a_revision_pending(
     assert keys_digests == [(hashlib.sha256(b"ABC\nZED").hexdigest(),)]
     # (The extraction of ``one`` was pointed at ``two``'s document above.)
     assert await world.keys(one) == set()
-    monkeypatch.setattr(link_job, "METHOD_VERSION", 2)
+    monkeypatch.setattr(link_job, "METHOD_VERSION", link_job.METHOD_VERSION + 1)
     assert await pending() == {one_rev, two_rev}
+
+
+async def test_namespace_links_of_an_earlier_version_are_removed(
+    world: LinkWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = await world.connector()
+    rest = (
+        "<dependencies><dependency><groupId>org.example</groupId>"
+        "<artifactId>core</artifactId><version>1.0</version></dependency></dependencies>"
+    )
+    name = "http://maven.apache.org/POM/4.0.0"  # the parser reads no other namespace
+    head = f'<project xmlns="{name}">'
+    text = POM.format(artifact="app", rest=rest).replace("<project>", head)
+    pom, _ = await world.page(repo, "org/repo/pom.xml", text, media_type=XML)
+    with monkeypatch.context() as earlier:  # version 1: no namespace value was recognised
+        earlier.setattr(link_job, "METHOD_VERSION", 1)
+        earlier.setattr(text_scan, "namespace_spans", lambda _: ([], []))
+        await world.sync(repo)
+    namespace = f"url:{name}"
+    before = await world.edges(pom)
+    assert namespace in {edge[1] for edge in before}
+    depends = {edge for edge in before if edge[0] == "depends_on"}
+    assert depends
+
+    await world.link(repo)
+    assert await world.edges(pom) == {edge for edge in before if edge[1] != namespace}
+    assert {edge for edge in await world.edges(pom) if edge[0] == "depends_on"} == depends
+
+    async def refuse(*args: Any) -> Any:
+        raise AssertionError("a second run parses nothing")
+
+    monkeypatch.setattr(link_parse, "parse_revision", refuse)
+    await world.link(repo)
 
 
 async def test_retired_tracker_collection_changes_nothing(world: LinkWorld) -> None:
@@ -384,7 +417,12 @@ async def test_retired_tracker_collection_changes_nothing(world: LinkWorld) -> N
     assert keys_before[0] == {"ABC"}
     async with world.connect() as conn:
         pending = await link_store.pending_page(
-            conn, repo, None, keys_digest=keys_before[1], method_version=1, limit=5
+            conn,
+            repo,
+            None,
+            keys_digest=keys_before[1],
+            method_version=link_job.METHOD_VERSION,
+            limit=5,
         )
     assert pending == []
     await world.link(repo)

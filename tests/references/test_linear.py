@@ -24,6 +24,12 @@ SHAPES = {
     "url-balanced": lambda n: "https://a/(x)" * (n // 13),
     "ref-defs": lambda n: "[a]: x\n" * (n // 7),
     "github-like": lambda n: "a/a" * (n // 3),
+    "xmlns-repeated": lambda n: 'xmlns="' * (n // 7),
+    "xmlns-spaces": lambda n: "xmlns=" + " " * (n - 6),
+    "xmlns-many-spaces": lambda n: ("xmlns=" + " " * 1000) * (n // 1006),
+    "schema-location-repeated": lambda n: "a:schemaLocation='" * (n // 18),
+    "xmlns-values-with-urls": lambda n: "xmlns='https://a " * (n // 17),
+    "attribute-name-run": lambda n: "a:" * (n // 2),
     "wiki-open-close": lambda n: "[[" * (n // 4) + "]]" * (n // 4),
 }
 MAX_RATIO = 25.0
