@@ -1349,14 +1349,17 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   `//private/a`, `/private%2Fa`, `/private%5Ca`, `/private%252Fa`, `/PRIVATE/a`, `/private;v=1/a` and `/;x/private/a`, not `/private` or
   `/privateer/a`. On a server that keeps upper and lower case apart this shuts out more than the rule says; the pass counts such a page as
   `excluded`. An `include` rule compares plain text, with case.
+- **End a prefix with `/`** when it names a directory. Without it the last name is the beginning of a name, and one that goes on with a
+  separate accent is covered in its plain spelling only: `/prive` covers `/prive%CC%81/a`, not `//prive%CC%81/a`.
 - **An unclear path is covered by every exclude rule whose scheme, host and port fit, whatever its prefix,** and by an `include` rule only
   when its prefix is `/`: servers take it for different pages. Unclear are an encoded `..` or one with a `;` (`/x/..%2Fprivate/a`,
   `/x/..;/private/a`), a slash or backslash that is encoded behind a `;` (`/;%2Fx/a`), and more than three levels of encoding.
 - **A prefix that spells out a form means that form:** `//` covers `//a`, not `/a`; `/;x/` covers `/;x/a` alone; `/docs;v=1/` does not cover
   `/docs/a`.
 - **Not covered,** because only the server knows: a rewrite or an alias, `index.html` for `/`, a page that takes its path from the query,
-  trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8. To be sure, name
-  what belongs to the source with `include`, or shut the area out at the server.
+  trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8, letters in an old
+  one-byte encoding (`/priv%E9/a` for `/privé/`), the Turkish dotted and dotless i, control characters (`/private%09/a`), and the
+  `/(S(x))/` that ASP.NET puts before a path. To be sure, name what belongs to the source with `include`, or shut the area out at the server.
 - **A redirect to an excluded address is still followed:** the pass requests the address (each time it reads the page that redirects, and
   again after a 429, a 503 or a timeout) and drops the answer. The page is not stored, named or shown. An exclude rule says what is part of
   the source, not what may be requested: do not rely on it for an address where a request does something.
@@ -1370,7 +1373,34 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   or `sitemaps` address is another spelling of an excluded path (`/Docs/` excluded, `/docs/` the seed) fails from then on; one whose other
   pages are loses them with the next reconcile that ends. **A source without any exclude rule can be hit too:** an unclear address below an
   `include` prefix other than `/`, also one derived from the seeds, is out of scope now, so such a page leaves the source and such a seed
-  makes it fail. Run the dry run of a web source after the upgrade, and after a change of its rules.
+  makes it fail. Any exclude rule whose scheme, host and port fit shuts out an unclear seed too, whatever its prefix, and the source fails. Run the dry run of a web source after the upgrade, and after a change of its rules.
+
+### A web source over its limits (M12-53)
+
+A pass is incomplete when `max_pages`, `max_depth` or another limit cut it, or when it could not read a sitemap to its end or the links of a
+page. That includes a sitemap whose host has an unreadable robots.txt, one that redirects out of scope, an index in an index, and `Sitemap`
+lines past the hundredth of a robots.txt; not one that the rules or robots.txt refuse. An incomplete pass says nothing about the pages it
+did not reach. After such a pass a reconcile asks for each page that the source holds and the pass did not request, once. A dry run does the
+same.
+
+- **What happens to such a page.** It answers: it stays, with its present content. It is gone, denied, `noindex`, a redirect or a copy of
+  another page, or the rules shut it out: it is deleted. It fails, or is not asked: it is kept, and nobody can see it until a sync or a
+  reconcile reads it again.
+- **A host that goes down in the middle** hides its pages that were not asked yet, until the next reconcile that can read them. After 20
+  known pages that failed on one host the rest of that host is not asked either. Other hosts go on.
+- **At most `max_pages` such pages are asked in one run,** and a tenth of that more for pages that are hidden. First those that readers can
+  see, then hidden ones in random order. The rest stays hidden. The worker then logs the warning `web known pages left unasked` with the
+  source id and the number (`count`). The remedy is a higher `max_pages`, or a narrower scope.
+- **The cost** is one request for each page asked, with the crawl delay between two, and up to four for one that fails. A reconcile can take
+  twice as long as the pass alone. So can a dry run: raise `--timeout` (default 120 seconds). With 10,000 pages in the pass and 10,000 more
+  asked, a crawl delay over four seconds makes a reconcile longer than a day, the freshness window, and pages are hidden meanwhile: narrow
+  the scope, or split the source.
+- **A page that lost its last link** goes with the first complete pass. On a site that no pass sees whole it stays while it answers 200:
+  nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
+- **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the
+  reconcile with nothing deleted and no known page asked.
+- **Upgrade:** up to M12-53 a reconcile deleted the pages that a cut pass did not reach. They come back by themselves, as the same items,
+  with the first sync or reconcile that reaches them. A page that no pass reaches does not: raise `max_pages` or `max_depth`, or add a seed.
 
 ## Retiring a collection
 

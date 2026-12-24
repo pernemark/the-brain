@@ -6,8 +6,13 @@ every listed URL to ``offer`` (``Frontier.offer``) at ``SITEMAP_DEPTH``. A sitem
 scope: a location is fetched only on an origin of an include rule, outside every exclude rule, and
 where robots.txt allows it; a listed URL still passes the frontier's own checks. Every location or
 URL not taken is counted under one reason of ``SITEMAP_REASONS``, and the report says whether the
-read was complete. Only one document is held in memory at a time; no sitemap text other than a
-normalised URL leaves this module.
+read was complete: a reconcile deletes what a complete pass did not find. So a sitemap that is in
+scope and that robots.txt allows, but that was not read to its end, makes the read incomplete,
+whatever the reason: also when the robots.txt of its origin cannot be read, when it redirects out of
+scope, stands in an index below an index, or past the bound of ``Sitemap`` lines in a robots.txt. A
+location that is no URL, out of scope or disallowed is refused by a rule and leaves it complete
+(``docs/work/M12-53.md``, amendment). Only one document is held in memory at a time; no sitemap text
+other than a normalised URL leaves this module.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ from brain.connectors.web import sitemap_policy, url_policy
 from brain.connectors.web.config_policy import CrawlConfig
 from brain.connectors.web.polite_fetch import HostUnavailable, PoliteFetcher
 from brain.connectors.web.site_config_policy import SiteConfig, location_in_scope
-from brain.connectors.web.site_rules import SiteRules
+from brain.connectors.web.site_rules import OVER_BUDGET, UNREACHABLE, SiteRules
 from brain.connectors.web.url_policy import WebUrl
 from brain.core import connector_api
 
@@ -38,8 +43,16 @@ SITEMAP_REASONS = (
     "sitemap_truncated",
 )
 _INCOMPLETE = frozenset(
-    {"sitemap_failed", "sitemap_too_large", "sitemap_limit", "sitemap_invalid", "sitemap_truncated"}
+    {
+        "sitemap_failed",
+        "sitemap_too_large",
+        "sitemap_limit",
+        "sitemap_invalid",
+        "sitemap_nested",
+        "sitemap_truncated",
+    }
 )
+_ROBOTS_REASONS = {UNREACHABLE: "sitemap_failed", OVER_BUDGET: "sitemap_limit"}
 
 
 @dataclass(frozen=True)
@@ -72,19 +85,23 @@ class SitemapReader:
         self._polite = polite
         self._counts: Counter[str] = Counter()
 
-    def _location(self, text: str) -> WebUrl | None:
+    def _location(self, text: str, refused: str = "sitemap_location_refused") -> WebUrl | None:
         url = url_policy.normalise(text, query=self._crawl.query)
         if type(url) is not WebUrl or not location_in_scope(self._crawl.scope, url):
-            self._counts["sitemap_location_refused"] += 1
+            self._counts[refused] += 1
             return None
         return url
 
     async def _initial(self) -> list[WebUrl]:
         texts = [url.text for url in self._site.sitemaps]
+        ignored: dict[tuple[str, str, int], int] = {}
         if self._site.use_robots_sitemaps:
             for seed in self._crawl.seeds:
                 await self._rules.load(seed)
                 texts.extend(self._rules.sitemaps(seed))
+                origin = (seed.scheme, seed.host, seed.effective_port)
+                ignored[origin] = self._rules.sitemaps_ignored(seed)
+        self._counts["sitemap_limit"] += sum(ignored.values())
         found: dict[str, WebUrl] = {}
         for text in texts:
             url = self._location(text)
@@ -94,10 +111,10 @@ class SitemapReader:
 
     async def _allowed(self, url: WebUrl) -> bool:
         await self._rules.load(url, origin_only=True)
-        if self._rules.check(url) is None:
-            return True
-        self._counts["sitemap_location_refused"] += 1
-        return False
+        reason = self._rules.check(url)
+        if reason is not None:
+            self._counts[_ROBOTS_REASONS.get(reason, "sitemap_location_refused")] += 1
+        return reason is None
 
     async def _fetch(self, url: WebUrl) -> sitemap_policy.Sitemap | None:
         limit = min(MAX_SITEMAP_BYTES, self._source.limits.max_item_bytes)
@@ -112,7 +129,7 @@ class SitemapReader:
         if response.status != 200:
             self._counts["sitemap_failed"] += 1
             return None
-        if response.url != url.text and self._location(response.url) is None:
+        if response.url != url.text and self._location(response.url, "sitemap_failed") is None:
             return None
         parsed = sitemap_policy.parse(response.content, response.media_type, limit)
         if isinstance(parsed, sitemap_policy.SitemapError):
