@@ -17,12 +17,11 @@ pages to ask for and in which order, and is no evidence of anything.
   readers see, in the order of the view, then the hidden ones in random order. The rest is kept
   unasked, with one warning that names the source and the number.
 
-The only module of the package that logs. No address, title or text is in the log.
+Only this module and ``discovery`` log. No address, title or text is in the log.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections import Counter, deque
 from collections.abc import Callable
@@ -38,7 +37,6 @@ from brain.core import connector_api
 
 MAX_FAILED_PAGES = 20
 UNASKED = "unasked"  # the observation of a page that was not asked for: no outcome, no evidence
-_YIELD_EVERY = 100  # pure work on this many addresses, then the event loop gets its turn
 
 logger = logging.getLogger(__name__)
 
@@ -106,9 +104,8 @@ class KnownPages:
         """The pages that may be asked for. One on an origin whose rules cannot be known is kept;
         one that the rules refuse is dropped."""
         allowed: list[str] = []
-        for number, external_id in enumerate(ids):
-            if number % _YIELD_EVERY == 0:
-                await asyncio.sleep(0)
+        for external_id in ids:
+            await self._crawl.turns.give()
             url = url_policy.normalise(external_id, query=self._crawl.query)
             if type(url) is not WebUrl or url.text != external_id:
                 continue
@@ -138,8 +135,7 @@ class KnownPages:
         rules = self._crawl.site.rules
         ids.reverse()
         while ids:  # an id goes when its page has an entry in the listing
-            if len(ids) % _YIELD_EVERY == 0:
-                await asyncio.sleep(0)
+            await self._crawl.turns.give()
             url = self._url(ids.pop())
             if self._given_up(url.host):  # neither a request nor a place
                 self._keep(url, "fetch_failed", "failed")
@@ -177,6 +173,7 @@ class KnownPages:
         pages = self._readable.get(host)
         site = self._crawl.site
         while pages and site.polite.backoffs(host) and not site.polite.given_up(host):
+            await self._crawl.turns.give()
             url = self._url(pages[0])
             await site.rules.load(url)  # again after its time to live, as for a known page
             reason = site.rules.check(url)

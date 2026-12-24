@@ -14,11 +14,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from brain.connectors.web import url_policy
+from brain.connectors.web import listing_policy, turns, url_policy
 from brain.connectors.web.site_rules import SiteRules
 from brain.core import connector_api
 
@@ -32,6 +33,7 @@ Patched = tuple[Any, str]
 NORMALISE: Patched = (url_policy, "normalise")
 CHECK: Patched = (SiteRules, "check")
 LOAD: Patched = (SiteRules, "load")
+LISTED: Patched = (listing_policy, "uncrawled")
 
 
 async def begin(w: Web) -> None:
@@ -131,6 +133,9 @@ PLACES: dict[str, Place] = {
     "entries of a sitemap, refused": Place(lambda: _entries("Disallow: /e"), begin, CHECK),
     "entries of an index": Place(lambda: _index(AWAY), begin, NORMALISE),
     "sitemaps that robots.txt disallows": Place(lambda: _index(SITE, "Disallow: /i"), begin, CHECK),
+    "addresses that a limit cut": Place(
+        lambda: _site({"/": html(*_paths("d"))}, max_depth=0), discover, LISTED
+    ),
     "known pages that the rules refuse": Place(
         lambda: _known(_paths("k"), "Disallow: /k"), discover, CHECK
     ),
@@ -189,3 +194,32 @@ async def between_turns(calls: list[int]) -> AsyncIterator[list[int]]:
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+
+
+class Loop:
+    """The clock of the turns and their ``sleep``, in the test's hand. The clock stands still, moves
+    by ``each_reading`` whenever it is read, or is moved with ``add``; a turn takes ``each_turn``.
+    ``in_turn`` is called while the connector waits in a turn."""
+
+    def __init__(self, patch: pytest.MonkeyPatch, *, each_reading: float = 0, each_turn: float = 0):
+        self.now = 0.0
+        self.turns = 0
+        self.each_reading = each_reading
+        self.each_turn = each_turn
+        self.in_turn: Callable[[], None] = lambda: None
+        patch.setattr(turns, "monotonic", self._read)
+        patch.setattr(turns, "asyncio", SimpleNamespace(sleep=self._sleep))
+
+    def add(self, seconds: float) -> None:
+        self.now += seconds
+
+    def _read(self) -> float:
+        self.now += self.each_reading
+        return self.now
+
+    async def _sleep(self, seconds: float) -> None:
+        assert seconds == 0
+        self.turns += 1
+        self.now += self.each_turn
+        self.in_turn()
+        await asyncio.sleep(0)

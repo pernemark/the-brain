@@ -24,7 +24,7 @@ from . import known_support
 from .crawl_support import html
 from .known_support import Engine
 from .sync_support import database
-from .turns_support import AWAY, NORMALISE, costly
+from .turns_support import AWAY, NORMALISE, Loop, costly
 
 pytestmark = pytest.mark.anyio
 
@@ -102,3 +102,29 @@ async def test_links_that_outlast_the_lease_end_in_the_first_attempt(
             assert [(j.state, j.attempts) for j in ended] == [("succeeded", 1)] * 2
             assert len(calls) * LINK_SECONDS >= 2 * LEASE
             assert await e.live() == {"/", "/last"}
+
+
+async def test_a_sync_cancelled_in_a_turn_writes_nothing(
+    start: known_support.Start, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next one begins a new pass and writes everything (criterion 7)."""
+    pages = {"/": html(*(f"/{n}" for n in range(30)), title="Home")}
+    pages |= {f"/{n}": html(title=f"Page {n}") for n in range(30)}
+    async with start(pages) as e:
+        with monkeypatch.context() as patch:
+            calls = costly(patch, NORMALISE, lambda: None)
+            loop = Loop(patch, each_reading=1)
+            task = asyncio.create_task(e.sync())
+
+            def cancel() -> None:
+                if len(calls) == 20:
+                    task.cancel()
+
+            loop.in_turn = cancel
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert len(calls) == 20
+        assert await e.live() == set()
+        assert await e.change_log() == []
+        await e.sync()
+        assert await e.live() == await e.shown() == set(pages)

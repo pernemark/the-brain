@@ -13,6 +13,9 @@ duplicate's links are not followed.
 Every URL the pass holds is charged against ``budget_calc`` (decision 9); a URL refused for a
 budget cut (``page_limit``, ``too_deep``, ``url_budget``, ``origin_limit``) is retained, up to
 ``MAX_LISTED_UNCRAWLED``, for ``discover`` to list as ``skipped`` (decision 7).
+
+Between two addresses the event loop gets its turns (``turns``; M12-77). A pass that is cancelled in
+one is half done, as one cancelled during a request: it does not go on.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from brain.connectors.web.page_read import Clocks, PageRead, Site
 from brain.connectors.web.query_policy import QueryRules
 from brain.connectors.web.report_calc import CrawlReport, build_report
 from brain.connectors.web.sitemaps import SITEMAP_DEPTH, SitemapReader, SitemapReport
+from brain.connectors.web.turns import Turns
 from brain.connectors.web.url_policy import WebUrl
 from brain.core import connector_api
 
@@ -73,6 +77,7 @@ class Pass:
         self._retained: dict[str, tuple[WebUrl, str]] = {}
         self._admitted = 0
         self.position = 0
+        self.turns = Turns()  # for every loop over addresses of the pass
 
     @property
     def site(self) -> Site:
@@ -93,13 +98,15 @@ class Pass:
         self._site = site
         self._frontier = Frontier(self._crawl, admit=site.rules.check)
         for seed in self._crawl.seeds:
+            await self.turns.give()
             await self._offer(seed, 0)
         buffered: list[tuple[WebUrl, int]] = []
         reader = SitemapReader(
-            self._source, self._crawl, self._settings.site, site.rules, site.polite
+            self._source, self._crawl, self._settings.site, site.rules, site.polite, self.turns
         )
         self._sitemap = await reader.run(self._buffer(buffered))
         for url, cost in buffered:
+            await self.turns.give()
             await site.rules.load(url)
             self._settle(url, self._frontier.offer(url, SITEMAP_DEPTH), cost)
 
@@ -221,6 +228,7 @@ class Pass:
             if type(resolved) is WebUrl:
                 base = resolved
         for href in links:
+            await self.turns.give()
             link = url_policy.normalise(href, base=base, query=self._crawl.query)
             if type(link) is not WebUrl:
                 self._counts["link_invalid"] += 1

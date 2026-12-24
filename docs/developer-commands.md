@@ -1432,10 +1432,33 @@ same.
   nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
 - **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the
   reconcile with nothing deleted and no known page asked.
-- **Until M12-77** give a worker with large web sources `BRAIN_WORKER_CONCURRENCY` 1 (the default): several such reconciles at once can cost
-  one its lease. And add no site whose content you do not control: its robots.txt can hold up the worker for minutes.
 - **Upgrade:** up to M12-53 a reconcile deleted the pages that a cut pass did not reach. They come back by themselves, as the same items,
   with the first sync or reconcile that reaches them. A page that no pass reaches does not: raise `max_pages` or `max_depth`, or add a seed.
+
+### A robots.txt over the bound (M12-77)
+
+What it costs to check one address grows with the rules of the site's robots.txt that have a `*` before their end, such as `/*?print=` or
+`/*.pdf$`. Those that apply to the crawler may have 32,768 characters together. That is about 1,300 rules of 25 characters. There is no
+setting for it.
+
+- **What counts:** every character of such a rule but the `*`, also a final `$`. A letter outside ASCII counts six or more, since it is
+  `%C3%A9` in the form that is compared; a rule with 25 such letters is 150 characters, and about 200 of them reach the bound. Each rule
+  counts once for `Allow` and once for `Disallow`. **What does not count:** rules without a `*`, or with one only at their end
+  (`/private/`, `/private/*`, `/page$`), repeated rules, and groups for other crawlers.
+- **Past the bound the host is closed,** as if its robots.txt could not be read: no page of it is asked for, whatever its rules allow, and
+  its `Sitemap` lines are not read. The worker logs one warning for each pass, `web robots rules over the bound`, with the source id and the
+  number of hosts (`count`; two ports or schemes of one host count twice). It names no address: look at the robots.txt of each host of the
+  source.
+- **Nothing is deleted.** Every reconcile that meets a seed, a link or a sitemap entry on that host ends as failed (`CrawlIncomplete`), also
+  for the other hosts of the source. The pages that are indexed stay visible until their permission evidence runs out
+  (the freshness window, a day by default), and are hidden then. They come back by themselves once the rules can be used again.
+- **The remedy is the site's:** fewer rules with a `*`, or a group for the crawler's own name with only the rules it needs. If the site is
+  not yours to change, leave that host out of the scope.
+- **What a costly site takes from the worker's other jobs.** A site within the bound can still make each address cost some milliseconds,
+  and a page can link 5,000 of them: up to about 25 seconds of CPU for such a page, and days for a source of thousands of them. No job loses
+  its lease by that, but each wait of the worker's other jobs can last 50 ms longer, so they are slower as long as such a pass runs. The
+  remedies are a lower `max_pages`, a narrower scope, or disabling the source.
+- **Upgrade:** a site that was read up to M12-77 and is past the bound is closed from then on. Look for the warning after the first sync.
 
 ## Retiring a collection
 

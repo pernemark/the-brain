@@ -4,7 +4,9 @@
 after ``ROBOTS_TTL``) and keeps the rules for the crawler's product token; ``check(url)`` is the
 frontier's admission callback. At most ``MAX_ORIGINS`` origins and ``ROBOTS_PASS_BYTES`` of
 robots.txt bodies are parsed per pass (M04-4 decision 9): an origin past either bound is
-``origin_limit``, and a body that would pass the remainder is dropped before parsing. Every
+``origin_limit``, and a body that would pass the remainder is dropped before parsing. A file whose
+rules for the crawler are past ``MAX_ROBOTS_WILDCARD_CHARS`` cannot be used, like one that ``parse``
+refuses (M12-77): its origin is ``robots_unreachable``, and ``over_bound`` counts it. Every
 failure to learn the rules is complete disallow (D5): the table of the work file maps each status
 and error, and only a 404 (or another 4xx that is not 401, 403 or 429) means that nothing is
 disallowed. No robots text leaves this module: a reason code
@@ -75,6 +77,12 @@ class SiteRules:
         self._over: set[_Origin] = set()
         self._locks: dict[_Origin, asyncio.Lock] = {}
         self._parsed_bytes = 0
+        self._over_bound: set[_Origin] = set()
+
+    @property
+    def over_bound(self) -> int:
+        """How many origins had a robots.txt past ``MAX_ROBOTS_WILDCARD_CHARS``."""
+        return len(self._over_bound)
 
     async def load(self, url: WebUrl, *, origin_only: bool = False) -> None:
         """Make sure the rules of the URL's origin are known (see the module docstring).
@@ -124,6 +132,9 @@ class SiteRules:
             if parsed.unusable:
                 return self._entry(UNREACHABLE)
             rules = parsed.rules_for(self._token)
+            if rules.over_bound:  # not ``deny_all``: the site did not ask for that (M12-77)
+                self._over_bound.add(_origin(url))
+                return self._entry(UNREACHABLE)
             return _Entry(self._wall_clock(), None, rules, parsed.sitemaps, parsed.sitemaps_ignored)
         if status in (401, 403):
             return self._entry(DISALLOWED)
