@@ -437,6 +437,21 @@ the error names the variable.
 `uv run pytest -s tests/connectors/files/test_cost.py` prints the requests (SMB) or system calls (local) per file and the wall
 time of a pass over 200 files, on both backends.
 
+**What a reconcile costs** (M12-52; measured on the Samba stand-in on one shared, loaded machine, so times are upper
+bounds; not measured on a real server). A reconcile reads every file in `discover` and then asks `permissions` for each
+file, on a connection of its own. With `D` directories from the share root to the file's own (both counted), that is about
+`23 D + 49` requests a file plus the listings (101 at `D` = 2, 171 at `D` = 5, 232 at `D` = 7). Elapsed time therefore
+follows the round trip to the server. Files a day's window (24 h, the default) covers, one reconcile after another:
+about 0.35 to 0.65 million with the stand-in on the same host, and only about **90,000 (`D` = 2) or fewer (deeper)** when
+each answer takes 5 ms longer. Evidence older than the window hides an item, so a source needs each reconcile, and the
+pause before the next, to fit in the window: a share of 100,000 files does not at 5 ms a request.
+
+```bash
+# the SMB and PostgreSQL stand-ins (BRAIN_TEST_SMB_*, BRAIN_TEST_DATABASE_URL); hours for the whole matrix
+MEASURE_SIZES=200 MEASURE_DEPTHS=3 MEASURE_DELAYS_MS=0,5 MEASURE_RUNS=5 \
+  uv run pytest -s tests/connectors/files/measure_reconcile.py   # not collected by CI
+```
+
 ## Git mirror store
 
 Git-backed connectors keep one bare mirror per repository through `Source.mirrors` (M05-7, `brain.core.connector_api.MirrorStore`).
