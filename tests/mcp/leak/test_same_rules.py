@@ -74,8 +74,8 @@ async def test_an_error_never_tells(
     monkeypatch.setattr("tests.api.leak.test_failures.FAILURES", some)
     url, alone = leak.both.world.connect.url, EVERYONE.over(leak.disabled)
     connections = app.reads.config.connections
-    whole_search, _, around, _, *itself = questions(leak, leak.planned()[0])
-    asked = [whole_search, around, *itself]
+    whole_search, _, around, _, item, _, edges = questions(leak, leak.planned()[0])
+    asked = [whole_search, around, item, edges]
     tables: dict[str, Fails] = {
         "all of it": lambda number, _: number == 0,
         **{table: of_table(table) for table in TABLES},
