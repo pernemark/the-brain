@@ -125,7 +125,9 @@ jobs:
           done
           docker compose exec -T worker python -c \
             "import pathlib; assert pathlib.Path('/run/secrets/database_password').read_text().strip()"
-          docker compose logs --no-color worker | grep -q worker_started
+          # Not `grep -q`: it ends at the first match, `docker compose logs` then writes into a closed
+          # pipe, and `pipefail` fails the step although the line is there.
+          docker compose logs --no-color worker | grep worker_started >/dev/null
       # The image carries migrations/: run them from the image against the Compose PostgreSQL, twice
       # (the second run applies nothing), and check /readyz again.
       - name: Run migrations from the image
@@ -192,7 +194,7 @@ jobs:
           set -euo pipefail
           docker compose stop worker
           test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq worker)")" = 0
-          docker compose logs --no-color worker | grep -q worker_stopped
+          docker compose logs --no-color worker | grep worker_stopped >/dev/null
       # Two test-services runs at once: both healthy on different ports, own passwords, own spools
       # whose indexers index and remove a request, nothing left.
       - name: Test services, two runs at once
@@ -260,10 +262,14 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # Measured (M13-11): in runs of PR #406 the slowest shard jobs before the last rebalancing were
-    # `rest`, up to 12.7 minutes, `core`, up to 12.3, and `conn`, up to 11.1. Runners vary by up to
-    # a factor of two. 25 minutes is more than twice 12, the limit for a shard job; a shard over 15
-    # minutes means the map needs rebalancing (scripts/dev/ci-shards.toml), not a longer limit.
+    # Measured (M13-14): before the rebalancing, `main` runs of 2026-12-23 took up to 18.6 minutes
+    # in `github`, 16.2 in `rest` and 15.6 in `search`. In the first run of the twelve shards the
+    # slowest were `conn` (10.9 minutes), `oper` (10.3) and `search` (10.1): a shard holds up to
+    # about 530 s of tests plus 100 to 170 s of set-up, and runners vary by up to a factor of two.
+    # 25 minutes is more than twice 12, the limit for a shard job; a shard over 12 minutes means the
+    # map needs rebalancing (scripts/dev/ci-shards.toml), not a longer limit. tests/api and
+    # tests/search/leak must stay in different shards: in one pytest process, in that order, leak
+    # tests turn red.
     timeout-minutes: 25
     strategy:
       fail-fast: false
