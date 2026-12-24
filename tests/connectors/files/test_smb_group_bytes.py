@@ -5,6 +5,7 @@ wire (``scripted_wire``), the rest against the stand-in. Synthetic trees only.
 
 from __future__ import annotations
 
+import itertools
 import tracemalloc
 import uuid
 from collections import Counter
@@ -19,6 +20,7 @@ from brain.connectors.files.smb_backend import SmbBackend
 from brain.connectors.files.smb_paths import ATTRIBUTES, DESCRIBE
 from brain.core.connector_api import Change, Checkpoint, Source
 from tests.connectors.files import smb_support, smb_writer, support
+from tests.connectors.files.group_seam import GROUP as IN_GROUP
 from tests.connectors.files.group_seam import (
     Evidence,
     Groups,
@@ -221,29 +223,48 @@ async def test_the_next_group_starts_empty(
 # The same result (criterion 3) --------------------------------------------------------------
 
 
+class Limits:
+    """The limit of each group that reads descriptors, in turn, for the walks and the sweeps of a
+    test apart: one that every such group passes, one that none passes, and one between. So each
+    three groups in a row have both kinds, whatever files the order of the ids puts in a group."""
+
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, groups: Groups, held: Held, area: NtArea
+    ) -> None:
+        above = _sizes(area)  # what every file of the area has above it
+        turns = (above - 1, smb_facts.MAX_HELD_BYTES, above + 200)
+        self.walk, self.sweep = itertools.cycle(turns), itertools.cycle(turns)
+        self.current = self.walk
+        limited = 0
+
+        def hook(name: str, args: tuple[Any, ...]) -> None:
+            nonlocal limited
+            if groups.phase != IN_GROUP or name != "create" or args[1] != DESCRIBE:
+                return
+            if limited != len(held.made):  # the group's first descriptor
+                limited = len(held.made)
+                _limit(monkeypatch, next(self.current))
+
+        groups.wires.hooks.append(hook)
+
+
 async def _pass(
-    src: Source, checkpoint: Checkpoint | None, evidence: Evidence, groups: Groups
+    src: Source,
+    checkpoint: Checkpoint | None,
+    evidence: Evidence,
+    groups: Groups,
+    limits: Limits,
 ) -> tuple[Found, Checkpoint, list[list[bool]]]:
     """One pass, and what each group of its walk and of its sweep was told."""
     evidence.take()
     groups.confirmed.clear()
+    limits.current = limits.walk
     walked, checkpoint = await to_sweep(src, checkpoint)
     told = [list(groups.confirmed)]
     groups.confirmed.clear()
+    limits.current = limits.sweep
     swept, _, after = await support.full_pass(src, checkpoint, guard=False)
     return ([*walked, *swept], evidence.take()), after, [*told, list(groups.confirmed)]
-
-
-async def _splitting(src: Source, held: Held) -> int:
-    """A limit that some groups of a first pass over ``src`` pass and some do not, in the walk
-    and, when it reads descriptors, in the sweep."""
-    _, checkpoint = await to_sweep(src, None)
-    walked = len(held.made)
-    await support.full_pass(src, checkpoint, guard=False)
-    totals = [held_by(facts) for facts in held.made]
-    read = [[t for t in part if t] for part in (totals[:walked], totals[walked:])]
-    splits = (t for t in sorted(totals) if all(min(p) <= t < max(p) for p in read if p))
-    return next(splits)
 
 
 @pytest.mark.parametrize(
@@ -259,17 +280,16 @@ async def test_groups_past_the_limit_give_what_a_pass_without_the_cache_gives(
     closed: bool,
     page_size: int,
 ) -> None:
-    """The trees of ``test_smb_group_same``, with a limit that some groups pass. ``closed``: the
+    """The trees of ``test_smb_group_same``, with limits that some groups pass. ``closed``: the
     pass is incomplete, so its sweep reads descriptors too."""
     monkeypatch.setattr(walk_phase, "LOOKUP_CHUNK", 8)
     monkeypatch.setattr(group_runs, "SIZE", 5)
     evidence = Evidence(monkeypatch)
     tree = Tree(area, seed, closed)
-    measured, cached, plain = (
-        smb_support.smb_source(area.stand, area.name, page_size=page_size) for _ in range(3)
+    limits = Limits(monkeypatch, groups, held, area)
+    cached, plain = (
+        smb_support.smb_source(area.stand, area.name, page_size=page_size) for _ in range(2)
     )
-    support.settle()
-    _limit(monkeypatch, await _splitting(measured, held))
     ends: list[Checkpoint | None] = [None, None]
     walks: list[bool] = []
     sweeps: list[bool] = []
@@ -278,10 +298,10 @@ async def test_groups_past_the_limit_give_what_a_pass_without_the_cache_gives(
         if step == 2:
             tree.change()
         support.settle()
-        with_limit, ends[0], (walk, sweep) = await _pass(cached, ends[0], evidence, groups)
+        with_limit, ends[0], (walk, sweep) = await _pass(cached, ends[0], evidence, groups, limits)
         with monkeypatch.context() as patch:
             without_cache(patch)
-            without, ends[1], _ = await _pass(plain, ends[1], evidence, groups)
+            without, ends[1], _ = await _pass(plain, ends[1], evidence, groups, limits)
         assert with_limit == without
         walks += walk
         sweeps += sweep
