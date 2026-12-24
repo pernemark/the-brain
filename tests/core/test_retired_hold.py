@@ -39,7 +39,7 @@ from tests.core.retired_support import (
     hold_rig,
 )
 from tests.core.text_support import NUL
-from tests.permissions.test_collection_state_callers import COLUMN, rule_c, texts
+from tests.test_architecture import COLUMN, rule_c, texts
 
 pytestmark = pytest.mark.anyio
 

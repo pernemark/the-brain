@@ -8,8 +8,15 @@ rule that cannot fail is caught. No service is needed.
 from __future__ import annotations
 
 import ast
+import codecs
+import io
+import itertools
 import re
+import tokenize
+import unicodedata
+import warnings
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
@@ -36,6 +43,21 @@ HIGHER_LAYERS = (
 )
 EVIDENCE_TABLE = "permission_evidence"
 EVIDENCE_WRITE_PATH = ("core", "catalog", "evidence.py")
+# M12-36: the rights of the database roles name every table of the schema. This file alone may hold
+# the names that `evidence`, `coverage-counts`, `secret-bindings-write` and `collection-states` (b)
+# keep out of `brain.operations`, each as one bare name, so never in a query. The rule
+# `database-grants` keeps the names in it.
+GRANTS_POLICY = ("operations", "database_grants_policy.py")
+GRANTS_IMPORTS = ("__future__", "collections.abc", "dataclasses", "enum", "typing")
+GRANTS_MODULES = (
+    "database_grants_policy",
+    "database_access_policy",
+    "database_acl_catalogs",
+    "database_role_reads",
+    "database_roles",
+)
+# A table, a column, or a function with its argument types in brackets.
+BARE_NAME = re.compile(r"[a-z_]+(?:\([a-z_, \[\]]*\))?")
 PURE_SUFFIXES = ("_policy.py", "_calc.py")
 # Raw coverage counts are operator data (M02-6, ADR 0003 rule 2): the packages that answer callers
 # never read them. Counts for callers are filtered per asset by `brain.permissions` (M03-4).
@@ -483,11 +505,59 @@ def check_permissions_imports(root: Path) -> list[Violation]:
     return check_no_higher_layers(root, "brain.permissions", "permissions")
 
 
+def more_than_a_name(folded: list[tuple[int, str]], word: str) -> list[int]:
+    """The lines of the texts that hold ``word`` and are not one bare name (M12-36)."""
+    return sorted({n for n, text in folded if word in text and not BARE_NAME.fullmatch(text)})
+
+
+def grants_queries(path: Path, shown: str, rule: str, word: str) -> list[Violation]:
+    """What of ``rule`` the file ``GRANTS_POLICY`` is not free of: ``word`` in a longer text."""
+    lines = more_than_a_name(texts(path.read_bytes()).folded, word)
+    return [Violation(shown, line, rule, f"{word} in more than a bare name") for line in lines]
+
+
+def check_database_grants(root: Path) -> list[Violation]:
+    """The modules of the database roles (M12-36): the policy, which may name every table, imports
+    nothing that reaches a database, and the five are imported by each other alone, so nobody takes
+    a name from the policy's table to build a query."""
+    found: list[Violation] = []
+    theirs = tuple(f"brain.operations.{name}" for name in GRANTS_MODULES)
+    for path, shown, tree in modules(root):
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "database-grants", detail))
+
+        refs = list(imports_of(tree, package_of(root, path)))
+        if path.relative_to(root).parts == GRANTS_POLICY:
+            for ref in refs:
+                if ref.name is None or not any(under(ref.name, each) for each in GRANTS_IMPORTS):
+                    add(ref.line, f"imports {ref.name}")
+        if module_name(root, path) in theirs:
+            continue
+        for ref in refs:
+            if ref.name is not None and any(under(ref.name, each) for each in theirs):
+                add(ref.line, f"imports {ref.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in GRANTS_MODULES:
+                add(node.lineno, f"attribute {node.attr}")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and node.value.rpartition(".")[2] in GRANTS_MODULES
+            ):
+                add(node.lineno, "a string naming a module of the database roles")
+    return found
+
+
 def check_evidence_table(root: Path) -> list[Violation]:
     found: list[Violation] = []
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root).parts
         if rel[0] == "permissions" or rel == EVIDENCE_WRITE_PATH:
+            continue
+        if rel == GRANTS_POLICY:
+            shown = str(path.relative_to(root.parent))
+            found += grants_queries(path, shown, "evidence", EVIDENCE_TABLE)
             continue
         for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             if EVIDENCE_TABLE in text:
@@ -836,11 +906,52 @@ def names_the_local_roots(node: ast.expr, bound: dict[str, str]) -> bool:
     )
 
 
+# M12-18 part 5 (decision 7): a view is not copied, rebuilt or written through either.
+LOCAL_ROOTS_DUNDERS = ("__reduce__", "__reduce_ex__", "__init__")
+
+
+def is_a_view(node: ast.expr) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "local_roots"
+
+
+def names_a_view_dunder(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and node.value in LOCAL_ROOTS_DUNDERS
+
+
+def rebuilds_the_view(node: ast.AST, bound: dict[str, str]) -> bool:
+    """``x.local_roots.__reduce__``, ``__reduce_ex__`` or ``__init__``, directly or through a
+    call that takes the attribute's name; or ``object.__setattr__(x.local_roots, ...)``."""
+    if isinstance(node, ast.Attribute):
+        return node.attr in LOCAL_ROOTS_DUNDERS and is_a_view(node.value)
+    if not isinstance(node, ast.Call):
+        return False
+    args = node.args
+    name = called_name(node)
+    if name == "__setattr__" and args and is_a_view(args[0]):
+        return dotted(node.func, bound) in ("object.__setattr__", "builtins.object.__setattr__")
+    named = name in NAMED_ATTRIBUTE_CALLS
+    if named and len(args) >= 2 and is_a_view(args[0]) and names_a_view_dunder(args[1]):
+        return True
+    # ``x.local_roots.__getattribute__("__reduce__")``
+    method_of_a_view = isinstance(node.func, ast.Attribute) and is_a_view(node.func.value)
+    if named and method_of_a_view and args and names_a_view_dunder(args[0]):
+        return True
+    # ``attrgetter("__reduce__")(x.local_roots)``
+    return (
+        isinstance(node.func, ast.Call)
+        and called_name(node.func) == "attrgetter"
+        and any(names_a_view_dunder(argument) for argument in node.func.args)
+        and any(is_a_view(argument) for argument in args)
+    )
+
+
 def check_local_roots_construct(root: Path) -> list[Violation]:
     """A connector module names ``LocalRoots`` only in an annotation or as an ``isinstance`` class:
     never called, re-bound or reached for an attribute, by name, alias, attribute chain or
     ``getattr``; it never names ``no_local_roots`` or the constructor helpers, and never imports
-    the modules that build the view (``source.local_roots`` is the core's)."""
+    the modules that build the view (``source.local_roots`` is the core's). On an expression that
+    ends in ``.local_roots`` it also refuses ``__reduce__``, ``__reduce_ex__`` and ``__init__``
+    and ``object.__setattr__``. A view held in a local variable of another name is not seen."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         parts = module_name(root, path).split(".")
@@ -874,6 +985,10 @@ def check_local_roots_construct(root: Path) -> list[Violation]:
             elif isinstance(node, ast.Call | ast.Attribute) and reaches_the_view_class(node, bound):
                 found.append(
                     Violation(shown, node.lineno, "local-roots-construct", "the view's class")
+                )
+            if isinstance(node, ast.Call | ast.Attribute) and rebuilds_the_view(node, bound):
+                found.append(
+                    Violation(shown, node.lineno, "local-roots-construct", "rebuilds the view")
                 )
     return found
 
@@ -950,6 +1065,7 @@ def check_coverage_counts(root: Path) -> list[Violation]:
     for path, shown, tree in modules(root):
         if path.relative_to(root).parts[0] in COUNTS_ALLOWED:
             continue
+        names_only = path.relative_to(root).parts == GRANTS_POLICY
 
         def add(line: int, detail: str, shown: str = shown) -> None:
             found.append(Violation(shown, line, "coverage-counts", detail))
@@ -979,8 +1095,12 @@ def check_coverage_counts(root: Path) -> list[Violation]:
                 isinstance(node, ast.Constant)
                 and isinstance(node.value, str)
                 and "coverage" in node.value.lower()
+                and not names_only
             ):
                 add(node.lineno, "a string that mentions coverage")
+        if names_only:
+            found.extend(grants_queries(path, shown, "coverage-counts", "coverage"))
+            continue
         for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             for name in RAW_COVERAGE_NAMES:
                 if name in text:
@@ -1215,7 +1335,9 @@ def check_secret_bindings(root: Path) -> list[Violation]:
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         rel = path.relative_to(root).parts
-        if rel != BINDINGS_PATH:
+        if rel == GRANTS_POLICY:
+            found.extend(grants_queries(path, shown, "secret-bindings-write", BINDINGS_TABLE))
+        elif rel != BINDINGS_PATH:
             for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 if BINDINGS_TABLE in text:
                     found.append(Violation(shown, number, "secret-bindings-write", BINDINGS_TABLE))
@@ -1491,6 +1613,759 @@ def check_platform_secrets(root: Path) -> list[Violation]:
             ):
                 add(node.lineno, "read_secret used other than called")
     return found
+
+
+# M12-18 part 1: a connector opens no file itself (decision 2). ``os.environ`` stays allowed.
+FILE_MODULES = (
+    "posixpath",
+    "ntpath",
+    "shutil",
+    "tempfile",
+    "glob",
+    "mmap",
+    "fcntl",
+    "fileinput",
+    "linecache",
+    "zipfile",
+    "tarfile",
+    "sqlite3",
+    "ctypes",
+)
+# Modules that are allowed for some of their names only.
+PARTLY_FILE_MODULES = ("os", "pathlib", "io", "codecs", "builtins", "__builtins__")
+# The contained reads of the file-share connector, by exact path (decision 2 and the amendment of
+# 2026-12-24 for ``local_listing.py``).
+FILE_ACCESS_EXEMPT = tuple(
+    ("connectors", "files", f"local_{name}.py")
+    for name in ("access", "backend", "fs", "listing", "proc", "read", "volume")
+)
+
+
+def opens_files(name: str) -> bool:
+    """Whether the dotted ``name``, resolved through the imports, can reach a file."""
+    parts = name.split(".")
+    for index, part in enumerate(parts):
+        following = parts[index + 1] if index + 1 < len(parts) else None
+        if part in FILE_MODULES:
+            return True
+        if following is None:
+            continue
+        if part == "os" and following != "environ":
+            return True
+        if part == "pathlib" and not following.startswith("Pure"):
+            return True
+        if part in ("io", "codecs", "builtins", "__builtins__") and following in ("open", "*"):
+            return True
+    return False
+
+
+def reaches_a_file_module(name: str) -> bool:
+    """A literal dynamic import: the module object itself is handed out."""
+    return name.split(".")[0] in PARTLY_FILE_MODULES or opens_files(name)
+
+
+def file_access_uses(tree: ast.AST, package: str) -> Iterator[tuple[int, str]]:
+    """(line, detail) of each import or use that lets the module open a file."""
+    for ref in imports_of(tree, package):
+        if ref.name is not None and opens_files(ref.name):
+            yield ref.line, f"imports {ref.name}"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            is_dynamic, literal = dynamic_target(node)
+            if is_dynamic and literal is not None and reaches_a_file_module(literal):
+                yield node.lineno, f"dynamic import of {literal}"
+    bound = name_bindings(tree, package)
+    bases = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            root: ast.expr = node
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if not isinstance(root, ast.Name) or not (
+                root.id in bound or root.id == "__builtins__"
+            ):
+                continue  # ``source.mirrors.open``: a method of another object
+            name = dotted(node, bound)
+            if name is not None and opens_files(name):
+                yield node.lineno, f"uses {name}"
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            name = bound.get(node.id, node.id)
+            if name == "open":
+                yield node.lineno, f"uses {name}"
+            elif name in PARTLY_FILE_MODULES and id(node) not in bases:
+                yield node.lineno, f"uses the module {name} as a value"
+
+
+def check_connector_files(root: Path) -> list[Violation]:
+    """A module under ``brain.connectors`` opens no file itself (M12-18 decision 2): it reads
+    what the core hands it. Refused, as an import, a ``from`` import, an alias, an attribute or a
+    literal dynamic import: the builtin ``open``; ``io.open`` and ``codecs.open``; ``pathlib``
+    except its ``Pure*`` classes; every name of ``os`` except ``environ``; and the modules of
+    ``FILE_MODULES``. The modules ``os``, ``pathlib``, ``io``, ``codecs`` and ``builtins`` are not
+    used as values. ``open`` of another object, ``codecs.lookup``, ``errno`` and ``stat`` are
+    allowed. ``FILE_ACCESS_EXEMPT`` names the exempt files by exact path.
+
+    It guards against mistakes, not against hostile code. It does NOT catch: a name built at run
+    time; an aliased importer (``import_module as im``); ``posix``, ``_io``, ``io.FileIO``,
+    ``io.open_code`` or ``tokenize.open``; ``gzip``, ``bz2`` or ``lzma``; ``sys.modules``,
+    ``pkgutil`` or ``importlib.resources``; ``logging.FileHandler`` or ``configparser.read``; or a
+    file opened by another library on the connector's behalf."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = module_name(root, path).split(".")
+        if len(parts) < 2 or parts[1] != "connectors":
+            continue
+        if path.relative_to(root).parts in FILE_ACCESS_EXEMPT:
+            continue
+        uses = set(file_access_uses(tree, package_of(root, path)))
+        for line, detail in sorted(uses):
+            found.append(Violation(shown, line, "connector-files", detail))
+    return found
+
+
+# M12-18 part 2: tests connect to PostgreSQL only with a fixture's URL (standing rule 1).
+DATABASE_VARIABLE = "BRAIN_TEST_DATABASE_URL"
+CONNECT_OWNERS = ("psycopg", "Connection", "AsyncConnection")
+SERVER_KEYWORDS = ("host", "hostaddr", "port", "service", "user", "password", "dbname")
+CONNINFO_BUILDER = "make_conninfo"
+CONNINFO_PATH = ("testing", "postgres.py")
+DATABASE_VARIABLE_PATH = ("testing", "services.py")
+ENVIRON_READS = ("get", "pop", "setdefault", "__getitem__")
+
+
+def without_subscripts(node: ast.expr) -> ast.expr:
+    """``a.B[C].d`` as ``a.B.d``."""
+    if isinstance(node, ast.Subscript):
+        return without_subscripts(node.value)
+    if isinstance(node, ast.Attribute):
+        return ast.Attribute(without_subscripts(node.value), node.attr)
+    return node
+
+
+def opens_a_connection(node: ast.Call, bound: dict[str, str]) -> bool:
+    name = dotted(without_subscripts(node.func), bound)
+    if name is None:
+        return False
+    parts = name.split(".")
+    if parts[-1].endswith("ConnectionPool"):
+        return True
+    return len(parts) > 1 and parts[-1] == "connect" and parts[-2] in CONNECT_OWNERS
+
+
+Values = dict[str, list[ast.expr]]
+
+
+def assigned_values(nodes: Iterator[ast.AST]) -> Values:
+    """Each name assigned among ``nodes``, with every value given to it (``+=`` as a ``+``)."""
+    values: Values = {}
+    for node in nodes:
+        pairs: list[tuple[ast.expr, ast.expr | None]] = []
+        if isinstance(node, ast.Assign):
+            pairs = [(target, node.value) for target in node.targets]
+        elif isinstance(node, ast.AnnAssign | ast.NamedExpr):
+            pairs = [(node.target, node.value)]
+        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add):
+            pairs = [(node.target, ast.BinOp(node.target, node.op, node.value))]
+        elif isinstance(node, ast.arguments):
+            positional = [*node.posonlyargs, *node.args]
+            defaults = zip(positional[::-1], node.defaults[::-1], strict=False)
+            keyword_only = zip(node.kwonlyargs, node.kw_defaults, strict=True)
+            for argument, default in [*defaults, *keyword_only]:
+                if default is not None:
+                    values.setdefault(argument.arg, []).append(default)
+        for target, value in pairs:
+            if isinstance(target, ast.Name) and value is not None:
+                values.setdefault(target.id, []).append(value)
+    return values
+
+
+def module_level(node: ast.AST) -> Iterator[ast.AST]:
+    """The nodes of a module outside every function and class."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
+            continue
+        yield child
+        yield from module_level(child)
+
+
+def calls_with_values(tree: ast.Module) -> Iterator[tuple[ast.Call, Values]]:
+    """Each call, with the values of the names assigned at module level and in the functions
+    around it."""
+
+    def walk(node: ast.AST, values: Values) -> Iterator[tuple[ast.Call, Values]]:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            merged = {name: list(found) for name, found in values.items()}
+            for name, found in assigned_values(ast.walk(node)).items():
+                merged.setdefault(name, []).extend(found)
+            values = merged
+        if isinstance(node, ast.Call):
+            yield node, values
+        for child in ast.iter_child_nodes(node):
+            yield from walk(child, values)
+
+    yield from walk(tree, assigned_values(module_level(tree)))
+
+
+def built_by_hand(node: ast.expr, values: Values, bound: dict[str, str], seen: set[str]) -> bool:
+    """Whether a connection string is missing or written in the code, not handed over."""
+
+    def again(inner: ast.expr) -> bool:
+        return built_by_hand(inner, values, bound, seen)
+
+    if isinstance(node, ast.Constant):
+        return node.value is None or isinstance(node.value, str | bytes)
+    if isinstance(node, ast.JoinedStr):
+        return True
+    if isinstance(node, ast.BinOp):
+        return isinstance(node.op, ast.Add | ast.Mod)
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Attribute) and (
+            func.attr in ("format", "format_map")
+            or (func.attr == "join" and isinstance(func.value, ast.Constant))
+        ):
+            return True
+        last = (dotted(func, bound) or called_name(node)).rpartition(".")[2]
+        if last == CONNINFO_BUILDER:
+            return True
+        return last == "check_conninfo" and bool(node.args) and again(node.args[0])
+    if isinstance(node, ast.IfExp):
+        return again(node.body) or again(node.orelse)
+    if isinstance(node, ast.BoolOp):
+        return any(again(value) for value in node.values)
+    if isinstance(node, ast.NamedExpr):
+        return again(node.value)
+    if isinstance(node, ast.Name) and node.id not in seen:
+        seen.add(node.id)
+        return any(again(value) for value in values.get(node.id, []))
+    return False
+
+
+def server_keywords(node: ast.Call) -> Iterator[str]:
+    """The keywords of a connecting call that name the server or the login, also inside a pool's
+    ``kwargs=`` or a ``**`` dictionary written out."""
+    for keyword in node.keywords:
+        if keyword.arg in SERVER_KEYWORDS:
+            yield keyword.arg
+        elif keyword.arg in (None, "kwargs") and isinstance(keyword.value, ast.Dict):
+            for key in keyword.value.keys:
+                if isinstance(key, ast.Constant) and key.value in SERVER_KEYWORDS:
+                    yield str(key.value)
+
+
+def connection_problems(tree: ast.Module, bound: dict[str, str]) -> Iterator[tuple[int, str]]:
+    if not any(isinstance(n, ast.Call) and opens_a_connection(n, bound) for n in ast.walk(tree)):
+        return  # collecting every function's values is the costly part
+    for node, values in calls_with_values(tree):
+        if not opens_a_connection(node, bound):
+            continue
+        conninfo = node.args[0] if node.args else None
+        conninfo = conninfo or next((k.value for k in node.keywords if k.arg == "conninfo"), None)
+        if conninfo is None:
+            yield node.lineno, "connects without a connection string"
+        elif built_by_hand(conninfo, values, bound, set()):
+            yield node.lineno, "connects with a connection string built by hand"
+        for name in server_keywords(node):
+            yield node.lineno, f"connects with the keyword {name}"
+
+
+def conninfo_builder_uses(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    for node in ast.walk(tree):
+        if (
+            (isinstance(node, ast.Name) and node.id == CONNINFO_BUILDER)
+            or (isinstance(node, ast.Attribute) and node.attr == CONNINFO_BUILDER)
+            or (isinstance(node, ast.alias) and node.name == CONNINFO_BUILDER)
+            or (
+                isinstance(node, ast.Call)
+                and called_name(node) == "getattr"
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value == CONNINFO_BUILDER
+            )
+        ):
+            yield getattr(node, "lineno", 1), f"uses {CONNINFO_BUILDER}"
+
+
+def database_variable_reads(tree: ast.Module, bound: dict[str, str]) -> Iterator[tuple[int, str]]:
+    """Each read of the variable from the environment (``environ[...]``, ``environ.get``,
+    ``getenv``); setting and deleting it are not reads."""
+    constants: Values | None = None
+
+    def names_it(node: ast.expr, seen: set[str]) -> bool:
+        if isinstance(node, ast.Constant):
+            return node.value == DATABASE_VARIABLE
+        if (dotted(node, bound) or "").endswith(".services.DATABASE_URL"):
+            return True
+        if isinstance(node, ast.Name) and node.id not in seen:
+            seen.add(node.id)
+            nonlocal constants
+            if constants is None:
+                constants = assigned_values(ast.walk(tree))
+            return any(names_it(value, seen) for value in constants.get(node.id, []))
+        return False
+
+    def is_environ(node: ast.expr) -> bool:
+        return (dotted(node, bound) or "").rpartition(".")[2] == "environ"
+
+    for node in ast.walk(tree):
+        key: ast.expr | None = None
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+            key = node.slice if is_environ(node.value) else None
+        elif isinstance(node, ast.Call) and node.args:
+            func = node.func
+            if called_name(node) == "getenv" or (
+                isinstance(func, ast.Attribute)
+                and func.attr in ENVIRON_READS
+                and is_environ(func.value)
+            ):
+                key = node.args[0]
+        if key is not None and names_it(key, set()):
+            yield getattr(node, "lineno", 1), f"reads {DATABASE_VARIABLE}"
+
+
+def helper_and_test_modules(root: Path) -> Iterator[tuple[tuple[str, ...], str, ast.Module]]:
+    """(path under ``brain`` or ``()`` for a test, shown path, tree) of every module under
+    ``brain/testing`` and under the repository's ``tests``."""
+    for path, shown, tree in modules(root / "testing"):  # no other file of ``brain`` is parsed
+        yield path.relative_to(root).parts, f"{root.name}/{shown}", tree
+    repository = root.parent.parent if root.parent.name == "src" else root.parent
+    if (repository / "tests").is_dir():
+        for _, shown, tree in modules(repository / "tests"):
+            yield (), shown, tree
+
+
+def check_test_database(root: Path) -> list[Violation]:
+    """Under ``tests/`` and ``brain.testing``, a PostgreSQL connection is opened only with a
+    connection string handed to the call (a fixture, an attribute, ``services.database_url()``):
+    the socket guard cannot see libpq. At ``psycopg.connect``, ``Connection.connect``,
+    ``AsyncConnection.connect`` and a connection pool, refused: no connection string; a literal,
+    an f-string, a concatenation, a ``%`` or ``.format`` result or a ``make_conninfo`` call,
+    directly or through a name assigned so in the function or at module level; and a keyword that
+    names the server or the login. ``make_conninfo`` is used only in ``testing/postgres.py``;
+    ``BRAIN_TEST_DATABASE_URL`` is read only in ``testing/services.py``. A connection string that
+    no call opens is allowed.
+
+    It does NOT catch: a string that comes from another function or module; an aliased class or
+    function (``C = psycopg.Connection``); ``url.replace(...)``; ``**dict(...)``,
+    ``kwargs=dict(...)`` or other ``**`` arguments not written out;
+    ``functools.partial(psycopg.connect, ...)``; a value unpacked from a tuple or a loop; or the
+    environment reached other than by the forms above."""
+    found: list[Violation] = []
+    for parts, shown, tree in helper_and_test_modules(root):
+        bound = import_bindings(tree)
+        problems = list(connection_problems(tree, bound))
+        if parts != CONNINFO_PATH:
+            problems += conninfo_builder_uses(tree)
+        if parts != DATABASE_VARIABLE_PATH:
+            problems += database_variable_reads(tree, bound)
+        for line, detail in sorted(set(problems)):
+            found.append(Violation(shown, line, "test-database", detail))
+    return found
+
+
+# --- M08-2 criterion 11, moved here by M12-18: search entry points --------------------------------
+# No module outside ``brain.permissions`` and ``brain.testing`` reaches the rule, the decisions or
+# the reference match itself. Search code narrows candidates with
+# ``index_terms_policy.query_filter`` and keeps hits only through ``hit_verification.verify_hits``;
+# it never calls ``permission_policy.decide``, the evaluator's decisions, ``matches`` or
+# ``terms_for``.
+PERMISSIONS = "brain.permissions"
+ENTRY_POINT_ALLOWED = ("permissions", "testing")
+# The names that decide, or stand for a decision, per module.
+FORBIDDEN: dict[str, frozenset[str]] = {
+    "brain.permissions.permission_policy": frozenset(
+        {"decide", "remaining", "invisible", "VISIBLE", "AssetFacts", "Decision"}
+    ),
+    "brain.permissions.evaluator": frozenset({"decide", "visible", "visible_until", "facts_for"}),
+    "brain.permissions.index_terms_policy": frozenset({"matches", "terms_for"}),
+    "brain.permissions.decision_cache": frozenset({"key_for"}),
+}
+FORBIDDEN_ATTRIBUTES = frozenset(
+    {"decide", "visible", "visible_until", "facts_for", "matches", "terms_for", "remaining"}
+)
+
+
+def bindings(tree: ast.AST, package: str) -> dict[str, str]:
+    """Each name an import binds (relative imports resolved), mapped to its dotted name."""
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".")[0]
+                bound[alias.asname or top] = alias.name if alias.asname else top
+        elif isinstance(node, ast.ImportFrom):
+            base = resolve_from(package, node.level, node.module)
+            for alias in node.names:
+                bound[alias.asname or alias.name] = f"{base}.{alias.name}"
+    return bound
+
+
+def bound_dotted(node: ast.expr, bound: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Name):
+        return bound.get(node.id)
+    if isinstance(node, ast.Attribute):
+        base = bound_dotted(node.value, bound)
+        return None if base is None else f"{base}.{node.attr}"
+    return None
+
+
+def forbidden_import(name: str) -> bool:
+    module, _, attribute = name.rpartition(".")
+    names = FORBIDDEN.get(module)
+    return names is not None and (attribute in names or attribute == "*")
+
+
+def check_search_entry_points(root: Path) -> list[Violation]:
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if path.relative_to(root).parts[0] in ENTRY_POINT_ALLOWED:
+            continue
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "search-entry-points", detail))
+
+        package = package_of(root, path)
+        for ref in imports_of(tree, package):
+            if ref.name is not None and forbidden_import(ref.name):
+                add(ref.line, f"imports {ref.name}")
+        bound = bindings(tree, package)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
+                base = bound_dotted(node.value, bound)
+                if base is not None and under(base, PERMISSIONS):
+                    add(node.lineno, f"uses {base}.{node.attr}")
+            elif isinstance(node, ast.Call):
+                is_dynamic, literal = dynamic_target(node)
+                if is_dynamic and (literal is None or under(literal, PERMISSIONS)):
+                    add(node.lineno, f"dynamic import of {literal or 'a computed name'}")
+                elif (
+                    isinstance(node.func, ast.Name)
+                    and node.func.id == "getattr"
+                    and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and node.args[1].value in FORBIDDEN_ATTRIBUTES
+                ):
+                    base = bound_dotted(node.args[0], bound)
+                    if base is not None and under(base, PERMISSIONS):
+                        add(node.lineno, f"getattr {base} {node.args[1].value}")
+    return found
+
+
+# --- M12-12 criterion 8, moved here by M12-18: callers of the collection state ------------------
+# M12-12 criterion 8 (decision 6): who may reach ``brain.permissions.collection_states``, and who
+# may name or write ``collections.retired_at``. An ``ast`` scan over ``src/brain/`` (tests are not
+# scanned), modelled on ``check_coverage_counts`` in ``tests/test_architecture.py``.
+#
+# - Rule (a): the module is operator-only. Outside ``operations/``, ``testing/`` and
+#   ``permissions/`` no module imports it in any form, imports ``brain`` or ``brain.permissions`` as
+#   a package, imports dynamically without a literal name, or has a name, attribute, import alias or
+#   string that mentions ``collection_states``.
+# - Rule (b): a folded constant holding ``retired_at`` appears only in ``permissions/evaluator.py``,
+#   ``permissions/collection_states.py`` and under ``core/``; the raw text may also hold it under
+#   ``operations/`` and ``testing/``.
+# - Rule (c): under ``core/``, a folded constant holding ``retired_at`` holds no write word (the
+#   locking clauses ``FOR UPDATE`` and ``FOR NO KEY UPDATE`` removed first).
+#
+# The texts of a module are read the way Python reads them (decision 6, "Texts of a module"); a file
+# that cannot be read so is a violation (rule ``texts``), never a skip. The scan is a tripwire over
+# the text of the code, not a proof: its residual is listed in ``docs/work/M12-12.md``.
+FENCED = "brain.permissions.collection_states"
+FENCED_WORD = "collection_states"
+PACKAGES = frozenset({"brain", "brain.permissions"})
+OPERATOR_PACKAGES = ("operations", "testing", "permissions")
+COLUMN = "retired_at"
+CONSTANT_FILES = (("permissions", "evaluator.py"), ("permissions", "collection_states.py"))
+CONSTANT_PACKAGES = ("core",)
+RAW_PACKAGES = ("operations", "testing")
+UTF8 = frozenset({"utf-8", "utf-8-sig"})
+WRITE_WORDS = re.compile(r"\b(insert|update|delete|merge|set|alter|drop|truncate|copy)\b")
+LOCKING = re.compile(r"\bfor[ \t\n]+(?:no[ \t\n]+key[ \t\n]+)?update\b")
+DYNAMIC = frozenset({"import_module", "__import__"})
+
+
+@dataclass(frozen=True, order=True)
+class StateViolation:
+    rule: str  # "a", "b", "c", or "texts" (the file cannot be read as Python reads it)
+    path: str
+    line: int
+
+
+class Unreadable(Exception):
+    def __init__(self, line: int) -> None:
+        super().__init__(line)
+        self.line = line
+
+
+@dataclass(frozen=True)
+class Module:
+    tree: ast.Module
+    raw: str  # the decoded source, NFKC and lower case
+    folded: list[tuple[int, str]]  # (line, fold) of every foldable expression, NFKC, lower case
+
+
+# ---- reading -------------------------------------------------------------------------------
+
+
+def _norm(value: str) -> str:
+    return unicodedata.normalize("NFKC", value).lower()
+
+
+def read_module(raw: bytes) -> tuple[str, ast.Module]:
+    """The text and tree of ``raw`` as Python reads it, or :class:`Unreadable`."""
+    normalised = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(normalised).readline)
+        name = codecs.lookup(encoding).name
+    except (SyntaxError, LookupError):
+        raise Unreadable(1) from None
+    if name not in UTF8:
+        raise Unreadable(1)
+    try:
+        text = raw.decode(name, "strict")
+    except UnicodeDecodeError:
+        raise Unreadable(1) from None
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(text)
+    except (SyntaxError, ValueError) as exc:
+        raise Unreadable(getattr(exc, "lineno", None) or 1) from None
+    return text, tree
+
+
+def _is_text(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str | bytes)
+
+
+def _is_plus(node: ast.AST) -> bool:
+    return isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
+
+
+def foldable(node: ast.AST) -> bool:
+    return _is_text(node) or isinstance(node, ast.JoinedStr) or _is_plus(node)
+
+
+def _operands(node: ast.AST) -> list[ast.AST]:
+    if _is_plus(node):
+        assert isinstance(node, ast.BinOp)
+        return [*_operands(node.left), *_operands(node.right)]
+    return [node]
+
+
+def _part(part: ast.AST, specs: bool) -> str:
+    """What one part of an f-string contributes to its fold; with ``specs``, its format
+    specification too."""
+    if _is_text(part):
+        return fold(part, specs)
+    if not isinstance(part, ast.FormattedValue):
+        return ""
+    value = fold(part.value, specs) if foldable(part.value) else ""
+    spec = fold(part.format_spec, specs) if specs and part.format_spec else ""
+    return value + spec
+
+
+def fold(node: ast.AST, specs: bool = False) -> str:
+    """The text of a foldable expression; the parts that are not foldable contribute nothing."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, bytes):
+        return node.value.decode("latin-1")
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(_part(part, specs) for part in node.values)
+    if _is_plus(node):
+        operands = _operands(node)
+        return "".join(fold(part, specs) if foldable(part) else "" for part in operands)
+    return ""
+
+
+def texts(raw: bytes) -> Module:
+    text, tree = read_module(raw)
+    # Each expression folded without and with its format specifications: either can violate.
+    folded = [
+        (getattr(node, "lineno", 1), value)
+        for node in ast.walk(tree)
+        if foldable(node)
+        for value in dict.fromkeys((_norm(fold(node)), _norm(fold(node, specs=True))))
+    ]
+    return Module(tree, _norm(text), folded)
+
+
+# ---- rule (a) -------------------------------------------------------------------------------
+
+
+def _package_of(rel: Path) -> list[str]:
+    parts = ["brain", *rel.parts[:-1]]
+    return parts
+
+
+def _absolute(node: ast.ImportFrom, rel: Path) -> str:
+    if node.level == 0:
+        return node.module or ""
+    base = _package_of(rel)
+    base = base[: len(base) - (node.level - 1)] if node.level > 1 else base
+    return ".".join([*base, *([node.module] if node.module else [])])
+
+
+def _imported(node: ast.AST, rel: Path) -> list[str]:
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    if isinstance(node, ast.ImportFrom):
+        base = _absolute(node, rel)
+        return [f"{base}.{alias.name}" for alias in node.names]
+    return []
+
+
+def _fenced_import(target: str) -> bool:
+    if target in PACKAGES or (target.endswith(".*") and target[:-2] in PACKAGES):
+        return True
+    return target == FENCED or target.startswith(FENCED + ".")
+
+
+def _importer_names(tree: ast.AST) -> set[str]:
+    """``import_module``, ``__import__`` and every name either is imported as or assigned to."""
+    names = set(DYNAMIC)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names.update(a.asname for a in node.names if a.name in DYNAMIC and a.asname)
+    values = assigned_values(ast.walk(tree))
+    changed = True
+    while changed:
+        changed = False
+        for name, found in values.items():
+            if name not in names and any(
+                (isinstance(v, ast.Name) and v.id in names)
+                or (isinstance(v, ast.Attribute) and v.attr in DYNAMIC)
+                for v in found
+            ):
+                names.add(name)
+                changed = True
+    return names
+
+
+def _dynamic_import(node: ast.AST, importers: set[str]) -> bool:
+    """A call of a dynamic importer without a literal name, or with a fenced one."""
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Name):
+        if func.id not in importers:
+            return False
+    elif getattr(func, "attr", None) not in DYNAMIC:
+        return False
+    first = node.args[0] if node.args else None
+    if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
+        return True
+    return _fenced_import(first.value)
+
+
+def _identifiers(node: ast.AST) -> list[str]:
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, ast.Attribute):
+        return [node.attr]
+    if isinstance(node, ast.alias):
+        return [node.name, *([node.asname] if node.asname else [])]
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return [node.name]
+    if isinstance(node, ast.arg):
+        return [node.arg]
+    if isinstance(node, ast.keyword) and node.arg is not None:
+        return [node.arg]
+    return []
+
+
+def _reaches_the_package(node: ast.AST, bases: set[int]) -> bool:
+    """An unaliased ``import brain.permissions.<x>`` (it binds ``brain``), the expression
+    ``brain.permissions``, or the name ``brain`` used as a value."""
+    if isinstance(node, ast.Import):
+        return any(
+            not alias.asname and alias.name.startswith("brain.permissions.") for alias in node.names
+        )
+    if isinstance(node, ast.Attribute):
+        return node.attr == "permissions" and receiver_is(node.value, ("brain",))
+    return (
+        isinstance(node, ast.Name)
+        and isinstance(node.ctx, ast.Load)
+        and node.id == "brain"
+        and id(node) not in bases
+    )
+
+
+def rule_a(rel: Path, module: Module) -> list[StateViolation]:
+    if rel.parts[0] in OPERATOR_PACKAGES:
+        return []
+    path = rel.as_posix()
+    found = []
+    importers = _importer_names(module.tree)
+    bases = {id(n.value) for n in ast.walk(module.tree) if isinstance(n, ast.Attribute)}
+    for node in ast.walk(module.tree):
+        line = getattr(node, "lineno", 1)
+        if _reaches_the_package(node, bases):
+            found.append(StateViolation("a", path, line))
+        if any(_fenced_import(target) for target in _imported(node, rel)):
+            found.append(StateViolation("a", path, line))
+        if _dynamic_import(node, importers):
+            found.append(StateViolation("a", path, line))
+        if any(FENCED_WORD in _norm(name) for name in _identifiers(node)):
+            found.append(StateViolation("a", path, line))
+    found += [
+        StateViolation("a", path, line) for line, value in module.folded if FENCED_WORD in value
+    ]
+    return found
+
+
+# ---- rules (b) and (c) -----------------------------------------------------------------------
+
+
+def rule_b(rel: Path, module: Module) -> list[StateViolation]:
+    constants_ok = rel.parts[0] in CONSTANT_PACKAGES or rel.parts in CONSTANT_FILES
+    raw_ok = constants_ok or rel.parts[0] in RAW_PACKAGES
+    path = rel.as_posix()
+    found = []
+    if not raw_ok:
+        lines = module.raw.split("\n")
+        found += [StateViolation("b", path, n) for n, text in enumerate(lines, 1) if COLUMN in text]
+    if rel.parts == GRANTS_POLICY:
+        found += [StateViolation("b", path, n) for n in more_than_a_name(module.folded, COLUMN)]
+    elif not constants_ok:
+        found += [
+            StateViolation("b", path, line) for line, value in module.folded if COLUMN in value
+        ]
+    return found
+
+
+def rule_c(rel: Path, module: Module) -> list[StateViolation]:
+    if rel.parts[0] != "core":
+        return []
+    found = []
+    for line, value in module.folded:
+        if COLUMN not in value:
+            continue
+        if WRITE_WORDS.search(LOCKING.sub(" ", value)):
+            found.append(StateViolation("c", rel.as_posix(), line))
+    return found
+
+
+def scan(root: Path) -> list[StateViolation]:
+    """Every violation of rules (a), (b) and (c) under ``root`` (a ``brain`` package)."""
+    found: list[StateViolation] = []
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root)
+        try:
+            module = texts(path.read_bytes())
+        except Unreadable as exc:
+            found.append(StateViolation("texts", rel.as_posix(), exc.line))
+            continue
+        found += rule_a(rel, module) + rule_b(rel, module) + rule_c(rel, module)
+    return sorted(set(found))
+
+
+def check_collection_states(root: Path) -> list[Violation]:
+    """:func:`scan` as a rule of ``RULES``; the detail names rule (a), (b), (c) or ``texts``."""
+    return [
+        Violation(f"{root.name}/{v.path}", v.line, "collection-states", f"rule {v.rule}")
+        for v in scan(root)
+    ]
 
 
 # --- M09-1: the package table and the rules the new packages need -----------------------------
@@ -1915,6 +2790,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "core": check_core,
     "permissions": check_permissions_imports,
     "evidence": check_evidence_table,
+    "database-grants": check_database_grants,
     "pure": check_pure_modules,
     "line-cap": check_line_cap,
     "s3-client": check_s3_client,
@@ -1939,6 +2815,10 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "xml": check_xml,
     "config": check_config,
     "connector-registry": check_connector_registry,
+    "connector-files": check_connector_files,
+    "test-database": check_test_database,
+    "search-entry-points": check_search_entry_points,
+    "collection-states": check_collection_states,
 }
 
 
@@ -2506,6 +3386,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "core/other.py": "from brain.core.secret_refs import file_secret_reader\n",
             "worker/s.py": "from brain.core.source_secrets import store\n",
             "api/ov.py": "from brain.core.catalog.source_overview import overview\n",
+            "api/dr.py": "from brain.operations import database_roles\n",
             "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
             "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
             "config.py": "from brain.core.engine import Engine\n",
@@ -2514,6 +3395,10 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "references/m.py": "import os\n",
             "core/x.py": "import xml.etree.ElementTree\n",
             "connectors/github/r.py": "from brain.core.connector_api import get\n",
+            "connectors/github/o.py": "x = open('/run/secrets/x')\n",
+            "testing/d.py": "import psycopg\n\npsycopg.connect('dbname=x')\n",
+            "api/se.py": "from brain.permissions.permission_policy import decide\n",
+            "api/cs.py": "from brain.permissions import collection_states\n",
             "connectors/github/m.py": "from brain.core.connector_api import MirrorStore\n"
             "store = MirrorStore(None, None)\n",
             "connectors/github/k.py": "from brain.core.connector_api import KnownItems\n"
@@ -3398,6 +4283,22 @@ LOCAL_ROOTS_BAD = {
     "the testing helper": "from brain.testing.local_roots import local_roots_for\n",
     "type of the view": "def f(source):\n    return type(source.local_roots)(['/srv'])\n",
     "__class__ of the view": "def f(source):\n    return source.local_roots.__class__(['/srv'])\n",
+    "__reduce__ of the view": "def f(source):\n    return source.local_roots.__reduce__()\n",
+    "__reduce_ex__ of the view": "def f(source):\n    return source.local_roots.__reduce_ex__(4)\n",
+    "__init__ of the view": "def f(source):\n    source.local_roots.__init__(['/'])\n",
+    "__init__ not called": "def f(source):\n    return source.local_roots.__init__\n",
+    "getattr of a view dunder": "def f(source):\n    "
+    "return getattr(source.local_roots, '__reduce__')\n",
+    "object.__getattribute__ of the view": "def f(source):\n    "
+    "return object.__getattribute__(source.local_roots, '__init__')\n",
+    "the view's own __getattribute__": "def f(source):\n    "
+    "return source.local_roots.__getattribute__('__reduce_ex__')\n",
+    "attrgetter of a view dunder": "from operator import attrgetter\n\n\ndef f(source):\n    "
+    "return attrgetter('__reduce__')(source.local_roots)\n",
+    "object.__setattr__ on the view": "def f(source):\n    "
+    "object.__setattr__(source.local_roots, '_roots', ('/',))\n",
+    "builtins.object.__setattr__": "import builtins\n\n\ndef f(source):\n    "
+    "builtins.object.__setattr__(source.local_roots, 'x', 1)\n",
 }
 
 
@@ -3422,6 +4323,12 @@ LOCAL_ROOTS_GOOD = {
     "    except LocalRootRefused:\n        raise\n",
     "a local variable": "def f(source):\n    local_roots = source.local_roots\n"
     "    return local_roots\n",
+    "super().__init__()": "class C(B):\n    def __init__(self):\n        super().__init__()\n",
+    "dunders of another object": "def f(source):\n    source.cache.__init__()\n"
+    "    return source.other.__reduce__(), getattr(source, '__init__')\n",
+    "object.__setattr__ on another object": "class C:\n    def f(self, source):\n"
+    "        object.__setattr__(self, 'view', source.local_roots)\n",
+    "another dunder of the view": "def f(source):\n    return source.local_roots.__repr__()\n",
 }
 
 
@@ -4851,3 +5758,935 @@ def test_test_package_check_skips_directories_without_test_modules(tmp_path: Pat
         tmp_path, ("__init__.py", "data/sample.txt", "fixtures/case.json", "helpers/h.py")
     )
     assert check_test_package_parents(root) == []
+
+
+# --- M12-18 part 1: a connector opens no file itself ------------------------------------------
+
+FILES_BAD = {
+    "open": "x = open('/run/secrets/x')\n",
+    "open as a value": "reader = open\n",
+    "builtins.open": "import builtins\n\nx = builtins.open('/x')\n",
+    "from builtins import open": "from builtins import open as read\n",
+    "__builtins__": "x = __builtins__.open('/x')\n",
+    "builtins as a value": "import builtins\n\nf = getattr(builtins, 'open')\n",
+    "io.open": "import io\n\nx = io.open('/x')\n",
+    "from io import open": "from io import open\n",
+    "from io import *": "from io import *\n",
+    "io alias": "import io as streams\n\nx = streams.open('/x')\n",
+    "io as a value": "import io\n\nf = getattr(io, 'open')\n",
+    "codecs.open": "import codecs\n\nx = codecs.open('/x')\n",
+    "from codecs import open": "from codecs import open as copen\n",
+    "codecs.builtins.open": "import codecs\n\nx = codecs.builtins.open('/x')\n",
+    "pathlib.Path": "import pathlib\n\np = pathlib.Path('/x')\n",
+    "from pathlib import Path": "from pathlib import Path\n",
+    "from pathlib import PosixPath": "from pathlib import PosixPath as P\n",
+    "from pathlib import *": "from pathlib import *\n",
+    "pathlib alias": "import pathlib as p\n\nx = p.Path\n",
+    "pathlib as a value": "import pathlib\n\nm = pathlib\n",
+    "os.open": "import os\n\nfd = os.open('/x', 0)\n",
+    "os.path": "import os\n\nx = os.path.exists('/x')\n",
+    "import os.path": "import os.path\n",
+    "from os import path": "from os import path\n",
+    "from os import fdopen": "from os import fdopen as f\n",
+    "from os import *": "from os import *\n",
+    "os alias": "import os as system_os\n\nx = system_os.listdir('/x')\n",
+    "os as a value": "import os\n\nf = getattr(os, 'open')\n",
+    "os through another module": "import pathlib\n\nx = pathlib.os.open('/x', 0)\n",
+    **{f"import {name}": f"import {name}\n" for name in FILE_MODULES},
+    **{f"from {name}": f"from {name} import thing\n" for name in FILE_MODULES},
+    "submodule of a file module": "import ctypes.util\n",
+    "file module through a package": "from brain.core import connector_api\n\n"
+    "x = connector_api.shutil.rmtree\n",
+    **{
+        f"import_module {name}": f'import importlib\nm = importlib.import_module("{name}")\n'
+        for name in ("os", "pathlib", "io", "codecs", "builtins", "shutil")
+    },
+    "__import__": 'm = __import__("tempfile")\n',
+}
+
+FILES_GOOD = {
+    "open of another object": "def f(source):\n    return source.mirrors.open('r')\n",
+    "a method named open": "class C:\n    def open(self):\n        return self.open\n",
+    "codecs.lookup": "import codecs\n\nname = codecs.lookup('utf-8').name\n",
+    "from codecs import lookup": "from codecs import lookup\n",
+    "errno and stat": "import errno\nimport stat\n\nx = errno.ENOENT, stat.S_ISDIR\n",
+    "io.BytesIO": "import io\nfrom io import BytesIO\n\nb = io.BytesIO()\n",
+    "os.environ": "import os\n\nx = os.environ.get('X')\n",
+    "from os import environ": "from os import environ\n\nx = environ['X']\n",
+    "pure paths": "import pathlib\nfrom pathlib import PurePosixPath\n\n"
+    "p = pathlib.PureWindowsPath('a'), PurePosixPath('b')\n",
+    "an attribute named like a module": "def f(config):\n    return config.glob, config.tarfile\n",
+}
+
+CONNECTOR_PLACES = ("connectors/web/client.py", "connectors/web/deep/nested/mod.py")
+
+
+@pytest.mark.parametrize("place", CONNECTOR_PLACES)
+@pytest.mark.parametrize("source", FILES_BAD.values(), ids=FILES_BAD.keys())
+def test_connector_files_rule_fails_on(tmp_path: Path, place: str, source: str) -> None:
+    root = build_tree(tmp_path, {place: source})
+    found = check_connector_files(root)
+    assert found
+    assert {(v.path, v.rule) for v in found} == {(f"brain/{place}", "connector-files")}
+
+
+@pytest.mark.parametrize("place", CONNECTOR_PLACES)
+@pytest.mark.parametrize("source", FILES_GOOD.values(), ids=FILES_GOOD.keys())
+def test_connector_files_rule_allows(tmp_path: Path, place: str, source: str) -> None:
+    root = build_tree(tmp_path, {place: source})
+    assert check_connector_files(root) == []
+
+
+def test_the_file_modules_are_pinned() -> None:
+    assert set(FILE_MODULES) == {
+        "posixpath",
+        "ntpath",
+        "shutil",
+        "tempfile",
+        "glob",
+        "mmap",
+        "fcntl",
+        "fileinput",
+        "linecache",
+        "zipfile",
+        "tarfile",
+        "sqlite3",
+        "ctypes",
+    }
+
+
+def test_connector_files_rule_reports_file_and_line(tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"connectors/web/m.py": "import os\n\n\nfd = os.open('x', 0)\n"})
+    assert check_connector_files(root) == [
+        Violation("brain/connectors/web/m.py", 4, "connector-files", "uses os.open")
+    ]
+
+
+def test_connector_files_rule_is_for_connectors_and_covers_their_root(tmp_path: Path) -> None:
+    source = "x = open('x')\n"
+    root = build_tree(
+        tmp_path, {"core/a.py": source, "testing/b.py": source, "connectors/__init__.py": source}
+    )
+    assert [v.path for v in check_connector_files(root)] == ["brain/connectors/__init__.py"]
+
+
+@pytest.mark.parametrize("exempt", FILE_ACCESS_EXEMPT, ids=lambda parts: parts[-1])
+def test_an_exempt_name_in_another_connector_is_not_exempt(
+    tmp_path: Path, exempt: tuple[str, ...]
+) -> None:
+    source = "import os\n\nfd = os.open('x', 0)\n"
+    root = build_tree(
+        tmp_path,
+        {
+            "/".join(exempt): source,
+            f"connectors/web/{exempt[-1]}": source,
+            f"connectors/files/deep/{exempt[-1]}": source,
+        },
+    )
+    assert {v.path for v in check_connector_files(root)} == {
+        f"brain/connectors/web/{exempt[-1]}",
+        f"brain/connectors/files/deep/{exempt[-1]}",
+    }
+
+
+def test_the_exempt_files_are_pinned_and_each_needs_its_exemption() -> None:
+    assert {"/".join(parts) for parts in FILE_ACCESS_EXEMPT} == {
+        "connectors/files/local_access.py",
+        "connectors/files/local_backend.py",
+        "connectors/files/local_fs.py",
+        "connectors/files/local_listing.py",
+        "connectors/files/local_proc.py",
+        "connectors/files/local_read.py",
+        "connectors/files/local_volume.py",
+    }
+    for parts in FILE_ACCESS_EXEMPT:
+        path = SRC_ROOT.joinpath(*parts)
+        assert path.is_file(), parts
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        assert list(file_access_uses(tree, package_of(SRC_ROOT, path))), parts
+
+
+# --- M12-18 part 2: tests build no connection string ------------------------------------------
+
+PG = "import psycopg\n\n\n"
+POOL = "from psycopg_pool import AsyncConnectionPool, ConnectionPool\n\n\n"
+
+DATABASE_BAD = {
+    "no argument": PG + "psycopg.connect()\n",
+    "only autocommit": PG + "psycopg.connect(autocommit=True)\n",
+    "conninfo None": PG + "psycopg.connect(None)\n",
+    "literal": PG + "psycopg.connect('postgresql://u@localhost/x')\n",
+    "bytes literal": PG + "psycopg.connect(b'dbname=x')\n",
+    "conninfo keyword": PG + "psycopg.connect(conninfo='dbname=x')\n",
+    "f-string": PG + "def f(port):\n    psycopg.connect(f'port={port}')\n",
+    "concatenation": PG + "def f(url):\n    psycopg.connect(url + '/other')\n",
+    "percent": PG + "def f(x):\n    psycopg.connect('dbname=%s' % x)\n",
+    "format": PG + "def f(t):\n    psycopg.connect(t.format('x'))\n",
+    "format_map": PG + "def f(t):\n    psycopg.connect(t.format_map({}))\n",
+    "join": PG + "def f(p):\n    psycopg.connect(' '.join(p))\n",
+    "make_conninfo": PG + "from psycopg.conninfo import make_conninfo as mk\n"
+    "def f(url):\n    psycopg.connect(mk(url))\n",
+    "checked literal": PG + "psycopg.connect(check_conninfo('dbname=x'))\n",
+    "either branch": PG + "def f(url):\n    psycopg.connect(url if url else 'dbname=x')\n",
+    "or a literal": PG + "def f(url):\n    psycopg.connect(url or 'dbname=x')\n",
+    "walrus": PG + "psycopg.connect(u := 'dbname=x')\n",
+    "name in the function": PG + "def f():\n    url = 'dbname=x'\n    psycopg.connect(url)\n",
+    "name at module level": PG + "URL = 'dbname=x'\n\ndef f():\n    psycopg.connect(URL)\n",
+    "annotated name": PG + "URL: str = 'dbname=x'\npsycopg.connect(URL)\n",
+    "name of a name": PG + "A = 'dbname=x'\nB = A\npsycopg.connect(B)\n",
+    "augmented name": PG + "def f(url):\n    url += '/x'\n    psycopg.connect(url)\n",
+    "default value": PG + "def f(url='dbname=x'):\n    psycopg.connect(url)\n",
+    "keyword default": PG + "def f(*, url='dbname=x'):\n    psycopg.connect(url)\n",
+    "enclosing function": PG + "def f():\n    url = 'dbname=x'\n\n    def g():\n"
+    "        psycopg.connect(url)\n",
+    "Connection": PG + "psycopg.Connection.connect('dbname=x')\n",
+    "AsyncConnection": PG + "async def f():\n    await psycopg.AsyncConnection.connect('a=b')\n",
+    "subscripted class": PG + "psycopg.Connection[tuple].connect('dbname=x')\n",
+    "imported connect": "from psycopg import connect as dial\n\ndial('dbname=x')\n",
+    "imported class": "from psycopg import AsyncConnection as A\n\nA.connect('dbname=x')\n",
+    "pool": POOL + "ConnectionPool('dbname=x')\n",
+    "async pool": POOL + "AsyncConnectionPool[object](conninfo='dbname=x')\n",
+    "pool without a string": POOL + "ConnectionPool(min_size=1)\n",
+    **{
+        f"keyword {name}": PG + f"def f(url):\n    psycopg.connect(url, {name}='x')\n"
+        for name in SERVER_KEYWORDS
+    },
+    "pool kwargs": POOL + "def f(url):\n    ConnectionPool(url, kwargs={'dbname': 'x'})\n",
+    "unpacked dictionary": PG + "def f(url):\n    psycopg.connect(url, **{'host': 'h'})\n",
+    "make_conninfo imported": "from psycopg.conninfo import make_conninfo\n",
+    "make_conninfo by name": "from psycopg.conninfo import *\n\nm = make_conninfo\n",
+    "make_conninfo attribute": "from psycopg import conninfo\n\nm = conninfo.make_conninfo\n",
+    "make_conninfo getattr": "def f(m):\n    return getattr(m, 'make_conninfo')\n",
+    "environ item": "import os\n\nu = os.environ['BRAIN_TEST_DATABASE_URL']\n",
+    "environ get": "import os\n\nu = os.environ.get('BRAIN_TEST_DATABASE_URL')\n",
+    "environ pop": "from os import environ\n\nu = environ.pop('BRAIN_TEST_DATABASE_URL')\n",
+    "getenv": "import os\n\nu = os.getenv('BRAIN_TEST_DATABASE_URL')\n",
+    "from getenv": "from os import getenv\n\nu = getenv('BRAIN_TEST_DATABASE_URL')\n",
+    "read by the constant": "import os\nfrom brain.testing import services\n\n"
+    "u = os.environ[services.DATABASE_URL]\n",
+    "read by an imported constant": "import os\nfrom brain.testing.services import "
+    "DATABASE_URL\n\nu = os.environ.get(DATABASE_URL)\n",
+    "read by a name": "import os\n\nNAME = 'BRAIN_TEST_DATABASE_URL'\nu = os.getenv(NAME)\n",
+}
+
+DATABASE_GOOD = {
+    "a fixture": PG + "def test(url):\n    psycopg.connect(url, autocommit=True)\n",
+    "an attribute": PG + "def test(rig):\n    psycopg.connect(rig.url)\n",
+    "database_url()": PG + "from brain.testing import services\n"
+    "def f():\n    psycopg.connect(services.database_url())\n",
+    "a name handed over": PG + "def f(rig):\n    url = rig.url\n    psycopg.connect(url)\n",
+    "a name that assigns itself": PG + "def f(url):\n    url = url\n    psycopg.connect(url)\n",
+    "a literal in another function": PG + "def g():\n    url = 'dbname=x'\n\n"
+    "def f(url):\n    psycopg.connect(url)\n",
+    "a pool": POOL + "def f(url):\n    ConnectionPool(url, kwargs={'autocommit': True})\n",
+    "a pool annotation": POOL + "pool: AsyncConnectionPool[object]\n",
+    "a string no call opens": "URL = 'postgresql://u:p@192.0.2.9:5432/db'\n",
+    "another object's connect": "def f(world):\n    world.connect()\n",
+    "setting the variable": "def f(monkeypatch):\n"
+    "    monkeypatch.setenv('BRAIN_TEST_DATABASE_URL', 'x')\n",
+    "storing and deleting it": "import os\n\nos.environ['BRAIN_TEST_DATABASE_URL'] = 'x'\n"
+    "del os.environ['BRAIN_TEST_DATABASE_URL']\n",
+    "naming the variable": "from brain.testing import services\n\n"
+    "services.require(services.DATABASE_URL, {})\n",
+    "another variable": "import os\n\nu = os.environ.get('BRAIN_TEST_S3_ENDPOINT')\n",
+    "a dictionary of the same key": "def f(env):\n    return env['BRAIN_TEST_DATABASE_URL']\n",
+}
+
+DATABASE_PLACES = ("tests/api/test_x.py", "brain/testing/deep/helper.py")
+
+
+def database_tree(tmp_path: Path, place: str, source: str) -> Path:
+    root = build_tree(tmp_path, {})
+    path = tmp_path / place
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    return root
+
+
+@pytest.mark.parametrize("place", DATABASE_PLACES)
+@pytest.mark.parametrize("source", DATABASE_BAD.values(), ids=DATABASE_BAD.keys())
+def test_database_rule_fails_on(tmp_path: Path, place: str, source: str) -> None:
+    found = check_test_database(database_tree(tmp_path, place, source))
+    assert found
+    assert {(v.path, v.rule) for v in found} == {(place, "test-database")}
+
+
+@pytest.mark.parametrize("place", DATABASE_PLACES)
+@pytest.mark.parametrize("source", DATABASE_GOOD.values(), ids=DATABASE_GOOD.keys())
+def test_database_rule_allows(tmp_path: Path, place: str, source: str) -> None:
+    assert check_test_database(database_tree(tmp_path, place, source)) == []
+
+
+def test_the_server_keywords_and_environ_reads_are_pinned() -> None:
+    assert set(SERVER_KEYWORDS) == {
+        "host",
+        "hostaddr",
+        "port",
+        "service",
+        "user",
+        "password",
+        "dbname",
+    }
+    assert set(ENVIRON_READS) == {"get", "pop", "setdefault", "__getitem__"}
+
+
+def test_database_rule_reports_file_and_line(tmp_path: Path) -> None:
+    root = database_tree(tmp_path, "tests/test_x.py", PG + "psycopg.connect('dbname=x')\n")
+    assert check_test_database(root) == [
+        Violation(
+            "tests/test_x.py",
+            4,
+            "test-database",
+            "connects with a connection string built by hand",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "allowed"),
+    [
+        ("from psycopg.conninfo import make_conninfo\n", "brain/testing/postgres.py"),
+        (
+            "import os\n\nu = os.environ['BRAIN_TEST_DATABASE_URL']\n",
+            "brain/testing/services.py",
+        ),
+    ],
+)
+def test_database_rule_names_one_file_for_each(tmp_path: Path, source: str, allowed: str) -> None:
+    others = ("brain/testing/other.py", "tests/testing/postgres.py", "tests/testing/services.py")
+    for n, place in enumerate((allowed, *others)):
+        base = tmp_path / str(n)
+        base.mkdir()
+        found = check_test_database(database_tree(base, place, source))
+        assert bool(found) == (place != allowed), place
+
+
+def test_database_rule_reads_only_tests_and_helpers(tmp_path: Path) -> None:
+    source = PG + "psycopg.connect('dbname=x')\n"
+    root = build_tree(tmp_path, {"core/db.py": source})
+    assert check_test_database(root) == []
+
+
+def test_database_rule_sees_the_real_tests_and_helpers() -> None:
+    shown = {shown for _, shown, _ in helper_and_test_modules(SRC_ROOT)}
+    assert {"tests/conftest.py", "tests/test_architecture.py", "brain/testing/postgres.py"} <= shown
+
+
+# --- M08-2 criterion 11: search entry points --------------------------------------------------
+
+FLAGGED = {
+    "policy decide": "from brain.permissions.permission_policy import decide\n",
+    "policy remaining": "from brain.permissions.permission_policy import remaining\n",
+    "policy invisible": "from brain.permissions.permission_policy import invisible\n",
+    "policy VISIBLE": "from brain.permissions.permission_policy import VISIBLE\n",
+    "policy AssetFacts": "from brain.permissions.permission_policy import AssetFacts\n",
+    "policy Decision": "from brain.permissions.permission_policy import Decision\n",
+    "policy decide aliased": "from brain.permissions.permission_policy import decide as allowed\n",
+    "policy star": "from brain.permissions.permission_policy import *\n",
+    "evaluator decide": "from brain.permissions.evaluator import decide\n",
+    "evaluator visible": "from brain.permissions.evaluator import visible\n",
+    "evaluator visible_until": "from brain.permissions.evaluator import visible_until\n",
+    "evaluator facts_for": "from brain.permissions.evaluator import facts_for\n",
+    "terms matches": "from brain.permissions.index_terms_policy import matches\n",
+    "terms terms_for": "from brain.permissions.index_terms_policy import terms_for\n",
+    "cache key_for": "from brain.permissions.decision_cache import key_for\n",
+    "module attribute decide": (
+        "from brain.permissions import permission_policy\n\n"
+        "def f(*a, **k):\n    return permission_policy.decide(*a, **k)\n"
+    ),
+    "module attribute remaining": (
+        "from brain.permissions import permission_policy as p\n\nr = p.remaining\n"
+    ),
+    "evaluator attribute visible": (
+        "from brain.permissions import evaluator\n\n"
+        "async def f(*a, **k):\n    return await evaluator.visible(*a, **k)\n"
+    ),
+    "evaluator attribute visible_until": (
+        "from brain.permissions import evaluator as ev\n\nv = ev.visible_until\n"
+    ),
+    "evaluator attribute facts_for": (
+        "import brain.permissions.evaluator as ev\n\nf = ev.facts_for\n"
+    ),
+    "evaluator attribute decide": (
+        "from brain.permissions import evaluator\n\nd = evaluator.decide\n"
+    ),
+    "terms attribute matches": (
+        "from brain.permissions import index_terms_policy\n\nm = index_terms_policy.matches\n"
+    ),
+    "terms attribute terms_for": (
+        "from brain.permissions import index_terms_policy as t\n\nm = t.terms_for\n"
+    ),
+    "package attribute": "from brain import permissions\n\nd = permissions.evaluator.decide\n",
+    "dotted attribute": (
+        "import brain.permissions.evaluator\n\nd = brain.permissions.evaluator.visible\n"
+    ),
+    "relative import": "from ..permissions.permission_policy import decide\n",
+    "relative module attribute": "from ..permissions import evaluator\n\nd = evaluator.decide\n",
+    "getattr": "from brain.permissions import evaluator\n\nd = getattr(evaluator, 'decide')\n",
+    "dynamic import": (
+        "import importlib\n\nm = importlib.import_module('brain.permissions.permission_policy')\n"
+    ),
+    "dynamic dunder import": "m = __import__('brain.permissions.evaluator')\n",
+    "dynamic computed import": (
+        "import importlib\n\ndef load(name):\n    return importlib.import_module(name)\n"
+    ),
+}
+
+ALLOWED = {
+    "freshness": "from brain.permissions.permission_policy import Freshness\n",
+    "entitlement": (
+        "from brain.permissions import evaluator\n\n"
+        "async def f(conn, subject):\n    return await evaluator.user_entitlement(conn, subject)\n"
+    ),
+    "surfaces": (
+        "from brain.permissions import hit_verification, index_terms, views\n\n"
+        "async def f(conn, s, sc, hits, fr):\n"
+        "    return await hit_verification.verify_hits(conn, s, sc, hits, freshness=fr)\n"
+    ),
+    "query filter": (
+        "from brain.permissions.index_terms_policy import query_filter, QueryFilter, IndexTerms,"
+        " FIELD_TERMS\n"
+    ),
+    "own attribute of the same name": (
+        "class Search:\n    def visible(self):\n        return self.matches\n"
+    ),
+}
+
+
+# Written out, never taken from ``ENTRY_POINT_ALLOWED``: the cases guard the exemption.
+NOT_CALLERS = ("permissions", "testing")
+CALLER_PACKAGES = tuple(sorted(ALL_PACKAGES - set(NOT_CALLERS)))
+
+
+@pytest.mark.parametrize("package", CALLER_PACKAGES)
+@pytest.mark.parametrize("case", sorted(FLAGGED))
+def test_every_flagged_form_is_flagged(tmp_path: Path, package: str, case: str) -> None:
+    root = build_tree(
+        tmp_path, {f"{package}/__init__.py": "", f"{package}/caller.py": FLAGGED[case]}
+    )
+    found = check_search_entry_points(root)
+    assert found, case
+    assert {v.path for v in found} == {f"brain/{package}/caller.py"}
+
+
+@pytest.mark.parametrize("package", CALLER_PACKAGES)
+@pytest.mark.parametrize("case", sorted(ALLOWED))
+def test_every_allowed_form_passes(tmp_path: Path, package: str, case: str) -> None:
+    root = build_tree(
+        tmp_path, {f"{package}/__init__.py": "", f"{package}/caller.py": ALLOWED[case]}
+    )
+    assert check_search_entry_points(root) == []
+
+
+@pytest.mark.parametrize("package", NOT_CALLERS)
+def test_permissions_and_testing_are_not_scanned(tmp_path: Path, package: str) -> None:
+    root = build_tree(
+        tmp_path,
+        {f"{package}/__init__.py": "", f"{package}/inside.py": FLAGGED["policy decide"]},
+    )
+    assert check_search_entry_points(root) == []
+
+
+def test_the_exempt_packages_are_pinned() -> None:
+    assert set(ENTRY_POINT_ALLOWED) == {"permissions", "testing"}
+    assert set(OPERATOR_PACKAGES) == {"operations", "testing", "permissions"}
+
+
+def test_the_real_tree_has_no_violation() -> None:
+    found = check_search_entry_points(SRC_ROOT)
+    assert not found, "\n" + "\n".join(str(v) for v in found)
+
+
+def test_the_real_tree_is_scanned() -> None:
+    scanned = [path for path, _, _ in modules(SRC_ROOT)]
+    assert any(path.parts[-2:] == ("api", "run_identity.py") for path in scanned)
+
+
+# --- M12-12 criterion 8: callers of the collection state --------------------------------------
+# The synthetic trees below are made-up modules, written to a temporary directory and parsed only,
+# never imported or run.
+
+
+def tree_of(tmp_path: Path, rel: str, source: str | bytes) -> Path:
+    """A ``brain`` tree holding one module at ``rel``."""
+    root = tmp_path / "brain"
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(source.encode() if isinstance(source, str) else source)
+    return root
+
+
+def violations(tmp_path: Path, rel: str, source: str | bytes) -> list[StateViolation]:
+    return scan(tree_of(tmp_path, rel, source))
+
+
+def test_real_tree() -> None:
+    assert (SRC_ROOT / "permissions" / "collection_states.py").is_file()
+    assert scan(SRC_ROOT) == []
+    for name in ("evaluator.py", "collection_states.py"):  # the scan sees the real column
+        module = texts((SRC_ROOT / "permissions" / name).read_bytes())
+        assert any(COLUMN in value for _, value in module.folded), name
+
+
+MODULE_FORMS = {
+    "from-find": ("from brain.permissions.collection_states import find\n", 1),
+    "from-list": ("from brain.permissions.collection_states import list_for_source\n", 1),
+    "alias": (
+        "from brain.permissions import collection_states as cs\n\n\n"
+        "async def f(conn, c):\n    return await cs.retire(conn, c)\n",
+        1,
+    ),
+    "import-module": (
+        "import brain.permissions.collection_states\n\n\n"
+        "async def f(conn, c):\n"
+        "    return await brain.permissions.collection_states.reinstate(conn, c)\n",
+        1,
+    ),
+    "star-module": ("from brain.permissions.collection_states import *\n", 1),
+    "star-package": ("from brain.permissions import *\n", 1),
+    "import-package": ("import brain.permissions\n", 1),
+    "import-brain": ("import brain\n", 1),
+    "from-brain": ("from brain import permissions\n", 1),
+    "relative": ("from ..permissions import collection_states\n", 1),
+    "dynamic": (
+        "import importlib\n\nname = 'brain.' + PART\nmodule = importlib.import_module(name)\n",
+        4,
+    ),
+    "dunder-import": ("module = __import__(name)\n", 1),
+    "dynamic-literal": (
+        "import importlib\n\n"
+        'module = importlib.import_module("brain.permissions.collection_states")\n',
+        3,
+    ),
+    "getattr": (
+        "from brain.permissions import evaluator as module\n\n"
+        'f = getattr(module, "collection_states")\n',
+        3,
+    ),
+    "attrgetter": ('import operator\n\nget = operator.attrgetter("collection_states.find")\n', 3),
+}
+MODULE_CASES = [("api", key) for key in MODULE_FORMS]
+MODULE_CASES[2] = ("search", "alias")
+MODULE_CASES += [("core", "from-find"), ("relationships", "from-find")]
+
+
+@pytest.mark.parametrize(
+    ("package", "form"), MODULE_CASES, ids=[f"{p}-{f}" for p, f in MODULE_CASES]
+)
+def test_module_rule_fails_on(tmp_path: Path, package: str, form: str) -> None:
+    source, line = MODULE_FORMS[form]
+    found = violations(tmp_path, f"{package}/case.py", source)
+    assert StateViolation("a", f"{package}/case.py", line) in found, found
+
+
+@pytest.mark.parametrize("package", ["operations", "testing", "permissions"])
+def test_module_rule_allows(tmp_path: Path, package: str) -> None:
+    for n, (source, _) in enumerate(MODULE_FORMS.values()):
+        assert violations(tmp_path / str(n), f"{package}/case.py", source) == []
+    allowed = "from brain.permissions import evaluator\n"
+    assert violations(tmp_path / "api", "api/case.py", allowed) == []
+
+
+UPDATE = "UPDATE collections SET retired_at = NULL"
+LITERAL_FORMS: dict[str, tuple[str, str | bytes, str]] = {
+    # The raw text holds retired_at.
+    "str": ("api/case.py", 'Q = "SELECT retired_at FROM collections"\n', "b"),
+    "str-relationships": (
+        "relationships/case.py",
+        'Q = "SELECT retired_at FROM collections"\n',
+        "b",
+    ),
+    "str-search": ("search/case.py", 'Q = "SELECT retired_at FROM collections"\n', "b"),
+    "str-views": ("permissions/views.py", 'Q = "SELECT retired_at FROM collections"\n', "b"),
+    "bytes": ("api/case.py", 'Q = b"SELECT retired_at FROM collections"\n', "b"),
+    "comment": ("search/case.py", "# retired_at\nX = 1\n", "b"),
+    "attribute": ("api/case.py", "def f(state):\n    return state.retired_at\n", "b"),
+    "constant-operations": ("operations/case.py", 'Q = "retired_at"\n', "b"),
+    # The raw text holds no retired_at; each spells UPDATE.
+    "x5f": ("api/case.py", r'Q = "UPDATE collections SET retired\x5fat = NULL"' + "\n", "b"),
+    "u005f": ("api/case.py", r'Q = "UPDATE collections SET retired\u005fat = NULL"' + "\n", "b"),
+    "N": ("api/case.py", r'Q = "UPDATE collections SET retired\N{LOW LINE}at = NULL"' + "\n", "b"),
+    "137": ("api/case.py", r'Q = "UPDATE collections SET retired\137at = NULL"' + "\n", "b"),
+    "bytes-x5f": ("api/case.py", r'Q = b"UPDATE collections SET retired\x5fat = NULL"' + "\n", "b"),
+    "implicit": ("api/case.py", 'Q = "UPDATE collections SET retired_" "at = NULL"\n', "b"),
+    "plus": ("api/case.py", 'Q = "UPDATE collections SET retired_" + "at = NULL"\n', "b"),
+    "plus-nonconstant": (
+        "api/case.py",
+        'Q = "UPDATE collections SET retired_" + f"{x}" + "at = NULL"\n',
+        "b",
+    ),
+    "f-at": ("api/case.py", "Q = f\"UPDATE collections SET retired_{'at'} = NULL\"\n", "b"),
+    "f-two": ("api/case.py", "Q = f\"{'retired_'}{'at'}\"\n", "b"),
+    "f-nested": ("api/case.py", "Q = f\"{f'retired_'}{'at'}\"\n", "b"),
+    "fullwidth-attribute": ("api/case.py", "X = row.\uff52etired_at\n", "b"),
+    "dashed-name": (
+        "api/case.py",
+        "def retired\ufe4dat(): ...\n\n\nX = sql.Identifier(retired\ufe4dat.__name__)\n",
+        "b",
+    ),
+    "fullwidth-comment": ("search/case.py", "# \uff52etired_at\nX = 1\n", "b"),
+    "uff3f": ("api/case.py", r'Q = "UPDATE collections SET retired\uff3fat = NULL"' + "\n", "b"),
+    "plus-f-operand": (
+        "api/case.py",
+        'Q = "UPDATE collections SET retired_" + f"at = NULL"\n',
+        "b",
+    ),
+    # Read with its cookie the module names retired_at; read as UTF-8 it does not.
+    "utf7": ("api/case.py", b"# coding: utf-7\nX = S.retired+AF8-at\n", "texts"),
+    "utf7-ff": ("api/case.py", b"#!x\x0c#y\n# coding: utf-7\nX = S.retired+AF8-at\n", "texts"),
+    "utf7-fs": ("api/case.py", b"#!x\x1c#y\n# coding: utf-7\nX = S.retired+AF8-at\n", "texts"),
+    "utf7-ff-only": ("api/case.py", b"\x0c\n# coding: utf-7\nX = S.retired+AF8-at\n", "texts"),
+    "utf7-cr": (
+        "api/case.py",
+        b"\r# coding: utf-7\rfrom typing import Any\r\r\r"
+        b"def f(state: Any) -> Any:\r    return state.retired+AF8-at\r",
+        "texts",
+    ),
+    "utf7-cr-lf": ("api/case.py", b"\r# coding: utf-7\nX = S.retired+AF8-at\n", "texts"),
+    "utf7-crlf": ("api/case.py", b"\r\n# coding: utf-7\r\nX = S.retired+AF8-at\r\n", "texts"),
+    "unparseable": ("api/case.py", "x = (\n", "texts"),
+}
+
+
+@pytest.mark.parametrize("form", list(LITERAL_FORMS))
+def test_literal_rule_fails_on(tmp_path: Path, form: str) -> None:
+    rel, source, rule = LITERAL_FORMS[form]
+    found = violations(tmp_path, rel, source)
+    assert any(v.rule == rule and v.path == rel for v in found), found
+
+
+ATTRIBUTE_AND_COMMENT = "def f(state):\n    return state.retired_at  # retired_at\n"
+
+
+@pytest.mark.parametrize("package", ["operations", "testing"])
+def test_literal_rule_allows(tmp_path: Path, package: str) -> None:
+    rel = f"{package}/case.py"
+    for n, source in enumerate(
+        [
+            ATTRIBUTE_AND_COMMENT.encode(),
+            b"\xef\xbb\xbf" + ATTRIBUTE_AND_COMMENT.encode(),
+            b"# coding: utf_8\n" + ATTRIBUTE_AND_COMMENT.encode(),
+        ]
+    ):
+        assert violations(tmp_path / str(n), rel, source) == [], n
+    constant = 'Q = "SELECT retired_at FROM collections"\n'
+    for rel in ("permissions/evaluator.py", "permissions/collection_states.py", "core/case.py"):
+        assert violations(tmp_path / rel.replace("/", "-"), rel, constant) == [], rel
+
+
+CORE_WRITES: dict[str, str | bytes] = {
+    "plain": f'Q = "{UPDATE}"\n',
+    "implicit": 'Q = "UPDATE collections " "SET retired_at = NULL"\n',
+    "plus": 'Q = "UPDATE collections SET " + "retired_at = NULL"\n',
+    "insert": (
+        'Q = "INSERT INTO collections (source_id, external_id, name, retired_at) VALUES (1)"\n'
+    ),
+    "delete": 'Q = "DELETE FROM collections WHERE retired_at IS NOT NULL"\n',
+    "lower": 'Q = "update collections set retired_at = null"\n',
+    "f-table": 'Q = f"UPDATE {table} SET retired_at = NULL"\n',
+    "bytes": f'Q = b"{UPDATE}"\n',
+    "bytes-implicit": 'Q = b"UPDATE collections " b"SET retired_at = NULL"\n',
+    "bytes-plus": 'Q = b"UPDATE collections SET " + b"retired_at = NULL"\n',
+    "x5f": r'Q = "UPDATE collections SET retired\x5fat = NULL"' + "\n",
+    "u005f": r'Q = "UPDATE collections SET retired\u005fat = NULL"' + "\n",
+    "N": r'Q = "UPDATE collections SET retired\N{LOW LINE}at = NULL"' + "\n",
+    "137": r'Q = "UPDATE collections SET retired\137at = NULL"' + "\n",
+    "bytes-x5f": r'Q = b"UPDATE collections SET retired\x5fat = NULL"' + "\n",
+    "split-implicit": 'Q = "UPDATE collections SET retired_" "at = NULL"\n',
+    "split-plus": 'Q = "UPDATE collections SET retired_" + "at = NULL"\n',
+    "plus-nonconstant": 'Q = "UPDATE collections SET retired_" + f"{x}" + "at = NULL"\n',
+    "f-at": "Q = f\"UPDATE collections SET retired_{'at'} = NULL\"\n",
+    "f-column": "Q = f\"UPDATE collections SET {'retired_at'} = NULL\"\n",
+    "f-words": "Q = f\"{'UPDATE'} collections {'SET'} retired_at = NULL\"\n",
+    "f-nested": "Q = f\"UPDATE collections SET {f'retired_at'} = NULL\"\n",
+    "f-operand-right": 'Q = "UPDATE collections SET " + f"retired_at = NULL"\n',
+    "f-operand-left": 'Q = f"UPDATE collections SET " + "retired_at = NULL"\n',
+    "f-plus-inside": "Q = f\"{'UPDATE collections SET ' + f'retired_at = NULL'}\"\n",
+    "lock-then-write": (
+        'Q = "SELECT id FROM collections WHERE retired_at IS NULL FOR UPDATE; '
+        'UPDATE collections SET retired_at = NULL"\n'
+    ),
+    # Read with its cookie (Python reads ``retired_at``); read as UTF-8 a backslash remains.
+    "cr-unicode-escape": (
+        b'\r#coding: unicode_escape\rQ = "UPDATE collections SET retired\\\\x5fat = NULL"\r'
+    ),
+}
+
+
+@pytest.mark.parametrize("form", list(CORE_WRITES))
+def test_core_write_rule_fails_on(tmp_path: Path, form: str) -> None:
+    found = violations(tmp_path, "core/case.py", CORE_WRITES[form])
+    rule = "texts" if form == "cr-unicode-escape" else "c"
+    assert any(v.rule == rule for v in found), found
+
+
+def test_core_write_rule_allows(tmp_path: Path) -> None:
+    for n, source in enumerate(
+        [
+            'Q = "SELECT id FROM collections WHERE retired_at IS NULL"\n',
+            'Q = b"SELECT id FROM collections WHERE retired_at IS NULL"\n',
+            'Q = "SELECT a.id FROM assets a LEFT JOIN collections col ON col.id = a.collection_id '
+            'WHERE col.retired_at IS NOT NULL"\n',
+            'Q = "SELECT id FROM collections WHERE retired_at IS NULL FOR UPDATE"\n',
+            'Q = b"SELECT id FROM collections WHERE retired_at IS NULL FOR NO KEY UPDATE"\n',
+            'Q = "SELECT id FROM collections WHERE retired_at IS NULL FOR  \\n\\t UPDATE"\n',
+        ]
+    ):
+        assert violations(tmp_path / str(n), "core/case.py", source) == [], source
+
+
+BOMS = (b"", b"\xef\xbb\xbf")
+FIRST_LINES = (b"", b"#!x", b"\x0c", b"#!x\x0c#y", b"#!x\x1c#y", b" \t\x0c")
+SEPARATORS = (b"\n", b"\r\n", b"\r", b"\x0c", b"\x1c")
+COOKIES = (
+    b"# coding: utf-7",
+    b"# -*- coding: utf-7 -*-",
+    b"#coding: unicode_escape",
+    b"# coding: utf-8",
+    b"# coding: latin-1",
+)
+BODY = b"\nX = '+AF8-\\u005f\xc3\xa9'\n"
+
+
+def test_encoding_reading_matches_python() -> None:
+    accepted = refused = 0
+    differ = []
+    for bom, first, sep, cookie, order in itertools.product(
+        BOMS, FIRST_LINES, SEPARATORS, COOKIES, (0, 1)
+    ):
+        head = first + sep + cookie if order == 0 else cookie + sep + first
+        raw = bom + head + BODY
+        try:
+            _, tree = read_module(raw)
+        except Unreadable:
+            refused += 1
+            continue
+        accepted += 1
+        try:  # Python's own reading of the bytes, cookie honoured; parsed only, never run
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                python = ast.dump(ast.parse(raw))
+        except (SyntaxError, ValueError):
+            differ.append(raw)  # Python cannot read a file the scan accepted: a mismatch
+            continue
+        if ast.dump(tree) != python:
+            differ.append(raw)
+    assert accepted + refused == 600
+    assert accepted > 0
+    assert refused > 0
+    assert differ == [], differ[:5]
+
+
+# --- M12-18 part 4: notes 1 to 3 of the PR #227 Security review -------------------------------
+
+WORKER = "import brain.worker.main\n\n"
+PACKAGE_REACHES = {
+    "unaliased-submodule": ("import brain.permissions.evaluator\n", 1),
+    "vars-after-submodule": (
+        "import brain.permissions.evaluator\n\nx = vars(brain.permissions)\n",
+        3,
+    ),
+    "vars-after-worker": (WORKER + "x = vars(brain.permissions)\n", 3),
+    "expression": (WORKER + "d = brain.permissions.evaluator.decide\n", 3),
+    "bare-brain": (WORKER + "x = vars(brain)\n", 3),
+    "brain-assigned": (WORKER + "top = brain\n", 3),
+}
+IMPORTER_ALIASES = {
+    "from-alias": ("from importlib import import_module as im\n\nm = im(name)\n", 3),
+    "dunder-alias": ("from builtins import __import__ as load\n\nm = load(name)\n", 3),
+    "assigned": ("import importlib\nload = importlib.import_module\nm = load(name)\n", 3),
+    "assigned-dunder": ("load = __import__\nm = load(name)\n", 2),
+    "assigned-twice": ("a = __import__\nb = a\nm = b(name)\n", 3),
+    "annotated": ("import importlib\nf: object = importlib.import_module\nm = f(name)\n", 3),
+    "assigned-before-its-source": ("b = a\na = __import__\nm = b(name)\n", 3),
+    "walrus": ("(load := __import__)\nm = load(name)\n", 2),
+    "default": ("def f(name, load=__import__):\n    return load(name)\n", 2),
+    "alias-of-the-package": (
+        'from importlib import import_module as im\n\nm = im("brain.permissions")\n',
+        3,
+    ),
+}
+NOTE_FORMS = {**PACKAGE_REACHES, **IMPORTER_ALIASES}
+
+
+@pytest.mark.parametrize("form", list(NOTE_FORMS))
+def test_module_rule_fails_on_the_notes(tmp_path: Path, form: str) -> None:
+    source, line = NOTE_FORMS[form]
+    found = violations(tmp_path, "api/case.py", source)
+    assert StateViolation("a", "api/case.py", line) in found, found
+
+
+@pytest.mark.parametrize("package", ["operations", "testing", "permissions"])
+def test_module_rule_allows_the_notes_to_operators(tmp_path: Path, package: str) -> None:
+    for n, (source, _) in enumerate(NOTE_FORMS.values()):
+        assert violations(tmp_path / str(n), f"{package}/case.py", source) == [], source
+
+
+@pytest.mark.parametrize(
+    ("rel", "source"),
+    [
+        ("worker/__main__.py", WORKER + "brain.worker.main.main()\n"),
+        ("api/case.py", "import brain.permissions_like.thing\n"),
+        ("api/case.py", "from importlib import import_module as im\n\nm = im('json')\n"),
+        ("api/case.py", "load = print\nload(name)\n"),
+        ("api/case.py", "def f(x):\n    return x.permissions\n"),
+    ],
+)
+def test_module_rule_allows_beside_the_notes(tmp_path: Path, rel: str, source: str) -> None:
+    assert violations(tmp_path, rel, source) == []
+
+
+SPEC_WRITES = {
+    "nested-spec": """Q = f'UPDATE c SET {"x":{"retired_at"}}'\n""",
+    "spec-of-a-value": """Q = f'UPDATE c SET {x:{"retired_at"}}'\n""",
+    "literal-spec": 'Q = f"UPDATE c SET {x:retired_at}"\n',
+    "spec-splits-the-column": 'Q = f"UPDATE c SET {x:retired_}at"\n',
+    "words-in-a-spec": """Q = f'{x:{"UPDATE c SET "}}retired_at'\n""",
+    "spec-in-a-plus-chain": """Q = "UPDATE c SET " + f'{x:{"retired_at"}}'\n""",
+    "spec-in-a-nested-f-string": """Q = f"UPDATE c SET {f'{x:retired_at}'}"\n""",
+    # Caught without the specifications, and not with them alone.
+    "plain-fold-still-counts": """Q = f"UPDATE c SET ret{'ired':s}_at"\n""",
+}
+
+
+@pytest.mark.parametrize("form", list(SPEC_WRITES))
+def test_core_write_rule_reads_format_specs(tmp_path: Path, form: str) -> None:
+    found = violations(tmp_path, "core/case.py", SPEC_WRITES[form])
+    assert StateViolation("c", "core/case.py", 1) in found, found
+
+
+@pytest.mark.parametrize(
+    "source", ["""Q = f"ret{'ired':s}_at"\n""", 'Q = f"UPDATE c SET {x:retired_}at"\n']
+)
+def test_literal_rule_reads_both_folds(tmp_path: Path, source: str) -> None:
+    found = violations(tmp_path, "api/case.py", source)
+    assert StateViolation("b", "api/case.py", 1) in found, found
+
+
+def test_database_rule_reads_make_conninfo_where_it_may_be_used(tmp_path: Path) -> None:
+    source = PG + "def f(url):\n    psycopg.connect(make_conninfo(url))\n"
+    found = check_test_database(database_tree(tmp_path, "brain/testing/postgres.py", source))
+    assert [v.detail for v in found] == ["connects with a connection string built by hand"]
+
+
+# --- M12-36: the names in the rights of the database roles -------------------------------------
+
+GRANTS = "operations/database_grants_policy.py"
+GRANTED_NAMES = {
+    "permission_evidence": "evidence",
+    "coverage_items": "coverage-counts",
+    "coverage_counts": "coverage-counts",
+    "source_secret_bindings": "secret-bindings-write",
+    "retired_at": "collection-states",
+}
+GRANTS_USES = {
+    "a query": 'Q = "SELECT 1 FROM {name}"\n',
+    "bytes": 'Q = b"SELECT 1 FROM {name}"\n',
+    "a concatenation": 'Q = "SELECT 1 FROM " + "{name}"\n',
+    "an f-string": 'T = "x"\nQ = f"SELECT {{T}} FROM {name}"\n',
+    "a docstring": '"""Reads {name}."""\n',
+    "two names": 'Q = "id, {name}"\n',
+}
+
+
+def rules_of(root: Path) -> set[str]:
+    return {violation.rule for check in RULES.values() for violation in check(root)}
+
+
+def test_the_rights_of_the_database_roles_are_where_the_exemption_is() -> None:
+    assert SRC_ROOT.joinpath(*GRANTS_POLICY).is_file()
+    for name in GRANTS_MODULES:
+        assert (SRC_ROOT / "operations" / f"{name}.py").is_file()
+
+
+@pytest.mark.parametrize("name", GRANTED_NAMES)
+def test_the_rights_hold_a_bare_name(tmp_path: Path, name: str) -> None:
+    source = f'TABLES = {{"{name}": ("{name}",), "{name}_refuse(text[])": ()}}\n'
+    assert rules_of(build_tree(tmp_path, {GRANTS: source})) == set()
+
+
+@pytest.mark.parametrize("use", GRANTS_USES)
+@pytest.mark.parametrize("name", GRANTED_NAMES)
+def test_the_rights_hold_no_query(tmp_path: Path, name: str, use: str) -> None:
+    root = build_tree(tmp_path, {GRANTS: GRANTS_USES[use].format(name=name)})
+    assert rules_of(root) == {GRANTED_NAMES[name]}
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "operations/gap_reads.py",
+        "operations/database_access_policy.py",
+        "operations/database_roles.py",
+        "operations/sub/database_grants_policy.py",
+        "search/database_grants_policy.py",
+        "database_grants_policy.py",
+    ],
+)
+@pytest.mark.parametrize("name", GRANTED_NAMES)
+def test_no_other_file_holds_the_names(tmp_path: Path, name: str, rel: str) -> None:
+    root = build_tree(tmp_path, {rel: f'T = "{name}"\n'})
+    assert GRANTED_NAMES[name] in rules_of(root)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from brain.core.coverage import counts\n",
+        "from brain.core import coverage as c\n",
+        "x.coverage_items\n",
+        "coverage_items = 1\n",
+        "import importlib\nm = importlib.import_module(name)\n",
+    ],
+)
+def test_the_rights_reach_no_counts(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {GRANTS: source})
+    assert "coverage-counts" in {violation.rule for violation in check_coverage_counts(root)}
+
+
+@pytest.mark.parametrize(
+    ("source", "allowed"),
+    [
+        ("from __future__ import annotations\nfrom typing import Final\n", True),
+        ("from collections.abc import Mapping\nimport enum, dataclasses\n", True),
+        ("import psycopg\n", False),
+        ("from psycopg import sql\n", False),
+        ("from brain.core.db import Database\n", False),
+        ("from brain.core import coverage\n", False),
+        ("from brain.operations import database_roles\n", False),
+        ("from . import read_snapshot\n", False),
+        ("import collections\n", False),
+        ("import importlib\n", False),
+        ("m = __import__(name)\n", False),
+    ],
+)
+def test_the_rights_import_five_modules(tmp_path: Path, source: str, allowed: bool) -> None:
+    found = check_database_grants(build_tree(tmp_path, {GRANTS: source}))
+    assert (found == []) == allowed
+    assert {violation.rule for violation in found} <= {"database-grants"}
+
+
+GRANTS_REACHED = {
+    "from": "from brain.operations.{name} import x\n",
+    "module": "from brain.operations import {name}\n",
+    "import": "import brain.operations.{name} as x\n",
+    "in a function": "def f():\n    from brain.operations import {name}\n",
+    "dynamic": 'import importlib\nm = importlib.import_module("brain.operations.{name}")\n',
+    "attribute": "import brain.operations\nx = brain.operations.{name}\n",
+    "getattr": 'from brain import operations\nx = getattr(operations, "{name}")\n',
+}
+
+
+@pytest.mark.parametrize("form", GRANTS_REACHED)
+@pytest.mark.parametrize("name", GRANTS_MODULES)
+@pytest.mark.parametrize("rel", ["operations/gaps.py", "api/app.py", "worker/main.py"])
+def test_nobody_else_reaches_the_rights(tmp_path: Path, rel: str, name: str, form: str) -> None:
+    source = GRANTS_REACHED[form].format(name=name)
+    found = check_database_grants(build_tree(tmp_path, {rel: source}))
+    assert {violation.rule for violation in found} == {"database-grants"}
+
+
+def test_the_modules_of_the_rights_use_each_other(tmp_path: Path) -> None:
+    source = "from brain.operations import database_grants_policy\nfrom . import database_roles\n"
+    files = {f"operations/{name}.py": source for name in GRANTS_MODULES[1:]}
+    assert check_database_grants(build_tree(tmp_path, files)) == []

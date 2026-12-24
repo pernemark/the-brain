@@ -201,7 +201,6 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "revision_extractions": {
         WORKER: _on(SELECT, INSERT, UPDATE),
         OPERATOR: _on(SELECT),
-        PURGE: _on(SELECT),
     },
     "extraction_stalls": {WORKER: _on(*_CHANGED)},
     "relationships": {
