@@ -26,6 +26,7 @@ ASYNC_MODULES = (
     "discovery.py",
     "known_pages.py",
     "page_read.py",
+    "turns.py",
 )
 
 
@@ -171,8 +172,8 @@ def test_html_parser_logging_and_lxml() -> None:
             if name.startswith("html.parser") or name == "html.HTMLParser":
                 assert path.name == "html_policy.py", path.name
             assert not name.startswith("lxml"), (path.name, name)
-            if name.startswith("logging"):  # one warning with a number (M12-53 decision 4)
-                assert path.name == "known_pages.py", path.name
+            if name.startswith("logging"):  # one warning with a number each (M12-53, M12-77)
+                assert path.name in {"known_pages.py", "discovery.py"}, path.name
 
 
 def test_xml_and_gzip_come_only_from_the_safe_modules() -> None:
