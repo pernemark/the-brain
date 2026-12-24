@@ -1,0 +1,35 @@
+"""A group of files whose directory facts a backend may read once (``docs/work/M04-25.md``
+decisions 1, 4, 5 and 6).
+
+:func:`run` handles one group: at most :data:`SIZE` visits of the walk or known items of the sweep.
+``attempt`` must start from the state before the group and leave no trace but its result, because
+the result counts only when the backend confirms the group. Otherwise it is dropped whole and
+``attempt`` runs once more outside any group, where every ``access`` and ``stat_path`` checks its
+directories again as it does for a single item. A failure at the confirmation fails the call.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+
+from brain.connectors.files.backend import BackendFailure, ShareBackend
+from brain.connectors.files.errors import ListingFailed
+
+SIZE = 250
+
+
+async def run[T](backend: ShareBackend, attempt: Callable[[], Awaitable[T]]) -> T:
+    await backend.begin_group()
+    try:
+        result = await attempt()
+    except BaseException:
+        await backend.end_group(confirm=False)
+        raise
+    failed = confirmed = False
+    try:
+        confirmed = await backend.end_group()
+    except BackendFailure:
+        failed = True
+    if failed:
+        raise ListingFailed
+    return result if confirmed else await attempt()

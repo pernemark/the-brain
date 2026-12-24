@@ -26,6 +26,9 @@ items it visited, so it trusts none of those it would keep (:class:`Again`):
   the state ``unread``, even when that is the view's state: the engine may have read known evidence
   for the earlier report, so it must read it again.
 
+The known items are taken in groups of at most ``groups.SIZE`` (``docs/work/M04-25.md``): what a
+group reports counts only once the backend has confirmed the directories it was decided from.
+
 Every walk page was committed before the sweep starts, so a file the walk saw at a new path already
 carries it in the view and is not swept; a file moved after the walk passed its new directory is
 reported ``deleted`` here and ``added`` by the next pass (fail closed). Any other backend error
@@ -36,7 +39,9 @@ checked again (``root_guard``), so a root emptied during the page fails the call
 
 from __future__ import annotations
 
-from brain.connectors.files import fetching, key_calc, root_guard, scan_calc, walk_phase
+from collections.abc import Sequence
+
+from brain.connectors.files import fetching, groups, key_calc, root_guard, scan_calc, walk_phase
 from brain.connectors.files.backend import (
     BackendFailure,
     Entry,
@@ -47,6 +52,7 @@ from brain.connectors.files.backend import (
 )
 from brain.connectors.files.config_policy import ShareConfig
 from brain.connectors.files.errors import ListingFailed
+from brain.connectors.files.page import Page
 from brain.connectors.files.walk import Visit
 from brain.core.connector_api import (
     MAX_KNOWN_PAGE,
@@ -114,13 +120,21 @@ class Again:
         max_bytes: int,
         since: int | None,
         hash_budget: int,
+        page: Page | None = None,
+        listed: dict[tuple[str, ...], bool] | None = None,
     ) -> None:
         self._backend = backend
         self._config = config
         self._max_bytes = max_bytes
-        self._page = walk_phase.Page(since)
+        self._page = Page(since) if page is None else page
         self._hash_budget = hash_budget
-        self._listed: dict[tuple[str, ...], bool] = {}
+        self._listed: dict[tuple[str, ...], bool] = {} if listed is None else listed
+
+    def copy(self) -> Again:
+        """The same state for a group that may have to be done again."""
+        config, limit = self._config, self._max_bytes
+        page, listed = self._page.copy(), dict(self._listed)
+        return Again(self._backend, config, limit, page.since, self._hash_budget, page, listed)
 
     @property
     def full(self) -> bool:
@@ -181,6 +195,27 @@ async def _change(backend: ShareBackend, item: KnownItem, again: Again | None) -
     return None if again is None else await again.check(visit, item)
 
 
+async def _group(
+    backend: ShareBackend, items: Sequence[KnownItem], room: int, again: Again | None
+) -> tuple[list[Change], int, Again | None]:
+    """One group: its changes (at most ``room``), the items it checked, ``again`` after it."""
+
+    async def attempt() -> tuple[list[Change], int, Again | None]:
+        tried = None if again is None else again.copy()
+        found: list[Change] = []
+        checked = 0
+        for item in items:
+            checked += 1
+            change = await _change(backend, item, tried)
+            if change is not None:
+                found.append(change)
+            if len(found) >= room or (tried is not None and tried.full):
+                break
+        return found, checked, tried
+
+    return await groups.run(backend, attempt)
+
+
 async def sweep_page(
     backend: ShareBackend,
     known: KnownItems,
@@ -195,15 +230,15 @@ async def sweep_page(
     while True:
         limit = min(MAX_KNOWN_PAGE, budget - checked)
         page = await known.live_after(after, limit)
-        for index, item in enumerate(page):
-            checked += 1
-            after = item.external_id
-            change = await _change(backend, item, again)
-            if change is not None:
-                found.append(change)
+        for start in range(0, len(page), groups.SIZE):
+            items = page[start : start + groups.SIZE]
+            changes, count, again = await _group(backend, items, page_size - len(found), again)
+            found += changes
+            checked += count
+            after = items[count - 1].external_id
             hashed = again is not None and again.full
             if len(found) >= page_size or checked >= budget or hashed:
-                last = index == len(page) - 1 and len(page) < limit
+                last = start + count == len(page) and len(page) < limit
                 return await _checked(backend, found, after, last)
         if len(page) < limit:
             return await _checked(backend, found, after, True)

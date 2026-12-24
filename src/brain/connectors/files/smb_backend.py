@@ -31,7 +31,14 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from brain.connectors.files import smb_env_policy, smb_names_policy, smb_ops, smb_paths, smb_wire
+from brain.connectors.files import (
+    smb_env_policy,
+    smb_facts,
+    smb_names_policy,
+    smb_ops,
+    smb_paths,
+    smb_wire,
+)
 from brain.connectors.files.backend import (
     BackendError,
     BackendFailure,
@@ -55,6 +62,7 @@ class SmbBackend:
         self._server_ns = (system_time - EPOCH_FILETIME) * 100
         self._since = time.monotonic_ns()
         self._lock = asyncio.Lock()
+        self._facts: smb_facts.Facts | None = None  # the running group's (docs/work/M04-25.md)
 
     @property
     def clock_margin_ns(self) -> int:
@@ -85,13 +93,22 @@ class SmbBackend:
         return await self._run(smb_ops.read_file, self._paths, tuple(path), file_id, max_bytes)
 
     async def access(self, path: tuple[str, ...], file_id: int) -> NtItemAccess:
-        return await self._run(smb_ops.access, self._paths, tuple(path), file_id)
+        return await self._run(smb_ops.access, self._paths, tuple(path), file_id, self._facts)
 
     async def root_access(self) -> NtItemAccess:
         return await self._run(smb_ops.root_access, self._paths)
 
     async def stat_path(self, path: tuple[str, ...]) -> Entry:
-        return await self._run(smb_ops.stat_path, self._paths, tuple(path))
+        return await self._run(smb_ops.stat_path, self._paths, tuple(path), self._facts)
+
+    async def begin_group(self) -> None:
+        self._facts = smb_facts.Facts(self._paths)
+
+    async def end_group(self, confirm: bool = True) -> bool:
+        facts, self._facts = self._facts, None  # dropped first, whatever the confirmation gives
+        if facts is None or not confirm:
+            return False
+        return await self._run(facts.confirm)
 
     async def release(self) -> None:
         """Log off, close the socket and wait for the library's receive thread."""
