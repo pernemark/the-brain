@@ -6,20 +6,24 @@ only.
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import psycopg
 import pytest
 
+from brain.api.run_identity import ConnectionFactory
+from brain.api.snapshot import Connection
 from brain.permissions import revision_facts
 from brain.search import code_search, combined_search
-from tests.api.read_support import INVALID_REQUEST_BODY
+from tests.api.read_support import INVALID_REQUEST_BODY, query_text
 from tests.api.run_support import UNAVAILABLE_BODY, new_service, raw
 from tests.api.search_support import (
     SEARCH,
@@ -31,7 +35,18 @@ from tests.api.search_support import (
 from tests.search import code_support as c
 from tests.search import query_support as q
 from tests.search.combined_support import line_requests
-from tests.search.support import ALICE
+from tests.search.failing_zoekt import (
+    MARK,
+    PARTS,
+    REJECTED,
+    UNAVAILABLE,
+    Fails,
+    Failure,
+    Part,
+    never,
+    refused,
+)
+from tests.search.support import ALICE, BOB
 
 pytestmark = pytest.mark.anyio
 
@@ -349,7 +364,6 @@ FAILURES: dict[str, tuple[str, Callable[[SearchWorld], None]]] = {
     "IndexUnavailable": ("IndexUnavailable", _node_answers("down")),
     "IndexRejected": ("IndexRejected", _node_answers("rejected")),
     "IndexStale": ("IndexStale", _node_answers("stale")),
-    "CodeIndexUnavailable": ("CodeIndexUnavailable", _zoekt_answers(500, b"{}")),
     "CodeIndexRejected": ("CodeIndexRejected", _zoekt_answers(200, b"not json")),
 }
 
@@ -361,7 +375,8 @@ async def test_every_search_error_is_the_one_503(
     fail: Callable[[SearchWorld], None],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """7: one engine alone is enough, and only the log says which."""
+    """7: one engine alone is enough, and only the log says which. A Zoekt that is unavailable is
+    no error while documents are found (M08-23, below)."""
     source = await w.source()
     await w.page(source, "page.md")
     await w.repository(source, {"code.py": b"needle\n"})
@@ -394,6 +409,271 @@ async def test_a_missing_index_is_an_empty_answer(w: SearchWorld) -> None:
     w.documents.inner = httpx.MockTransport(lambda request: _status(404))
     body = await w.answer()
     assert (body["results"], body["more"]) == ([], False)
+
+
+# ---- M08-23: the documents come without the code index -------------------------------------------
+# The numbers from here to the next line are the criteria of ``docs/work/M08-23.md``.
+
+WITHOUT = {"error": "CodeIndexUnavailable"}
+
+
+def said(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str, Any]]:
+    """Each warning of the platform since the last call: its logger, text and fields."""
+    found = [
+        (r.name, r.getMessage(), r.__dict__.get("fields"))
+        for r in caplog.records
+        if r.name.startswith("brain") and r.levelno >= logging.WARNING
+    ]
+    caplog.clear()
+    return found
+
+
+def stop(w: SearchWorld, part: Part, failure: Failure = refused) -> Fails:
+    """Zoekt fails in ``part`` from now on; the transport says what it was asked."""
+    w.files.inner = fails = Fails(httpx.MockTransport(w._zoekt), part, failure)  # type: ignore[assignment]
+    return fails
+
+
+@pytest.mark.parametrize("part", PARTS)
+async def test_the_documents_come_when_zoekt_is_unavailable(
+    w: SearchWorld, caplog: pytest.LogCaptureFixture, part: Part
+) -> None:
+    """1 and 7: a 200 with ``scope_incomplete`` once, also when the scope was narrowed or a source
+    is partial, and one line in the log."""
+    source, partial = await w.source(), await w.source(complete=False)
+    page = await w.page(source, "page.md")
+    await w.repository(source, {"code.py": b"needle\n"})
+    whole = await w.answer(sources=str(source))
+    assert (len(whole["results"]), whole["warnings"]) == (2, [])
+    expected = [result for result in whole["results"] if result["asset"] == str(page.asset)]
+    said(caplog)
+    for name, failure in UNAVAILABLE.items():
+        if name == "never":  # below
+            continue
+        stop(w, part, failure)
+        for sources in (str(source), f"{source},{uuid4()}", f"{source},{partial}", None):
+            body = await w.answer(sources=sources)
+            assert body == whole | {"results": expected, "warnings": ["scope_incomplete"]}, name
+            ((_, _, fields),) = said(caplog)
+            assert fields == WITHOUT, name
+
+
+@pytest.mark.parametrize("part", PARTS)
+async def test_a_failure_is_never_nothing_found(
+    w: SearchWorld, caplog: pytest.LogCaptureFixture, part: Part
+) -> None:
+    """3: the 503 of any failed run, byte for byte, when no document is left to show."""
+    source = await w.source()
+    page = await w.page(source, "page.md")
+    await w.repository(source, {"code.py": b"needle\n"})
+    stop(w, part)
+    assert assets_of(await w.answer()) == names([page])
+
+    async def fails() -> None:
+        said(caplog)
+        response = await w.search()
+        assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
+        assert response.headers["Cache-Control"] == "no-store"
+        assert said(caplog) == [("brain.api.run_reads", "run read unavailable", WITHOUT)]
+
+    found, w.node.keyword = w.node.keyword, q.found([])
+    await fails()  # nothing matches
+    w.node.keyword = found
+    # A newer revision than the one the document index holds.
+    held, w.node.keyword = w.node.keyword, q.found([q.candidate(page.asset, uuid4())])
+    await fails()
+    w.node.keyword = held
+    await w.unlink(page.asset)
+    await fails()  # it cannot be cited
+    other = await w.page(source, "other.md")
+    assert assets_of(await w.answer()) == names([other])
+    await w.world.grant(other.asset, (BOB,))
+    await fails()  # it is hidden
+
+
+@pytest.mark.parametrize("part", PARTS)
+async def test_a_wrong_answer_of_zoekt_stays_the_503(w: SearchWorld, part: Part) -> None:
+    """4."""
+    source = await w.source()
+    await w.page(source, "page.md")
+    await w.repository(source, {"code.py": b"needle\n"})
+    for name, failure in REJECTED.items():
+        stop(w, part, failure)
+        response = await w.search()
+        assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY), name
+
+
+class Slow(httpx.AsyncBaseTransport):
+    """``inner``, whose first answer takes ``seconds``."""
+
+    def __init__(self, inner: httpx.AsyncBaseTransport, seconds: float) -> None:
+        self.inner, self.seconds = inner, seconds
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        seconds, self.seconds = self.seconds, 0.0
+        await asyncio.sleep(seconds)
+        return await self.inner.handle_async_request(request)
+
+
+@pytest.mark.parametrize("part", PARTS)
+@pytest.mark.parametrize("slow", ["nothing", "the borrow", "the documents"])
+async def test_a_zoekt_that_never_answers_leaves_time_for_the_answer(
+    w: SearchWorld, part: Part, slow: str
+) -> None:
+    """5: within a bound of 2 seconds. A borrow or a document search of one second leaves the code
+    part half a second: with 1.5 seconds of its own the run would end first."""
+    source = await w.source()
+    page = await w.page(source, "page.md")
+    await w.repository(source, {"code.py": b"needle\n"})
+    w.reads.configure(run_timeout=2.0)
+    if slow == "the documents":
+        w.documents.inner = Slow(httpx.MockTransport(w.node), 1)  # type: ignore[assignment]
+    if slow == "the borrow":
+
+        @asynccontextmanager
+        async def borrowed() -> AsyncIterator[Connection]:
+            await asyncio.sleep(1)
+            async with w.factory() as conn:
+                yield conn
+
+        w.reads.configure(connections=borrowed)
+    fails = stop(w, part, never)
+    body = await w.answer()
+    assert (assets_of(body), body["warnings"]) == (names([page]), ["scope_incomplete"])
+    assert fails.asked[-1] == part
+    assert w.factory.open == 0
+    w.reads.configure(connections=w.factory)
+    w.files.inner = httpx.MockTransport(w._zoekt)
+    assert len((await w.answer())["results"]) == 2
+
+
+def slow_selection(w: SearchWorld, seconds: float) -> ConnectionFactory:
+    """Connections on which the statement that reads the manifests of the selection waits until
+    ``seconds`` after the run borrowed them."""
+
+    class Waits(psycopg.AsyncCursor[Any]):
+        async def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+            if "code_index_files" in query_text(query).decode():
+                until = started + seconds
+                await asyncio.sleep(max(0.0, until - asyncio.get_running_loop().time()))
+            return await super().execute(query, *args, **kwargs)
+
+    started = 0.0
+
+    @asynccontextmanager
+    async def connect() -> AsyncIterator[Connection]:
+        nonlocal started
+        started = asyncio.get_running_loop().time()
+        async with await psycopg.AsyncConnection.connect(
+            w.world.connect.url, autocommit=True, cursor_factory=Waits
+        ) as conn:
+            yield conn
+
+    return connect
+
+
+async def test_a_selection_that_uses_the_time_up_asks_zoekt_nothing(
+    w: SearchWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    """5, amendment: the caller with a readable repository gets the page and the warning, the one
+    without gets what he gets without the delay."""
+    mine, other = await w.source(), await w.source()
+    page, issue = await w.page(mine, "page.md"), await w.page(other, "issue/1")
+    await w.repository(mine, {"code.py": b"needle\n"})
+    (hidden,) = (await w.repository(other, {"hidden.py": b"needle\n"})).values()
+    await w.world.grant(hidden.asset, (BOB,))
+    without = await w.search(sources=str(other))
+    assert (assets_of(without.json()), without.json()["warnings"]) == (names([issue]), [])
+    fails = stop(w, "list")
+    said(caplog)
+    w.reads.configure(run_timeout=3.0, connections=slow_selection(w, 2.4))
+    again = await w.search(sources=str(other))
+    assert raw(again) == raw(without)
+    assert said(caplog) == []
+    body = await w.answer(sources=str(mine))
+    assert (assets_of(body), body["warnings"]) == (names([page]), ["scope_incomplete"])
+    assert [fields for _, _, fields in said(caplog)] == [WITHOUT]
+    assert fails.asked == []
+
+
+async def test_an_unavailable_zoekt_says_nothing_of_what_is_hidden(
+    w: SearchWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    """6: with a document result and without one, the bytes and the log lines are the same
+    whether or not a hidden repository exists, for a caller who can read none beside it and for
+    one who can."""
+    source, second = await w.source(), await w.source()
+    await w.page(source, "page.md")
+    await w.page(second, "second.md")
+    found = w.node.keyword
+
+    async def answers(source: UUID) -> list[Any]:
+        """Two for Zoekt running, then two for each part it can fail in: with a document that
+        matches and without one."""
+        seen: list[Any] = []
+        for part in (None, *PARTS):
+            w.files.inner = httpx.MockTransport(w._zoekt)
+            if part is not None:
+                stop(w, part)
+            for keyword in (found, q.found([])):
+                w.node.keyword = keyword
+                said(caplog)
+                seen.append((raw(await w.search(sources=str(source))), said(caplog)))
+        w.node.keyword = found
+        return seen
+
+    def statuses(seen: list[Any]) -> list[int]:
+        return [status for (status, _, _), _ in seen]
+
+    async def hide(source: UUID, name: str, *beside: str) -> None:
+        """A new repository in which ``name`` is hidden and the files ``beside`` it are not."""
+        made = await w.repository(source, dict.fromkeys((name, *beside), b"needle\n"))
+        await w.world.grant(made[name].asset, (BOB,))
+
+    empty = await answers(source)
+    assert statuses(empty) == [200] * 8
+    assert [json.loads(body)["warnings"] for (_, _, body), _ in empty] == [[]] * 8
+    assert [logged for _, logged in empty] == [[]] * 8
+    assert empty == empty[:2] * 4  # stopped as running: there is nothing to ask for
+    await hide(source, "theirs.py")
+    assert await answers(source) == empty
+    await hide(source, "rest.py", "some.py")
+    assert await answers(source) == empty
+    # A readable repository beside them that the index job has not seen yet.
+    await w.code.repository(source, 9, {b"waiting.py": b"needle\n"})
+    assert await answers(source) == empty
+
+    # With a readable repository that is indexed, the failure is told: the same with a hidden one
+    # beside it, whether or not that holds the text.
+    await w.repository(second, {"mine.py": b"needle\n"})
+    alone = await answers(second)
+    assert statuses(alone) == [200, 200, *[200, 503] * 3]
+    await hide(second, "other.py")
+    del w.matches[-1]
+    assert await answers(second) == alone
+    await hide(second, "same.py")
+    assert await answers(second) == alone
+
+
+async def test_what_zoekt_said_goes_nowhere(
+    w: SearchWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    """7: nor do the query, a path or a text, at ``DEBUG``."""
+    source = await w.source()
+    await w.page(source, "page.md")
+    await w.repository(source, {f"{MARK}.py": b"needle\n"})
+    caplog.set_level(logging.DEBUG)
+    for part in PARTS:
+        for failure in (refused, UNAVAILABLE["503"], *REJECTED.values()):
+            stop(w, part, failure)
+            caplog.clear()
+            response = await w.search(f"{MARK}-query")
+            shown = f"{response.headers!r}{response.text}" + "".join(
+                f"{r.getMessage()} {r.__dict__!r}"
+                for r in caplog.records
+                if "http://test/" not in r.getMessage()  # the test's own client
+            )
+            assert MARK not in shown
 
 
 # ---- 10, 11: quiet, and the boundaries ----------------------------------------------------------

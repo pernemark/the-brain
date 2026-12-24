@@ -152,15 +152,20 @@ def _served(readable: Iterable[tuple[str, SnapshotKey]], held: Held) -> dict[str
 
 
 async def _candidates(
-    caller: _Caller, client: ZoektClient, text: str, sources: frozenset[str]
+    caller: _Caller,
+    client: ZoektClient,
+    text: str,
+    sources: frozenset[str],
+    until: float | None,
 ) -> list[Hit[FileMatch]]:
     """The files that hold ``text`` in the repositories the caller may read in full, each once, at
-    the revision archived."""
+    the revision archived. Without such a repository Zoekt cannot fail and no time is over."""
     readable = await _readable(caller, sources)
     if not readable:
         return []
-    asked = _served(readable, await client.served({name for name, _ in readable}))
-    matches = await client.candidates(text, {name: key.snapshot for name, key in asked.items()})
+    asked = _served(readable, await client.served({name for name, _ in readable}, until))
+    snapshots = {name: key.snapshot for name, key in asked.items()}
+    matches = await client.candidates(text, snapshots, until)
     offered = [(asked[match.repository], match) for match in matches]
     rows = await manifest.rows(caller.conn, [(key, match.name) for key, match in offered])
     hits: dict[UUID, Hit[FileMatch]] = {}
@@ -181,17 +186,19 @@ async def code_candidates(
     client: ZoektClient,
     cache: DecisionCache | None = None,
     clock: Clock = _utc_now,
+    until: float | None = None,
 ) -> CodeCandidates:
     """Every verified file that holds ``text``, best first (``code_rank_calc``), without its
     lines. A refused text, a pair without a query filter and a service without Zoekt give none,
-    before any request."""
+    before any request. ``until``, in the event loop's clock, ends the requests to Zoekt and not
+    the reads of the catalog before them; it only shortens Zoekt's own time."""
     if not client.configured or not query.accepts(text):
         return _NONE
     allowed = query_filter(subject, scope, clock())
     if allowed is None:
         return _NONE
     caller = _Caller(conn, subject, scope, freshness, cache, clock)
-    offered = await _candidates(caller, client, text, frozenset(allowed.sources))
+    offered = await _candidates(caller, client, text, frozenset(allowed.sources), until)
     kept: list[CodeCandidate] = []
     ends: list[datetime] = []
     for first in range(0, len(offered), PIECE):

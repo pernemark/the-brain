@@ -55,3 +55,8 @@ Merged and open work files say that bindings and onboarding have no HTTP surface
 
 - The page's static files are in `src/brain/console/`, a directory that holds no Python and is no package. Decision 2 stands for the code: routes and access checks are in `brain.operations`, the process in `brain.worker`. The page needs no route to be built and tested, so it does not wait for the package that M12-1 creates.
 - "Look and motion" of `docs/work/M13-plan.md` (decision 8) now binds M13-9, which builds the page. M13-7 serves it. The exact JSON of the API is in `docs/work/M13-9.md`.
+
+### 2026-12-24 (ADR 0005)
+
+- The console's listener also serves an MCP endpoint for operators, with a token and an identity of its own (ADR 0005). Decision 2 ("never by the read API or the MCP server") holds for the MCP server of spec section 4, which reads content for callers.
+- The console gets a page of requests that were made over MCP and wait for a person. A credential is typed there as in the form: decisions 4 to 6 hold unchanged.

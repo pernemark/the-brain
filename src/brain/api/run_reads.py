@@ -15,12 +15,15 @@ snapshot, the scope, ``read`` itself, an ``HTTPException`` raised by ``read`` in
 fixed text and no context, and is logged by class name only. So is a run that goes over its hold
 bound (``BRAIN_API_RUN_TIMEOUT_SECONDS``: ``TimeoutError`` or ``QueryCanceled``), which is also
 counted; it ends at most two seconds after it, also on a frozen path (``brain.core.run_bound``).
-A run never answers with a partial result. Nothing of the run (caller, subject, scope, connection)
-is kept once it returns.
+A run that ends early never answers with a part of its result. An operation may leave out what an
+engine could not give, when the answer says so (``search``, M08-23); :meth:`RunSnapshot.share_ends`
+gives it the time for that. Nothing of the run (caller, subject, scope, connection) is kept once it
+returns.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, nullcontext
@@ -64,12 +67,20 @@ class ReadSettings:
 
 @dataclass(frozen=True)
 class RunSnapshot:
-    """One run's connection, inside its snapshot, with its context and read settings."""
+    """One run's connection, inside its snapshot, with its context, read settings and hold bound:
+    when it began, in the event loop's clock, and its seconds."""
 
     conn: Connection
     context: RunContext
     freshness: Freshness
     cache: DecisionCache
+    began: float
+    bound: float
+
+    def share_ends(self, share: float) -> float:
+        """When ``share`` of the hold bound is over, in the event loop's clock. It counts from
+        where the bound does, so a slow borrow of the connection is taken from it."""
+        return self.began + share * self.bound
 
     def __repr__(self) -> str:
         return "<RunSnapshot>"
@@ -118,6 +129,7 @@ async def read_in_run[T](
     error = ""
     try:
         async with admission or nullcontext():
+            began = asyncio.get_running_loop().time()
             # The hold bound (M12-10 decision 7): the borrow, the snapshot, the scope and the read,
             # on the client side, the ending after them too (M12-56); every statement in the
             # snapshot on the server side as well.
@@ -131,7 +143,9 @@ async def read_in_run[T](
                 except HTTPException as exc:
                     refused = exc.status_code  # 403 or 503, already logged by scope_in
                     raise
-                snap = RunSnapshot(conn, context, settings.freshness, settings.cache)
+                snap = RunSnapshot(
+                    conn, context, settings.freshness, settings.cache, began, config.run_timeout
+                )
                 result = await read(snap)
             return result
     except Exception as exc:

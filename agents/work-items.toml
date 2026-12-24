@@ -1496,6 +1496,8 @@ lane = "evaluation"
 depends = ["M11-1", "M11-2"]
 title = "test(evaluation): 20 replayable tasks with reviewer-marked essential sources"
 
+# For its work file: a run with the warning `scope_incomplete` is no valid run (docs/work/M08-23.md). The answer
+# may miss something, so it is neither a pass nor a miss of the ranking.
 [[item]]
 key = "M11-4"
 issue = 115
@@ -2364,3 +2366,122 @@ depends = ["M13-8", "M13-14"]
 security_critical = true
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "test: the operator console end to end in the running development stack"
+
+# ---- M13, part two: everything over MCP -----------------------------------------------------
+# The owner's decision of 2026-12-24 (spec amendment of that date, ADR 0005, docs/work/M13-plan.md).
+# In the order in which they give the owner something. The work files of the others follow the plan.
+
+# Rule (c): code at the MCP edge. A move without a change of behaviour; it waits for nothing.
+[[item]]
+key = "M13-27"
+issue = 650
+lane = "core"
+depends = ["M10-8"]
+security_critical = true
+title = "refactor(core): the parts of an MCP edge that need no SDK move to core"
+
+[[item]]
+key = "M13-15"
+issue = 628
+lane = "operations"
+depends = ["M13-27", "M10-8", "M13-13"]
+security_critical = true
+title = "feat(operations): the operator MCP server with its reading tools and the parity table"
+
+# Early, so that the reading tools can be used in a deployment. The runner's deployment is in M13-22.
+[[item]]
+key = "M13-23"
+issue = 636
+lane = "operations"
+depends = ["M13-15"]
+security_critical = true
+shared = ["compose.yaml"]
+title = "feat(operations): the operator MCP server in Compose and the manifests"
+
+[[item]]
+key = "M13-20"
+issue = 633
+lane = "operations"
+depends = ["M13-15"]
+security_critical = true
+title = "feat(operations): gaps, collections, an operator identity and the role check, read over the API and MCP"
+
+[[item]]
+key = "M13-16"
+issue = 629
+lane = "core"
+depends = ["M12-36"]
+security_critical = true
+shared = ["migrations/"]
+title = "feat(core): operator requests that wait for a person's confirmation"
+
+# Rules (a) and (b). A gap on main today, between two operators; it has to be closed before M13-17.
+[[item]]
+key = "M13-26"
+issue = 647
+lane = "operations"
+depends = ["M12-62", "M13-12"]
+security_critical = true
+title = "fix(operations): the console switches on and tests only the settings the page has"
+
+[[item]]
+key = "M13-17"
+issue = 630
+lane = "operations"
+depends = ["M13-15", "M13-16", "M13-26"]
+security_critical = true
+title = "feat(operations): operator MCP tools that write without a confirmation"
+
+[[item]]
+key = "M13-18"
+issue = 631
+lane = "operations"
+depends = ["M13-17"]
+security_critical = true
+title = "feat(operations): requests over MCP that a person confirms, and setting up a source with them"
+
+# Built against the contract in docs/work/M13-18.md, which is written before this starts.
+[[item]]
+key = "M13-19"
+issue = 632
+lane = "console"
+depends = ["M13-17"]
+security_critical = true
+title = "feat(console): the page of waiting requests, with credential fields and confirmation"
+
+[[item]]
+key = "M13-25"
+issue = 642
+lane = "operations"
+depends = ["M13-18", "M13-20"]
+security_critical = true
+title = "feat(operations): what else a person confirms over MCP: edit, remove, retire, reinstate, operators"
+
+# It gives the worker rights on the table of confirmations, and does an action that needs one.
+[[item]]
+key = "M13-21"
+issue = 634
+lane = "worker"
+depends = ["M13-18", "M12-76"]
+security_critical = true
+shared = ["src/brain/worker/registry.py"]
+title = "feat(worker): reindex, index check and index rebuild as operator requests"
+
+[[item]]
+key = "M13-22"
+issue = 635
+lane = "operations"
+depends = ["M13-18"]
+security_critical = true
+shared = ["compose.yaml"]
+title = "feat(operations): a request runner for the purge and the bucket, with its deployment"
+
+# Rule (d). It takes the word `planned` out of the parity table of M13-15.
+[[item]]
+key = "M13-24"
+issue = 637
+lane = "infra"
+depends = ["M13-19", "M13-21", "M13-22", "M13-23", "M13-25"]
+security_critical = true
+shared = [".github/workflows/ci.yml"]
+title = "test: the operator MCP server end to end, with hostile text, and parity without a gap"

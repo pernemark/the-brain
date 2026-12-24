@@ -37,8 +37,8 @@ class SearchHit:
 @dataclass(frozen=True, slots=True, repr=False)
 class SearchResults:
     """The hits in rank order. ``more``: another visible item matched. ``partial``: a searched
-    source may be incomplete. ``fresh_until`` bounds a later reuse of this answer; it never goes
-    into a response, header, cache key or log."""
+    source may be incomplete, or the code index did not answer (M08-23). ``fresh_until`` bounds a
+    later reuse of this answer; it never goes into a response, header, cache key or log."""
 
     hits: tuple[SearchHit, ...]
     more: bool
