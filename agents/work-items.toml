@@ -2475,13 +2475,22 @@ issue = 632
 lane = "console"
 depends = ["M13-28"]
 security_critical = true
-title = "feat(console): the page of waiting requests, with credential fields and confirmation"
+title = "feat(console): the page lists the requests and shows what one asks for"
+
+# Rules (a) and (b). It sends credentials and the confirmation. Split out of M13-19, which sends no write.
+[[item]]
+key = "M13-30"
+issue = 668
+lane = "console"
+depends = ["M13-19"]
+security_critical = true
+title = "feat(console): a person enters credentials and confirms or rejects a request"
 
 [[item]]
 key = "M13-25"
 issue = 642
 lane = "operations"
-depends = ["M13-18", "M13-19", "M13-20"]
+depends = ["M13-18", "M13-20", "M13-30"]
 security_critical = true
 title = "feat(operations): edit, remove, retire and operator identities as requests over MCP"
 
@@ -2490,7 +2499,7 @@ title = "feat(operations): edit, remove, retire and operator identities as reque
 key = "M13-21"
 issue = 634
 lane = "worker"
-depends = ["M13-18", "M13-19", "M12-76"]
+depends = ["M12-76", "M13-18", "M13-30"]
 security_critical = true
 shared = ["src/brain/worker/registry.py"]
 title = "feat(worker): reindex, index check and index rebuild as operator requests"
@@ -2499,7 +2508,7 @@ title = "feat(worker): reindex, index check and index rebuild as operator reques
 key = "M13-22"
 issue = 635
 lane = "operations"
-depends = ["M13-18", "M13-19"]
+depends = ["M13-18", "M13-30"]
 security_critical = true
 shared = ["compose.yaml"]
 title = "feat(operations): a request runner for the purge and the bucket, with its deployment"
@@ -2509,7 +2518,7 @@ title = "feat(operations): a request runner for the purge and the bucket, with i
 key = "M13-24"
 issue = 637
 lane = "infra"
-depends = ["M13-19", "M13-21", "M13-22", "M13-23", "M13-25"]
+depends = ["M13-21", "M13-22", "M13-23", "M13-25", "M13-30"]
 security_critical = true
 shared = [".github/workflows/ci.yml"]
 title = "test: the operator MCP server end to end, with hostile text, and parity without a gap"
