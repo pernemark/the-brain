@@ -1640,6 +1640,15 @@ lane = "core"
 depends = ["M12-25"]
 title = "fix(core): one unreadable source row does not stop the scheduler"
 
+# From the PR #469 Security review, note. Rule (a): it decides which evidence is current.
+[[item]]
+key = "M12-28"
+issue = 477
+lane = "core"
+depends = ["M12-26"]
+security_critical = true
+title = "fix(core): a clock that steps back does not keep an earlier grant over a newer read"
+
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
 [[item]]
