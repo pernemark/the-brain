@@ -129,9 +129,12 @@ class World:
     async def finish(self) -> None:
         assert self.task is not None
         self.stop.set()
-        for name in list(self.held.started):
-            self.held.release(name)
-        await asyncio.wait_for(self.task, WAIT)
+        async with asyncio.timeout(WAIT):
+            while not self.task.done():  # a runner that was asking may still start a job
+                for name in list(self.held.started):
+                    self.held.release(name)
+                await asyncio.wait({self.task}, timeout=0.005)
+        await self.task
 
 
 @asynccontextmanager

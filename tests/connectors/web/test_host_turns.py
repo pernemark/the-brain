@@ -24,7 +24,7 @@ import pytest
 from brain.connectors.web.polite_fetch import HostUnavailable
 from brain.core import jobs
 from brain.core.catalog import sources
-from brain.core.fetch_transport import Hop
+from brain.core.fetch_adapters import Hop
 from brain.testing.fake_fetch import Exchange, Replayed, ReplayTransport
 from tests.worker.support import until
 
