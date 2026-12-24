@@ -1979,7 +1979,8 @@ title = "test(connector/files): what an SMB reconcile costs for each file"
 key = "M12-53"
 issue = 558
 lane = "connector/web"
-depends = ["M04-15", "M04-22", "M12-55"]
+# M12-69: from the Security review of PR #591; the listing is longer with M12-53.
+depends = ["M04-15", "M04-22", "M12-55", "M12-69"]
 security_critical = true
 title = "fix(connector/web): a page that a cut pass did not reach is not deleted"
 
@@ -2048,6 +2049,15 @@ issue = 592
 lane = "core"
 depends = ["M12-56"]
 title = "fix(core): a connection given back during a cancellation is not lost to the pool"
+
+# Rule (c): the check of what a connector lists. Before M12-53 merges, and beside M12-64.
+[[item]]
+key = "M12-69"
+issue = 604
+lane = "core"
+depends = []
+security_critical = true
+title = "fix(core): checking a long listing does not hold the event loop"
 
 # Rule (b): its entries say whether a credential can reach the wrong address. First of three: M12-63, M12-62, M12-57.
 [[item]]
