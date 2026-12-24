@@ -10,13 +10,16 @@ so every reader gets back exactly a validated value and no second spelling of it
 Both read each class through ``dataclasses.fields(<class>)``, never through the instance's
 ``__dict__`` or ``__dataclass_fields__``, and check exact types, so a value an adapter changed
 after construction is refused when the guard rebuilds its result. Errors carry fixed text only.
+
+Each parsed part is freed as it is built, and each plain part is made only as it is written.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from itertools import chain
 from typing import Any, cast
 
 from brain.extraction.anchor_calc import anchor_text, parse_anchor
@@ -52,17 +55,16 @@ def _optional_section(value: object) -> str | None:
     return None if value is None else _anchor(value)
 
 
-def _rows(value: object) -> list[list[str]] | None:
+def _rows(value: object) -> object:
+    """``value`` itself, checked: JSON writes a tuple as it writes a list."""
     if value is None:
         return None
     if type(value) is not tuple:
         raise InvalidDocument(_BAD_VALUE)
-    rows: list[list[str]] = []
     for row in value:
         if type(row) is not tuple or not all(type(cell) is str for cell in row):
             raise InvalidDocument(_BAD_VALUE)
-        rows.append(list(row))
-    return rows
+    return value
 
 
 def _element(element: object) -> dict[str, Any]:
@@ -82,10 +84,23 @@ def _part_failure(failure: object) -> dict[str, Any]:
     return {"anchor": _anchor(fields["anchor"]), "reason": fields["reason"]}
 
 
-def _tuple_of(value: object) -> tuple[object, ...]:
-    if type(value) is not tuple:
+def _all_of(value: object, cls: type) -> tuple[object, ...]:
+    if type(value) is not tuple or not all(type(part) is cls for part in value):
         raise InvalidDocument(_BAD_VALUE)
     return value
+
+
+def _in_turn(parts: Iterable[object]) -> Callable[[object], dict[str, Any]]:
+    """The ``default=`` of :func:`encode`: it takes ``parts`` in the order they are written and no
+    other object, so a part that stands as a text, a number or a cell is refused like any other."""
+    waiting = iter(parts)
+
+    def plain_part(value: object) -> dict[str, Any]:
+        if value is not next(waiting, None):
+            raise InvalidDocument(_BAD_VALUE)
+        return _element(value) if type(value) is Element else _part_failure(value)
+
+    return plain_part
 
 
 def _outcome(outcome: object) -> dict[str, Any]:
@@ -94,8 +109,8 @@ def _outcome(outcome: object) -> dict[str, Any]:
         return {
             "kind": "document",
             "layout": fields["layout"],
-            "elements": [_element(e) for e in _tuple_of(fields["elements"])],
-            "part_failures": [_part_failure(p) for p in _tuple_of(fields["part_failures"])],
+            "elements": _all_of(fields["elements"], Element),
+            "part_failures": _all_of(fields["part_failures"], PartFailure),
         }
     fields = _fields(outcome, ExtractionFailure)
     return {"kind": "failure", "reason": fields["reason"]}
@@ -105,17 +120,17 @@ def encode(result: ExtractionResult) -> bytes:
     """The canonical bytes of ``result``; ``InvalidDocument`` if a value is not of its exact type
     (for example a field changed after construction). Equal results encode to equal bytes."""
     fields = _fields(result, ExtractionResult)
-    plain = {
-        "format": FORMAT_VERSION,
-        "content_hash": fields["content_hash"],
-        "media_type": fields["media_type"],
-        "extractor": fields["extractor"],
-        "extractor_version": fields["extractor_version"],
-        "outcome": _outcome(fields["outcome"]),
-    }
+    outcome = _outcome(fields["outcome"])
+    parts = chain(outcome.get("elements", ()), outcome.get("part_failures", ()))
+    plain = {**fields, "format": FORMAT_VERSION, "outcome": outcome}
     try:
         text = json.dumps(
-            plain, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+            plain,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+            default=_in_turn(parts),
         )
         return text.encode("utf-8")
     except (TypeError, ValueError, UnicodeEncodeError):
@@ -188,12 +203,11 @@ def _build_rows(value: object) -> tuple[tuple[str, ...], ...] | None:
         return None
     if type(value) is not list:
         raise InvalidDocument(_BAD)
-    rows: list[tuple[str, ...]] = []
-    for row in value:
+    for number, row in enumerate(value):
         if type(row) is not list:
             raise InvalidDocument(_BAD)
-        rows.append(tuple(row))
-    return tuple(rows)
+        value[number] = tuple(row)  # in place: the parsed row is freed as its copy is made
+    return tuple(value)
 
 
 def _build_element(value: object) -> Element:
@@ -213,10 +227,14 @@ def _build_part_failure(value: object) -> PartFailure:
     return PartFailure(_build_anchor(item["anchor"]), item["reason"])
 
 
-def _list(value: object) -> list[object]:
+def _each[Made](value: object, build: Callable[[object], Made]) -> tuple[Made, ...]:
+    """Each of the parsed ``value``, built; what it was parsed to is freed as the building goes."""
     if type(value) is not list:
         raise InvalidDocument(_BAD)
-    return value
+    made: list[Any] = value
+    for number, one in enumerate(made):
+        made[number] = build(one)
+    return tuple(made)
 
 
 def _build_outcome(value: object) -> Document | ExtractionFailure:
@@ -227,8 +245,8 @@ def _build_outcome(value: object) -> Document | ExtractionFailure:
         raise InvalidDocument(_BAD)
     return Document(
         item["layout"],
-        tuple(_build_element(e) for e in _list(item["elements"])),
-        tuple(_build_part_failure(p) for p in _list(item["part_failures"])),
+        _each(item["elements"], _build_element),
+        _each(item["part_failures"], _build_part_failure),
     )
 
 
@@ -266,8 +284,8 @@ def decode(data: bytes) -> ExtractionResult:
         raise DocumentDecodeError(_BAD)
     if len(data) > MAX_ENCODED_BYTES:
         raise EncodedTooLarge(_BAD)
-    parsed = _parse(data)
-    result = _attempt(lambda: _build(parsed))
+    parsed = [_parse(data)]
+    result = _attempt(lambda: _build(parsed.pop()))  # nothing parsed is left when it is encoded
     if _attempt_encode(result) != data:
         raise DocumentDecodeError(_BAD)
     return result
