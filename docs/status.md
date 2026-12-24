@@ -167,7 +167,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M11-1 | #112 | `evaluation` | M09-1 | - | replayable task format and scorecard harness |
 | M11-2 | #113 | `evaluation` | M09-1, M04-5, M05-6, M06-7 | - | public benchmark corpus recorded as labelled fixtures (owner gate) |
 | M11-3 | #114 | `evaluation` | M11-1, M11-2 | - | 20 replayable tasks with reviewer-marked essential sources |
-| M11-4 | #115 | `evaluation` | M11-3, M10-3, M10-4, M10-5, M08-8, M10-6, M10-8, M12-2 | - | scorecard job against the public corpus (an evaluation run with the warning `scope_incomplete` is no valid run: `docs/work/M08-23.md`, 2026-12-24) |
+| M11-4 | #115 | `evaluation` | M11-3, M10-3, M10-4, M10-5, M08-8, M10-6, M10-8, M12-2 | - | scorecard job against the public corpus (an evaluation run with the warning `scope_incomplete` counts as failed, not as a low score: `docs/work/M08-23.md`) |
 | M11-5 | #116 | `evaluation` | M11-1, M08-1 | - | embedding evaluation on English and Nordic text |
 | M12-1 | #117 | `operations` | M09-1 | yes | operator-only metrics for sync runs, jobs, extraction and index |
 | M12-2 | #118 | `operations` | M12-1 | - | ingestion lag per connector, revocations included (`docs/work/M12-2.md`; cost is M12-21) |
@@ -247,7 +247,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-77 | #639 | `connector/web` | M12-53 | yes | a robots.txt cannot hold up the worker: a bound on what one address costs, and turns for the event loop (next in this lane, before M12-68 and the first web source whose content the operator does not control; added 2026-12-24 from the PR #591 reviews; `docs/work/M12-77.md`) |
 | M12-75 | #622 | `search` | M12-4 | yes | a late write of an index job that lost its lock changes nothing, and what is wrong in an installation is written again (early, may be built beside M08-23; before M12-57; added 2026-12-24, found by M12-63; `docs/work/M12-75.md`) |
 | M12-76 | #623 | `search` | M12-75 | yes | a job that lost its lock deletes no live index and makes no second alias (before M12-57; added 2026-12-24, found by M12-63; `docs/work/M12-76.md`) |
-| M12-78 | #641 | `search` | M12-63 | - | an older archive that a lost code index job left in the spool is replaced by the next job and purge (before M12-57; added 2026-12-24 from the PR #626 reviews; `docs/work/M12-78.md`) |
+| M12-78 | #641 | `search` | M12-63 | - | an older archive that a lost code index job left in the spool is replaced by the next job and purge, and a killed indexer's half-made shard is cleared (three reviews by Opus: it changes `docs/work/M12-63.md`; before M12-57; added 2026-12-24 from the PR #626 reviews; `docs/work/M12-78.md`) |
 
 
 ## Plan for M13
