@@ -85,7 +85,7 @@ def test_pending_requests_of_a_source(tmp_path: Path) -> None:
     others = [f"{foreign}.delete", f".{foreign}.0011.tmp", "note"]
     for name in [f"{NAME}.{A}.tar", f"{OTHER}.delete", left, *others]:
         (tmp_path / name).touch()
-    assert Spool(tmp_path).pending(SOURCE) == {"r1", "r12"}
+    assert Spool(tmp_path).pending(SOURCE).keys() == {"r1", "r12"}
     assert not (tmp_path / left).exists()
     assert all((tmp_path / name).exists() for name in others)
 
