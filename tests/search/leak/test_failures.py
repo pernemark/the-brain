@@ -1,4 +1,5 @@
-"""A hidden document never causes an error, and an error tells nothing (M08-7 criterion 10).
+"""A hidden document never causes an error, and an error tells nothing (M08-7 criterion 10); nor
+does an answer without the code index (M08-23).
 SYNTHETIC DATA ONLY. The engines are the real ones; only the answer named is changed.
 """
 
@@ -12,6 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
+from brain.search.combined_results import SearchResults
 from brain.search.opensearch_client import MAX_RESPONSE_BYTES
 from brain.search.search_errors import (
     CodeIndexRejected,
@@ -82,22 +84,45 @@ ENGINES: dict[str, tuple[tuple[str, ...], tuple[type[SearchError], type[SearchEr
 async def test_a_failure_is_the_same_with_and_without_hidden_items(
     both: Both, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """A failure is the error, but for a Zoekt that is unavailable: then it is the documents that
+    were found, with ``partial`` and one line in the log (M08-23). Each is the same with the hidden
+    part and without."""
     pages, repo = await both.world.source(), await both.code.source()
     for source in (pages, repo):
         await note(both, source)
-    await page(both, pages, "mine", WORD)
-    _, mine = await file(both, repo, 101, "mine.txt", WORD)
+    shown = {await page(both, pages, "mine", WORD)}
+    held, mine = await file(both, repo, 101, "mine.txt", WORD)
+    shown.add(held)  # the document index has it too
     await both.index(pages, repo)
     await both.serve(mine)
     caplog.set_level(logging.DEBUG)
 
-    async def failures() -> dict[str, tuple[type[SearchError], str]]:
-        found = {}
+    def ours() -> list[logging.LogRecord]:
+        return [record for record in caplog.records if record.name.startswith("brain")]
+
+    async def failures() -> dict[str, tuple[object, ...]]:
+        found: dict[str, tuple[object, ...]] = {}
         for engine, (paths, errors) in ENGINES.items():
             for path in paths:
                 for name, (failure, unavailable) in FAILURES.items():
                     case = f"{engine}, {path}, {name}"
                     transport = Failing(path, failure)
+                    logged = len(ours())
+                    if engine == "zoekt" and unavailable:
+                        asked = await ask(both, "search", pages, repo, zoekt=transport)
+                        assert transport.failed == 1, case
+                        assert isinstance(asked.value, SearchResults), case
+                        assert (set(asked.ids), asked.value.partial) == (shown, True), case
+                        assert leaks(repr(asked.value) + everything(asked.value), [MARK]) == []
+                        (line,) = ours()[logged:]
+                        told = (
+                            line.name,
+                            line.levelname,
+                            line.getMessage(),
+                            repr(vars(line)["fields"]),
+                        )
+                        found[case] = asked.value, everything(asked.value), told
+                        continue
                     with pytest.raises(SearchError) as caught:
                         await ask(both, "search", pages, repo, **{engine: transport})  # type: ignore[arg-type]
                     error = caught.value
@@ -106,6 +131,7 @@ async def test_a_failure_is_the_same_with_and_without_hidden_items(
                     assert (str(error), error.args) == (error.text, (error.text,)), case
                     assert error.__cause__ is None, case
                     assert error.__context__ is None, case
+                    assert ours()[logged:] == [], case
                     found[case] = type(error), repr(error)
         return found
 
@@ -119,13 +145,14 @@ async def test_a_failure_is_the_same_with_and_without_hidden_items(
     assert set(hidden) <= set((await ask(both, "search", pages, repo)).ids)
     await evidence(both, hidden, BOB)
     caplog.clear()
-    assert await failures() == without
+    after = await failures()
+    assert after == without
     assert len(without) == 5 * len(FAILURES)
+    assert leaks(repr(after), [hidden_mark], hidden) == []
     logged = caplog.text + " ".join(str(record.__dict__) for record in caplog.records)
     # The records of the HTTP library hold what the transport raised here in its place: ours do
     # not, and nobody's hold a hidden item.
-    ours = [str(r.__dict__) for r in caplog.records if r.name.startswith("brain")]
-    assert leaks(" ".join(ours), [MARK]) == []
+    assert leaks(" ".join(str(r.__dict__) for r in ours()), [MARK]) == []
     assert leaks(logged, [hidden_mark], hidden) == []
 
 

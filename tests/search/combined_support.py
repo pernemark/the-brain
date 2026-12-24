@@ -4,7 +4,7 @@ the real Zoekt with its indexer. Synthetic data only.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 from uuid import UUID
 
@@ -72,8 +72,10 @@ class Both:
         embedder: Embedder | None = None,
         documents: httpx.AsyncBaseTransport | None = None,
         code: httpx.AsyncBaseTransport | None = None,
+        asking: Mapping[str, Any] | None = None,
         **zoekt: Any,
     ) -> SearchResults:
+        """``asking``: further arguments of ``search`` itself; ``zoekt``: settings."""
         subject = who or q.alice()
         opensearch = OpenSearchClient(self.world.settings, documents)
         client = ZoektClient(self.code.settings(**zoekt), code)
@@ -90,6 +92,7 @@ class Both:
                     alias=self.world.alias,
                     embedder=embedder,
                     code=client,
+                    **(asking or {}),
                 )
         finally:
             await opensearch.aclose()

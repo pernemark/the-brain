@@ -12,13 +12,23 @@ document search has taken its first :data:`MAX_LIMIT` documents before ``usable`
 matching documents than that, ``more`` can be true although no further usable hit exists, and a
 usable document after them is not found. All of them are the subject's to see.
 
-Nothing here logs. Errors are ``ValueError`` for a bad limit, the fixed-text errors of
-``search_errors``, and what the reads of the catalog raise. A failure of either search fails the
-whole search: there is no partial answer.
+**Without the code index** (``docs/work/M08-23.md``). ``CodeIndexUnavailable`` ends the code part
+and not the search: the documents come, checked, ordered and limited as always, with ``partial``
+true and one line in the log. Files that have their lines already keep them, and no more are asked
+for. Without a result it stays the error, so that a failure never looks like "nothing found". This
+tells nothing of hidden content: Zoekt is asked only about repositories the caller may read in full,
+so without one nothing fails and no time runs out (``code_search``). **Limit:** choosing them takes
+from the caller's time, and with very many hidden files uses it up, which a caller with a readable
+repository can see (``docs/work/M08-7.md`` criterion 11, amended).
+
+Every other failure fails the whole search. Errors are ``ValueError`` for a bad limit, the
+fixed-text errors of ``search_errors``, and what the reads of the catalog raise. The one log line
+has fixed text and a class name.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -35,17 +45,19 @@ from brain.permissions.permission_policy import Freshness
 from brain.permissions.scope_policy import EffectiveScope
 from brain.search import document_query_policy as policy
 from brain.search.code_results import CodeLines
-from brain.search.code_search import CodeCandidate, code_candidates
+from brain.search.code_search import CodeCandidate, CodeCandidates, code_candidates
 from brain.search.combined_results import Piece, SearchHit, SearchResults
 from brain.search.document_results import DocumentHit
 from brain.search.document_search import search_documents
 from brain.search.fusion_calc import fused_assets
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.place_calc import parsed_anchors
-from brain.search.search_errors import IndexRejected
+from brain.search.search_errors import CodeIndexUnavailable, IndexRejected
 from brain.search.zoekt_client import ZoektClient
 
 __all__ = ["Piece", "SearchHit", "SearchResults", "search"]
+
+_log = logging.getLogger("brain.search.combined_search")
 
 Conn = psycopg.AsyncConnection[Any]
 Clock = Callable[[], datetime]
@@ -97,10 +109,12 @@ async def search(
     cache: DecisionCache | None = None,
     clock: Clock = _utc_now,
     usable: Callable[[revision_facts.RevisionFacts], bool] | None = None,
+    code_until: float | None = None,
 ) -> SearchResults:
     """The documents and code files that match ``text`` and that ``subject`` may see within
     ``scope``, one result per asset, best first, at most ``limit``. With ``usable``, only hits
-    whose facts it accepts are results and counted.
+    whose facts it accepts are results and counted. ``code_until``, in the event loop's clock, is
+    when the requests to Zoekt must be over; without it they have Zoekt's own time.
 
     The limit is checked first (``ValueError``). A refused text gives the empty answer before any
     request."""
@@ -122,16 +136,22 @@ async def search(
         cache=cache,
         clock=clock,
     )
-    files = await code_candidates(
-        conn,
-        subject,
-        scope,
-        text,
-        freshness=freshness,
-        client=code,
-        cache=cache,
-        clock=clock,
-    )
+    unavailable = False
+    files = CodeCandidates((), None)
+    try:
+        files = await code_candidates(
+            conn,
+            subject,
+            scope,
+            text,
+            freshness=freshness,
+            client=code,
+            cache=cache,
+            clock=clock,
+            until=code_until,
+        )
+    except CodeIndexUnavailable:
+        unavailable = True
     passages: dict[UUID, DocumentHit] = {hit.asset.id: hit for hit in found.hits}
     matches: dict[UUID, CodeCandidate] = {one.asset.id: one for one in files.ranked}
     order = fused_assets([[(asset, 0) for asset in ranked] for ranked in (passages, matches)])
@@ -146,7 +166,7 @@ async def search(
         facts = {asset: known for asset, known in facts.items() if usable(known)}
     partial = bool(await source_notes.partial_sources(conn, subject, scope, scope.sources))
     kept: list[SearchHit] = []
-    deadline = code.deadline()
+    deadline = code.deadline(code_until)
     for asset in order:
         if len(kept) > limit:
             break
@@ -156,10 +176,20 @@ async def search(
             continue
         lines: tuple[CodeLines, ...] | None = ()
         if match is not None:
-            lines = await code.lines(text, match.file, deadline)
+            lines = None
+            if not unavailable:
+                try:
+                    lines = await code.lines(text, match.file, deadline)
+                except CodeIndexUnavailable:
+                    unavailable = True
             if lines is None and document is None:
                 continue
         kept.append(SearchHit(current, _pieces(lines or (), document)))
+    if unavailable:
+        if not kept:
+            raise CodeIndexUnavailable  # outside the handler, and logged by who asked
+        error = CodeIndexUnavailable.__name__
+        _log.warning("search without the code index", extra={"fields": {"error": error}})
     more = len(kept) > limit or found.more
     ends = [end for end in (found.fresh_until, files.fresh_until) if end is not None]
-    return SearchResults(tuple(kept[:limit]), more, partial, min(ends, default=None))
+    return SearchResults(tuple(kept[:limit]), more, partial or unavailable, min(ends, default=None))
