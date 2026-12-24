@@ -1432,6 +1432,8 @@ same.
   nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
 - **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the
   reconcile with nothing deleted and no known page asked.
+- **Until M12-77** give a worker with large web sources `BRAIN_WORKER_CONCURRENCY` 1 (the default): several such reconciles at once can cost
+  one its lease. And add no site whose content you do not control: its robots.txt can hold up the worker for minutes.
 - **Upgrade:** up to M12-53 a reconcile deleted the pages that a cut pass did not reach. They come back by themselves, as the same items,
   with the first sync or reconcile that reaches them. A page that no pass reaches does not: raise `max_pages` or `max_depth`, or add a seed.
 
