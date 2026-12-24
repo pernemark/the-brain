@@ -9,7 +9,8 @@ default 10), ``max_pages`` (1 to 1 000 000, default 10 000), ``max_query_variant
 default 100), ``drop_query_params`` (0 to 100 objects with exactly one of ``name`` and ``prefix``)
 and ``sort_query`` (default false). A rule object has only ``scheme``, ``host``, ``subdomains``,
 ``port`` and ``path_prefix`` (see ``scope_policy``). An exclude rule without ``host`` matches every
-host, and a rule without ``port`` means the default port of the URL's scheme.
+host, and one without ``port`` every port; an include rule without ``port`` means the default port
+of the URL's scheme. A seed that an exclude rule covers is refused.
 
 Types are exact: a ``bool`` is not an ``int``, and a list is exactly ``list`` or ``tuple`` (as
 ``Source.config`` holds it). Every string passes ``connector_api.text_ok`` with the URL bound. A
