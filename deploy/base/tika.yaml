@@ -42,6 +42,15 @@ spec:
           resources:
             requests: {cpu: 100m, memory: 512Mi}
             limits: {memory: 1024Mi}
+          startupProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - 'exec 3<>/dev/tcp/127.0.0.1/9998 && printf "GET /version HTTP/1.0\r\nHost: tika\r\n\r\n" >&3 && head -n 1 <&3 | grep -q " 200 "'
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
           livenessProbe:
             exec:
               command:

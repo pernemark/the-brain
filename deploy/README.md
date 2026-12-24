@@ -254,6 +254,8 @@ Every entry point of the image:
 - **Worker:** one replica. 1536 MiB at least with `BRAIN_WORKER_CONCURRENCY=1`, and 1400 MiB more for each further handler;
   `BRAIN_DATABASE_POOL_MAX` at least `2 * (concurrency + 1)`. It has 10 minutes to stop; a job still running is killed and
   runs again when its lease has expired.
+- **Start:** every container with a liveness probe has five minutes to start (a startup probe). Tika took two on a loaded
+  machine; after that the probes are those of the Compose stack.
 - **API:** two replicas; the rate limits count for each replica.
 - **Purge:** daily. Until `BRAIN_PURGE_RETENTION_SECONDS` is set in the ConfigMap `brain-purge` it refuses with
   `refused: no retention policy` and removes nothing, so its job shows as failed.

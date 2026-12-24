@@ -27,6 +27,7 @@ from tests.operations.manifest_support import (
 
 COMPOSE = yaml.safe_load((REPO / "compose.yaml").read_text())["services"]
 README = (DEPLOY / "README.md").read_text()
+STARTUP_SECONDS = 300
 
 # Compose service -> the component and the container that run it.
 OBJECTS = {
@@ -58,6 +59,15 @@ DIFFERENCES = {
     ("brain", "probe"): "HTTP probes: /healthz for liveness, /readyz for readiness",
     ("zoekt-indexer", "command"): "the spool is the subdirectory that the init container makes",
 }
+
+
+def test_every_liveness_probe_waits_for_the_start() -> None:
+    for obj in overlay("kubernetes"):
+        if obj["kind"] in POD_KINDS:
+            for each in containers(pod_spec(obj)):
+                if "livenessProbe" in each:
+                    start = each["startupProbe"]
+                    assert start["periodSeconds"] * start["failureThreshold"] >= STARTUP_SECONDS
 
 
 def test_every_service_of_compose_is_accounted_for() -> None:
@@ -107,6 +117,12 @@ def test_a_process_is_as_in_compose(service: str) -> None:
         "failureThreshold": health["retries"],
     }
     assert {key: made["livenessProbe"][key] for key in timing} == timing
+    # Compose only marks a slow starter unhealthy. A liveness probe kills it, so each container
+    # with one gets five minutes to start.
+    start = made["startupProbe"]
+    assert start["periodSeconds"] * start["failureThreshold"] == STARTUP_SECONDS
+    for handler in ("exec", "httpGet"):
+        assert start.get(handler) == made["livenessProbe"].get(handler)
     same = made["livenessProbe"].get("exec") == {"command": _probe(health["test"])}
     assert ("probe" in differs) == (not same)
 

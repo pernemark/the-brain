@@ -56,6 +56,15 @@ spec:
             # handler (the extra runner for syncs is not one).
             requests: {cpu: 250m, memory: 1536Mi}
             limits: {memory: 1536Mi}
+          startupProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import sys; a = open('/proc/1/cmdline', 'rb').read().split(bytes(1)); sys.exit(a[1:3] != [b'-m', b'brain.worker'])"
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
           livenessProbe:
             exec:
               command:
