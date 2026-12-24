@@ -735,7 +735,7 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 
 | `status` | Meaning |
 |---|---|
-| `ok` | `results[0].content` is the text; `citation.anchor` is the place it covers, absent for the whole item |
+| `ok` | `results[0].content` is the text; `citation.anchor` is the place it covers, `null` for the whole item |
 | `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
 | `not_ready` | The text is not extracted yet, or its stored copy is lost |
 | `unreadable` | No text could be extracted from this file |
