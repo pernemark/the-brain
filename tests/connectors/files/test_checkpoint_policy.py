@@ -32,6 +32,9 @@ def test_the_constants() -> None:
         f"fs2;-;{LONGEST}9;w;",
         "fs2;-;-;w;a",  # a cursor with no pass start
         "fs2;1;-;s;",  # a sweep with no pass start
+        "fs2;1;-;m;",  # an incomplete walk with no pass start
+        "fs2;1;-;r;",
+        "fs2;1;2;M;",
         "fs2;1;-;s;fid:1",
         "fs2;01;-;w;",
         "fs2;+1;-;w;",
@@ -56,6 +59,10 @@ def test_a_value_it_did_not_write_is_refused(value: str) -> None:
         ("fs2;0;5;s;", PassState(0, 5, "s")),
         ("fs2;0;5;s;fid:12", PassState(0, 5, "s", (), "fid:12")),
         ("fs2;-;5;s;a;b", PassState(None, 5, "s", (), "a;b")),
+        ("fs2;0;5;m;", PassState(0, 5, "w", incomplete=True)),
+        ("fs2;-;5;m;a/b", PassState(None, 5, "w", ("a", "b"), None, True)),
+        ("fs2;0;5;r;", PassState(0, 5, "s", incomplete=True)),
+        ("fs2;0;5;r;fid:12", PassState(0, 5, "s", (), "fid:12", True)),
     ],
 )
 def test_a_value_it_wrote_round_trips(value: str, state: PassState) -> None:
@@ -70,9 +77,13 @@ def test_the_longest_checkpoints_fit() -> None:
     path = "/".join([segment] * (walk.MAX_PATH_CHARS // 64 - 1))
     path += "/" + "b" * (walk.MAX_PATH_CHARS - len(path) - 1)
     assert len(path) == walk.MAX_PATH_CHARS
-    walk_value = format_state(PassState(int(LONGEST), int(LONGEST), "w", tuple(path.split("/"))))
-    sweep_value = format_state(PassState(int(LONGEST), int(LONGEST), "s", (), "x" * 2048))
-    for value in (walk_value, sweep_value):
-        assert len(value) <= 4096
-        assert connector_api.text_ok(value, connector_api.MAX_CHECKPOINT_BYTES)
-        assert parse(value) is not None
+    longest, cursor = int(LONGEST), tuple(path.split("/"))
+    for incomplete in (False, True):
+        for state in (
+            PassState(longest, longest, "w", cursor, None, incomplete),
+            PassState(longest, longest, "s", (), "x" * 2048, incomplete),
+        ):
+            value = format_state(state)
+            assert len(value) <= 4096
+            assert connector_api.text_ok(value, connector_api.MAX_CHECKPOINT_BYTES)
+            assert parse(value) == state

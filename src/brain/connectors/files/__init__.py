@@ -36,7 +36,10 @@ Paths are the reversible escape of the raw names (``names_policy``); links are a
 bytes read or a ``meta:`` marker under which nothing is returned (``scan_calc``). Change detection
 is stateless (``passes``): a pass walks the whole tree and reports files whose ``ctime`` or
 ``mtime``, or an ancestor directory's ``ctime``, is at or after the previous pass's start minus the
-backend's clock margin.
+backend's clock margin. When its walk missed something (a directory that could not be listed, a
+known file that gave no result) the sweep of the same pass deletes what lies below a refused
+directory and reads every other known file again, so none keeps earlier evidence
+(``docs/work/M04-24.md``).
 
 Operators keep ``page_size`` (default 100) at or below the engine's ``BRAIN_SYNC_BATCH_SIZE``: the
 connector cannot read that setting, and a larger page stalls the source with ``BatchTooLarge``.

@@ -2,8 +2,10 @@
 
 - State: ``<state>`` is the SHA-256 (64 lower-case hex) of the framed parts ``external_id``, path,
   revision, ``ctime_ns`` and the evidence: ``known`` followed by every principal in sorted order,
-  or the single part ``unknown`` when the evidence is unknown. Framing (an 8-byte length before
-  each part, :func:`framed`) keeps two part lists from ever giving one input.
+  or the single part ``unknown`` when the facts were read and give unknown evidence, or ``unread``
+  when they could not be read (:func:`unread_digest`, ``docs/work/M04-24.md``, amendment). Framing
+  (an 8-byte length before each part, :func:`framed`) keeps two part lists from ever
+  giving one input.
 - Link: ``<link>`` is the SHA-256 of the framed previous key (the view's ``change_key``, or the
   key reported earlier in the same page), or of a fixed marker when there is none.
 - Key: ``fs2:<state>:<link>``. Because the link changes with every event of the item, a state that
@@ -25,6 +27,7 @@ KEY_PREFIX = "fs2:"
 DELETION_PREFIX = "fs2d:"
 KNOWN = "known"
 UNKNOWN = "unknown"
+UNREAD = "unread"
 NO_KEY = "none"
 PREVIOUS = "key"
 DELETED = "deleted"
@@ -54,6 +57,11 @@ def state_digest(
     item_id: str, path: str, revision: str, ctime_ns: int, principals: frozenset[str] | None
 ) -> str:
     return _digest((item_id, path, revision, str(ctime_ns), *evidence_parts(principals)))
+
+
+def unread_digest(item_id: str, path: str, revision: str, ctime_ns: int) -> str:
+    """The state of a file whose access facts could not be read; no read facts give it."""
+    return _digest((item_id, path, revision, str(ctime_ns), UNREAD))
 
 
 def _previous(previous: str | None) -> tuple[str, ...]:
