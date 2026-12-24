@@ -13,9 +13,9 @@
 # `uv run pytest --durations=0` and move whole files between shards so that no shard job takes more
 # than 12 minutes (`timeout-minutes` in .github/workflows/ci.yml is 25). A shard job adds about 100
 # to 170 s of set-up to its test time, and runners vary by up to a factor of two.
-# Seconds of test time per shard under this map, the median of the JUnit artifacts of seven runs of
-# `main` and of pull requests on 2026-12-24 (M12-30): the slowest are `rest` (about 490 s) and
-# `ghcyc` (about 470), then `extr`, `search` and `oper` (about 440 to 450). Three jobs of `main`
+# Seconds of test time per shard under this map, the median of the JUnit artifacts of nine runs of
+# `main` and of pull requests on 2026-12-24 (M12-30): the slowest are `core` (about 500 s), `rest`
+# (about 490), `oper` (about 485) and `ghcyc` (about 470). Three jobs of `main`
 # had passed 12 minutes since M07-5 (`core` 13.5, `extr` 13.4, `search` 12.2). Single parts that
 # cannot be split: the mixed worst case of connectors/web/test_pass_memory.py (up to about 475),
 # connectors/github/test_shared_evidence.py (110 to 260), extraction/test_docling_extractor.py
@@ -57,21 +57,19 @@ paths = [
   "tests/connectors/github/test_rate_limited.py",
 ]
 
-# Four slow GitHub files, a purge file of operations and a worker file, listed one by one (about 350
-# to 500 s).
+# Three slow GitHub files and a purge file of operations, listed one by one (about 280 to 530 s: its
+# times vary most between runners).
 [[shard]]
 slug = "ghmore"
 paths = [
   "tests/connectors/github/test_files_changes.py",
   "tests/connectors/github/test_kit.py",
-  "tests/connectors/github/test_rate_budget.py",
   "tests/connectors/github/test_shared_evidence.py",
   "tests/operations/test_purge_races.py",
-  "tests/worker/test_console_end.py",
 ]
 
 # The rest of the GitHub connector and most of the worker, whose tests start real processes (about
-# 250 to 525 s, the high end on a slow runner). A new file of the connector or the worker lands
+# 300 to 570 s, the high end on a slow runner). A new file of the connector or the worker lands
 # here.
 [[shard]]
 slug = "github"
@@ -89,7 +87,6 @@ ignore = [
   "tests/connectors/github/test_denied_cycles.py",
   "tests/connectors/github/test_inventory_cycles.py",
   "tests/connectors/github/test_denied_repository.py",
-  "tests/connectors/github/test_rate_budget.py",
   "tests/connectors/github/test_kit.py",
   "tests/connectors/github/test_files_changes.py",
   "tests/connectors/github/test_shared_evidence.py",
@@ -97,7 +94,7 @@ ignore = [
   "tests/connectors/github/test_rate_limited.py",
 ]
 
-# The other connectors without the web memory tests.
+# The other connectors without the web memory tests and one SMB file.
 [[shard]]
 slug = "conn"
 paths = [
@@ -106,7 +103,10 @@ paths = [
   "tests/connectors/jira",
   "tests/connectors/web",
 ]
-ignore = ["tests/connectors/web/test_pass_memory.py"]
+ignore = [
+  "tests/connectors/files/test_smb_group_same.py",
+  "tests/connectors/web/test_pass_memory.py",
+]
 
 # Search, without the files that `rest`, `conn`, `page`, `extr` and `github` run (about 370 to 480
 # s). A new file lands here.
@@ -163,10 +163,10 @@ ignore = [
   "tests/extraction/test_adapter_runtime.py",
 ]
 
-# The rest of the core (about 405 to 480 s).
+# The rest of the core and one worker file (about 375 to 565 s).
 [[shard]]
 slug = "core"
-paths = ["tests/core"]
+paths = ["tests/core", "tests/worker/test_console_end.py"]
 ignore = [
   "tests/core/test_git_api.py",
   "tests/core/test_git_bounds.py",
@@ -190,7 +190,7 @@ ignore = [
   "tests/core/test_removed_title.py",
 ]
 
-# The Docling files, the adapter runtime and a search file, listed one by one (about 350 to 550
+# The Docling files, the adapter runtime, an SMB file and a search file, listed one by one (about 350 to 550
 # s).
 [[shard]]
 slug = "office"
@@ -202,6 +202,7 @@ paths = [
   "tests/extraction/test_docling_wire.py",
   "tests/extraction/test_adapter_runtime.py",
   "tests/search/test_code_search_hidden_content.py",
+  "tests/connectors/files/test_smb_group_same.py",
 ]
 
 # The console page tests, which drive a browser, relationships, one search file and a purge file of
@@ -225,7 +226,7 @@ ignore = [
   "tests/operations/test_purge_stopped.py",
 ]
 
-# Everything else, and four search files (about 385 to 555 s). tests/search/leak must not join
+# Everything else, and four search files (about 395 to 585 s). tests/search/leak must not join
 # tests/api in one pytest process.
 [[shard]]
 slug = "rest"
