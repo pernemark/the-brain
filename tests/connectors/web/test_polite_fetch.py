@@ -275,3 +275,20 @@ def test_host_unavailable_has_fixed_text() -> None:
     error = HostUnavailable()
     assert str(error) == "the host is unavailable for the rest of this pass"
     assert error.args == (str(error),)
+
+
+async def test_the_state_of_a_host_can_be_asked_for() -> None:
+    """M12-53: the back-offs in a row, set back by an answer, and whether the host is given up."""
+    r = polite_rig([status(A, 503, times=3), ok(B), status(A, 503, times=5)])
+    host = url(A).host
+    assert (r.polite.backoffs(host), r.polite.given_up(host)) == (0, False)
+    await r.polite.get(url(A))
+    assert (r.polite.backoffs(host), r.polite.given_up(host)) == (3, False)
+    assert r.polite.backoffs("other.test") == 0
+    await r.polite.get(url(B))
+    assert (r.polite.backoffs(host), r.polite.given_up(host)) == (0, False)
+    await r.polite.get(url(A))
+    with pytest.raises(HostUnavailable):
+        await r.polite.get(url(A))
+    assert r.polite.given_up(host)
+    assert not r.polite.given_up("other.test")

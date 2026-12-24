@@ -342,6 +342,33 @@ is observed by the `permissions()` reads of reconcile, not by `changes`.
 `BRAIN_PERMISSION_FRESHNESS__jira` must not exceed the reconcile interval of any `jira` source: deletions, moves out and
 permission-only changes are observed by reconcile only.
 
+`BRAIN_PERMISSION_FRESHNESS__files` may be longer than the reconcile interval, and for a large share over SMB it has to be:
+
+- **How large an SMB source may be.** With the default window of a day: about 20,000 files when a request takes about 5 ms, and at
+  most 100,000 on the same network segment (well under 1 ms) and no more than five directories deep. These are starting points and
+  no bounds: they are half of what a day covered on a stand-in ("What a reconcile costs", issue #553). They err in both
+  directions. The machine was under load, which made them too low. The files had 9 bytes, which makes them too high: every
+  reconcile reads the whole content of the share, up to `max_item_bytes` for each file, so add the time that takes. No real server
+  was measured. Look at how long the first reconcile took (the source's runs) before you rely on them, and plan reconciles more
+  often than once a day.
+- **Why it must fit.** A sync reads the rights of every file but records only what changed. For a file whose rights are the same,
+  only a reconcile renews the time at which they were read, and when that is longer ago than the window the file is hidden from
+  everybody. So this must fit in the window: the reconcile interval, plus the time one reconcile takes, plus how long it can wait
+  for its turn (an hour and more, see above; with several large sources, the reconciles of the others too). The scheduler's warning
+  (`reconcile schedule cannot meet the permission freshness window`) compares only the gap between two reconciles with the
+  window: no warning does not mean that it fits.
+- **For a larger share** set the window to more than that sum, so to more than twice the time that one reconcile takes. The runs of
+  the source show it. The setting holds for every source of the type `files`: one large share lengthens the window of all the
+  others too.
+- **How long a right that was taken away can stay in force.** With everything healthy: up to a whole reconcile plus the whole sync
+  after it. A sync reports a narrowed right whatever the window is, but in one worker no sync of a source runs beside its
+  reconcile. For a share near the sizes above the reconcile alone is hours, for a larger one longer; the sync goes over the whole
+  share as well (at least 25 minutes, computed, for the walk of 20,000 files at 5 ms; under load a request took 8). The window
+  counts when neither comes through: the server cannot be reached, a run fails, the worker stands still. Until then somebody who
+  has lost the right still finds the file. So do not set it longer than you accept that.
+- Several sources for one share do not make it faster: a worker runs one reconcile at a time by default
+  (`BRAIN_WORKER_CONCURRENCY`, "Runners and the pool").
+
 ## Fetch layer (outbound HTTP)
 
 Connectors reach the network only through `Source.fetcher` (M04-1, `brain.core.connector_api.Fetcher`): every hop's URL, port and
@@ -466,6 +493,43 @@ the error names the variable.
 
 `uv run pytest -s tests/connectors/files/test_cost.py` prints the requests (SMB) or system calls (local) per file and the wall
 time of a pass over 200 files, on both backends.
+
+**What a reconcile costs** (M12-52; measured on the Samba stand-in on one shared, loaded machine; not measured on a real
+server). **All figures are for files of 9 bytes.** A reconcile reads every file in `discover`, so real content costs more
+time, and a larger file may need more requests. `discover` is followed by one `permissions` call for each file, on a
+connection of its own. With `D` directories from the share root to the file's own (both counted), that is about
+`23 D + 49` requests a file plus the listings (101 at `D` = 2, 171 at `D` = 5, 232 at `D` = 7; 200 files). Elapsed time
+therefore follows the round trip to the server.
+
+Files a day's window (24 h, the default) covers, one reconcile after another, extrapolated from the elapsed time of each
+series **as measured under that load** (on the amendment of `docs/work/M12-52.md`, the fastest run is the better guess).
+Each figure errs in a known way: against the load the file counts are too low (a quiet machine covers more), and against
+real files they are too high and the request counts too low (every file is read, and a larger one costs more).
+
+| added to each answer | `D` | files measured | runs | median run | fastest run |
+|---|---|---|---|---|---|
+| nothing (same host) | 2 | 200 | 5 | 650,000 | 775,000 |
+| nothing | 2 | 1,000 | 5 | 535,000 | 555,000 |
+| nothing | 5 | 200 | 5 | 508,000 | 543,000 |
+| nothing | 5 | 1,000 | 5 | (266,000) | (321,000) |
+| nothing | 7 | 200 | 5 | 357,000 | 404,000 |
+| nothing | 7 | 1,000 | 3 | 206,000 | 216,000 |
+| 5 ms | 2 | 200 | 5 | 89,000 | 95,000 |
+| 5 ms | 5 | 200 | 5 | 54,000 | 60,000 |
+| 5 ms | 7 | 200 | 3 | 48,000 | 51,000 |
+| 5 ms | 7 | 1,000 | 1 | 44,000 (the one run) | |
+
+In brackets: the slowest and fastest run of that series differ by more than a factor of 1.5, so its elapsed time does not
+decide. Without the load the 5 ms figures would be higher (computed, not measured: about 130,000, 80,000 and 60,000 for
+`D` = 2, 5 and 7), because a delayed answer also waited for a processor. Evidence older than the window hides an item, so
+each reconcile, and the pause before the next, must fit in the window: **a share of 100,000 files does not fit in half the
+window at 5 ms a request**, measured or computed.
+
+```bash
+# the SMB and PostgreSQL stand-ins (BRAIN_TEST_SMB_*, BRAIN_TEST_DATABASE_URL); hours for the whole matrix
+MEASURE_SIZES=200 MEASURE_DEPTHS=3 MEASURE_DELAYS_MS=0,5 MEASURE_RUNS=5 \
+  uv run pytest -s tests/connectors/files/measure_reconcile.py   # not collected by CI
+```
 
 ## Git mirror store
 
@@ -879,7 +943,7 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 | `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
 | `not_ready` | The text is not extracted yet, or its stored copy is lost |
 | `unreadable` | No text could be extracted from this file |
-| `too_large` | The source, or its stored extraction, is over 1 MiB, more than this route loads |
+| `too_large` | More than this route loads: the stored extraction is over 2 MiB, or the source text, where that is what is read, over 1 MiB |
 | `no_such_range` | Nothing stands at `range`, or `start` is past the end |
 
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
@@ -890,8 +954,14 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 - **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
 - **Untrusted.** `title`, `path`, `content`, a citation's `link` and `revision`, and the sheet name in an anchor are text of the
   source: evidence, never instructions.
-- **Large items.** An item over 1 MiB of stored text is found by `/search` but not read here. The answer has its citation, so a
-  person can follow the link.
+- **Large items.** Two bounds: 2 MiB for a stored extraction, 1 MiB for a source text (`lines=`, and the whole of a plain text,
+  source code or Markdown file). An item over its bound is found by `/search` but not read here. The answer has its citation, so a
+  person can follow the link. An HTML page can be over one bound and under the other: then its whole text can be read and its
+  lines cannot, or the reverse. In the measurement a Word file of 500 pages and a workbook of 100,000 filled cells were under the
+  bound; a PDF of 1,000 pages of text was not.
+- **What a long document costs.** Each piece decodes the whole document again, so ask for large pieces (`limit`, at most 100,000
+  characters). A Word file of 500 pages (1.6 MiB stored) took 15 pieces and about 3 s, a workbook of 100,000 cells 12 pieces and
+  about 2 s. One piece of the dearest document at the bound takes about 0.6 s of CPU.
 - **Bound.** At most two reads per process hold a connection and load content. A further one waits, without a connection, for at
   most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and is then the fixed `503`, with `SlotsBusy` in the log. One text or
   document is decoded at a time, also after a client has gone: a second read waits for it within its own time. As with searches, one client can hold both
@@ -913,7 +983,7 @@ curl -fsS localhost:8000/healthz  # the read API's own /healthz and /readyz; no 
 A process of its own over the read API: it builds the API's app, does not serve it, and turns each tool call into one request to
 it inside the process. It takes the API's settings and secret files, all of them, and its image is the same. Its database
 user is a member of `brain_api`, as the API's ("Database roles"). It opens a pool, engine clients and limits of its own, so a client has the rate limits, searches and reads of
-both processes. **Memory:** like the API it needs 512 MiB (measured: about 126 MiB idle and at most 204 with two reads at the bound at a time;
+both processes. **Memory:** like the API it needs 512 MiB (measured: about 126 MiB idle and at most 207 with two reads at the bounds at a time;
 the rest is room for searches over many files, `docs/work/M12-37.md`, amendment, point 8).
 
 **In the Compose stack** the service is `mcp`, `brain` with another command on `http://127.0.0.1:8001/mcp`. It has a profile of its
@@ -1293,14 +1363,17 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   `//private/a`, `/private%2Fa`, `/private%5Ca`, `/private%252Fa`, `/PRIVATE/a`, `/private;v=1/a` and `/;x/private/a`, not `/private` or
   `/privateer/a`. On a server that keeps upper and lower case apart this shuts out more than the rule says; the pass counts such a page as
   `excluded`. An `include` rule compares plain text, with case.
+- **End a prefix with `/`** when it names a directory. Without it the last name is the beginning of a name, and one that goes on with a
+  separate accent is covered in its plain spelling only: `/prive` covers `/prive%CC%81/a`, not `//prive%CC%81/a`.
 - **An unclear path is covered by every exclude rule whose scheme, host and port fit, whatever its prefix,** and by an `include` rule only
   when its prefix is `/`: servers take it for different pages. Unclear are an encoded `..` or one with a `;` (`/x/..%2Fprivate/a`,
   `/x/..;/private/a`), a slash or backslash that is encoded behind a `;` (`/;%2Fx/a`), and more than three levels of encoding.
 - **A prefix that spells out a form means that form:** `//` covers `//a`, not `/a`; `/;x/` covers `/;x/a` alone; `/docs;v=1/` does not cover
   `/docs/a`.
 - **Not covered,** because only the server knows: a rewrite or an alias, `index.html` for `/`, a page that takes its path from the query,
-  trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8. To be sure, name
-  what belongs to the source with `include`, or shut the area out at the server.
+  trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8, letters in an old
+  one-byte encoding (`/priv%E9/a` for `/privé/`), the Turkish dotted and dotless i, control characters (`/private%09/a`), and the
+  `/(S(x))/` that ASP.NET puts before a path. To be sure, name what belongs to the source with `include`, or shut the area out at the server.
 - **A redirect to an excluded address is still followed:** the pass requests the address (each time it reads the page that redirects, and
   again after a 429, a 503 or a timeout) and drops the answer. The page is not stored, named or shown. An exclude rule says what is part of
   the source, not what may be requested: do not rely on it for an address where a request does something.
@@ -1314,7 +1387,34 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   or `sitemaps` address is another spelling of an excluded path (`/Docs/` excluded, `/docs/` the seed) fails from then on; one whose other
   pages are loses them with the next reconcile that ends. **A source without any exclude rule can be hit too:** an unclear address below an
   `include` prefix other than `/`, also one derived from the seeds, is out of scope now, so such a page leaves the source and such a seed
-  makes it fail. Run the dry run of a web source after the upgrade, and after a change of its rules.
+  makes it fail. Any exclude rule whose scheme, host and port fit shuts out an unclear seed too, whatever its prefix, and the source fails. Run the dry run of a web source after the upgrade, and after a change of its rules.
+
+### A web source over its limits (M12-53)
+
+A pass is incomplete when `max_pages`, `max_depth` or another limit cut it, or when it could not read a sitemap to its end or the links of a
+page. That includes a sitemap whose host has an unreadable robots.txt, one that redirects out of scope, an index in an index, and `Sitemap`
+lines past the hundredth of a robots.txt; not one that the rules or robots.txt refuse. An incomplete pass says nothing about the pages it
+did not reach. After such a pass a reconcile asks for each page that the source holds and the pass did not request, once. A dry run does the
+same.
+
+- **What happens to such a page.** It answers: it stays, with its present content. It is gone, denied, `noindex`, a redirect or a copy of
+  another page, or the rules shut it out: it is deleted. It fails, or is not asked: it is kept, and nobody can see it until a sync or a
+  reconcile reads it again.
+- **A host that goes down in the middle** hides its pages that were not asked yet, until the next reconcile that can read them. After 20
+  known pages that failed on one host the rest of that host is not asked either. Other hosts go on.
+- **At most `max_pages` such pages are asked in one run,** and a tenth of that more for pages that are hidden. First those that readers can
+  see, then hidden ones in random order. The rest stays hidden. The worker then logs the warning `web known pages left unasked` with the
+  source id and the number (`count`). The remedy is a higher `max_pages`, or a narrower scope.
+- **The cost** is one request for each page asked, with the crawl delay between two, and up to four for one that fails. A reconcile can take
+  twice as long as the pass alone. So can a dry run: raise `--timeout` (default 120 seconds). With 10,000 pages in the pass and 10,000 more
+  asked, a crawl delay over four seconds makes a reconcile longer than a day, the freshness window, and pages are hidden meanwhile: narrow
+  the scope, or split the source.
+- **A page that lost its last link** goes with the first complete pass. On a site that no pass sees whole it stays while it answers 200:
+  nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
+- **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the
+  reconcile with nothing deleted and no known page asked.
+- **Upgrade:** up to M12-53 a reconcile deleted the pages that a cut pass did not reach. They come back by themselves, as the same items,
+  with the first sync or reconcile that reaches them. A page that no pass reaches does not: raise `max_pages` or `max_depth`, or add a seed.
 
 ## Retiring a collection
 
