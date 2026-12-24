@@ -5,9 +5,11 @@
   no revision row (M02-8 12).
 * ``title_of`` is the title a change is written with: the fetched one alone when there is content,
   also when it is empty (the item has none), else the one the source reported (M12-23).
-* ``record_read`` records one permission read: ``known`` evidence as given (its ``read_at`` may stay
-  not current, which is counted), ``unknown`` and ``error`` through ``record_unreadable``, so a
-  failed read never leaves an older grant current (D5, M01-9 4).
+* ``record_read`` records one permission read: ``known`` evidence as given, ``unknown`` and
+  ``error`` through ``record_unreadable``, so a failed read never leaves an older grant current (D5,
+  M01-9 4).
+  A ``known`` read dated before the current evidence does not become current, which is counted; if
+  it lacks a principal that evidence grants, the item is hidden (``evidence.record_known``, M12-28).
 * ``record_failure`` is the failure record of M01-9 8a followed by ``error`` evidence, in its own
   savepoint. On a deleted asset only the log row is written.
 * ``record_outcome`` and ``behind_source`` are the coverage side (M02-6): the events of what the
@@ -110,7 +112,9 @@ async def record_read(
 ) -> None:
     if read.status == KNOWN:
         assert read.read_at is not None
-        recorded = await evidence.record(conn, asset_id, "known", read.principals, read.read_at)
+        recorded = await evidence.record_known(
+            conn, asset_id, read.principals, read.read_at, read.now
+        )
         if not recorded.is_current:
             counts.add("evidence_not_current")
     else:

@@ -279,7 +279,7 @@ done
 expect fail "a stop time on the worker" "$(mutate '.services.worker.stop_grace_period = "15s"')" "worker: stop_grace_period is not what it must be"
 
 # What a connection test needs is equal in the worker and the console.
-for name in BRAIN_FETCH_ALLOW BRAIN_FETCH_CA_FILE BRAIN_LOCAL_ROOTS BRAIN_EMBEDDINGS_CREDENTIAL_REF BRAIN_GIT_TIMEOUT_SECONDS BRAIN_MAX_ITEM_BYTES brain_fetch_allow; do
+for name in BRAIN_FETCH_ALLOW BRAIN_FETCH_CA_FILE BRAIN_LOCAL_ROOTS BRAIN_EMBEDDINGS_CREDENTIAL_REF BRAIN_GIT_TIMEOUT_SECONDS BRAIN_MAX_ITEM_BYTES brain_fetch_allow LM_COMPAT_LEVEL NTLM_ALLOW_WEAK_KEYS PYSPNEGO_LOG_CFG; do
   for only in worker console; do
     expect fail "$name in the $only only" "$(mutate ".services[\"$only\"].environment[\"$name\"] = \"1\"")" "worker and console: $name is not set equally in both"
   done
@@ -290,7 +290,8 @@ expect fail "a shared setting without a value in one of them" "$(mutate '.servic
 expect fail "the worker without the credential directory" "$(mutate 'del(.services.worker.environment.BRAIN_SOURCE_SECRETS_DIR)')" "worker and console: BRAIN_SOURCE_SECRETS_DIR is not set equally in both"
 expect pass "a setting of the console alone" "$(mutate '.services.console.environment.BRAIN_OPERATOR_TIMEOUT_SECONDS = "15"')"
 
-# The one exception to the secret pattern is this name with this value.
+# The one exception to the secret pattern is this name with this value, in these two services (M13-13).
+expect fail "BRAIN_SOURCE_SECRETS_DIR with its value in brain" "$(mutate '.services.brain.environment.BRAIN_SOURCE_SECRETS_DIR = "/data/source-credentials"')" "brain: environment variable BRAIN_SOURCE_SECRETS_DIR looks like a secret"
 expect fail "BRAIN_SOURCE_SECRETS_DIR with another value" "$(mutate '(.services.worker, .services.console).environment.BRAIN_SOURCE_SECRETS_DIR = "x"')" "console: environment variable BRAIN_SOURCE_SECRETS_DIR looks like a secret"
 expect fail "BRAIN_SOURCE_SECRETS_DIR with a longer path" "$(mutate '(.services.worker, .services.console).environment.BRAIN_SOURCE_SECRETS_DIR += "/x"')" "worker: environment variable BRAIN_SOURCE_SECRETS_DIR looks like a secret"
 expect fail "BRAIN_OTHER_SECRETS_DIR with the path of the credentials" "$(mutate '.services.worker.environment.BRAIN_OTHER_SECRETS_DIR = "/data/source-credentials"')" "worker: environment variable BRAIN_OTHER_SECRETS_DIR looks like a secret"
@@ -393,6 +394,13 @@ case "$msg" in
     failures=$((failures + 1))
     ;;
 esac
+
+# A line break after a path in /run/secrets (M13-13).
+msg="$(printf '%s' "$good" | jq -c --arg v "/run/secrets/smb_password"$'\n'"$sentinel" '.services.tika.environment = {SMB_PASSWORD_FILE: $v}' | "$check" 2>&1 || true)"
+if [ "$msg" != "tika: environment variable SMB_PASSWORD_FILE looks like a secret" ]; then
+  echo "FAIL: a line break in a *_FILE variable: not exactly the message with the name" >&2
+  failures=$((failures + 1))
+fi
 
 if [ "$failures" -ne 0 ]; then
   echo "test-check-compose-services: $failures failure(s)" >&2
