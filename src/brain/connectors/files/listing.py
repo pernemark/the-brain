@@ -15,8 +15,11 @@ for ids that collide across volumes an ``available`` entry wins over a ``skipped
 Files are read in groups (``groups``, ``docs/work/M12-71.md`` decisions 3, 4 and 7): at most
 ``groups.SIZE`` visits of the walk, and files of together at most the page's hash budget by their
 listed sizes (one larger file is a group of its own). A group's items join the listing only when
-the group is confirmed; the walk's own listings are made between the groups. So a file can wait
-for its read until its group is full; one that is gone by then is left out, as before.
+the group is confirmed; the walk's own listings are made between the groups. Files that grow after
+their listing, or that a server lists too small, can make a group read more, at most
+``groups.SIZE`` times ``max_item_bytes`` and twice when it is done again, one content held at a
+time. A file can wait for its read until its group is full; one that is gone by then is left out,
+as before.
 
 Before the walk the root guard runs (``root_guard``, ``docs/work/M04-8.md`` decision 6): an empty or
 untrusted root while the source's known items hold a live item fails the call, so reconcile

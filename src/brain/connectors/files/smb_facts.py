@@ -21,7 +21,9 @@ Nothing read with the cache counts before :meth:`Facts.confirm` says so. It open
 held once more with all checks of ``smb_paths`` and asks for the same id, ``ChangeTime``,
 attributes and descriptor. The ``ChangeTime`` is the sign of a swap that was undone: an entry
 added, removed or renamed moves that of its directory. When all are equal, each directory was as
-held from its first read to its confirmation, and every use lies between the two.
+held from its first read to its confirmation, and every use lies between the two. That rests on a
+``ChangeTime`` that moves and that no client sets (see the package docstring, "Windows servers");
+one that is no time, such as 0, never confirms a group.
 
 The descriptors held take at most :data:`MAX_HELD_BYTES` (``docs/work/M04-28.md``): somebody who can
 write to the share decides how many and how long they are. Before one would pass the limit, all
@@ -119,6 +121,8 @@ class Facts:
             raise
         finally:
             close_quietly(self._paths.wire, handle.handle)
+        if names.filetime_ns(found.change) is None:
+            self._changed = True  # no time: two of them are equal and would tell nothing
         return Seen(handle.index, found.change, found.attributes)
 
     def _describe(

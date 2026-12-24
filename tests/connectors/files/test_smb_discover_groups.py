@@ -7,6 +7,7 @@ against the stand-in. Synthetic trees only.
 from __future__ import annotations
 
 import os
+import struct
 from collections.abc import Iterator
 
 import pytest
@@ -16,11 +17,13 @@ from brain.connectors.files import groups as grouping
 from brain.connectors.files import smb_wire as w
 from brain.connectors.files.backend import open_backend
 from brain.connectors.files.errors import ListingFailed
-from brain.connectors.files.smb_paths import ATTRIBUTES, READ
+from brain.connectors.files.smb_facts import Facts
+from brain.connectors.files.smb_paths import ATTRIBUTES, READ, Paths, record_root
 from brain.connectors.files.smb_status_policy import ACCESS_DENIED, OBJECT_NAME_NOT_FOUND
 from brain.core.connector_api import Discovery, ItemRef
 from tests.connectors.files import smb_support, support
 from tests.connectors.files.group_seam import CONFIRM, GROUP, NONE, Groups, stir, without_cache
+from tests.connectors.files.scripted_wire import ScriptedWire
 from tests.connectors.files.smb_support import Area, HostWriter, Wires
 from tests.connectors.files.test_smb_groups import (
     CONTENT,
@@ -121,6 +124,25 @@ async def test_a_busy_share_is_listed_once_and_read_twice(
     assert [read[_name(area, name)] for name in FILES] == [2] * len(FILES)
     # Four files of ``d``, each with its own check and re-check, and the listing's own two.
     assert len(checked) == 2 * 4 + 2
+
+
+@pytest.mark.parametrize("change", [0, 1])
+def test_a_change_time_that_is_no_time_confirms_no_group(change: int) -> None:
+    """Two of them are equal, so an exchange that was undone would not show."""
+
+    class Timeless(ScriptedWire):
+        def query_info(
+            self, file_id: bytes, kind: int, klass: int, limit: int, extra: int = 0
+        ) -> bytes:
+            found = super().query_info(file_id, kind, klass, limit, extra)
+            if (kind, klass) != (w.INFO_FILE, w.FILE_BASIC):
+                return found
+            return found[:24] + struct.pack("<Q", change) + found[32:]
+
+    for wire, confirmed in ((ScriptedWire(), True), (Timeless(), False)):
+        facts = Facts(Paths(wire, record_root(wire, ("in",))))
+        assert facts.parent_id(("d",)) == wire.id_of("in\\d")  # the path is there all the same
+        assert facts.confirm() is confirmed
 
 
 # Errors (criterion 6) -----------------------------------------------------------------------

@@ -105,14 +105,18 @@ The SMB backend (``docs/work/M04-20.md``; ``smb_backend``, ``smb_ops``, ``smb_pa
   ``access``, ``stat_path`` and ``read_file`` check each directory above their files once and keep
   its id, ``ChangeTime`` and attributes (``smb_facts``); the file itself is opened and checked
   every time. After the last file every such directory is opened again with all checks and must be
-  as it was; the ``ChangeTime`` also shows a swap that was undone. Only then does anything of the
-  group count, a revision included: otherwise its result is dropped and the files are done again
+  as it was; the ``ChangeTime``, where the server moves it (see "Windows servers"), also shows a
+  swap that was undone. Only then does anything of the group count, a revision included:
+  otherwise its result is dropped and the files are done again
   one by one, each with its own re-check. Nothing is kept after a group. ``list_directory`` and
   ``root_access`` never use it, and ``permissions`` and ``fetch`` begin none.
 - *Windows servers are not verified.* The name check, which refuses a junction the server follows
   on the way to a file, is shown against a test seam and not against a Windows server. Until a
   recorded test against one shows that it holds, a share on a Windows server must hold no junction
-  and no mount point that a share user can create; the operator sees to that.
+  and no mount point that a share user can create; the operator sees to that. A swap undone within
+  a group shows only by a ``ChangeTime`` that moved. Where the server's clock is too coarse for
+  that, or a client may set the time itself (on NTFS with ``FILE_WRITE_ATTRIBUTES``, by the
+  protocol documents; not tested), such a group is confirmed, for all of its files.
 - *Evidence.* The DACL of every node (``sd_calc``, ``nt_calc``): read on the file and traverse on
   every directory from the share root down, together with ``share_access``. A principal is
   ``fs:sid/<principal_host>/<SID>``. A deny entry for the right asked for, a generic bit in an
