@@ -1,5 +1,5 @@
 """NT evidence against a reference model (``docs/work/M04-20.md`` criterion 8, decisions 11 and
-12; pure).
+12; ``docs/work/M12-49.md`` criterion 4; pure).
 
 :func:`model_grants` is the MS-DTYP 2.5.3.2 access check as written, for one subject without
 privileges: the desired access (``FILE_READ_DATA`` on the file, ``FILE_TRAVERSE`` on a directory)
@@ -7,7 +7,9 @@ is already specific, so the file generic mapping leaves it unchanged; an entry's
 against it as stored, so generic bits held in an entry match nothing. Entries with
 ``INHERIT_ONLY`` are skipped; a deny entry naming a held SID and a still-wanted bit refuses; an
 allow entry clears the bits it holds; an empty DACL refuses and a NULL DACL grants. The share
-admits a subject whose token meets the declared set. Every SID is synthetic or well known.
+admits a subject whose token meets the declared set. The model knows no ACL revision: it reads each
+descriptor's twin of revision 2, while the calculation gets a revision drawn for each node. Every
+SID is synthetic or well known.
 """
 
 from __future__ import annotations
@@ -81,10 +83,15 @@ def model_node(token: frozenset[str], data: bytes | None, desired: int) -> bool:
 
 def _decode(data: bytes) -> list[nt.Ace] | None:
     """The DACL of a descriptor this module encoded (``None`` for a NULL DACL)."""
-    parsed = sd_calc.parse(data)
+    parsed = sd_calc.parse(_twin(data))
     if parsed is not None:
         return [nt.Ace(a.type, a.flags, a.mask, a.sid) for a in parsed.dacl]
     return None
+
+
+def _twin(data: bytes) -> bytes:
+    """``data`` with ACL revision 2 (as it is for a NULL DACL)."""
+    return data if data[16:20] == bytes(4) else nt.with_revision(data, 2)
 
 
 def model_grants(subject: Subject, share_access: list[str], dirs: list[bytes], file: bytes) -> bool:
@@ -148,7 +155,14 @@ def _random_descriptor(rng: random.Random, allow_only: bool = False, bit: int = 
         aces.append(nt.Ace(kind, rng.choice(FLAGS), mask, sid))
     if bit and rng.random() < 0.6:  # a node that grants its bit to someone
         aces.insert(rng.randrange(len(aces) + 1), allow(rng.choice(SIDS[:13]), bit))
-    return nt.descriptor(OWNER, OWNER, aces)
+    return nt.descriptor(OWNER, OWNER, aces, revision=rng.choice((2, 3, 4)))
+
+
+def _known(share: list[str], dirs: list[bytes], file: bytes) -> frozenset[str] | None:
+    """The evidence, having checked that it is the one of the same chain with revision 2 alone."""
+    result = run(share, dirs, file)
+    assert result == run(share, [_twin(d) for d in dirs], _twin(file))
+    return result
 
 
 def test_soundness_on_random_chains() -> None:
@@ -158,7 +172,7 @@ def test_soundness_on_random_chains() -> None:
         share = rng.sample([*USERS, *GROUPS, nt.EVERYONE, BUILTIN_USERS], rng.randrange(1, 4))
         dirs = [_random_descriptor(rng, bit=TRAVERSE) for _ in range(1 + rng.randrange(0, 5))]
         file = _random_descriptor(rng, bit=READ)
-        result = run(share, dirs, file)
+        result = _known(share, dirs, file)
         if result is None:
             continue  # nothing is asserted when the calculation is unknown
         known += 1
@@ -176,7 +190,7 @@ def test_exactness_for_one_file_under_an_open_root() -> None:
     checked = 0
     for _ in range(5_000):
         file = _random_descriptor(rng, allow_only=True)
-        result = run(ALL, [OPEN_DIR], file)
+        result = _known(ALL, [OPEN_DIR], file)
         if result is None:
             continue
         checked += 1

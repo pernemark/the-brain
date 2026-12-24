@@ -35,6 +35,7 @@ from tests.connectors.files.smb_support import StandIn
 FULL = 0x001F_01FF
 READ_CONTROL = 0x0002_0000
 WRITE_DAC = 0x0004_0000
+FILE_READ_DATA = 0x0001
 FILE_WRITE_DATA = 0x0002
 FILE_READ_ATTRIBUTES = 0x0080
 OWNER_AND_GROUP = 0x3
@@ -88,8 +89,18 @@ class SmbWriter:
         ):
             pass
 
-    def set_dacl(self, path: str, aces: Sequence[nt_encode.Ace]) -> None:
-        self.set_raw(path, nt_encode.descriptor(None, None, aces))
+    def read(self, path: str) -> bytes:
+        """The file's bytes, as the server lets the account read them (at most 64 KiB)."""
+        with self._open(
+            path,
+            FILE_READ_DATA,
+            CreateDisposition.FILE_OPEN,
+            CreateOptions.FILE_NON_DIRECTORY_FILE,
+        ) as handle:
+            return bytes(handle.read(0, 65536))
+
+    def set_dacl(self, path: str, aces: Sequence[nt_encode.Ace], revision: int = 2) -> None:
+        self.set_raw(path, nt_encode.descriptor(None, None, aces, revision=revision))
 
     def set_raw(self, path: str, descriptor: bytes) -> None:
         """Set the DACL of ``descriptor`` (one :meth:`descriptor` gave, to put it back)."""
