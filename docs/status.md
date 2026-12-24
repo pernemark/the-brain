@@ -222,14 +222,14 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-54 | #561 | `operations` | M12-40 | yes | a UUID behind a prefix is refused as a secret name (added 2026-12-24 from the PR #557 reviews; low priority; `docs/work/M12-54.md`) |
 | M12-55 | #566 | `connector/web` | M12-47 | yes | an exclude rule covers every spelling of a path (early, directly after M12-47; added 2026-12-24 from the PR #564 Security review; `docs/work/M12-55.md`; **Implemented**, see below) |
 | M12-56 | #574 | `api` | M10-13, M10-7 | - | a frozen path to the database does not hold a run past its bound (early; added 2026-12-24 from the PR #570 Agent review; `docs/work/M12-56.md`; **Implemented**, see below) |
-| M12-57 | #575 | `core` | M12-56, M12-62, M12-63 | yes | the platform and the server notice a dead database connection within minutes (after M12-63 and M12-62; added 2026-12-24, found while planning M12-56; `docs/work/M12-57.md`) |
+| M12-57 | #575 | `core` | M12-56, M12-62, M12-63, M12-64 | yes | the platform and the server notice a dead database connection within minutes (after M12-63 and M12-62; added 2026-12-24, found while planning M12-56; `docs/work/M12-57.md`) |
 | M12-58 | #577 | `infra` | M12-39 | - | tests take their database from a template, and the shards are balanced again (early; added 2026-12-24 from the shard times; `docs/work/M12-58.md`) |
 | M12-59 | #584 | `connector/web` | M12-53 | yes | two more spellings of an excluded page (early, directly after M12-53; added 2026-12-24 from the PR #578 Security review; `docs/work/M12-59.md`) |
 | M12-60 | #585 | `core` | M12-46, M12-51 | - | a stopping worker takes no new job, and two weak tests (low priority; added 2026-12-24 from the PR #573 and PR #579 reviews; `docs/work/M12-60.md`) |
 | M12-61 | #582 | `core` | M05-13 | - | a file over the caller's bound is no failure of the Git mirror (low priority; added 2026-12-24 from the verification of M05; `docs/work/M12-61.md`) |
-| M12-62 | #589 | `operations` | M12-36 | yes | a credential that is stored late never reaches another address (added 2026-12-24 from the PR #587 reviews; `docs/work/M12-62.md`) |
+| M12-62 | #589 | `operations` | M13-6 | yes | no edit or approval passes a credential that is still being stored (added 2026-12-24 from the PR #587 reviews; `docs/work/M12-62.md`) |
 | M12-63 | #590 | `core` | - | yes | what a lock holder still writes after its database session has ended: a list with a test or an accepted risk for each (before M12-57; added 2026-12-24 from the PR #587 reviews; `docs/work/M12-63.md`) |
-| M12-64 | #592 | `core` | M12-56 | - | a connection given back during a cancellation is not lost to the pool (after M12-63; added 2026-12-24 from the PR #581 Agent review; `docs/work/M12-64.md`) |
+| M12-64 | #592 | `core` | M12-56 | - | a connection given back during a cancellation is not lost to the pool (early; added 2026-12-24 from the PR #581 Agent review; `docs/work/M12-64.md`) |
 
 
 ## Plan for M13
