@@ -1895,7 +1895,7 @@ title = "test(core): the entry-point rule sees every deciding name as an attribu
 key = "M12-47"
 issue = 548
 lane = "connector/web"
-depends = ["M04-5"]
+depends = ["M04-5", "M12-53"]
 security_critical = true
 title = "fix(connector/web): an exclude rule without a port covers every port"
 
@@ -1942,12 +1942,13 @@ lane = "connector/files"
 depends = ["M12-43", "M12-49"]
 title = "test(connector/files): what an SMB reconcile costs for each file"
 
-# Rule (a): whether a page that a pass did not see stays visible.
+# Rule (a): whether a page that a pass did not see stays visible. Early: same lane as M12-47 and
+# M12-48, before both (it deletes live pages).
 [[item]]
 key = "M12-53"
 issue = 558
 lane = "connector/web"
-depends = ["M04-15", "M04-22", "M12-48"]
+depends = ["M04-15", "M04-22"]
 security_critical = true
 title = "fix(connector/web): a page that a cut pass did not reach is not deleted"
 

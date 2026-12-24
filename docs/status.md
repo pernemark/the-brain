@@ -127,7 +127,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M08-20 | #493 | `search` | M08-15, M08-16 | - | code search stays under two seconds above 1,000 repositories (added 2026-12-24 from the measurements of M08-15; `docs/work/M08-20.md`) |
 | M08-21 | #522 | `search` | M08-9, M07-7 | - | a passage of a deck, document or workbook cites the place it stands; urgent, M10-4 and M08-8 wait for it (added 2026-12-24 from the PR #516 reviews; `docs/work/M08-21.md`) |
 | M08-22 | #541 | `search` | M08-20 | - | code search asks Zoekt about fewer repositories in one request (added 2026-12-24 from M08-20's measurements; `docs/work/M08-22.md`) |
-| M08-23 | #555 | `search` | M08-22, M10-3 | - | document results still come when the code index does not answer (added 2026-12-24 from M08-22's amendment; the work file is written before the item starts) |
+| M08-23 | #555 | `search` | M08-22, M10-3 | - | document results still come when the code index does not answer (added 2026-12-24 from M08-22's amendment; `docs/work/M08-23.md`) |
 | M09-1 | #91 | `core` | M01-5 | - | ADR 0003 rules for the M04 to M12 packages |
 | M09-2 | #92 | `relationships` | M09-1 | - | relationship store with evidence, review status and conflicts |
 | M09-3 | #93 | `references` | M09-1 | - | explicit and document references parsed from text |
@@ -210,13 +210,13 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-44 | #530 | `connector/files` | M04-24, M10-10, M12-43 | - | a file share pass that leaves out part of the share is reported partial (added 2026-12-24 from M04-22's follow-ups; low priority; `docs/work/M12-44.md`) |
 | M12-45 | #534 | `connector/github` | M05-21 | - | the test of the retry time does not find it in a random source id (added 2026-12-24 from a red run; early; `docs/work/M12-45.md`) |
 | M12-46 | #542 | `core` | M12-18 | - | the architecture rule on deciding names sees them as attributes too (added 2026-12-24 from the PR #537 review; low priority; `docs/work/M12-46.md`) |
-| M12-47 | #548 | `connector/web` | M04-5 | yes | an exclude rule without a port covers every port (early; added 2026-12-24 from the M04 verification; `docs/work/M12-47.md`) |
+| M12-47 | #548 | `connector/web` | M04-5, M12-53 | yes | an exclude rule without a port covers every port (early; added 2026-12-24 from the M04 verification; `docs/work/M12-47.md`) |
 | M12-48 | #549 | `connector/web` | M12-47 | yes | a page that now redirects to a refused address goes with the pass that sees it (added 2026-12-24 from the M04 verification; `docs/work/M12-48.md`) |
 | M12-49 | #550 | `connector/files` | M04-20, M12-43 | yes | an access list of revision 3 is read (added 2026-12-24 from the M04 verification; `docs/work/M12-49.md`) |
 | M12-50 | #551 | `operations` | M12-3 | yes | the gap report counts items whose permissions could not be read (added 2026-12-24 from the M04 verification; `docs/work/M12-50.md`) |
 | M12-51 | #552 | `core` | M02-5, M04-12 | - | a long job of one source does not hold up the syncs of the others (early; added 2026-12-24 from the M04 verification; `docs/work/M12-51.md`) |
 | M12-52 | #553 | `connector/files` | M12-43, M12-49 | - | what an SMB reconcile costs for each file (a measurement; added 2026-12-24 from the M04 verification; `docs/work/M12-52.md`) |
-| M12-53 | #558 | `connector/web` | M04-15, M04-22, M12-48 | yes | a page that a cut pass did not reach is not deleted (added 2026-12-24 after the M04 verification; the work file is written before the item starts) |
+| M12-53 | #558 | `connector/web` | M04-15, M04-22 | yes | a page that a cut pass did not reach is not deleted (early, before M12-47 and M12-48; added 2026-12-24 after the M04 verification; `docs/work/M12-53.md`) |
 
 
 ## Plan for M13
