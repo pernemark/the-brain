@@ -89,11 +89,15 @@ class SmbWriter:
             pass
 
     def set_dacl(self, path: str, aces: Sequence[nt_encode.Ace]) -> None:
+        self.set_raw(path, nt_encode.descriptor(None, None, aces))
+
+    def set_raw(self, path: str, descriptor: bytes) -> None:
+        """Set the DACL of ``descriptor`` (one :meth:`descriptor` gave, to put it back)."""
         request = SMB2SetInfoRequest()
         request["info_type"] = InfoType.SMB2_0_INFO_SECURITY
         request["file_info_class"] = 0
         request["additional_information"] = DACL
-        request["buffer"] = nt_encode.descriptor(None, None, aces)
+        request["buffer"] = descriptor
         with self._open(path, WRITE_DAC | READ_CONTROL, CreateDisposition.FILE_OPEN, 0) as handle:
             request["file_id"] = handle.file_id
             self._send(request)

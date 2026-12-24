@@ -180,6 +180,18 @@ class ShareBackend(Protocol):
         a name containment refuses), :class:`Unreadable` when the platform may not search one."""
         ...
 
+    async def begin_group(self) -> None:
+        """Begin a group of files (``groups``, ``docs/work/M04-25.md``): until it ends, ``access``
+        and ``stat_path`` may take the directories above a file from an earlier read of the group,
+        and nothing they return counts until the group is confirmed. No other call uses it."""
+        ...
+
+    async def end_group(self, confirm: bool = True) -> bool:
+        """End the group and forget its facts; whether all of them held until now. ``False``: what
+        was read in the group must be read again outside one. With ``confirm`` false (the group
+        failed) nothing is read. Raises :class:`BackendFailure` only."""
+        ...
+
 
 @asynccontextmanager
 async def open_backend(source: Source) -> AsyncIterator[ShareBackend]:

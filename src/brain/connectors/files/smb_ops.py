@@ -18,6 +18,10 @@ and 8); each blocks the calling thread and closes every handle it opened.
   the descriptor (owner, group, DACL; never the SACL), basic information again.
 - ``stat_path`` lists the parent with the name as the pattern and keeps the exact match, so the
   entry is the one a listing gives, and never opens a link.
+- In a group (``facts``, ``docs/work/M04-25.md``) ``access`` and ``stat_path`` take the directories
+  above the file from ``smb_facts.Facts`` and leave the re-check to its confirmation; the file
+  itself, and the listing of its parent, are opened and checked every time. The other steps never
+  use it.
 """
 
 from __future__ import annotations
@@ -33,19 +37,17 @@ from brain.connectors.files.backend import (
     Entry,
     FileRead,
     NtItemAccess,
-    NtNodeAccess,
     TooLarge,
     Unreadable,
     Vanished,
 )
+from brain.connectors.files.smb_facts import Facts, basic, node
 from brain.connectors.files.smb_paths import (
     ATTRIBUTES,
     DESCRIBE,
     LIST,
     READ,
     Aliased,
-    Handle,
-    NodeKind,
     Paths,
     call,
     close_quietly,
@@ -73,8 +75,10 @@ def _pages(paths: Paths, handle: bytes, pattern: str) -> list[info.Listed]:
             raise TooLarge()
 
 
-def _listed(paths: Paths, below: tuple[str, ...], pattern: str) -> list[info.Listed]:
-    handle = paths.open(below, "directory", LIST)
+def _listed(
+    paths: Paths, below: tuple[str, ...], pattern: str, expect: int | None = None
+) -> list[info.Listed]:
+    handle = paths.open(below, "directory", LIST, expect)
     try:
         return _pages(paths, handle.handle, pattern)
     finally:
@@ -118,26 +122,28 @@ def list_directory(paths: Paths, below: tuple[str, ...]) -> tuple[Entry, ...]:
     return tuple(entry for entry in entries if entry is not None)
 
 
-def stat_path(paths: Paths, below: tuple[str, ...]) -> Entry:
+def _named(
+    paths: Paths, parent: tuple[str, ...], name: str, expect: int | None = None
+) -> Entry | None:
+    matches = [item for item in _listed(paths, parent, name, expect) if item.name == name]
+    if len(matches) != 1:
+        raise Vanished()
+    return _entry(paths, parent, matches[0])
+
+
+def stat_path(paths: Paths, below: tuple[str, ...], facts: Facts | None = None) -> Entry:
     if not below or not all(names.component_ok(name) for name in below):
         raise Vanished()
     parent = below[:-1]
-    ids = paths.chain(parent)
-    matches = [item for item in _listed(paths, parent, below[-1]) if item.name == below[-1]]
-    if len(matches) != 1:
-        raise Vanished()
-    entry = _entry(paths, parent, matches[0])
-    paths.recheck(parent, ids)
+    if facts is not None:
+        entry = _named(paths, parent, below[-1], facts.parent_id(parent))
+    else:
+        ids = paths.chain(parent)
+        entry = _named(paths, parent, below[-1])
+        paths.recheck(parent, ids)
     if entry is None:
         raise Vanished()
     return entry
-
-
-def _basic(paths: Paths, handle: bytes) -> info.Basic:
-    basic = info.basic(call(paths.wire.query_info, handle, w.INFO_FILE, w.FILE_BASIC, 64))
-    if basic is None:
-        raise BackendFailure()
-    return basic
 
 
 def _standard(paths: Paths, handle: bytes) -> info.Standard:
@@ -180,7 +186,7 @@ def read_file(paths: Paths, below: tuple[str, ...], file_id: int, max_bytes: int
     close_quietly(paths.wire, paths.open(below, "file", ATTRIBUTES, file_id).handle)
     handle = paths.open(below, "file", READ, file_id)
     try:
-        before, size = _basic(paths, handle.handle), _standard(paths, handle.handle).end_of_file
+        before, size = basic(paths, handle.handle), _standard(paths, handle.handle).end_of_file
         if size > max_bytes:
             raise TooLarge()
         content = _content(paths, handle.handle, max_bytes)
@@ -190,7 +196,7 @@ def read_file(paths: Paths, below: tuple[str, ...], file_id: int, max_bytes: int
     # facts after the read come from a new checked handle.
     again = paths.open(below, "file", ATTRIBUTES, file_id)
     try:
-        after, end = _basic(paths, again.handle), _standard(paths, again.handle).end_of_file
+        after, end = basic(paths, again.handle), _standard(paths, again.handle).end_of_file
     finally:
         close_quietly(paths.wire, again.handle)
     if before != after or size != end or len(content) != size:
@@ -202,40 +208,27 @@ def read_file(paths: Paths, below: tuple[str, ...], file_id: int, max_bytes: int
     return FileRead(content, Entry(below[-1], "file", file_id, size, mtime, ctime, 1, True))
 
 
-def _node(paths: Paths, handle: Handle, kind: NodeKind) -> NtNodeAccess:
-    first = _basic(paths, handle.handle)
-    descriptor = call(
-        paths.wire.query_info,
-        handle.handle,
-        w.INFO_SECURITY,
-        0,
-        w.DESCRIPTOR_LIMIT,
-        w.OWNER_GROUP_DACL,
-    )
-    second = _basic(paths, handle.handle)
-    if first.change != second.change or first.attributes != second.attributes:
-        raise Vanished()
-    ctime = names.filetime_ns(second.change)
-    if ctime is None:
-        raise Vanished()
-    return NtNodeAccess(kind, handle.index, ctime, second.attributes, descriptor or None)
-
-
-def access(paths: Paths, below: tuple[str, ...], file_id: int) -> NtItemAccess:
+def access(
+    paths: Paths, below: tuple[str, ...], file_id: int, facts: Facts | None = None
+) -> NtItemAccess:
     if not below:
         raise Vanished()
     parent = below[:-1]
-    nodes = paths.walk(parent, DESCRIBE, lambda handle, kind: _node(paths, handle, kind))
+    if facts is not None:
+        nodes = facts.nodes(parent)
+    else:
+        nodes = paths.walk(parent, DESCRIBE, lambda handle, kind: node(paths, handle, kind))
     handle = paths.open(below, "file", DESCRIBE, file_id)
     try:
-        nodes.append(_node(paths, handle, "file"))
+        nodes.append(node(paths, handle, "file"))
     finally:
         close_quietly(paths.wire, handle.handle)
-    paths.recheck(parent, [node.file_id for node in nodes[:-1]])
+    if facts is None:
+        paths.recheck(parent, [found.file_id for found in nodes[:-1]])
     return NtItemAccess(tuple(nodes))
 
 
 def root_access(paths: Paths) -> NtItemAccess:
-    nodes = paths.walk((), DESCRIBE, lambda handle, kind: _node(paths, handle, kind))
-    paths.recheck((), [node.file_id for node in nodes])
+    nodes = paths.walk((), DESCRIBE, lambda handle, kind: node(paths, handle, kind))
+    paths.recheck((), [found.file_id for found in nodes])
     return NtItemAccess(tuple(nodes))

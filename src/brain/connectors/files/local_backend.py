@@ -83,6 +83,12 @@ class LocalBackend:
     async def stat_path(self, path: tuple[str, ...]) -> Entry:
         return await _in_thread(local_read.stat_entry, self._opened(), tuple(path))
 
+    async def begin_group(self) -> None:
+        """Nothing: every call reads and re-checks its own directories."""
+
+    async def end_group(self, confirm: bool = True) -> bool:
+        return True
+
 
 def parent_canonical(root: str) -> bool:
     parent = os.path.dirname(root)
