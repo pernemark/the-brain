@@ -13,12 +13,12 @@
 # `uv run pytest --durations=0` and move whole files between shards so that no shard job takes more
 # than 12 minutes (`timeout-minutes` in .github/workflows/ci.yml is 25). A shard job adds about 100
 # to 170 s of set-up to its test time, and runners vary by up to a factor of two.
-# Seconds of test time per shard, the median of the JUnit artifacts of runs of `main` and of the
-# pull requests of M12-6 and M08-18 on 2026-12-24 (M12-30): the slowest are `rest`, `page`, `conn`,
-# `ghcyc` and `github` (about 470 to 495 s each), then `oper` and `search` (about 460). Three jobs of
-# `main` had passed 12 minutes since M07-5 (`core` 13.5, `extr` 13.4, `search` 12.2). Single parts
-# that cannot be split: the mixed worst case of connectors/web/test_pass_memory.py (up to about
-# 475), connectors/github/test_shared_evidence.py (110 to 260), extraction/test_docling_extractor.py
+# Seconds of test time per shard, the median of the JUnit artifacts of nine runs of `main` and of
+# pull requests on 2026-12-24 (M12-30): the slowest are `ghmore`, `rest`, `page` and `oper` (about
+# 475 to 500 s each), then `conn`, `ghcyc` and `search` (about 450). Three jobs of `main` had passed
+# 12 minutes since M07-5 (`core` 13.5, `extr` 13.4, `search` 12.2). Single parts that cannot be
+# split: the mixed worst case of connectors/web/test_pass_memory.py (up to about 475),
+# connectors/github/test_shared_evidence.py (110 to 260), extraction/test_docling_extractor.py
 # (220 to 295) and extraction/test_adapter_runtime.py (up to about 180). Thirteen shards: with
 # twelve the average shard was about 465 s of tests without the Docling files, so no shard that was
 # not at its limit could take them.
@@ -55,7 +55,8 @@ paths = [
   "tests/connectors/github/test_denied_repository.py",
 ]
 
-# Four slow GitHub files and a purge file of operations, listed one by one (about 290 to 510 s).
+# Four slow GitHub files, a purge file of operations and a worker file, listed one by one (about 350
+# to 500 s).
 [[shard]]
 slug = "ghmore"
 paths = [
@@ -64,18 +65,20 @@ paths = [
   "tests/connectors/github/test_rate_budget.py",
   "tests/connectors/github/test_shared_evidence.py",
   "tests/operations/test_purge_races.py",
+  "tests/worker/test_console_end.py",
 ]
 
-# The rest of the GitHub connector, the worker (whose tests start real processes) and a search file
-# (about 445 to 700 s, the high end on a slow runner). A new file of the connector lands here.
+# The rest of the GitHub connector and most of the worker, whose tests start real processes (about
+# 340 to 600 s, the high end on a slow runner). A new file of the connector or the worker lands
+# here.
 [[shard]]
 slug = "github"
 paths = [
   "tests/connectors/github",
-  "tests/search/test_code_search_hidden_content.py",
   "tests/worker",
 ]
 ignore = [
+  "tests/worker/test_console_end.py",
   "tests/connectors/github/test_access_cycles.py",
   "tests/connectors/github/test_change_cycles.py",
   "tests/connectors/github/test_gone_cycles.py",
@@ -182,7 +185,8 @@ ignore = [
   "tests/core/test_removed_title.py",
 ]
 
-# The Docling files and the adapter runtime, listed one by one (about 375 to 510 s).
+# The Docling files, the adapter runtime and a search file, listed one by one (about 350 to 550
+# s).
 [[shard]]
 slug = "office"
 paths = [
@@ -191,6 +195,7 @@ paths = [
   "tests/extraction/test_docling_lock.py",
   "tests/extraction/test_docling_wire.py",
   "tests/extraction/test_adapter_runtime.py",
+  "tests/search/test_code_search_hidden_content.py",
 ]
 
 # The console page tests, which drive a browser, relationships, one search file and a purge file of
