@@ -616,9 +616,9 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 | `reason` | Meaning and what to do |
 |---|---|
 | `service_unavailable` | The service behind the adapter in `extractor` could not be used for this revision. Check that it is up and of the pinned version. A document that stalls while others pass is one the service fails on every time |
-| `blob_missing` | The stored source blob is gone. Restore it in the object store (if its row is gone too, "Checking the bucket" gives it back), or let the connector fetch a new revision |
+| `blob_missing` | The stored source blob is gone. Restore it in the object store (if its row is gone too, "Checking the bucket", `python -m brain.core.content_check`, gives it back), or let the connector fetch a new revision |
 | `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
-| `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup, or the object alone and then the check, "Checking the bucket"): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled. A result whose object is gone while its row stays is found by the check too, which deletes the row so that it is made again |
+| `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup, or the object alone and then `python -m brain.core.content_check`, "Checking the bucket"): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled. A result whose object is gone while its row stays is found by the check too, which deletes the row so that it is made again |
 
 ## Link parsing set aside (M09-14)
 

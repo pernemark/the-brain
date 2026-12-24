@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import secrets
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from typing import Any
 
 import psycopg
@@ -243,3 +244,18 @@ async def test_a_ledger_emptied_between_the_passes(
     else:
         assert (await bench.check(store, **flags)).counts.adopted == adopted
     assert len(await bench.rows()) == adopted
+
+
+async def test_young_rows_are_not_in_the_limit_of_the_second_pass(bench: Bench) -> None:
+    """150 old rows allow 15 deletions; counted with the 100 young ones they would allow 25."""
+    await bench.blobs(150)
+    await bench.rows_only(100, timedelta(hours=1))
+    store = bench.hooked()
+
+    async def empty_the_bucket() -> None:
+        bench.empty_bucket()
+
+    store.before_second_pass = empty_the_bucket
+    with pytest.raises(LimitReached):
+        await bench.check(store)
+    assert len(await bench.rows()) == 250 - 15
