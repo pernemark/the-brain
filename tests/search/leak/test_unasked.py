@@ -50,7 +50,7 @@ async def test_a_caller_without_a_repository_gets_the_answer_of_an_empty_index(b
     await both.index(source)
 
     async def answers() -> dict[str, Asked]:
-        found = {}
+        found: dict[str, Asked] = {}
         for function in FUNCTIONS:
             found[function] = await ask(both, function, source)
             for name, answer in NO_LIST.items():

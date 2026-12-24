@@ -46,7 +46,7 @@ def kind(query: str) -> str:
 
 class Zoekt:
     """Lists and finds what ``snapshots`` says, only for the repositories a request names, and
-    adds to every answer one repository that was not asked."""
+    adds to every answer one repository that was not asked, at its own snapshot."""
 
     def __init__(self, snapshots: dict[str, str], unknown: dict[str, str] | None = None) -> None:
         self.snapshots = snapshots
@@ -56,7 +56,7 @@ class Zoekt:
         query = json.loads(request.content)["Q"]
         names = named(query)
         unasked = [name for name in self.snapshots if name not in names]
-        extra = {unasked[0]: "0" * 64} if unasked else {}
+        extra = {unasked[0]: self.snapshots[unasked[0]]} if unasked else {}
         if request.url.path == "/api/list":
             if kind(query) == "unknown":
                 held = {**self.unknown, **{name: self.snapshots[name] for name in names[:1]}}

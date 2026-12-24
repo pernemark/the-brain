@@ -61,7 +61,7 @@ async def test_zoekt_is_not_asked_when_nothing_may_be_read() -> None:
             with every_log() as log:
                 watch = Watch(HttpSurface(world.reads), log)
                 for case, answer in NO_LIST.items():
-                    world.files.inner = httpx.MockTransport(lambda _, answer=answer: answer())  # type: ignore[misc]
+                    world.files.inner = httpx.MockTransport(lambda _, answer=answer: answer())
                     values: dict[str, Any] = {"limit": 50, "freshness": q.DAY}
                     async with world.world.connect() as conn:
                         both = await search_both(

@@ -46,10 +46,6 @@ _NEWEST_EACH = (
     "SELECT DISTINCT ON (repo_key) repo_key, snapshot, files FROM code_index_snapshots "
     "WHERE source_id = %s ORDER BY repo_key, created_at DESC, snapshot"
 )
-_INDEXED = (
-    "SELECT DISTINCT source_id, repo_key FROM code_index_snapshots "
-    "WHERE source_id = ANY(%s::uuid[])"
-)
 _ROWS = (
     "SELECT path, asset_id, revision_id FROM code_index_files "
     "WHERE source_id = %s AND repo_key = %s AND snapshot = %s"
@@ -71,14 +67,20 @@ _RETAIN = (
     "WHERE source_id = %(source)s AND repo_key = %(repo)s "
     "ORDER BY created_at DESC, snapshot LIMIT %(kept)s)"
 )
+# Of the snapshots after a key, the next ones in the order of the primary key, each with its files.
+# One that lost every row comes too, without any, so that a short piece means the end.
 _ARCHIVED = (
-    "SELECT k.source_id, k.repo_key, k.snapshot, s.files, array_agg(f.path), array_agg(f.asset_id) "
-    "FROM unnest(%s::uuid[], %s::text[], %s::char(64)[]) AS k (source_id, repo_key, snapshot) "
-    "JOIN code_index_snapshots s ON s.source_id = k.source_id AND s.repo_key = k.repo_key "
-    "AND s.snapshot = k.snapshot "
-    "JOIN code_index_files f ON f.source_id = k.source_id AND f.repo_key = k.repo_key "
-    "AND f.snapshot = k.snapshot "
-    "GROUP BY k.source_id, k.repo_key, k.snapshot, s.files"
+    "SELECT s.source_id, s.repo_key, s.snapshot, s.files, "
+    "coalesce(array_agg(f.path) FILTER (WHERE f.path IS NOT NULL), '{}'), "
+    "coalesce(array_agg(f.asset_id) FILTER (WHERE f.path IS NOT NULL), '{}') "
+    "FROM (SELECT source_id, repo_key, snapshot, files FROM code_index_snapshots "
+    "WHERE source_id = ANY(%s::uuid[]) "
+    "AND (source_id, repo_key, snapshot) > (%s::uuid, %s::text, %s::char(64)) "
+    "ORDER BY source_id, repo_key, snapshot LIMIT %s) AS s "
+    "LEFT JOIN code_index_files f ON f.source_id = s.source_id AND f.repo_key = s.repo_key "
+    "AND f.snapshot = s.snapshot "
+    "GROUP BY s.source_id, s.repo_key, s.snapshot, s.files "
+    "ORDER BY s.source_id, s.repo_key, s.snapshot"
 )
 _NAMED = (
     "SELECT k.source_id, k.repo_key, k.snapshot, k.path, f.asset_id, f.revision_id, "
@@ -91,6 +93,8 @@ _NAMED = (
 )
 # Paths that one read asks for (M08-16 decision 6).
 MAX_PATHS: Final = 500
+# Snapshots whose files one statement reads (M08-24 decision 1).
+MAX_SNAPSHOTS: Final = 500
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -126,12 +130,6 @@ async def newest(conn: Conn, source_id: UUID) -> dict[str, tuple[str, int]]:
     async with conn.transaction():
         cursor = await conn.execute(_NEWEST_EACH.encode(), (source_id,))
         return {str(row[0]): (str(row[1]), int(row[2])) for row in await cursor.fetchall()}
-
-
-async def indexed(conn: Conn, sources: Collection[str]) -> list[tuple[UUID, str]]:
-    """The repositories of ``sources`` that have a manifest. Reads on the given connection only."""
-    cursor = await conn.execute(_INDEXED.encode(), (list(sources),))
-    return [(UUID(str(row[0])), str(row[1])) for row in await cursor.fetchall()]
 
 
 async def live_files(conn: Conn, source_id: UUID, repo_key: str) -> list[CodeFile]:
@@ -220,19 +218,28 @@ def _columns(keys: Sequence[SnapshotKey]) -> tuple[list[UUID], list[str], list[s
     )
 
 
-async def complete(conn: Conn, keys: Sequence[SnapshotKey]) -> dict[SnapshotKey, list[UUID]]:
-    """Of these snapshots, those whose manifest still names every file archived, each with the
-    assets of its files. One that does not exist, lost a row or has a path without an archive name
-    is left out: its shard may hold a file that nothing names. Reads on the given connection
-    only."""
-    if not keys:
-        return {}
-    cursor = await conn.execute(_ARCHIVED.encode(), _columns(keys), prepare=False)
+async def complete(conn: Conn, sources: Collection[str]) -> dict[SnapshotKey, list[UUID]]:
+    """Of all snapshots kept of the repositories of ``sources``, those whose manifest still names
+    every file archived, each with the assets of its files. One that lost a row or has a path
+    without an archive name is left out: its shard may hold a file that nothing names.
+
+    At most :data:`MAX_SNAPSHOTS` a statement, so that not all paths are held at once. **The first
+    statement is always sent,** also when the sources hold nothing: whether a table can be read
+    must not depend on what they hold (M08-24 decision 5). Reads on the given connection only."""
     found: dict[SnapshotKey, list[UUID]] = {}
-    async for source_id, repo_key, snapshot, files, paths, assets in cursor:
-        if len(paths) == files and all(items.name_of(path) is not None for path in paths):
-            found[SnapshotKey(source_id, repo_key, snapshot)] = assets
-    return found
+    last = SnapshotKey(UUID(int=0), "", "")
+    while True:
+        after = (last.source_id, last.repo_key, last.snapshot)
+        values = (list(sources), *after, MAX_SNAPSHOTS)
+        cursor = await conn.execute(_ARCHIVED.encode(), values, prepare=False)
+        read = 0
+        async for source_id, repo_key, snapshot, files, paths, assets in cursor:
+            read += 1
+            last = SnapshotKey(source_id, repo_key, snapshot)
+            if len(paths) == files and all(items.name_of(path) is not None for path in paths):
+                found[last] = assets
+        if read < MAX_SNAPSHOTS:
+            return found
 
 
 def _escaped(name: str) -> str | None:
