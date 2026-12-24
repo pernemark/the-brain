@@ -24,8 +24,12 @@ from brain.search.index_writer import Writer
 
 logger = logging.getLogger(__name__)
 
-# Entries, and documents of one answer: a path and a title can be long, and an answer is bounded.
-PAGE: Final = 500
+PAGE: Final = 500  # entries
+# Documents of one answer, which has at most `opensearch_client.MAX_RESPONSE_BYTES`. A path has at
+# most `text_policy.MAX_PATH_BYTES`, a title that is missing is made of it, and JSON writes a
+# control character in six bytes: 80 x 2 x 6 x 16 KiB. Count again when a bound or `_FIELDS`
+# changes.
+DOCUMENTS: Final = 80
 _FIELDS: Final = ["asset_id", "revision_id", "extraction_id", "title", "path", FIELD_EVIDENCE]
 
 
@@ -50,7 +54,7 @@ async def _right(writer: Writer, page: list[ledger.Uncompared]) -> set[UUID]:
     query = {"bool": {"filter": [{"terms": {"asset_id": list(wanted)}}]}}
     found: Counter[UUID] = Counter()
     after: list[Any] | None = None
-    while read := await documents_page(writer, query, [*_FIELDS, "chunk"], after, PAGE):
+    while read := await documents_page(writer, query, [*_FIELDS, "chunk"], after, DOCUMENTS):
         for id_, stored, _ in read:
             entry, expected = wanted.get(str(stored.get("asset_id")), (None, None))
             chunk = stored.get("chunk")

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 from uuid import uuid4
 
 import pytest
 
 from brain.search import chunks_calc
+from brain.search.index_content import Content, asset_content
 from brain.testing.fake_embedder import FakeEmbedder
 from tests.search.support import Recording, World, bodies, lines
 
@@ -55,9 +57,37 @@ async def test_a_rewrite_leaves_no_old_chunk(world: World, monkeypatch: pytest.M
     await world.run(source)
     assert len(await world.of(asset)) == 3
     await world.add(source, "a", lines("four"), kind="changed")
-    await world.run(source)
+    transport = Recording()
+    await world.run(source, None, transport)
     assert bodies(await world.of(asset)) == ["four"]
     assert (await world.entries())[asset]["chunks"] == 1
+    assert transport.deleted() == [f"{asset}:1", f"{asset}:2"]  # by the write itself, not a sweep
+    assert not transport.swept()
+
+
+@pytest.mark.anyio
+async def test_an_item_that_goes_during_its_rewrite_leaves_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deleted after its content was read, before it is written."""
+    monkeypatch.setattr(chunks_calc, "CHUNK_CHARS", 5)
+    source = await world.source()
+    asset = await world.add(source, "a", lines("one", "two"))
+    await world.run(source)
+    await world.add(source, "a", lines("four"), kind="changed")
+
+    async def gone(*args: Any) -> Content:
+        content = await asset_content(*args)
+        await world.delete(source, "a")
+        return content
+
+    monkeypatch.setattr("brain.search.index_job.asset_content", gone)
+    transport = Recording()
+    await world.run(source, None, transport)
+    assert await world.of(asset) == []
+    assert await world.entries() == {}
+    assert transport.deleted() == [f"{asset}:0", f"{asset}:1"]  # by the write itself, not a sweep
+    assert not transport.swept()
 
 
 @pytest.mark.anyio

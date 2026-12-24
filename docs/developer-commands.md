@@ -760,9 +760,12 @@ once and logs `index_compared` with `source_id`, `compared` (items) and `rewritt
 ones is embedded again. Search works all the time; what an earlier late write has left wrong, withdrawn text included, can be found
 until that job. So run `check` again after the next syncs, and `python -m brain.worker.reindex --source NAME` for a source that stays
 pending, for example because its syncs fail. A source whose syncs succeed needs neither a `reindex` nor a `rebuild`, which embed
-everything again. A disabled source is compared after it is enabled again.
+everything again. A disabled source is compared after it is enabled again. If you go back to the
+older release and then forward again, run `rebuild_index rebuild`: the older worker writes without a version and leaves the mark of an
+entry that was compared, so what it left wrong is not compared again.
 
-**After a restore.** Run `rebuild_index rebuild` whenever the database was restored from a backup, before you trust a search. Its
+**After a restore.** Run `rebuild_index rebuild` whenever the database was restored from a backup, or failed over to a replica that
+lagged behind, before you trust a search. Its
 sequence and its entries are then behind the index. A write over a newer document fails with `IndexOvertaken`; but where the entry
 equals the older catalog nothing is written, no error comes, and the newer document stays, with text that the restored catalog does not
 have. `check` can say `ok` then. Do not restore the index from a snapshot of its own: withdrawn text would be back in it while the

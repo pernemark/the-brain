@@ -69,6 +69,20 @@ class Recording(httpx.AsyncBaseTransport):
         self.bodies.append(request.content)
         return await self.inner.handle_async_request(request)
 
+    def deleted(self) -> list[str]:
+        """The documents that the bulk requests delete, in their order."""
+        sent = (
+            json.loads(line)
+            for request, body in zip(self.requests, self.bodies, strict=True)
+            if request == "POST /_bulk"
+            for line in body.splitlines()
+        )
+        return [action["delete"]["_id"] for action in sent if "delete" in action]
+
+    def swept(self) -> bool:
+        """Whether an index job read the documents of its source, to compare or to sweep them."""
+        return any(request.endswith("/_search") for request in self.requests)
+
     async def aclose(self) -> None:
         await self.inner.aclose()
 

@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
+from brain.core import text_policy
 from brain.permissions.index_terms_policy import FIELD_EVIDENCE
 from brain.search import chunks_calc, index_compare, index_rebuild
 from tests.search import late_support as late
@@ -25,7 +26,7 @@ pytestmark = pytest.mark.anyio
 
 RIGHT = 10  # items, each of
 CHUNKS = 100
-WRONG = ("title", "text", "revision", "missing", "evidence")
+WRONG = ("title", "path", "text", "revision", "missing", "evidence")
 GONE = "gone"  # deleted, its document is there without an entry
 
 
@@ -60,6 +61,7 @@ async def broken(world: World, embedder: s.Texts) -> tuple[UUID, dict[str, UUID]
     await world.run(source, embedder, late.AsMain())
     index = await world.index()
     await write_over(world, assets["title"], title="withdrawntitle")
+    await write_over(world, assets["path"], path="older/path")
     await write_over(world, assets["text"], extraction_id=str(uuid4()), body="withdrawntext")
     await write_over(world, assets["revision"], revision_id=str(uuid4()), body="oldtext")
     await write_over(world, assets["evidence"], **{FIELD_EVIDENCE: str(uuid4())})
@@ -122,6 +124,7 @@ async def test_the_next_index_job_writes_only_what_is_wrong(
             assets[name],
         )
         assert (document["title"], document["body"]) == (f"T {name}", f"wrong {name}")
+        assert document["path"] == name
         assert (document["revision_id"], document[FIELD_EVIDENCE]) == (str(revision), str(current))
         assert document["extraction_id"] == str((await late.link_of(world, assets[name]))[1])
         assert len(document["vector"]) == 8
@@ -158,28 +161,36 @@ async def test_a_second_job_compares_nothing(
 
 
 async def test_a_wrong_chunk_of_many_and_one_that_is_missing(world: World) -> None:
-    """Both past the first page of an answer. Mutation: the comparison without the count."""
+    """Both past the first page of an answer; and a chunk past the count of an item, which is not
+    the comparison's, whether the item is right or misses another chunk. Mutations: the comparison
+    without the count, and without the range of the chunks."""
     source = await world.source()
     texts = [f"line number {n}" for n in range(3)]
     whole = await world.add(source, "whole", lines(*texts))
     short = await world.add(source, "short", lines(*texts))
     other = await world.add(source, "other", lines(*texts))
+    longer = await world.add(source, "longer", lines(*texts))
+    gap = await world.add(source, "gap", lines(*texts))
     embedder = s.Texts(8)
     await world.run(source, embedder, late.AsMain())
     index = await world.index()
     documents = await world.documents()
     await world.call("DELETE", f"/{index}/_doc/{short}:2")
+    await world.call("DELETE", f"/{index}/_doc/{gap}:1")
+    past = {f"{asset}:3": {**documents[f"{asset}:2"], "chunk": 3} for asset in (longer, gap)}
+    await q.put(world, index, past)
     last = f"{other}:2"
     await q.put(world, index, {last: {**documents[last], "extraction_id": str(uuid4())}})
     await as_main_left_it(world)
     embedder.texts.clear()
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(index_compare, "PAGE", 2)
+        patched.setattr(index_compare, "DOCUMENTS", 2)
         await world.run(source, embedder)
-    assert sorted(embedder.texts) == sorted(texts * 2)
+    assert sorted(embedder.texts) == sorted(texts * 3)
     assert await world.documents() == documents
     found = await late.versions(world)
-    assert {found[f"{whole}:{n}"] for n in range(3)} == {1}
+    assert {found[f"{asset}:{n}"] for asset in (whole, longer) for n in range(3)} == {1}
 
 
 async def test_a_wrong_document_that_is_not_searchable_yet(world: World) -> None:
@@ -196,6 +207,25 @@ async def test_a_wrong_document_that_is_not_searchable_yet(world: World) -> None
     await as_main_left_it(world)
     await world.run(source)
     assert [document["title"] for document in await world.of(asset)] == ["a"]
+
+
+async def test_the_longest_paths_stop_no_comparison(world: World) -> None:
+    """An answer about them stays within its bound, so that the other items of the source are
+    mended. Mutation: 500 documents, or 100, in one answer."""
+    source = await world.source()
+    text = lines(*(f"line number {n}" for n in range(100)))
+    long = await world.add(source, "long", text, path="\x01" * text_policy.MAX_PATH_BYTES)
+    other = await world.add(source, "other", lines("text"))
+    embedder = s.Texts(8)
+    await world.run(source, embedder, late.AsMain())
+    await write_over(world, other, title="withdrawntitle")
+    await as_main_left_it(world)
+    embedder.texts.clear()
+    await world.run(source, embedder)
+    assert embedder.texts == ["text"]
+    assert [document["title"] for document in await world.of(other)] == ["other"]
+    assert len(await world.of(long)) == 100
+    assert (await r.check(world, embedder)).state == "ok"
 
 
 async def test_the_forms_of_a_right_entry(world: World) -> None:
