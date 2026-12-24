@@ -2,9 +2,9 @@
 
 :func:`forms` gives the byte strings that betray a value: as it is, in base64 (standard and
 URL-safe, at each of the three byte offsets), in hexadecimal, and the hexadecimal text of each of
-these, as a dump shows a ``bytea`` column. :func:`find` names the forms that are there, never the value.
-:func:`control` shows, before anything is searched, that each form is found in a text made without
-:func:`forms`.
+these, as a dump shows a ``bytea`` column. :func:`find` names the forms that are there, never the
+value. :func:`control` shows, before anything is searched, that each form is found in a text made
+without :func:`forms`.
 
 ``python console_leaks.py show FILE SECRET_FILE...`` prints FILE only if no secret is in it.
 """
