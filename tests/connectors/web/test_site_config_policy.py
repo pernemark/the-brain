@@ -149,6 +149,22 @@ def test_a_sitemap_outside_the_include_rules_or_inside_an_exclude_rule_is_refuse
     )
 
 
+def test_a_sitemap_that_an_exclude_rule_covers_on_a_port_of_its_own_is_refused() -> None:
+    """Decision 4 of M12-47: an exclude rule without a port covers it, one for another port does
+    not."""
+    base = "http://site.test:8088"
+    config = {"sitemaps": [{"url": f"{base}/private/s.xml"}]}
+    seeds = [{"url": f"{base}/"}]
+    include = [{"host": "site.test", "port": 8088}]
+    rule: dict[str, object] = {"path_prefix": "/private/"}
+    for exclude in (rule, rule | {"port": 8088}):
+        crawl = crawl_config(seeds=seeds, include=include, exclude=[exclude])
+        refused(config, "web setting 'sitemaps' entry 1 is invalid", crawl)
+    for port in (80, 9099):
+        crawl = crawl_config(seeds=seeds, include=include, exclude=[rule | {"port": port}])
+        assert parse_site_config(config, crawl).sitemaps == (url(f"{base}/private/s.xml"),)
+
+
 def test_subdomain_rules_cover_sitemap_hosts() -> None:
     crawl = crawl_config(include=[{"host": "site.test", "subdomains": True}])
     assert parse_site_config({"sitemaps": [{"url": "https://cdn.site.test/s.xml"}]}, crawl)

@@ -8,6 +8,7 @@ every page is synthetic.
 from __future__ import annotations
 
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 
@@ -269,6 +270,48 @@ async def test_an_excluded_url_is_unknown_even_after_a_public_observation() -> N
     )
     with pytest.raises(connector_api.PermissionUnknown):
         await connector.permissions(narrowed.source, ref(f"{SITE}/a"))
+
+
+async def test_an_excluded_page_on_a_port_of_its_own_is_never_asked_for() -> None:
+    """Criterion 1 of M12-47: only a seed and an exclude rule without a port."""
+    base = "http://site.test:8088"
+    shut = f"{base}/private/p"
+    source_id = uuid4()
+    w = web(
+        {
+            f"{base}/": html("/a", "/private/p"),
+            f"{base}/a": html(title="A"),
+            shut: html(title="P"),
+        },
+        source_id=source_id,
+        allow=[
+            {
+                "sources": [str(source_id)],
+                "host": "site.test",
+                "ports": [8088],
+                "networks": ["100.128.0.0/16"],
+            }
+        ],
+    )
+    # Only a seed and the rule: no ``include``.
+    config = {name: value for name, value in w.source.config.items() if name != "include"}
+    config |= {"seeds": [{"url": f"{base}/"}], "exclude": [{"path_prefix": "/private/"}]}
+    source = connector_api.Source(
+        source_id, "web", config, w.source.secrets, limits=w.source.limits, fetcher=w.source.fetcher
+    )
+    connector = w.connector()
+    batches, _ = await drain(connector, source)
+    assert {c.external_id for b in batches for c in b.changes} == {f"{base}/", f"{base}/a"}
+    found = await w.connector().discover(source)
+    assert {item.ref.external_id for item in found.items} == {f"{base}/", f"{base}/a"}
+    for instance in (connector, w.connector()):
+        assert_public(await instance.permissions(source, ref(f"{base}/a")))
+        with pytest.raises(connector_api.PermissionUnknown):
+            await instance.permissions(source, ref(shut))
+        with pytest.raises(connector_api.ItemGone):
+            await instance.fetch(source, ref(shut))
+    assert f"{base}/a" in w.asked()
+    assert shut not in w.asked()
 
 
 async def test_robots_disallowing_later_makes_it_unknown() -> None:

@@ -118,6 +118,12 @@ Architecture rules that reviews asked for (`docs/work/M12-18.md`). They read the
 
 `local-roots-construct` (M04-16) also refuses, on an expression that ends in `.local_roots`, `__reduce__`, `__reduce_ex__` and `__init__`, directly or through a call that takes the name, and `object.__setattr__` with it as the first argument.
 
+### 2026-12-24 (M12-36)
+
+The rights of the database roles (`docs/work/M12-36.md`, amendment of 2026-12-24). `operations/database_grants_policy.py` lists every table of the schema with the rights of each role, so it alone may hold names that four rules keep out of `brain.operations`: `evidence`, `coverage-counts`, `secret-bindings-write` and `collection-states` (its rule (b)). It may hold each as one bare name of a table, a column or a function, never in a longer text such as a query; the imports, attributes, names and dynamic imports that those rules forbid stay forbidden for it.
+
+`database-grants`: that file imports nothing but `__future__`, `collections.abc`, `dataclasses`, `enum` and `typing`, so it can name a table and read none. Under `src/brain`, the five modules `database_grants_policy`, `database_access_policy`, `database_acl_catalogs`, `database_role_reads` and `database_roles` of `brain.operations` are imported by each other only, in any form, so no other module takes a name from the list to build a query. The rule reads the text of the code: it catches mistakes, not a hostile author.
+
 ### 2026-12-24 (M10-7)
 
 The MCP server (`docs/work/M10-7.md`) is a facade over `brain.api` in a process of its own. `mcp-sdk`: only `brain.mcp` imports the MCP SDK (`mcp`, `mcp_types`). `mcp-client`: `brain.mcp` opens no connection. It asks the read API inside its own process, so it imports no HTTP client and no other network module (the list of the `network` rule, `httpx2`, `httpcore2` and the test clients of Starlette and FastAPI) and uses none of the network calls of that rule; of the SDK it imports only `mcp.server` and `mcp.types`, because `mcp` itself has the client at its top level; only `mcp/__main__.py` imports `uvicorn`. The rule reads the text of the code: it does not catch a client that another library opens inside itself.

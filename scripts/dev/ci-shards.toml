@@ -187,10 +187,14 @@ ignore = [
   "tests/extraction/test_adapter_runtime.py",
 ]
 
-# The rest of the core. A new file of the core lands here (about 390 to 495 s).
+# The rest of the core and one file of the database roles. A new file of the core lands here (about
+# 410 to 515 s).
 [[shard]]
 slug = "core"
-paths = ["tests/core"]
+paths = [
+  "tests/core",
+  "tests/operations/test_role_minimum.py",
+]
 ignore = [
   "tests/core/test_git_api.py",
   "tests/core/test_git_bounds.py",
@@ -248,12 +252,13 @@ paths = [
   "tests/operations/test_purge_stopped.py",
 ]
 
-# The operator operations without two purge files (about 420 to 515 s). A new file of operations
-# lands here.
+# The operator operations without two purge files and one file of the database roles (about 420 to
+# 535 s). A new file of operations lands here.
 [[shard]]
 slug = "oper"
 paths = ["tests/operations", "tests/api/test_read_end_to_end.py"]
 ignore = [
+  "tests/operations/test_role_minimum.py",
   "tests/operations/test_purge_races.py",
   "tests/operations/test_purge_stopped.py",
 ]
