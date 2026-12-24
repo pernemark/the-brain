@@ -339,7 +339,43 @@ Each tool call leaves one record: the tool, the outcome, `channel: mcp`, the sou
 - M13-15 brings the token's key into the console's volume in the manifests, optional, so that the pod starts without it. M13-23, right after it: the token's secret in Compose, the identity in `BRAIN_OPERATOR_IDENTITIES` and what makes it, as `operator` is made: a one-shot in Compose, a person's command in the operator pod in Kubernetes (*corrected 2026-12-24:* a job there would make it unasked). A proxy in front must not log bodies.
 - M13-22 brings its own process: one replica, the purge's network rules, no way in. It is stopped beside a restore, as the schedules are, and it starts without a bucket.
 - Connections: a tool call holds one of the console's pool at a time. The runner holds two at most.
-- Memory: the MCP library comes into the console's process; M13-15 measures it against the 384 MiB.
+- Memory: the MCP library comes into the console's process; M13-15 measures it against the 384 MiB; what the answers add is in the next part.
+
+### What an answer can cost
+
+Added 2026-12-24, after two reviews had each found a list without a bound. **Every list and text in an answer that a client can fill has a bound in number and in bytes, and an item that adds one adds a line here.**
+
+| In the answer | Number | Bytes | Where |
+|---|---|---|---|
+| settings of a draft | 20 drafts | 64 KiB each, as the database writes them | M13-17, decision 6 |
+| settings that a person wrote | not the client's | a request of 256 KiB each in the console, a file of 64 KiB for the command | M13-6 |
+| the list of sources | the sources; a client adds 20 | name 2,048, two schedules of 256 characters; no settings | M13-28, decision 6 |
+| `references`, and the names of `check` | in the settings | together less than the settings, and about 30 bytes for each | M13-5 |
+| `review.addresses` | 500 | `written` 2,048 characters, all together less than the settings; host 253; `where` a fixed form | M13-28, decision 3 |
+| `review.access` | 3 | fixed codes | M13-28, decision 3 |
+| `review.credentials` | 64, with 5 users each and 5 addresses each | name 128, a user's name 200 characters, host 253 | M13-28, decision 3 |
+| settings of others, read and not given | 10 | 64 KiB each, one after the other | M13-28, decision 3 |
+| `runs` | 50 | fixed fields; `error_class` is a class name | M13-5 |
+| `warnings` | the schedules' | fixed texts | M13-6 |
+| requests in a list | 100 | a short row each, a name of 2,048 | M13-29, decision 7 |
+| `credentials` of a request | 64 | fixed fields | M13-18, the contract |
+| `steps` of a request | 4 | 256 KiB | M13-16, decision 6 |
+| `result` | one for each step | 64 KiB | M13-16, decision 6 |
+| `proposed.changes` | 200, `where` 512 characters | `before` and `after` together less than the two settings | M13-18, the contract; built by M13-25 |
+| a call's body | 1 | 320 KiB, the ask in it 256 KiB | M13-15, M13-18 |
+
+Measured on 2026-12-24 with answers of the largest size built in memory, encoded, and put into the MCP library's result (peak of what Python allocated; without the reading, which holds the text of the settings once more):
+
+| Answer | JSON | Over MCP | Peak |
+|---|---|---|---|
+| a draft, all bounds used up | 1.1 MB | 1.3 MB | 6 MiB |
+| a person's source with 256 KiB | 1.1 MB | 1.3 MB | 9 MiB |
+| a request to edit 256 KiB with 200 changes | 2.6 MB | 2.9 MB | 24 MiB |
+| 100 requests | 0.5 MB | 0.9 MB | 3 MiB |
+| without the bound of 64 names | 64 MB | 125 MB | 397 MiB |
+| without the bound of 200 changes | 52 MB | 54 MB | 235 MiB |
+
+**The sum:** four calls at once (M13-15) and two `disable_source` beside them (M13-17), the largest answer each: 4 times 24 and 2 times 9, about 115 MiB. With 384 MiB for the process, 270 are left for the process itself, the page's own requests and one connection test. These are figures of a model, not of the process: M13-17, M13-29 and M13-25 each measure the process with their largest answers at once, and **over 300 MiB the Developer stops for the Architect.** A test that reads a large item (up to 50 MiB, one test at a time, M13-29) is measured there beside them.
 
 ## Items
 
