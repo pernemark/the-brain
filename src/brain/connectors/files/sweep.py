@@ -41,7 +41,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from brain.connectors.files import fetching, groups, key_calc, root_guard, scan_calc, walk_phase
+from brain.connectors.files import (
+    fetching,
+    groups,
+    key_calc,
+    kind_policy,
+    root_guard,
+    scan_calc,
+    walk_phase,
+)
 from brain.connectors.files.backend import (
     BackendFailure,
     Entry,
@@ -106,7 +114,7 @@ def unread_change(visit: Visit, item: KnownItem) -> Change:
     entry = visit.entry
     revision = item.source_revision or scan_calc.meta_revision(entry)
     state = key_calc.unread_digest(item.external_id, item.path, revision, entry.ctime_ns)
-    decided: tuple[walk_phase.Kind, str | None] = ("changed", item.change_key)
+    decided: kind_policy.Decided = ("changed", item.change_key)
     return walk_phase.new_change(decided, item.external_id, state, item.path, revision, entry.name)
 
 

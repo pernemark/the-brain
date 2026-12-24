@@ -39,12 +39,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import aclosing
 from enum import Enum
-from typing import Final, Literal
+from typing import Final
 
 from brain.connectors.files import (
     evidence_read,
     groups,
     key_calc,
+    kind_policy,
     links_policy,
     names_policy,
     scan_calc,
@@ -58,7 +59,6 @@ from brain.connectors.files.walk import Visit, WalkStats, walk
 from brain.core.connector_api import Change, KnownItem, KnownItems
 
 LOOKUP_CHUNK = groups.SIZE
-Kind = Literal["added", "changed", "renamed"]
 
 
 class Nothing(Enum):
@@ -107,20 +107,6 @@ async def _revision(
     return assessed.revision, assessed.ctime_ns
 
 
-def _kind(
-    page: Page, item_id: str, path: str, state: str, known: KnownItem | None, unread: bool = False
-) -> tuple[Kind, str | None] | None:
-    """(kind, the key the new key is chained to), or ``None`` when the file is unchanged."""
-    earlier = page.reported.get(item_id)
-    if earlier is not None:
-        return ("changed" if earlier.path == path else "renamed"), earlier.change_key
-    if known is None or known.deleted:
-        return "added", None if known is None else known.change_key
-    if not unread and key_calc.state_of(known.change_key) == state:
-        return None
-    return ("changed" if known.path == path else "renamed"), known.change_key
-
-
 async def file_change(
     backend: ShareBackend,
     config: ShareConfig,
@@ -146,14 +132,14 @@ async def file_change(
         state = key_calc.unread_digest(item_id, path, revision, ctime_ns)
     else:
         state = key_calc.state_digest(item_id, path, revision, ctime_ns, read.principals)
-    decided = _kind(page, item_id, path, state, known, read.failed)
+    decided = kind_policy.decide(page.reported.get(item_id), path, state, known, read.failed)
     if decided is None:
         return UNCHANGED
     return new_change(decided, item_id, state, path, revision, visit.entry.name)
 
 
 def new_change(
-    decided: tuple[Kind, str | None], item_id: str, state: str, path: str, revision: str, name: str
+    decided: kind_policy.Decided, item_id: str, state: str, path: str, revision: str, name: str
 ) -> Change:
     kind, previous = decided
     key = key_calc.change_key(state, previous)
@@ -170,7 +156,8 @@ def lost_change(page: Page, visit: Visit, known: KnownItem) -> Change | Nothing:
         return UNCHANGED
     revision = scan_calc.meta_revision(entry)
     state = key_calc.state_digest(known.external_id, path, revision, entry.ctime_ns, None)
-    decided = _kind(page, known.external_id, path, state, known)
+    earlier = page.reported.get(known.external_id)
+    decided = kind_policy.decide(earlier, path, state, known)
     if decided is None:
         return UNCHANGED
     return new_change(decided, known.external_id, state, path, revision, entry.name)
