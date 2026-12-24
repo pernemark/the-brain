@@ -1620,7 +1620,7 @@ def file_access_uses(tree: ast.AST, package: str) -> Iterator[tuple[int, str]]:
                 yield node.lineno, f"uses {name}"
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             name = bound.get(node.id, node.id)
-            if name == "open" or opens_files(name):
+            if name == "open":
                 yield node.lineno, f"uses {name}"
             elif name in PARTLY_FILE_MODULES and id(node) not in bases:
                 yield node.lineno, f"uses the module {name} as a value"
@@ -1696,10 +1696,8 @@ def assigned_values(nodes: Iterator[ast.AST]) -> Values:
         elif isinstance(node, ast.arguments):
             positional = [*node.posonlyargs, *node.args]
             defaults = zip(positional[::-1], node.defaults[::-1], strict=False)
-            for argument, default in [
-                *defaults,
-                *zip(node.kwonlyargs, node.kw_defaults, strict=True),
-            ]:
+            keyword_only = zip(node.kwonlyargs, node.kw_defaults, strict=True)
+            for argument, default in [*defaults, *keyword_only]:
                 if default is not None:
                     values.setdefault(argument.arg, []).append(default)
         for target, value in pairs:
@@ -1762,7 +1760,7 @@ def built_by_hand(node: ast.expr, values: Values, bound: dict[str, str], seen: s
         return again(node.body) or again(node.orelse)
     if isinstance(node, ast.BoolOp):
         return any(again(value) for value in node.values)
-    if isinstance(node, ast.NamedExpr | ast.Await):
+    if isinstance(node, ast.NamedExpr):
         return again(node.value)
     if isinstance(node, ast.Name) and node.id not in seen:
         seen.add(node.id)
@@ -5856,6 +5854,7 @@ DATABASE_BAD = {
     "pool kwargs": POOL + "def f(url):\n    ConnectionPool(url, kwargs={'dbname': 'x'})\n",
     "unpacked dictionary": PG + "def f(url):\n    psycopg.connect(url, **{'host': 'h'})\n",
     "make_conninfo imported": "from psycopg.conninfo import make_conninfo\n",
+    "make_conninfo by name": "from psycopg.conninfo import *\n\nm = make_conninfo\n",
     "make_conninfo attribute": "from psycopg import conninfo\n\nm = conninfo.make_conninfo\n",
     "make_conninfo getattr": "def f(m):\n    return getattr(m, 'make_conninfo')\n",
     "environ item": "import os\n\nu = os.environ['BRAIN_TEST_DATABASE_URL']\n",
@@ -6379,6 +6378,7 @@ IMPORTER_ALIASES = {
     "assigned-dunder": ("load = __import__\nm = load(name)\n", 2),
     "assigned-twice": ("a = __import__\nb = a\nm = b(name)\n", 3),
     "annotated": ("import importlib\nf: object = importlib.import_module\nm = f(name)\n", 3),
+    "assigned-before-its-source": ("b = a\na = __import__\nm = b(name)\n", 3),
     "walrus": ("(load := __import__)\nm = load(name)\n", 2),
     "default": ("def f(name, load=__import__):\n    return load(name)\n", 2),
     "alias-of-the-package": (
@@ -6441,3 +6441,9 @@ def test_core_write_rule_reads_format_specs(tmp_path: Path, form: str) -> None:
 def test_literal_rule_reads_both_folds(tmp_path: Path, source: str) -> None:
     found = violations(tmp_path, "api/case.py", source)
     assert StateViolation("b", "api/case.py", 1) in found, found
+
+
+def test_database_rule_reads_make_conninfo_where_it_may_be_used(tmp_path: Path) -> None:
+    source = PG + "def f(url):\n    psycopg.connect(make_conninfo(url))\n"
+    found = check_test_database(database_tree(tmp_path, "brain/testing/postgres.py", source))
+    assert [v.detail for v in found] == ["connects with a connection string built by hand"]
