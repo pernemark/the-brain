@@ -90,6 +90,7 @@ async def asset_content(
             "revision_id": str(pending.revision_id),
             "chunk": number,
             "anchors": list(chunk.anchors),
+            "starts": list(chunk.starts),
             "title": title,
             "path": pending.path,
             "headings": list(chunk.headings),

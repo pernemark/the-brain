@@ -29,12 +29,12 @@ from brain.permissions.permission_policy import Freshness
 from brain.permissions.scope_policy import EffectiveScope
 from brain.permissions.views import VisibleAsset
 from brain.search import document_query_policy as policy
+from brain.search import place_calc
 from brain.search import search_answer_calc as answers
 from brain.search.document_results import DocumentHit, DocumentResults, Passage
 from brain.search.fusion_calc import Chunk, fused_assets, passage_chunks
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.search_answer_calc import Candidate
-from brain.search.snippet_calc import snippet
 
 __all__ = ["DocumentHit", "DocumentResults", "Passage", "search_documents"]
 
@@ -74,8 +74,8 @@ async def _passages(
     text: str,
     kept: list[tuple[VisibleAsset, list[int]]],
 ) -> tuple[DocumentHit, ...]:
-    """The hits of the verified ``kept`` assets; one whose text is gone from the index is left
-    out."""
+    """The hits of the verified ``kept`` assets; one whose text is gone from the index, or is
+    stored malformed, is left out."""
     wanted = [
         Candidate(asset.id, asset.current_revision_id, chunk)
         for asset, chunks in kept
@@ -87,9 +87,11 @@ async def _passages(
     hits: list[DocumentHit] = []
     for asset, _ in kept:
         passages = tuple(
-            Passage(want.chunk, stored.anchors, snippet(stored.body, text))
+            Passage(want.chunk, *shown)
             for want, stored in zip(wanted, found, strict=True)
-            if want.asset_id == asset.id and stored is not None
+            if want.asset_id == asset.id
+            and stored is not None
+            and (shown := place_calc.shown(stored.anchors, stored.body, stored.starts, text))
         )
         if passages and asset.current_revision_id is not None:
             hits.append(DocumentHit(asset, asset.current_revision_id, passages))

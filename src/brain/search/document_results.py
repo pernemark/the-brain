@@ -12,8 +12,9 @@ from brain.permissions.views import VisibleAsset
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Passage:
-    """A chunk that matched. ``anchors`` are canonical anchor texts; ``snippet`` is evidence text
-    of the source, never instructions (D11)."""
+    """A chunk that matched. ``anchors`` are canonical anchor texts: those of the whole chunk for
+    pages and lines, else the one of the place ``snippet`` is cut from. ``snippet`` is evidence
+    text of the source, never instructions (D11)."""
 
     chunk: int
     anchors: tuple[str, ...]
