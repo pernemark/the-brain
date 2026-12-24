@@ -5,6 +5,7 @@ and OpenSearch. Synthetic data only.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -12,12 +13,17 @@ import sys
 from collections.abc import AsyncIterator
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
+import psycopg
 import pytest
 
+from brain.core import content_purge
 from brain.core.catalog.purge import CLASSES
+from brain.core.db import connection_kwargs
 from brain.core.job_types import utc_now
 from brain.operations import purge
+from brain.operations.purge_run import Purge
 from tests.operations.purge_support import CANARY, PurgeWorld, clear_environment, purge_world
 from tests.operations.test_purge import A_ONE, OTHER, cut, filled
 
@@ -195,6 +201,99 @@ async def test_two_at_once(world: PurgeWorld) -> None:
         await conn.execute("COMMIT")
     assert (await first)[0] == 0
     assert (await command(world))[0] == 0
+
+
+class Unreleasing(psycopg.AsyncConnection[Any]):
+    """While ``refused`` holds True, the statement that gives the run lock back does not work;
+    ``refused`` then holds the connection it was asked of."""
+
+    refused: list[object]
+
+    async def execute(self, query: Any, params: Any = None, **kwargs: Any) -> Any:
+        release = "pg_advisory_unlock(" in str(query) and params == (purge.RUN_LOCK,)
+        if release and self.refused == [True]:
+            self.refused[:] = [self]
+            raise psycopg.OperationalError(CANARY)
+        return await super().execute(query, params, **kwargs)
+
+
+@pytest.fixture
+async def left_open(
+    world: PurgeWorld, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[list[object]]:
+    """Runs in this process leave their connections open: a session that has not ended yet.
+    ``[True]`` in the list refuses the next release of the run lock."""
+    made: list[psycopg.AsyncConnection[Any]] = []
+    refused: list[object] = []
+
+    def connections(settings: Any) -> Any:
+        @contextlib.asynccontextmanager
+        async def connect() -> AsyncIterator[Unreleasing]:
+            conn = await Unreleasing.connect(**connection_kwargs(settings))
+            conn.refused = refused
+            made.append(conn)
+            yield conn
+            if not conn.closed:
+                await conn.commit()
+
+        return connect
+
+    monkeypatch.setattr(purge, "connections", connections)
+    yield refused
+    for conn in made:
+        await conn.close()
+
+
+@pytest.mark.parametrize("ending", ["done", "a failed step", "raised"])
+async def test_a_run_gives_its_lock_back(
+    world: PurgeWorld, left_open: list[object], monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    async def fails(*_: object) -> int:
+        raise RuntimeError(CANARY)
+
+    with monkeypatch.context() as patched:
+        if ending == "a failed step":
+            patched.setattr(content_purge, "purge_blobs", fails)
+            assert [p.step for p in (await world.purge()).problems] == ["blobs"]
+        elif ending == "raised":
+            patched.setattr(Purge, "run", fails)
+            with pytest.raises(RuntimeError):
+                await world.purge()
+        else:
+            await world.clean()
+    await world.clean()  # not refused
+
+
+async def test_a_cancelled_run_gives_its_lock_back(
+    world: PurgeWorld, left_open: list[object]
+) -> None:
+    """Cancelled at its record, with a statement of the locked connection under way."""
+    held = "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = %s"
+    async with await world.hold.connect() as conn:
+        await conn.execute("BEGIN")
+        await conn.execute("LOCK TABLE purge_record IN EXCLUSIVE MODE")
+        first = asyncio.create_task(world.purge())
+        async with asyncio.timeout(60):
+            while not await world.rows(held, world.fields["database_name"]):
+                assert not first.done()
+                await asyncio.sleep(0.05)
+        with pytest.raises(purge.Refused):  # while a run is at work
+            await world.purge()
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        await conn.execute("COMMIT")
+    await world.clean()
+
+
+async def test_a_release_that_does_not_work_closes_the_connection(
+    world: PurgeWorld, left_open: list[object]
+) -> None:
+    left_open.append(True)
+    await world.clean()  # the outcome stays what it was
+    (locked,) = left_open
+    assert isinstance(locked, psycopg.AsyncConnection)  # the release was tried
+    assert locked.closed
 
 
 async def test_the_clocks_disagree(
