@@ -48,5 +48,5 @@ def test_a_barred_package_in_a_lock_is_seen() -> None:
 
 def test_the_adapter_version_names_the_locked_docling() -> None:
     packages = locked(LOCK.read_text(encoding="utf-8"))
-    assert f"1/docling-{packages['docling-slim']}" == wire.VERSION
+    assert f"2/docling-{packages['docling-slim']}" == wire.VERSION
     assert len(wire.VERSION) <= 64
