@@ -71,7 +71,7 @@ paths = [
 ]
 
 # The rest of the GitHub connector and most of the worker, whose tests start real processes (about
-# 340 to 600 s, the high end on a slow runner). A new file of the connector or the worker lands
+# 250 to 525 s, the high end on a slow runner). A new file of the connector or the worker lands
 # here.
 [[shard]]
 slug = "github"
