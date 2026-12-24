@@ -408,7 +408,8 @@ publish it at the entry proxy).
 ### The two OpenSearch roles (M08-18)
 
 [opensearch-roles.json](opensearch-roles.json) has the smallest roles that work, for the default alias `brain-documents`. Never
-give the platform `admin`. `brain_index` is for the worker and `rebuild_index`. `brain_search` is for the API and its `/readyz`: it cannot
+give the platform `admin`. `brain_index` is for the worker, `rebuild_index` and the purge
+(`python -m brain.operations.purge`, which deletes documents and unused indexes). `brain_search` is for the API and its `/readyz`: it cannot
 change the index, because whoever can write the index decides the text shown under a verified item.
 
 | Permission | `brain_index` | `brain_search` |
@@ -445,7 +446,7 @@ setup brain_index brain-worker worker/search_password
 setup brain_search brain-api api/search_password
 ```
 
-Then set `BRAIN_SEARCH_USERNAME` of the worker to `brain-worker` and of the API to `brain-api`, and give each process its own
+Then set `BRAIN_SEARCH_USERNAME` of the worker, and of the commands that use `brain_index`, to `brain-worker` and of the API to `brain-api`, and give each process its own
 `search_password`. Check that each user has its one role: `GET /_plugins/_security/authinfo` as that user. A cluster that maps a role
 to every user (`"users": ["*"]`) adds that role's permissions to these.
 

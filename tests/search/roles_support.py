@@ -8,7 +8,7 @@ import json
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 from uuid import UUID, uuid4
@@ -17,7 +17,7 @@ import httpx
 
 from brain.config import Settings
 from brain.core import fetch_transport
-from brain.search import index_job, index_rebuild
+from brain.search import index_job, index_purge, index_rebuild
 from brain.search import index_mapping_policy as mapping
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.search_credential import SEARCH_PASSWORD_SECRET
@@ -182,8 +182,33 @@ async def index_flow(world: World, worker: Account, transport: q.Tapped | None =
         assert await secured.count(world.alias) == await indexed_chunks(world)
         checked = await index_rebuild.check(world.env, embedder, client)
         assert (checked.state, checked.index) == (index_rebuild.OK, report.index)
+        await _purge(world, client, embedder, source, kept)
     finally:
         await client.aclose()
+
+
+async def _purge(
+    world: World, client: OpenSearchClient, embedder: FakeEmbedder, source: UUID, asset: UUID
+) -> None:
+    """What the purge command does to the index: an unused index and the documents of ``asset``."""
+    space = embedder.space
+    named = {
+        "embeddings_endpoint": "http://127.0.0.1:9/never-called",
+        "embeddings_model": space.model,
+        "embeddings_model_version": space.version,
+        "embeddings_dimension": space.dimension,
+    }
+    env = replace(world.env, settings=world.settings.model_copy(update=named))
+    unused = index_job.new_generation(env, space)
+    await client.create_index(unused, mapping.index_body(space, 0), exists_ok=False)
+    async with world.connect() as conn:
+        await conn.set_autocommit(True)
+        assert await index_purge.purge_replaced(env, conn, client) == 1
+        async with index_purge.source_documents(env, conn, client, source, "fake") as writer:
+            assert writer is not None
+            await index_purge.remove(writer, [asset])
+    await client.refresh(world.alias)
+    assert await client.count(world.alias) == 0
 
 
 async def reset(world: World, secured: Secured) -> None:
