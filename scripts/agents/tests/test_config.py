@@ -162,8 +162,8 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).
-# M13-15 to M13-20 and M13-22 to M13-24 (operating over MCP, docs/work/M13-plan.md, part two) were added flagged on
-# 2026-12-24: rules (a) to (d). M13-21 is not flagged: it carries out what M13-16 and M13-18 let through.
+# M13-15 to M13-26 (operating over MCP, docs/work/M13-plan.md, part two) were added flagged on 2026-12-24: rules (a) to (d).
+# M13-21 too: it gives the worker rights on the table of confirmations and does an action that needs one.
 # M07-5 was flagged on 2026-12-23 by an Architect ruling during its implementation (docs/work/M07-5.md,
 # amendment), rule (c): the child that parses untrusted Office files, with libraries that read XML themselves.
 SECURITY_CRITICAL_FROM_M04 = {
@@ -177,7 +177,8 @@ SECURITY_CRITICAL_FROM_M04 = {
     "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M12-28", "M12-36", "M12-40", "M12-43",
     "M12-47", "M12-48", "M12-49", "M12-50", "M12-53", "M12-54", "M12-55", "M12-57", "M12-59", "M12-62", "M12-63", "M12-66", "M12-68", "M12-69", "M12-71", "M12-72", "M12-73", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
     "M13-12", "M13-13",
-    "M13-15", "M13-16", "M13-17", "M13-18", "M13-19", "M13-20", "M13-22", "M13-23", "M13-24",
+    "M13-15", "M13-16", "M13-17", "M13-18", "M13-19", "M13-20", "M13-21", "M13-22",
+    "M13-23", "M13-24", "M13-25", "M13-26",
 }
 
 

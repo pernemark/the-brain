@@ -136,18 +136,19 @@ The owner decided on 2026-12-24 that The Brain has an MCP server and that everyt
 
 **What "write" means here.** Everything an operator can do in the console or with a command: add, check, configure, test, approve, switch on and off, sync and remove sources, enter their credentials, see runs and gaps, retire and reinstate collections, rebuild indexes, purge, and handle the operator identities. It does not mean changing content in a source system. The platform stays read-only towards its sources (D1): no connector writes, over MCP or otherwise. That is the reading taken of the owner's words, and only the owner changes it.
 
-**Section 4, a new component:**
+**Section 4, two new components:**
 
 | Component | Stack | Responsibility |
 |---|---|---|
 | Operator MCP server | Part of the operator console's process, on the operator listener | The console's and the commands' operations as MCP tools. For operators only. |
+| Request runner | A process of the service image without a listener, with the rights of the scheduled purge | Carries out the purge and the work on the bucket when an operator has asked for it |
 
 - **Two MCP servers, never one.** The MCP server of section 4 reads content for callers. It has no writing tool and no way to one, whatever identity calls it. The operator MCP server is an endpoint of its own with a credential of its own.
 - **The amendment of 2026-12-22** says that the console is served "on its own listener, never by the read API or the MCP server". That sentence stands for the MCP server of section 4. The operator MCP server is served beside the console on the operator listener, and nowhere else.
 - **One set of rules.** A tool asks the operations that the console and the commands use. Its checks, locks, refusals and records are theirs.
-- **Text is never an authorization (D11).** A client of an MCP server is a language model that may have read text which somebody else controls. So an action that sends a credential to an address, widens what somebody can see, makes the platform read from a new address, cannot be undone, or holds up the platform for long is only *asked for* over MCP. It is carried out when a person who is signed in to the console confirms exactly that request. The credential of the operator MCP server cannot confirm.
+- **Text is never an authorization (D11).** A client of an MCP server is a language model that may have read text which somebody else controls. So an action that sends a credential to an address, widens what somebody can see, makes the platform read from a new address, cannot be undone or leads to a deletion, or holds up the platform for long is only *asked for* over MCP. It is carried out when a person who is signed in to the console confirms exactly that request. The credential of the operator MCP server cannot confirm. This confirmation by a person, and which actions need it, is a default taken by the Architect (ADR 0005), not part of the owner's decision; the owner can change it.
 - **A credential of a source never passes through an MCP client.** It is typed in the console, at the request that asks for it, or placed as a file by the deployment and named.
-- **Heavy work** (index rebuilds, the purge, the bucket check) is queued and carried out by a process that already has the rights for it. The console's process gets none of them.
+- **Heavy work** is queued. The worker does index rebuilds; the request runner does the purge and the bucket check, with the rights the scheduled purge has. The console's process gets none of these rights.
 - **Parity is kept by a test.** Every command and console action has a tool or a named exception with its reason and the other way to the same result. The exceptions are in `docs/work/M13-plan.md`, part two.
 - No external service and no new library is added.
 
