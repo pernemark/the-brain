@@ -1497,7 +1497,8 @@ depends = ["M11-1", "M11-2"]
 title = "test(evaluation): 20 replayable tasks with reviewer-marked essential sources"
 
 # For its work file: a run with the warning `scope_incomplete` measures half a search and counts as failed, not
-# as a low score (docs/work/M08-23.md, follow-ups).
+# as a low score (docs/work/M08-23.md, follow-ups). That is meant for a partial source too (Architect, 2026-12-24):
+# the corpus holds only sources that are read whole within their budgets.
 [[item]]
 key = "M11-4"
 issue = 115
