@@ -26,7 +26,7 @@ from brain.relationships.claims import RevisionRef
 
 JOB_KIND = "link_relationships"
 JOB_AFTER = extract_job.JOB_KIND
-METHOD_VERSION = 1
+METHOD_VERSION = 2  # 2: XML namespace names are no links (M09-17)
 PAGE = 500
 
 _log = logging.getLogger(__name__)

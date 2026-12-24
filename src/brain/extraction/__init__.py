@@ -1,5 +1,6 @@
 """Extraction: the document model with anchors, the extractor adapter and its guard (M07-1), and
-the stored records of revisions (M07-2, ``records``; ``extract_job`` is imported by name).
+the stored records of revisions (M07-2, ``records``; ``extract_job`` is imported by name), and
+verifiable excerpts at an anchor (M07-7, ``excerpt_calc`` and ``excerpts``).
 
 ``FakeExtractor`` is imported from ``brain.extraction.fake_extractor``, not from here.
 """
@@ -43,6 +44,8 @@ from brain.extraction.errors import (
     InvalidLimits,
     InvalidRequest,
 )
+from brain.extraction.excerpt_calc import Excerpt, excerpt_at, stands_at
+from brain.extraction.excerpts import FoundExcerpt, NoExcerpt, NoExcerptReason, excerpt_for
 from brain.extraction.extractor import (
     ExtractionRequest,
     Extractor,
@@ -79,6 +82,7 @@ __all__ = [
     "DocumentTooLarge",
     "Element",
     "EncodedTooLarge",
+    "Excerpt",
     "ExtractionError",
     "ExtractionFailure",
     "ExtractionRequest",
@@ -86,11 +90,14 @@ __all__ = [
     "Extractor",
     "ExtractorSetupError",
     "Extractors",
+    "FoundExcerpt",
     "InvalidAnchor",
     "InvalidDocument",
     "InvalidLimits",
     "InvalidRequest",
     "LineAnchor",
+    "NoExcerpt",
+    "NoExcerptReason",
     "PageAnchor",
     "PartFailure",
     "RevisionExtraction",
@@ -101,9 +108,12 @@ __all__ = [
     "anchor_text",
     "decode",
     "encode",
+    "excerpt_at",
+    "excerpt_for",
     "extraction_for",
     "load_document",
     "parse_anchor",
     "run",
     "section_paths",
+    "stands_at",
 ]
