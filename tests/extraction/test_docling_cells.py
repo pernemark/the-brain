@@ -92,6 +92,15 @@ def test_an_empty_row_counts_as_a_cell() -> None:
     assert over_cell_bound([[()] * MAX_DOCUMENT_CELLS, [()]])
 
 
+def test_the_child_counts_an_empty_row_as_the_parent_does() -> None:
+    def table(empty: int) -> Block:
+        return Block("table", "section=0", None, None, "", (("a",),) + ((),) * empty)
+
+    assert bounded([table(MAX_DOCUMENT_CELLS - 1)])[0]
+    with pytest.raises(TooManyCells):
+        bounded([table(MAX_DOCUMENT_CELLS)])
+
+
 def test_the_parent_refuses_an_answer_with_too_many_cells() -> None:
     """Whatever the child bounded: the answer is encoded here without :func:`bounded`."""
     at = [_table(MAX_DOCUMENT_CELLS // 1000, 1000)]
