@@ -7,6 +7,9 @@ deployment schedules it. Without ``BRAIN_PURGE_RETENTION_SECONDS`` nothing is pu
 is measured by the database's clock, which wrote the times it is compared with; when this
 process's clock disagrees with it, one of them is wrong, and nothing is purged either.
 
+A real run ends by replacing the record of the last run, which the operator metrics show (M12-24);
+a dry run and a refused one write nothing.
+
 The result goes to stdout, log records to stderr. Both hold counts, ids, codes and class names
 only. Exit codes: 0 done; 1 a step failed or was busy (the next run goes on); 2 usage or settings;
 3 refused, with nothing done.
@@ -112,7 +115,12 @@ async def execute(settings: Settings, *, dry_run: bool, clock: Clock = utc_now) 
         resources.push_async_callback(search.aclose)
         zoekt = ZoektClient(settings)
         resources.push_async_callback(zoekt.aclose)
-        return await Purge(env, search, zoekt, moment).run()
+        purge = Purge(env, search, zoekt, moment)
+        due = await purge.count(conn)
+        report = await purge.run()
+        if due is not None:
+            await purge.record(conn, due)  # on the locked connection: runs record in order
+        return report
 
 
 def _shown(report: Report, *, dry_run: bool, as_json: bool) -> str:
