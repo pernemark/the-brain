@@ -94,7 +94,7 @@ _NAMED = (
 # Paths that one read asks for (M08-16 decision 6).
 MAX_PATHS: Final = 500
 # Snapshots whose files one statement reads (M08-24 decision 1).
-MAX_SNAPSHOTS: Final = 500
+MAX_SNAPSHOTS: Final = 100
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -228,6 +228,10 @@ async def complete(conn: Conn, sources: Collection[str]) -> dict[SnapshotKey, li
     must not depend on what they hold (M08-24 decision 5). Reads on the given connection only."""
     found: dict[SnapshotKey, list[UUID]] = {}
     last = SnapshotKey(UUID(int=0), "", "")
+    # The two snapshots of a repository come one after the other and share most files: a path that
+    # had a name in the one before is not checked again, and the id of an asset is held once.
+    checked: set[str] = set()
+    ids: dict[UUID, UUID] = {}
     while True:
         after = (last.source_id, last.repo_key, last.snapshot)
         values = (list(sources), *after, MAX_SNAPSHOTS)
@@ -236,8 +240,11 @@ async def complete(conn: Conn, sources: Collection[str]) -> dict[SnapshotKey, li
         async for source_id, repo_key, snapshot, files, paths, assets in cursor:
             read += 1
             last = SnapshotKey(source_id, repo_key, snapshot)
-            if len(paths) == files and all(items.name_of(path) is not None for path in paths):
-                found[last] = assets
+            named = set(paths)
+            if len(paths) != files or any(items.name_of(path) is None for path in named - checked):
+                continue
+            checked, ids = named, {one: ids.get(one, one) for one in assets}
+            found[last] = list(ids.values())
         if read < MAX_SNAPSHOTS:
             return found
 

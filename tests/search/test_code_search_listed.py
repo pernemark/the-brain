@@ -180,7 +180,8 @@ async def test_the_manifests_are_read_in_pieces(
     code: CodeWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Over two sources and two snapshots of one repository, whatever the size of a piece. A
-    manifest that lost its one row still takes its place in a piece, and is left out."""
+    manifest that lost its one row still takes its place in a piece, and is left out. So are both
+    snapshots of a repository that share a path without an archive name."""
     first, second, other = [await code.source() for _ in range(3)]
     for source in (first, second):
         await two_snapshots(code, source)
@@ -192,12 +193,22 @@ async def test_the_manifests_are_read_in_pieces(
     await code.execute(
         "DELETE FROM code_index_files WHERE source_id = %s AND repo_key = 'r2'", first
     )
+    await repository(code, first, 4, "ab")
+    async with code.connect() as conn:
+        held = await manifest.live_files(conn, first, "r4")
+        for snapshot in (OLD, NEW):
+            await manifest.write(conn, first, "r4", snapshot, held)
+    await code.execute(
+        "UPDATE code_index_files SET path = '%%2E%%2E/b' WHERE source_id = %s AND repo_key = 'r4' "
+        "AND path = 'b.txt'",
+        first,
+    )
     keys = {
         manifest.SnapshotKey(source, *rest)
         for source in (first, second)
         for rest in (("r1", OLD), ("r1", NEW), ("r3" if source == first else "r2", UNKNOWN))
     }
-    for size in (1, 2, 3, 7, 8, 500):
+    for size in (1, 2, 3, 9, 10, 500):
         monkeypatch.setattr(manifest, "MAX_SNAPSHOTS", size)
         async with code.connect() as conn:
             found = await manifest.complete(conn, {str(first), str(second)})

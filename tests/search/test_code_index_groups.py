@@ -131,14 +131,26 @@ async def test_no_request_of_the_job_or_a_search_names_more_than_a_group(
 async def test_step_one_drops_what_its_request_did_not_ask_for(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A repository of another group, at the snapshot that its own request names, and one of the
+    group at the snapshot of its neighbour."""
     monkeypatch.setattr(zoekt_client, "NAMES_GROUP", 2)
-    names = [c.repository_name(UUID(int=1), repo) for repo in range(1, 4)]
-    snapshots = dict.fromkeys(names, "a" * 64)
-    client = zoekt_client.ZoektClient(
-        Settings(zoekt_url="http://127.0.0.1:1"), q.Tapped(Zoekt(snapshots).handle)
-    )
+    names = [c.repository_name(UUID(int=1), repo) for repo in range(1, 5)]
+    snapshots = {name: f"{number:064x}" for number, name in enumerate(names)}
+    zoekt = Zoekt(snapshots)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        response = zoekt.handle(request)
+        if request.url.path == "/api/list":
+            return response
+        first, second = named(json.loads(request.content)["Q"])
+        answer = json.loads(response.content)
+        answer["Result"]["Files"].append(c.file_match(first, snapshots[second], "a.txt"))
+        return httpx.Response(200, json=answer)
+
+    client = zoekt_client.ZoektClient(Settings(zoekt_url="http://127.0.0.1:1"), q.Tapped(handle))
     matches = await client.candidates("needle", snapshots)
-    assert sorted(match.repository for match in matches) == names
+    assert {match.repository: match.version for match in matches} == snapshots
+    assert len(matches) == len(names)
     assert sorted(await client.served(names)) == names
     await client.aclose()
 
