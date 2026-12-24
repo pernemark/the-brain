@@ -1,7 +1,9 @@
 """The job worker: lease jobs, dispatch them by kind to handlers, complete or fail them.
 
 ``run(connect, handlers, stop_event)`` starts ``concurrency`` runners (default 1: one handler at a
-time). Each runner loops: ``jobs.lease`` (any kind, or only ``kinds``), run the job's handler,
+time), and one more when ``extra_kinds`` names the kinds for it (the engine: ``sync``, so that a
+long job of one source does not hold up the syncs of the others). Each runner loops:
+``jobs.lease`` (any kind, or only ``kinds``), run the job's handler,
 ``complete`` it, or ``fail`` it with a safe error text. A job whose kind has no handler fails with
 ``no handler`` (it is retried like any other failure, so a worker that has the handler can still
 take it); the worker keeps running. The runners hold a database connection only for each queue call,
@@ -103,12 +105,28 @@ async def _idle(stop_event: asyncio.Event, seconds: float) -> None:
         await asyncio.wait_for(stop_event.wait(), timeout=seconds)
 
 
-async def _serve(cfg: Config, owner: str, stop_event: asyncio.Event) -> None:
+async def _serve(
+    cfg: Config,
+    owner: str,
+    stop_event: asyncio.Event,
+    kinds: Collection[str] | None,
+    turn: asyncio.Lock,
+    per_source: bool,
+) -> None:
     while not stop_event.is_set():
         job: Job | None = None
         try:
-            async with cfg.connect() as conn:
-                job = await jobs.lease(conn, owner, cfg.kinds, cfg.lease_seconds, clock=cfg.clock)
+            # One runner of this process leases at a time, so that two never pass the check of
+            # one source together; none holds a connection while it waits for its turn.
+            async with turn, cfg.connect() as conn:
+                job = await jobs.lease(
+                    conn,
+                    owner,
+                    kinds,
+                    cfg.lease_seconds,
+                    clock=cfg.clock,
+                    per_source=per_source,
+                )
         except Exception as exc:  # database unavailable: wait and try again
             logger.warning("lease failed", extra={"fields": {"error_class": failure_text(exc)}})
         if job is None:
@@ -131,12 +149,16 @@ async def run(
     clock: Clock = utc_now,
     sleep: Sleep = asyncio.sleep,
     on_complete: OnComplete | None = None,
+    extra_kinds: Collection[str] | None = None,
+    per_source: bool = False,
 ) -> None:
     """Work jobs until ``stop_event`` is set (see the module text).
 
     ``connect`` gives a connection per call (for example ``Database.connection``). ``kinds``
     limits what is leased; None leases every kind, so a kind without a handler is failed visibly.
-    ``heartbeat_seconds`` defaults to a third of ``lease_seconds``.
+    ``heartbeat_seconds`` defaults to a third of ``lease_seconds``. ``extra_kinds`` starts one
+    runner more than ``concurrency``, which leases these kinds only. ``per_source`` is the rule of
+    ``jobs.lease``: one source, one job.
     """
     if type(concurrency) is not int or concurrency < 1:
         raise ValueError("concurrency must be an integer of at least 1")
@@ -149,7 +171,6 @@ async def run(
     cfg = Config(
         connect=connect,
         handlers=dict(handlers),
-        kinds=None if kinds is None else list(kinds),
         lease_seconds=lease,
         heartbeat_seconds=beat,
         poll_seconds=_positive("poll_seconds", poll_seconds),
@@ -158,10 +179,15 @@ async def run(
         on_complete=on_complete,
     )
     base = worker_id if worker_id is not None else f"worker-{uuid4()}"
+    wanted = [None if kinds is None else list(kinds)] * concurrency
+    if extra_kinds is not None:
+        wanted.append(list(extra_kinds))
+    turn = asyncio.Lock()
     try:
         async with asyncio.TaskGroup() as group:
-            for index in range(concurrency):
-                group.create_task(_serve(cfg, f"{base}-{index}", stop_event))
+            for index, own in enumerate(wanted):
+                runner = _serve(cfg, f"{base}-{index}", stop_event, own, turn, per_source)
+                group.create_task(runner)
     except BaseExceptionGroup as caught:
         for member in caught.exceptions:  # the TaskGroup wraps what a runner raised
             if not isinstance(member, asyncio.CancelledError) and guard_exceptions.propagates(

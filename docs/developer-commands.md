@@ -142,7 +142,7 @@ that leases jobs and dispatches them by kind to handlers (`async def handler(job
 - Every time comes from an injected clock that returns exactly a `datetime` with `tzinfo` `timezone.utc`; tests never sleep.
 - `worker.run(connect, handlers, stop_event, concurrency=1, ...)`: `connect` gives a connection per call (for example
   `Database.connection`); a handler holds none while it runs, but the heartbeat takes one for a statement every
-  `heartbeat_seconds`, so concurrency is bounded by the pool (M02-5: `BRAIN_DATABASE_POOL_MAX // 2`). Setting `stop_event` stops leasing and lets running jobs finish;
+  `heartbeat_seconds`, so concurrency is bounded by the pool (see "Runners and the pool" below). Setting `stop_event` stops leasing and lets running jobs finish;
   cancelling `run` cancels the handlers and re-raises `CancelledError`, and the job is leased again when its lease expires.
 
 ### Registering a job handler (M04-11)
@@ -201,6 +201,21 @@ leased, as `StartupRefused` with a fixed message and no chained exception (the o
 | 2 | a start-up refusal | `worker_startup_refused` (`code`: `pool_too_small`, `fetch_ca_file`, `connector_registration` or `job_registration`) |
 | 2 | invalid settings (stderr names the keys and fixed messages, never a value) or any argument (a usage line on stderr) | none |
 
+**Runners and the pool (M12-51).** The worker runs `BRAIN_WORKER_CONCURRENCY` handlers (1 by default) that take every kind, and
+always one more that takes `sync` jobs only, so that a long reconcile or extraction does not hold up the syncs of the other
+sources. Each needs two pool connections: `BRAIN_WORKER_CONCURRENCY + 1` must be at most `BRAIN_DATABASE_POOL_MAX // 2`, else
+the worker does not start (the message names `BRAIN_DATABASE_POOL_MAX` when the pool is under 4, otherwise
+`BRAIN_WORKER_CONCURRENCY`). **Upgrading:** a deployment with a pool of 2 or 3, or with a concurrency of exactly half its pool,
+started before and does not any more. Set `BRAIN_DATABASE_POOL_MAX` to at least `2 * (BRAIN_WORKER_CONCURRENCY + 1)` (so at
+least 4) or lower the concurrency; the defaults (10 and 1) fit.
+
+- One source has one running `sync` or `reconcile` at a time; its extraction and other jobs are not held.
+- A `reconcile` that has been due for an hour goes before further syncs of its source: they wait until it has run. Before that
+  the syncs go on.
+- Two long syncs still hold up the sync of a third source (with the default of 1). Raising `BRAIN_WORKER_CONCURRENCY` is what
+  helps then; its price is memory, since each further handler can be an extraction (`docs/work/M07-5.md`).
+- Web sources on one host take turns, request by request, so their passes take longer than one alone.
+
 The `pool_too_small` message names `BRAIN_DATABASE_POOL_MAX` or `BRAIN_WORKER_CONCURRENCY`; the `fetch_ca_file` message names
 `BRAIN_FETCH_CA_FILE` only, never the path, the file's content or the TLS library's text.
 
@@ -217,6 +232,10 @@ Registering (two shared files, one line per item; each item declares the file it
 
 `tests/worker/test_connector_registrations.py` and `tests/worker/test_job_registrations.py` scan the tree with `ast` and fail when a
 module with a factory or a `JOB_KIND` is not registered, or a registration names a module without one.
+
+A reconcile can wait for its turn: for an hour and more while syncs of its source go on (M12-51, "Runners and the pool"), and
+behind older jobs. A freshness window can be set under an hour for a connector type; a source of that type whose permissions only
+reconcile observes can then be hidden while its reconcile waits (fail closed), until the reconcile has run.
 
 `BRAIN_PERMISSION_FRESHNESS__confluence` (seconds, `permission_freshness` of the type) must not exceed the reconcile interval of
 any `confluence` source: restriction, space-permission and move changes make no new version, so only reconcile observes them.

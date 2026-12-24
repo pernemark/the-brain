@@ -141,12 +141,12 @@ class Settings(
         default=DEFAULT_PERMISSION_CACHE_SECONDS, ge=0, le=MAX_PERMISSION_CACHE_SECONDS
     )
 
-    # The sync engine (M02-5). The scheduler checks for due sources every
-    # `scheduler_tick_seconds`; a change batch is processed in one transaction and may hold at
-    # most `sync_batch_size` changes; an item over `max_item_bytes` is not stored (recorded
-    # `skipped`, reason `max_item_bytes`). `worker_concurrency` is the number of sync and reconcile
-    # handlers that run at once: each needs two pool connections, so it is at most
-    # `database_pool_max // 2` (the worker refuses to start otherwise).
+    # The sync engine (M02-5). The scheduler checks for due sources every `scheduler_tick_seconds`;
+    # a change batch is processed in one transaction and holds at most `sync_batch_size` changes;
+    # an item over `max_item_bytes` is not stored (`skipped`, reason `max_item_bytes`).
+    # `worker_concurrency` is the number of handlers of every kind that run at once; the worker has
+    # one more, for syncs only (M12-51). Each needs two pool connections, so the worker starts only
+    # if `worker_concurrency + 1` is at most `database_pool_max // 2` (so a pool of 4 or more).
     scheduler_tick_seconds: float = Field(default=15.0, ge=1, le=3600)
     sync_batch_size: int = Field(default=1000, ge=1, le=100_000)
     max_item_bytes: int = Field(default=DEFAULT_MAX_ITEM_BYTES, ge=1, le=MAX_MAX_ITEM_BYTES)

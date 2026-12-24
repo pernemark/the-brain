@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any
@@ -34,7 +34,6 @@ logger = logging.getLogger("brain.core.worker")
 class Config:
     connect: Connect
     handlers: Mapping[str, Handler]
-    kinds: Collection[str] | None
     lease_seconds: float
     heartbeat_seconds: float
     poll_seconds: float
