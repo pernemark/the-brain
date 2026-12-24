@@ -210,7 +210,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-44 | #530 | `connector/files` | M04-24, M10-10, M12-43 | - | a file share pass that leaves out part of the share is reported partial (added 2026-12-24 from M04-22's follow-ups; low priority; `docs/work/M12-44.md`) |
 | M12-45 | #534 | `connector/github` | M05-21 | - | the test of the retry time does not find it in a random source id (added 2026-12-24 from a red run; early; `docs/work/M12-45.md`) |
 | M12-46 | #542 | `core` | M12-18 | - | the architecture rule on deciding names sees them as attributes too (added 2026-12-24 from the PR #537 review; low priority; `docs/work/M12-46.md`) |
-| M12-47 | #548 | `connector/web` | M04-5 | yes | an exclude rule without a port covers every port (early; added 2026-12-24 from the M04 verification; `docs/work/M12-47.md`; **Implemented**, see below) |
+| M12-47 | #548 | `connector/web` | M04-5 | yes | an exclude rule without a port covers every port (early; added 2026-12-24 from the M04 verification; `docs/work/M12-47.md`) |
 | M12-48 | #549 | `connector/web` | M12-47 | yes | a page that now redirects to a refused address goes with the pass that sees it (added 2026-12-24 from the M04 verification; `docs/work/M12-48.md`) |
 | M12-49 | #550 | `connector/files` | M04-20, M12-43 | yes | an access list of revision 3 is read (added 2026-12-24 from the M04 verification; `docs/work/M12-49.md`) |
 | M12-50 | #551 | `operations` | M12-3 | yes | the gap report counts items whose permissions could not be read (added 2026-12-24 from the M04 verification; `docs/work/M12-50.md`) |
