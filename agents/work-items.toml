@@ -943,6 +943,13 @@ lane = "extraction"
 depends = ["M07-5"]
 title = "fix(extraction): a Word table that Docling cannot read is reported as lost"
 
+[[item]]
+key = "M07-12"
+issue = 539
+lane = "extraction"
+depends = ["M07-5", "M07-7", "M10-4"]
+title = "perf(extraction): decoding a stored document holds it once"
+
 # ---- M08 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1139,6 +1146,13 @@ issue = 522
 lane = "search"
 depends = ["M08-9", "M07-7"]
 title = "fix(search): a passage of a deck, document or workbook cites the place it stands"
+
+[[item]]
+key = "M08-22"
+issue = 541
+lane = "search"
+depends = ["M08-20"]
+title = "perf(search): code search asks Zoekt about fewer repositories in one request"
 
 # ---- M09 -------------------------------------------------------------------------------
 
@@ -1392,6 +1406,15 @@ lane = "api"
 depends = ["M10-3"]
 shared = ["src/brain/config.py"]
 title = "fix(api): slow search engines do not take every database connection of the read API"
+
+# Its way is chosen when M07-12's figures are there; the work file is written then.
+[[item]]
+key = "M10-14"
+issue = 540
+lane = "api"
+depends = ["M10-4", "M07-12"]
+security_critical = true
+title = "feat(api): read items over 1 MiB of stored text"
 
 # ---- M11 -------------------------------------------------------------------------------
 
@@ -1850,6 +1873,13 @@ issue = 534
 lane = "connector/github"
 depends = ["M05-21"]
 title = "test(connector/github): the retry time is not found in a random source id"
+
+[[item]]
+key = "M12-46"
+issue = 542
+lane = "core"
+depends = ["M12-18"]
+title = "test(core): the entry-point rule sees every deciding name as an attribute"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 

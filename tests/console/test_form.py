@@ -84,7 +84,7 @@ def test_a_new_source_with_one_credential(
     page.wait_text("Test passed: 12 collections found")
     assert operator.main_button() == "Switch on"
     press(operator)
-    page.wait_text("new-one is on. Next sync in 12 minutes.")
+    page.wait_text("new-one is on. Its first sync starts shortly.")
     assert operator.write_lines()[3:] == [f"POST {ONE}/test", f"POST {ONE}/enable"]
     assert operator.main_button() == "Back to the source"
     press(operator)
