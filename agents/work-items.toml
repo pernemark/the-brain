@@ -2023,6 +2023,16 @@ lane = "core"
 depends = ["M05-13"]
 title = "fix(core): a file over the caller's bound is no failure of the Git mirror"
 
+# No work file yet: it follows with a later pull request, after the list of lock holders (issue #590) and the
+# credential that is stored late (issue #589). Both sides of the connection together (docs/status.md, "Follow-ups").
+[[item]]
+key = "M12-57"
+issue = 575
+lane = "core"
+depends = ["M12-56"]
+security_critical = true
+title = "fix(core): the platform and the server notice a dead database connection within minutes"
+
 # Low priority.
 [[item]]
 key = "M12-60"
