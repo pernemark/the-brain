@@ -10,7 +10,7 @@ Manifests for every process of the image, for Zoekt and its indexer, and for Apa
 | `openshift/` | `base` without any user or group id; the DNS rule names `openshift-dns` |
 | `tools/` | the pod for the commands a person runs |
 
-**You bring** PostgreSQL 16 or later, an S3-compatible object store, OpenSearch with its security plugin and TLS, and, if
+**You bring** PostgreSQL 16 or later with `max_connections` of 150 or more ("Database connections"), an S3-compatible object store, OpenSearch with its security plugin and TLS, and, if
 wanted, an embeddings service. **You decide** the image and its registry, the hosts and addresses, the sizes, who may reach
 the API, the MCP server and the console, how callers are authenticated, the purge's retention window, and backups.
 
@@ -175,7 +175,8 @@ authentication: these rules are what keeps others out, so **the cluster's networ
 The order matters, and Kustomize has no hooks, so each step selects its objects by a label. `overlay` is your directory.
 
 1. By the administrator of the database, on **PostgreSQL 16 or later**: the database, the owner of the tables, the six roles
-   and the login users. Without them the second step of `migrate` ends with exit 3, and on an older server with exit 2.
+   and the login users; `max_connections` of 150 or more ("Database connections"). Without the roles and users the second
+   step of `migrate` ends with exit 3, and on an older server with exit 2.
 2. The namespace, the Secrets, the ConfigMaps, services, claims and network rules:
    ```bash
    kubectl create namespace brain && kubectl apply -n brain -f your-secrets.yaml
@@ -338,16 +339,20 @@ The base publishes nothing: the Ingress or Route is yours. In front of the MCP s
   with a well-formed but invalid token can hold up to 64 KiB for each connection until its body is there, and the server
   itself sets no time limit for it.
 
-An example for nginx. The figures are examples, the names reach nothing, and it was not run against this server:
+An example for nginx, run inside the cluster, in the namespace that you labelled for the ingress. The figures and the outer
+name are examples, and it was not run against this server:
 
 ```nginx
 limit_conn_zone $binary_remote_addr zone=per_client:10m;
 limit_conn_zone $server_name        zone=all_clients:1m;
 log_format brief '$remote_addr [$time_local] "$request_method $uri" $status $request_time';  # no query, header or body
+upstream brain_mcp { server mcp.brain.svc:8000; }    # the Service `mcp` in your namespace, here `brain`
 
 server {
     listen 443 ssl;
     server_name brain-mcp.example.org;
+    ssl_certificate     /etc/nginx/tls/fullchain.pem;    # yours
+    ssl_certificate_key /etc/nginx/tls/key.pem;
     access_log /var/log/nginx/mcp.log brief;
 
     limit_conn per_client 20;
@@ -361,7 +366,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_pass http://mcp:8000;
+        proxy_pass http://brain_mcp;
     }
 }
 ```
@@ -374,24 +379,30 @@ connections"): do not publish it.
 ## Database connections
 
 Each process has a pool of its own, of at most `BRAIN_DATABASE_POOL_MAX` connections (10; the pool opens 1 and grows under
-load). The most that all processes together can open with the settings of the base, while an upgrade rolls:
+load). The most that all processes together can open with the settings of the base, while an upgrade rolls (a pod that is ending
+is not counted by its Deployment, and keeps its pool until it has ended):
 
 | Process | Pods at once | Connections of each | Most |
 |---|---|---|---|
-| `api` | 3 (two replicas and one more) | 10, and 1 for each `/readyz` that runs | 33 |
-| `mcp` | 3 (two replicas and one more) | 10, and 1 for each `/readyz` that runs | 33 |
+| `api` | 4 (two new, and two old ones of which one or both are ending) | 10, and 1 for each `/readyz` that runs | 44 |
+| `mcp` | 4, as `api` | 10, and 1 for each `/readyz` that runs | 44 |
 | `worker` | 1 (`Recreate`) | 10 | 10 |
 | `console` | 1 (`Recreate`) | 10 | 10 |
 | `metrics` | 2 (one replica and one more) | 10 | 20 |
 | `purge` | 1 | 2 | 2 |
 | `content-check` | 1 | 1 | 1 |
-| **Together** | | | **109** |
+| **Together** | | | **131** |
 
-`max_connections` of PostgreSQL is 100 by default, and 3 of those are kept for superusers: **set it to 150 or more**, or lower
-`BRAIN_DATABASE_POOL_MAX` (in the ConfigMap `brain-api` for both servers; as many searches run at once in each as half of
-it). The figure does not hold the migration (1, while the worker is stopped), the operator pod (1 or 2 for most commands, up to
+`max_connections` of PostgreSQL is 100 by default, and 3 of those are kept for superusers: **set it to 150 or more**. Or lower
+`BRAIN_DATABASE_POOL_MAX` for both servers, in the ConfigMap `brain-api`: `"5"` brings the figure to 91, which leaves room for
+the operator pod's ordinary commands but not for `rebuild_index`, and lets 2 searches run at once in each pod; `"4"` brings it
+to 83. The figure does not hold the migration (1, while the worker is stopped), the operator pod (1 or 2 for most commands, up to
 10 for `rebuild_index`), your own clients, or more `/readyz` calls at once than the kubelet's one, which the ingress has to
 keep away. It is counted from the code, not measured.
+
+Without an update the base opens at most 77 (two pods of each server, one of `metrics`), which fits in the default. Over the
+limit PostgreSQL refuses the new connection: that run, job step or readiness check gets an error until connections are free,
+and nothing is lost.
 
 ## Volumes
 
@@ -434,7 +445,7 @@ keep away. It is counted from the code, not measured.
 - **API:** two replicas; the rate limits count for each replica.
 - **MCP server:** the pod of the API with another command: the same image, settings, Secrets, database role, probes and limits,
   no volume but `/tmp` and its secrets. Tools at `/mcp`, port 8000 of the Service `mcp`; no session and no session affinity; two
-  replicas, and the rate limits count for each, and apart from the API's. What the ingress in front of it must do is below.
+  replicas, and the rate limits count for each, and apart from the API's. What the ingress in front of it must do is above.
 - **Purge:** daily. Until `BRAIN_PURGE_RETENTION_SECONDS` is set in the ConfigMap `brain-purge` it refuses with
   `refused: no retention policy` and removes nothing, so its job shows as failed.
 - **Bucket check:** weekly. A refusal leaves a failed job (`docs/developer-commands.md`, "Checking the bucket").

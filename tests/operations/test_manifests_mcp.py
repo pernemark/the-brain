@@ -92,6 +92,15 @@ def test_in_compose_it_is_brain_but_for_command_port_and_profile() -> None:
     assert "profiles" not in brain
 
 
+def test_the_api_and_the_mcp_server_have_512_mib() -> None:
+    # Amendment point 8. As numbers: the comparisons above hold also if all three go back together.
+    assert COMPOSE["brain"]["mem_limit"] == COMPOSE["mcp"]["mem_limit"] == "512m"
+    found = pods(overlay("kubernetes"))
+    for name in ("api", "mcp"):
+        (only,) = pod_spec(found[name])["containers"]
+        assert only["resources"]["limits"]["memory"] == "512Mi", name
+
+
 def test_the_readme_shows_how_to_leave_it_out() -> None:
     assert "{op: replace, path: /spec/replicas, value: 0}" in README
     objects = copy.deepcopy(overlay("kubernetes"))
