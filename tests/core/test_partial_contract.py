@@ -67,17 +67,17 @@ def test_partial_is_exactly_a_bool(build: Any, value: object) -> None:
 
 
 @pytest.mark.parametrize("partial", [True, False])
-def test_the_checked_results_keep_the_flag(partial: bool) -> None:
+async def test_the_checked_results_keep_the_flag(partial: bool) -> None:
     batch = connector_rebuild.change_batch(a_batch(partial=partial))
-    discovery = connector_rebuild.discovery(a_discovery(partial=partial))
+    discovery = await connector_rebuild.discovery(a_discovery(partial=partial))
     assert (batch.partial, batch.batch.partial) == (partial, partial)
     assert (discovery.partial, discovery.discovery.partial) == (partial, partial)
 
 
 @pytest.mark.parametrize("partial", [True, False])
-def test_the_flag_survives_refused_entries(partial: bool) -> None:
+async def test_the_flag_survives_refused_entries(partial: bool) -> None:
     batch = connector_rebuild.change_batch(refusing_batch(partial=partial))
-    discovery = connector_rebuild.discovery(refusing_discovery(partial=partial))
+    discovery = await connector_rebuild.discovery(refusing_discovery(partial=partial))
     assert batch.refused
     assert discovery.refused_items
     assert batch.partial is partial
@@ -85,24 +85,24 @@ def test_the_flag_survives_refused_entries(partial: bool) -> None:
 
 
 @pytest.mark.parametrize("value", [1, "yes", None])
-def test_a_flag_altered_after_construction_is_a_violation(value: object) -> None:
+async def test_a_flag_altered_after_construction_is_a_violation(value: object) -> None:
     batch, discovery = a_batch(), a_discovery()
     object.__setattr__(batch, "partial", value)
     object.__setattr__(discovery, "partial", value)
     with pytest.raises(ContractViolation):
         connector_rebuild.change_batch(batch)
     with pytest.raises(ContractViolation):
-        connector_rebuild.discovery(discovery)
+        await connector_rebuild.discovery(discovery)
 
 
-def test_a_deleted_flag_is_refused_not_read_from_the_class_default() -> None:
+async def test_a_deleted_flag_is_refused_not_read_from_the_class_default() -> None:
     batch, discovery = a_batch(partial=True), a_discovery(partial=True)
     object.__delattr__(batch, "partial")
     object.__delattr__(discovery, "partial")
     with pytest.raises(ContractViolation):
         connector_rebuild.change_batch(batch)
     with pytest.raises(ContractViolation):
-        connector_rebuild.discovery(discovery)
+        await connector_rebuild.discovery(discovery)
 
 
 # --- criterion 3: the kit ------------------------------------------------------------------------

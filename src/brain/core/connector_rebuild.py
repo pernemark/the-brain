@@ -25,7 +25,9 @@ result is ever put in the message.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import Callable, Iterator
+from time import monotonic
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -58,6 +60,7 @@ from brain.core.connector_values import (
     ItemRef,
 )
 
+TURN_SECONDS = 0.05  # how long the check of a listing goes on before it gives the loop a turn
 FORGED_HASH = "fetch returned a content hash that is not the content's"
 
 
@@ -120,28 +123,45 @@ def _change_batch(batch: ChangeBatch) -> CheckedBatch:
     return CheckedBatch(rebuilt, entries)
 
 
-def _discovery(discovery: Discovery) -> CheckedDiscovery:
-    collections = [
-        collection_entry(c)
-        for c in _each(discovery.collections, DiscoveredCollection, "collections")
-    ]
+def _due() -> float:
+    """When the event loop is due its next turn, counted from now."""
+    return monotonic() + TURN_SECONDS
+
+
+def _discovery(discovery: Discovery) -> Iterator[CheckedDiscovery | None]:
+    """None wherever the event loop is due a turn, then the checked listing, once.
+
+    What the listing holds is taken before the first turn: the two lists and ``partial``. Its values
+    are read one by one, each once and in one go (``brain.core.connector_rebuild_entries``).
+    """
+    due = _due()
+    given_collections = _each(discovery.collections, DiscoveredCollection, "collections")
+    given_items = _each(discovery.items, DiscoveredItem, "items")
+    partial = field_values(discovery, Discovery)["partial"]  # never the class default
+    collections: list[DiscoveredCollection | RefusedCollection] = []
+    for collection in given_collections:
+        if monotonic() >= due:
+            yield None
+            due = _due()  # what others did in the turn is no work of this check
+        collections.append(collection_entry(collection))
     valid_collections = tuple(c for c in collections if type(c) is DiscoveredCollection)
     known = frozenset(c.external_id for c in valid_collections)
     refused_ids = frozenset(
         c.external_id for c in collections if type(c) is RefusedCollection and c.external_id
     )
-    items = [
-        item_entry(item, known, refused_ids)
-        for item in _each(discovery.items, DiscoveredItem, "items")
-    ]
+    items: list[DiscoveredItem | RefusedItem] = []
+    for item in given_items:
+        if monotonic() >= due:
+            yield None
+            due = _due()
+        items.append(item_entry(item, known, refused_ids))
     refused_items = tuple(item for item in items if type(item) is RefusedItem)
     ids = [item.ref.external_id for item in items if type(item) is DiscoveredItem]
     ids += [item.external_id for item in refused_items if item.external_id is not None]
     if len(ids) != len(set(ids)):
         raise InvalidValue("an item is discovered twice")
-    partial = field_values(discovery, Discovery)["partial"]
     valid = tuple(i for i in items if type(i) is DiscoveredItem)
-    return CheckedDiscovery(
+    yield CheckedDiscovery(
         Discovery(valid_collections, valid, partial=partial),  # type: ignore[arg-type]
         refused_items,
         tuple(c for c in collections if type(c) is RefusedCollection),
@@ -168,9 +188,26 @@ def change_batch(batch: ChangeBatch) -> CheckedBatch:
     return _rebuilt(lambda: _change_batch(batch), "changes returned an invalid batch")
 
 
-def discovery(result: Discovery) -> CheckedDiscovery:
-    """Every collection, item and item ref built again, each entry checked on its own."""
-    return _rebuilt(lambda: _discovery(result), "discover returned an invalid discovery")
+async def discovery(result: Discovery) -> CheckedDiscovery:
+    """Every collection, item and item ref built again, each entry checked on its own.
+
+    A listing can be as long as its source, so between two entries the event loop gets a turn as
+    soon as :data:`TURN_SECONDS` have gone: heartbeats and other jobs go on
+    (``docs/work/M12-69.md``). Each piece of work between two turns runs inside the guard, and the
+    turn outside it, so a cancellation that arrives there ends the check as a cancellation. Nothing
+    is handed on before the last entry is checked.
+
+    A connector must not alter a value after returning it. One that does so in a turn gets nothing
+    past a rule, but the lists are of one moment and the values in them are not, so the listing can
+    be a mixture of before and after.
+    """
+    steps = _discovery(result)
+    checked: CheckedDiscovery | None = None
+    while checked is None:
+        checked = _rebuilt(lambda: next(steps), "discover returned an invalid discovery")
+        if checked is None:
+            await asyncio.sleep(0)
+    return checked
 
 
 def fetched(item: FetchedItem) -> FetchedItem:

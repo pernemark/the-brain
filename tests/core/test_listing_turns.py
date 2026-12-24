@@ -7,7 +7,7 @@ Synthetic data only. Where turns are counted or placed the clock is the test's o
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -307,6 +307,12 @@ async def test_refused_text_refuses_its_entry_only(
     assert TURN not in still
 
 
+def drive(work: Coroutine[Any, Any, object], log: list[str]) -> None:
+    while True:
+        work.send(None)
+        log.append(TURN)
+
+
 @POSITIONS
 @pytest.mark.parametrize("make", [KeyboardInterrupt, SystemExit, asyncio.CancelledError])
 def test_an_exit_or_a_cancellation_passes_as_the_same_object(
@@ -316,12 +322,11 @@ def test_an_exit_or_a_cancellation_passes_as_the_same_object(
     error = make()
     log: list[str] = []
     work = check(eight(raising(lambda: error), at, log, clock))
-    for _ in range(at // 2):  # the turns before it
-        work.send(None)
     with pytest.raises(make) as info:
-        work.send(None)
+        drive(work, log)
     assert info.value is error
-    assert len(log) == at + 1
+    assert log.count(TURN) == at // 2
+    assert log[-1] == f"i{at}"
 
 
 # --- criterion 5: altered during a turn -----------------------------------------------------------

@@ -28,8 +28,8 @@ from tests.core.listing_support import when_read
 
 pytestmark = pytest.mark.anyio
 
-ITEM_SECONDS = 0.02  # a turn is due after every third item
-ITEMS = 500
+ITEM_SECONDS = 0.05  # so a turn is due after every item
+ITEMS = 200
 LEASE = 5.0  # the check takes at least twice as long
 BEAT = 1.0  # beside the check a beat takes some eight turns of the loop, about half a second
 BOUND = 120.0
@@ -192,7 +192,7 @@ async def test_a_check_longer_than_the_lease_ends_in_the_first_attempt(engine_ur
         assert connector.reads[-1] + ITEM_SECONDS - connector.reads[0] >= 2 * LEASE  # the check
         found = await written(rig)
         assert found == await written(twin)
-        assert ended(found) == [("sync", "succeeded"), ("reconcile", "succeeded")]
+        assert ended(found) == [("backfill", "succeeded"), ("reconcile", "succeeded")]
         assert len(found["assets"]) == ITEMS + 1
         assert (await rig.asset("gone"))[2] is True
         assert await rig.sees("changed")
@@ -219,11 +219,11 @@ async def test_a_worker_cancelled_during_the_check_stops_and_writes_nothing(
 ) -> None:
     """Mutations: no turn; a thread that goes on with the check."""
     async with slow_rig(engine_url) as (rig, connector):
-        await filled(rig, 200)
+        await filled(rig, ITEMS)
         before = await written(rig)
         reconcile, _, task = await under_check(rig, connector)
         at = len(connector.reads)
-        assert at < 200
+        assert at < ITEMS
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -245,13 +245,13 @@ async def test_a_worker_cancelled_during_the_check_stops_and_writes_nothing(
 
 async def test_a_worker_told_to_stop_during_the_check_ends_the_job_first(engine_url: str) -> None:
     async with slow_rig(engine_url) as (rig, connector):
-        await filled(rig, 50)
+        await filled(rig, 30)
         reconcile, stop, task = await under_check(rig, connector)
-        assert len(connector.reads) < 50
+        assert len(connector.reads) < 30
         stop.set()
         late = await enqueue(rig, "sync", {"source_id": str(rig.source_id)})
         await asyncio.wait_for(task, BOUND)
-        assert len(connector.reads) == 50
+        assert len(connector.reads) == 30
         assert (await job_of(rig, reconcile)).state == "succeeded"
         assert (await job_of(rig, late)).state == "queued"
         assert (await rig.asset("gone"))[2] is True
