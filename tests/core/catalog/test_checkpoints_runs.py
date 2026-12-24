@@ -167,12 +167,12 @@ async def test_a_run_of_an_unknown_source_is_refused(aconn: AConn) -> None:
         await runs.start(aconn, UUID(int=1), "backfill", NOW, job_key="k", job_attempt=1)
 
 
-async def test_list_enabled_holds_only_enabled_sources(aconn: AConn) -> None:
+async def test_list_scheduled_holds_only_enabled_sources(aconn: AConn) -> None:
     on = await sources.upsert(aconn, name="en-on-" + str(NOW.timestamp()), connector_type="fake")
     off = await sources.upsert(
         aconn, name="en-off-" + str(NOW.timestamp()), connector_type="fake", enabled=False
     )
-    ids = {s.id for s in await sources.list_enabled(aconn)}
+    ids = {s.id for s in await sources.list_scheduled(aconn)}
     assert on.id in ids
     assert off.id not in ids
 

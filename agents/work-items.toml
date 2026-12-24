@@ -858,6 +858,8 @@ lane = "extraction"
 # PDF waits for the owner (layout models), so it is out (docs/work/M07-5.md, M07-5 prepare).
 depends = ["M07-2", "M07-3", "M07-8"]
 shared = ["pyproject.toml", "uv.lock", "Dockerfile", "compose.yaml", "docs/developer-commands.md"]
+# Rule (c): it parses untrusted files with libraries that read XML themselves (docs/work/M07-5.md, amendment).
+security_critical = true
 title = "feat(extraction): Docling extractor for Office documents, slides and sheets with anchors"
 
 [[item]]
