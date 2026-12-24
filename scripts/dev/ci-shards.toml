@@ -154,6 +154,7 @@ ignore = [
   "tests/extraction/test_docling_cells.py",
   "tests/extraction/test_docling_extractor.py",
   "tests/extraction/test_docling_lock.py",
+  "tests/extraction/test_docling_lost_tables.py",
   "tests/extraction/test_docling_wire.py",
   "tests/extraction/test_adapter_runtime.py",
 ]
@@ -193,6 +194,7 @@ paths = [
   "tests/extraction/test_docling_cells.py",
   "tests/extraction/test_docling_extractor.py",
   "tests/extraction/test_docling_lock.py",
+  "tests/extraction/test_docling_lost_tables.py",
   "tests/extraction/test_docling_wire.py",
   "tests/extraction/test_adapter_runtime.py",
   "tests/search/test_code_search_hidden_content.py",
