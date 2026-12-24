@@ -291,7 +291,7 @@ async def test_a_text_never_changes_the_restriction(code: CodeWorld, text: str) 
     await code.find(text, source, transport=tapped)
     (sent,) = tapped.of("/api/search")
     query = sent.request["Q"]
-    head, tail = "type:filename ", f" case:auto r:^({name})$ (branch:{snapshot})"
+    head, tail = f"r:^({name})$ (type:filename ", f" case:auto (branch:{snapshot}))"
     assert query.startswith(head)
     assert query.endswith(tail)
     atom = query.removeprefix(head).removesuffix(tail)
