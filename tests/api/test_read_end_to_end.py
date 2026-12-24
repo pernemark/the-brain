@@ -20,6 +20,7 @@ from uuid import UUID, uuid4
 import pptx
 import pytest
 from docx import Document as new_docx
+from docx.oxml.ns import qn
 
 from brain.config import Settings
 from brain.connectors.github import git_path_policy as paths
@@ -45,14 +46,14 @@ from tests.api.read_support import Reads, pool_settings, reads_app
 from tests.connectors.github.git_support import git  # noqa: F401
 from tests.connectors.github.org_engine_support import org_rig
 from tests.connectors.github.org_fake import ALPHA
-from tests.core.conftest import S3Env, s3_env
+from tests.core.conftest import S3Env
 from tests.extraction import docling_inputs, tika_inputs
 from tests.extraction.job_support import job
 from tests.search.combined_support import Both
 from tests.search.conftest import both, world, zoekt
 from tests.search.support import ALICE
 
-__all__ = ["both", "s3_env", "world", "zoekt"]
+__all__ = ["both", "world", "zoekt"]
 pytestmark = pytest.mark.anyio
 
 COLLABORATOR = "github:user/github.com/7"  # of the synthetic organisation
@@ -232,12 +233,17 @@ def deck(last: str, notes: str) -> bytes:
     return out.getvalue()
 
 
-def word(last: str) -> bytes:
+def word(last: str, *, lost_table: bool = False) -> bytes:
+    """Words before the first heading, then two sections; with ``lost_table`` a table in the last
+    that cannot be read."""
     made = new_docx()
     made.add_paragraph("Opening words.")
     for title, body in (("Orchards", "Apples grow in rows."), ("Cellars", last)):
         made.add_heading(title, 1)
         made.add_paragraph(body)
+    if lost_table:
+        cell = made.add_table(rows=2, cols=2).rows[0].cells[0]._tc.get_or_add_tcPr()
+        cell.append(cell.makeelement(qn("w:gridSpan"), {qn("w:val"): "x"}))
     out = io.BytesIO()
     made.save(out)
     return out.getvalue()
@@ -302,6 +308,22 @@ async def test_a_word_file_is_read_in_its_last_section(library: Library) -> None
     await one(library, wire.DOCX, word("Cellars keep the zwetschge."))
     async with library.running():
         await reads_what_it_cites(library, "zwetschge", "section=2")
+
+
+async def test_a_table_lost_in_a_word_file_is_named(library: Library) -> None:
+    """Criterion 7."""
+    source = await one(library, wire.DOCX, word("Cellars stay dark.", lost_table=True))
+    rows = await library.world.rows("SELECT id FROM assets WHERE source_id = %s", source)
+    lost = [{"anchor": "section=2", "reason": "unsupported"}]
+    async with library.running():
+        for params, missing in (
+            ({}, lost),
+            ({"range": "section=2"}, lost),
+            ({"range": "section=1"}, []),
+        ):
+            body = checked(await library._get(f"/read/{rows[0][0]}", dict(params)))
+            assert (body["status"], body["missing"]) == ("ok", missing)
+        assert "Cellars stay dark." in (await library.read(str(rows[0][0])))["content"]
 
 
 async def test_a_workbook_is_read_on_its_last_sheet(library: Library) -> None:

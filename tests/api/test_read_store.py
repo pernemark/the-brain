@@ -37,11 +37,10 @@ from tests.api.item_support import (
 )
 from tests.api.read_support import NOT_FOUND_BODY, Reads, pool_settings, reads_app
 from tests.api.run_support import UNAVAILABLE_BODY, raw
-from tests.core.conftest import S3Env, s3_env
+from tests.core.conftest import S3Env
 from tests.core.content_store_support import provider
 from tests.extraction.adapter_support import Turns
 
-__all__ = ["s3_env"]  # the fixture: a bucket of this session on the real store
 pytestmark = pytest.mark.anyio
 
 MARGIN = 3.0  # seconds a loaded machine may take beyond a wait

@@ -37,10 +37,9 @@ from tests.api.item_support import (
 )
 from tests.api.read_support import INVALID_REQUEST_BODY, NOT_FOUND_BODY
 from tests.api.run_support import new_service, raw
-from tests.core.conftest import S3Env, s3_env
+from tests.core.conftest import S3Env
 from tests.core.content_store_support import provider
 
-__all__ = ["s3_env"]  # the fixture: a bucket of this session on the real store
 pytestmark = pytest.mark.anyio
 
 NEVER = UUID("00000000-0000-4000-8000-00000000dead")
