@@ -41,6 +41,9 @@ recorded in the catalog for this source, so a connector can find what it no long
 resolve an external id to a path. It works only inside the connector call, raises
 :class:`KnownItemsUnavailable` when it cannot answer, and a connector never constructs it
 (architecture rule ``known-construct``).
+``docs/work/M04-27.md``: :attr:`KnownItem.evidence_digest` is :func:`evidence_digest` of the
+principals the catalog holds as granting the item, ``None`` when it grants nothing, so a connector
+can tell that they are not the ones it reads now. It decides no access and is never logged.
 
 Local roots (``docs/work/M04-16.md``): ``source.local_roots`` (:class:`LocalRoots`) is the
 operator's list of local directories (``BRAIN_LOCAL_ROOTS``), carried on every ``Source``. A
@@ -90,6 +93,7 @@ from brain.core.connector_known import (
     MAX_KNOWN_PAGE,
     KnownItem,
     KnownItems,
+    evidence_digest,
 )
 from brain.core.connector_protocol import Connector, ConnectorFactory
 from brain.core.connector_registry import CheckedConnector, Registry, get, register
@@ -209,6 +213,7 @@ __all__ = [
     "TreeChange",
     "TreeEntry",
     "check_namespaces",
+    "evidence_digest",
     "get",
     "no_local_roots",
     "parse_principal",

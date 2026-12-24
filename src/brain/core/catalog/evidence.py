@@ -32,6 +32,7 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
+from brain.core.connector_known import evidence_digest
 from brain.core.exact_types import is_exactly
 from brain.core.principals import RESERVED_NAMESPACES, InvalidPrincipal, parse_principal
 from brain.core.utc_times import to_utc
@@ -159,6 +160,22 @@ async def current_of_source(
         (source_id,),
     )
     return {UUID(str(row[0])): CurrentEvidence(row[1], row[2]) for row in await cursor.fetchall()}
+
+
+async def granting_digests(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, asset_ids: list[UUID]
+) -> dict[UUID, str]:
+    """The digest of the principals of the current evidence, for those of the source's
+    ``asset_ids`` whose current evidence is ``known`` with at least one principal
+    (``docs/work/M04-27.md``). The principals themselves do not leave this function.
+    """
+    cursor = await conn.execute(
+        "SELECT a.id, e.principals FROM assets a "
+        "JOIN permission_evidence e ON e.id = a.current_evidence_id AND e.asset_id = a.id "
+        "WHERE a.source_id = %s AND a.id = ANY(%s) AND e.status = 'known'",
+        (source_id, asset_ids),
+    )
+    return {row[0]: evidence_digest(row[1]) for row in await cursor.fetchall() if row[1]}
 
 
 async def is_error(conn: psycopg.AsyncConnection[Any], evidence_id: UUID) -> bool:
