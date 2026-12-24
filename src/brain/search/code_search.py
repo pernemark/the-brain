@@ -2,13 +2,13 @@
 
 Zoekt offers, the catalog decides. Zoekt knows no permissions, and what it reads decides its time,
 its budget of candidates and its errors. So it is asked only about repositories the caller may read
-in full: every file of the snapshot it serves is looked up in the manifest and passes
-``verify_hits`` first, and one that does not keeps the whole repository out. Zoekt first answers
-with names only. Its candidates are mapped by the same manifests and verified again, now at the
-revision archived, so a file changed since then is never shown, and only for a file that passes is
-Zoekt asked for the matching lines. The verified candidates are ranked by
-``code_rank_calc``, never in Zoekt's order, and lines are asked for in that order
-(``docs/work/M08-6.md`` 4, 5). The path, title and link of a result are the catalog's; only
+in full: every file of the snapshot it serves is looked up in the manifest, and one that
+``whole_sets`` does not find visible keeps the whole repository out. That only chooses whom Zoekt is
+asked about. Zoekt first answers with names only. Its candidates are mapped by the manifest of the
+same snapshot and pass ``verify_hits`` at the revision archived, so a file changed since then is
+never shown, and only for a file that passes is Zoekt asked for the matching lines. The verified
+candidates are ranked by ``code_rank_calc``, never in Zoekt's order, and lines are asked for in that
+order (``docs/work/M08-6.md`` 4, 5). The path, title and link of a result are the catalog's; only
 the text of those lines is Zoekt's, and it is that of the revision named.
 
 Nothing here logs. Errors are ``ValueError`` for a bad limit, the fixed-text errors of
@@ -27,14 +27,15 @@ import psycopg
 
 from brain.core.principals import Subject
 from brain.permissions.decision_cache import DecisionCache
-from brain.permissions.hit_verification import MAX_HITS, Hit, Verified, verify_hits
+from brain.permissions.hit_verification import Hit, Verified, verify_hits
 from brain.permissions.index_terms_policy import query_filter
 from brain.permissions.permission_policy import Freshness
 from brain.permissions.scope_policy import EffectiveScope
+from brain.permissions.set_visibility import whole_sets
 from brain.permissions.views import VisibleAsset
 from brain.search import code_manifest as manifest
 from brain.search import zoekt_query_policy as query
-from brain.search.code_manifest import Row, SnapshotKey
+from brain.search.code_manifest import SnapshotKey
 from brain.search.code_rank_calc import rank_key
 from brain.search.code_results import CodeHit, CodeLines, CodeResults
 from brain.search.zoekt_answer_calc import FileMatch
@@ -129,30 +130,24 @@ def _keys(served: Served, sources: frozenset[str]) -> dict[str, SnapshotKey]:
 
 async def _readable(
     caller: _Caller, served: Served, sources: frozenset[str]
-) -> dict[str, tuple[str, Mapping[str, Row]]]:
-    """By name, the served repositories the caller may read in full, each with its snapshot and
-    files.
+) -> dict[str, SnapshotKey]:
+    """By name, the served repositories the caller may read in full, each at its snapshot.
 
     A file is readable when its asset may be seen at its *current* revision, whichever was
     archived: an older revision is visible exactly when its asset is. A manifest that lost a row
     does not name every file of the shard, so nobody may read that shard."""
     keys = _keys(served, sources)
-    manifests = await manifest.served(caller.conn, list(keys.values()))
-    unread = {key: held.files for key, held in manifests.items()}
-    hits = [
-        Hit(row.asset_id, row.current, key)
-        for key, held in manifests.items()
-        for row in held.rows.values()
-        if row.current is not None
-    ]
-    for first in range(0, len(hits), MAX_HITS):
-        for hit in (await caller.verified(hits[first : first + MAX_HITS])).hits:
-            unread[hit.payload] -= 1
-    return {
-        name: (key.snapshot, manifests[key].rows)
-        for name, key in keys.items()
-        if unread.get(key) == 0
-    }
+    manifests = await manifest.complete(caller.conn, list(keys.values()))
+    named = [(name, key) for name, key in keys.items() if key in manifests]
+    whole = await whole_sets(
+        caller.conn,
+        caller.subject,
+        caller.scope,
+        [manifests[key] for _, key in named],
+        freshness=caller.freshness,
+        clock=caller.clock,
+    )
+    return {name: key for index, (name, key) in enumerate(named) if index in whole}
 
 
 async def _candidates(
@@ -165,12 +160,17 @@ async def _candidates(
     readable = await _readable(caller, await client.served(names), sources)
     if not readable:
         return []
-    asked = {name: snapshot for name, (snapshot, _) in readable.items()}
+    asked = {name: key.snapshot for name, key in readable.items()}
+    offered = [
+        (readable[match.repository], match)
+        for match in await client.candidates(text, asked)
+        if asked.get(match.repository) == match.version
+    ]
+    rows = await manifest.rows(caller.conn, [(key, match.name) for key, match in offered])
     hits: dict[UUID, Hit[FileMatch]] = {}
-    for match in await client.candidates(text, asked):
-        snapshot, rows = readable.get(match.repository, ("", {}))
-        row = rows.get(match.name)
-        if row is not None and match.version == snapshot:
+    for key, match in offered:
+        row = rows.get((key, match.name))
+        if row is not None:
             hits.setdefault(row.asset_id, Hit(row.asset_id, row.archived, match))
     return list(hits.values())
 

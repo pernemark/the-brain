@@ -8,7 +8,7 @@ one short transaction of its own.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
@@ -69,16 +69,26 @@ _RETAIN = (
     "WHERE source_id = %(source)s AND repo_key = %(repo)s "
     "ORDER BY created_at DESC, snapshot LIMIT %(kept)s)"
 )
-_SERVED = (
-    "SELECT k.source_id, k.repo_key, k.snapshot, s.files, f.path, f.asset_id, f.revision_id, "
-    "a.current_revision_id "
+_ARCHIVED = (
+    "SELECT k.source_id, k.repo_key, k.snapshot, s.files, array_agg(f.path), array_agg(f.asset_id) "
     "FROM unnest(%s::uuid[], %s::text[], %s::char(64)[]) AS k (source_id, repo_key, snapshot) "
     "JOIN code_index_snapshots s ON s.source_id = k.source_id AND s.repo_key = k.repo_key "
     "AND s.snapshot = k.snapshot "
     "JOIN code_index_files f ON f.source_id = k.source_id AND f.repo_key = k.repo_key "
     "AND f.snapshot = k.snapshot "
+    "GROUP BY k.source_id, k.repo_key, k.snapshot, s.files"
+)
+_NAMED = (
+    "SELECT k.source_id, k.repo_key, k.snapshot, k.path, f.asset_id, f.revision_id, "
+    "a.current_revision_id "
+    "FROM unnest(%s::uuid[], %s::text[], %s::char(64)[], %s::text[]) "
+    "AS k (source_id, repo_key, snapshot, path) "
+    "JOIN code_index_files f ON f.source_id = k.source_id AND f.repo_key = k.repo_key "
+    "AND f.snapshot = k.snapshot AND f.path = k.path "
     "JOIN assets a ON a.id = f.asset_id"
 )
+# Paths that one read asks for (M08-16 decision 6).
+MAX_PATHS: Final = 500
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -100,18 +110,6 @@ class Row:
     asset_id: UUID
     archived: UUID
     current: UUID | None
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class Manifest:
-    """What the archive of a snapshot held: each path that still has a row, and the number of
-    files archived."""
-
-    files: int
-    rows: dict[str, Row]
-
-    def __repr__(self) -> str:
-        return "<Manifest>"
 
 
 async def repositories(conn: Conn, source_id: UUID) -> set[str]:
@@ -200,23 +198,53 @@ async def forget(conn: Conn, source_id: UUID, repo_key: str) -> None:
     )
 
 
-async def served(conn: Conn, keys: Sequence[SnapshotKey]) -> dict[SnapshotKey, Manifest]:
-    """The manifests of exactly these snapshots, by path as the archive names it. One that does
-    not exist, or lost every row, is left out. Reads on the given connection only."""
-    if not keys:
-        return {}
-    columns = (
+def _columns(keys: Sequence[SnapshotKey]) -> tuple[list[UUID], list[str], list[str]]:
+    return (
         [key.source_id for key in keys],
         [key.repo_key for key in keys],
         [key.snapshot for key in keys],
     )
-    cursor = await conn.execute(_SERVED.encode(), columns)
-    found: dict[SnapshotKey, Manifest] = {}
-    async for source_id, repo_key, snapshot, files, path, asset_id, archived, now in cursor:
-        key = SnapshotKey(UUID(str(source_id)), repo_key, snapshot)
-        manifest = found.setdefault(key, Manifest(files, {}))
-        name = items.name_of(path)
-        if name is not None:
-            current = None if now is None else UUID(str(now))
-            manifest.rows[name] = Row(UUID(str(asset_id)), UUID(str(archived)), current)
+
+
+async def complete(conn: Conn, keys: Sequence[SnapshotKey]) -> dict[SnapshotKey, list[UUID]]:
+    """Of these snapshots, those whose manifest still names every file archived, each with the
+    assets of its files. One that does not exist, lost a row or has a path without an archive name
+    is left out: its shard may hold a file that nothing names. Reads on the given connection
+    only."""
+    if not keys:
+        return {}
+    cursor = await conn.execute(_ARCHIVED.encode(), _columns(keys), prepare=False)
+    found: dict[SnapshotKey, list[UUID]] = {}
+    async for source_id, repo_key, snapshot, files, paths, assets in cursor:
+        if len(paths) == files and all(items.name_of(path) is not None for path in paths):
+            found[SnapshotKey(source_id, repo_key, snapshot)] = assets
+    return found
+
+
+def _escaped(name: str) -> str | None:
+    """``E`` of the path whose archive name is ``name``, or ``None`` when no path has it. A name
+    that is not Unicode text (JSON can hold a lone surrogate) is one: the error, which holds the
+    name, ends here."""
+    try:
+        path = name.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return items.escape(path)
+
+
+async def rows(
+    conn: Conn, named: Iterable[tuple[SnapshotKey, str]]
+) -> dict[tuple[SnapshotKey, str], Row]:
+    """The files with these archive names in these snapshots, at most :data:`MAX_PATHS` a read. A
+    name without a row is left out. Reads on the given connection only."""
+    asked = {(key, path): name for key, name in named if (path := _escaped(name)) is not None}
+    wanted = list(asked)
+    found: dict[tuple[SnapshotKey, str], Row] = {}
+    for first in range(0, len(wanted), MAX_PATHS):
+        piece = wanted[first : first + MAX_PATHS]
+        columns = (*_columns([key for key, _ in piece]), [path for _, path in piece])
+        cursor = await conn.execute(_NAMED.encode(), columns, prepare=False)
+        async for source_id, repo_key, snapshot, path, asset_id, archived, current in cursor:
+            key = SnapshotKey(source_id, repo_key, snapshot)
+            found[key, asked[key, path]] = Row(asset_id, archived, current)
     return found

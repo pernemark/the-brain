@@ -1422,13 +1422,22 @@ lane = "operations"
 # M12-13: a purge never races a sync of a retired collection (docs/work/M12-5.md).
 # Prepare 2026-12-23 (docs/work/M12-6.md): rule (a), it writes decision facts of retired items
 # (docs/work/M12-12.md, decision 6). M05-9: the mirror key listing. M13-4: `removed_at`. M12-4: the
-# document sweep. M07-10: its repair of lost results.
+# document sweep. M07-10: its repair of lost results. M12-29: the blob part, split off 2026-12-24.
 depends = [
-  "M12-5", "M12-13", "M08-3", "M05-7", "M08-5", "M05-9", "M13-4", "M12-4", "M07-10",
+  "M12-29", "M12-5", "M12-13", "M08-3", "M05-7", "M08-5", "M05-9", "M13-4", "M12-4", "M07-10",
 ]
 security_critical = true
-shared = ["src/brain/config.py", "migrations/"]
+shared = ["src/brain/config.py"]
 title = "feat(operations): purge of deleted and retired content under a retention policy"
+
+# Split off M12-6 on 2026-12-24 (its decision 9). Not flagged: it writes no fact of the decision.
+[[item]]
+key = "M12-29"
+issue = 481
+lane = "core"
+depends = ["M07-10"]
+shared = ["migrations/"]
+title = "feat(core): purge of blobs nothing refers to, safe beside a put"
 
 [[item]]
 key = "M12-7"
@@ -1630,6 +1639,15 @@ issue = 452
 lane = "core"
 depends = ["M12-25"]
 title = "fix(core): one unreadable source row does not stop the scheduler"
+
+# From the PR #469 Security review, note. Rule (a): it decides which evidence is current.
+[[item]]
+key = "M12-28"
+issue = 477
+lane = "core"
+depends = ["M12-26"]
+security_critical = true
+title = "fix(core): a clock that steps back does not keep an earlier grant over a newer read"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
