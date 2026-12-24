@@ -66,9 +66,9 @@ SHAPES: dict[str, Callable[[int], str]] = {
     "tags-closed": lambda n: "<a href=x>&#38;" * (n // 15),
     "numeric-link-openers": lambda n: "](&#32;" * (n // 7),
     "numeric-definitions": lambda n: "[a]: &#38;x\n" * (n // 12),
-    "numeric-unquoted": lambda n: "<a href=p&#32;" * (n // 13),
-    "numeric-unquoted-run": lambda n: "<a " + "href=p&#32;q " * (n // 13),
-    "numeric-unquoted-value": lambda n: "<a href=p" + "&#32;" * (n // 5),
+    "numeric-unquoted": lambda n: "<a href=p&#32;" * (n // 14),
+    "numeric-unquoted-run": lambda n: "<a " + "href=p&#32;q " * (n // 13 - 1),
+    "numeric-unquoted-value": lambda n: "<a href=p" + "&#32;" * (n // 5 - 2),
 }
 MAX_RATIO = 25.0
 

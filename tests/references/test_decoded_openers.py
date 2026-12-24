@@ -16,7 +16,7 @@ from tests.references.support import parse_text, targets
         ("[x](a&#93;(b)", ["rel:a"]),
         ("https://e.org/a&#93;(b) z", ["url:https://e.org/a"]),
         ('[x](https://h.test/?href&#61;"y")', ["url:https://h.test/?href="]),
-        ("https://h.test/a?&#104;ref='y' z", ["url:https://h.test/a?href="]),
+        ("https://h.test/a?&#104;ref='y' z", ["url:https://h.test/a?href='y"]),
         # The "href=" is in the text itself: as before.
         ('[x](q&#32;href="y")', ["rel:q", "rel:y"]),
     ],
