@@ -38,6 +38,9 @@ there, and the secrets in `BRAIN_SECRETS_DIR` still work.
   current configuration holds them. No symlink in the directory is followed.
 - The files are not encrypted by the platform; the volume's encryption is the deployment's. Deleting one does not erase the
   medium: revoke a credential by rotating it at its source.
+- **Backup and restore.** Back up the database and this directory together, and restore them together. If you cannot, restore the
+  database, and enter every credential again before you switch a source on. An older database beside a newer directory pairs an old
+  approved address with a newer credential of the same field, and the next sync sends that credential to the old address.
 
 ## Operator token (M13-3)
 
@@ -1209,6 +1212,11 @@ The console process ("Operator console", above) serves these routes: `create_ope
   meanwhile (409 `credential_entry_off`). Restarting the console ends it ("A store that hangs at a stop", above). If the connection dies
   in that moment, or the volume is a network file system, a file can appear after a removal; nothing can read it, and repeating the
   `DELETE` removes it.
+- **A database session that is lost while a credential is written** (M12-62) does not free the source for a change in the console: an
+  edit and an approval of it are 503 until the store has ended; `disable`, `DELETE`, a sync and the reads work. A store whose session
+  was lost before the file was put in place stores nothing and is 409 `credential_entry_off`: store the credential again. The command
+  below and another console process do not know of the store. So do not change and approve a source with the command while a store of
+  its credential hangs: the credential typed for the old address could then be stored for the new one, and the next sync sends it there.
 - **A changed source and its credential.** Storing a credential removes an approval that is for other settings, also when the store
   then fails: approve again. A running job, or a test, that started before the change keeps the old address and reads the file when
   it needs it, so it can send the new credential to the old address. If you do not trust the old address, wait until the run has ended.
@@ -1527,7 +1535,8 @@ docker compose down -v                           # stop and delete the stack's d
     console starts and answers 403. `source-credentials-init` gives the volume below to `${BRAIN_UID}:0` with
     mode 2770 and exits 1 when the mount point is a link or not a directory, and then neither `console` nor `worker` starts.
   - **The volume `source-credentials`** (`/data/source-credentials`, `BRAIN_SOURCE_SECRETS_DIR`) holds the credentials typed in the console: read-write in
-    `console`, read-only in `worker`, in no other service. They are not encrypted, and `docker compose down -v` deletes them.
+    `console`, read-only in `worker`, in no other service. They are not encrypted, and `docker compose down -v` deletes them. Back it
+    up and restore it together with the database ("Entered source credentials", "Backup and restore").
   - **The healthcheck is liveness only** (`GET /healthz`). `console` is healthy also with a missing token, a locked-out operator, no
     database or an unusable volume: each request answers for that with 401, 403 or 503.
   - **Rotate the token.** The container keeps the old file, and the old token works, until it is restarted:

@@ -423,6 +423,18 @@ async def test_after_a_store_that_did_not_end_well_the_source_can_be_changed(
     assert await edit(app, source) == 200
 
 
+async def test_a_store_that_never_got_its_transaction_is_forgotten(bench: Bench) -> None:
+    source = await bench.add("wiki", A)
+
+    def lost(_: Any) -> Any:
+        raise OSError("synthetic")
+
+    app = bench.rebuilt(connections=Watched(bench.url, {2: lost}))
+    assert await storing(app, source) == 503
+    assert await edit(app, source) == 200
+    assert bench.files() == []
+
+
 async def test_a_removal_between_the_two_steps_takes_the_temporary_file(bench: Bench) -> None:
     source = await bench.ready("wiki", A)
     seen: list[str] = []
