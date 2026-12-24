@@ -2319,3 +2319,92 @@ depends = ["M13-8", "M13-14"]
 security_critical = true
 shared = ["compose.yaml", ".github/workflows/ci.yml", "docs/developer-commands.md"]
 title = "test: the operator console end to end in the running development stack"
+
+# ---- M13, part two: everything over MCP -----------------------------------------------------
+# The owner's decision of 2026-12-24 (spec amendment of that date, ADR 0005, docs/work/M13-plan.md).
+# M13-15 and M13-16 start first, side by side; the work files of the others follow the plan.
+
+[[item]]
+key = "M13-15"
+issue = 628
+lane = "operations"
+depends = ["M10-8", "M13-13"]
+security_critical = true
+title = "feat(operations): the operator MCP server with its reading tools and the parity table"
+
+[[item]]
+key = "M13-16"
+issue = 629
+lane = "core"
+depends = ["M12-36"]
+security_critical = true
+shared = ["migrations/"]
+title = "feat(core): operator requests that wait for a person's confirmation"
+
+[[item]]
+key = "M13-17"
+issue = 630
+lane = "operations"
+depends = ["M13-15", "M12-62"]
+security_critical = true
+title = "feat(operations): operator MCP tools that write without a confirmation"
+
+[[item]]
+key = "M13-18"
+issue = 631
+lane = "operations"
+depends = ["M13-16", "M13-17"]
+security_critical = true
+title = "feat(operations): requests over MCP that a person confirms in the console API"
+
+[[item]]
+key = "M13-19"
+issue = 632
+lane = "console"
+depends = ["M13-18"]
+security_critical = true
+title = "feat(console): the page of waiting requests, with credential fields and confirmation"
+
+[[item]]
+key = "M13-20"
+issue = 633
+lane = "operations"
+depends = ["M13-18"]
+security_critical = true
+title = "feat(operations): collections, gaps, operator identities and the role check over the API and MCP"
+
+# Not flagged: it carries out what M13-16 and M13-18 let through, and decides nothing about access.
+[[item]]
+key = "M13-21"
+issue = 634
+lane = "worker"
+depends = ["M13-18"]
+shared = ["src/brain/worker/registry.py"]
+title = "feat(worker): reindex, index check and index rebuild as operator requests"
+
+[[item]]
+key = "M13-22"
+issue = 635
+lane = "operations"
+depends = ["M13-18"]
+security_critical = true
+title = "feat(operations): a request runner for the purge and the bucket check"
+
+[[item]]
+key = "M13-23"
+issue = 636
+lane = "operations"
+depends = ["M13-19", "M13-22"]
+security_critical = true
+shared = ["compose.yaml"]
+title = "feat(operations): the operator MCP server and the request runner in Compose and the manifests"
+
+# Rule (d). It takes the word `planned` out of the parity table of M13-15.
+[[item]]
+key = "M13-24"
+issue = 637
+lane = "infra"
+depends = ["M13-20", "M13-21", "M13-23"]
+security_critical = true
+shared = [".github/workflows/ci.yml"]
+title = "test: the operator MCP server end to end, with hostile text, and parity without a gap"

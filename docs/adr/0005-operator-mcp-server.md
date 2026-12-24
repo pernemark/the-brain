@@ -1,0 +1,60 @@
+# ADR 0005: Operator MCP server
+
+Status: accepted.
+
+## Context
+
+The owner decided on 2026-12-24 that everything one can do with The Brain can be done over MCP, reading and writing, and that whatever can be done on the command line is part of it (spec amendment of that date). The MCP server of M10-7 reads content for callers. Operators have the console (ADR 0004) and a set of commands. `docs/work/M13-plan.md`, part two, holds the plan and the table of every command and action.
+
+An MCP client is a language model. It reads text from sources, which anybody who can write in a source controls, and it may obey it. So the question is not only who holds the credential, but what a model that has been talked into something can do with it.
+
+## Decision
+
+1. **An endpoint of its own on the operator listener.** `POST /mcp` in the console's process (`python -m brain.worker.console`). The reading server (`brain.mcp`) does not change and gets no writing tool. It cannot get one by accident: `brain.mcp` imports no `brain.operations`, and `brain.operations` imports no `brain.api` (ADR 0003).
+2. **The code is in `brain.operations`.** No new package. The rule `mcp-sdk` of ADR 0003 gets one more place, the modules `brain.operations.mcp_*`, and `mcp-client` applies to them. M13-15 changes ADR 0003 and `tests/test_architecture.py` together.
+3. **A token and an identity of its own.** The secret file `operator_mcp_token` and the service identity `operator-mcp`, checked as the console's are (ADR 0004, decision 3). Each token opens its own door only: the console's token is refused at `/mcp`, and this one at `/api` and `/metrics`. Without the file the endpoint refuses everything. When both files hold the same token the endpoint refuses everything too.
+4. **A tool call is one request to the operator API inside the process,** as in the reading server. The call carries a mark that it came over MCP, which no request from outside can set or remove.
+5. **Three kinds of action,** decided by the server, in one pure table:
+   - **reading:** answered at once;
+   - **direct:** carried out at once. It writes a draft that nobody reads from, repeats what a person has confirmed, or takes something away that can be given back;
+   - **with a person:** it sends a credential, widens what somebody can see, makes the platform read from a new address, cannot be undone, or holds up the platform for long. Over MCP it is stored as a request and nothing else happens.
+
+   An action that is not in the table is refused.
+6. **A person confirms in the console, signed in with the console's token.** The page shows what the server will do, from the server's own data. A request is bound to the exact settings (their digest) and cannot be changed after it was made; when the source has changed meanwhile, confirming is refused. The database itself refuses a confirmation by the identity that asked.
+7. **No link is given out.** The tool answers with a number, "request 42, under Requests in the console". The page lists the waiting requests by itself.
+8. **Credentials are typed on that page** and go from the browser to the console's route that stores them. No tool has an argument for a secret.
+9. **Heavy work is a queued request.** The worker does what needs the index; a process with the purge's rights, the request runner, does the purge and the bucket check. The console's process gets the right to queue, not the rights of the work.
+10. **Tool annotations** (read-only, destructive) are set truthfully. They help a client ask its user. Nothing here relies on them.
+
+## Reasons
+
+- **Why not a second step with a value from the server.** A tool that answers "repeat this with the code X to go on" protects against a slip and a race. The model reads the code and can send it, so it does not protect against a model that obeys hostile text. The digest that a caller must send back serves that smaller purpose and stays.
+- **Why a second token.** The client keeps its token in a file on somebody's machine, and a client with a shell can read that file. With the console's token there it could call the console's API and confirm for itself.
+- **Why no link.** Somebody who has learned to type the console's token at an address from a chat will type it at any address from a chat. Hostile text can put one there.
+- **Why the console's process and not a third one.** The locks that protect a credential that is being stored are partly in that process's memory (`docs/work/M12-62.md`), and there may be one such process only.
+- **Why no waiting for the choice of caller authentication.** That choice is about callers who read content. The operator's token exists already.
+
+## Defaults taken
+
+None blocks anything. The owner can change each later.
+
+| Question | Decision | Reason |
+|---|---|---|
+| Which actions need a person | Eleven, listed in `docs/work/M13-plan.md`, part two | The reasons of decision 5; the plan gives the one for each |
+| Can that be switched off | No | It is the one thing that holds when the model is misled |
+| How long a request waits | 24 hours | Long enough for a person, short enough that nobody confirms something forgotten |
+| How long requests are kept | For good, as sync runs are | They are the record of who asked and who confirmed |
+| Where the endpoint may be reached | Where the console may: loopback or an internal network | It has the console's listener |
+
+## Consequences
+
+- Eleven actions need a click by a person. A client that nobody watches can prepare them and not finish them.
+- **A client that runs on somebody else's servers cannot reach the endpoint,** since the operator listener is not for the internet. A client on the operator's machine or in the internal network can.
+- What the tools answer goes to the client and to the provider of its model: names of sources, their settings and addresses, names of collections, counts and error classes. No credential does.
+- Two names for one role: `operator` is a person at the console, `operator-mcp` a client. The records tell them apart, not who the person is (ADR 0004, "Consequences").
+- Whoever has a shell on the machine that runs the platform is an operator anyway, a coding agent there included.
+- A model that may drive the browser in which the operator is signed in can confirm. No server can tell. The documentation says not to allow it.
+
+## What this supersedes
+
+ADR 0004, decision 2 ("never by the read API or the MCP server"), holds for the reading MCP server. `docs/work/M12-7.md`, `M12-8.md`, `M12-5.md`, `M12-3.md`, `M12-4.md`, `M08-9.md`, `M12-6.md`, `M12-32.md` and `M13-7.md` say of their commands that they have no surface but the command line. From the items of part two they have this one, on the operator listener. The commands stay as they are.

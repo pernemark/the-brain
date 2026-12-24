@@ -124,3 +124,196 @@ When M13-13 has merged, and with it every other item of the milestone, M13 is se
 ## Defaults taken
 
 The open questions of the plan are decided, with their reasons, in ADR 0004, "Defaults taken": the meaning of authorization, credential entry in the browser, the operator sign-in, what remove does, where the console may be reached, and the fonts. The owner can change any of them later.
+
+# Part two: everything over MCP
+
+Added 2026-12-24. The owner decided that The Brain has an MCP server and that everything one can do with The Brain can be done over MCP, reading and writing; whatever can be done on the command line is included. Spec: the amendment of 2026-12-24. Architecture: ADR 0005. This part is the design; the work files M13-15 to M13-24 bind the items. Written against main at 043dbbc.
+
+## What it is
+
+- The reading MCP server (M10-7) stays as it is: `search`, `read` and `related` for callers.
+- A second endpoint, for operators, at `/mcp` of the console's listener. It has the console's operations and those of the commands as tools.
+- "Write" is what an operator does to The Brain. Nothing is written into a source system.
+
+**How it goes.** "Add our wiki, space X, every hour." The client adds the source, switched off, and asks for its setting up. It answers: "Request 42 waits in the console." The person opens the console, sees under Requests what will be done and to which address, types the token of the wiki into the field there, and confirms. The platform approves, tests and switches on. The client reads the result and tells it.
+
+## The three kinds of action
+
+| Kind | Over MCP | Which |
+|---|---|---|
+| R, reading | at once | everything that changes nothing |
+| D, direct | at once | adding a source (switched off), changing one that is off, changing schedules; syncing or testing one that is on; switching off, taking an approval away, retiring a collection; reindexing one source; counting what a purge or a bucket check would do |
+| P, with a person | a request, confirmed in the console | the eleven below |
+
+| The eleven | Why |
+|---|---|
+| enter a credential | it must not pass through the model |
+| approve credentials | sends them to the address in the settings: with a changed address, to somebody else's machine |
+| test a source that is not on | makes the platform connect to an address nobody has confirmed; an address can also carry text out of the model's memory |
+| switch a source on | the same, and its content becomes findable |
+| change the settings of a source that is on | the same; some settings say who may see the content |
+| remove a source | its credentials are deleted and its name is gone for good |
+| reinstate a retired collection | its content is visible again |
+| rebuild the whole index | every text is embedded again; new content is not findable until it ends |
+| purge | deletes stored copies for good |
+| repair the bucket's records | the next purge can delete, for good, what it takes in |
+| add, enable or disable an operator identity | it decides who may do all of this, and can lock the person out |
+
+A person who works in the console does all of this at once, as today. For a request the console asks nobody a second time.
+
+## What hostile text can still do
+
+A client that obeys a text it has read can do everything of the kinds R and D with the endpoint's token, within the limits:
+
+- tell its other tools what it read here: names, settings and addresses of sources, names of collections, counts. No tool here gives content of a source, but for the names of its collections;
+- add drafts, whose names are then taken for good; change a draft; switch sources off and retire collections. A person puts that back;
+- queue syncs and reindexing that nobody needs;
+- ask for things and hope that a person confirms without reading. The page shows no text that the client wrote but the settings and names themselves, and marks those as such.
+
+It cannot send a credential anywhere, make anything visible, read from a new address, delete, or confirm.
+
+**Limits,** constants of the code, for the endpoint as a whole: 120 calls a minute, 4 at once, 10 writes a minute, 30 added sources an hour, 20 waiting requests, a body of 320 KiB. Over them a tool error `rate_limited <seconds>` or `too_many_requests`. Switching a source off is not counted.
+
+## Every command, action and tool
+
+`P`, `D` and `R` as above. "Item" is the one that brings the tool. Options become arguments of the same meaning; `--json` is not needed, since every answer is JSON.
+
+### The console
+
+| Action (route) | Tool | Kind | Item |
+|---|---|---|---|
+| list of sources (`GET /api/sources`) | `list_sources` | R | M13-15 |
+| one source with its runs (`GET /api/sources/{id}`) | `get_source` | R | M13-15 |
+| add (`POST /api/sources`) | `add_source` | D | M13-17 |
+| change (`PUT /api/sources/{id}`) | `edit_source` | D for a source that is off, or for schedules alone; else P | M13-17, M13-18 |
+| enter a credential (`PUT .../credentials/{field}`) | `set_up_source`, step `credentials` | P; typed in the console | M13-18, M13-19 |
+| approve (`POST .../approve`) | `set_up_source`, step `approve` | P | M13-18 |
+| test (`POST .../test`) | `test_source` for a source that is on; `set_up_source`, step `test` | D; P | M13-18 |
+| switch on (`POST .../enable`) | `set_up_source`, step `enable` | P | M13-18 |
+| switch off (`POST .../disable`) | `disable_source` | D | M13-17 |
+| sync now (`POST .../sync`) | `sync_source` | D | M13-17 |
+| remove (`DELETE /api/sources/{id}`) | `remove_source` | P | M13-18 |
+| the numbers for monitoring (`GET /metrics`) | `get_metrics` | R | M13-15 |
+| the list of requests, one of them, take one's own back | `list_requests`, `get_request`, `withdraw_request` | R, R, D | M13-18 |
+| confirm or reject a request | none | **exception 1** | M13-18, M13-19 |
+
+One `set_up_source` holds all the steps that a new source needs, in the order credentials, approve, test, enable, so that a person confirms once for each source.
+
+### The commands
+
+| Command | Tool | Kind | Item |
+|---|---|---|---|
+| `brain.worker.onboard check FILE` | `check_source` | R | M13-17 |
+| `... add FILE` | `add_source` | D | M13-17 |
+| `... update NAME FILE` | `edit_source` | D or P, as above | M13-17, M13-18 |
+| `... show NAME` | `get_source` | R | M13-15 |
+| `... bind NAME --digest --secret` | `set_up_source`, step `approve` | P | M13-18 |
+| `... unbind NAME` | `unapprove_source` | D | M13-17 |
+| `... dry-run NAME --sample --timeout` | `test_source`; `set_up_source`, step `test`; with both options | D; P | M13-18 |
+| `... enable NAME` | `set_up_source`, step `enable` | P | M13-18 |
+| `brain.operations.gaps [SOURCE] --only-gaps --timeout-seconds` | `list_gaps` | R | M13-20 |
+| `brain.operations.retire list SOURCE --after --limit` | `list_collections` | R | M13-20 |
+| `... show SOURCE COLLECTION` | `get_collection` | R | M13-20 |
+| `... retire SOURCE COLLECTION` | `retire_collection` | D | M13-20 |
+| `... reinstate SOURCE COLLECTION` | `reinstate_collection` | P | M13-20 |
+| `brain.operations.operator_identity show NAME` | `get_operator` | R | M13-20 |
+| `... add NAME`, `enable NAME`, `disable NAME` | `change_operator` | P; one case is **exception 2** | M13-20 |
+| `brain.operations.database_roles check --prefix` | `check_database_roles` | R | M13-20 |
+| `... apply --prefix` | none | **exception 3** | - |
+| `brain.worker.reindex --source` | `reindex_source` | D | M13-21 |
+| `brain.worker.rebuild_index check` | `check_index` | D | M13-21 |
+| `... rebuild --lock-wait-seconds --grace-seconds` | `rebuild_index` | P | M13-21 |
+| `brain.operations.purge --dry-run` | `count_purge` | D | M13-22 |
+| `brain.operations.purge` | `purge` | P | M13-22 |
+| `brain.core.content_check --dry-run` | `check_content_store` | D | M13-22 |
+| `brain.core.content_check --allow-missing --allow-unknown` | `repair_content_store` | P | M13-22 |
+| `brain.core.migrate upgrade --dir` | none | **exception 3** | - |
+| `brain.core.s3_content_store ensure-bucket` | none | **exception 4** | - |
+| `brain.evaluation.embedding_main SET_DIR OUT_DIR` | none | **exception 5** | - |
+| `brain.api`, `brain.mcp`, `brain.worker`, `brain.worker.console`, `brain.operations`, the request runner | none | **exception 6** | - |
+
+`brain.extraction.docling_child` is started by the worker, never by a person. `scripts/` is for building the product, not for running it.
+
+### Reading content
+
+| Route of the read API | Tool of the reading server |
+|---|---|
+| `GET /search`, `GET /read/{id}`, `GET /related/{id}` | `search`, `read`, `related` (M10-7) |
+
+It refuses every call until the owner has chosen how callers sign in ("Caller authentication", `docs/status.md`). Nothing of this part waits for that, and nothing of this part changes it.
+
+### The exceptions
+
+| | Not over MCP | Why | The other way |
+|---|---|---|---|
+| 1 | the click that confirms, and the text of a credential | they are what protects against a client that obeys hostile text | the console, Requests: one page, one click for a source. A credential can also be a file that the deployment mounts; the client then gives its name |
+| 2 | disabling the identity with which one confirms | nobody could undo it without a shell | `operator_identity disable operator` on the command line, or taking the token file away |
+| 3 | `migrate upgrade`, `database_roles apply` | they need the password of the owner of all tables. A server that held it would make every limit between the processes worthless. A running server also has only the migrations that are applied already | both run by themselves with each installation and update (`migrate` in Compose, the job `migrate` in Kubernetes). `check_database_roles` tells over MCP when something differs |
+| 4 | making the bucket | without the bucket no process gets ready, so there is no server to ask | it runs by itself with each installation (`s3-init`, `prepare-store`) |
+| 5 | the evaluation of an embedding model | it reads a directory with a test set and writes a report beside it, on the machine of whoever compares models, with the settings of a model that the platform does not use yet | the command, on that machine |
+| 6 | starting and stopping the processes | the endpoint is in one of them | Compose or Kubernetes |
+
+Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not commands. No tool changes them.
+
+**The test that keeps this true** (M13-15): it finds every module under `src/brain` that can be run, every subcommand and option of it, and every route of the operator app and of the read API, and looks each up in the table of the code (`operator_tools_policy.py`). Something that is in neither the table nor served, or in the table and not served, is red. Until M13-24 a line may say `planned` with its item; M13-24 takes that word out of the code.
+
+## Which process does what, with which rights
+
+| Work | Process | Database role | New rights |
+|---|---|---|---|
+| all of kind R but the index, purge and bucket counts; all direct work on sources, collections and identities | console | `brain_console` | `operator_requests`: read, add, and the columns of its state. `collections`: read, change `retired_at`. The coverage and extraction columns that the gap report reads. `service_identities`: add, change `enabled`. Nothing for `check_database_roles` (tried on 2026-12-24: as a member of `brain_console` it finds the same differences as the owner) |
+| the connection test | console, as today | `brain_console` | none |
+| reindex, check and rebuild of the index | worker, as a job | `brain_worker` | `operator_requests`: read, and the columns of its state, without those of a confirmation |
+| purge and bucket check, and their counts | the request runner: one new process, with the role, the secrets and the volumes that the scheduled purge has | `brain_purge` | the same as the worker's |
+
+- The console gets no right on the search index or the store, no password for either, no new volume, and no right to delete.
+- A purge on request deletes what the scheduled one would delete: the same command's functions, the same retention window, the same lock. Without a window it is refused, as on the command line.
+- Worker and runner cannot confirm a request, and none of the three processes can change what a request says.
+- The reading server and the read API get nothing.
+
+## Requests
+
+- A row of `operator_requests` (M13-16): the steps, at most four, with their arguments; the source and the digest of its settings; who asked and over what; until when; the state; who confirmed; the result. The steps never change.
+- **States:** `waiting` (for a person, 24 hours), `queued`, `running`, `done`, `failed` (with a fixed code), `rejected`, `withdrawn`. Shown as `expired` when the time is over, and as `lost` when the process that ran it has gone.
+- **Routes** beside `/api/sources`, on the same listener with the same check: `GET /api/requests`, `GET /api/requests/{number}`, `POST /api/requests/{number}/confirm`, `/reject` and `/withdraw`. The rest of the contract is in the work file of M13-18, for the page in M13-19.
+- **Confirming** checks, under the row lock of the source, that its settings are those of the request, else `changed`. Then the steps run in order by the console's own operations; the first that is refused ends the request, and the result says which steps were done.
+- The page shows the settings as the server holds them, for a change also the lines that change; the address a credential goes to; and what cannot be undone. Text that a client or a source supplied is shown as text and marked.
+- Everything that takes long is a request too, also without a person: `test_source`, `reindex_source` and the counts answer with a number, and `get_request` gives the result. So no client waits minutes for one answer.
+
+## Records
+
+Each tool call leaves one record: the tool, the outcome, `channel: mcp`, the source id and the request's number. The records of the console's writes get `channel` too (`console` or `mcp`), and `request` when there is one. As before none holds a name, a setting, an argument or a digest.
+
+## Deployment
+
+- **Off until it is wanted:** without the file `operator_mcp_token` and the enabled identity `operator-mcp` the endpoint refuses everything.
+- Compose: the token's secret, the identity in `BRAIN_OPERATOR_IDENTITIES`, a one-shot that makes it as `operator-identity` does, and the runner. Kubernetes: the same, the runner as one replica with the purge's network rules and no way in. A proxy in front must not log bodies.
+- Connections: a tool call holds one of the console's pool at a time. The runner holds two at most.
+- Memory: the MCP library comes into the console's process; M13-15 measures it against the 384 MiB.
+
+## Items
+
+| Key | Issue | What | Security-critical | Waits for |
+|---|---|---|---|---|
+| M13-15 | #628 | operations: the endpoint, its token and identity, the reading tools, the table and its test | yes | M10-8, M13-13 |
+| M13-16 | #629 | core: the table of requests and its states | yes | M12-36 |
+| M13-17 | #630 | operations: the tools that write at once, the limits, the records | yes | M13-15, M12-62 |
+| M13-18 | #631 | operations: requests, their routes and the tools that make them | yes | M13-16, M13-17 |
+| M13-19 | #632 | console: the page of requests | yes | M13-18 |
+| M13-20 | #633 | operations: collections, gaps, identities, role check | yes | M13-18 |
+| M13-21 | #634 | worker: reindex, index check, rebuild | - | M13-18 |
+| M13-22 | #635 | operations: the runner, purge, bucket check | yes | M13-18 |
+| M13-23 | #636 | operations: Compose and Kubernetes | yes | M13-19, M13-22 |
+| M13-24 | #637 | infra: end to end, hostile text, leaks, no `planned` left | yes | M13-20, M13-21, M13-23 |
+
+M13-15 and M13-16 wait for nothing that is not merged. They are in different lanes and can be built at the same time. After M13-18, the items 19, 20 (or 22) and 21 can run side by side.
+
+## Evidence for part two
+
+| Part of the "done when" | Item |
+|---|---|
+| a real MCP client adds, asks for setting up and removal, and sees the sync and the gaps; a person confirms in Chrome | M13-24, in the running stack |
+| a client that follows hostile text does no action that needs a person | M13-24: a scripted client that sends whatever the hostile text says, the confirming routes included |
+| neither server takes the other's credential | M13-15, M13-24 |
+| no source name or count reaches a caller | M13-24, with the leak suites of M10-6 and M10-8 beside it |
+| the parity test names no open entry | M13-24 |
