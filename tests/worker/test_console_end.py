@@ -115,7 +115,7 @@ def test_a_connection_test_leaves_no_git_process(site: Site) -> None:
     mark = str(site.port)  # of this test alone
     with started(site) as process:
         source = process.add({"do": "git", "mark": mark})
-        answer = process.later("POST", f"{API}/{source['id']}/test", {})
+        answer = process.later(*process.testing(source))
         process.heard("git")
         until(lambda: processes(f"3600.{mark}"))
         process.stop(signal.SIGTERM)
@@ -169,7 +169,7 @@ def ask_and_stop(process: ConsoleProcess, said: str, *request: Any) -> Any:
 def test_a_thread_of_the_default_pool_is_not_waited_for(site: Site) -> None:
     with started(site) as process:
         source = process.add({"do": "pool"})
-        ask_and_stop(process, "pool", "POST", f"{API}/{source['id']}/test", {})
+        ask_and_stop(process, "pool", *process.testing(source))
         orderly(process)
 
 
@@ -196,7 +196,7 @@ def test_a_request_that_ignores_its_cancellation_is_not_waited_for(site: Site) -
 def test_a_connection_test_that_ignores_its_cancellation_is_not_waited_for(site: Site) -> None:
     with started(site) as process:
         source = process.add({"do": "ignore"})
-        ask_and_stop(process, "ignore", "POST", f"{API}/{source['id']}/test", {})
+        ask_and_stop(process, "ignore", *process.testing(source))
         orderly(process)
 
 

@@ -22,7 +22,7 @@ from brain.testing.freezing_proxy import FreezingProxy, freezing_proxy
 from tests.api.frozen_support import timed
 from tests.api.read_support import CountingFactory, pool_settings
 from tests.operations.console_support import LIST, Console, add, build_console, directories
-from tests.operations.console_write_support import Bench, make_bench
+from tests.operations.console_write_support import Bench, make_bench, seen
 from tests.operations.support import AConn, operator
 
 pytestmark = pytest.mark.anyio
@@ -112,14 +112,14 @@ async def test_a_connection_test_cancelled_during_the_freeze_ends(
             used = bench.rebuilt(connections=factory)
             real = dry_run.dry_run
 
-            async def freezing(*args: Any) -> Any:
+            async def freezing(*args: Any, **kwargs: Any) -> Any:
                 proxy.freeze()  # before the test's first statement
-                return await real(*args)
+                return await real(*args, **kwargs)
 
             monkeypatch.setattr(console_dry_run, "dry_run", freezing)
             monkeypatch.setattr(console_dry_run, "wait_seconds", 1.0)
             path = f"/{source['id']}/test"
-            status, seconds = await timed(proxy, used.send("POST", path, {}), LIMIT)
+            status, seconds = await timed(proxy, used.send("POST", path, seen(source)), LIMIT)
             assert (status, seconds < LIMIT, factory.open) == (503, True, 1)
             async with asyncio.timeout(PSYCOPG + 3):
                 while factory.open:
@@ -127,7 +127,7 @@ async def test_a_connection_test_cancelled_during_the_freeze_ends(
             proxy.thaw()
             monkeypatch.setattr(console_dry_run, "dry_run", real)
             monkeypatch.setattr(console_dry_run, "wait_seconds", 30.0)
-            assert (await used.send("POST", path, {})).status_code == 200
+            assert (await used.send("POST", path, seen(source))).status_code == 200
         finally:
             proxy.thaw()
             await database.close()

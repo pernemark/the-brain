@@ -21,7 +21,7 @@ from brain.operations.app import create_operator_app
 from brain.operations.console_body_policy import MAX_BYTES, MAX_CREDENTIAL_BYTES
 from brain.operations.write_transaction import TransactionUnavailable, write_transaction
 from tests.operations.console_support import LIST, NOT_FOUND_BODY, UNKNOWN, ActiveConnections
-from tests.operations.console_write_support import ENTERED, Bench
+from tests.operations.console_write_support import ENTERED, Bench, seen
 from tests.operations.support import (
     FORBIDDEN_BODY,
     OPERATOR,
@@ -50,8 +50,8 @@ REQUESTS: tuple[tuple[str, str, Any], ...] = (
     ("PUT", "", CHANGE),
     ("PUT", "/credentials/token", {"expected_digest": "x", "value": "x"}),
     ("POST", "/approve", {"expected_digest": "x", "references": ["x"]}),
-    ("POST", "/test", {}),
-    ("POST", "/enable", {}),
+    ("POST", "/test", {"expected_digest": "x"}),
+    ("POST", "/enable", {"expected_digest": "x"}),
     ("POST", "/disable", {}),
     ("POST", "/sync", {}),
     ("DELETE", "", None),
@@ -300,7 +300,7 @@ async def write_all(bench: Bench) -> list[tuple[str, str, Any]]:
         ("PUT", path, bench.edit(source, {**ENTERED, "url": "b"})),
         ("PUT", f"{path}/credentials/token", {**digest, "value": "new"}),
         ("POST", f"{path}/approve", {**digest, "references": ["console:token"]}),
-        ("POST", f"{path}/enable", {}),
+        ("POST", f"{path}/enable", digest),
         ("DELETE", path, None),
         ("POST", "", bench.definition("other", ENTERED)),
     ]
@@ -406,7 +406,7 @@ async def test_an_exception_of_the_framework_in_a_write_is_a_503(
         raise HTTPException(418, "canary")
 
     monkeypatch.setattr(onboard, "enable", broken)
-    response = await bench.send("POST", f"/{source['id']}/enable", {})
+    response = await bench.send("POST", f"/{source['id']}/enable", seen(source))
     assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
 
 
