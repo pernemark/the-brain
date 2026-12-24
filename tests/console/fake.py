@@ -157,6 +157,7 @@ class Row:
             "last_reconcile": reconciles[0] if reconciles else None,
             "last_sync_success_at": success(syncs),
             "last_reconcile_success_at": success(reconciles),
+            "settings_digest": self.digest,
         }
         return value | {key: each for key, each in self.shown.items() if key in value}
 
@@ -164,7 +165,6 @@ class Row:
         value = {
             **self.source(entry),
             "settings": self.settings,
-            "settings_digest": self.digest,
             "references": [
                 {
                     "name": name,
@@ -283,15 +283,21 @@ class FakeConsole:
             row.state, row.removed_at, row.approved = "removed", self.now, None
             row.stored = set()
             return self._detail(row)
-        if action == "test":
-            return Answer(200, {"now": self.now, "report": self.report})
+        keys = {"test": {"expected_digest"}, "enable": {"expected_digest"}}
+        if action in ("test", "enable", "disable", "sync") and set(body) != keys.get(action, set()):
+            return refusal(422, "invalid", "The request does not have exactly the keys.")
         if action == "sync":
             return Answer(202, {"now": self.now, "queued": True})
-        if action in ("enable", "disable"):
-            row.state = "on" if action == "enable" else "off"
+        if action == "disable":
+            row.state = "off"
             return self._detail(row)
         if self.checks_digest and body["expected_digest"] != row.digest:
             return refusal(409, "changed", "The settings were changed since they were read.")
+        if action == "test":
+            return Answer(200, {"now": self.now, "report": self.report})
+        if action == "enable":
+            row.state = "on"
+            return self._detail(row)
         if action == "approve":
             row.approved = (row.digest, frozenset(body["references"]))
         elif action.startswith("credentials/"):

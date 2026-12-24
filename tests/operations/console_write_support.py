@@ -54,6 +54,15 @@ def request_name(method: str, path: str) -> str:
     return name if name in ANSWERS else "GET api/sources/{id}"
 
 
+def seen(source: dict[str, Any]) -> dict[str, Any]:
+    """The body of ``enable`` and ``test``: the settings are those of ``source`` as it was read."""
+    return {"expected_digest": source["settings_digest"]}
+
+
+def posted(source: dict[str, Any], action: str) -> dict[str, Any]:
+    return seen(source) if action in ("enable", "test") else {}
+
+
 @dataclass
 class Bench:
     """One test's app, database connection, connector and directories."""
@@ -181,7 +190,8 @@ class Bench:
         return found
 
     async def post(self, source: dict[str, Any], action: str) -> dict[str, Any]:
-        return await self.ok("POST", f"/{source['id']}/{action}", {})
+        """``action`` on the source as it was read."""
+        return await self.ok("POST", f"/{source['id']}/{action}", posted(source, action))
 
     async def ready(self, name: str = "wiki", config: Any = None, *, on: bool = False) -> Any:
         """A source with a stored and approved credential."""
@@ -272,4 +282,14 @@ class BlockedCall:
         self._go.set()
 
 
-__all__ = ["NOW", "UNKNOWN", "Bench", "BlockedCall", "datetime", "make_bench", "until"]
+__all__ = [
+    "NOW",
+    "UNKNOWN",
+    "Bench",
+    "BlockedCall",
+    "datetime",
+    "make_bench",
+    "posted",
+    "seen",
+    "until",
+]

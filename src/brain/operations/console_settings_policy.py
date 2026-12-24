@@ -42,7 +42,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from brain.core.catalog.errors import InvalidInput
-from brain.core.catalog.sources import REF_SUFFIX, check_config_key
+from brain.core.catalog.sources import REF_SUFFIX, Source, check_config_key
 from brain.core.secret_names_policy import is_secret_name
 from brain.core.source_secret_names_policy import (
     field_of,
@@ -173,3 +173,8 @@ def settings_digest(
         allow_nan=False,
     )
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def source_digest(row: Source) -> str:
+    """:func:`settings_digest` of a stored source."""
+    return settings_digest(row.connector_type, row.config, row.schedule, row.reconcile_schedule)

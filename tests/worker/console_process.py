@@ -214,6 +214,11 @@ class ConsoleProcess:
         body = {"name": name, "connector_type": kind, "settings": settings}
         return self.source("POST", "", {**body, "schedule": None, "reconcile_schedule": None})
 
+    def testing(self, source: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+        """The request that tests the connection of ``source`` as it was read."""
+        body = {"expected_digest": source["settings_digest"]}
+        return "POST", f"{API}/{source['id']}/test", body
+
     def storing(self, source: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
         """The request that stores the credential of ``source``."""
         body = {"expected_digest": source["settings_digest"], "value": VALUE}

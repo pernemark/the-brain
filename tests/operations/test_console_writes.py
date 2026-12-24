@@ -16,7 +16,7 @@ from brain.core.secret_binding_policy import PLATFORM_SECRET_NAMES, config_diges
 from brain.core.source_secret_names_policy import source_secret_name
 from brain.operations import console_reads, onboard, onboard_source
 from tests.operations.console_support import ActiveConnections, Before, BlockedListing
-from tests.operations.console_write_support import ENTERED, VALUE, Bench
+from tests.operations.console_write_support import ENTERED, VALUE, Bench, posted, seen
 from tests.operations.onboard_support import Desk
 
 pytestmark = pytest.mark.anyio
@@ -236,7 +236,8 @@ async def test_an_unknown_source_is_not_found_by_any_request(bench: Bench) -> No
         ("PUT", "", {**digest, "schedule": None, "reconcile_schedule": None, "settings": {}}),
         ("PUT", "/credentials/token", {**digest, "value": "x"}),
         ("POST", "/approve", {**digest, "references": ["x"]}),
-        *(("POST", f"/{action}", {}) for action in ("test", "enable", "disable", "sync")),
+        *(("POST", f"/{action}", digest) for action in ("test", "enable")),
+        *(("POST", f"/{action}", {}) for action in ("disable", "sync")),
         ("DELETE", "", None),
     ):
         assert await bench.refused(method, path + rest, body) == (404, "not_found", None)
@@ -324,15 +325,17 @@ async def test_only_a_ready_source_is_switched_on_and_repeating_is_no_error(benc
     source = await bench.add("wiki", A)
     path = f"/{source['id']}/enable"
     refused = (409, "not_ready", None)
-    assert await bench.refused("POST", path, {}) == refused  # missing
+    assert await bench.refused("POST", path, seen(source)) == refused  # missing
     await bench.store(source)
-    assert await bench.refused("POST", path, {}) == refused  # unapproved
+    assert await bench.refused("POST", path, seen(source)) == refused  # unapproved
     await bench.approve(source)
     source = await bench.edited(source, B)
-    assert await bench.refused("POST", path, {}) == refused  # outdated
+    assert await bench.refused("POST", path, seen(source)) == refused  # outdated
     source = await bench.approve(source)
     bench.file(source).unlink()
-    assert await bench.refused("POST", path, {}) == refused  # approved, and the file is gone
+    assert (
+        await bench.refused("POST", path, seen(source)) == refused
+    )  # approved, and the file is gone
     await bench.store(source)
     assert (await bench.post(source, "enable"))["source"]["state"] == "on"
     before = await updated(bench)
@@ -347,13 +350,13 @@ async def test_only_a_ready_source_is_switched_on_and_repeating_is_no_error(benc
     before = await updated(bench)
     assert (await bench.post(changed, "disable"))["source"]["state"] == "draft"
     assert await updated(bench) == before
-    assert await bench.refused("POST", path, {}) == refused
+    assert await bench.refused("POST", path, seen(changed)) == refused
 
 
 async def test_a_placed_name_needs_no_directory(bench: Bench) -> None:
     source = await bench.add("wiki", {"token_ref": "placed"})
     path = f"/{source['id']}/enable"
-    assert await bench.refused("POST", path, {}) == (409, "not_ready", None)
+    assert await bench.refused("POST", path, seen(source)) == (409, "not_ready", None)
     await bench.approve(source)
     unset = bench.rebuilt(source_secrets_dir=None)
     assert (await unset.post(source, "enable"))["source"]["state"] == "on"
@@ -373,7 +376,7 @@ async def test_a_hung_directory_never_stops_the_switch(
     try:
         assert (await short.post(plain, "enable"))["source"]["state"] == "on"
         path = f"/{source['id']}/enable"
-        response = await short.send("POST", path, {})
+        response = await short.send("POST", path, seen(source))
         assert response.json()["error"]["code"] == "not_ready"
         assert (await short.post(other, "disable"))["source"]["state"] == "draft"
     finally:
@@ -424,17 +427,17 @@ async def test_a_switch_on_never_meets_settings_it_did_not_judge(bench: Bench) -
         bench.url, wrap=lambda conn: Before(conn, "FOR NO KEY UPDATE", change)
     )
     racing = bench.rebuilt(connections=connections)
-    response = await racing.send("POST", f"/{source['id']}/enable", {})
-    assert response.json()["error"]["code"] == "not_ready"
+    response = await racing.send("POST", f"/{source['id']}/enable", seen(source))
+    assert response.json()["error"]["code"] == "changed"
     assert (await stored(bench))[0][2] is False
     await bench.approve(raced)
     other = await bench.connection()
     async with other, other.transaction():
         await onboard_source.locked(other, UUID(source["id"]))
-        waiting = asyncio.create_task(bench.send("POST", f"/{source['id']}/enable", {}))
+        waiting = asyncio.create_task(bench.send("POST", f"/{source['id']}/enable", seen(raced)))
         await waits_for_a_lock(bench)
         await other.execute("UPDATE sources SET config = config || '{\"n\": 1}'")
-    assert (await waiting).json()["error"]["code"] == "not_ready"
+    assert (await waiting).json()["error"]["code"] == "changed"
     assert (await stored(bench))[0][2] is False
 
 
@@ -446,7 +449,10 @@ async def test_nothing_of_a_removed_source_can_be_changed(bench: Bench) -> None:
         ("PUT", "", bench.edit(source, B)),
         ("PUT", "/credentials/token", {**digest, "value": "other"}),
         ("POST", "/approve", {**digest, "references": ["console:token"]}),
-        *(("POST", f"/{action}", {}) for action in ("test", "enable", "disable", "sync")),
+        *(
+            ("POST", f"/{action}", posted(source, action))
+            for action in ("test", "enable", "disable", "sync")
+        ),
     ):
         assert await bench.refused(method, path + rest, body) == (409, "removed", None), rest
     assert bench.file(source).read_text() == VALUE

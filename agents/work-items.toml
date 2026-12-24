@@ -1462,7 +1462,7 @@ depends = ["M10-4", "M07-12", "M10-8", "M12-56"]
 security_critical = true
 title = "feat(api): read items over 1 MiB of stored text"
 
-# Rule (a), as M10-14. Its work file is written after M07-13 has merged.
+# Rule (a), as M10-14: stored text by an id, and a new right of the API's role.
 [[item]]
 key = "M10-15"
 issue = 614
@@ -2013,7 +2013,7 @@ security_critical = true
 title = "perf(connector/files): a reconcile reads the directories of a share once for each group"
 
 # Rule (a): the evidence of several items in one call. The contract first, in its own
-# pull request. The work file follows from the figures of M12-71.
+# pull request; the spec amendment of 2026-12-24 allows the call.
 [[item]]
 key = "M12-72"
 issue = 618

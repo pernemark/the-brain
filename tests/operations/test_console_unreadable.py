@@ -189,8 +189,8 @@ async def test_every_other_write_leaves_the_bad_one_as_it_was(bench: Bench, form
         await bench.send("PUT", path, bench.edit(source, {})),
         await bench.send("PUT", f"{path}/credentials/token", {**pinned, "value": "other"}),
         await bench.send("POST", f"{path}/approve", {**pinned, "references": ["console:token"]}),
-        await bench.send("POST", f"{path}/enable", {}),
-        await bench.send("POST", f"{path}/test", {}),
+        await bench.send("POST", f"{path}/enable", pinned),
+        await bench.send("POST", f"{path}/test", pinned),
     ]
     assert [each.status_code for each in answers] == [503] * 5
     assert await bench.everything() == before

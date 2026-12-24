@@ -1303,8 +1303,9 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `PUT /api/sources/{id}` | Replaces the settings and both schedules; the switch stays |
 | `PUT /api/sources/{id}/credentials/{field}` | Stores a credential that the settings name as `console:<field>` |
 | `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
-| `POST /api/sources/{id}/test` | One dry run, at most 135 seconds; one at a time in the process, another one is 503 |
-| `POST /api/sources/{id}/enable`, `/disable` | The switch; repeating is no error |
+| `POST /api/sources/{id}/test` | One dry run of the settings with the given `expected_digest`, else 409 `changed`; at most 135 seconds; one at a time in the process, another one is 503 |
+| `POST /api/sources/{id}/enable` | Switches on the settings with the given `expected_digest`, else 409 `changed`; repeating is no error |
+| `POST /api/sources/{id}/disable` | Switches off, whatever the settings are now; repeating is no error |
 | `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
 | `DELETE /api/sources/{id}` | Removes the source for good, then its credential files |
 

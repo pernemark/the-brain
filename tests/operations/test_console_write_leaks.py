@@ -17,7 +17,7 @@ from brain.core.catalog import source_removal
 from brain.core.connector_api import ConnectorError, Source
 from brain.core.log import JsonFormatter
 from tests.operations.console_support import ActiveConnections
-from tests.operations.console_write_support import ENTERED, Bench, make_bench
+from tests.operations.console_write_support import ENTERED, Bench, make_bench, seen
 from tests.operations.support import AConn
 from tests.operations.test_leaks import Capture, canary, held_texts, leaked, response_text
 
@@ -99,11 +99,14 @@ async def test_no_canary_leaves_but_where_the_contract_shows_it(
     credential = f"{path}/credentials/token"
     await done("PUT", credential, {**digest, "value": hidden["credential"]})
     await done("POST", f"{path}/approve", {**digest, "references": ["console:token"]})
-    await done("POST", f"{path}/test", {})
-    await done("POST", f"{path}/enable", {})
+    await done("POST", f"{path}/test", digest)
+    await done("POST", f"{path}/enable", digest)
     # Refusals: of every kind, with a canary wherever a request can carry one.
     odd = {hidden["key"]: hidden["text"]}
-    await no(422, "POST", f"{path}/enable", odd)
+    for action in ("enable", "test"):
+        await no(422, "POST", f"{path}/{action}", odd)
+        await no(422, "POST", f"{path}/{action}", {**digest, **odd})
+        await no(409, "POST", f"{path}/{action}", {"expected_digest": hidden["digest"]})
     await no(422, "PUT", credential, {**digest, "value": [hidden["credential"]]})
     await no(422, "PUT", credential, {**digest, "value": hidden["credential"] + "\0"})
     await no(422, "PUT", credential, {**digest, "value": hidden["credential"] * 3000})
@@ -237,7 +240,7 @@ async def test_a_write_that_was_rolled_back_never_says_that_it_was_stored(
     for method, path, body, action, audited in (
         ("POST", "", bench.definition("other"), "add", True),
         ("PUT", f"/{source['id']}", bench.edit(source, {"a": 1}), "edit", True),
-        ("POST", f"/{source['id']}/enable", {}, "enable", True),
+        ("POST", f"/{source['id']}/enable", seen(source), "enable", True),
         ("DELETE", f"/{source['id']}", None, "remove", False),
     ):
         assert (await bench.send(method, path, body)).status_code == 503
