@@ -32,6 +32,7 @@ A FAIL goes straight back to a Developer; nobody waits for the owner. A blocked 
 | `scripts/agents/schedule.py` | What to do next, from GitHub state |
 | `scripts/agents/ghstate.py` | Reads GitHub with `gh api` (REST) |
 | `scripts/agents/reviews.py`, `verdicts.py`, `issues.py` | Pure gate rules, verdict parsing and issue-reference parsing |
+| `scripts/agents/touched.py` | Which items a PR touches and whether it is security-critical (pure) |
 | `scripts/agents/merge_gate.py` | Whether a PR may merge, and the merge itself |
 | `scripts/agents/tests/` | Tests of the rules above, run in CI |
 
@@ -65,6 +66,18 @@ The SHA is the full 40-character head commit reviewed. `<Model>` is the model cl
 - `merge_gate.py --trusted-authors a,b` ignores PASSes from other logins. By default any login counts, because agents act under the owner's identity.
 - The gate cannot see an edited or deleted comment. Removing or editing a FAIL is a process violation the Orchestrator must not commit.
 - The merge is a squash matched to the reviewed head (`sha` in the merge request): GitHub refuses it if the head moved. Never auto-merge, never an admin override.
+
+## What a pull request is judged by
+
+For every pull request, whatever its branch or title (`touched.judge`, used by the gate and the scheduler, M12-35), the keys are all of:
+
+- the key of the branch (or of the `Work item:` line), and every key the branch name starts with (`m12-1-m12-10-work-files`);
+- those of every changed `docs/work/<KEY>.md`: added, changed, removed or renamed, with both names of a renamed one;
+- those of every entry of `agents/work-items.toml` that differs, as parsed values, between the merge base and the head.
+
+The pull request is security-critical when any of these keys is. A flag on `main` is never lowered by the head; the head can raise one, and gives the flag of a key `main` does not know. The models come from `main`'s `agents/models.toml` alone. The head is data: it is read with `gh api` and parsed, never checked out or run.
+
+In doubt the pull request is security-critical, and the gate prints why (`security-critical:` lines): the list of changed files is incomplete (GitHub gives at most 3,000) or unreadable; a file under `docs/work/` other than `README.md` is not named after a known item; a work-file or documentation pull request changes anything outside `docs/`, `agents/work-items.toml` and `scripts/agents/tests/`; or `agents/work-items.toml` is changed and cannot be read at the head and the merge base in the expected form. The gate also blocks when the head moved during these reads, and when one of the branch's keys, or a changed entry's, is an item of neither `main` nor the head. The issue rule uses the issue of the first key, from the head when `main` does not have the item yet.
 
 ## Issues
 

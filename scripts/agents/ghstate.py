@@ -4,6 +4,7 @@ the porcelain commands are refused."""
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -11,9 +12,11 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from agentlib import ROOT, is_docs_pull, is_docs_title, is_work_files_branch, key_for_pull, key_from_branch, load
 from reviews import PR
+from touched import MAX_TOML_BYTES, WORK_ITEMS, Changes
 from verdicts import Comment
 
 
@@ -83,17 +86,67 @@ def pr_from_rest(pull: dict, issue_comments: list[dict], reviews: list[dict], ru
         checks=checks_from_runs(runs),
         body=pull.get("body") or "",
         repo=((pull["base"].get("repo") or {}).get("full_name")),
+        title=pull.get("title") or "",
     )
+
+
+def toml_at(repo: str, commit: str) -> str | None:
+    """`agents/work-items.toml` at a commit, read as data; None when it cannot be read or is too big."""
+    try:
+        data = gh(f"repos/{repo}/contents/{WORK_ITEMS}?ref={commit}")
+        if data["type"] != "file" or data["encoding"] != "base64" or data["size"] > MAX_TOML_BYTES:
+            return None
+        return base64.b64decode(data["content"]).decode("utf-8")
+    except Exception:  # fail closed: the caller takes None as security-critical
+        return None
+
+
+def read_changes(repo: str, pull: dict) -> Changes:
+    """The files a pull request changes and, when the work items are among them, both versions of
+    that file. Every failure ends in a value `touched.judge` takes as security-critical."""
+    number, head = pull["number"], pull["head"]["sha"]
+    paths: list[str] = []
+    listed: set[str] = set()
+    problem = None
+    try:
+        for entry in pages(f"repos/{repo}/pulls/{number}/files", limit=31):  # GitHub gives 3,000
+            listed.add(entry["filename"])
+            paths.append(entry["filename"])
+            if entry.get("previous_filename"):
+                paths.append(entry["previous_filename"])
+            elif entry["status"] == "renamed":
+                problem = "a renamed file has no previous name in the list of files"
+    except Exception:
+        problem = "the list of changed files could not be read"
+    head_moved = False
+    try:
+        after = gh(f"repos/{repo}/pulls/{number}")
+        head_moved = after["head"]["sha"] != head
+        if problem is None and after["changed_files"] != len(listed):
+            problem = f"the list of changed files has {len(listed)} of {after['changed_files']!r} files"
+    except Exception:
+        head_moved, problem = True, problem or "the pull request could not be read again"
+    base_toml = head_toml = None
+    if WORK_ITEMS in paths:
+        head_toml = toml_at(repo, head)
+        try:
+            compare = gh(f"repos/{repo}/compare/{quote(pull['base']['ref'])}...{head}?per_page=1")
+            base_toml = toml_at(repo, compare["merge_base_commit"]["sha"])
+        except Exception:
+            base_toml = None
+    return Changes(tuple(paths), problem, head_moved, base_toml, head_toml)
 
 
 def load_pr(repo: str, number: int) -> PR:
     pull = gh(f"repos/{repo}/pulls/{number}")
-    return pr_from_rest(
+    pr = pr_from_rest(
         pull,
         pages(f"repos/{repo}/issues/{number}/comments"),
         pages(f"repos/{repo}/pulls/{number}/reviews"),
         pages(f"repos/{repo}/commits/{pull['head']['sha']}/check-runs", key="check_runs"),
     )
+    pr.changes = read_changes(repo, pull)
+    return pr
 
 
 @dataclass

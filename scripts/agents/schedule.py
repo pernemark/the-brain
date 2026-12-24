@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agentlib import Config, Item, lanes_overlap, load, paths_overlap
 from ghstate import State, default_repo, load_state
 from reviews import PR, merge_blockers, merge_warnings, required_kinds
+from touched import judge
 
 WORK = ("fix", "review", "security-review", "integration-review", "merge", "prepare", "start")
 
@@ -44,34 +45,40 @@ def plan(config: Config, state: State, available: set[str] | None = None) -> lis
     lines: list[str] = []
     prs = {pr.key: pr for pr in state.open_prs if pr.key}
     for pr in sorted(state.open_prs, key=lambda p: p.number):
-        item = config.items.get(pr.key or "")
-        if item is None:
+        judged = judge(config, pr)
+        key = pr.key or ""
+        if not judged.known:
             lines.append(f"wait PR#{pr.number}: branch `{pr.branch}` matches no work item")
             continue
-        sc, head = item.security_critical, pr.head
+        sc, head = judged.security_critical, pr.head
         models = config.verdict_models(sc)
-        tag = f"PR#{pr.number} {item.key} sha={head}"
-        problem = pr.issue_check(item.issue).problem
+        tag = f"PR#{pr.number} {key} sha={head}"
+        if judged.head_moved:
+            lines.append(f"wait {tag} head moved while reading")
+            continue
+        problem = pr.issue_check(judged.issue).problem
         if pr.fails() or pr.checks_state() == "red" or problem:
             why = "review FAIL" if pr.fails() else "check failed" if pr.checks_state() == "red" else ""
             if problem:
                 fix = "edit the pull request body, no new commit needed"
                 why = f"{why}; {problem} ({fix})" if why else f"{problem} ({fix})"
             dev = config.model_for("developer", sc)
-            lines.append(gated(f"fix {tag} model={dev} reason={why}", dev, item.key))
+            lines.append(gated(f"fix {tag} model={dev} reason={why}", dev, key))
         elif pr.checks_state() == "pending":
             lines.append(f"wait {tag} ci pending")
         else:
             todo = [k for k in ("Agent", "Security") if k in required_kinds(sc) and not pr.passes(k, models[k])]
             for kind in todo:
                 verb = "review" if kind == "Agent" else "security-review"
-                lines.append(gated(f"{verb} {tag} model={models[kind]}", models[kind], item.key))
+                lines.append(gated(f"{verb} {tag} model={models[kind]}", models[kind], key))
             if not todo and not pr.passes("Architect", models["Architect"]):
                 lines.append(
-                    gated(f"integration-review {tag} model={models['Architect']}", models["Architect"], item.key)
+                    gated(f"integration-review {tag} model={models['Architect']}", models["Architect"], key)
                 )
-            elif not todo and not merge_blockers(pr, sc, models, item_issue=item.issue):
-                warnings = merge_warnings(pr, item.issue)
+            elif not todo and judged.blockers:
+                lines.append(f"wait {tag} {'; '.join(judged.blockers)}")
+            elif not todo and not merge_blockers(pr, sc, models, item_issue=judged.issue):
+                warnings = merge_warnings(pr, judged.issue)
                 lines.append(f"merge {tag}" + "".join(f" warning={w!r}" for w in warnings))
 
     running = {k for k in (*prs, *state.branches) if k not in state.merged}

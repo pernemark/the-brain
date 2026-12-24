@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agentlib import load
 from ghstate import default_repo, gh, load_merged, load_pr
 from reviews import merge_blockers, merge_warnings
+from touched import judge
 
 
 def merge_args(repo: str, number: int, head: str) -> list[str]:
@@ -30,6 +31,11 @@ def merge_args(repo: str, number: int, head: str) -> list[str]:
 def print_warnings(warnings: list[str]) -> None:
     for w in warnings:
         print(f"warning: {w}")
+
+
+def print_reasons(reasons: tuple[str, ...]) -> None:
+    for r in reasons:
+        print(f"security-critical: {r}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -44,19 +50,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.trusted_authors:
         pr.trusted_authors = frozenset(a.strip() for a in args.trusted_authors.split(",") if a.strip())
     config = load()
-    item = config.items.get(pr.key or "")
-    sc = bool(item and item.security_critical)
-    issue = item.issue if item else None
+    judged = judge(config, pr)
+    sc, issue = judged.security_critical, judged.issue
     blockers = merge_blockers(pr, sc, config.verdict_models(sc), frozenset(load_merged(repo)), issue)
+    blockers.extend(judged.blockers)
     warnings = merge_warnings(pr, issue)
-    if item is None and not blockers:
-        blockers.append("no such work item in agents/work-items.toml")
     if blockers:
         print(f"PR {pr.number} @ {pr.head[:12]}: blocked")
         print("\n".join(f"  - {b}" for b in blockers))
+        print_reasons(judged.reasons)
         print_warnings(warnings)
         return 1
     print(f"PR {pr.number} @ {pr.head[:12]}: gate open")
+    print_reasons(judged.reasons)
     print_warnings(warnings)
     if args.execute:
         gh(*merge_args(repo, pr.number, pr.head))
