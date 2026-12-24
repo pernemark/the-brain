@@ -2,6 +2,7 @@ from agentlib import Config, Item, Role
 from ghstate import State, checks_from_runs
 from reviews import PR
 from schedule import plan
+from touched import Changes
 from verdicts import Comment
 
 HEAD = "d" * 40
@@ -32,7 +33,7 @@ def config(**kw) -> Config:
 
 
 def pr(key="M01-1", *bodies, checks=None, number=1, body="Part of #11"):
-    return PR(number, HEAD, key.lower() + "-x", key=key, body=body,
+    return PR(number, HEAD, key.lower() + "-x", key=key, body=body, changes=Changes(),
               comments=[Comment(b, "me") for b in bodies],
               checks={"ci": "success", "pr-title": "success"} if checks is None else checks)
 

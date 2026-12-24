@@ -105,7 +105,8 @@ adapter `brain.core.s3_content_store`, in-memory `brain.testing.fake_content_sto
 (lower-case hex SHA-256 of the bytes), so a blob never changes, and `content_objects` (migration `0004`) has one row per blob.
 `ContentStore` has `put`, `get`, `exists` and `delete`; `get` checks the hash of what it read. Only the purge of
 unused blobs calls `delete` (`brain.core.content_purge`, M12-29), and only the purge command runs it ("Purging deleted content"):
-purging is an owner retention decision (spec D13).
+purging is an owner retention decision (spec D13). `python -m brain.core.content_check` compares the bucket with the ledger
+("Checking the bucket"; `ContentStore.stored` lists the blobs in hash order).
 
 `content_objects.stored_at` is the time of the last `put` (since migration `0024`). A `put` sets it on an existing row and commits,
 writes the object, then inserts the row or sets it again. The purge deletes a blob only when no revision and no extraction record
@@ -613,9 +614,9 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 | `reason` | Meaning and what to do |
 |---|---|
 | `service_unavailable` | The service behind the adapter in `extractor` could not be used for this revision. Check that it is up and of the pinned version. A document that stalls while others pass is one the service fails on every time |
-| `blob_missing` | The stored source blob is gone. Restore it in the object store, or let the connector fetch a new revision |
+| `blob_missing` | The stored source blob is gone. Restore it in the object store (if its row is gone too, "Checking the bucket" gives it back), or let the connector fetch a new revision |
 | `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
-| `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled |
+| `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup, or the object alone and then the check, "Checking the bucket"): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled. A result whose object is gone while its row stays is found by the check too, which deletes the row so that it is made again |
 
 ## Link parsing set aside (M09-14)
 
@@ -627,9 +628,9 @@ and a database error still fail the job.
 
 | `reason` | Meaning and what to do |
 |---|---|
-| `blob_missing` | The stored source blob is gone, or has no `content_objects` row. **Both** the object and its row must be back (database and bucket from a backup): this job reads the recorded size first and reads no blob without one, unlike `extract`. Otherwise let the connector fetch a new revision |
+| `blob_missing` | The stored source blob is gone, or has no `content_objects` row. **Both** the object and its row must be back (database and bucket from a backup, or the object from a backup and then "Checking the bucket", `python -m brain.core.content_check`, which gives it its row): this job reads the recorded size first and reads no blob without one, unlike `extract`. Otherwise let the connector fetch a new revision |
 | `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup, or let the connector fetch a new revision |
-| `result_unreadable` | The revision's extraction result cannot be used. See "Extraction stalls" first. With no stall for the revision, check the object `sha256/<first two characters>/<result_hash>` (query below). **Gone, or not matching its hash**, while its `content_objects` row stays, which the `extract` job does not see: restore the object. **There and matching its hash**: it does not decode (written in a format this release does not read), and restoring it does not help. It stays set aside until a release that reads it is deployed, or the revision gets another extraction (a new adapter version, or new content at the source) |
+| `result_unreadable` | The revision's extraction result cannot be used. See "Extraction stalls" first. With no stall for the revision, check the object `sha256/<first two characters>/<result_hash>` (query below). **Gone, or not matching its hash**, while its `content_objects` row stays, which the `extract` job does not see: restore the object (for a gone one, `python -m brain.core.content_check` deletes the row, and `extract` makes the result again). **There and matching its hash**: it does not decode (written in a format this release does not read), and restoring it does not help. It stays set aside until a release that reads it is deployed, or the revision gets another extraction (a new adapter version, or new content at the source) |
 
 ```sql
 SELECT e.result_hash FROM revision_extractions l JOIN extractions e ON e.id = l.extraction_id
@@ -1101,6 +1102,48 @@ uv run python -m brain.operations.purge [--json]
   - The mirror of a retired repository that its source still lists: the next sync clones it again, and the next purge removes it again.
   - Backups, older versions in a bucket with versioning, and deleted documents in OpenSearch segments until they merge. Their
     retention is set where they are kept.
+
+## Checking the bucket
+
+`python -m brain.core.content_check` (M12-32) compares the bucket with the ledger `content_objects`. An object without a row
+(a `put` that crashed between the object and its row, or an object restored from a backup) is **adopted**: it gets a row, so that a
+purge can find it. A row whose object is gone is deleted when it is at least 24 hours old, so that the next `extract` job makes a
+lost extraction result again. The check itself deletes no object.
+
+**The purge deletes, for good, every adopted object that nothing in this database refers to**, 24 hours after the check at the
+earliest.
+
+```sh
+uv run python -m brain.core.content_check --dry-run       # counts and refusals, changes nothing
+uv run python -m brain.core.content_check [--json]
+```
+
+- **A bucket belongs to one deployment alone.** Two deployments that share one are not supported: the purge of one deletes blobs
+  that both hold, and the check of one can adopt, and its purge then delete, the other's.
+- **Run neither the check nor the purge while a database or a bucket is being restored.**
+- **Who can run it.** As the purge: no login and no listener, whoever has the deployment's settings and secrets (database, content
+  store) is the operator. It can run beside the worker and beside a purge. Nothing in the platform starts it.
+- **Refusals** (exit 3, nothing is written; both can hold at once):
+  - `refused: too many objects are missing`: the bucket holds no blob and a row would go, or more than 10 rows and more than one in
+    ten of the rows at least 24 hours old would go. `--allow-missing` lifts this one.
+  - `refused: too many objects have no row`: there is an object and none of the bucket's has a row, or more than 10 have none.
+    `--allow-unknown` lifts this one.
+- **After a refusal**, first check the settings of the bucket (`BRAIN_CONTENT_STORE_*`) and of the database (`BRAIN_DATABASE_*`):
+  most often one of the two is the wrong one. Then check the restore: whether the database backup is older than the bucket, or the
+  bucket is restored only in part. Use a flag last, and run `--dry-run` with it first.
+- **What passes without a flag.** In a bucket that also holds objects of this database, a run adopts up to 10 objects that are not
+  its own, and a repeated run can adopt 10 more. A `put` at work, or a purge running meanwhile, can raise a count for a moment:
+  at worst a refusal, and the next run is right.
+- **Output**, counts only, on stdout (`--json`: one object, with `refused` when refused): `objects` (blobs in the bucket), `rows`
+  (rows of the ledger), `adopted`, `lost_results`, `lost_sources`, `lost_unused` (rows deleted, by what names the blob) and
+  `foreign` (keys under `sha256/` that are no blob's key: never touched; keys outside `sha256/` are not listed). With `--dry-run`
+  and before a refusal these are what the first, counting pass found: what would be done.
+- **Lost sources.** A source blob that a revision names is not made again by the platform. Restore the object from a backup and run
+  the check, which gives it its row back (with `--allow-unknown` when there are more than 10), or let the connector fetch a new
+  revision.
+- **Exit codes.** 0 done; 1 the store or the database failed, or (`content_check: LimitReached`) the bucket or the ledger changed
+  during the run so that more would be deleted or adopted than the counting pass allows: what was done until then stays, and a new
+  run starts over; 2 usage or settings; 3 refused.
 
 ## Finding gaps
 
