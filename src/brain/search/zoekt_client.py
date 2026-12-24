@@ -38,6 +38,8 @@ MATCHES_PER_FILE: Final = 1000
 _NO_MATCH_LIMIT: Final = 10_000_000
 # Repositories one request names, so that none grows with their number (M08-14 decision 4).
 GROUP: Final = 500
+# Step 1 requests of one search that may be in flight at once (M08-20 decision 2).
+GROUPS_AT_ONCE: Final = 2
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -135,19 +137,38 @@ class ZoektClient:
 
     async def candidates(self, text: str, asked: Mapping[str, str]) -> list[answers.FileMatch]:
         """The files that hold ``text`` in the repositories ``asked``, by name, each at its
-        snapshot: for each ``GROUP`` of them, in Zoekt's order, at most ``CANDIDATE_BUDGET``. The
-        answers hold no content. All requests share one deadline, and one that fails fails all.
+        snapshot: for each ``GROUP`` of them, in Zoekt's order, at most ``CANDIDATE_BUDGET``, and
+        the groups in their order, whichever answered first. At most ``GROUPS_AT_ONCE`` are asked
+        at once. The answers hold no content.
+
+        All requests share one deadline, and one that fails fails all: the error is that of the
+        group that ended first (of several that have ended, the first in order), and the others
+        are cancelled and awaited, as they are when the caller is cancelled.
         **Only for repositories the caller may read in full**: the time and any error depend on
         their content."""
         deadline = self.deadline()
-        found: list[answers.FileMatch] = []
-        for group in _groups(asked):
-            part = {name: asked[name] for name in group}
-            body = {"Q": query.names_query(text, part), "Opts": _options(CANDIDATE_BUDGET)}
-            answer = await self._call("/api/search", body, deadline)
-            matches = answers.file_matches(answer, CANDIDATE_BUDGET)
-            found += [match for match in matches if match.repository in part]
-        return found
+        gate = asyncio.Semaphore(GROUPS_AT_ONCE)
+
+        async def one(group: list[str]) -> list[answers.FileMatch]:
+            async with gate:
+                part = {name: asked[name] for name in group}
+                body = {"Q": query.names_query(text, part), "Opts": _options(CANDIDATE_BUDGET)}
+                answer = await self._call("/api/search", body, deadline)
+                matches = answers.file_matches(answer, CANDIDATE_BUDGET)
+                return [match for match in matches if match.repository in part]
+
+        tasks = [asyncio.create_task(one(group)) for group in _groups(asked)]
+        try:
+            if tasks:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            for task in tasks:
+                if task.done():
+                    task.result()  # raises a failed group's error, unchanged
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        return [match for task in tasks for match in task.result()]
 
     async def lines(
         self, text: str, file: answers.FileMatch, deadline: float
