@@ -458,6 +458,8 @@ What the roles still allow:
   stop the index jobs and searches of another Brain deployment by joining its alias. No permission can be removed to prevent it.
   **Give the platform an OpenSearch cluster of its own**, one per deployment. On a shared cluster, every other application would
   have to use no alias at all, and to trust this worker.
+- The same holds for a name that OpenSearch itself would use later, such as `security-auditlog-<date>` or `.kibana`: `brain_index` can
+  take a name that does not exist yet as an alias of its own index. So send the audit log somewhere other than this cluster.
 - `brain_index` cannot read, change or delete another index by its own name, nor change its aliases.
 - A pattern covers every name that begins with `<alias>-m`. Two deployments on one cluster, where that is accepted in spite of the
   first point (a test system), need aliases of which neither begins with the other's `<alias>-m`.

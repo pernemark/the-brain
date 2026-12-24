@@ -538,6 +538,15 @@ depends = ["M04-15"]
 security_critical = true
 title = "feat(core): known items carry a digest of the evidence the catalog holds"
 
+# From the PR #500 Security review: a group's descriptors have no bound in bytes.
+[[item]]
+key = "M04-28"
+issue = 503
+lane = "connector/files"
+depends = ["M04-25"]
+security_critical = true
+title = "fix(connector/files): a cap on the descriptor bytes one SMB group holds"
+
 # ---- M05 -------------------------------------------------------------------------------
 
 [[item]]
@@ -885,17 +894,20 @@ title = "feat(extraction): Docling extractor for Office documents, slides and sh
 key = "M07-6"
 issue = 81
 lane = "extraction"
-depends = ["M07-5"]
+depends = ["M07-5", "M07-7"]
 shared = ["Dockerfile", "src/brain/config.py"]
 owner_gate = "the Docling PDF and OCR models: whether the platform may take model weights from a hosted hub (or which source), their licences and the runtime (docs/status.md, Waiting for the owner)"
+# Also the scanned half of M07's "done when": excerpts from a scanned PDF through M07-7's function.
 title = "feat(extraction): OCR for scanned PDFs and images with page anchors"
 
 [[item]]
 key = "M07-7"
 issue = 82
 lane = "extraction"
-depends = ["M07-4", "M07-6"]
-title = "feat(extraction): verifiable excerpts at an anchor for scanned PDFs and slide decks"
+# Narrowed on 2026-12-24 (docs/work/M07-7.md): it no longer waits for OCR, M07-6 and its owner gate,
+# which held up M08-8, M10-4, M10-6, M10-7, M10-8 and M12-11.
+depends = ["M07-4", "M07-5", "M07-11"]
+title = "feat(extraction): verifiable excerpts at an anchor of an extracted document"
 
 [[item]]
 key = "M07-8"
@@ -1700,6 +1712,31 @@ issue = 495
 lane = "core"
 depends = ["M13-7"]
 title = "test(core): the single-thread test waits for its own thread"
+
+# The bucket check that M12-6 left out (docs/work/M12-6.md, "Out of scope / follow-ups").
+[[item]]
+key = "M12-32"
+issue = 504
+lane = "core"
+depends = ["M12-29"]
+title = "feat(core): check the bucket against the content ledger"
+
+# From the PR #489 reviews: a flaky purge test, and tests that M12-6 and M12-24 lack. M12-24 changes purge.py first.
+[[item]]
+key = "M12-33"
+issue = 505
+lane = "operations"
+depends = ["M12-24"]
+title = "fix(operations): the purge gives its run lock back before it ends"
+
+# From the red compose-smoke job on main at 38849dc.
+[[item]]
+key = "M12-34"
+issue = 506
+lane = "infra"
+depends = ["M13-13"]
+shared = [".github/workflows/ci.yml"]
+title = "test: the console smoke reads an answer from standard output alone"
 
 # ---- M13 (operator console): the spec amendment of 2026-12-22, ADR 0004, docs/work/M13-plan.md ----
 
