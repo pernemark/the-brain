@@ -1,7 +1,7 @@
 """The MCP server: the SDK's transport and three tools, each one request to the read API.
 
 ``create_mcp_app`` holds the one app of ``brain.api.app.create_app`` that this process has, and
-never exposes it. A tool call is one ``GET`` to it (``brain.mcp.inner_call``) with the headers of
+never exposes it. A tool call is one ``GET`` to it (``brain.core.asgi_call``) with the headers of
 the request itself, so identity, limits, permission checks and envelopes exist once, there; this
 module decides nothing about who may see what. Nothing of a caller is kept between two requests:
 the transport is stateless, and a tool's handler reads the caller from its own request only.
@@ -35,9 +35,11 @@ from starlette.types import ASGIApp, Scope
 from brain.api.app import create_app
 from brain.api.refusals import RATE_LIMITED, UNAVAILABLE
 from brain.config import Settings
+from brain.core.asgi_call import Answer, get, values
+from brain.core.asgi_edge import refuse_request
 from brain.mcp import tool_texts
-from brain.mcp.edge import MAX_BODY_BYTES, Edge, refuse_request
-from brain.mcp.inner_call import SOURCES, Answer, forwarded, get, values
+from brain.mcp.edge import MAX_BODY_BYTES, Edge
+from brain.mcp.inner_call import SOURCES, forwarded
 from brain.mcp.tool_args_policy import Refused, api_call
 
 _FIXED: Final = frozenset({400, 404, 429, 503})
