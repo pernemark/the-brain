@@ -13,32 +13,41 @@ from bisect import bisect_right
 
 MAX_VALUE = 8192
 # The names are case-sensitive, as in XML. The lookbehind makes each one a whole attribute name.
+# The group ``list`` matches for the schema locations, whose value is a list of URIs.
 _ATTRIBUTE = re.compile(
     r"(?<![\w.:-])"
     r"(?:xmlns(?::[\w.-]{1,100})?"
     r"|targetNamespace"
-    r"|[\w.-]{1,100}:(?:schemaLocation|noNamespaceSchemaLocation))"
-    r"""[ \t\r\n]{0,1024}=[ \t\r\n]{0,1024}(["'])"""
+    r"|(?P<list>[\w.-]{1,100}:(?:schemaLocation|noNamespaceSchemaLocation)))"
+    r"""[ \t\r\n]{0,1024}=[ \t\r\n]{0,1024}(?P<quote>["'])"""
 )
+# A value with its closing quote, by (is a list, quote). No value holds ``<``, which XML forbids;
+# a single URI holds no white space either (M12-42). Bounded, one class: linear.
+_VALUES = {
+    (is_list, quote): re.compile(f"[^{quote}<{space}]{{0,{MAX_VALUE}}}{quote}")
+    for is_list, space in ((True, ""), (False, r" \t\r\n"))
+    for quote in ('"', "'")
+}
 
 Spans = tuple[list[int], list[int]]
 
 
 def namespace_spans(text: str) -> Spans:
-    """Starts and ends of the quoted values, merged, in order. A value ends before the next quote
-    of its kind; without one in ``MAX_VALUE`` characters the attribute is not recognised."""
+    """Starts and ends of the quoted values, in order; they never overlap. A value ends before the
+    next quote of its kind. Without one in ``MAX_VALUE`` characters, or with a character before it
+    that the value cannot hold, the attribute is not recognised: so a quote that opens nothing, in
+    prose or in a program, hides no link."""
     starts: list[int] = []
     ends: list[int] = []
-    for match in _ATTRIBUTE.finditer(text):
-        begin = match.end()
-        end = text.find(match.group(1), begin, begin + MAX_VALUE + 1)
-        if end < 0:
+    at = 0
+    while match := _ATTRIBUTE.search(text, at):
+        begin = at = match.end()
+        value = _VALUES[match.group("list") is not None, match.group("quote")].match(text, begin)
+        if value is None:
             continue
-        if ends and begin <= ends[-1]:
-            ends[-1] = max(ends[-1], end)
-        else:
-            starts.append(begin)
-            ends.append(end)
+        starts.append(begin)
+        ends.append(value.end() - 1)
+        at = value.end()  # nothing inside a value is another declaration
     return starts, ends
 
 
