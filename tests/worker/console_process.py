@@ -44,15 +44,16 @@ def free_port() -> int:
 
 
 class Site:
-    """What a deployment has around the process: its settings, secrets and database."""
+    """What a deployment has around the process: its settings, secrets and database. ``user_url``:
+    the process's own database user, when it is not the owner of ``url`` (M12-36)."""
 
-    def __init__(self, url: str, base: Path) -> None:
+    def __init__(self, url: str, base: Path, user_url: str | None = None) -> None:
         self.url = url
         self.secrets = base / "canary-secrets"
         self.entered = base / "canary-entered"
         self.entered.mkdir(mode=0o750)
         self.port = free_port()
-        self.fields: dict[str, Any] = database_fields(url, self.secrets) | {
+        self.fields: dict[str, Any] = database_fields(user_url or url, self.secrets) | {
             "operator_http_port": self.port,
             "operator_identities": '["operator"]',
             "source_secrets_dir": self.entered,

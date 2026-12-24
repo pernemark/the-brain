@@ -24,8 +24,19 @@ BARRED_TABLES = (
 )
 # M12-3 decision 7: the one module that may name these two, by its exact file name.
 ALLOWED_TABLES = {"gap_reads.py": frozenset({"assets", "asset_revisions"})}
+# M12-36: the two pure modules that say what the database roles may do name tables and rights,
+# and reach no database; the command that gives the rights holds these statements and no other
+# write.
+RIGHTS_TABLES = ("database_access_policy.py", "database_grants_policy.py")
+_GRANTS = "brain.operations.database_grants_policy."
+RIGHTS_COMMAND = "database_roles.py"
 WRITES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "CREATE", "DROP", "GRANT")
 _WRITE = re.compile(r"\b(" + "|".join(WRITES) + r")\b", re.IGNORECASE)
+# The whole of each literal of the command that holds such a word: rights, never rows or objects.
+_RIGHTS = re.compile(
+    r"GRANT (USAGE ON SCHEMA|\{\}\{\} ON TABLE|EXECUTE ON FUNCTION) [{}.()TO ]*"
+    r"|ALTER DEFAULT PRIVILEGES \{\} REVOKE ALL ON \{\} FROM \{\} CASCADE| with grant option"
+)
 
 
 def literals(source: str) -> list[tuple[int, str]]:
@@ -46,8 +57,22 @@ def problems(source: str, path: str = "synthetic.py") -> list[str]:
     for line, text in literals(source):
         lowered = text.lower()
         found.extend(f"{line}: {table}" for table in barred if table in lowered)
+        if path == RIGHTS_COMMAND and _RIGHTS.fullmatch(text):
+            continue
         found.extend(f"{line}: {match.group(1).upper()}" for match in _WRITE.finditer(text))
     return found
+
+
+def database_imports(source: str) -> list[str]:
+    """What ``source`` imports that can reach a database."""
+    names: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names.extend(f"{node.module}.{alias.name}" for alias in node.names)
+    allowed = ("collections.", "dataclasses.", "enum.", "typing.", "__future__.")
+    return [name for name in names if not name.startswith((*allowed, _GRANTS))]
 
 
 def test_the_package_exists_and_has_sql() -> None:
@@ -59,7 +84,11 @@ def test_the_package_exists_and_has_sql() -> None:
 
 @pytest.mark.parametrize("path", sorted(PACKAGE.rglob("*.py")), ids=lambda p: p.name)
 def test_no_literal_reaches_a_barred_table_or_writes(path: Path) -> None:
-    assert problems(path.read_text(encoding="utf-8"), str(path.relative_to(PACKAGE))) == []
+    source, name = path.read_text(encoding="utf-8"), str(path.relative_to(PACKAGE))
+    if name in RIGHTS_TABLES:
+        assert database_imports(source) == []
+    else:
+        assert problems(source, name) == []
 
 
 @pytest.mark.parametrize("table", BARRED_TABLES)
@@ -95,3 +124,22 @@ def test_the_gap_reads_name_no_other_barred_table(table: str) -> None:
 @pytest.mark.parametrize("keyword", WRITES)
 def test_the_gap_reads_write_nothing(keyword: str) -> None:
     assert problems(f'Q = "{keyword} assets SET path = 1"\n', "gap_reads.py")
+
+
+def test_the_tables_of_rights_reach_no_database() -> None:
+    for line in (
+        *("import psycopg", "from psycopg import sql", "from brain.core import db"),
+        *("from brain.core.db import Database", "from brain.operations import database_roles"),
+        *("from . import database_roles", "import importlib"),
+    ):
+        assert database_imports(f"{line}\n"), line
+
+
+@pytest.mark.parametrize("keyword", WRITES)
+def test_the_command_for_the_rights_changes_no_row(keyword: str) -> None:
+    assert problems(f'Q = "{keyword} jobs SET state = 1"\n', RIGHTS_COMMAND)
+    granting = 'Q = "GRANT USAGE ON SCHEMA {} TO {}"\n'
+    assert problems(granting, RIGHTS_COMMAND) == []
+    assert problems(granting)
+    for table in BARRED_TABLES:
+        assert problems(f'Q = "GRANT USAGE ON SCHEMA {table}"\n', RIGHTS_COMMAND)

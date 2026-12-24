@@ -1,0 +1,223 @@
+"""The work of the role ``worker`` (M12-36 criteria 3 and 4): the worker as its entry point runs it
+(``composition.run``), with every job of the pipeline, its scheduler and its maintenance, on the
+real services. Synthetic data only."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import dataclasses
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import psycopg
+
+from brain.core.catalog import secret_bindings, sources
+from brain.core.connector_api import FetchedItem, ItemRef, Source
+from brain.core.s3_content_store import S3ContentStore
+from brain.core.secret_binding_policy import config_digest
+from brain.operations.database_grants_policy import Role
+from brain.search import reindex_job
+from brain.testing import services
+from brain.testing.embeddings_stand_in import EmbeddingsStandIn
+from brain.testing.fake_connector import FakeBackend
+from brain.worker import composition
+from tests.operations.onboard_support import DeskConnector
+from tests.operations.purge_support import DIMENSION, bucket_of_its_own, rows_of
+from tests.operations.role_work import Place, Work, object_store
+from tests.search.code_support import SPOOL_DIR, CodeWorld
+from tests.worker.support import enqueue, restored_logging
+
+BOUND = 120.0
+SECRET = "synthetic_token"
+CONFIG = {"credential_ref": SECRET}
+
+
+class Working(DeskConnector):
+    """Reads its credential and its known items, and gives markdown with a link of its own."""
+
+    async def discover(self, source: Source) -> Any:
+        await source.known.lookup(["a", "b"])
+        return await super().discover(source)
+
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        item = await super().fetch(source, item_ref)
+        link = f"https://docs.example.org/{self.connector_type}/{item_ref.external_id}"
+        return dataclasses.replace(item, media_type="text/markdown", canonical_url=link)
+
+
+@dataclasses.dataclass
+class Running:
+    """One run of the worker over sources of its own."""
+
+    place: Place
+    code: CodeWorld
+    fields: dict[str, Any]
+    type: str = dataclasses.field(default_factory=lambda: f"w{uuid4().hex[:8]}")
+
+    async def rows(self, query: str, *params: object) -> list[tuple[Any, ...]]:
+        return await rows_of(self.place.url, query, *params)
+
+    async def source(self) -> UUID:
+        """An enabled source on a schedule, whose connector may read one secret."""
+        async with await psycopg.AsyncConnection.connect(self.place.url, autocommit=True) as conn:
+            made = await sources.upsert(
+                conn,
+                name=self.type,
+                connector_type=self.type,
+                config=CONFIG,
+                schedule="*/5 * * * *",
+                reconcile_schedule="0 3 * * *",
+            )
+            await secret_bindings.bind(
+                conn,
+                made.id,
+                [SECRET],
+                expected_config_digest=config_digest(self.type, CONFIG),
+                settings_named=None,
+            )
+        return made.id
+
+    async def leftovers(self, source: UUID) -> tuple[UUID, UUID]:
+        """What maintenance clears: a job past its retention and a run without a worker."""
+        ((job,),) = await self.rows(
+            "INSERT INTO jobs (kind, payload, idempotency_key, state, run_after, created_at, "
+            "updated_at) SELECT 'extract', '{}', %s, 'succeeded', t, t, t "
+            "FROM (SELECT now() - interval '60 days' AS t) old RETURNING id",
+            f"old-{self.type}",
+        )
+        ((run,),) = await self.rows(
+            "INSERT INTO sync_runs (source_id, kind, started_at, status, job_key, job_attempt) "
+            "VALUES (%s, 'incremental', now() - interval '60 days', 'running', %s, 1) RETURNING id",
+            source,
+            f"gone-{self.type}",
+        )
+        return job, run
+
+    async def trigger(self, kind: str, source: UUID) -> None:
+        payload = {"source_id": str(source), "run_id": str(uuid4())}
+        await enqueue(self.place.url, kind, f"{kind}-{uuid4()}", payload)
+
+    async def idle(self, *wanted: str) -> None:
+        """Until every job has succeeded and there is one of each kind that is ``wanted``."""
+        async with asyncio.timeout(BOUND):
+            while True:
+                found = await self.rows("SELECT kind, state, last_error FROM jobs")
+                bad = [row for row in found if row[1] in ("failed", "dead")]
+                assert not bad, bad
+                if set(wanted) <= {r[0] for r in found} and {r[1] for r in found} == {"succeeded"}:
+                    return
+                await asyncio.sleep(0.1)
+
+    async def worked(self) -> None:
+        backend = FakeBackend()
+        reader, other = f"{self.type}:group/g", f"{self.type}:group/h"
+        connector = Working(backend, self.type)
+        base = f"https://docs.example.org/{self.type}"
+        backend.collection("A", "Collection A")
+        backend.add("a", "a.md", f"# One\n\n[b]({base}/b)\n".encode(), principals=[reader])
+        backend.add("b", "b.md", b"# Two\n\ntext\n", principals=[reader], collection="A")
+        backend.add("c", "c.md", b"# Three\n\ntext\n", principals=[reader])
+        source = await self.source()
+        old_job, old_run = await self.leftovers(source)
+        code = await self.code.source()
+        await self.code.repository(code, 1, {b"one.txt": b"one", b"two.txt": b"two"})
+        # A revision whose blob is lost: the extract job sets it aside with a stall.
+        ((lost,),) = await self.rows(
+            "UPDATE asset_revisions r SET content_hash = %s FROM assets a "
+            "WHERE a.current_revision_id = r.id AND a.source_id = %s "
+            "AND a.path LIKE '%%two.txt' RETURNING r.id",
+            f"{uuid4().hex}{uuid4().hex}",
+            code,
+        )
+        stop = asyncio.Event()
+        settings = self.place.settings(Role.WORKER, **self.fields)
+        (Path(str(settings.secrets_dir)) / SECRET).write_text("synthetic-value\n")
+        worker = asyncio.create_task(
+            composition.run(settings, stop, connectors=((self.type, lambda: connector),))
+        )
+        steps = asyncio.create_task(self.steps(backend, source, code, other))
+        try:
+            await asyncio.wait({worker, steps}, return_when=asyncio.FIRST_COMPLETED)
+            assert not worker.done(), "the worker stopped early"
+            await steps
+        finally:
+            steps.cancel()
+            stop.set()
+            await asyncio.wait({steps})
+            await asyncio.wait_for(worker, BOUND)
+        await self.left(source, code, lost)
+        assert await self.rows("SELECT 1 FROM jobs WHERE id = %s", old_job) == []
+        swept = await self.rows("SELECT status FROM sync_runs WHERE id = %s", old_run)
+        assert swept == [("failed",)]
+
+    async def steps(self, backend: FakeBackend, source: UUID, code: UUID, other: str) -> None:
+        await self.trigger("extract", code)
+        await self.trigger("code_index", code)
+        kinds = ("extract", "link_relationships", "infer_relationships", "index", "code_index")
+        await self.idle("sync", "reconcile", *kinds)
+        backend.change("a", b"# One\n\nother text\n")
+        backend.set_permissions("c", [other])
+        backend.delete("b")
+        await self.code.delete(code, 1, b"one.txt")
+        payload = {"source_id": str(source)}
+        for kind in ("sync", "reconcile"):
+            await enqueue(self.place.url, kind, f"{kind}-{uuid4()}", payload)
+        await self.trigger("extract", code)
+        await self.trigger("code_index", code)
+        await self.idle()
+        async with await psycopg.AsyncConnection.connect(self.place.url, autocommit=True) as conn:
+            await reindex_job.request(conn, source)
+        await self.idle("reindex")
+
+    async def left(self, source: UUID, code: UUID, lost: UUID) -> None:
+        """The state as it is after a run with the owner's rights."""
+        items = "SELECT external_id, deleted_at IS NOT NULL FROM assets WHERE source_id = %s"
+        assert set(await self.rows(items, source)) == {("a", False), ("b", True), ("c", False)}
+        indexed = "SELECT count(*), sum(chunks) > 0 FROM search_index_entries WHERE source_id = %s"
+        assert await self.rows(indexed, source) == [(2, True)]
+        stalled = "SELECT attempts > 1 FROM extraction_stalls WHERE revision_id = %s"
+        assert await self.rows(stalled, lost) == [(True,)]
+        assert len(await self.rows("SELECT 1 FROM job_costs WHERE source_id = %s", source)) >= 7
+        manifests = "SELECT count(*) FROM code_index_snapshots WHERE source_id = %s"
+        assert await self.rows(manifests, code) == [(2,)]
+
+
+@asynccontextmanager
+async def worker_work(place: Place) -> AsyncIterator[Work]:
+    """Sync, reconcile, extract, link, infer, index, code index and reindex, of a source that has a
+    secret and of one with code; the scheduler and the maintenance."""
+    async with contextlib.AsyncExitStack() as stack:
+        _, bucket = stack.enter_context(bucket_of_its_own())
+        embeddings = stack.enter_context(EmbeddingsStandIn(DIMENSION))
+        stack.enter_context(restored_logging())
+        directory = place.tmp / "worker"
+        directory.mkdir()
+        code = CodeWorld(place.url, directory)
+        fields = {
+            **object_store(bucket),
+            "scheduler_tick_seconds": 1,
+            "search_url": services.require(services.OPENSEARCH_URL).rstrip("/"),
+            "search_index": f"t-{uuid4().hex[:16]}",
+            "search_index_replicas": 0,
+            "embeddings_endpoint": embeddings.url,
+            "embeddings_model": "stand-in",
+            "embeddings_model_version": "1",
+            "embeddings_dimension": DIMENSION,
+            "zoekt_url": code.zoekt_url,
+            "zoekt_spool_dir": services.require(SPOOL_DIR),
+            "git_mirror_dir": code.mirrors,
+        }
+        code.store = S3ContentStore(  # type: ignore[assignment]
+            place.settings(Role.WORKER, **fields), code.connect
+        )
+
+        async def work() -> None:
+            await rows_of(place.url, "UPDATE sources SET enabled = false")
+            await rows_of(place.url, "DELETE FROM jobs")
+            await Running(place, code, fields).worked()
+
+        yield work

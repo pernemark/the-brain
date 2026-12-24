@@ -7,6 +7,7 @@ what a run may see is decided by the platform, on the catalog.
 
 from __future__ import annotations
 
+import contextlib
 import tempfile
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
@@ -194,10 +195,12 @@ def names(items: Iterable[Item]) -> list[str]:
 
 
 @asynccontextmanager
-async def search_world(**settings: Any) -> AsyncIterator[SearchWorld]:
-    """A migrated database of its own, ``create_app`` on it with the scripted engines."""
+async def search_world(database: str | None = None, **settings: Any) -> AsyncIterator[SearchWorld]:
+    """``create_app`` with the scripted engines on a migrated database: its own, or ``database``."""
     with (
-        temporary_database(services.database_url()) as url,
+        temporary_database(services.database_url())
+        if database is None
+        else contextlib.nullcontext(database) as url,
         tempfile.TemporaryDirectory(prefix="search-") as name,
     ):
         world, code = World(url), c.CodeWorld(url, Path(name))
