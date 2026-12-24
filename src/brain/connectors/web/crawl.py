@@ -31,6 +31,7 @@ from brain.connectors.web.dedup_calc import ContentIndex
 from brain.connectors.web.frontier_calc import Frontier
 from brain.connectors.web.page_policy import REASON_OF, TOO_LARGE, PageOutcome
 from brain.connectors.web.page_read import Clocks, PageRead, Site
+from brain.connectors.web.query_policy import QueryRules
 from brain.connectors.web.report_calc import CrawlReport, build_report
 from brain.connectors.web.sitemaps import SITEMAP_DEPTH, SitemapReader, SitemapReport
 from brain.connectors.web.url_policy import WebUrl
@@ -153,18 +154,23 @@ class Pass:
 
     async def step(self) -> PageOutcome | None:
         """Read the next URL of the frontier and return its outcome, or ``None`` when empty."""
-        site, frontier = self._wired()
+        _, frontier = self._wired()
         popped = frontier.pop()
         if popped is None:
             return None
         url, depth = popped
         self.position += 1
-        read = await page_read.read_page(
-            site, self._settings, url, self._source.limits.max_item_bytes, self._clocks
-        )
+        read = await self._read(url)
         if read.kind == "redirected":
             await self._redirected(url, read.final)
-        outcome = await self._outcome(url, depth, read)
+        revision = _revision(read)
+        first = revision is not None and self._index.observe(url, revision)
+        outcome = _outcome(url, depth, read, revision, first=first)
+        if outcome.kind == "item" and read.facts is not None:
+            if not read.nofollow:
+                await self._links(url, depth, read.facts.base, read.facts.links)
+            if read.facts.links_truncated:
+                self._counts["links_truncated"] += 1
         reason = REASON_OF[outcome.kind]
         if reason is not None:
             self._counts[reason] += 1
@@ -175,26 +181,31 @@ class Pass:
         if reason in _SCOPE_REASONS:
             self._counts["redirect_out_of_scope"] += 1
 
-    async def _outcome(self, url: WebUrl, depth: int, read: PageRead) -> PageOutcome:
-        if read.kind == "too_large":
-            return PageOutcome(url, depth, "too_large", read.observed_at, TOO_LARGE)
-        response = read.response
-        if read.kind != "item" or response is None:
-            return PageOutcome(url, depth, read.kind, read.observed_at)
-        revision = identity_policy.revision_of(response.content)
-        if not self._index.observe(url, revision):
-            return PageOutcome(url, depth, "duplicate", read.observed_at, revision)
-        facts = read.facts
-        title = None
-        if facts is not None:
-            title = None if facts.title is None else title_policy.clean_title(facts.title)
-            if not read.nofollow:
-                await self._links(url, depth, facts.base, facts.links)
-            if facts.links_truncated:
-                self._counts["links_truncated"] += 1
-        media_type = response.media_type or "application/octet-stream"
-        return PageOutcome(
-            url, depth, "item", read.observed_at, revision, title, media_type, response.content
+    @property
+    def query(self) -> QueryRules:
+        return self._crawl.query
+
+    @property
+    def max_pages(self) -> int:
+        return self._crawl.max_pages
+
+    def admit_known(self, url: WebUrl) -> str | None:
+        """``Frontier.admit_known``, after ``SiteRules.load`` has seen the URL's origin."""
+        return self._wired()[1].admit_known(url)
+
+    async def ask(self, url: WebUrl) -> tuple[PageOutcome, tuple[WebUrl, str] | None]:
+        """Read ``url`` outside the frontier: a known page the pass did not reach, or once more a
+        page of this run (M12-53). No link is followed, no redirect's target is offered and nothing
+        is counted. The second value is a page, with its revision, that was a duplicate of ``url``
+        and is not any more, because ``url`` holds something else now."""
+        read = await self._read(url)
+        revision = _revision(read)
+        first, heir = self._index.observe_again(url, revision)
+        return _outcome(url, 0, read, revision, first=first), heir
+
+    async def _read(self, url: WebUrl) -> PageRead:
+        return await page_read.read_page(
+            self.site, self._settings, url, self._source.limits.max_item_bytes, self._clocks
         )
 
     async def _links(
@@ -223,3 +234,31 @@ class Pass:
             (self._sitemap.counts, self._sitemap.complete),
             self._counts,
         )
+
+
+def _revision(read: PageRead) -> str | None:
+    """The revision of a readable page's body."""
+    if read.kind != "item" or read.response is None:
+        return None
+    return identity_policy.revision_of(read.response.content)
+
+
+def _outcome(
+    url: WebUrl, depth: int, read: PageRead, revision: str | None, *, first: bool
+) -> PageOutcome:
+    """What ``read`` means; ``first``: no other URL of the run holds the same content first."""
+    if read.kind == "too_large":
+        return PageOutcome(url, depth, "too_large", read.observed_at, TOO_LARGE)
+    response = read.response
+    if revision is None or response is None:
+        return PageOutcome(url, depth, read.kind, read.observed_at)
+    if not first:
+        return PageOutcome(url, depth, "duplicate", read.observed_at, revision)
+    facts = read.facts
+    title = None
+    if facts is not None:
+        title = None if facts.title is None else title_policy.clean_title(facts.title)
+    media_type = response.media_type or "application/octet-stream"
+    return PageOutcome(
+        url, depth, "item", read.observed_at, revision, title, media_type, response.content
+    )

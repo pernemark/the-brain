@@ -4,6 +4,7 @@ Every host is under ``.test`` (RFC 6761) and every page is synthetic, built here
 serves a mutable mapping of URL to response any number of times (a site that changes between
 passes), records every request, and opens no socket; the fetch layer's real policy, redirects and
 limits run above it. ``Web`` builds the source and connectors with a fake clock, so no test waits.
+Its view of the known items answers and is empty (``View``) until a test adds to it.
 """
 
 from __future__ import annotations
@@ -96,10 +97,38 @@ class SiteTransport(ReplayTransport):
 
 
 @dataclass
+class View:
+    """The known items of a source, as the engine's view gives them (M04-15): live ones, by id.
+    ``cut_after`` makes the read after that many pages fail; ``reads`` counts the reads."""
+
+    items: dict[str, connector_api.KnownItem] = field(default_factory=dict)
+    cut_after: int | None = None
+    reads: int = 0
+
+    def add(self, *ids: str, hidden: bool = False, revision: str | None = "sha256:old") -> None:
+        digest = None if hidden else connector_api.evidence_digest({connector_api.PUBLIC})
+        for one in ids:
+            self.items[one] = connector_api.KnownItem(one, "p", False, revision, "k", digest)
+
+    async def lookup(self, external_ids: tuple[str, ...]) -> dict[str, connector_api.KnownItem]:
+        raise AssertionError("discover reads the view in pages")
+
+    async def live_after(
+        self, after: str | None, limit: int
+    ) -> tuple[connector_api.KnownItem, ...]:
+        self.reads += 1
+        if self.cut_after is not None and self.reads > self.cut_after:
+            raise connector_api.KnownItemsUnavailable
+        ids = sorted(one for one in self.items if after is None or one > after)
+        return tuple(self.items[one] for one in ids[:limit])
+
+
+@dataclass
 class Web:
     transport: SiteTransport
     clock: FakeClock
     source: connector_api.Source
+    view: View = field(default_factory=View)
 
     def connector(self) -> WebConnector:
         return WebConnector(
@@ -126,6 +155,16 @@ class Web:
         self.transport.sent.clear()
 
 
+def settings_with(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The settings of a source over ``SITE``, with ``config`` over them."""
+    settings: dict[str, Any] = {
+        "seeds": [{"url": f"{SITE}/"}],
+        "include": [{"host": "site.test"}],
+        "min_delay_seconds": 0,
+    }
+    return settings | dict(config or {})
+
+
 def web(
     pages: Mapping[str, Page],
     config: Mapping[str, Any] | None = None,
@@ -147,23 +186,19 @@ def web(
     source_id = source_id or uuid4()
     resolved = dict.fromkeys(HOSTS, (FAKE_PUBLIC_ADDRESS,)) | dict(answers or {})
     fetcher = replay_fetcher(transport, source_id=source_id, answers=resolved, **fetch_settings)
-    settings: dict[str, Any] = {
-        "seeds": [{"url": f"{SITE}/"}],
-        "include": [{"host": "site.test"}],
-        "min_delay_seconds": 0,
-    }
-    settings.update(config or {})
+    view = View()
     source = connector_api.Source(
         source_id,
         "web",
-        settings,
+        settings_with(config),
         no_secrets(),
         limits=connector_api.SourceLimits(max_item_bytes),
         fetcher=fetcher,
+        known=connector_api.KnownItems(source_id, view),
     )
     clock = FakeClock()
     transport.clock = clock
-    return Web(transport, clock, source)
+    return Web(transport, clock, source, view)
 
 
 def spacing_ok(w: Web, seconds: float) -> bool:

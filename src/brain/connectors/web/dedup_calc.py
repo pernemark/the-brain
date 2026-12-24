@@ -46,6 +46,28 @@ class ContentIndex:
         self._digest_of[url.text] = digest
         return first
 
+    def observe_again(
+        self, url: WebUrl, digest: str | None
+    ) -> tuple[bool, tuple[WebUrl, str] | None]:
+        """``url`` was read (perhaps not for the first time, M12-53) and holds ``digest`` now, or
+        nothing that can be read (``None``). Returns whether it is the first URL of ``digest``, and
+        the URL, with its digest, that became the first of what ``url`` held before, if one did."""
+        old = self._digest_of.get(url.text)
+        heir = None if old is None or old == digest else self._forget(url, old)
+        first = digest is not None and (
+            self.observe(url, digest) or next(iter(self._groups[digest])) == url.text
+        )
+        return first, heir
+
+    def _forget(self, url: WebUrl, digest: str) -> tuple[WebUrl, str] | None:
+        group = self._groups[digest]
+        was_first = next(iter(group)) == url.text
+        del group[url.text], self._digest_of[url.text]
+        if not group:
+            del self._groups[digest]
+            return None
+        return (next(iter(group.values())), digest) if was_first else None
+
     def group(self, url: WebUrl) -> tuple[WebUrl, ...]:
         """Every observed URL with the same digest as ``url``, the representative first."""
         digest = self._digest_of.get(url.text) if type(url) is WebUrl else None

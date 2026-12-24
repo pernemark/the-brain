@@ -2,7 +2,8 @@
 
 ``changes`` runs one pass per epoch in ``batch_pages`` steps (checkpoint ``web1:<epoch>:<pos>``,
 ``checkpoint_policy``); a fresh instance replays the pass's first steps without reporting them.
-``discover`` runs one whole pass (``discovery``). Every ``ChangeBatch`` is ``partial`` when the pass
+``discover`` runs one whole pass (``discovery``) and, after an incomplete one, asks each known page
+it did not reach (``known_pages``). Every ``ChangeBatch`` is ``partial`` when the pass
 so far is not complete (``report_calc``; M04-22). ``fetch`` returns a body
 ``changes`` held or reads the page again. ``permissions`` gives ``public`` only for a URL in
 normal form, in the current scope, allowed by robots, whose latest observation on this instance
@@ -24,6 +25,7 @@ instance per call.
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -74,7 +76,9 @@ class WebConnector:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         wall_clock: Callable[[], datetime] = _now,
+        shuffle: Callable[[list[str]], None] = random.shuffle,
     ) -> None:
+        self._shuffle = shuffle  # the order in which hidden known pages are asked for (M12-53)
         self._clocks = Clocks(clock, sleep, wall_clock)
         self._key: _Key | None = None
         self._run: _Run | None = None
@@ -162,7 +166,13 @@ class WebConnector:
     async def discover(self, source: connector_api.Source) -> connector_api.Discovery:
         settings = parse_web_config(source.config)
         self._context(source, settings)
-        return await discovery.discover(await self._start(source, settings), self._observed)
+        return await discovery.discover(
+            source,
+            await self._start(source, settings),
+            self._observed,
+            shuffle=self._shuffle,
+            wall_clock=self._clocks.wall_clock,
+        )
 
     def _url(self, item_ref: connector_api.ItemRef, settings: WebSettings) -> WebUrl | None:
         """The URL of ``item_ref`` when its id is a URL in normal form within the scope."""
