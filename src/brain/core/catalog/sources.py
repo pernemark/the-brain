@@ -92,6 +92,16 @@ class SourceState:
 
 
 @dataclass(frozen=True)
+class Scheduled:
+    """What the scheduler reads of a source (:func:`list_scheduled`)."""
+
+    id: UUID
+    connector_type: str
+    schedule: str | None
+    reconcile_schedule: str | None
+
+
+@dataclass(frozen=True)
 class Collection:
     id: UUID
     source_id: UUID
@@ -251,10 +261,13 @@ async def disable(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> bool:
     return cursor.rowcount == 1
 
 
-async def list_enabled(conn: psycopg.AsyncConnection[Any]) -> list[Source]:
-    """Every enabled source, by name."""
-    cursor = await conn.execute(f"SELECT {_COLUMNS} FROM sources WHERE enabled ORDER BY name")
-    return [_source(row) for row in await cursor.fetchall()]
+async def list_scheduled(conn: psycopg.AsyncConnection[Any]) -> list[Scheduled]:
+    """Every enabled source, by name; no settings or times, so an unreadable one fails nothing."""
+    cursor = await conn.execute(
+        "SELECT id, connector_type, schedule, reconcile_schedule FROM sources "
+        "WHERE enabled ORDER BY name"
+    )
+    return [Scheduled(*row) for row in await cursor.fetchall()]
 
 
 async def upsert_collection(
