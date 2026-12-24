@@ -6,10 +6,10 @@ coverage; reinstating clears the state, and the items show again on their fresh 
 
 These functions are operator-only, unfiltered reads and writes of the catalog: no subject, scope
 or decision. Only ``brain.operations``, ``brain.testing`` and ``brain.permissions`` may reach them
-(``tests/permissions/test_collection_state_callers.py``). Each runs in a savepoint of the caller's
-transaction (``conn.transaction()``) and never commits, rolls back the caller's transaction or
-opens a connection. Arguments are checked before any query, with a fixed ``ValueError`` text that
-holds no argument. Nothing is logged; database errors propagate.
+(rule ``collection-states`` of ``tests/test_architecture.py``). Each runs in a savepoint of the
+caller's transaction (``conn.transaction()``) and never commits, rolls back the caller's
+transaction or opens a connection. Arguments are checked before any query, with a fixed
+``ValueError`` text that holds no argument. Nothing is logged; database errors propagate.
 """
 
 from __future__ import annotations

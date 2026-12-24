@@ -327,7 +327,10 @@ def test_the_switch(operator: Operator, page: Page, stub: Stub, fake: FakeConsol
     assert operator.writes()[0].json == {}
     assert operator.card("docs-site")["busy"] is False
     operator.flip("docs-site")
-    page.wait_text("docs-site is on. Next sync in 12 minutes.")
+    page.wait_text(
+        "docs-site is on. The next scheduled sync is in 12 minutes;"
+        " one missed while it was off starts shortly."
+    )
     fake.row("eng-wiki").approve().schedule = None
     fake.row("eng-wiki").approve()
     page.tick()
