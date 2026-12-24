@@ -167,6 +167,30 @@ async def test_a_sitemap_outside_scope_exclusion_is_refused() -> None:
     assert r.asked() == [f"{SITE}/robots.txt"]
 
 
+async def test_excluded_addresses_on_another_port_are_never_asked_for() -> None:
+    """Criterion 6 of M12-47: robots.txt and a sitemap name excluded addresses on port 8088."""
+    base = "http://site.test:8088"
+    r = rig(
+        [
+            robots(f"Sitemap: {base}/private/s.xml\nSitemap: {base}/map.xml\n", base),
+            xml(f"{base}/map.xml", urlset(f"{base}/private/p", f"{base}/a")),
+            xml(f"{base}/index.xml", index(f"{base}/private/s2.xml")),
+        ],
+        crawl={
+            "seeds": [{"url": f"{base}/"}],
+            "include": [{"host": "site.test", "port": 8088}],
+            "exclude": [{"path_prefix": "/private/"}],
+        },
+        site=configured(f"{base}/index.xml"),
+        ports=(8088,),
+    )
+    report, admitted, frontier = await run(r)
+    assert admitted == [f"{base}/", f"{base}/a"]
+    assert frontier.refused["excluded"] == 1
+    assert dict(report.counts) == {"sitemap_location_refused": 2}
+    assert sorted(r.asked()) == [f"{base}/index.xml", f"{base}/map.xml", f"{base}/robots.txt"]
+
+
 async def test_a_sitemap_on_an_origin_outside_the_path_prefix_of_scope_is_read() -> None:
     r = rig(
         [no_robots(), xml(f"{SITE}/sitemap.xml", pages("docs/a", "other/b"))],

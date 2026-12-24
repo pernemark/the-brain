@@ -28,6 +28,21 @@ def with_database(base_url: str, name: str) -> str:
     return make_conninfo(make_conninfo(base_url), dbname=name)
 
 
+def with_user(url: str, user: str, password: str) -> str:
+    """``url`` as another login user."""
+    return check_conninfo(make_conninfo(url, user=user, password=password))
+
+
+def with_search_path(url: str, schema: str) -> str:
+    """``url`` with sessions that look names up in ``schema`` first."""
+    return check_conninfo(make_conninfo(url, options=f"-c search_path={schema}"))
+
+
+def with_port(url: str, port: int) -> str:
+    """``url`` on another port of the same host."""
+    return check_conninfo(make_conninfo(url, port=port))
+
+
 def _admin(base_url: str) -> psycopg.Connection[tuple[object, ...]]:
     return psycopg.connect(check_conninfo(base_url), autocommit=True, connect_timeout=5)
 

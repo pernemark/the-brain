@@ -89,6 +89,9 @@ Migrations are forward-only, numbered from `0001` without gaps or duplicates, ea
 PostgreSQL advisory lock, and recorded in `schema_migrations(version, name, checksum, applied_at)`. A changed, renamed or
 missing applied file, a gap, a duplicate, or a pending file older than the latest applied one makes `upgrade` fail before it applies
 anything. Never edit an applied file; add a new migration. A file must not contain its own `BEGIN` or `COMMIT`.
+**Large deployments:** migrations 0024 and 0026 build indexes with a plain `CREATE INDEX`, which blocks writes to the
+table while it runs: `asset_revisions` and the extraction tables (0024), `content_objects` (0026: 1.5 s for 1,000,000 rows, in a
+test with the data in memory; not tried on a larger installation). Upgrade with the worker stopped.
 `/readyz` includes a `database` check (a fresh connection and `SELECT 1`, 3 s timeout) and is 503 while PostgreSQL is down.
 
 Check `/readyz` against the Compose stack (the `brain` container needs the image from `docker compose build`; run migrations
@@ -96,6 +99,88 @@ first only if you want tables, `/readyz` needs none):
 
 ```bash
 BRAIN_UID=$(id -u) docker compose up -d --wait && curl -fsS localhost:8000/readyz   # {"status":"ok","checks":{"database":"ok"}}
+```
+
+### Database roles (M12-36)
+
+Each kind of process has a database role with the rights it needs and no other. `src/brain/operations/database_grants_policy.py` is the
+one list of these rights; nothing else gives any. The owner of the tables, who runs the migrations, is none of the six.
+
+| Role | For |
+|---|---|
+| `brain_api` | the read API and the MCP server: reads only |
+| `brain_worker` | the worker |
+| `brain_console` | the console |
+| `brain_metrics` | the metrics listener (`python -m brain.operations`): reads only |
+| `brain_operator` | the commands a person runs: `brain.worker.onboard`, `reindex` and `rebuild_index`, `brain.operations.retire`, `gaps` and `operator_identity` |
+| `brain_purge` | the purge and the bucket check |
+
+Once, as a user who may create roles (PostgreSQL 16 or later). The prefix `brain` can be another one, `[a-z][a-z0-9_]{0,30}`, for
+several deployments on one server:
+
+```sql
+CREATE ROLE brain_api NOLOGIN;
+CREATE ROLE brain_worker NOLOGIN;
+CREATE ROLE brain_console NOLOGIN;
+CREATE ROLE brain_metrics NOLOGIN;
+CREATE ROLE brain_operator NOLOGIN;
+CREATE ROLE brain_purge NOLOGIN;
+-- One login user for each process, a member of one role. psql's \password sets its password without showing it.
+CREATE ROLE brain_api_user LOGIN;
+GRANT brain_api TO brain_api_user;
+\password brain_api_user
+```
+
+**A login user is a member of one role alone, without the admin option, and has no attribute, object or grant of its own but
+`CONNECT`.** Its name is the process's `BRAIN_DATABASE_USER`, its password the process's own secret file `database_password`.
+
+Then, with the settings and the password of the **owner of the tables**, after **each** `migrate upgrade` and before the processes
+of the new release start:
+
+```bash
+uv run python -m brain.operations.database_roles apply   # [--prefix brain]; prints "applied"
+uv run python -m brain.operations.database_roles check   # changes nothing; prints "no difference", or each difference
+```
+
+`apply` takes every right on the platform's schema from the six roles and from `PUBLIC`, gives those of the list and checks the
+result, in one transaction. A process at work is not disturbed, as long as a
+release takes away only what the release before it no longer used: the old processes work with the new rights until they stop. What it cannot repair it refuses and names, with nothing changed: a role
+that is missing or has an attribute, a second membership, an object that a role owns, a right that somebody else gave, a table or a
+function that the list does not name. Exit codes: 0 applied or no difference, 1 the database failed, 2 usage, settings or a server
+older than 16, 3 a role is missing or a difference was found.
+
+Going back to an older release: its `apply` and `check` exit 3 when the newer one added a table or a function, and change nothing.
+The rights of the newer release stay in force; run `apply` only from the release that matches the schema.
+
+The check reads every way in which PostgreSQL gives a right: memberships, attributes, ownership and all access lists of the
+database and the server. Whatever is not expected is a finding, for the six roles, their users and `PUBLIC`. Three things follow:
+
+- **The database is the platform's alone.** An extension or another application's schema with a right for `PUBLIC` is a finding.
+- In a database that was made on PostgreSQL 14 or older, `PUBLIC` may create in the schema `public`. `apply` takes that back when the
+  platform is there; when it is in another schema, run `REVOKE CREATE ON SCHEMA public FROM PUBLIC` as its owner.
+- A user may make a large object or, in a running session, a temporary table on a standard server. `apply` then refuses with
+  `... owns large object ...` or `... owns table ...`. Find out who made it, end the session or drop the object, and run it again.
+
+**The roles bound only processes that connect as their users.** `BRAIN_DATABASE_USER` is `brain` by default, and the owner of the
+tables may do everything. For a process that still connects as the owner `apply` changes nothing, no process warns of it, and
+`check` says "no difference" all the same. This shows who is connected; the owner may only be there for a migration or this command:
+
+```sql
+SELECT usename, count(*) FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1;
+```
+
+**Not covered by `check`:** superusers, the owner of the tables, and a role that may give the six away without being a member, such as
+the one that created them; any other role that is none of the six and no user of one, but has an old grant on the platform's tables; settings of the server, of a database or of a role, and `pg_hba.conf`; other databases of the server, except who may
+create in them and connect; what an installed server lets everybody do; and a function made after the last `apply`, which `PUBLIC` may
+execute until the next one. Compose keeps its one user, who owns the tables.
+
+A change that makes a process need a new right adds it to the list for that role (`docs/work/README.md`, standing rule 8). These two
+show that the lists are enough and that nothing in them is superfluous; the second takes each right away alone and runs the role's work.
+CI does it for `api`, `metrics` and `console`; run it by hand for `worker`, `operator` and `purge` (with the `BRAIN_TEST_*` services):
+
+```bash
+uv run pytest -q tests/operations/test_role_runs.py tests/operations/test_database_roles_refused.py
+uv run python -m tests.operations.role_minimum purge   # a line for each right; ends with "0 superfluous"
 ```
 
 ## Content store
@@ -336,6 +421,21 @@ whose SIDs the descriptors use. `share_access` lists the SIDs the share itself a
 - `S-1-1-0` (Everyone) means every account of the domain.
 - The share uses no `force user` or `force group`, and a Samba share has `follow symlinks = no` and `wide links = no`.
 - Privileges on the server (backup, take ownership, Samba `admin users`) are not reflected in the evidence.
+
+**When the rights of a file are unknown,** nobody sees it, and the dry run of an onboarding counts it as `unknown`. Look at the
+file and at every directory above it, up to the share's root; `smbcacls --numeric` shows the entries of a
+node's list (its `REVISION` line is the descriptor's, not the list's). One of these is enough:
+
+- an access list that is missing (a NULL DACL, which lets everybody in), or a descriptor without an owner or a group;
+- a list with an entry other than a plain allow or deny (conditional, object, callback, compound or audit entries), even one
+  that is inherit-only;
+- a deny entry that applies to the node and takes away what is needed to get there: reading data on the file, traversing on a directory;
+- an entry that applies to the node (an inherit-only one, as Windows directories often have, does not) and has a generic right
+  (`GENERIC_READ` and the like) instead of the file rights it stands for, or is for a SID that depends on the owner or the kind of
+  logon (Creator Owner, Owner Rights, Interactive);
+- a list of another revision than 2, 3 or 4. `smbcacls` makes lists of revision 3; they are read (M12-49);
+- a descriptor that the server refuses to give to the platform's account, or one over 64 KiB;
+- no `principal_host` or no `share_access` in the source's configuration: then every file is unknown.
 
 **Windows servers are not verified.** A server may itself follow a junction in the middle of a path. The backend refuses
 that by comparing the name each handle reports with the path it asked for, which is tested with a simulated junction, not
@@ -715,7 +815,7 @@ its pooled connection (M12-10). Settings:
   `BRAIN_API_RUN_TIMEOUT_SECONDS` (the hold bound starts once it has the slot). Then it is answered with the fixed
   `503 unavailable` of any failed run, and the log has the class name `SlotsBusy`. One client can hold every slot while the
   engines are slow, so other clients' searches get 503. `/related` keeps working while a connection is free: `/read` holds up to
-  two more (below), so with the default pool of 10 three are left, but with a pool of 2 or 3, or with `BRAIN_API_SEARCHES_MAX`
+  two more (below), so with the default pool of 10 three are left, but with a pool of 4 or fewer, or with `BRAIN_API_SEARCHES_MAX`
   within two of the pool, searches and reads together can hold every connection.
 
 ## Search over HTTP (M10-3)
@@ -1000,8 +1100,8 @@ The console process ("Operator console", above) serves these routes: `create_ope
   editing a source, by the command below too, refuses a name that looks like a credential (M12-40): over 64 characters; a part
   between `_`, `.` and `-` of 16 or more characters that are not letters of one case; 20 or more characters with a lower-case letter,
   an upper-case letter and a digit; or a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
-  joined by `_`: a name such as `confluenceProductionToken` is refused too. **A limit:** a short token, a password made of words and
-  a token cut into short parts are still taken for a name, and operators see them. One that was stored before stays visible until
+  joined by `_`: a name such as `confluenceProductionToken` is refused too. **A limit:** a short token, a password made of words, a
+  token of letters of one case and a token cut into short parts are still taken for a name, and operators see them. One that was stored before stays visible until
   the settings are edited, and an edit that keeps it is refused. Replace it, and rotate the credential at its source.
 - **Settings that cannot be read at all** (a number of over 4300 digits, or one too large for a float) can only be written with SQL too.
   That source is listed with the credential state `outdated`, its detail is 503, and `source settings not readable` is logged with its
@@ -1108,6 +1208,24 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **A limit of `check`.** It applies the platform's own rules. A connector checks its settings when it runs, so use the dry run for that.
 - **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
   1 anything else, with fixed text on stderr.
+
+### Exclude rules of a web source (M12-47)
+
+`exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and
+`subdomains`. A page that a rule covers is not part of the source, whatever `include`, a link or a sitemap says.
+
+- **What a rule does not name, it does not limit.** Without `port` it covers every port, without `host` every host, without `scheme` both
+  schemes. Write `port` to shut out one port only. In an `include` rule a missing `port` still means the default port of the scheme.
+- **`path_prefix` is a plain, case-sensitive prefix:** `/private/` covers `/private/a`, not `/private`, and not
+  `//private/a` or `/private%2Fa`, which many servers answer with the same page.
+- **Pages that are indexed already** stay visible until the next reconcile that ends, or until the permission freshness window ends. A
+  sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
+- **A rule that covers a seed, or an address of `sitemaps`,** contradicts the settings: from then on every sync and reconcile fails
+  (`WebConfigError`) and nothing is deleted. Storing the settings does not check this; the dry run does (`discover` fails with
+  `connector-error`). A sitemap that robots.txt or a sitemap index names is only left out.
+- **Upgrade:** up to M12-47 an exclude rule without `port` covered the default port only. A stored source with such a rule and pages on
+  another port excludes more after the upgrade. Run the dry run of such a source after the upgrade, and of any source after a change of
+  its rules.
 
 ## Retiring a collection
 
