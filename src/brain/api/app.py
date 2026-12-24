@@ -232,7 +232,8 @@ def create_app(
         return JSONResponse(body, status_code=200 if ready else 503)
 
     related_route.mount(app)
-    # One of each per app; a second surface of the operation (MCP, M10-7) takes this same object.
+    # One of each per app. The MCP surface runs in a process of its own, with an app and bounds of
+    # its own (M10-7).
     wait = settings.api_run_timeout_seconds / 4
     search_route.mount(app, slot.current, HoldBound(settings.searches_max, wait).slot)
     read_route.mount(app, content.current, HoldBound(READS_MAX, wait).slot)
