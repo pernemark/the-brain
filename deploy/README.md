@@ -211,7 +211,8 @@ apply the processes before it has succeeded.
 The other processes go on meanwhile. Suspend both CronJobs also **before a restore** of the database or the bucket, and keep
 them suspended until it is complete. Suspending does not stop a job that already runs: look with `kubectl get jobs -n brain`
 and wait for it to end, above all before a restore. Start the schedules again with the last line above; it sets
-`suspend: false`. Who wants one off for good sets `suspend: true` in the overlay, not with `patch`.
+`suspend: false`. **So an upgrade switches both schedules on, also one that you had suspended by hand before.** To keep one
+off, for example the purge during a legal hold, set `suspend: true` in your overlay, not only with `patch`.
 
 ## Commands a person runs
 
