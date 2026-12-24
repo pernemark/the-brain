@@ -476,7 +476,7 @@ async def test_a_new_name_that_exists_is_refused(world: World) -> None:
     old = await world.index()
 
     async def takes_the_name(request: httpx.Request) -> None:
-        if request.method == "PUT" and request.url.path.startswith(f"/{world.alias}-m1-"):
+        if request.method == "PUT" and request.url.path.startswith(f"/{world.alias}-m2-"):
             await world.call("PUT", request.url.path, mapping.index_body(None, 0))
 
     with pytest.raises(IndexRejected):

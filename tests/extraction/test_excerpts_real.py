@@ -39,6 +39,7 @@ from brain.extraction import (
 from brain.extraction import docling_wire as wire
 from brain.search import combined_search
 from brain.search.chunks_calc import CHUNK_CHARS, MAX_CHUNKS, chunk_document
+from brain.search.place_calc import places
 from brain.testing import services
 from tests.core.conftest import S3Env, s3_env
 from tests.extraction import docling_inputs, tika_inputs
@@ -290,24 +291,28 @@ async def test_text_sources_give_their_lines(real: World, name: str, line: int, 
 
 
 @pytest.mark.parametrize("name", list(FILES))
-async def test_chunks_of_one_place_and_page_or_line_ranges_stand_there(
-    real: World, name: str
-) -> None:
-    """Criterion 4 covers these chunks alone: one over several slides, sections or sheet ranges
-    is skipped, since search cites its first anchor only."""
+async def test_every_place_of_every_chunk_stands_there(real: World, name: str) -> None:
+    """M07-7 criterion 4 and M08-21 criterion 1: a passage cites one place of a chunk of slides,
+    sections or sheet ranges, or the range of a chunk of pages or lines. No chunk is skipped."""
     document = (await extracted(real, *FILES[name])).document
     checked = 0
     for limit in (CHUNK_CHARS, 20):
         chunks, cut = chunk_document(document, limit=limit, max_chunks=MAX_CHUNKS)
         assert not cut
         for chunk in chunks:
-            if len(set(chunk.anchors)) == 1:
-                anchor: Anchor | None = parse_anchor(chunk.anchors[0])
-            elif document.layout in ("paged", "lines"):
-                anchor = combined_search._anchor(chunk.anchors)
+            if document.layout in ("paged", "lines"):
+                assert chunk.starts == ()
+                cited = [(combined_search._anchor(chunk.anchors), chunk.body)]
             else:
-                continue
-            assert anchor is not None
-            assert stands_at(document, anchor, chunk.body), chunk.anchors
-            checked += 1
+                assert len(chunk.starts) == len(chunk.anchors)
+                cited = [
+                    (parse_anchor(anchor), text)
+                    for anchor, text in places(chunk.anchors, chunk.body, list(chunk.starts))
+                ]
+            for anchor, text in cited:
+                if not text.strip():
+                    continue
+                assert anchor is not None
+                assert stands_at(document, anchor, text), (anchor, text)
+                checked += 1
     assert checked >= 3
