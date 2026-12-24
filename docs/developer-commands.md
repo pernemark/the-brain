@@ -362,8 +362,8 @@ permission-only changes are observed by reconcile only.
   reconcile, nor while its reconcile has been due for an hour and waits for its turn. So with several large sources add the
   reconciles of the others. For a share near the sizes above the reconcile alone is hours, for a larger one longer; the sync
   goes over the whole share as well (at least 25 minutes, computed, for the walk of 20,000 files at 5 ms; under load a request
-  took 8). The window counts when neither comes through: the server cannot be reached, a run fails, the worker stands still. Until then somebody who
-  has lost the right still finds the file. So do not set it longer than you accept that.
+  took 8). The window counts when neither comes through: the server cannot be reached, a run fails, the worker stands still.
+  Until then somebody who has lost the right still finds the file. So do not set it longer than you accept that.
 - Several sources for one share do not make it faster: a worker runs one reconcile at a time by default
   (`BRAIN_WORKER_CONCURRENCY`, "Runners and the pool").
 
