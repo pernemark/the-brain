@@ -14,9 +14,10 @@
 # than 12 minutes (`timeout-minutes` in .github/workflows/ci.yml is 25). A shard job adds about 100
 # to 170 s of set-up to its test time, and runners vary by up to a factor of two.
 # Seconds of test time per shard under this map (M12-65): the sum, over the shard's files, of each
-# file's median in the three attempts of CI run 51662134449 on 2026-12-24. The slowest shards:
-# `rest` (about 520), `page` and `github` (490), `core` and `oper` (470); the others hold 410 to 465,
-# `memmix` about 305. A job adds about 130 s of set-up, and one job took up to 1.4 times the median
+# file's median in the three attempts of CI run 51662134449 on 2026-12-24, and for the test files
+# that came with `main` after them their times in run 51668841595. The fullest shards: `rest` (about
+# 520), `oper` (505), `search` (495), `page` and `github` (490); the others hold 410 to 475, `memmix`
+# about 305. A job adds about 130 s of set-up, and one job took up to 1.4 times the median
 # of its shard on a slow runner. Single parts that cannot be split: the other tests of
 # connectors/web/test_pass_memory.py (440 to 690 s) and its mixed worst case (270 to 475 s),
 # connectors/github/test_shared_evidence.py (245 to 290), extraction/test_docling_extractor.py (140
@@ -122,7 +123,7 @@ ignore = [
 ]
 
 # Search, without what `rest`, `ghcyc`, `extr`, `office`, `oper` and `srcs` run. A new file lands
-# here (about 460 s).
+# here (about 495 s).
 [[shard]]
 slug = "search"
 paths = ["tests/search"]
@@ -265,7 +266,7 @@ ignore = ["tests/relationships/test_infer_pipeline.py"]  # `ghmore` runs it (M12
 
 # The operator operations without the purge files, two files of the database roles and one of the gap
 # report, a search file, a worker file that starts real processes and three files of `conn` (about
-# 470 s). A new file of operations lands here.
+# 505 s). A new file of operations lands here.
 [[shard]]
 slug = "oper"
 paths = [
