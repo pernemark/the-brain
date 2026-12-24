@@ -143,6 +143,9 @@ async def test_the_three_counts_are_exact_and_per_collection(
         hour = timedelta(hours=1)
         stored = await evidence.record(aconn, late, "error", [], datetime.now(UTC) - hour)
         assert not stored.is_current
+        # Read, and it lets nobody in: that is known, so it is no gap.
+        nobody = UUID(str((await rig.asset("a-known-2"))[0]))
+        assert (await evidence.record(aconn, nobody, "known", [], datetime.now(UTC))).is_current
         await rig.rows(
             "UPDATE assets SET deleted_at = now() WHERE source_id = %s AND external_id LIKE %s",
             rig.source_id,
