@@ -1010,7 +1010,7 @@ title = "test(search): leak suite extended to titles, snippets, counts and cache
 key = "M08-8"
 issue = 90
 lane = "search"
-depends = ["M08-6", "M04-5", "M05-6", "M06-3", "M06-7", "M07-3", "M07-7", "M04-12", "M04-8"]
+depends = ["M08-6", "M04-5", "M05-6", "M06-3", "M06-7", "M07-3", "M07-7", "M04-12", "M04-8", "M08-21"]
 title = "test(search): relevant evidence from every source type over recorded fixtures"
 
 [[item]]
@@ -1131,6 +1131,14 @@ issue = 493
 lane = "search"
 depends = ["M08-15", "M08-16"]
 title = "perf(search): code search stays under two seconds above 1,000 repositories"
+
+# From the PR #516 reviews (M07-7): a hit on slide 3 cites slide 1. M10-4 and M08-8 wait for it.
+[[item]]
+key = "M08-21"
+issue = 522
+lane = "search"
+depends = ["M08-9", "M07-7"]
+title = "fix(search): a passage of a deck, document or workbook cites the place it stands"
 
 # ---- M09 -------------------------------------------------------------------------------
 
@@ -1301,7 +1309,8 @@ title = "feat(api): search operation with filters and limit over permission-filt
 key = "M10-4"
 issue = 106
 lane = "api"
-depends = ["M10-2", "M07-7", "M05-7", "M05-4", "M10-10", "M10-11"]
+# M08-21: criterion 4 reads at the anchor the search cites. It may be built beside it.
+depends = ["M10-2", "M07-7", "M05-7", "M05-4", "M10-10", "M10-11", "M08-21"]
 security_critical = true
 title = "feat(api): read operation by ref and range, pinned or labelled unavailable"
 
