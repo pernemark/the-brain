@@ -85,7 +85,7 @@ def test_nan_and_infinities_are_refused(value: float) -> None:
         digest({"x": value})
 
 
-def test_the_platform_secret_names_are_exactly_the_five() -> None:
+def test_the_platform_secret_names_are_exactly_the_six() -> None:
     assert (
         frozenset(
             {
@@ -93,6 +93,7 @@ def test_the_platform_secret_names_are_exactly_the_five() -> None:
                 "content_store_access_key",
                 "content_store_secret_key",
                 "operator_token",
+                "operator_mcp_token",
                 "search_password",
             }
         )

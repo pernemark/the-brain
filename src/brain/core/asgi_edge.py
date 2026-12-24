@@ -26,6 +26,10 @@ class Gone(Exception):
     """The client left before its body had come. Fixed text."""
 
 
+class RefusalLost(Exception):
+    """A refusal was noted where nobody would send it. Fixed text."""
+
+
 async def read_body(receive: Receive, bound: int) -> bytes:
     """The whole body, of at most ``bound`` bytes; past the bound nothing more is read. Else
     :class:`TooLarge`, or :class:`Gone`."""
@@ -67,24 +71,41 @@ def no_store(send: Send) -> Send:
 
 
 def refuse_request(scope: Scope, status: int) -> None:
-    """Note that the request ``scope`` is answered with the refusal ``status``. It must be noted
-    before the app sends its answer, in the scope that :func:`unless_refused` was given."""
-    scope[_REFUSED] = status
+    """Note that the request ``scope`` is answered with the refusal ``status``.
+
+    :class:`RefusalLost` when the app's own answer would go out all the same: ``scope`` is not the
+    one that :func:`unless_refused` was given, but a copy or another; or the answer has started.
+    Whoever notes a refusal gives an answer that holds nothing of the request then too."""
+    note = scope.get(_REFUSED)
+    if note is None:
+        raise RefusalLost
+    note(scope, status)
 
 
 def unless_refused(
     scope: Scope, send: Send, answer: Callable[[int, Send], Awaitable[None]]
 ) -> Send:
     """``send``, but when a refusal was noted (:func:`refuse_request`), ``answer`` sends it, given
-    its status and ``send``, in place of the app's whole answer."""
-    replaced = False
+    its status and ``send``, in place of the app's whole answer. It writes its key into ``scope``,
+    which must be the one that the app is given."""
+    own = id(scope)  # not the scope itself, which holds ``note``: no cycle keeps a request alive
+    refused: int | None = None
+    started = False
+
+    def note(given: Scope, status: int) -> None:
+        nonlocal refused
+        if id(given) != own or started:
+            raise RefusalLost
+        refused = status
 
     async def send_or_refuse(message: Message) -> None:
-        nonlocal replaced
-        if message["type"] == "http.response.start" and _REFUSED in scope:
-            replaced = True
-            await answer(scope[_REFUSED], send)
-        elif not replaced:
+        nonlocal started
+        if message["type"] == "http.response.start":
+            started = True
+            if refused is not None:
+                await answer(refused, send)
+        if refused is None:
             await send(message)
 
+    scope[_REFUSED] = note
     return send_or_refuse
