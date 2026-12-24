@@ -18,12 +18,14 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from brain.connectors.files.backend import Unreadable
+from brain.connectors.files.local_backend import LocalBackend
 from brain.core.catalog import evidence, gap_counts, source_overview, source_removal, sources
 from brain.operations import gaps
 from brain.operations.database_grants_policy import Role
 from brain.permissions import collection_states
 from tests.connectors.files.engine_rig import files_rig
-from tests.connectors.files.support import needs_known_evidence
+from tests.connectors.files.support import is_root, needs_known_evidence
 from tests.core.engine_support import Rig, make_rig
 from tests.operations.database_role_support import (
     RoleSet,
@@ -32,6 +34,7 @@ from tests.operations.database_role_support import (
     role_set,
 )
 from tests.operations.gap_support import (
+    SIX,
     AConn,
     Item,
     add,
@@ -223,44 +226,84 @@ async def test_they_are_gaps_in_the_lines_and_for_only_gaps(
     ]
 
 
-async def test_a_file_whose_rights_are_unknown_and_then_mended(
-    db_url: str,
-    operator: str,
-    roles: RoleSet,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Through the file-share connector and the real sync. A file that others may read and its owner
-    may not (0o044) has rights that the connector does not calculate."""
-    needs_known_evidence()
+def share(tmp_path: Path, mode: int) -> Path:
+    """A share of three files; ``two.txt`` has ``mode``."""
     root = tmp_path.resolve() / "share"
     root.mkdir()
     for name in ("one.txt", "two.txt", "three.txt"):
         (root / name).write_text(f"synthetic {name}")
         (root / name).chmod(0o644)
-    (root / "two.txt").chmod(0o044)
+    (root / "two.txt").chmod(mode)
+    return root
 
-    def counted_by_the_command() -> dict[str, int]:
-        done = subprocess.run(
-            [sys.executable, "-m", "brain.operations.gaps", "files-engine", "--json"],
-            env=command_environment(operator, tmp_path / "secrets"),
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        assert done.returncode == 0, done.stderr
-        (source,) = json.loads(done.stdout)["sources"]
-        gaps_ = [gap for each in source["collections"] for gap in each["gaps"]]
-        assert sum(each["total"] for each in source["collections"]) == 3
-        return {gap["kind"]: gap["items"] for gap in gaps_ if gap["kind"][:11] == "permission_"}
 
+async def share_counts(operator: str, tmp_path: Path) -> tuple[dict[str, int], dict[str, int]]:
+    """What the command, as a process, says of the three files: the states that are not zero, and
+    the permission gaps."""
+    done = await asyncio.to_thread(
+        subprocess.run,
+        [sys.executable, "-m", "brain.operations.gaps", "files-engine", "--json"],
+        env=command_environment(operator, tmp_path / "secrets"),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    (source,) = json.loads(done.stdout)["sources"]
+    (each,) = source["collections"]
+    assert (each["total"], each["without_state"]) == (3, 0)
+    gaps_ = {gap["kind"]: gap["items"] for gap in each["gaps"]}
+    return (
+        {state: each[state] for state in SIX if each[state]},
+        {kind: items for kind, items in gaps_.items() if kind.startswith("permission_")},
+    )
+
+
+async def test_a_file_whose_rights_are_unknown_and_then_mended(
+    db_url: str, operator: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the file-share connector and the real sync. The platform reads the file, but others
+    may read it and its group may not (0o604): the connector calculates no such rights."""
+    needs_known_evidence()
+    root = share(tmp_path, 0o604)
     async with files_rig(db_url, root, monkeypatch) as rig:
         await rig.sync()
-        assert await asyncio.to_thread(counted_by_the_command) == {"permission_unknown": 1}
+        assert await share_counts(operator, tmp_path) == (
+            {"indexed": 3},
+            {"permission_unknown": 1},
+        )
         (root / "two.txt").chmod(0o644)
         await rig.sync()
-        assert await asyncio.to_thread(counted_by_the_command) == {}
+        assert await share_counts(operator, tmp_path) == ({"indexed": 3}, {})
+
+
+async def test_a_file_that_the_platform_cannot_read_either_is_denied(
+    db_url: str, operator: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Others may read the file, its owner, the platform's user, may not (0o044). Its rights are
+    unknown and its content was not fetched: the report names it once, as ``denied`` (decision 1
+    counts fetched items). A user that no mode stops gets the refusal of the open from the test."""
+    needs_known_evidence()
+    root = share(tmp_path, 0o044)
+    async with files_rig(db_url, root, monkeypatch) as rig:
+        with monkeypatch.context() as patched:
+            if is_root():
+                read_file = LocalBackend.read_file
+
+                async def refused(self: LocalBackend, path: tuple[str, ...], *rest: int) -> Any:
+                    if path == ("two.txt",):
+                        raise Unreadable
+                    return await read_file(self, path, *rest)
+
+                patched.setattr(LocalBackend, "read_file", refused)
+            await rig.sync()
+        status = "SELECT status FROM permission_evidence WHERE id = %s"
+        current = "SELECT current_evidence_id FROM assets WHERE path = 'two.txt'"
+        assert await rig.one(status, await rig.one(current)) == "unknown"  # the control
+        assert await share_counts(operator, tmp_path) == ({"indexed": 2, "denied": 1}, {})
+        (root / "two.txt").chmod(0o644)
+        await rig.sync()
+        assert await share_counts(operator, tmp_path) == ({"indexed": 3}, {})
 
 
 async def test_nothing_of_the_items_or_their_evidence_leaves(

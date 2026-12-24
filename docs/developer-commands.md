@@ -1349,7 +1349,8 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
   `reason` lines; a pass that reads the permissions again clears the line. `permission_unknown`: look at the permissions in the source itself (for a file share,
   a file whose owner or group has fewer rights than others, for example), mend them and sync. `permission_missing`:
   queue a reconcile; if the line stays, it is a defect to report. The report names no item and no reason; the dry run of a source
-  counts them before it is switched on. A line that stays the same is not always a fault: a source can hold items whose rights
+  counts them before it is switched on. An item whose content could not be read
+  either is not in these lines: it is in its state, `denied` or `failed`. A line that stays the same is not always a fault: a source can hold items whose rights
   the platform does not calculate, and those stay hidden on purpose. Items with `known` permissions are not counted, even when these let
   nobody in, nor are permissions that are too old (the scheduler warns of those). A retired collection has no `permission_` line.
 
