@@ -84,14 +84,15 @@ ENGINES: dict[str, tuple[tuple[str, ...], tuple[type[SearchError], type[SearchEr
 async def test_a_failure_is_the_same_with_and_without_hidden_items(
     both: Both, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A failure is the error, but for a Zoekt that is unavailable: then it is the page that was
-    found, with ``partial`` and one line in the log (M08-23). Each is the same with the hidden
+    """A failure is the error, but for a Zoekt that is unavailable: then it is the documents that
+    were found, with ``partial`` and one line in the log (M08-23). Each is the same with the hidden
     part and without."""
     pages, repo = await both.world.source(), await both.code.source()
     for source in (pages, repo):
         await note(both, source)
-    shown = await page(both, pages, "mine", WORD)
-    _, mine = await file(both, repo, 101, "mine.txt", WORD)
+    shown = {await page(both, pages, "mine", WORD)}
+    held, mine = await file(both, repo, 101, "mine.txt", WORD)
+    shown.add(held)  # the document index has it too
     await both.index(pages, repo)
     await both.serve(mine)
     caplog.set_level(logging.DEBUG)
@@ -111,7 +112,7 @@ async def test_a_failure_is_the_same_with_and_without_hidden_items(
                         asked = await ask(both, "search", pages, repo, zoekt=transport)
                         assert transport.failed == 1, case
                         assert isinstance(asked.value, SearchResults), case
-                        assert (asked.ids, asked.value.partial) == ([shown], True), case
+                        assert (set(asked.ids), asked.value.partial) == (shown, True), case
                         assert leaks(repr(asked.value) + everything(asked.value), [MARK]) == []
                         (line,) = ours()[logged:]
                         told = (
