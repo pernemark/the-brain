@@ -48,9 +48,7 @@ async def test_up_to_three_waits_are_cut_and_end_as_a_time_out(cleanups: int) ->
     with pytest.raises(TimeoutError):
         running.result()
     assert len(ended) == cleanups + 1
-    task = asyncio.current_task()
-    assert task is not None
-    assert task.cancelling() == 0
+    assert running.cancelling() == 0  # every cancellation of the bound was taken back
 
 
 async def test_a_block_within_its_bound_is_not_cut_then_or_later() -> None:
