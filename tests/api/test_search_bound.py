@@ -119,7 +119,7 @@ async def test_a_wait_without_a_slot_is_the_fixed_503(caplog: pytest.LogCaptureF
         fields = [
             r.__dict__.get("fields") for r in caplog.records if r.name == "brain.api.run_reads"
         ]
-        assert fields == [{"error": "SearchesBusy"}]
+        assert fields == [{"error": "SlotsBusy"}]
         for record in (r for r in caplog.records if r.name != "httpx"):  # the test's client
             assert record.exc_info is None
             said = f"{record.getMessage()} {record.__dict__.get('fields')}"

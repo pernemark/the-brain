@@ -25,12 +25,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from brain.api import related_route, search_route
+from brain.api.hold_bound import HoldBound
 from brain.api.rate_limiter import RateLimiter
 from brain.api.refusals import invalid_request
 from brain.api.request_metrics import UNMATCHED, RequestMetrics
 from brain.api.run_identity import ConnectionFactory, RunIdentityConfig, install
 from brain.api.run_reads import ReadSettings
-from brain.api.search_bound import SearchBound
 from brain.api.search_engines import EngineSlot, SearchEngines
 from brain.api.snapshot import Connection
 from brain.config import Settings
@@ -227,6 +227,6 @@ def create_app(
 
     related_route.mount(app)
     # One per app; a second search surface (the MCP ``search``, M10-7) takes this same object.
-    bound = SearchBound(settings.searches_max, settings.api_run_timeout_seconds / 4)
+    bound = HoldBound(settings.searches_max, settings.api_run_timeout_seconds / 4)
     search_route.mount(app, slot.current, bound.slot)
     return app

@@ -691,7 +691,7 @@ its pooled connection (M12-10). Settings:
   pool to other reads. With a pool of 1 nothing can be kept free. A search over the bound, after authentication and the rate
   limit, waits for a slot, first come first served, without a connection, for at most a quarter of
   `BRAIN_API_RUN_TIMEOUT_SECONDS` (the hold bound starts once it has the slot). Then it is answered with the fixed
-  `503 unavailable` of any failed run, and the log has the class name `SearchesBusy`. One client can hold every slot while the
+  `503 unavailable` of any failed run, and the log has the class name `SlotsBusy`. One client can hold every slot while the
   engines are slow, so other clients' searches get 503; every other read keeps working.
 
 ## Search over HTTP (M10-3)
