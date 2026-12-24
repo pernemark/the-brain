@@ -322,19 +322,26 @@ async def test_the_kit_and_the_engine_agree_after_every_step(engine_url: str) ->
             found = await sources[-1].known.lookup(["a", "b", "c", "d", "e"])
             kit.append(dict(found))
 
-    built = scenario(kit_backend, before_step=capture)
-    built = dataclasses.replace(built, steps=[*built.steps, Step("end", capture)])
-    await run_contract(lambda: Capturing(kit_backend, page_size=1, use_known=True), built)
-
     class Sweeping(HookedConnector):
         def __init__(self, backend: FakeBackend, **kwargs: Any) -> None:
             super().__init__(backend, use_known=True, **kwargs)
 
     async with make_rig(engine_url, connector_cls=Sweeping, page_size=1) as rig:
+        # The kit's run reports the principals of the rig, so the evidence digests are comparable.
+        built = scenario(kit_backend, principal=rig.principal, before_step=capture)
+        built = dataclasses.replace(built, steps=[*built.steps, Step("end", capture)])
+        namespaces = frozenset({rig.connector_type})
+        await run_contract(
+            lambda: Capturing(
+                kit_backend, page_size=1, use_known=True, principal_namespaces=namespaces
+            ),
+            built,
+        )
         engine = await run_engine(rig)
     assert len(engine) == 6
     assert len(kit) == 6
     assert kit == engine
+    assert any(item.evidence_digest for item in engine[-1].values())
 
 
 async def run_engine(rig: Rig) -> list[dict[str, KnownItem]]:
