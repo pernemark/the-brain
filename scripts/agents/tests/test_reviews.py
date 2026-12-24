@@ -1,3 +1,4 @@
+import pytest
 from reviews import PR, merge_blockers, merge_warnings
 from verdicts import Comment
 
@@ -36,6 +37,16 @@ def test_model_name_is_compared_case_insensitively():
 def test_red_or_missing_check_blocks():
     assert merge_blockers(pr(AGENT, ARCH, checks={"ci": "success"}), False, MODELS)
     assert merge_blockers(pr(AGENT, ARCH, checks={**GREEN, "ci": "failure"}), False, MODELS)
+
+
+@pytest.mark.parametrize("name", ["ci", "pr-title"])
+def test_a_cancelled_required_check_blocks(name):
+    # A superseded run of `ci.yml` is cancelled (M12-39): that is never green.
+    cancelled = pr(AGENT, ARCH, checks={**GREEN, name: "cancelled"})
+    assert cancelled.checks_state() == "red"
+    assert merge_blockers(cancelled, False, MODELS) == [
+        f"required check `{name}` is cancelled at the head"
+    ]
 
 
 def test_any_fail_blocks_even_beside_passes():

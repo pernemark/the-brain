@@ -194,3 +194,23 @@ def test_deselect_splits_one_file_into_two_shards(
         'deselect = ["tests/test_a.py::test_slow"]\n',
     )
     assert ci_shards.main(["check", "--map", str(split)]) == 0
+
+
+# The `concurrency` group of the `ci` workflow (M12-39 criterion 1), read as text: a mistake here
+# would cancel a run of `main`, so the block is pinned line for line.
+CI = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+
+
+def test_only_a_newer_run_of_the_same_pull_request_cancels_a_run() -> None:
+    text = CI.read_text(encoding="utf-8")
+    # One `concurrency` key in the file, at the top level: no job has a group of its own.
+    assert [line for line in text.splitlines() if line.strip().startswith("concurrency:")] == [
+        "concurrency:"
+    ]
+    block = text.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert block == [
+        # A pull request's group holds its ref; the group of every other event holds the run's id.
+        "  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+        # Only pull requests cancel.
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+    ]

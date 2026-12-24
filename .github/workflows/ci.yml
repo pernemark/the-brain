@@ -9,6 +9,17 @@ on:
 permissions:
   contents: read
 
+# A newer run of the same pull request cancels the one before it (M12-39). Every other event gets a
+# group of its own, named by the run's id, so nothing of `main` or `claude/**` is ever cancelled. A
+# shared group for `main` with `cancel-in-progress: false` would not do: GitHub keeps one waiting run
+# per group and cancels the ones before it, so quick merges would leave commits of `main` without a
+# run. Two consequences: never re-run a superseded run, since that would cancel the run of the
+# present head; and a new run starts only after the cancelled one has ended, its tear-down steps and
+# its `ci` job included (red, since a job it needs did not succeed).
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Builds the image and brings up the dev Compose stack (M01-4). `ci` needs this job, so a red
   # smoke leaves `ci` not green.
@@ -275,12 +286,11 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # Measured (M12-30): before the rebalancing, `main` runs of 2026-12-24 took up to 18.3 minutes
-    # in `oper` (run 51541094013) and 14.6 in `extr` (run 51547565332). In four green runs of the
-    # thirteen shards (CI run 51543343253, three attempts, and run 51549881813) the highest median
-    # test times were about 550 s (`core`) and 530 s (`rest`), a job adds about 110 to 170 s of
-    # set-up, and runners vary by up to a factor of two. The highest median job times were 11.5
-    # minutes (`core`) and 11.4 (`rest`); the slowest single job took 12.4 (`ghcyc`).
+    # Measured (M12-39): in the three attempts of CI run 51578075746 on 2026-12-24, under the shard
+    # map of that day, the highest median test times were about 580 s (`ghmore`) and 560 s
+    # (`extr`), a job adds about 100 to 170 s of set-up, and runners vary by up to a factor of two.
+    # The highest median job times were 11.7 minutes (`ghmore`) and 11.5 (`extr`); the slowest
+    # single job took 12.7 (`ghcyc` and `ghmore`).
     # 25 minutes is more than twice 12, the limit for a shard job; a shard over 12 minutes means the
     # map needs rebalancing (scripts/dev/ci-shards.toml), not a longer limit. tests/api and
     # tests/search/leak must stay in different shards: in one pytest process, in that order, leak
