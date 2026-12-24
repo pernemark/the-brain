@@ -62,6 +62,21 @@ class Answer:
         return self.body.decode() + repr(self.headers)
 
 
+def token_of(reads: Reads, run: Run) -> str:
+    """The caller's one token, for as long as the process of ``reads`` is served: a real client
+    sends the same one until it expires, so what a process kept by it would be given again.
+
+    It is kept with the process, by all that it states: the kind and the name. The groups of a user
+    are not in it: they come from the mapping, and a change of them is seen with the same token."""
+    if run.credential:
+        return run.credential
+    issued: dict[tuple[SubjectKind, str], str] = vars(reads).setdefault("issued", {})
+    caller = run.kind, run.who
+    if caller not in issued:
+        issued[caller] = reads.token(*caller)
+    return issued[caller]
+
+
 class Surface(Protocol):
     async def ask(self, run: Run, question: Question) -> Answer: ...
 
@@ -76,7 +91,7 @@ class HttpSurface:
         path = f"/{question.operation}"
         if question.item is not None:
             path += f"/{question.item}"
-        token = run.credential or self.reads.token(run.kind, run.who)
+        token = token_of(self.reads, run)
         response = await self.reads.get(
             path, token, sources=run.sources, params=dict(question.params)
         )

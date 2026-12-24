@@ -8,16 +8,17 @@ with an older revision and one that was not fetched, and the relationships of :m
 between them and the visible files. Its ids are known before it is made (:meth:`planned`), so an
 operation can be asked for an item that does not exist yet.
 
-M10-8 may import this package read-only: the oracle takes a ``Surface``.
+M10-8 asks the same world through the MCP server: an :class:`App` makes its ``Surface`` with
+``over``, and a test that starts another process does so with ``App.serve``.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any, Final
+from typing import Any, Final, Protocol
 from uuid import UUID, uuid4
 
 import httpx
@@ -35,7 +36,7 @@ from brain.search.zoekt_client import ZoektClient
 from brain.testing.fake_identity import FakeAuthenticator, FakeMappingProvider
 from tests.api.item_support import Recorder
 from tests.api.leak.marks import Mark
-from tests.api.leak.surface import HttpSurface, Run
+from tests.api.leak.surface import HttpSurface, Run, Surface
 from tests.api.read_support import WIDE_LIMITS, CountingFactory, Reads
 from tests.api.run_support import CountingAuthenticator, connections_to, new_service
 from tests.relationships.leak.graph_corpus import LINK, link, url
@@ -63,6 +64,12 @@ UNREADABLE: Final = frozenset({"failed", "skipped"})
 # ---- the application -----------------------------------------------------------------------------
 
 
+class Serve(Protocol):
+    """:func:`serving`, or what serves the same world over another transport."""
+
+    def __call__(self, both: Both, **settings: Any) -> AbstractAsyncContextManager[App]: ...
+
+
 @dataclass
 class App:
     """``create_app`` over the world, counting what each request costs."""
@@ -72,10 +79,12 @@ class App:
     store: Recorder
     opensearch: q.Tapped
     zoekt: q.Tapped
+    serve: Serve
+    over: Callable[[Reads], Surface] = HttpSurface
 
     @property
-    def surface(self) -> HttpSurface:
-        return HttpSurface(self.reads)
+    def surface(self) -> Surface:
+        return self.over(self.reads)
 
     def spent(self) -> tuple[int, int, int]:
         """The connections borrowed, and the requests to the store and to the engines, so far."""
@@ -123,7 +132,7 @@ async def serving(
         store=recorder,
     )
     try:
-        yield App(Reads(app, fake, counting), factory, recorder, *taps)
+        yield App(Reads(app, fake, counting), factory, recorder, *taps, serve=serving)
     finally:
         await engines.documents.aclose()
         await engines.code.aclose()
