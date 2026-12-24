@@ -9,6 +9,7 @@ dependencies = [
     "boto3>=1.40",
     "cryptography>=51",
     "defusedxml>=0.7.1",
+    "docling-slim[format-docx,format-pptx,format-xlsx]==2.159.1",
     "fastapi>=0.168.3",
     "httpcore>=1.0.9",
     "httpx>=0.29.0",

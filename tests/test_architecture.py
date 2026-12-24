@@ -648,7 +648,8 @@ def check_network(root: Path) -> list[Violation]:
     return found
 
 
-# M05-7 decision 1: one core module starts processes (the `git` adapter).
+# M05-7 decision 1: one core module starts processes (the `git` adapter); M07-5 decision 4 adds
+# one call of the `docling` adapter (DOCLING_PROCESS_PATH).
 GIT_PROCESS_PATH = ("core", "git_process.py")
 PROCESS_MODULES = (
     "subprocess",
@@ -675,21 +676,42 @@ PROCESS_CALLS = tuple(
     )
 )
 DOTTED_PROCESS_MODULES = tuple(m for m in PROCESS_MODULES if "." in m)
+# M07-5 decision 4: the `docling` adapter starts its parser child, by this one call only.
+DOCLING_PROCESS_PATH = ("extraction", "docling_extractor.py")
+DOCLING_PROCESS_NAMES = ("asyncio.subprocess", "create_subprocess_exec")
+# What the adapter may reach through that module: its one call and what the call takes. Every
+# name is matched whole, so ``asyncio.subprocess.create_subprocess_shell`` is not allowed.
+DOCLING_PERMITTED = frozenset(
+    (
+        *DOCLING_PROCESS_NAMES,
+        *(
+            f"asyncio.subprocess.{name}"
+            for name in ("DEVNULL", "PIPE", "Process", "create_subprocess_exec")
+        ),
+    )
+)
 
 
 def check_git_process(root: Path) -> list[Violation]:
     """Under ``src/brain`` only ``core/git_process.py`` imports a process module or uses a
     process call (M05-7 decision 1): the ``git`` argument list, environment and process start
-    live there alone. The ``network`` rule for connectors is unchanged."""
+    live there alone. ``extraction/docling_extractor.py`` may also import ``asyncio.subprocess``
+    and use ``create_subprocess_exec`` (M07-5 decision 4). The ``network`` rule for connectors is
+    unchanged."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
-        if path.relative_to(root).parts == GIT_PROCESS_PATH:
+        parts = path.relative_to(root).parts
+        if parts == GIT_PROCESS_PATH:
             continue
+        allowed = DOCLING_PERMITTED if parts == DOCLING_PROCESS_PATH else frozenset[str]()
         for ref in imports_of(tree, package_of(root, path)):
-            if ref.name is not None and any(under(ref.name, m) for m in PROCESS_MODULES):
+            if ref.name is None or ref.name in allowed:
+                continue
+            if any(under(ref.name, m) for m in PROCESS_MODULES):
                 found.append(Violation(shown, ref.line, "git", f"imports {ref.name}"))
         for line, name in banned_uses(tree, PROCESS_CALLS, DOTTED_PROCESS_MODULES):
-            found.append(Violation(shown, line, "git", f"uses {name}"))
+            if name not in allowed:
+                found.append(Violation(shown, line, "git", f"uses {name}"))
     return found
 
 
@@ -3128,7 +3150,16 @@ GIT_BAD = {
     "pty": "import pty\n",
     "anyio.run_process": "import anyio\n\n\nasync def f():\n    await anyio.run_process(['git'])\n",
 }
-GIT_PLACES = ("core/git_mirror.py", "core/git_sync.py", "testing/fake_git.py", "api/app.py")
+GIT_PLACES = (
+    "core/git_mirror.py",
+    "core/git_sync.py",
+    "testing/fake_git.py",
+    "api/app.py",
+    "extraction/docling_child.py",
+    "extraction/docling_sandbox.py",
+    "extraction/tika_extractor.py",
+    "core/docling_extractor.py",
+)
 
 
 @pytest.mark.parametrize("place", GIT_PLACES)
@@ -3143,6 +3174,39 @@ def test_git_rule_fails_on(tmp_path: Path, source: str, place: str) -> None:
 def test_git_rule_allows_the_adapter(tmp_path: Path, source: str) -> None:
     root = build_tree(tmp_path, {"core/git_process.py": source})
     assert check_git_process(root) == []
+
+
+# M07-5 decision 4: what the one call the `docling` adapter may make looks like.
+DOCLING_ALLOWED = (
+    "import asyncio.subprocess",
+    "from asyncio import subprocess",
+    "asyncio.subprocess attribute",
+    "asyncio.create_subprocess_exec",
+    "from asyncio import create_subprocess_exec as run",
+    "getattr create_subprocess_exec",
+)
+
+
+@pytest.mark.parametrize("name", GIT_BAD)
+def test_git_rule_allows_the_docling_adapter_one_call(tmp_path: Path, name: str) -> None:
+    root = build_tree(tmp_path, {"extraction/docling_extractor.py": GIT_BAD[name]})
+    assert (check_git_process(root) == []) is (name in DOCLING_ALLOWED)
+
+
+DOCLING_REACHES_PAST = {
+    "shell by attribute chain": "import asyncio.subprocess\n\n"
+    "asyncio.subprocess.create_subprocess_shell('x')\n",
+    "shell imported": "from asyncio.subprocess import create_subprocess_shell\n",
+    "the stdlib module by chain": "import asyncio.subprocess\n\n"
+    "asyncio.subprocess.subprocess.run(['x'])\n",
+    "the stdlib module imported": "from asyncio.subprocess import subprocess\n",
+}
+
+
+@pytest.mark.parametrize("source", DOCLING_REACHES_PAST.values(), ids=DOCLING_REACHES_PAST.keys())
+def test_git_rule_refuses_the_docling_adapter_anything_else(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"extraction/docling_extractor.py": source})
+    assert check_git_process(root) != []
 
 
 GIT_GOOD = {
@@ -3169,6 +3233,9 @@ def test_git_rule_reports_file_and_line(tmp_path: Path) -> None:
 
 def test_git_rule_names_only_the_adapter() -> None:
     assert GIT_PROCESS_PATH == ("core", "git_process.py")
+    assert DOCLING_PROCESS_PATH == ("extraction", "docling_extractor.py")
+    assert DOCLING_PROCESS_NAMES == ("asyncio.subprocess", "create_subprocess_exec")
+    assert (SRC_ROOT / "extraction" / "docling_extractor.py").is_file()
     assert (SRC_ROOT / "core" / "git_process.py").is_file()
 
 

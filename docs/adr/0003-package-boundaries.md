@@ -99,3 +99,9 @@ The embeddings rule gets one more path (`docs/work/M10-3.md` decision 7). `embed
 ### 2026-12-23 (M12-3)
 
 The operator's gap report (`docs/work/M12-3.md` decision 4). `source-overview` gets a third module: only `brain.operations` and `brain.testing` reach `brain.core.catalog.gap_counts` (the unfiltered counts and reason codes of a source per collection, items nobody may see included), in every form the rule knows, and the three modules do not import each other. `coverage-counts` does not change: the raw counts stay in `brain.core`, and `gap_counts` holds no name with that word. Callers get the filtered counts of `brain.permissions.views` (rule 2).
+
+### 2026-12-23 (M07-5)
+
+The rule `git` (M05-7) gets one narrow second path (`docs/work/M07-5.md` decision 4 and its amendment of 2026-12-23). Under `src/brain`, `core/git_process.py` stays the only module that builds a `git` call and may use any process call. `extraction/docling_extractor.py` may import `asyncio.subprocess` and use `create_subprocess_exec`, and no other process module or call: it starts the interpreter on `brain.extraction.docling_child`, with a fixed argument list and a fixed environment that holds nothing of the worker's, so untrusted Office files are parsed outside the worker process. No other module starts a process. The names are `DOCLING_PROCESS_PATH` and `DOCLING_PROCESS_NAMES` in `tests/test_architecture.py`. A third path needs a further amendment.
+
+XML inside Docling (paragraph 6 of the M09-1 amendment). Docling, `python-docx`, `python-pptx` and `openpyxl` parse XML themselves, with `lxml` (`resolve_entities=False`; Docling's own parsers also `load_dtd=False` and `no_network=True`) or `defusedxml`. They run only in that child. Tests show that no internal or external entity is expanded, and the Security review checks it.
