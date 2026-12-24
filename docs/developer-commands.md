@@ -349,8 +349,8 @@ permission-only changes are observed by reconcile only.
 - **For a larger share** set the window to more than the reconcile interval plus the time that one reconcile takes, so at least
   twice that time. The runs of the source show it.
 - **What a longer window means for rights that were taken away.** The syncs read the rights of every file, each pass, and report a
-  narrowed one whatever the window is. In one worker no sync of a source runs beside its reconcile, so a change can wait for the rest of that
-  reconcile and the sync after it. The window counts when neither comes through: the server cannot be reached, a run fails, the
+  narrowed one whatever the window is. In one worker no sync of a source runs beside its reconcile, so a change can wait for
+  the rest of that reconcile and the sync after it. The window counts when neither comes through: the server cannot be reached, a run fails, the
   worker stands still. Until then somebody who has lost the right still finds the file. So do not set it longer than you accept that.
 - Several sources for one share do not make it faster: a worker runs one reconcile at a time by default
   (`BRAIN_WORKER_CONCURRENCY`, "Runners and the pool").

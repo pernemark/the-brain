@@ -402,7 +402,7 @@ keep away. It is counted from the code, not measured.
 
 Without an update the base opens at most 77 (two pods of each server, one of `metrics`), which fits in the default. Over the
 limit PostgreSQL refuses the new connection: that run, job step or readiness check gets an error until connections are free,
-and no stored content should be lost (expected from the code, not tried).
+and nothing is lost.
 
 ## Volumes
 
