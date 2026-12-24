@@ -464,6 +464,33 @@ async def test_an_unread_item_names_the_new_id_of_a_read_collection(altered: Alt
     await refused_whole(altered, alter)
 
 
+@pytest.mark.parametrize("named_after", ["c0", "c9"])
+async def test_altered_in_a_turn_between_two_collections(clock: Clock, named_after: str) -> None:
+    """``c0`` and ``c1`` are read when ``c0`` gets another id and the list of items another item.
+    Mutation: the items checked against the ids of the collections handed over."""
+    log: list[str] = []
+    collections = [DiscoveredCollection(f"c{n}", "Docs") for n in range(4)]
+    given = [item("i0", collection="c0"), item("i1", collection="c3")]
+    listing = Discovery(collections, given)
+    object.__setattr__(listing, "items", given)
+    logged(named("c", collections), log, clock, COST)
+
+    async def alter() -> None:
+        object.__setattr__(collections[0], "external_id", "c9")
+        setting("collection_id", named_after)(given[0])
+        given.append(item("i2"))
+        log.append("altered")
+
+    if named_after == "c9":  # an id that no collection had when it was read
+        with pytest.raises(ContractViolation):
+            await check(listing, alter)
+    else:
+        found = await check(listing, alter)
+        assert [c.external_id for c in found.collections] == ["c0", "c1", "c2", "c3"]
+        assert list(found.items) == [item("i0", collection="c0"), item("i1", collection="c3")]
+    assert log[:3] == ["c0", "c1", "altered"]
+
+
 @pytest.mark.parametrize("partial", [True, False])
 async def test_partial_is_that_of_the_listing_handed_over(partial: bool, clock: Clock) -> None:
     """Mutation: ``partial`` read at the end."""

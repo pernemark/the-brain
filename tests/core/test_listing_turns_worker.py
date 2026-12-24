@@ -237,10 +237,7 @@ async def test_a_worker_cancelled_during_the_check_stops_and_writes_nothing(
         after = await written(rig)
         assert after["assets"] == before["assets"]
         assert after["log"] == before["log"]
-        assert [run[:2] for run in after["runs"]] == [
-            ("sync", "succeeded"),
-            ("reconcile", "running"),
-        ]
+        assert ended(after) == [("backfill", "succeeded"), ("reconcile", "running")]
 
 
 async def test_a_worker_told_to_stop_during_the_check_ends_the_job_first(engine_url: str) -> None:
