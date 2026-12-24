@@ -1,0 +1,111 @@
+# Zoekt and its indexer in one pod: the index volume needs one writer node only. Zoekt has NO
+# authentication; deploy/base/network.yaml is what keeps callers out. `args`, not `command`: the
+# image's entrypoint (tini) stays, as with Compose's `command`.
+apiVersion: v1
+kind: Service
+metadata:
+  name: zoekt
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  selector: {app.kubernetes.io/name: brain, app.kubernetes.io/component: zoekt}
+  ports: [{name: http, port: 6070, targetPort: 6070}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zoekt
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: processes}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: zoekt}
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: zoekt}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: spool-directory
+          image: ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963
+          args: [/bin/sh, /etc/shared-directory/shared-directory.sh, /data/spool/requests]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: zoekt-spool, mountPath: /data/spool}
+            - {name: shared-directory, mountPath: /etc/shared-directory, readOnly: true}
+            - {name: webserver-tmp, mountPath: /tmp}
+      containers:
+        - name: webserver
+          image: ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963
+          args: [zoekt-webserver, -index, /data/index, -rpc, -listen, ":6070"]
+          ports: [{name: http, containerPort: 6070}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          livenessProbe:
+            exec:
+              command: [wget, -q, -O, /dev/null, "http://127.0.0.1:6070/healthz"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            exec:
+              command: [wget, -q, -O, /dev/null, "http://127.0.0.1:6070/healthz"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          volumeMounts:
+            - {name: webserver-tmp, mountPath: /tmp}
+            - {name: zoekt-index, mountPath: /data/index, readOnly: true}
+        - name: indexer
+          image: ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963
+          args: [/bin/sh, /etc/zoekt-indexer/indexer.sh, /data/spool/requests, /data/index]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 1024Mi}
+          livenessProbe:
+            exec:
+              command: [/bin/sh, -c, '[ -n "$(find /tmp/indexer-alive -mmin -1 2>/dev/null)" ]']
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          volumeMounts:
+            - {name: indexer-tmp, mountPath: /tmp}
+            - {name: zoekt-indexer, mountPath: /etc/zoekt-indexer, readOnly: true}
+            - {name: zoekt-spool, mountPath: /data/spool}
+            - {name: zoekt-index, mountPath: /data/index}
+      volumes:
+        - name: webserver-tmp
+          emptyDir: {sizeLimit: 256Mi}
+        - name: indexer-tmp
+          emptyDir: {sizeLimit: 1Gi}
+        - name: shared-directory
+          configMap: {name: shared-directory}
+        - name: zoekt-indexer
+          configMap: {name: zoekt-indexer}
+        - name: zoekt-spool
+          persistentVolumeClaim: {claimName: zoekt-spool}
+        - name: zoekt-index
+          persistentVolumeClaim: {claimName: zoekt-index}

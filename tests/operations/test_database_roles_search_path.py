@@ -53,9 +53,9 @@ OPERATOR = """
 CREATE OPERATOR public.= (
     LEFTARG = pg_catalog.name, RIGHTARG = pg_catalog.name, PROCEDURE = planter.same_name)
 """
-DOMAIN = (
-    "CREATE DOMAIN public.text AS pg_catalog.text CONSTRAINT watched CHECK (planter.any_text(VALUE))"
-)
+DOMAIN = """
+CREATE DOMAIN public.text AS pg_catalog.text CONSTRAINT watched CHECK (planter.any_text(VALUE))
+"""
 FUNCTION = """
 CREATE FUNCTION public.set_config(pg_catalog.text, pg_catalog.text, pg_catalog.bool)
 RETURNS pg_catalog.text LANGUAGE plpgsql AS $$

@@ -1,0 +1,72 @@
+# Apache Tika. It has NO authentication; only the worker reaches it (deploy/base/network.yaml).
+# tika-config.json is a copy of scripts/dev/tika/tika-config.json: it is part of the key of the
+# extraction records, and a test holds the two equal.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tika
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  selector: {app.kubernetes.io/name: brain, app.kubernetes.io/component: tika}
+  ports: [{name: http, port: 9998, targetPort: 9998}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tika
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: processes}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: tika}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: tika}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: tika
+          image: apache/tika:4.3.0
+          args: [-c, /etc/tika/tika-config.json]
+          ports: [{name: http, containerPort: 9998}]
+          env:
+            - {name: JDK_JAVA_OPTIONS, value: -Xmx256m}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 1024Mi}
+          livenessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - 'exec 3<>/dev/tcp/127.0.0.1/9998 && printf "GET /version HTTP/1.0\r\nHost: tika\r\n\r\n" >&3 && head -n 1 <&3 | grep -q " 200 "'
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - 'exec 3<>/dev/tcp/127.0.0.1/9998 && printf "GET /version HTTP/1.0\r\nHost: tika\r\n\r\n" >&3 && head -n 1 <&3 | grep -q " 200 "'
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: tika-config, mountPath: /etc/tika, readOnly: true}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}
+        - name: tika-config
+          configMap: {name: tika-config}

@@ -17,10 +17,10 @@ import httpx
 import pytest
 
 from brain.config import Settings
-from brain.core import s3_content_store
 from brain.core.db import connection_kwargs
 from brain.core.identity import AuthenticationFailed, authenticate
 from brain.core.operator_token import OperatorTokenAuthenticator
+from brain.core.s3_content_store import S3ContentStore
 from brain.core.secret_binding_policy import PLATFORM_SECRET_NAMES
 from brain.core.secret_refs import file_secret_reader, settings_secret
 from brain.search.search_credential import credential
@@ -68,10 +68,8 @@ def volume(tmp_path: Path) -> SecretVolume:
 def read_all(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """Each secret but the operator token, as the platform's own reader of it gives it."""
     client: dict[str, Any] = {}
-    monkeypatch.setattr(
-        s3_content_store.boto3, "client", lambda _service, **kwargs: client.update(kwargs)
-    )
-    s3_content_store.S3ContentStore(settings, lambda: pytest.fail("no database"))  # type: ignore[arg-type,return-value]
+    monkeypatch.setattr("boto3.client", lambda _service, **kwargs: client.update(kwargs))
+    S3ContentStore(settings, lambda: pytest.fail("no database"))
     search = settings.model_copy(
         update={"search_url": "https://search.example:9200", "search_username": "reader"}
     )

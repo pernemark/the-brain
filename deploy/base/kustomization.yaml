@@ -1,0 +1,34 @@
+# Every process of The Brain and its two code search processes and Tika (M12-11). Not applied on its
+# own: use deploy/kubernetes or deploy/openshift. See deploy/README.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../scripts/zoekt-indexer
+  - settings.yaml
+  - volumes.yaml
+  - network.yaml
+  - api.yaml
+  - worker.yaml
+  - console.yaml
+  - metrics.yaml
+  - zoekt.yaml
+  - tika.yaml
+  - jobs.yaml
+  - schedules.yaml
+configMapGenerator:
+  - name: shared-directory
+    files:
+      - shared-directory.sh
+    options:
+      disableNameSuffixHash: true
+      labels:
+        app.kubernetes.io/name: brain
+        brain.example/phase: setup
+  - name: tika-config
+    files:
+      - tika-config.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        app.kubernetes.io/name: brain
+        brain.example/phase: setup

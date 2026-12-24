@@ -1,0 +1,21 @@
+# Kubernetes: a fixed user for every pod, and for the pods that mount a shared volume a group of the
+# platform's own (not group 0, so a pod without the volume shares no group with it).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+patches:
+  - target: {kind: Deployment|Job}
+    patch: |-
+      - {op: add, path: /spec/template/spec/securityContext/runAsUser, value: 10001}
+      - {op: add, path: /spec/template/spec/securityContext/runAsGroup, value: 0}
+  - target: {kind: CronJob}
+    patch: |-
+      - {op: add, path: /spec/jobTemplate/spec/template/spec/securityContext/runAsUser, value: 10001}
+      - {op: add, path: /spec/jobTemplate/spec/template/spec/securityContext/runAsGroup, value: 0}
+  - target: {kind: Deployment, name: worker|console|zoekt}
+    patch: |-
+      - {op: add, path: /spec/template/spec/securityContext/fsGroup, value: 2000}
+  - target: {kind: CronJob, name: purge}
+    patch: |-
+      - {op: add, path: /spec/jobTemplate/spec/template/spec/securityContext/fsGroup, value: 2000}
