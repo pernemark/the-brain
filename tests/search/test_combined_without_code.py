@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -288,6 +289,23 @@ async def test_the_clients_own_deadline_stays(half: Both, short: None) -> None:
         for asking in ({}, {"code_until": None}, ends_in(3600)):
             found, _ = await world.without("candidates", never, asking=asking)
             assert (ids(found), found.partial) == ([world.page], True)
+
+
+@pytest.mark.parametrize("listens", [True, False])
+async def test_over_a_real_connection(half: Both, listens: bool) -> None:
+    """1 and 5 without a scripted transport: a port that nobody serves, and one that takes the
+    connection and never answers."""
+    world = await made(half, ["code.py"])
+    with socket.socket() as port:
+        port.bind(("127.0.0.1", 0))
+        if listens:
+            port.listen()
+        address = f"http://127.0.0.1:{port.getsockname()[1]}"
+        async with asyncio.timeout(10):
+            found = await half.search(
+                "needle", world.pages, world.repo, asking=ends_in(1), zoekt_url=address
+            )
+    assert (ids(found), found.partial) == ([world.page], True)
 
 
 @pytest.mark.parametrize("part", PARTS)

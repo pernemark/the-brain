@@ -632,6 +632,8 @@ async def test_an_unavailable_zoekt_says_nothing_of_what_is_hidden(
 
     empty = await answers(source)
     assert statuses(empty) == [200] * 8
+    assert [json.loads(body)["warnings"] for (_, _, body), _ in empty] == [[]] * 8
+    assert [logged for _, logged in empty] == [[]] * 8
     assert empty == empty[:2] * 4  # stopped as running: there is nothing to ask for
     await hide(source, "theirs.py")
     assert await answers(source) == empty
