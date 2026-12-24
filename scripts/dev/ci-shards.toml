@@ -59,7 +59,8 @@ paths = [
   "tests/connectors/github/test_rate_limited.py",
 ]
 
-# Three slow GitHub files and a purge file of operations, listed one by one (about 385 to 590 s).
+# Three slow GitHub files, a purge file of operations and the bucket check tests of the core, listed
+# one by one.
 [[shard]]
 slug = "ghmore"
 paths = [
@@ -67,6 +68,10 @@ paths = [
   "tests/connectors/github/test_kit.py",
   "tests/connectors/github/test_shared_evidence.py",
   "tests/operations/test_purge_races.py",
+  "tests/core/test_content_check.py",
+  "tests/core/test_content_check_command.py",
+  "tests/core/test_content_check_races.py",
+  "tests/core/test_content_check_refusals.py",
 ]
 
 # The rest of the GitHub connector and most of the worker, whose tests start real processes (about
@@ -109,13 +114,11 @@ ignore = [
   "tests/connectors/web/test_pass_memory.py",
 ]
 
-# Search, without the files that `rest`, `page`, `extr` and `office` run (about 370 to 530 s). A new
-# file lands here.
+# Search, without the files that `rest`, `page`, `extr` and `office` run. A new file lands here.
 [[shard]]
 slug = "search"
 paths = ["tests/search"]
 ignore = [
-  "tests/search/test_code_search_selection.py",
   "tests/search/test_combined_evidence.py",
   "tests/search/test_combined_search.py",
   "tests/search/test_combined_usable.py",
@@ -164,10 +167,10 @@ ignore = [
   "tests/extraction/test_adapter_runtime.py",
 ]
 
-# The rest of the core and one worker file (about 450 to 595 s).
+# The rest of the core. A new file of the core lands here.
 [[shard]]
 slug = "core"
-paths = ["tests/core", "tests/worker/test_console_end.py"]
+paths = ["tests/core"]
 ignore = [
   "tests/core/test_git_api.py",
   "tests/core/test_git_bounds.py",
@@ -189,10 +192,14 @@ ignore = [
   "tests/core/test_content_purge.py",
   "tests/core/test_reconcile_limited.py",
   "tests/core/test_removed_title.py",
+  "tests/core/test_content_check.py",
+  "tests/core/test_content_check_command.py",
+  "tests/core/test_content_check_races.py",
+  "tests/core/test_content_check_refusals.py",
 ]
 
-# The Docling files, the adapter runtime, an SMB file and a search file, listed one by one (about 365 to 550
-# s).
+# The Docling files, the adapter runtime, an SMB file, a search file and a worker file that starts real
+# processes, listed one by one.
 [[shard]]
 slug = "office"
 paths = [
@@ -204,6 +211,7 @@ paths = [
   "tests/extraction/test_adapter_runtime.py",
   "tests/search/test_code_search_hidden_content.py",
   "tests/connectors/files/test_smb_group_same.py",
+  "tests/worker/test_console_end.py",
 ]
 
 # The console page tests, which drive a browser, relationships, one search file and a purge file of
@@ -227,7 +235,7 @@ ignore = [
   "tests/operations/test_purge_stopped.py",
 ]
 
-# Everything else, and four search files (about 470 to 550 s). tests/search/leak must not join
+# Everything else, and three search files. tests/search/leak must not join
 # tests/api in one pytest process.
 [[shard]]
 slug = "rest"
@@ -239,7 +247,6 @@ paths = [
   "tests/test_architecture.py",
   "tests/test_audit_allowlist.py",
   "tests/test_package.py",
-  "tests/search/test_code_search_selection.py",
   "tests/search/test_combined_evidence.py",
   "tests/search/test_combined_search.py",
   "tests/search/test_combined_usable.py",
