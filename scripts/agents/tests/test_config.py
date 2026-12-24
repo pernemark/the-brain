@@ -159,7 +159,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # 2026-12-24. M07-13 and M12-70 are not flagged.
 # M12-71, M12-72 and M12-73 (rules (a) and (c): the containment check of many files at once, and the evidence
 # of many items in one call) and M12-75 and M12-76 (rule (a): withdrawn text that a late write or a late switch
-# puts back) were added flagged the same day. M12-74 is not flagged.
+# puts back) were added flagged the same day. M12-74 and M12-78 are not flagged.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).

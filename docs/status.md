@@ -129,7 +129,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M08-21 | #522 | `search` | M08-9, M07-7 | - | a passage of a deck, document or workbook cites the place it stands; urgent, M10-4 and M08-8 wait for it (added 2026-12-24 from the PR #516 reviews; `docs/work/M08-21.md`) |
 | M08-22 | #541 | `search` | M08-20 | - | code search asks Zoekt about fewer repositories in one request (added 2026-12-24 from M08-20's measurements; `docs/work/M08-22.md`; **Implemented**, see below) |
 | M08-23 | #555 | `search` | M08-24, M10-3, M10-6 | yes | document results still come when the code index does not answer (added 2026-12-24 from M08-22's amendment; `docs/work/M08-23.md`) |
-| M08-24 | #563 | `search` | M08-22 | yes | Zoekt is asked only about repositories the caller may read (early, directly after M08-22; added 2026-12-24 from the PR #562 reviews; `docs/work/M08-24.md`) |
+| M08-24 | #563 | `search` | M08-22 | yes | Zoekt is asked only about repositories the caller may read (early, directly after M08-22; added 2026-12-24 from the PR #562 reviews; `docs/work/M08-24.md`; **Implemented**, see below) |
 | M08-25 | #586 | `search` | M08-23 | - | what the snapshot atoms cost in Zoekt, a measurement (low priority; added 2026-12-24 from the PR #580 Architect review; `docs/work/M08-25.md`) |
 | M08-26 | #600 | `search` | M08-24, M08-25 | yes | the repositories a caller may search in a very large scope: 10.5 s for 500,000 files today (added 2026-12-24 from the PR #480 Architect review; its work file follows after M08-24 and M08-25) |
 | M09-1 | #91 | `core` | M01-5 | - | ADR 0003 rules for the M04 to M12 packages |
@@ -162,7 +162,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M10-11 | #294 | `permissions` | M10-10, M03-4, M08-2, M12-12, M10-2 | yes | revision facts for citations, current or pinned, and partial sources |
 | M10-12 | #426 | `api` | M10-3 | - | a citation shows the item's current link when the link changed and the revision did not (added 2026-12-23 from recorded follow-ups; `docs/work/M10-12.md`) |
 | M10-13 | #427 | `api` | M10-3 | - | slow search engines do not take every database connection of the read API (added 2026-12-23 from recorded follow-ups; `docs/work/M10-13.md`) |
-| M10-14 | #540 | `api` | M10-4, M07-12, M10-8, M12-56 | yes | items over 1 MiB of stored text are read (measured first, then a stop for the Architect; added 2026-12-24 from M10-4; `docs/work/M10-14.md`) |
+| M10-14 | #540 | `api` | M10-4, M07-12, M10-8, M12-56 | yes | items over 1 MiB of stored text are read (measured first, then a stop for the Architect; added 2026-12-24 from M10-4; `docs/work/M10-14.md`; **Implemented**, see below) |
 | M10-15 | #614 | `api` | M10-14, M07-13 | yes | `GET /read` gives a page or a range of a large document in parts (added 2026-12-24 from the ruling on M10-14, issue #540; the work file follows after M07-13) |
 | M11-1 | #112 | `evaluation` | M09-1 | - | replayable task format and scorecard harness |
 | M11-2 | #113 | `evaluation` | M09-1, M04-5, M05-6, M06-7 | - | public benchmark corpus recorded as labelled fixtures (owner gate) |
@@ -221,11 +221,11 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-50 | #551 | `operations` | M12-3 | yes | the gap report counts items whose permissions could not be read (added 2026-12-24 from the M04 verification; `docs/work/M12-50.md`; **Implemented**, see below) |
 | M12-51 | #552 | `core` | M02-5, M04-12 | - | a long job of one source does not hold up the syncs of the others (early; added 2026-12-24 from the M04 verification; `docs/work/M12-51.md`; **Implemented**, see below) |
 | M12-52 | #553 | `connector/files` | M12-43, M12-49 | - | what an SMB reconcile costs for each file (a measurement; added 2026-12-24 from the M04 verification; `docs/work/M12-52.md`; **Implemented**, see below) |
-| M12-53 | #558 | `connector/web` | M04-15, M04-22, M12-55, M12-69 | yes | a page that a cut pass did not reach is not deleted (early, after M12-55 and before M12-48; added 2026-12-24 after the M04 verification; `docs/work/M12-53.md`) |
+| M12-53 | #558 | `connector/web` | M04-15, M04-22, M12-55, M12-69 | yes | a page that a cut pass did not reach is not deleted (early, after M12-55 and before M12-48; added 2026-12-24 after the M04 verification; `docs/work/M12-53.md`; **Implemented**, see below) |
 | M12-54 | #561 | `operations` | M12-40 | yes | a UUID behind a prefix is refused as a secret name (added 2026-12-24 from the PR #557 reviews; low priority; `docs/work/M12-54.md`; **Implemented**, see below) |
 | M12-55 | #566 | `connector/web` | M12-47 | yes | an exclude rule covers every spelling of a path (early, directly after M12-47; added 2026-12-24 from the PR #564 Security review; `docs/work/M12-55.md`; **Implemented**, see below) |
 | M12-56 | #574 | `api` | M10-13, M10-7 | - | a frozen path to the database does not hold a run past its bound (early; added 2026-12-24 from the PR #570 Agent review; `docs/work/M12-56.md`; **Implemented**, see below) |
-| M12-57 | #575 | `core` | M12-56, M12-62, M12-63, M12-64, M12-75, M12-76 | yes | the platform and the server notice a dead database connection within minutes (after M12-64, M12-63 and M12-62; added 2026-12-24, found while planning M12-56; `docs/work/M12-57.md`) |
+| M12-57 | #575 | `core` | M12-56, M12-62, M12-63, M12-64, M12-75, M12-76, M12-78 | yes | the platform and the server notice a dead database connection within minutes (after M12-64, M12-63 and M12-62; added 2026-12-24, found while planning M12-56; `docs/work/M12-57.md`) |
 | M12-58 | #577 | `infra` | M12-39 | - | tests take their database from a template (early; added 2026-12-24 from the shard times; `docs/work/M12-58.md`; **Implemented**, see below) |
 | M12-59 | #584 | `connector/web` | M12-53, M12-68 | yes | two more spellings of an excluded page (after M12-68, and before the first web source with an exclude rule, or whose content the operator does not control; added 2026-12-24 from the PR #578 Security review; `docs/work/M12-59.md`) |
 | M12-60 | #585 | `core` | M12-46, M12-51 | - | a stopping worker takes no new job, and two weak tests (low priority; added 2026-12-24 from the PR #573 and PR #579 reviews; `docs/work/M12-60.md`) |
@@ -245,6 +245,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-74 | #620 | `references` | M12-67 | - | a decoded character reference does not open a link (low priority; added 2026-12-24 from the PR #608 reviews; `docs/work/M12-74.md`) |
 | M12-75 | #622 | `search` | M12-4 | yes | a late write of an index job that lost its lock changes nothing, and what is wrong in an installation is written again (early, may be built beside M08-23; before M12-57; added 2026-12-24, found by M12-63; `docs/work/M12-75.md`) |
 | M12-76 | #623 | `search` | M12-75 | yes | a job that lost its lock deletes no live index and makes no second alias (before M12-57; added 2026-12-24, found by M12-63; `docs/work/M12-76.md`) |
+| M12-78 | #641 | `search` | M12-63 | - | an older archive that a lost code index job left in the spool is replaced by the next job and purge (before M12-57; added 2026-12-24 from the PR #626 reviews; `docs/work/M12-78.md`) |
 
 
 ## Plan for M13
