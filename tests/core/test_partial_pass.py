@@ -23,7 +23,14 @@ from brain.testing import services
 from brain.testing.postgres import MIGRATIONS, temporary_database
 from tests.core.coverage_support import view
 from tests.core.engine_support import Rig, make_job, make_rig
-from tests.test_architecture import SRC_ROOT, build_tree, check_coverage_counts
+from tests.test_architecture import (
+    GRANTS_POLICY,
+    SRC_ROOT,
+    build_tree,
+    check_coverage_counts,
+    more_than_a_name,
+    texts,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -313,7 +320,10 @@ def test_the_table_is_named_only_by_the_coverage_module() -> None:
         if "coverage_sources" in path.read_text()
     }
     others = {p for p in named if not p.startswith(("permissions/", "testing/"))}
-    assert others == {"core/coverage.py"}
+    # The rights of the database roles name every table (M12-36): as a bare name, never in a query.
+    rights = SRC_ROOT.joinpath(*GRANTS_POLICY)
+    assert others == {"core/coverage.py", "operations/database_grants_policy.py"}
+    assert more_than_a_name(texts(rights.read_bytes()).folded, "coverage_sources") == []
 
 
 def test_the_coverage_rule_keeps_the_table_from_the_api(tmp_path: Path) -> None:

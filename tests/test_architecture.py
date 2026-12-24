@@ -6576,6 +6576,7 @@ GRANTED_NAMES = {
     "permission_evidence": "evidence",
     "coverage_items": "coverage-counts",
     "coverage_counts": "coverage-counts",
+    "coverage_sources": "coverage-counts",
     "source_secret_bindings": "secret-bindings-write",
     "retired_at": "collection-states",
 }
