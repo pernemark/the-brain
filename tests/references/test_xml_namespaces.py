@@ -50,11 +50,9 @@ def test_a_url_element_of_the_pom_is_a_link() -> None:
         # Refused URLs and every link pattern inside a value: nothing given, nothing counted.
         'xmlns="http://user:secret@ns.example.test/"',
         'xmlns="http://bad_host/"',
-        f'xmlns="<{NS}>"',
         f'xmlns="[a]({NS})"',
         'xmlns="[a](docs/x.md)"',
         f"xmlns='href=\"{NS}\"'",
-        f'xmlns="{"a" * (MAX_VALUE - len(NS) - 1)} {NS}"',
     ],
 )
 def test_a_declaration_gives_only_the_real_links(attribute: str) -> None:
@@ -84,10 +82,38 @@ def test_other_attributes_give_their_links_as_before(text: str) -> None:
     assert targets(text) == [NS_LINK]
 
 
-def test_a_value_over_the_bound_is_not_recognised() -> None:
-    value = "a" * (MAX_VALUE - len(NS)) + " " + NS
-    assert len(value) == MAX_VALUE + 1
-    assert targets(f'<a xmlns="{value}">') == [NS_LINK]
+@pytest.mark.parametrize(("length", "found"), [(MAX_VALUE, []), (MAX_VALUE + 1, [NS_LINK])])
+def test_the_bound_of_a_value(length: int, found: list[str]) -> None:
+    value = "a" * (length - len(NS) - 1) + " " + NS
+    assert len(value) == length
+    assert targets(f'<a xsi:schemaLocation="{value}">') == found
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # An opening without its closing quote, in a sentence, and a quote further on (M12-42).
+        f'Write xmlns=" first, see {REAL} and "more".',
+        f'Write xmlns:a=" first, see {REAL} and "more".',
+        f"Write targetNamespace=' first, see {REAL} and that's it.",
+        f'xmlns=" first\t{REAL}"',
+        f'xmlns="\r\n{REAL}"',
+        f'out = "xsi:schemaLocation=" + name  # <{REAL}> "x"',
+        f'xsi:noNamespaceSchemaLocation="<a href={REAL} x="1">',
+    ],
+)
+def test_an_opening_without_a_value_hides_no_link(text: str) -> None:
+    assert targets(text) == [LINK]
+
+
+def test_a_value_that_holds_an_angle_bracket_is_not_one() -> None:
+    assert targets(f'<a xmlns="<{NS}>" href="{REAL}">') == [NS_LINK, LINK]
+
+
+def test_a_declaration_inside_a_value_takes_nothing_behind_it() -> None:
+    link = "https://link.test/a"
+    text = f"""<r a:schemaLocation="x b:schemaLocation='y" href="{link}" title='z'/>"""
+    assert targets(text) == [f"url:{link}"]
 
 
 def test_an_include_names_a_document() -> None:
@@ -115,4 +141,9 @@ def test_the_same_url_is_found_once_at_the_link() -> None:
 
 def test_other_references_inside_a_value_stay() -> None:
     text = 'xmlns="ABC-12 `a/b.md` [[Page]]"'
+    assert targets(text, frozenset({"ABC"})) == ["issue:ABC-12", "path:a/b.md", "wiki:Page"]
+
+
+def test_other_references_inside_a_recognised_value_stay() -> None:
+    text = 'xsi:schemaLocation="ABC-12 `a/b.md` [[Page]]"'
     assert targets(text, frozenset({"ABC"})) == ["issue:ABC-12", "path:a/b.md", "wiki:Page"]
