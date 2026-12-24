@@ -65,6 +65,7 @@ PRIVATE = [
     "/%3B%252Fb/a/b",
     "/%253B%5Cb/a/b",
     "/b;c;d%2Fe/a",
+    "/;b%2Fx;c/private/a",  # between two ";": the parameters begin at the first
     f"/{DEEP}/b",
 ]
 
@@ -106,6 +107,8 @@ def test_another_path_stays_in_scope(path: str) -> None:
         ("/privé/", "/prive%CC%81/a", "excluded"),
         ("/privé/", "/PRIVE%CC%81/a", "excluded"),
         ("/privé/", "/prive/a", None),
+        # Without case is more than in lower case: the capital form of the sharp s is "SS".
+        ("/straße/", "/STRASSE/a", "excluded"),
         # Folding takes this letter apart: capital iota with dialytika, then a tonos.
         ("/\u0390/", "/\u03aa%CC%81/a", "excluded"),
         # A Greek question mark is composed to ";", but it cuts nothing.
