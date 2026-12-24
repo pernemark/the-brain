@@ -375,7 +375,7 @@ endpoint; with the optional `BRAIN_EMBEDDINGS_QUERY_PREFIX` and `BRAIN_EMBEDDING
 Tests need no service: `brain.testing.embeddings_stand_in.EmbeddingsStandIn` serves the same interface on `127.0.0.1` with
 scripted faults, and `tests/core/test_embedder_contract.py` runs one contract against the fake and the adapter over it.
 
-## Search index (M08-3, M08-11, M12-19)
+## Search index (M08-3, M08-11, M12-19, M08-18)
 
 The `index` job writes each source's documents to OpenSearch (`brain.search`). The index holds the content and the permission
 fields of every source, so an OpenSearch that anything else can reach needs its security plugin on, `https` and a user here.
@@ -404,6 +404,76 @@ does not check the index itself: use `rebuild_index check`. The log has the clas
 has at most one login on its way, but there is no cache: with a wrong password, calls one after the other are each a refused login, and an
 OpenSearch set to block after failed logins can then block this user or address, for the worker too. Keep `/readyz` for the orchestrator (do not
 publish it at the entry proxy).
+
+### The two OpenSearch roles (M08-18)
+
+[opensearch-roles.json](opensearch-roles.json) has the smallest roles that work, for the default alias `brain-documents`. Never
+give the platform `admin`. `brain_index` is for the worker, `rebuild_index` and the purge
+(`python -m brain.operations.purge`, which deletes documents and unused indexes). `brain_search` is for the API and its `/readyz`: it cannot
+change the index, because whoever can write the index decides the text shown under a verified item.
+
+| Permission | `brain_index` | `brain_search` |
+|---|---|---|
+| cluster: `indices:data/read/mget` | - | yes |
+| cluster: `indices:data/write/bulk` | yes | - |
+| `indices:admin/aliases/get`, `indices:admin/mappings/get`, `indices:data/read/search` | yes | yes |
+| `indices:data/read/mget*` | - | yes |
+| `indices:admin/create`, `indices:admin/delete`, `indices:admin/aliases`, `indices:admin/refresh*` | yes | - |
+| `indices:data/write/bulk*`, `indices:data/write/index`, `indices:data/write/update`, `indices:data/write/delete` | yes | - |
+
+Index patterns of both: `<alias>` and `<alias>-m*`. A missing permission ends a job or a search with `IndexRejected` (a refused item of a
+multi-get: `IndexUnavailable`); only OpenSearch's own log or answer names the permission.
+
+To set them up, run this in a directory outside the repository that has a copy of `opensearch-roles.json`, the CA certificate, and in
+`admin_password` the password (without `"` or `\`) of a user that may change the node's security settings. The names and the address are
+examples. No password is in an argument:
+
+```bash
+set -euo pipefail; umask 077
+node=https://opensearch.example.test:9200; ca=ca.pem; admin=admin; alias=brain-documents   # alias: BRAIN_SEARCH_INDEX
+mkdir -p worker api                                                  # the secrets directory of each process
+for process in worker api; do openssl rand -base64 33 | tr -d '\n' > "$process/search_password"; done
+security() { # security <path>: PUT standard input to the security API
+  curl --fail-with-body -sS -K <(printf 'user = "%s:%s"\n' "$admin" "$(cat admin_password)") --cacert "$ca" \
+    -X PUT -H 'Content-Type: application/json' --data-binary @- "$node/_plugins/_security/api/$1"; echo
+}
+setup() { # setup <role> <user> <password file>
+  jq --arg role "$1" '.[$role]' opensearch-roles.json | sed "s/\"brain-documents/\"$alias/" | security "roles/$1"
+  jq -n --rawfile password "$3" '{password: $password}' | security "internalusers/$2"
+  jq -n --arg user "$2" '{users: [$user]}' | security "rolesmapping/$1"      # replaces the role's mapping
+}
+setup brain_index brain-worker worker/search_password
+setup brain_search brain-api api/search_password
+```
+
+Then set `BRAIN_SEARCH_USERNAME` of the worker, and of the commands that use `brain_index`, to `brain-worker` and of the API to
+`brain-api`, and give each process its own `search_password`. Check that each user has its one role: `GET /_plugins/_security/authinfo` as that user. A cluster that maps a role
+to every user (`"users": ["*"]`) adds that role's permissions to these.
+
+What the roles still allow:
+
+- `brain_index` can put its own indexes behind **any** alias name of the cluster, one that another application uses included, and as
+  the index that takes the alias's writes: OpenSearch checks the index of such a request, never the name of the alias. Whoever has this
+  credential can so add documents to that application's searches and receive (and read) what it writes next through its alias, and can
+  stop the index jobs and searches of another Brain deployment by joining its alias. No permission can be removed to prevent it.
+  **Give the platform an OpenSearch cluster of its own**, one per deployment. On a shared cluster, every other application would
+  have to use no alias at all, and to trust this worker.
+- `brain_index` cannot read, change or delete another index by its own name, nor change its aliases.
+- A pattern covers every name that begins with `<alias>-m`. Two deployments on one cluster, where that is accepted in spite of the
+  first point (a test system), need aliases of which neither begins with the other's `<alias>-m`.
+- A role on `<alias>` covers whatever the alias points to. So only the platform may move that alias: an administrator who points it at
+  another index gives both users that index.
+- `brain_search` can read all content of the platform's index, whoever may see it. The platform decides permission, never
+  OpenSearch, so this credential belongs in the API's process only.
+- Either user can open scroll contexts (`_search?scroll=`), which `indices:data/read/search` includes, but not close them. Enough of
+  them reach the node's limit (`search.max_open_scroll_context`, 500 by default), and then no user of the node can open a scroll until they
+  expire. A lower `search.max_keep_alive` makes them expire sooner. The platform itself uses no scroll.
+
+As any internal user, each can also change its own password through the security API.
+
+`tests/search/test_opensearch_roles.py` loads this file and shows that the roles are enough, that every permission is needed, and what
+they are refused, on the pinned version (3.10.1) only. Permission names can change with a version: run it again when the pin
+changes, and before you use the roles on another version.
 
 ### Rebuilding the document index (M08-9)
 
@@ -1196,8 +1266,8 @@ docker compose down -v                           # stop and delete the stack's d
   SeaweedFS, and the reasons against MinIO, are as understood when this was written, not re-verified; re-check them before anyone
   relies on them (for example before production, M12).
 - **The search index** (M08-17). `opensearch` runs with its security plugin on and TLS on 9200, and publishes no port. `worker` and
-  `brain` reach it at `https://opensearch:9200` as the user `admin`, with the CA certificate and the password as mounted files. M08-18
-  defines a smaller role. The node has no other account: the image's demo installer, which adds six accounts whose password
+  `brain` reach it at `https://opensearch:9200` as the user `admin`, with the CA certificate and the password as mounted files. The
+  smaller roles of M08-18 are not used here. The node has no other account: the image's demo installer, which adds six accounts whose password
   is their name, never runs, and the healthcheck passes only when `admin` can log in and is the node's one account.
 
   | File in `secrets/` | Mode | Mounted in |
