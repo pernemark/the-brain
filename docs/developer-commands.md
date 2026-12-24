@@ -318,6 +318,18 @@ whose SIDs the descriptors use. `share_access` lists the SIDs the share itself a
 - The share uses no `force user` or `force group`, and a Samba share has `follow symlinks = no` and `wide links = no`.
 - Privileges on the server (backup, take ownership, Samba `admin users`) are not reflected in the evidence.
 
+**When the rights of a file are unknown,** nobody sees it, and the dry run of an onboarding counts it as `unknown`. Look at the
+file and at every directory above it, up to the share's root; `smbcacls --numeric` shows a node's list. One of these is enough:
+
+- an access list that is missing (a NULL DACL, which lets everybody in), or a descriptor without an owner or a group;
+- a list with an entry other than a plain allow or deny: conditional, object, callback, compound or audit entries;
+- a deny entry that applies to the node and takes away what is needed to get there: reading data on the file, traversing on a directory;
+- an entry with a generic right (`GENERIC_READ` and the like) instead of the file rights it stands for, or for a SID that depends
+  on the owner or the kind of logon (Creator Owner, Owner Rights, Interactive);
+- a list of another revision than 2, 3 or 4. `smbcacls` makes lists of revision 3; they are read (M12-49);
+- a descriptor that the server refuses to give to the platform's account, or one over 64 KiB;
+- no `principal_host` or no `share_access` in the source's configuration: then every file is unknown.
+
 **Windows servers are not verified.** A server may itself follow a junction in the middle of a path. The backend refuses
 that by comparing the name each handle reports with the path it asked for, which is tested with a simulated junction, not
 against a Windows server. Until a recorded test against one shows that it holds, a share on a Windows server must hold no
