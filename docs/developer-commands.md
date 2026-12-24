@@ -101,6 +101,88 @@ first only if you want tables, `/readyz` needs none):
 BRAIN_UID=$(id -u) docker compose up -d --wait && curl -fsS localhost:8000/readyz   # {"status":"ok","checks":{"database":"ok"}}
 ```
 
+### Database roles (M12-36)
+
+Each kind of process has a database role with the rights it needs and no other. `src/brain/operations/database_grants_policy.py` is the
+one list of these rights; nothing else gives any. The owner of the tables, who runs the migrations, is none of the six.
+
+| Role | For |
+|---|---|
+| `brain_api` | the read API and the MCP server: reads only |
+| `brain_worker` | the worker |
+| `brain_console` | the console |
+| `brain_metrics` | the metrics listener (`python -m brain.operations`): reads only |
+| `brain_operator` | the commands a person runs: `brain.worker.onboard`, `reindex` and `rebuild_index`, `brain.operations.retire`, `gaps` and `operator_identity` |
+| `brain_purge` | the purge and the bucket check |
+
+Once, as a user who may create roles (PostgreSQL 16 or later). The prefix `brain` can be another one, `[a-z][a-z0-9_]{0,30}`, for
+several deployments on one server:
+
+```sql
+CREATE ROLE brain_api NOLOGIN;
+CREATE ROLE brain_worker NOLOGIN;
+CREATE ROLE brain_console NOLOGIN;
+CREATE ROLE brain_metrics NOLOGIN;
+CREATE ROLE brain_operator NOLOGIN;
+CREATE ROLE brain_purge NOLOGIN;
+-- One login user for each process, a member of one role. psql's \password sets its password without showing it.
+CREATE ROLE brain_api_user LOGIN;
+GRANT brain_api TO brain_api_user;
+\password brain_api_user
+```
+
+**A login user is a member of one role alone, without the admin option, and has no attribute, object or grant of its own but
+`CONNECT`.** Its name is the process's `BRAIN_DATABASE_USER`, its password the process's own secret file `database_password`.
+
+Then, with the settings and the password of the **owner of the tables**, after **each** `migrate upgrade` and before the processes
+of the new release start:
+
+```bash
+uv run python -m brain.operations.database_roles apply   # [--prefix brain]; prints "applied"
+uv run python -m brain.operations.database_roles check   # changes nothing; prints "no difference", or each difference
+```
+
+`apply` takes every right on the platform's schema from the six roles and from `PUBLIC`, gives those of the list and checks the
+result, in one transaction. A process at work is not disturbed, as long as a
+release takes away only what the release before it no longer used: the old processes work with the new rights until they stop. What it cannot repair it refuses and names, with nothing changed: a role
+that is missing or has an attribute, a second membership, an object that a role owns, a right that somebody else gave, a table or a
+function that the list does not name. Exit codes: 0 applied or no difference, 1 the database failed, 2 usage, settings or a server
+older than 16, 3 a role is missing or a difference was found.
+
+Going back to an older release: its `apply` and `check` exit 3 when the newer one added a table or a function, and change nothing.
+The rights of the newer release stay in force; run `apply` only from the release that matches the schema.
+
+The check reads every way in which PostgreSQL gives a right: memberships, attributes, ownership and all access lists of the
+database and the server. Whatever is not expected is a finding, for the six roles, their users and `PUBLIC`. Three things follow:
+
+- **The database is the platform's alone.** An extension or another application's schema with a right for `PUBLIC` is a finding.
+- In a database that was made on PostgreSQL 14 or older, `PUBLIC` may create in the schema `public`. `apply` takes that back when the
+  platform is there; when it is in another schema, run `REVOKE CREATE ON SCHEMA public FROM PUBLIC` as its owner.
+- A user may make a large object or, in a running session, a temporary table on a standard server. `apply` then refuses with
+  `... owns large object ...` or `... owns table ...`. Find out who made it, end the session or drop the object, and run it again.
+
+**The roles bound only processes that connect as their users.** `BRAIN_DATABASE_USER` is `brain` by default, and the owner of the
+tables may do everything. For a process that still connects as the owner `apply` changes nothing, no process warns of it, and
+`check` says "no difference" all the same. This shows who is connected; the owner may only be there for a migration or this command:
+
+```sql
+SELECT usename, count(*) FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1;
+```
+
+**Not covered by `check`:** superusers, the owner of the tables, and a role that may give the six away without being a member, such as
+the one that created them; any other role that is none of the six and no user of one, but has an old grant on the platform's tables; settings of the server, of a database or of a role, and `pg_hba.conf`; other databases of the server, except who may
+create in them and connect; what an installed server lets everybody do; and a function made after the last `apply`, which `PUBLIC` may
+execute until the next one. Compose keeps its one user, who owns the tables.
+
+A change that makes a process need a new right adds it to the list for that role (`docs/work/README.md`, standing rule 8). These two
+show that the lists are enough and that nothing in them is superfluous; the second takes each right away alone and runs the role's work.
+CI does it for `api`, `metrics` and `console`; run it by hand for `worker`, `operator` and `purge` (with the `BRAIN_TEST_*` services):
+
+```bash
+uv run pytest -q tests/operations/test_role_runs.py tests/operations/test_database_roles_refused.py
+uv run python -m tests.operations.role_minimum purge   # a line for each right; ends with "0 superfluous"
+```
+
 ## Content store
 
 Blobs (the copies of what sources hold) are stored content-addressed in an S3-compatible bucket (`brain.core.content_store`,

@@ -1,0 +1,113 @@
+"""The table of rights (M12-36 decisions 2 and 3): its bounds, written out here a second time, and
+its form. Pure."""
+
+from __future__ import annotations
+
+import pytest
+
+from brain.operations.database_grants_policy import (
+    DELETE,
+    EVERY,
+    FUNCTIONS,
+    INSERT,
+    NAMES,
+    SELECT,
+    TABLES,
+    UPDATE,
+    Right,
+    Role,
+    rights,
+)
+
+WRITES = {INSERT, UPDATE, DELETE}
+
+
+def on(role: Role, table: str) -> set[str]:
+    """The role's privileges on the table, of whatever columns."""
+    return set(TABLES[table].get(role, {}))
+
+
+def writes(role: Role) -> set[tuple[str, str]]:
+    return {(table, each) for table in TABLES for each in on(role, table) & WRITES}
+
+
+@pytest.mark.parametrize("role", [Role.API, Role.METRICS])
+def test_two_roles_only_read_and_only_named_columns(role: Role) -> None:
+    assert writes(role) == set()
+    assert all(held[role][SELECT] != EVERY for held in TABLES.values() if role in held)
+    assert not any(role in roles for roles in FUNCTIONS.values())
+
+
+def test_the_bounds_of_the_api() -> None:
+    assert TABLES["coverage_items"][Role.API] == {SELECT: ("asset_id", "state")}
+    for table in (
+        *("coverage_counts", "jobs", "job_costs", "sync_runs", "sync_checkpoints"),
+        *("purge_record", "source_secret_bindings", "schema_migrations", "extraction_stalls"),
+    ):
+        assert on(Role.API, table) == set(), table
+    assert not {"config", "name", "schedule"} & set(TABLES["sources"][Role.API][SELECT])
+
+
+def test_the_bounds_of_the_metrics() -> None:
+    assert {table for table, held in TABLES.items() if Role.METRICS in held} == {
+        *("sources", "sync_runs", "jobs", "job_costs", "purge_record"),
+        *("service_identities", "service_identity_principals", "service_identity_sources"),
+    }
+    assert not {"config", "name"} & set(TABLES["sources"][Role.METRICS][SELECT])
+
+
+def test_the_bounds_of_the_console() -> None:
+    assert writes(Role.CONSOLE) == {
+        ("sources", INSERT),
+        ("sources", UPDATE),
+        *(("source_secret_bindings", each) for each in WRITES),
+        ("jobs", INSERT),
+    }
+
+
+def test_the_bounds_of_the_worker() -> None:
+    for table in (
+        *("service_identities", "service_identity_principals", "service_identity_sources"),
+        "purge_record",
+    ):
+        assert on(Role.WORKER, table) == set()
+    assert on(Role.WORKER, "source_secret_bindings") == {SELECT}
+    assert TABLES["sources"][Role.WORKER] == {SELECT: EVERY, UPDATE: ("updated_at",)}  # a lock
+    assert TABLES["collections"][Role.WORKER][UPDATE] == ("name",)
+
+
+def test_what_one_role_alone_may_write() -> None:
+    def writing(table: str, *privileges: str) -> set[Role]:
+        return {role for role in Role if on(role, table) & set(privileges)}
+
+    for table in ("service_identities", "service_identity_principals", "service_identity_sources"):
+        assert writing(table, *WRITES) <= {Role.OPERATOR}
+    assert writing("purge_record", *WRITES) == {Role.PURGE}
+    assert writing("assets", DELETE) == {Role.PURGE}
+    assert writing("source_secret_bindings", *WRITES) == {Role.CONSOLE, Role.OPERATOR}
+    changes = [r for r in Role if "retired_at" in TABLES["collections"].get(r, {}).get(UPDATE, ())]
+    assert changes == [Role.OPERATOR]
+
+
+def test_the_form_of_the_table() -> None:
+    for table, held in TABLES.items():
+        for role, by_privilege in held.items():
+            assert by_privilege, (table, role)
+            assert set(by_privilege) <= {SELECT, *WRITES}
+            assert by_privilege.get(DELETE, EVERY) == EVERY  # a row, not a column
+            for columns in by_privilege.values():
+                assert columns
+                assert len(set(columns)) == len(columns), (table, role)
+                assert columns == EVERY or not set(columns) & set(EVERY)
+
+
+def test_every_right_of_a_role() -> None:
+    assert all(Right("schema", "", None, "USAGE") in rights(role) for role in Role)
+    assert {right.privilege for role in Role for right in rights(role)} == {
+        *(SELECT, INSERT, UPDATE, DELETE),
+        *("USAGE", "EXECUTE"),
+    }
+    assert NAMES["sequence"]  # none of them has a right
+    assert not any(right.kind == "sequence" for role in Role for right in rights(role))
+    assert str(Right("table", "sources", "id", SELECT)) == "SELECT (id) on table sources"
+    assert str(Right("schema", "", None, "USAGE")) == "USAGE on schema"
