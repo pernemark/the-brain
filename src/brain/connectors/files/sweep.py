@@ -1,4 +1,5 @@
-"""The sweep phase of a pass: deletions (``docs/work/M04-8.md`` decision 3, criterion 2).
+"""The sweep phase of a pass: deletions (``docs/work/M04-8.md`` decision 3, criterion 2), and what
+an incomplete walk missed (``docs/work/M04-24.md`` decisions 1 to 3).
 
 After the walk, the pass pages through the source's live known items (``source.known.live_after``,
 in code-point order of the external id, the cursor being the last id checked) and looks each known
@@ -15,19 +16,38 @@ key ``key_calc.deletion_key`` (chained to the view's ``change_key``), when:
   platform cannot read in full); it stays while its id is at its path, whatever its kind, so
   reconcile and the sweep agree.
 
+When the walk of the pass was incomplete (``PassState.incomplete``) the sweep cannot tell which
+items it visited, so it trusts none of those it would keep (:class:`Again`):
+
+- each directory from the first segment down to the item's parent is listed (once per page); below
+  one that is too large, unreadable or gone the item is ``deleted``;
+- any other is read as if the walk had visited it at its known path, and reported ``changed`` when
+  its state differs from the view's. When its state cannot be read it is reported ``changed`` with
+  unknown evidence, even when that is the view's state: the engine may have read known evidence
+  for the earlier report, so it must read it again.
+
 Every walk page was committed before the sweep starts, so a file the walk saw at a new path already
 carries it in the view and is not swept; a file moved after the walk passed its new directory is
 reported ``deleted`` here and ``added`` by the next pass (fail closed). Any other backend error
-fails the call (``ListingFailed``). A page ends after ``page_size`` deletions or the visit budget;
-before a page with deletions is returned the root is checked again (``root_guard``), so a root
-emptied during the page fails the call instead.
+fails the call (``ListingFailed``). A page ends after ``page_size`` changes, the visit budget or
+the hash budget (an incomplete pass only); before a page with deletions is returned the root is
+checked again (``root_guard``), so a root emptied during the page fails the call instead.
 """
 
 from __future__ import annotations
 
-from brain.connectors.files import fetching, key_calc, root_guard, scan_calc
-from brain.connectors.files.backend import BackendFailure, ShareBackend, Unreadable, Vanished
+from brain.connectors.files import fetching, key_calc, root_guard, scan_calc, walk_phase
+from brain.connectors.files.backend import (
+    BackendFailure,
+    Entry,
+    ShareBackend,
+    TooLarge,
+    Unreadable,
+    Vanished,
+)
+from brain.connectors.files.config_policy import ShareConfig
 from brain.connectors.files.errors import ListingFailed
+from brain.connectors.files.walk import Visit
 from brain.core.connector_api import (
     MAX_KNOWN_PAGE,
     Change,
@@ -38,38 +58,106 @@ from brain.core.connector_api import (
 )
 
 
-def _names(item: KnownItem) -> tuple[tuple[str, ...], int] | None:
+def _names(item: KnownItem) -> tuple[tuple[str, ...], tuple[str, ...], int] | None:
+    """(escaped segments, raw names, file id), or ``None`` for an item it never wrote."""
     try:
         parsed = fetching.raw_names(ItemRef(item.external_id, item.path))
     except InvalidValue:
         parsed = None
-    if parsed is None:
-        return None
-    _, names, file_id = parsed
-    return names, file_id
+    return parsed
 
 
-async def present(backend: ShareBackend, item: KnownItem) -> bool:
-    """Whether the known item is still at its known path (see the module docstring)."""
+async def _present(backend: ShareBackend, item: KnownItem) -> Visit | None:
+    """The known item as the walk would visit it at its known path, or ``None`` when it is no longer
+    there (see the module docstring)."""
     target = _names(item)
     if target is None:
-        return False
-    names, file_id = target
+        return None
+    segments, names, file_id = target
     failed = False
     try:
         entry = await backend.stat_path(names)
     except (Vanished, Unreadable):
-        return False
+        return None
     except BackendFailure:
         failed = True
     if failed:
         raise ListingFailed
     if entry.file_id != file_id or not entry.same_volume:
-        return False
-    revision = item.source_revision
-    if revision is not None and revision.startswith(scan_calc.META_PREFIX):
-        return True
+        return None
+    if not walk_phase.is_meta(item) and not _one_file(entry):
+        return None
+    return Visit(entry, names, segments, ())
+
+
+def _one_file(entry: Entry) -> bool:
     return entry.kind == "file" and entry.links == 1
+
+
+def unread_change(visit: Visit, item: KnownItem) -> Change:
+    """``changed`` with the known revision and unknown evidence, chained to the view's key so it is
+    new every time."""
+    entry = visit.entry
+    revision = item.source_revision or scan_calc.meta_revision(entry)
+    state = key_calc.state_digest(item.external_id, item.path, revision, entry.ctime_ns, None)
+    decided: tuple[walk_phase.Kind, str | None] = ("changed", item.change_key)
+    return walk_phase.new_change(decided, item.external_id, state, item.path, revision, entry.name)
+
+
+class Again:
+    """One sweep page of an incomplete pass: the directories listed so far and the bytes hashed."""
+
+    def __init__(
+        self,
+        backend: ShareBackend,
+        config: ShareConfig,
+        max_bytes: int,
+        since: int | None,
+        hash_budget: int,
+    ) -> None:
+        self._backend = backend
+        self._config = config
+        self._max_bytes = max_bytes
+        self._page = walk_phase.Page(since)
+        self._hash_budget = hash_budget
+        self._listed: dict[tuple[str, ...], bool] = {}
+
+    @property
+    def full(self) -> bool:
+        return self._page.hashed >= self._hash_budget
+
+    async def _lists(self, directory: tuple[str, ...]) -> bool:
+        known = self._listed.get(directory)
+        if known is not None:
+            return known
+        failed = False
+        listed = True
+        try:
+            await self._backend.list_directory(directory)
+        except (TooLarge, Unreadable, Vanished):
+            listed = False
+        except BackendFailure:
+            failed = True
+        if failed:
+            raise ListingFailed
+        self._listed[directory] = listed
+        return listed
+
+    async def check(self, visit: Visit, item: KnownItem) -> Change | None:
+        """What to report of an item present at its known path, ``None`` when nothing."""
+        for depth in range(1, len(visit.raw)):
+            if not await self._lists(visit.raw[:depth]):
+                return deletion(item)
+        change: Change | walk_phase.Nothing
+        if _one_file(visit.entry):
+            change = await walk_phase.file_change(
+                self._backend, self._config, self._max_bytes, self._page, visit, item
+            )
+        else:
+            change = walk_phase.lost_change(self._page, visit, item)
+        if change is walk_phase.NO_RESULT:
+            return unread_change(visit, item)
+        return change if isinstance(change, Change) else None
 
 
 def deletion(item: KnownItem) -> Change:
@@ -80,15 +168,28 @@ def deletion(item: KnownItem) -> Change:
 async def _checked(
     backend: ShareBackend, found: list[Change], after: str | None, ended: bool
 ) -> tuple[list[Change], str | None, bool]:
-    if found and not await root_guard.root_ok(backend):
+    deletes = any(change.kind == "deleted" for change in found)
+    if deletes and not await root_guard.root_ok(backend):
         raise ListingFailed
     return found, after, ended
 
 
+async def _change(backend: ShareBackend, item: KnownItem, again: Again | None) -> Change | None:
+    visit = await _present(backend, item)
+    if visit is None:
+        return deletion(item)
+    return None if again is None else await again.check(visit, item)
+
+
 async def sweep_page(
-    backend: ShareBackend, known: KnownItems, after: str | None, page_size: int, budget: int
+    backend: ShareBackend,
+    known: KnownItems,
+    after: str | None,
+    page_size: int,
+    budget: int,
+    again: Again | None = None,
 ) -> tuple[list[Change], str | None, bool]:
-    """(deletions, the last id checked, whether the sweep ended)."""
+    """(changes, the last id checked, whether the sweep ended); ``again`` for an incomplete pass."""
     found: list[Change] = []
     checked = 0
     while True:
@@ -97,9 +198,11 @@ async def sweep_page(
         for index, item in enumerate(page):
             checked += 1
             after = item.external_id
-            if not await present(backend, item):
-                found.append(deletion(item))
-            if len(found) >= page_size or checked >= budget:
+            change = await _change(backend, item, again)
+            if change is not None:
+                found.append(change)
+            hashed = again is not None and again.full
+            if len(found) >= page_size or checked >= budget or hashed:
                 last = index == len(page) - 1 and len(page) < limit
                 return await _checked(backend, found, after, last)
         if len(page) < limit:

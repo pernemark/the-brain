@@ -20,6 +20,13 @@ with one link (a file with more is not an item: the sweep removes a known one):
 
 A page ends after ``page_size`` changes, ``VISIT_BUDGET`` visits or ``HASH_BUDGET`` bytes hashed,
 with the cursor at its last visit, and always where the walk ends.
+
+``docs/work/M04-24.md``: ``Page.incomplete`` (decision 2) is set when the walk noticed a gap
+(``WalkStats.incomplete``) or when a visited entry whose id is a live known item gave no result
+(:data:`NO_RESULT`: changed while read, gone when its access was read; or a ``sha256:`` item whose
+entry is not one regular file on the root's volume). The sweep then reads again what it keeps. A
+known ``meta:`` item whose entry at its known path is no longer such a file is reported ``changed``
+with unknown evidence (:func:`lost_change`, decision 4).
 """
 
 from __future__ import annotations
@@ -27,7 +34,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import aclosing
 from dataclasses import dataclass, field
-from typing import Literal
+from enum import Enum
+from typing import Final, Literal
 
 from brain.connectors.files import (
     evidence_read,
@@ -47,6 +55,17 @@ LOOKUP_CHUNK = 250
 Kind = Literal["added", "changed", "renamed"]
 
 
+class Nothing(Enum):
+    """Why a visited file gives no change."""
+
+    UNCHANGED = "unchanged"
+    NO_RESULT = "no result"  # its state could not be read
+
+
+UNCHANGED: Final = Nothing.UNCHANGED
+NO_RESULT: Final = Nothing.NO_RESULT
+
+
 @dataclass(frozen=True)
 class Budget:
     page_size: int
@@ -56,13 +75,20 @@ class Budget:
 
 @dataclass
 class Page:
-    """What one call of the walk phase found so far."""
+    """What one call found so far (the walk phase; the sweep of an incomplete pass)."""
 
     since: int | None
     found: list[Change] = field(default_factory=list)
     reported: dict[str, Change] = field(default_factory=dict)  # this page's last change per id
     visited: int = 0
     hashed: int = 0
+    incomplete: bool = False
+
+
+def is_meta(known: KnownItem) -> bool:
+    """Whether the item's revision is a ``meta:`` marker (not a file read in full)."""
+    revision = known.source_revision
+    return revision is not None and revision.startswith(scan_calc.META_PREFIX)
 
 
 def _item(visit: Visit) -> str | None:
@@ -115,28 +141,73 @@ async def file_change(
     page: Page,
     visit: Visit,
     known: KnownItem | None,
-) -> Change | None:
+) -> Change | Nothing:
     item_id = _item(visit)
     path = names_policy.join(visit.segments)
     if item_id is None or path is None:
-        return None
+        return NO_RESULT
     revised = await _revision(backend, config, max_bytes, page, visit, known)
     if revised is None:
-        return None  # changed while read: the next pass reports it
+        return NO_RESULT  # changed while read: the sweep or the next pass reports it
     revision, ctime_ns = revised
     read = evidence_read.UNKNOWN
     if config.principal_host is not None:
         read = await evidence_read.read(backend, config, visit.raw, visit.entry.file_id)
     if read.vanished:
-        return None  # gone from this path meanwhile: the next pass or the sweep sees it
+        return NO_RESULT  # gone from this path meanwhile: the sweep or the next pass sees it
     state = key_calc.state_digest(item_id, path, revision, ctime_ns, read.principals)
     decided = _kind(page, item_id, path, state, known)
     if decided is None:
-        return None
+        return UNCHANGED
+    return new_change(decided, item_id, state, path, revision, visit.entry.name)
+
+
+def new_change(
+    decided: tuple[Kind, str | None], item_id: str, state: str, path: str, revision: str, name: str
+) -> Change:
     kind, previous = decided
     key = key_calc.change_key(state, previous)
-    title = names_policy.title(visit.entry.name)
-    return Change(kind, item_id, key, path, revision, title, COLLECTION_ID)
+    return Change(kind, item_id, key, path, revision, names_policy.title(name), COLLECTION_ID)
+
+
+def lost_change(page: Page, visit: Visit, known: KnownItem) -> Change | Nothing:
+    """The live ``meta:`` item whose entry at its known path is on the root's volume but no longer
+    a regular file with one link (``docs/work/M04-24.md`` decision 4): its state now has unknown
+    evidence. No access read is made; the backend would refuse it."""
+    entry = visit.entry
+    path = names_policy.join(visit.segments)
+    if path is None or path != known.path or not entry.same_volume:
+        return UNCHANGED
+    revision = scan_calc.meta_revision(entry)
+    state = key_calc.state_digest(known.external_id, path, revision, entry.ctime_ns, None)
+    decided = _kind(page, known.external_id, path, state, known)
+    if decided is None:
+        return UNCHANGED
+    return new_change(decided, known.external_id, state, path, revision, entry.name)
+
+
+async def _visited(
+    backend: ShareBackend,
+    config: ShareConfig,
+    max_bytes: int,
+    page: Page,
+    visit: Visit,
+    known: KnownItem | None,
+) -> Change | Nothing:
+    """The change of one visited entry; sets ``page.incomplete`` for a live item without one."""
+    item_id = scan_calc.external_id(visit.entry.file_id)
+    live = known is not None and not known.deleted
+    if _item(visit) is not None:
+        change = await file_change(backend, config, max_bytes, page, visit, known)
+        if change is NO_RESULT and (live or item_id in page.reported):
+            page.incomplete = True
+        return change
+    if known is None or not live:
+        return UNCHANGED  # not an item: the sweep removes one reported earlier in this page
+    if not is_meta(known):
+        page.incomplete = True
+        return NO_RESULT
+    return lost_change(page, visit, known)
 
 
 async def _chunk(
@@ -149,16 +220,15 @@ async def _chunk(
     budget: Budget,
 ) -> tuple[str, ...] | None:
     """Handle ``visits`` in order; the cursor to resume after when the page is full, else None."""
-    ids = [item_id for item_id in map(_item, visits) if item_id is not None]
+    ids = [scan_calc.external_id(visit.entry.file_id) for visit in visits]
     found: Mapping[str, KnownItem] = await known.lookup(ids) if ids else {}
     for visit in visits:
         page.visited += 1
-        item_id = _item(visit)
-        if item_id is not None:
-            change = await file_change(backend, config, max_bytes, page, visit, found.get(item_id))
-            if change is not None:
-                page.found.append(change)
-                page.reported[item_id] = change
+        item_id = scan_calc.external_id(visit.entry.file_id)
+        change = await _visited(backend, config, max_bytes, page, visit, found.get(item_id))
+        if isinstance(change, Change):
+            page.found.append(change)
+            page.reported[item_id] = change
         if (
             len(page.found) >= budget.page_size
             or page.visited >= budget.visits
@@ -178,8 +248,24 @@ async def walk_page(
     budget: Budget,
 ) -> tuple[str, ...] | None:
     """Walk from ``cursor`` into ``page``: the cursor to resume after, or None at the walk's end."""
+    stats = WalkStats()
+    stop = await _walk(backend, config, max_bytes, known, page, cursor, budget, stats)
+    page.incomplete = page.incomplete or stats.incomplete
+    return stop
+
+
+async def _walk(
+    backend: ShareBackend,
+    config: ShareConfig,
+    max_bytes: int,
+    known: KnownItems,
+    page: Page,
+    cursor: tuple[str, ...],
+    budget: Budget,
+    stats: WalkStats,
+) -> tuple[str, ...] | None:
     pending: list[Visit] = []
-    async with aclosing(walk(backend, cursor, WalkStats())) as visits:
+    async with aclosing(walk(backend, cursor, stats)) as visits:
         async for visit in visits:
             pending.append(visit)
             if len(pending) >= LOOKUP_CHUNK:
