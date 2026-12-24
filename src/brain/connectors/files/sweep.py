@@ -28,7 +28,8 @@ items it visited, so it trusts none of those it would keep (:class:`Again`):
   read known evidence for the earlier report, so it must read it again.
 
 The known items are taken in groups of at most ``groups.SIZE`` (``docs/work/M04-25.md``): what a
-group reports counts only once the backend has confirmed the directories it was decided from.
+group reports counts only once the backend has confirmed the directories it was decided from,
+those above the files an incomplete pass reads again included (``docs/work/M12-71.md``).
 
 Every walk page was committed before the sweep starts, so a file the walk saw at a new path already
 carries it in the view and is not swept; a file moved after the walk passed its new directory is

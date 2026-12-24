@@ -1,5 +1,6 @@
-"""What a pass and ``permissions`` cost on both backends (``docs/work/M04-20.md`` criterion 12,
-decision 15): 200 files at depth 3 (2 x 2 x 5 directories of 10 files), every file known.
+"""What a pass, ``discover`` and ``permissions`` cost on both backends (``docs/work/M04-20.md``
+criterion 12, decision 15): 200 files at depth 3 (2 x 2 x 5 directories of 10 files), every file
+known.
 
 ``pytest -s tests/connectors/files/test_cost.py`` prints the requests (SMB) or system calls
 (local) per file for the walk, the sweep and ``permissions``, and the wall time of the pass.
@@ -18,9 +19,14 @@ included; here 5), so a full re-listing for each file turns the test red:
 - the walk, per file: the file's part of ``access`` (9) and its own open in the listing (6); and
   the listings: at most ``10 D + 9`` a directory;
 - the sweep, per file: one filtered listing and the file's open (at most ``15``);
+- ``discover``, per file (``docs/work/M12-71.md``): three checked opens of the file with its times
+  and size, and its content (24), and its own open in the listing (6); the listings; and each
+  directory of a group once more and confirmed, as for the walk (without its descriptor, so
+  ``12 G``);
 - each call opens its own connection and checks the root: at most ``ROOT_COST`` requests a page.
 
-The whole tree is one group of the walk and one of the sweep (227 visits, 200 known items).
+The whole tree is one group of the walk, of ``discover`` and of the sweep (227 visits, 200 known
+items).
 
 The clock margin (a file written within it is read again by the next pass, so its content is not
 trusted to a coarse timestamp) is set to 0, so the pass measured is one over an unchanged share.
@@ -48,6 +54,8 @@ LISTING = 10 * DEPTH + 9
 ACCESS = 13 * DEPTH + 9
 ROOT_COST = 80
 PER_FILE = 15
+READ_FILE = 24
+OPEN_IN_LISTING = 6
 GROUP = 16 * (1 + DIRECTORIES)  # every directory of the tree and the share root
 
 
@@ -119,6 +127,21 @@ async def test_smb_requests_are_bounded_by_the_depth(monkeypatch: pytest.MonkeyP
         assert walk <= FILES * PER_FILE + DIRECTORIES * LISTING + GROUP + pages * ROOT_COST
         assert swept <= FILES * PER_FILE + GROUP
         assert permissions == ACCESS
+
+
+async def test_smb_requests_of_a_reconcile_listing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``discover`` reads every file, known or not (``docs/work/M12-71.md`` criterion 1)."""
+    wires = smb_support.count_wires(monkeypatch)
+    for area in smb_support.area_fixture():
+        _tree(area.root)
+        started = time.perf_counter()
+        result = await support.discover(smb_support.smb_source(area.stand, area.name), guard=False)
+        seconds, asked = time.perf_counter() - started, wires.total()
+        print(f"\ncost smb: discover {asked / FILES:.1f} per file; {seconds:.2f} s")
+        assert len(result.items) == FILES
+        assert asked <= (
+            FILES * (READ_FILE + OPEN_IN_LISTING) + DIRECTORIES * LISTING + GROUP + ROOT_COST
+        )
 
 
 async def test_local_system_calls(

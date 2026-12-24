@@ -12,16 +12,18 @@ group, is read once. A request that fails ends it at once.
 :class:`Facts` lives for one group of files (``groups``): the backend makes it when the group
 begins and drops it when the group ends, whatever ended it. It holds, for each directory by its
 full path from the share root, the id, ``ChangeTime`` and attributes of the first checked open,
-and the descriptor once ``access`` has asked for it. ``stat_path`` never asks for one: a directory
-the platform may search but whose descriptor it may not read must not look closed. No fact of a
-file, no listing, no handle and no error is held; a directory that failed is read again for the
-next file.
+and the descriptor once ``access`` has asked for it. ``stat_path`` and ``read_file`` never ask for
+one: a directory the platform may search but whose descriptor it may not read must not look closed.
+No fact of a file, no content, no listing, no handle and no error is held; a directory that failed
+is read again for the next file.
 
 Nothing read with the cache counts before :meth:`Facts.confirm` says so. It opens every directory
 held once more with all checks of ``smb_paths`` and asks for the same id, ``ChangeTime``,
 attributes and descriptor. The ``ChangeTime`` is the sign of a swap that was undone: an entry
 added, removed or renamed moves that of its directory. When all are equal, each directory was as
-held from its first read to its confirmation, and every use lies between the two.
+held from its first read to its confirmation, and every use lies between the two. That rests on a
+``ChangeTime`` that moves and that no client sets (see the package docstring, "Windows servers");
+one that is no time, such as 0, never confirms a group.
 
 The descriptors held take at most :data:`MAX_HELD_BYTES` (``docs/work/M04-28.md``): somebody who can
 write to the share decides how many and how long they are. Before one would pass the limit, all
@@ -113,12 +115,14 @@ class Facts:
         try:
             found = basic(self._paths, handle.handle)
         except BackendError:
-            # The one request ``stat_path`` does not make without the cache: its failure must not
-            # make a path look gone, so the group is done again.
+            # The one request ``stat_path`` and ``read_file`` do not make without the cache: its
+            # failure must not make a path look gone, so the group is done again.
             self._changed = True
             raise
         finally:
             close_quietly(self._paths.wire, handle.handle)
+        if names.filetime_ns(found.change) is None:
+            self._changed = True  # no time: two of them are equal and would tell nothing
         return Seen(handle.index, found.change, found.attributes)
 
     def _describe(

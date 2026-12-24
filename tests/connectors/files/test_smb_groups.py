@@ -221,9 +221,16 @@ async def test_a_directory_that_fails_once(
 
 @pytest.mark.parametrize("phase", [GROUP, CONFIRM])
 @pytest.mark.parametrize("native", [True, False], ids=["task", "scope"])
+@pytest.mark.parametrize("access", [DESCRIBE, ATTRIBUTES], ids=["changes", "discover"])
 async def test_a_cancelled_group_is_over_when_it_returns(
-    area: Area, monkeypatch: pytest.MonkeyPatch, wires: Wires, phase: str, native: bool
+    area: Area,
+    monkeypatch: pytest.MonkeyPatch,
+    wires: Wires,
+    phase: str,
+    native: bool,
+    access: int,
 ) -> None:
+    """While ``d`` is read for its descriptor in ``changes``, or for its id in ``discover``."""
     with Relay(area.stand.host, area.stand.port) as relay:
         recorder = Connects(monkeypatch)
         relay.connect = recorder.original
@@ -234,11 +241,14 @@ async def test_a_cancelled_group_is_over_when_it_returns(
             _silent_from(relay, 0)
             silent.append(len(relay.client))
 
-        groups.when("\\d", DESCRIBE, stop, phase=phase)
+        groups.when("\\d", access, stop, phase=phase)
         src = smb_support.smb_source(area.stand, area.name, port=relay.port)
 
         async def call() -> None:
-            await FileShareConnector().changes(src, None)
+            if access == ATTRIBUTES:
+                await FileShareConnector().discover(src)
+            else:
+                await FileShareConnector().changes(src, None)
 
         def waiting() -> bool:
             return bool(silent) and len(relay.client) > silent[0]
@@ -321,9 +331,8 @@ async def test_permissions_and_fetch_between_two_pages(area: Area, groups: Group
     assert await cost() == alone
 
 
-async def test_reads_and_listings_in_a_group_check_their_whole_chain(
-    area: Area, groups: Groups
-) -> None:
+async def test_listings_in_a_group_check_their_whole_chain(area: Area, groups: Groups) -> None:
+    """A read leaves the directories above the file to the group (``docs/work/M12-71.md``)."""
     number = smb_support.inode(area.root / "d" / "a")
     async with open_backend(_source(area)) as backend:
 
@@ -342,7 +351,7 @@ async def test_reads_and_listings_in_a_group_check_their_whole_chain(
         alone = await cost()
         await backend.begin_group()
         await backend.access(("d", "a"), number)
-        assert await cost() == alone
+        assert await cost() == [alone[0] - 10 * 3, *alone[1:]]
 
 
 async def test_the_file_itself_is_read_every_time(area: Area, groups: Groups) -> None:
