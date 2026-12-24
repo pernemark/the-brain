@@ -164,10 +164,11 @@ Taken by the Architect. The sections above stand; this amendment adds to them.
 
 - `permissions_of(source, item_refs)`: for several items at once what `permissions` gives for one, that is, for each item its effective permission as normalised principals and the time at which this was read.
 
-What it does not change:
+What follows from it, and what stays:
 
 - **D2.** The four calls of section 5 stay the interface that every source implements. The fifth is an optional speed-up. A connector without it is asked item by item with `permissions`, and nothing else differs. Adding a source type still never changes the core.
-- **Who sees what.** Nobody sees an item because a connector has the call, and with a connector that passes the kit nobody loses one. It gathers evidence and decides nothing. Each answer counts for the item it names alone; an item without a usable answer is unknown, or is asked by itself (D5). The one exception is a rate limit of the source, as with the four calls: an item that has no answer by then is not reached. It keeps the evidence it has and is asked in a later run.
+- **Who sees what.** Nobody sees an item because a connector has the call, and with a connector that passes the kit nobody loses one. It gathers evidence and decides nothing. Each answer counts for the item it names alone. An item without a usable answer counts as one whose permission could not be read, so nobody sees it (D5). When the whole call fails, none of its answers counts and each item is asked by itself.
+- **A rate limit of the source is the one exception.** The answers read before it count. An item without one is not reached: it is not marked as unread, keeps the evidence it has with that evidence's own time (D5), and is asked in a later run. The four calls still give no partial result there.
 - **The contract test kit** holds both ways to the same answers.
 - No component, external service, dependency or setting is added.
 
