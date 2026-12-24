@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import threading
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -14,6 +15,7 @@ from brain.extraction import (
     Anchor,
     Document,
     Element,
+    Excerpt,
     ExtractionRequest,
     ExtractionResult,
     FoundExcerpt,
@@ -27,9 +29,10 @@ from brain.extraction import (
     excerpts,
     extraction_for,
     records,
+    text_for,
 )
 from tests.extraction.adapter_support import Turns, bound_document
-from tests.extraction.job_support import PLAIN, Adapter, World
+from tests.extraction.job_support import PLAIN, Adapter, World, document
 
 pytestmark = pytest.mark.anyio
 
@@ -116,6 +119,171 @@ async def test_a_deleted_asset_and_an_older_revision_give_nothing(world: World) 
     await world.delete(source, "alpha")
 
     assert await read(world, second, LineAnchor(1, 1)) == NoExcerpt("not_extracted")
+
+
+async def test_an_older_revision_is_given_when_asked_for(world: World) -> None:
+    source, first = await extracted(world)
+    _, second = await world.add(source, "alpha", b"layout lines\nat lines=1\ntext beta\n")
+    await world.run(source, Adapter())
+
+    older = await read(world, first, LineAnchor(1, 1), older=True)
+    newer = await read(world, second, LineAnchor(1, 1), older=True)
+
+    assert isinstance(older, FoundExcerpt)
+    assert isinstance(newer, FoundExcerpt)
+    assert (older.excerpt.text, newer.excerpt.text) == ("alpha", "beta")
+    await world.delete(source, "alpha")
+    for revision in (first, second):
+        assert await read(world, revision, LineAnchor(1, 1), older=True) == NoExcerpt(
+            "not_extracted"
+        )
+
+
+async def test_a_result_over_the_size_is_not_loaded(world: World) -> None:
+    _, revision = await extracted(world)
+    line = LineAnchor(1, 1)
+    async with world.connect() as conn:
+        record = await extraction_for(conn, revision)
+    assert record is not None
+    [(size,)] = await world.rows(
+        "SELECT size FROM content_objects WHERE content_hash = %s", record.result_hash
+    )
+    assert isinstance(await read(world, revision, line, max_bytes=size), FoundExcerpt)
+    world.store.gets.clear()
+
+    assert await read(world, revision, line, max_bytes=size - 1) == NoExcerpt("too_large")
+    await world.execute("DELETE FROM content_objects WHERE content_hash = %s", record.result_hash)
+    assert await read(world, revision, line, max_bytes=size) == NoExcerpt("result_lost")
+    assert world.store.gets == []
+
+
+async def test_a_result_is_decoded_and_cut_in_one_call_of_the_given_work(world: World) -> None:
+    """So that a caller can bound how many documents are in memory at once."""
+    _, revision = await extracted(world)
+    given: list[object] = []
+
+    async def work(function: Any, value: Any) -> Any:
+        given.append(value)
+        return function(value)
+
+    found = await read(world, revision, LineAnchor(1, 1), work=work)
+
+    assert isinstance(found, FoundExcerpt)
+    assert [type(one) for one in given] == [bytes]
+
+
+# --- the text of a revision (M10-4 decision 4) ----------------------------------------------------
+
+BIG = 1_000_000
+
+
+async def whole(
+    world: World, revision: UUID, anchor: Anchor | None = None, **options: Any
+) -> Excerpt | NoExcerpt:
+    async with world.connect() as conn:
+        return await text_for(
+            conn, world.store, revision, anchor, **{"limit": BIG, "max_bytes": BIG, **options}
+        )
+
+
+SOURCE = b"\xef\xbb\xbfone\r\n\r\n\r\nfour\n"
+
+
+@pytest.mark.parametrize(
+    ("media_type", "lines", "exact"),
+    [
+        ("text/plain; charset=latin-1", True, True),
+        ("Text/Markdown", True, True),
+        ("application/json", True, True),
+        ("text/html", True, False),
+        ("text/x-unknown", True, False),
+        ("application/octet-stream", True, False),
+        ("application/pdf", False, False),
+        ("application/x-ndjson", False, False),
+        (None, False, False),
+    ],
+)
+async def test_which_types_have_source_text(
+    world: World, media_type: str | None, lines: bool, exact: bool
+) -> None:
+    """No extraction has run: what is given comes from the source bytes."""
+    source = await world.source()
+    _, revision = await world.add(source, "item", SOURCE, media_type=media_type)
+
+    at = await whole(world, revision, LineAnchor(2, 9))
+    everything = await whole(world, revision)
+
+    if lines:
+        assert at == Excerpt("\r\n\r\nfour\n", LineAnchor(2, 4), (), None)
+        assert await whole(world, revision, LineAnchor(5, 5)) == NoExcerpt("nothing_there")
+    else:
+        assert at == NoExcerpt("nothing_there")
+    if exact:
+        assert everything == Excerpt("one\r\n\r\n\r\nfour\n", None, (), None)
+        assert await whole(world, revision, PageAnchor(1, 1)) == NoExcerpt("not_extracted")
+    else:
+        assert everything == NoExcerpt("not_extracted")
+
+
+async def test_the_text_of_an_older_document_is_given_too(world: World) -> None:
+    """A document of a format without source text: what is given is its own extraction."""
+    kind = "application/x-brain-fake"
+    source = await world.source()
+    _, first = await world.add(source, "item", document("alpha"), media_type=kind)
+    await world.run(source, Adapter(essences=(kind,)))
+    _, second = await world.add(source, "item", document("beta"), media_type=kind)
+    await world.run(source, Adapter(essences=(kind,)))
+
+    for revision, text in ((first, "alpha"), (second, "beta")):
+        found = await whole(world, revision)
+        assert isinstance(found, Excerpt)
+        assert found.text == text
+
+
+async def test_the_source_text_is_bounded_and_can_be_lost(world: World) -> None:
+    source = await world.source()
+    _, revision = await world.add(source, "item", SOURCE)
+    assert await whole(world, revision, limit=4, start=0) == Excerpt("one\r", None, (), 4)
+    assert await whole(world, revision, start=99) == NoExcerpt("nothing_there")
+    assert isinstance(await whole(world, revision, max_bytes=len(SOURCE)), Excerpt)
+    world.store.gets.clear()
+    for anchor in (None, LineAnchor(1, 1)):
+        small = await whole(world, revision, anchor, max_bytes=len(SOURCE) - 1)
+        assert small == NoExcerpt("too_large")
+    assert world.store.gets == []
+    _, binary = await world.add(source, "binary", b"a\x00b")
+    assert await whole(world, binary) == NoExcerpt("not_text")
+    assert await whole(world, binary, LineAnchor(1, 1)) == NoExcerpt("not_text")
+
+    [(key,)] = await world.rows("SELECT content_hash FROM asset_revisions WHERE id = %s", revision)
+    world.store.overwrite(key, b"damaged")
+    assert await whole(world, revision) == NoExcerpt("source_lost")
+    await world.store.delete(key)
+    assert await whole(world, revision) == NoExcerpt("source_lost")
+    assert await whole(world, uuid4()) == NoExcerpt("not_extracted")
+
+
+async def test_source_text_is_decoded_and_cut_off_the_loop(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await world.source()
+    _, revision = await world.add(source, "item", b"one\ntwo\n")
+    threads: list[int] = []
+    for name in ("decode_text", "lines_at", "piece_of"):
+        real = getattr(excerpts, name)
+
+        def noted(*args: Any, _real: Any = real) -> Any:
+            threads.append(threading.get_ident())
+            return _real(*args)
+
+        monkeypatch.setattr(excerpts, name, noted)
+
+    assert await whole(world, revision, LineAnchor(2, 2)) == Excerpt(
+        "two\n", LineAnchor(2, 2), (), None
+    )
+
+    assert len(threads) == 3
+    assert threading.get_ident() not in threads
 
 
 @pytest.mark.parametrize("bad", [{"limit": 0}, {"start": -1}])

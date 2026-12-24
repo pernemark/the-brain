@@ -90,6 +90,13 @@ async def test_young_rows_are_not_in_the_share(bench: Bench) -> None:
     await refused(bench, MISSING_REFUSAL, lost_unused=11)
 
 
+@pytest.mark.parametrize("unknown", [1, 2])
+async def test_one_or_two_unknown_objects_and_none_known(bench: Bench, unknown: int) -> None:
+    foreign = bench.objects_only(unknown)
+    await refused(bench, UNKNOWN_REFUSAL, objects=unknown, adopted=unknown, rows=0)
+    await survives_a_purge(bench, foreign)
+
+
 async def survives_a_purge(bench: Bench, foreign: list[str]) -> None:
     await bench.purge_a_day_later()
     assert set(foreign) <= bench.objects()
