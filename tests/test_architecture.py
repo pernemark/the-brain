@@ -1635,8 +1635,11 @@ def check_connector_files(root: Path) -> list[Violation]:
     used as values. ``open`` of another object, ``codecs.lookup``, ``errno`` and ``stat`` are
     allowed. ``FILE_ACCESS_EXEMPT`` names the exempt files by exact path.
 
-    It guards against mistakes, not against hostile code. It does NOT catch a name built at run
-    time, ``io.FileIO``, or a file opened by a library on the connector's behalf."""
+    It guards against mistakes, not against hostile code. It does NOT catch: a name built at run
+    time; an aliased importer (``import_module as im``); ``posix``, ``_io``, ``io.FileIO``,
+    ``io.open_code`` or ``tokenize.open``; ``gzip``, ``bz2`` or ``lzma``; ``sys.modules``,
+    ``pkgutil`` or ``importlib.resources``; ``logging.FileHandler`` or ``configparser.read``; or a
+    file opened by another library on the connector's behalf."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         parts = module_name(root, path).split(".")
@@ -1781,6 +1784,8 @@ def server_keywords(node: ast.Call) -> Iterator[str]:
 
 
 def connection_problems(tree: ast.Module, bound: dict[str, str]) -> Iterator[tuple[int, str]]:
+    if not any(isinstance(n, ast.Call) and opens_a_connection(n, bound) for n in ast.walk(tree)):
+        return  # collecting every function's values is the costly part
     for node, values in calls_with_values(tree):
         if not opens_a_connection(node, bound):
             continue
@@ -1814,7 +1819,7 @@ def conninfo_builder_uses(tree: ast.AST) -> Iterator[tuple[int, str]]:
 def database_variable_reads(tree: ast.Module, bound: dict[str, str]) -> Iterator[tuple[int, str]]:
     """Each read of the variable from the environment (``environ[...]``, ``environ.get``,
     ``getenv``); setting and deleting it are not reads."""
-    constants = assigned_values(ast.walk(tree))
+    constants: Values | None = None
 
     def names_it(node: ast.expr, seen: set[str]) -> bool:
         if isinstance(node, ast.Constant):
@@ -1823,6 +1828,9 @@ def database_variable_reads(tree: ast.Module, bound: dict[str, str]) -> Iterator
             return True
         if isinstance(node, ast.Name) and node.id not in seen:
             seen.add(node.id)
+            nonlocal constants
+            if constants is None:
+                constants = assigned_values(ast.walk(tree))
             return any(names_it(value, seen) for value in constants.get(node.id, []))
         return False
 
@@ -1848,10 +1856,8 @@ def database_variable_reads(tree: ast.Module, bound: dict[str, str]) -> Iterator
 def helper_and_test_modules(root: Path) -> Iterator[tuple[tuple[str, ...], str, ast.Module]]:
     """(path under ``brain`` or ``()`` for a test, shown path, tree) of every module under
     ``brain/testing`` and under the repository's ``tests``."""
-    for path, shown, tree in modules(root):
-        parts = path.relative_to(root).parts
-        if parts[0] == "testing":
-            yield parts, shown, tree
+    for path, shown, tree in modules(root / "testing"):  # no other file of ``brain`` is parsed
+        yield path.relative_to(root).parts, f"{root.name}/{shown}", tree
     repository = root.parent.parent if root.parent.name == "src" else root.parent
     if (repository / "tests").is_dir():
         for _, shown, tree in modules(repository / "tests"):
@@ -1870,8 +1876,10 @@ def check_test_database(root: Path) -> list[Violation]:
     no call opens is allowed.
 
     It does NOT catch: a string that comes from another function or module; an aliased class or
-    function (``C = psycopg.Connection``); ``**`` arguments that are not written out; a value
-    unpacked from a tuple or a loop; or the environment reached other than by the forms above."""
+    function (``C = psycopg.Connection``); ``url.replace(...)``; ``**dict(...)``,
+    ``kwargs=dict(...)`` or other ``**`` arguments not written out;
+    ``functools.partial(psycopg.connect, ...)``; a value unpacked from a tuple or a loop; or the
+    environment reached other than by the forms above."""
     found: list[Violation] = []
     for parts, shown, tree in helper_and_test_modules(root):
         bound = import_bindings(tree)
@@ -5755,6 +5763,24 @@ def test_connector_files_rule_allows(tmp_path: Path, place: str, source: str) ->
     assert check_connector_files(root) == []
 
 
+def test_the_file_modules_are_pinned() -> None:
+    assert set(FILE_MODULES) == {
+        "posixpath",
+        "ntpath",
+        "shutil",
+        "tempfile",
+        "glob",
+        "mmap",
+        "fcntl",
+        "fileinput",
+        "linecache",
+        "zipfile",
+        "tarfile",
+        "sqlite3",
+        "ctypes",
+    }
+
+
 def test_connector_files_rule_reports_file_and_line(tmp_path: Path) -> None:
     root = build_tree(tmp_path, {"connectors/web/m.py": "import os\n\n\nfd = os.open('x', 0)\n"})
     assert check_connector_files(root) == [
@@ -5917,6 +5943,19 @@ def test_database_rule_allows(tmp_path: Path, place: str, source: str) -> None:
     assert check_test_database(database_tree(tmp_path, place, source)) == []
 
 
+def test_the_server_keywords_and_environ_reads_are_pinned() -> None:
+    assert set(SERVER_KEYWORDS) == {
+        "host",
+        "hostaddr",
+        "port",
+        "service",
+        "user",
+        "password",
+        "dbname",
+    }
+    assert set(ENVIRON_READS) == {"get", "pop", "setdefault", "__getitem__"}
+
+
 def test_database_rule_reports_file_and_line(tmp_path: Path) -> None:
     root = database_tree(tmp_path, "tests/test_x.py", PG + "psycopg.connect('dbname=x')\n")
     assert check_test_database(root) == [
@@ -6040,7 +6079,9 @@ ALLOWED = {
 }
 
 
-CALLER_PACKAGES = tuple(sorted(ALL_PACKAGES - set(ENTRY_POINT_ALLOWED)))
+# Written out, never taken from ``ENTRY_POINT_ALLOWED``: the cases guard the exemption.
+NOT_CALLERS = ("permissions", "testing")
+CALLER_PACKAGES = tuple(sorted(ALL_PACKAGES - set(NOT_CALLERS)))
 
 
 @pytest.mark.parametrize("package", CALLER_PACKAGES)
@@ -6063,13 +6104,18 @@ def test_every_allowed_form_passes(tmp_path: Path, package: str, case: str) -> N
     assert check_search_entry_points(root) == []
 
 
-@pytest.mark.parametrize("package", ENTRY_POINT_ALLOWED)
+@pytest.mark.parametrize("package", NOT_CALLERS)
 def test_permissions_and_testing_are_not_scanned(tmp_path: Path, package: str) -> None:
     root = build_tree(
         tmp_path,
         {f"{package}/__init__.py": "", f"{package}/inside.py": FLAGGED["policy decide"]},
     )
     assert check_search_entry_points(root) == []
+
+
+def test_the_exempt_packages_are_pinned() -> None:
+    assert set(ENTRY_POINT_ALLOWED) == {"permissions", "testing"}
+    assert set(OPERATOR_PACKAGES) == {"operations", "testing", "permissions"}
 
 
 def test_the_real_tree_has_no_violation() -> None:
