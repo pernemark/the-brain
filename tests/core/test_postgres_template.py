@@ -190,7 +190,7 @@ def test_the_template_takes_no_connection() -> None:
     with temporary_database(base):
         (name, *_) = _templates()
         with pytest.raises(psycopg.OperationalError, match="not currently accepting"):
-            psycopg.connect(with_database(base, name))
+            psycopg.connect(with_database(base, name)).close()
 
 
 def test_two_threads_that_call_first_make_one_template(
