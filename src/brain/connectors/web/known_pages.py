@@ -175,11 +175,11 @@ class KnownPages:
         sets the fetcher's count back; without such a page the count goes on. A page that a newer
         robots.txt disallows is not asked for and leaves the listing; the next one is taken."""
         pages = self._readable.get(host)
-        rules, polite = self._crawl.site.rules, self._crawl.site.polite
-        while pages and polite.backoffs(host) and not polite.given_up(host):
+        site = self._crawl.site
+        while pages and site.polite.backoffs(host) and not site.polite.given_up(host):
             url = self._url(pages[0])
-            await rules.load(url)  # again after its time to live, as for a known page
-            reason = rules.check(url)
+            await site.rules.load(url)  # again after its time to live, as for a known page
+            reason = site.rules.check(url)
             if reason != DISALLOWED:
                 if reason is not None or (await self._read(url)).kind not in READABLE:
                     pages.popleft()

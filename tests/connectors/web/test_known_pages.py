@@ -124,7 +124,10 @@ WAYS: dict[str, Case] = {
         "sitemap_limit",
     ),
     "sitemap that redirects out of scope": (
-        {"/map.xml": redirect("https://third.test/map.xml")},
+        {
+            "/map.xml": redirect("https://third.test/map.xml"),
+            "https://third.test/map.xml": sitemap("/far"),
+        },
         MAPS,
         None,
         "sitemap_failed",
