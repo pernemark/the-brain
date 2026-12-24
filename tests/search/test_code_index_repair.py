@@ -191,6 +191,7 @@ async def test_the_list_bound_is_not_reached_however_many_repositories(
     # One list of all six passes this bound (about 1 KB each); a list of two does not.
     monkeypatch.setattr(zoekt_client, "MAX_RESPONSE_BYTES", 4000)
     monkeypatch.setattr(zoekt_client, "GROUP", 2)
+    monkeypatch.setattr(zoekt_client, "NAMES_GROUP", 2)
     found = await zoekt.find("needle", source)
     assert {hit.asset.id for hit in found.hits} == {hit.asset.id for hit in alone.hits}
     await zoekt.run(source)
