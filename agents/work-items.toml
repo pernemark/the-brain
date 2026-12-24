@@ -2128,7 +2128,7 @@ title = "fix(operations): no edit or approval passes a credential that is still 
 key = "M12-57"
 issue = 575
 lane = "core"
-depends = ["M12-56", "M12-62", "M12-63", "M12-64"]
+depends = ["M12-56", "M12-62", "M12-63", "M12-64", "M12-75", "M12-76"]
 security_critical = true
 title = "fix(core): the platform and the server notice a dead database connection within minutes"
 
@@ -2157,6 +2157,25 @@ lane = "core"
 depends = ["M12-62"]
 security_critical = true
 title = "fix(core): a secrets volume that hangs does not stop the process"
+
+# Rule (a), by what it prevents: withdrawn text found again. Early: text comes back
+# today. May be built beside M08-23.
+[[item]]
+key = "M12-75"
+issue = 622
+lane = "search"
+depends = ["M12-4"]
+shared = ["migrations/"]
+security_critical = true
+title = "fix(search): a late write of an index job that lost its lock changes nothing"
+
+[[item]]
+key = "M12-76"
+issue = 623
+lane = "search"
+depends = ["M12-75"]
+security_critical = true
+title = "fix(search): a job that lost its lock deletes no live index and makes no second alias"
 
 # Low priority. From the measurements of M12-69.
 [[item]]

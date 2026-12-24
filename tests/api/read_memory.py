@@ -1,8 +1,9 @@
-"""How much memory reads add to a process: run as ``python -m tests.api.read_memory SHEET TEXT
-PAIRS`` in a fresh interpreter, it prints the peak over the idle process in MiB.
+"""How much memory reads add to a process: run as ``python -m tests.api.read_memory ROUNDS FILE...``
+in a fresh interpreter, it prints the peak over the idle process in MiB. In each round the files are
+read at once: ``result`` is a stored result, ``text`` a source text read from its second line on.
 
-The two files are blobs at the bound of ``read``. The ledger reads are stubbed, so it needs no
-service; the store wrapper, the decoding thread and the excerpts are those of the route.
+They are blobs at the bounds of ``read``. The ledger reads are stubbed, so it needs no service; the
+store wrapper, the decoding thread and the excerpts are those of the route.
 """
 
 from __future__ import annotations
@@ -14,19 +15,21 @@ from typing import Any
 from uuid import UUID
 
 import brain.api.app  # noqa: F401  (what the process holds when it is idle)
-from brain.api.read_store import MAX_READ_BYTES, DecodeThread, ReadOnlyStore
+from brain.api.read_store import (
+    MAX_RESULT_BYTES,
+    MAX_SOURCE_BYTES,
+    DecodeThread,
+    ReadOnlyStore,
+)
 from brain.extraction import Excerpt, LineAnchor, excerpts
 from brain.extraction.records import RevisionExtraction, RevisionSource
 
-SHEET, TEXT = UUID(int=1), UUID(int=2)
+REVISIONS = {"result": UUID(int=1), "text": UUID(int=2)}
 
 
 class Files:
-    def __init__(self, sheet: str, text: str) -> None:
-        self.paths = {"sheet": Path(sheet), "text": Path(text)}
-
     async def get(self, key: str, /) -> bytes:
-        return await asyncio.to_thread(self.paths[key].read_bytes)
+        return await asyncio.to_thread(Path(key).read_bytes)
 
 
 def resident(name: str) -> float:
@@ -35,43 +38,43 @@ def resident(name: str) -> float:
     return next(int(line.split()[1]) for line in lines if line.startswith(name)) / 1024
 
 
-async def main(sheet: str, text: str, pairs: int) -> float:
-    files = Files(sheet, text)
-
+async def main(rounds: int, names: list[str]) -> float:
     async def source_for(_: Any, revision: UUID) -> RevisionSource:
-        size = files.paths["text"].stat().st_size
-        return RevisionSource("text/plain" if revision == TEXT else "application/x-a", "text", size)
+        if revision == REVISIONS["result"]:
+            return RevisionSource("application/x-a", "", 0)
+        return RevisionSource("text/plain", "text", Path("text").stat().st_size)
 
     async def extraction_for(_: Any, revision: UUID) -> RevisionExtraction:
         return RevisionExtraction(
-            revision, revision, "extracted", revision, None, "x", "1", "sheet"
+            revision, revision, "extracted", revision, None, "x", "1", "result"
         )
 
     async def blob_size(_: Any, key: str) -> int:
-        return files.paths[key].stat().st_size
+        return Path(key).stat().st_size
 
     module: Any = excerpts
     module.source_for, module.any_extraction_for = source_for, extraction_for
     module.blob_size = blob_size
-    store, decoder, none = ReadOnlyStore(files), DecodeThread(), None
+    store, decoder, none = ReadOnlyStore(Files()), DecodeThread(), None
 
-    async def read(revision: UUID) -> None:
+    async def read(name: str) -> None:
         found = await excerpts.text_for(
             none,  # type: ignore[arg-type]  # no statement is sent
             store,
-            revision,
-            LineAnchor(1, 10_000_000) if revision == TEXT else None,
+            REVISIONS[name],
+            LineAnchor(2, 10_000_000) if name == "text" else None,
             limit=100_000,
-            max_bytes=MAX_READ_BYTES,
+            max_result_bytes=MAX_RESULT_BYTES,
+            max_source_bytes=MAX_SOURCE_BYTES,
             work=decoder.work,
         )
         assert isinstance(found, Excerpt), found
 
     idle = resident("VmRSS")
-    for _ in range(pairs):
-        await asyncio.gather(read(SHEET), read(TEXT))
+    for _ in range(rounds):
+        await asyncio.gather(*(read(name) for name in names))
     return resident("VmHWM") - idle
 
 
 if __name__ == "__main__":
-    print(asyncio.run(main(sys.argv[1], sys.argv[2], int(sys.argv[3]))))
+    print(asyncio.run(main(int(sys.argv[1]), sys.argv[2:])))
