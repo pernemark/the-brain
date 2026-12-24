@@ -79,6 +79,8 @@ The pull request is security-critical when any of these keys is. A flag on `main
 
 In doubt the pull request is security-critical, and the gate prints why (`security-critical:` lines): the list of changed files is incomplete (GitHub gives at most 3,000) or unreadable; a file under `docs/work/` other than `README.md` is not named after a known item; a work-file or documentation pull request changes anything outside `docs/`, `agents/work-items.toml` and `scripts/agents/tests/`; or `agents/work-items.toml` is changed and cannot be read at the head and the merge base in the expected form. The gate also blocks when the head moved during these reads, and when one of the branch's keys, or a changed entry's, is an item of neither `main` nor the head. The issue rule uses the issue of the first key, from the head when `main` does not have the item yet.
 
+An item is on `main` before its code: when the pull request's own key is not an item of `main`, the gate blocks, whatever the branch, title and reviews, unless the list of changed files is complete and every path (both names of a renamed file) is under `docs/` or `scripts/agents/tests/`, or is `agents/work-items.toml`.
+
 ## Issues
 
 Every work item has a GitHub issue; its number is `issue` in `agents/work-items.toml`, and the Architect opens it when adding the item. The issue is the place to track an item; the TOML entry and `docs/work/<key>.md` stay the source of scope.

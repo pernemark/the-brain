@@ -4,8 +4,9 @@ A PR may merge only when, at its current head commit:
   * it is open, not a draft, and its base is `main`;
   * the required checks (`ci`, `pr-title`) have succeeded;
   * an `Agent review` PASS and an `Architect review` PASS exist, and a `Security review` PASS when
-    the pull request is security-critical (`touched.judge`: the strictest item it touches), each from the model class `agents/models.toml` gives that role
-    for the tier (compared without regard to case);
+    the pull request is security-critical (`touched.judge`: the strictest item it touches), each
+    from the model class `agents/models.toml` gives that role for the tier (compared without regard
+    to case);
   * no FAIL names the head;
   * its item has not already been merged by another pull request (a work-file pull request,
     `agentlib.is_work_files_branch`, implements no item, so this does not apply to it);

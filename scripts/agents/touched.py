@@ -79,6 +79,13 @@ def parse_entries(text: str | None) -> dict[str, dict[str, Any]] | None:
     return entries
 
 
+def is_document_path(path: str) -> bool:
+    """Whether a changed path is one a work-file pull request may change. No `.`, `..` or empty part."""
+    if path == WORK_ITEMS:
+        return True
+    return path.startswith(DOCUMENT_PATHS) and not {"", ".", ".."} & set(path.split("/"))
+
+
 def branch_keys(branch: str) -> list[str]:
     match = BRANCH_KEYS.match(branch.lower())
     return [k.upper() for k in re.findall(r"m\d{2}-\d+", match[0], re.ASCII)] if match else []
@@ -120,8 +127,8 @@ def judge(config: Config, pr: PR) -> Judgement:
             if base.get(key) != head.get(key):
                 keys.setdefault(key, f"its entry in {WORK_ITEMS} is changed")
 
+    outside = [p for p in changes.paths if not is_document_path(p)]
     if is_work_files_branch(pr.branch) or is_docs_pull(pr.branch, pr.title):
-        outside = [p for p in changes.paths if p != WORK_ITEMS and not p.startswith(DOCUMENT_PATHS)]
         if outside:
             doubts.append(f"a documentation pull request changes {outside[0]!r} ({len(outside)} file(s) outside docs)")
 
@@ -136,6 +143,10 @@ def judge(config: Config, pr: PR) -> Judgement:
     blockers: list[str] = []
     if changes.head_moved:
         blockers.append("the head moved while the changes were read; run again")
+    # An item is on `main` before its code: its flag is reviewed and merged there first.
+    if pr.key and pr.key not in config.items and (changes.problem or outside):
+        what = f"{outside[0]!r} is changed" if outside else "the list of changed files is not complete"
+        blockers.append(f"{pr.key} is not an item on main, so only documents may change, but {what}")
     unknown = sorted(k for k in keys if not known(k) and (listed or k in own))
     if unknown:
         blockers.append(f"no such work item in {WORK_ITEMS}: {', '.join(unknown)}")

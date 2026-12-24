@@ -159,6 +159,41 @@ def test_a_first_key_that_only_the_head_knows(monkeypatch, capsys, flag):
     assert gate(monkeypatch, capsys, files, comments=passes(model, flag), **{**kw, "body": "Closes #512"})[0] == 1
 
 
+# Amendment: an item is on `main` before its code. Every review is there, and it still does not merge.
+NOT_DOCUMENTS = {
+    "code": ([change("src/brain/x.py")], {}),
+    "renamed out of src": ([change("docs/x.md", "renamed", "src/brain/x.py")], {}),
+    "incomplete list": ([change("docs/a.md")], {"count": 9}),
+    "unreadable list": ([], {"broken": ("/pulls/7/files",)}),
+    "look-alike prefix": ([change("docs-x/a.py")], {}),
+    "dot dot": ([change("docs/../src/brain/x.py")], {}),
+    "other test directory": ([change("scripts/agents/tests.py")], {}),
+}
+
+
+@pytest.mark.parametrize("title", TITLES)
+@pytest.mark.parametrize("branch", ["m12-99-work-files", "m12-99-x"])
+@pytest.mark.parametrize("flag", [True, False])
+@pytest.mark.parametrize("name", NOT_DOCUMENTS)
+def test_a_new_own_key_never_merges_with_anything_but_documents(monkeypatch, capsys, name, flag, branch, title):
+    files, extra = NOT_DOCUMENTS[name]
+    listed = [] if "broken" in extra else [change(WORK_ITEMS)]
+    kw = {"branch": branch, "title": title, "body": "Part of #600", "comments": passes("sonnet", True)
+          + passes("haiku", True), "head_toml": BEFORE + entry("M12-99", 600, flag), **extra}
+    if "count" in kw:
+        kw["count"] = 9
+    code, out = gate(monkeypatch, capsys, [*listed, *files], **kw)
+    assert code == 1
+    if "broken" not in extra:
+        assert "M12-99 is not an item on main" in out and "no `" not in out
+    assert not any(line.startswith("merge") for line in schedule(monkeypatch, [*listed, *files], **kw))
+
+
+def test_a_new_own_key_is_blocked_by_that_rule_when_the_list_cannot_be_read(monkeypatch):
+    _, result = judged(monkeypatch, [], branch="m12-99-x", broken=("/pulls/7/files",))
+    assert any("not an item on main" in b for b in result.blockers)
+
+
 def toml_case(head, base=BEFORE):
     return [change(WORK_ITEMS)], {"head_toml": head, "base_toml": base}
 
