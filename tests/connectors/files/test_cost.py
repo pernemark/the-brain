@@ -10,13 +10,17 @@ included; here 5), so a full re-listing for each file turns the test red:
 - a checked directory open and close is 5 requests (``CREATE``, name, volume, id, ``CLOSE``), a
   checked file open 6 (its links as well), and a node's facts 3 more (basic information, the
   descriptor, basic information);
-- ``access``: every directory with its facts, the file with its facts, and every directory again:
-  ``8 D + 9 + 5 D``;
-- the walk, per file: ``access``, the file's own open in the listing (6), and its share of the
-  listings: at most ``10 D + 9`` a directory;
-- the sweep, per file: ``stat_path``, which is the chain twice, one filtered listing and the
-  file's open: ``10 D + 9 + 6``;
+- ``access`` alone, as ``permissions`` makes it: every directory with its facts, the file with its
+  facts, and every directory again: ``8 D + 9 + 5 D``;
+- in a group (``docs/work/M04-25.md``) each of its ``G`` directories is read with its facts and
+  confirmed the same way: ``16 G`` for the walk, and less for the sweep, which needs no
+  descriptor;
+- the walk, per file: the file's part of ``access`` (9) and its own open in the listing (6); and
+  the listings: at most ``10 D + 9`` a directory;
+- the sweep, per file: one filtered listing and the file's open (at most ``15``);
 - each call opens its own connection and checks the root: at most ``ROOT_COST`` requests a page.
+
+The whole tree is one group of the walk and one of the sweep (227 visits, 200 known items).
 
 The clock margin (a file written within it is read again by the next pass, so its content is not
 trusted to a coarse timestamp) is set to 0, so the pass measured is one over an unchanged share.
@@ -43,6 +47,8 @@ DEPTH = 5  # D: the share root, share_path, and three directories
 LISTING = 10 * DEPTH + 9
 ACCESS = 13 * DEPTH + 9
 ROOT_COST = 80
+PER_FILE = 15
+GROUP = 16 * (1 + DIRECTORIES)  # every directory of the tree and the share root
 
 
 @pytest.fixture(autouse=True)
@@ -110,9 +116,9 @@ async def test_smb_requests_are_bounded_by_the_depth(monkeypatch: pytest.MonkeyP
         src = smb_support.smb_source(area.stand, area.name)
         measured = Measured(wires.total, monkeypatch)
         walk, swept, permissions, pages = await measured.run(src, "smb")
-        assert walk <= FILES * (ACCESS + 6) + DIRECTORIES * LISTING + pages * ROOT_COST
-        assert swept <= FILES * (LISTING + 6)
-        assert permissions <= ACCESS
+        assert walk <= FILES * PER_FILE + DIRECTORIES * LISTING + GROUP + pages * ROOT_COST
+        assert swept <= FILES * PER_FILE + GROUP
+        assert permissions == ACCESS
 
 
 async def test_local_system_calls(
