@@ -1097,11 +1097,13 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 
 - **What a rule does not name, it does not limit.** Without `port` it covers every port, without `host` every host, without `scheme` both
   schemes. Write `port` to shut out one port only. In an `include` rule a missing `port` still means the default port of the scheme.
-- **`path_prefix` is a plain, case-sensitive prefix:** `/private/` covers `/private/a`, not `/private`.
+- **`path_prefix` is a plain, case-sensitive prefix:** `/private/` covers `/private/a`, not `/private`, and not
+  `//private/a` or `/private%2Fa`, which many servers answer with the same page.
 - **Pages that are indexed already** stay visible until the next reconcile that ends, or until the permission freshness window ends. A
   sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
-- **A rule that covers a seed of the source** contradicts the settings: from then on every sync and reconcile fails (`WebConfigError`) and
-  nothing is deleted. Storing the settings does not check this; the dry run does (`discover` fails with `connector-error`).
+- **A rule that covers a seed, or an address of `sitemaps`,** contradicts the settings: from then on every sync and reconcile fails
+  (`WebConfigError`) and nothing is deleted. Storing the settings does not check this; the dry run does (`discover` fails with
+  `connector-error`). A sitemap that robots.txt or a sitemap index names is only left out.
 - **Upgrade:** up to M12-47 an exclude rule without `port` covered the default port only. A stored source with such a rule and pages on
   another port excludes more after the upgrade. Run the dry run of such a source after the upgrade, and of any source after a change of
   its rules.
