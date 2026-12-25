@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from brain.connectors.web import budget_calc
 from brain.core import connector_api
 
 from .crawl_support import SITE, Page, Web, html, redirect, status, text
@@ -154,12 +155,14 @@ async def test_a_page_that_goes_otherwise_makes_room_in_the_next_pass(
     assert (await run(w)).items == {"/", "/n0"}
 
 
+@pytest.mark.parametrize("batch", [50, 1])
 async def test_a_target_that_was_left_out_before_has_room_in_the_next_pass(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    batch: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """It stays out for this pass, and no page that is read afterwards gets the charge."""
+    """It stays out for this pass, and no page that is read afterwards gets the charge,
+    in a later batch either."""
     pages = moving() | {"/": html("/to", "/ol", "/n0", "/n1", title="Home")}
-    w = full(monkeypatch, pages, ["/", "/ol"])
+    w = full(monkeypatch, pages, ["/", "/ol"], batch_pages=batch)
     seen = await by_changes(w)
     assert (seen.items, seen.deleted) == ({"/"}, {"/ol"})
     assert left_out(caplog) == [3]
@@ -203,6 +206,31 @@ async def test_over_the_bound_an_excluded_target_admits_nobody(
     assert (await by_changes(w)).items == {"/", "/n0"}  # three went, two were over
     w = full(monkeypatch, pages, ["/", *names], room=-3 * cost("/n0"))
     assert (await by_changes(w)).items == {"/"}
+
+
+@BOTH_RUNS
+@pytest.mark.parametrize(("over", "arrives"), [(1, True), (6 * cost("/to"), True), (0, False)])
+async def test_far_over_the_bound_a_target_has_no_room(
+    run: Run,
+    over: int,
+    arrives: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The amendment, 13: over by one pass a moved page arrives, over by one byte more neither it
+    nor any other page does. What was over when the pass counted decides, not what is left when the
+    second page moves."""
+    one_pass = 6 * cost("/to")
+    over = over or one_pass + 1
+    pages = moving("/to", "/om", "/n0") | {"/om": redirect("/tp"), "/tp": html(title="Tp")}
+    unlinked = [f"/k{n}" for n in range(8)]
+    pages |= {path: html(title=path) for path in unlinked}
+    w = full(monkeypatch, pages, ["/", "/ol", "/om", *unlinked], room=-over)
+    monkeypatch.setattr(budget_calc, "CRAWL_URL_BYTES", one_pass)
+    seen = await run(w)
+    assert seen.items == ({"/", "/to", "/tp"} if arrives else {"/"})
+    assert left_out(caplog) == [1 if arrives else 3]
+    assert seen.partial is True
 
 
 # --- a new connector goes on with the pass (amendment, 9) ---
@@ -316,3 +344,33 @@ async def test_each_call_reads_the_view_that_it_was_given(monkeypatch: pytest.Mo
         checkpoint = batch.next_checkpoint
         assert len(batch.changes) == 1
     assert len(w.view.lookups) == 4
+
+
+# --- another run writes between two batches (amendment, 16) ---
+
+
+@pytest.mark.parametrize("answer", [status(401), status(404)])
+async def test_a_page_that_another_run_took_in_and_that_is_gone(
+    answer: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``/n1`` is looked up as new in the first batch, a reconcile takes it in, and it is gone when
+    the sync reads it: this pass reports that."""
+    w = full(monkeypatch, {"/": html("/n0", "/n1")} | PLAIN, ["/", "/n0"], batch_pages=2)
+    connector = w.connector()
+    first = await connector.changes(w.source, None)
+    assert f"{SITE}/n1" in w.view.lookups[-1]
+    w.view.add(f"{SITE}/n1")
+    w.transport.pages[f"{SITE}/n1"] = answer
+    seen = await by_changes(w, connector, first.next_checkpoint.value)
+    assert (seen.items, seen.deleted) == (set(), {"/n1"})
+
+
+async def test_a_page_that_another_run_deleted_needs_a_place(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    w = full(monkeypatch, {"/": html("/n0", "/n1")} | PLAIN, ["/", "/n0", "/n1"], batch_pages=2)
+    connector = w.connector()
+    first = await connector.changes(w.source, None)
+    w.view.delete(f"{SITE}/n1")
+    seen = await by_changes(w, connector, first.next_checkpoint.value)
+    assert (seen.items, left_out(caplog)) == (set(), [1])

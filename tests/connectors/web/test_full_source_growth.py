@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
+from functools import partial
 from itertools import count
 from typing import Any
 
@@ -127,15 +128,14 @@ async def test_pages_that_move_do_not_grow_the_source_without_end(
         monkeypatch.setattr(budget_calc, "CRAWL_URL_BYTES", one_pass)
         bound(monkeypatch, cost(*await held(e)))
         found = []
+        most = budget_calc.KNOWN_URL_BYTES + (one_pass + passes * MOVING * ONE if passes else 0)
         for _ in range(ROUNDS):
             await site.link()
             site.on = True
-            await event(e, site, monkeypatch)
-            site.on = False
-            await e.sync()
-            await e.reconcile()
-            found.append(cost(*await held(e)))
-        most = budget_calc.KNOWN_URL_BYTES + (one_pass + passes * MOVING * ONE if passes else 0)
+            for step in (partial(event, e, site, monkeypatch), e.sync, e.reconcile):
+                await step()
+                site.on = False
+                found.append(cost(*await held(e)))
         assert max(found) <= most, [taken // ONE for taken in found]
         if passes:
             assert max(found) > budget_calc.KNOWN_URL_BYTES + ONE  # else the test shows nothing

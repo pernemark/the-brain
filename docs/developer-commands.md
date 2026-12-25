@@ -1473,10 +1473,14 @@ short addresses (100,000 at 40 characters), and about 14,000 with 2,048 characte
 - **At the bound the source takes in no new page, and it deletes nothing for it.** The pages it holds are updated, asked for and deleted as
   before. Each pass that leaves pages out logs the warning `web source is full` with the source id and their number (`count`), and answers
   from the source say `scope_incomplete`. The warning names no address.
-- **New pages of the whole source are missing until there is room,** also those of its other hosts and areas. A page that moves keeps its
-  place at the new address if that is no longer than the old one, or if there is room for the rest. If a reconcile found the redirect by
-  itself, because no pass reaches the page, the new address is taken in by a later pass as any new page: it can be missing until there is
-  room.
+- **It can be past the bound:** runs that are cut, or two worker processes at one source, can take it there, to 280 MiB at most with one
+  worker process and 44 MiB more for each further one.
+- **New pages of the whole source are missing until there is room,** also those of its other hosts and areas.
+- **A page that moves keeps its place at the new address** if that is no longer than the old one, or if there is room for the rest. Two
+  exceptions, in which the old page goes and the new address is missing until there is room: the source is more than 44 MiB over the bound
+  (over 236 MiB; the query below shows it), or it is over the bound at all and the sync stopped between the old address and the new one. If a
+  reconcile found the redirect by itself, because no pass reaches the page, the new address is taken in by a later pass as any new page: it
+  can be missing until there is room.
 - **What to do:** see which area fills the source, then add an exclude rule for it or narrow the scope. The next reconcile deletes the pages
   that the rule covers, and the sync after it takes in what was left out.
 
@@ -1484,7 +1488,8 @@ short addresses (100,000 at 40 characters), and about 14,000 with 2,048 characte
   SELECT split_part(external_id, '/', 3) AS host,
          split_part(split_part(external_id, '/', 4), '?', 1) AS area,
          count(*) AS pages,
-         pg_size_pretty(sum(6 * length(external_id) + 1792)) AS taken
+         pg_size_pretty(sum(6 * length(external_id) + 1792)) AS taken,
+         pg_size_pretty(sum(sum(6 * length(external_id) + 1792)) OVER ()) AS taken_by_the_source
   FROM assets
   WHERE source_id = '<source id>' AND deleted_at IS NULL AND current_revision_id IS NOT NULL
   GROUP BY 1, 2 ORDER BY sum(6 * length(external_id) + 1792) DESC LIMIT 20;
@@ -1494,6 +1499,8 @@ short addresses (100,000 at 40 characters), and about 14,000 with 2,048 characte
 - **Memory:** with one source at the bound a worker needed at most 477 MiB of its 1,536 for a reconcile, and 141 MiB for a sync. The bound is
   for each source, so with `BRAIN_WORKER_CONCURRENCY` above 1 the figures of several full sources add up. Reading what the source holds takes
   6 to 10 seconds at the start of each pass of a source with 99,000 pages.
+  Deleted pages are not counted in the bound, but a reconcile reads them too, so a site that moves its pages all the time still raises its
+  memory slowly.
 - **Upgrade:** a source that is over the bound already keeps every page it has.
 
 ### A robots.txt over the bound (M12-77)

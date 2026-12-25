@@ -19,7 +19,11 @@ not in ``_states`` is one that the source holds: there is no limit, or the view 
   before, it is given to nobody in this pass. Else it is free at once. The room of a page that goes
   in any other way is free in the next pass, which counts again.
 - **What is left can be below zero,** since a source can be over the bound. For the target of a page
-  that moved that counts as zero, so the source keeps the page and does not grow.
+  that moved that counts as zero, so the source keeps the page and does not grow. But a run that is
+  cut, or two at once, can leave both pages. So a pass that finds the source over the bound by more
+  than one pass can add keeps no room for a target, and then it adds nothing at all.
+- **Each call of ``changes`` asks the view anew:** another run can write between two batches. What
+  this pass took in or left out stays.
 - **While a new connector replays the steps of an earlier one** (``replay``) nothing is reported. So
   a page that the source does not hold by now is left out, and counts only if it does not fit. A
   page that it holds deleted and that redirects went in those steps: its charge is kept as then.
@@ -58,6 +62,7 @@ class Room:
         self.replay = False
         self._known: connector_api.KnownItems | None = None
         self._limited = False
+        self._keeps = True  # whether a page that moves keeps its room for its target
         self._left = 0
         self._states: dict[str, str] = {}
         self._kept: dict[str, int] = {}
@@ -77,10 +82,14 @@ class Room:
             after = page[-1].external_id
         self._left = budget_calc.KNOWN_URL_BYTES - taken
         self._limited = self._left < budget_calc.CRAWL_URL_BYTES
+        self._keeps = self._left >= -budget_calc.CRAWL_URL_BYTES
 
     def use(self, known: connector_api.KnownItems) -> None:
-        """The view of the connector call that goes on with the pass: each call has its own."""
+        """The view of the connector call that goes on with the pass: each call has its own, and
+        what an earlier one answered may be out of date."""
         self._known = known
+        own = {text: state for text, state in self._states.items() if state in (TAKEN, OUT)}
+        self._states = own
 
     async def look(self, waiting: Iterable[str]) -> None:
         """Ask the view for the first address of ``waiting``, unless it was asked for already, and
@@ -142,7 +151,7 @@ class Room:
             return
         if target is not None and waits:
             await self.look((target,))
-            if not self.holds(target):
+            if self._keeps and not self.holds(target):
                 self._kept[target] = self._kept.get(target, 0) + charge
                 return
         elif target is not None and self.out(target):
