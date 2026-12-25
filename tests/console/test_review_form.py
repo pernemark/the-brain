@@ -288,6 +288,28 @@ def test_a_save_that_sends_nothing_confirms_nothing(
     assert operator.write_lines() == [CHECK]
 
 
+def test_the_end_of_the_session_ends_the_dialog_of_the_form(
+    operator: Operator, page: Page, stub: Stub, row: Row
+) -> None:
+    """A request of the view before learns it; the form keeps its text."""
+    operator.sources_again()
+    gate = stub.hold("POST", "api/sources/.*/disable", Answer(401, {}))
+    operator.flip("docs-site")
+    gate.wait_arrived()
+    operator.edit(row)
+    page.fill("Access token", "s3cret")
+    page.fill("Sync schedule", CRON)
+    operator.stub.forget()
+    operator.press_main()
+    opened(page)
+    gate.release()
+    page.wait("document.querySelector('.sign-in-dialog')?.open")
+    page.quiet()
+    assert not page.exists(DIALOG)
+    assert operator.write_lines() == [CHECK]
+    assert (page.value("Sync schedule"), page.value("Access token")) == (CRON, "")
+
+
 def test_settings_that_the_server_refuses_are_shown_at_their_field(
     operator: Operator, page: Page, stub: Stub, row: Row
 ) -> None:
