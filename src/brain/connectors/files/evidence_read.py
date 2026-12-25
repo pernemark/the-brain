@@ -43,9 +43,11 @@ def _valid(principals: frozenset[str]) -> bool:
     return True
 
 
-async def read(
+async def principals_of(
     backend: ShareBackend, config: ShareConfig, names: tuple[str, ...], file_id: int
 ) -> Read:
+    """As :func:`read`, but the principals are not yet checked by the core's rules: the caller
+    builds the evidence with them at once (``permission_group``)."""
     outcome: Read | None = None
     try:
         access = await backend.access(names, file_id)
@@ -55,7 +57,13 @@ async def read(
         outcome = FAILED
     if outcome is not None:
         return outcome
-    principals = evidence_calc.evidence(access, config, len(names))
-    if principals is None or not _valid(principals):
+    return Read(False, evidence_calc.evidence(access, config, len(names)))
+
+
+async def read(
+    backend: ShareBackend, config: ShareConfig, names: tuple[str, ...], file_id: int
+) -> Read:
+    found = await principals_of(backend, config, names, file_id)
+    if found.principals is not None and not _valid(found.principals):
         return UNKNOWN
-    return Read(False, principals)
+    return found

@@ -7,7 +7,9 @@ decisions 1, 4, 5 and 6; ``docs/work/M12-71.md``).
 the result counts only when the backend confirms the group. Otherwise it is dropped whole and
 ``attempt`` runs once more outside any group, where every ``access``, ``stat_path`` and
 ``read_file`` checks its directories again as it does for a single item. A failure at the
-confirmation fails the call.
+confirmation fails the call. A group is also what ``permissions_of`` is asked for in one call
+(``permission_group``, ``docs/work/M12-73.md``): the core asks for at most ``MAX_EVIDENCE_GROUP``
+files, which is :data:`SIZE`.
 """
 
 from __future__ import annotations
@@ -34,4 +36,7 @@ async def run[T](backend: ShareBackend, attempt: Callable[[], Awaitable[T]]) -> 
         failed = True
     if failed:
         raise ListingFailed
-    return result if confirmed else await attempt()
+    if confirmed:
+        return result
+    del result  # what the first try gave is gone before the second begins
+    return await attempt()

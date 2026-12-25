@@ -23,7 +23,9 @@ attributes and descriptor. The ``ChangeTime`` is the sign of a swap that was und
 added, removed or renamed moves that of its directory. When all are equal, each directory was as
 held from its first read to its confirmation, and every use lies between the two. That rests on a
 ``ChangeTime`` that moves and that no client sets (see the package docstring, "Windows servers");
-one that is no time, such as 0, never confirms a group.
+one that is no time, such as 0, never confirms a group. A group that holds no directory, because
+none could be read, is confirmed without a request: ``permission_group`` then asks for the share
+root itself.
 
 The descriptors held take at most :data:`MAX_HELD_BYTES` (``docs/work/M04-28.md``): somebody who can
 write to the share decides how many and how long they are. Before one would pass the limit, all

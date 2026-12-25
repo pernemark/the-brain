@@ -109,7 +109,8 @@ The SMB backend (``docs/work/M04-20.md``; ``smb_backend``, ``smb_ops``, ``smb_pa
   swap that was undone. Only then does anything of the group count, a revision included:
   otherwise its result is dropped and the files are done again
   one by one, each with its own re-check. Nothing is kept after a group. ``list_directory`` and
-  ``root_access`` never use it, and ``permissions`` and ``fetch`` begin none.
+  ``root_access`` never use it, and ``permissions`` and ``fetch`` begin none; ``permissions_of``
+  (``docs/work/M12-73.md``) reads the evidence of up to 250 files as one group, on one connection.
 - *Windows servers are not verified.* The name check, which refuses a junction the server follows
   on the way to a file, is shown against a test seam and not against a Windows server. Until a
   recorded test against one shows that it holds, a share on a Windows server must hold no junction
@@ -123,7 +124,8 @@ The SMB backend (``docs/work/M04-20.md``; ``smb_backend``, ``smb_ops``, ``smb_pa
   entry, a SID whose members depend on the request or the way of logging on, a missing or refused
   descriptor: unknown, so no access. In a group a directory's descriptor is read once, and compared
   with a second reading before the group counts, so evidence is from descriptors that held for
-  the whole group; the evidence the core stores comes from ``permissions``, always a fresh read.
+  the whole group; the evidence the core stores comes from ``permissions`` and ``permissions_of``:
+  read for that call, and the file itself, with its own time, once for each answer.
   A descriptor counts only when the node's ``ChangeTime`` and attributes stood still while it was
   read. A directory in which entries come and go is read again for that, at most 8 times on one
   handle, else its files have no evidence in that pass (``docs/work/M12-43.md``); a file is read
