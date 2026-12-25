@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from datetime import timedelta
 from functools import partial
 from typing import Any
@@ -24,9 +24,13 @@ from brain.core.connector_api import (
     DiscoveredItem,
     EvidenceAnswer,
     EvidenceBatch,
+    FetchedItem,
     ItemRef,
+    PermissionEvidence,
     PermissionUnknown,
     Principal,
+    RateLimited,
+    Source,
 )
 from brain.core.reconcile_order_calc import in_order, parts
 from tests.core.engine_support import Pause, reconcile_between
@@ -294,6 +298,129 @@ async def test_nothing_of_a_failed_call_counts_and_each_item_is_asked_once(
         rows = await hold.rig.evidence_rows(item)
         assert [row[1] for row in rows[1:]] == [[hold.rig.principal("h")]]
         assert await hold.seen_by(item) == ONLY_H
+
+
+# --- a connector that alters what it was given ----------------------------------------------------
+
+
+class Altering(Grouped):
+    """After the reads, the refs of the calls named in ``where`` get another id, path and revision:
+    the id that ``to`` gives, or one that nobody knows. The group call fails if ``fail`` is set."""
+
+    where: tuple[str, ...] = ()
+    to: Mapping[str, str] = {}
+    fail = False
+
+    def _alter(self, where: str, *refs: ItemRef) -> None:
+        if where in self.where:
+            for ref in refs:
+                object.__setattr__(ref, "external_id", self.to.get(ref.external_id, CANARY))
+                object.__setattr__(ref, "path", f"docs/{CANARY}.txt")
+                object.__setattr__(ref, "source_revision", CANARY)
+
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        found = await super().fetch(source, item_ref)
+        self._alter("fetch", item_ref)
+        return found
+
+    async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+        found = await super().permissions(source, item_ref)
+        if not self._inside:
+            self._alter("single", item_ref)
+        return found
+
+    async def permissions_of(self, source: Source, refs: tuple[ItemRef, ...]) -> EvidenceBatch:
+        found = await super().permissions_of(source, refs)
+        self._alter("group", *refs)
+        if self.fail:
+            raise ConnectorError("no answer")
+        return found
+
+
+@pytest.mark.parametrize("swapped", [True, False], ids=["ids swapped", "ids nobody knows"])
+@pytest.mark.parametrize(
+    "where",
+    [("group",), ("group", "fails"), ("single", "fails"), ("group", "single", "fails"), ("fetch",)],
+    ids="-".join,
+)
+async def test_a_ref_that_the_connector_alters_changes_nothing(
+    engine_url: str, where: tuple[str, ...], swapped: bool
+) -> None:
+    """Every item is written once, with its own evidence, and none is taken for missing. The last
+    item is a single leftover (a slice of five), and one is fetched in the last case. Mutation: the
+    core's own refs handed to the connector."""
+    async with hold_rig(engine_url, Altering) as hold:
+        await only(hold, ITEMS)
+        connector = hold.connector
+        assert isinstance(connector, Altering)
+        batch_size(hold, 5)
+        for item, groups in zip(ITEMS, GROUPS[::-1], strict=True):
+            hold.rig.backend.items[item].principals = tuple(hold.rig.principal(g) for g in groups)
+        if where == ("fetch",):
+            hold.quietly(partial(hold.edit, ITEMS[3]))
+        connector.where, connector.fail = where, "fails" in where
+        if swapped:
+            connector.to = dict(zip(ITEMS, ITEMS[::-1], strict=True))
+        assets = await hold.rig.one("SELECT count(*) FROM assets")
+        await run_reconcile(hold, "r1")
+        for item, groups in zip(ITEMS, GROUPS[::-1], strict=True):
+            assert not await hold.deleted(item)
+            assert len(await hold.rig.evidence_rows(item)) == 2
+            wanted = ("known", [hold.rig.principal(g) for g in groups])
+            assert await hold.rig.current_evidence(item) == wanted
+        assert await seen(hold) == SEEN[::-1]
+        assert await hold.rig.one("SELECT count(*) FROM assets") == assets
+        assert not await hold.exists(CANARY)
+        paths = await hold.rig.rows("SELECT path FROM assets")
+        assert not any(CANARY in row[0] for row in paths)
+
+
+async def test_a_renamed_ref_gives_no_item_the_wider_evidence_of_another(
+    hold: HoldRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a failed call, the single call for ``i4`` (``h`` and ``k``) renames its ref to ``i3``
+    (``k``, seen by nobody); the next one puts the name back and meets a limit, so nothing else
+    shows it. Mutation: the core's own refs handed out, and their ids read after the call."""
+    connector = connector_of(hold.rig)
+    connector.fail_group = ConnectorError("no answer")
+    real, narrow_item, wide_item = connector.permissions, ITEMS[3], ITEMS[4]
+    renamed: list[ItemRef] = []
+
+    async def permissions(source: Source, item_ref: ItemRef) -> PermissionEvidence:
+        if connector._inside:
+            return await real(source, item_ref)
+        if renamed:
+            object.__setattr__(renamed[0], "external_id", wide_item)
+            raise RateLimited(60)
+        found = await real(source, item_ref)
+        if item_ref.external_id == wide_item:
+            object.__setattr__(item_ref, "external_id", narrow_item)
+            renamed.append(item_ref)
+        return found
+
+    monkeypatch.setattr(connector, "permissions", permissions)
+    counts = await limited_reconcile(hold, "r1")
+    assert renamed
+    assert await seen(hold) == SEEN
+    assert await hold.rig.current_evidence(narrow_item) == ("known", [hold.rig.principal("k")])
+    wide = [hold.rig.principal("h"), hold.rig.principal("k")]
+    assert await hold.rig.current_evidence(wide_item) == ("known", wide)
+    assert counts["left_out"] == 1
+
+
+async def test_a_failed_call_is_logged_without_an_item_or_a_text(
+    hold: HoldRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    connector_of(hold.rig).fail_group = ConnectorError(CANARY)
+    with caplog.at_level(logging.WARNING):
+        await run_reconcile(hold, "r1")
+    [record] = [r for r in caplog.records if r.name == "brain.core.item_reads"]
+    assert vars(record)["fields"] == {
+        "source_id": str(hold.rig.source_id),
+        "count": len(ITEMS),
+        "error": "ConnectorError",
+    }
+    assert not any("CANARY" in repr(vars(r)) for r in caplog.records)
 
 
 @pytest.mark.parametrize(

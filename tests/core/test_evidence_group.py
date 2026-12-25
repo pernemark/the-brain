@@ -20,6 +20,7 @@ from brain.core.connector_api import (
     ContractViolation,
     EvidenceAnswer,
     EvidenceBatch,
+    FetchedItem,
     InvalidValue,
     ItemRef,
     PermissionEvidence,
@@ -353,6 +354,58 @@ async def test_the_core_makes_no_call_outside_its_rules(wrong: str) -> None:
     if wrong == "251":
         await connector.permissions_of(make_source(), refs(250))
         assert calls == [250]
+
+
+@pytest.mark.parametrize("call", ["fetch", "permissions", "permissions_of"])
+async def test_the_connector_gets_copies_of_the_refs(call: str) -> None:
+    """A ref it alters is not the engine's. Mutation: the core's own refs handed out."""
+    kept: list[ItemRef] = []
+
+    def alter(*given: ItemRef) -> None:
+        for ref in given:
+            kept.append(ref)
+            object.__setattr__(ref, "external_id", "other")
+            object.__setattr__(ref, "path", "other.md")
+
+    class Altering(Answering):
+        async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+            found = await super().fetch(source, item_ref)
+            alter(item_ref)
+            return found
+
+        async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+            found = await super().permissions(source, item_ref)
+            alter(item_ref)
+            return found
+
+        async def permissions_of(self, source: Source, refs: tuple[ItemRef, ...]) -> Any:
+            alter(*refs)
+            return self.batch
+
+    inner = Altering(EvidenceBatch([answer(0), answer(1)]))
+    for name in ("i0", "i1"):
+        inner.backend.add(name, f"{name}.md", b"x", principals=[group_of(1)])
+    connector = CheckedConnector(inner, "fake", NAMESPACES)
+    given = refs(2)
+    if call == "fetch":
+        assert (await connector.fetch(make_source(), given[0])).ref.external_id == "i0"
+    elif call == "permissions":
+        await connector.permissions(make_source(), given[0])
+    else:
+        assert (await connector.permissions_of(make_source(), given)).answers == truth(2)
+    assert kept
+    assert given == refs(2)
+
+
+async def test_an_answer_altered_after_the_call_is_not_read_again() -> None:
+    """What the connector still holds of its answer is no longer looked at."""
+    given = [answer(0), answer(1)]
+    found = await asked(EvidenceBatch(given), 2)
+    for one in given:
+        object.__setattr__(one.evidence, "principals", frozenset({Principal(group_of(9))}))
+        object.__setattr__(one.evidence, "read_at", read_at(9))
+        altered(one, external_id="i9")
+    assert found.answers == truth(2)
 
 
 async def test_a_source_of_another_type_is_refused() -> None:

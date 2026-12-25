@@ -234,6 +234,22 @@ async def test_when_all_were_answered_the_next_item_decides(
     assert await jobs(hold) == (0 if name == "left_out" else 1)
 
 
+async def test_the_next_item_may_be_a_covered_one_of_the_same_slice(
+    hold: HoldRig, limit: SourceLimit
+) -> None:
+    """All ten items are in one slice, and the group ends at the first covered one. Mutation: the
+    items not reached counted from the start of the slice."""
+    connector = connector_of(hold.rig)
+    connector.edit_batch = lambda found: EvidenceBatch(found.answers, RateLimited(RETRY_AFTER))
+    untouched, note = await hold.contents(ITEMS[4:]), await pass_note(hold)
+    counts = await (await job_after(hold, limit, 4)).attempt(None, fails=False)
+    assert connector.calls == [("group", *ITEMS[:4])]
+    assert counts["kept"] == 6
+    assert "left_out" not in counts
+    assert await hold.contents(ITEMS[4:]) == untouched
+    assert await pass_note(hold) != note
+
+
 @pytest.mark.parametrize("size", [10, 1000])
 async def test_a_limit_beside_the_last_answers_leaves_nothing_undone(
     hold: HoldRig, limit: SourceLimit, size: int
