@@ -179,8 +179,8 @@ def test_a_label_that_is_too_long_never_reaches_punycode(
 @pytest.mark.parametrize(
     ("host", "name"),
     [
-        ("b\u00fccher" + "\u00ad" * 900 + ".example.org", "xn--bcher-kva.example.org"),
-        ("\u200b" * 900 + "help.example.org", "help.example.org"),
+        ("b\u00fccher" + "\u00ad" * 400 + ".example.org", "xn--bcher-kva.example.org"),
+        ("\u200b" * 400 + "help.example.org", "help.example.org"),
         ("\uff41" * 63 + ".example.org", "a" * 63 + ".example.org"),
         (
             "\u00e9" * 40 + "\u3002" + "\u00e9" * 40 + "\uff0eexample.org",
@@ -195,6 +195,25 @@ def test_a_label_that_becomes_short_is_understood_as_the_connector_does(
 ) -> None:
     settings = in_web(key, host)
     assert by_web(settings) == shown("web", settings)
+    assert name in {place[1] for place in shown("web", settings)}
+
+
+@pytest.mark.parametrize("key", ["seeds", "include"])
+@pytest.mark.parametrize(
+    ("host", "name"),
+    [
+        ("b\u00fccher" + "\u00ad" * 900 + ".example.org", "xn--bcher-kva.example.org"),
+        ("\u200b" * 900 + "help.example.org", "help.example.org"),
+    ],
+    ids=["soft hyphens", "zero width"],
+)
+def test_a_host_of_over_512_characters_is_shown_though_the_connector_refuses_it(
+    key: str, host: str, name: str
+) -> None:
+    """``docs/work/M12-90.md``, amendment 6: the settings are refused before anything is read."""
+    settings = in_web(key, host)
+    with pytest.raises(crawl.WebConfigError):
+        web.parse_web_config(settings)
     assert name in {place[1] for place in shown("web", settings)}
 
 
