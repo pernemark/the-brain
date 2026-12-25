@@ -807,9 +807,17 @@ worker "$node/$alias-m*/_alias?pretty"      # every index with its aliases, in o
 worker -X DELETE "$node/<full name>"        # never a pattern
 ```
 
-The worker must have no rebuild to carry out either (M13-21). As the owner of the tables:
-`SELECT number, state, lease_until FROM operator_requests WHERE state IN ('queued', 'running') AND steps @> '[{"action": "rebuild_index"}]';`
-Wait until each of these has ended. One that is `running` with a `lease_until` in the past is lost: nobody works on it any more.
+**The worker must have no rebuild to carry out either** (M13-21). Confirm no `rebuild_index` until the index is deleted. Then ask, as the
+owner of the tables, until this gives no row:
+
+```sql
+SELECT number, state, finished_at, lease_until FROM operator_requests WHERE steps @> '[{"action": "rebuild_index"}]' AND (
+  state = 'queued' AND coalesce(decided_at, asked_at) > now() - interval '24 hours'
+  OR coalesce(finished_at, lease_until) > now() - interval '10 minutes');
+```
+
+One that has just ended or was lost is on the list for ten minutes more: the switch that it sent can still arrive. One that was queued for
+24 hours is not on it, since nobody carries it out any more.
 
 Only an index that stands there with `"aliases" : { }` is unused; one with the alias is live. When none has the alias, stop, and run
 `rebuild` once there is space. Ask once more directly before you delete. OpenSearch lifts the block by itself once there is space; then
