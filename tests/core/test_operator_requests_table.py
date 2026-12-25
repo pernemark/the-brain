@@ -21,6 +21,8 @@ from psycopg.types.json import Jsonb
 
 from tests.core.operator_request_support import (
     ASKER,
+    CLOCK,
+    CLOCK_PATH,
     DIGEST,
     ENABLE,
     OTHER_DIGEST,
@@ -28,6 +30,7 @@ from tests.core.operator_request_support import (
     RESULT,
     AConn,
     insert,
+    one,
     put,
     row,
     rows,
@@ -59,14 +62,16 @@ TRIGGER = IntegrityConstraintViolation
 
 async def refuses(
     conn: AConn, error: type[psycopg.Error], number: int, assignments: str, *values: Any
-) -> None:
-    """The statement is refused with exactly this error, and the row is as it was."""
+) -> str | None:
+    """The statement is refused with exactly this error, and the row is as it was. The name of the
+    constraint, which one refusal of the trigger has too."""
     before = await row(conn, number)
     with pytest.raises(psycopg.Error) as caught:
         async with conn.transaction():
             await update(conn, number, assignments, *values)
     assert type(caught.value) is error, (before["state"], assignments, caught.value)
     assert await row(conn, number) == before
+    return caught.value.diag.constraint_name
 
 
 async def refuses_insert(conn: AConn, error: type[psycopg.Error], **columns: Any) -> None:
@@ -160,9 +165,8 @@ async def test_a_confirmation_needs_somebody_else_in_time(requests_conn: AConn) 
     conn = requests_conn
     number = await put(conn, "waiting")
     for by in ("NULL", f"'{ASKER}'"):
-        await refuses(
-            conn, TRIGGER, number, f"state = 'queued', decided_by = {by}, decided_at = now()"
-        )
+        change = f"state = 'queued', decided_by = {by}, decided_at = now()"
+        assert await refuses(conn, TRIGGER, number, change) is None
     await refuses(conn, TRIGGER, number, "state = 'queued', decided_at = now()")
     await refuses(conn, TRIGGER, number, "state = 'queued'")
     for by in ("Somebody", "some body", f"{ASKER}\n", f" {ASKER}", ""):  # no name of an identity
@@ -178,11 +182,41 @@ async def test_a_confirmation_needs_somebody_else_in_time(requests_conn: AConn) 
 
     # In time when the transaction began, and over now: the time is that of the statement.
     over = await insert(conn, left="1 microsecond")
-    await refuses(conn, TRIGGER, over, f"state = 'queued', {DECIDED}")
+    too_late = "operator_requests_in_time"
+    assert await refuses(conn, TRIGGER, over, f"state = 'queued', {DECIDED}") == too_late
     late = await put(conn, "expired")
-    await refuses(conn, TRIGGER, late, f"state = 'queued', {DECIDED}")
+    assert await refuses(conn, TRIGGER, late, f"state = 'queued', {DECIDED}") == too_late
     await refuses(conn, TRIGGER, late, "state = 'rejected'")
     await update(conn, late, f"state = 'rejected', {DECIDED}")
+
+
+async def test_no_time_makes_a_request_last_for_ever(requests_conn: AConn) -> None:
+    conn = requests_conn
+    await insert(conn, asked="1 hour", left="23 hours")
+    await refuses_insert(conn, CheckViolation, asked="1 hour", left="23 hours 1 second")
+    for asked in ("-1 hour", "-1 second"):  # after now
+        await refuses_insert(conn, TRIGGER, asked=asked)
+    number = await put(conn, "waiting")
+    for to in ("queued", "rejected"):
+        for when in ("infinity", "2100-01-01"):
+            change = "state = %s, decided_by = 'somebody', decided_at = %s"
+            assert await refuses(conn, TRIGGER, number, change, to, when) is None
+
+
+async def test_nobody_puts_another_clock_before_that_of_the_trigger(requests_conn: AConn) -> None:
+    conn = requests_conn
+    late = await put(conn, "expired")
+    await conn.execute(CLOCK)
+    await conn.execute("UPDATE moved.ahead SET by = '-25 hours'")
+    await conn.execute(f"SET LOCAL search_path = {CLOCK_PATH}")
+    assert await one(conn, "SELECT clock_timestamp() < now()")
+    await refuses(conn, TRIGGER, late, f"state = 'queued', {DECIDED}")
+    paths = await rows(
+        conn,
+        "SELECT proname, proconfig FROM pg_proc WHERE proname IN "
+        "('operator_requests_guard', 'sources_refuse_unconfirmed') ORDER BY proname",
+    )
+    assert [config for _, config in paths] == [["search_path=pg_catalog"]] * 2
 
 
 async def test_the_decision_changes_in_these_two_moves_alone(requests_conn: AConn) -> None:

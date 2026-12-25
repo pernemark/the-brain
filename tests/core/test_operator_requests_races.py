@@ -2,8 +2,9 @@
 connections; the second waits for a lock of the first, as the server says, before the first ends.
 Each test has a database of its own. Real PostgreSQL, synthetic data.
 
-Mutations: ``confirm`` without the state; the guards looking at the beginning of the transaction;
-``take`` without ``SKIP LOCKED``; the count of the bounds without its lock."""
+Mutations: ``confirm`` without the state; the row not locked before the clock is read; the clock
+read by the statement that locks; the guards looking at the beginning of the transaction; ``take``
+without ``SKIP LOCKED``; the count of the bounds without its lock."""
 
 from __future__ import annotations
 
@@ -22,6 +23,8 @@ from brain.core.operator_requests import Refused
 from tests.core.catalog.removal_support import until_blocked
 from tests.core.operator_request_support import (
     ASKER,
+    CLOCK,
+    CLOCK_PATH,
     DIGEST,
     ENABLE,
     PERSON,
@@ -43,6 +46,10 @@ Act = Callable[[AConn, int], Awaitable[object]]
 CONFIRM: Act = lambda c, n: requests.confirm(c, n, PERSON, None)  # noqa: E731
 
 
+def on(act: Act, number: int) -> Callable[[AConn], Awaitable[object]]:
+    return lambda conn: act(conn, number)
+
+
 @dataclass
 class Pair:
     first: AConn
@@ -53,19 +60,15 @@ class Pair:
         self,
         first: Callable[[AConn], Awaitable[Any]],
         second: Callable[[AConn], Awaitable[Any]],
-        meanwhile: Callable[[AConn], Awaitable[Any]] | None = None,
     ) -> tuple[Any, Any]:
-        """``second`` begins while ``first`` has not committed, and waits for it; ``meanwhile`` is
-        what the first transaction does while it waits."""
+        """``second`` begins while ``first`` has not committed, and waits for it."""
         async with self.first.transaction():
             did = await first(self.first)
-            task = asyncio.create_task(self._in_transaction(second))
+            task = asyncio.create_task(self.in_transaction(second))
             await until_blocked(self.watcher, self.second, self.first)
-            if meanwhile is not None:
-                await meanwhile(self.first)
         return did, await task
 
-    async def _in_transaction(self, act: Callable[[AConn], Awaitable[Any]]) -> Any:
+    async def in_transaction(self, act: Callable[[AConn], Awaitable[Any]]) -> Any:
         async with self.second.transaction():
             return await act(self.second)
 
@@ -80,13 +83,6 @@ async def pair(engine_url: str) -> AsyncIterator[Pair]:
     finally:
         for conn in conns:
             await conn.close()
-
-
-def held(number: int) -> Callable[[AConn], Awaitable[Any]]:
-    """The first has the row, and has changed nothing."""
-    return lambda conn: rows(
-        conn, "SELECT 1 FROM operator_requests WHERE number = %s FOR UPDATE", number
-    )
 
 
 async def outcome(asking: Awaitable[Any]) -> Any:
@@ -128,31 +124,37 @@ async def test_one_decision(pair: Pair, winner: str, loser: str) -> None:
     assert (await row(pair.watcher, number))["state"] == state
 
 
-@pytest.mark.parametrize("name", DECISIONS)
-async def test_a_decision_that_waited_until_the_time_was_over(pair: Pair, name: str) -> None:
-    """Its transaction began in time. The owner of the server moves the time, past the trigger."""
-    number = await put(pair.watcher, "waiting")
-
-    async def expire(conn: AConn) -> None:
-        await conn.execute("SET LOCAL session_replication_role = replica")
-        await update(conn, number, "expires_at = clock_timestamp()")
-
-    act, _ = DECISIONS[name]
-    _, done = await pair.one_after_the_other(held(number), lambda c: act(c, number), expire)
-    assert done is False
-    assert (await row(pair.watcher, number))["state"] == "waiting"
+TIMED: dict[str, tuple[str, Act]] = {
+    **{name: ("waiting", act) for name, (act, _) in DECISIONS.items()},
+    "start": ("queued", lambda c, n: requests.start(c, n, "console")),
+    "extend": ("running", lambda c, n: requests.extend(c, n, "console")),
+}
 
 
-async def test_a_lease_that_ended_while_its_performer_waited(pair: Pair) -> None:
-    number = await put(pair.watcher, "running")
-
-    async def end(conn: AConn) -> None:
-        await update(conn, number, "lease_until = clock_timestamp()")
-
-    _, done = await pair.one_after_the_other(
-        held(number), lambda c: requests.extend(c, number, "console"), end
-    )
-    assert done is False
+@pytest.mark.parametrize("holder", ["commits", "is rolled back", "writes the row and commits"])
+@pytest.mark.parametrize("passes", [True, False], ids=["the time ends", "in time"])
+async def test_a_time_that_ends_while_somebody_waits(pair: Pair, holder: str, passes: bool) -> None:
+    """The act began in time and waits for the row. Whoever holds the row decides nothing."""
+    await pair.watcher.execute(CLOCK)
+    await pair.second.execute(f"SET search_path = {CLOCK_PATH}")
+    for name, (state, act) in TIMED.items():
+        await pair.watcher.execute("UPDATE moved.ahead SET by = '0'")
+        number = await put(pair.watcher, state)
+        before = await row(pair.watcher, number)
+        async with pair.first.transaction() as held:
+            await rows(
+                pair.first, "SELECT 1 FROM operator_requests WHERE number = %s FOR UPDATE", number
+            )
+            if holder.startswith("writes"):
+                await update(pair.first, number, "performer = performer")
+            task = asyncio.create_task(pair.in_transaction(on(act, number)))
+            await until_blocked(pair.watcher, pair.second, pair.first)
+            if passes:
+                await pair.watcher.execute("UPDATE moved.ahead SET by = '25 hours'")
+            if holder == "is rolled back":
+                raise psycopg.Rollback(held)
+        assert bool(await task) is not passes, name
+        assert (await row(pair.watcher, number) == before) is passes, name
 
 
 async def test_one_start_and_one_end(pair: Pair) -> None:
@@ -209,7 +211,7 @@ async def test_a_refused_one_gives_the_lock_back(pair: Pair) -> None:
     task: asyncio.Task[Any] | None = None
     async with pair.first.transaction() as undone:
         await ask(pair.first)
-        task = asyncio.create_task(pair._in_transaction(ask))
+        task = asyncio.create_task(pair.in_transaction(ask))
         await until_blocked(pair.watcher, pair.second, pair.first)
         raise psycopg.Rollback(undone)
     assert task is not None

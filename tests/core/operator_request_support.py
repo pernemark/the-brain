@@ -38,6 +38,17 @@ async def one(conn: AConn, query: str, *values: object) -> Any:
     return value
 
 
+# A clock for a session that looks names up in `moved` first. It is ahead by what another session
+# has written, also in the middle of a statement, so no test waits for a time to pass.
+CLOCK = """
+CREATE SCHEMA moved;
+CREATE TABLE moved.ahead AS SELECT interval '0' AS by;
+CREATE FUNCTION moved.clock_timestamp() RETURNS timestamptz LANGUAGE plpgsql VOLATILE AS $$
+BEGIN RETURN pg_catalog.clock_timestamp() + (SELECT by FROM moved.ahead); END $$;
+"""
+CLOCK_PATH = "moved, pg_catalog, public"
+
+
 async def source(conn: AConn) -> UUID:
     return UUID(
         str(
@@ -50,10 +61,9 @@ async def source(conn: AConn) -> UUID:
     )
 
 
-async def insert(
-    conn: AConn, *, asked: str = "0 hours", left: str = "24 hours", **columns: Any
-) -> int:
-    """A new row by hand; ``asked`` ago, and ``left`` until it expires (both may be negative)."""
+async def insert(conn: AConn, *, asked: str = "0 hours", left: str = "", **columns: Any) -> int:
+    """A new row by hand; ``asked`` ago, and ``left`` until it expires, which is
+    without it 24 hours after it was asked for (both may be negative)."""
     values: Row = {
         **{"channel": "mcp", "asked_by": ASKER, "needs_person": True, "performer": "console"},
         **{"steps": [ENABLE], "source_id": None, "settings_digest": None},
@@ -70,10 +80,11 @@ async def insert(
         await one(
             conn,
             f"INSERT INTO operator_requests ({names}, asked_at, expires_at) VALUES ({marks}, "
-            "now() - %s::interval, now() + %s::interval) RETURNING number",
+            f"now() - %s::interval, now() {'- %s::interval +' if left == '' else '+'} "
+            "%s::interval) RETURNING number",
             *values.values(),
             asked,
-            left,
+            *([asked, "24 hours"] if left == "" else [left]),
         )
     )
 
@@ -89,10 +100,8 @@ async def put(conn: AConn, state: str, *, needs_person: bool = True, **columns: 
     ``expired``. Without a person where that state can be reached so."""
     needs_person = needs_person or state in ("waiting", "expired", "rejected", "withdrawn")
     old = state in ("expired", "too old")
-    if state == "expired":
-        columns = {"asked": "25 hours", "left": "-1 second", **columns}
-    elif state == "too old" and not needs_person:
-        columns = {"asked": "24 hours 1 second", "left": "-1 second", **columns}
+    if state == "expired" or (state == "too old" and not needs_person):
+        columns = {"asked": "24 hours 1 second", **columns}
     number = await insert(conn, needs_person=needs_person, **columns)
     if needs_person and state not in ("waiting", "expired", "withdrawn"):
         decided = "24 hours 1 second" if old else "0 seconds"

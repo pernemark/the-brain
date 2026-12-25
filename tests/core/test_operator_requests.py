@@ -16,12 +16,16 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from psycopg.errors import IntegrityConstraintViolation
 
 from brain.core import operator_requests as requests
 from brain.core.operator_request_bounds import MAX_PER_HOUR, MAX_WAITING
+from brain.core.operator_request_row import moved
 from brain.core.operator_requests import OperatorRequestError, Refused
 from tests.core.operator_request_support import (
     ASKER,
+    CLOCK,
+    CLOCK_PATH,
     DIGEST,
     ENABLE,
     OTHER_DIGEST,
@@ -137,8 +141,6 @@ async def test_ask_stores_nothing_that_the_table_or_the_policy_refuses(
         ([edit], {"unconfirmed": True}),
         ([TEST], {"unconfirmed": None}),
         ([ENABLE], {"channel": "api"}),
-        ([ENABLE], {"asked_by": "Operator MCP"}),
-        ([ENABLE], {"asked_by": "a\x00b"}),
         ([ENABLE], {"settings_digest": None}),
         ([ENABLE], {"settings_digest": "ab"}),
         ([ENABLE], {"source_id": uuid4()}),  # there is none
@@ -164,7 +166,7 @@ async def test_ask_stores_nothing_that_the_table_or_the_policy_refuses(
         assert stored.steps == [deep]
 
 
-async def test_ask_wants_a_transaction_that_sees_the_last_request(
+async def test_a_transaction_that_does_not_see_the_last_change(
     migrated_database_url: str,
 ) -> None:
     async with await AConn.connect(migrated_database_url, autocommit=True) as conn:
@@ -173,6 +175,13 @@ async def test_ask_wants_a_transaction_that_sees_the_last_request(
         await conn.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
         with pytest.raises(OperatorRequestError):
             await ask(conn, {"action": "check_index"})
+        for act in (
+            requests.confirm(conn, 1, PERSON, None),
+            requests.start(conn, 1, "console"),
+            requests.finish(conn, 1, "console", {}),
+        ):
+            with pytest.raises(OperatorRequestError):
+                await act
         await conn.execute("ROLLBACK")
         assert await everything(conn) == []
 
@@ -242,6 +251,52 @@ async def test_who_and_what_was_shown(requests_conn: AConn) -> None:
         assert (await row(conn, number))["state"] == "waiting"
         assert await requests.confirm(conn, number, PERSON, shown)
         assert (await row(conn, number))["decided_by"] == PERSON
+
+
+NO_NAMES = ("", "Operator", f"{PERSON}\n", "a" * 33, "a\x00b")
+
+
+@pytest.mark.parametrize("name", NO_NAMES)
+async def test_whoever_is_no_name_of_an_identity(
+    requests_conn: AConn, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A mistake of the platform, said before the database sees it: its log would have the row."""
+    conn = requests_conn
+    number = await put(conn, "waiting")
+    before = await everything(conn)
+    monkeypatch.setattr(conn, "execute", None)
+    with pytest.raises(OperatorRequestError):
+        await ask(conn, ENABLE, asked_by=name)
+    with pytest.raises(OperatorRequestError):
+        await requests.confirm(conn, number, name, None)
+    for decide in (requests.reject, requests.withdraw):
+        with pytest.raises(OperatorRequestError):
+            await decide(conn, number, name)
+    monkeypatch.undo()
+    assert await everything(conn) == before
+
+
+async def test_a_time_that_ends_after_the_guard_has_looked(requests_conn: AConn) -> None:
+    """The guard has a clock here that is behind that of the trigger."""
+    conn = requests_conn
+    number = await put(conn, "expired")
+    before = await row(conn, number)
+    await conn.execute(CLOCK)
+    await conn.execute("UPDATE moved.ahead SET by = '-1 hour'")
+    await conn.execute(f"SET LOCAL search_path = {CLOCK_PATH}")
+    assert await requests.confirm(conn, number, PERSON, None) is False
+    assert await row(conn, number) == before  # and the transaction goes on
+    assert await requests.reject(conn, number, PERSON)  # the guard let it through
+
+
+async def test_what_else_the_trigger_refuses_is_an_error(requests_conn: AConn) -> None:
+    conn = requests_conn
+    number = await put(conn, "done")
+    before = await row(conn, number)
+    with pytest.raises(IntegrityConstraintViolation) as caught:
+        await moved(conn, "state = 'queued' WHERE number = %(number)s", {"number": number})
+    assert "DETAIL" not in str(caught.value)
+    assert await row(conn, number) == before
 
 
 async def test_a_performer_has_its_own_alone(requests_conn: AConn) -> None:
@@ -337,6 +392,7 @@ async def test_the_lists(requests_conn: AConn) -> None:
         before = None
         while page := await requests.list_requests(conn, states, before, limit):
             assert len(page) <= limit
+            assert before is None or page[0].number < before  # so it ends
             assert states is None or {line.state for line in page} <= set(states)
             read += [line.number for line in page]
             before = read[-1]
@@ -518,7 +574,7 @@ async def test_a_canary_is_in_no_record_and_no_repr(
                 await ask(conn, {**edit, "settings": settings}, source_id=one_source)
             said.append(refused.value)
         with pytest.raises(Refused) as refused:
-            await ask(conn, ENABLE, asked_by=f"{canary} ", source_id=one_source)
+            await ask(conn, {**edit, "settings": {"a": canary}}, source_id=uuid4())
         said.append(refused.value)
         for result in ({"a": canary, "b": [1e308] * 300}, {"a": canary, "b": "\x00"}):
             with pytest.raises(OperatorRequestError) as caught:

@@ -1649,12 +1649,13 @@ def check_change_log_writers(root: Path) -> list[Violation]:
     return found
 
 
-# M13-16 decision 11: only the operator's path asks for, confirms and carries out requests. The two
+# M13-16 decision 11: only the operator's path asks for, confirms and carries out requests. The
 # other modules are parts of the first.
 OPERATOR_REQUESTS_MODULES = (
     "brain.core.operator_requests",
     "brain.core.operator_request_bounds",
     "brain.core.operator_request_reads",
+    "brain.core.operator_request_row",
 )
 OPERATOR_REQUESTS_USERS = (
     *OPERATOR_REQUESTS_MODULES,
@@ -5316,6 +5317,7 @@ OPERATOR_REQUESTS_BAD = {
         ("operator_requests", "confirm", "Refused"),
         ("operator_request_bounds", "look_at_bounds", "Refused"),
         ("operator_request_reads", "get", "Request"),
+        ("operator_request_row", "change", "moved"),
     )
     for form, source in SOURCE_SECRETS_BAD.items()
 }

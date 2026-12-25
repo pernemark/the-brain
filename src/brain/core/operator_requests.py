@@ -2,14 +2,15 @@
 after a person has confirmed them (``docs/work/M13-16.md``; migration ``0029``; ADR 0005).
 
 ``waiting`` (for a person) -> ``queued`` -> ``running`` -> ``done`` or ``failed``; ``waiting`` ->
-``rejected`` or ``withdrawn``. Each function but :func:`ask` is one guarded statement in the
-caller's transaction. It says whether it did it: False or None changed nothing. The trigger of the
-table refuses every other move, whoever writes it.
+``rejected`` or ``withdrawn``. Each function works in the caller's transaction, and each but
+:func:`ask` says whether it did it: False or None changed nothing. The trigger of the table refuses
+every other move, whoever writes it.
 
-- **Times are the database's.** A guard compares with the moment at which it has the row, not with
-  the beginning of the transaction, so a lease that ended while the caller waited for a lock is
-  over. ``decided_at`` alone is the beginning of the transaction, as ``sources.updated_at`` is,
-  with which it is compared (``docs/work/M13-18.md`` decision 6).
+- **Times are the database's.** Where a time decides, one statement locks the row and the next one
+  reads the clock: an ``UPDATE`` that waited looks at its ``WHERE`` again only when the row has
+  changed. So a lease that ended while the caller waited is over, whatever the other one did.
+  ``decided_at`` alone is the beginning of the transaction, as ``sources.updated_at`` is, with
+  which it is compared (``docs/work/M13-18.md`` decision 6).
 - **Too old** is a ``queued`` row after 24 hours: it is never taken. **Lost** is a ``running`` one
   whose lease is over: nobody takes it again and :func:`extend` says no, so its performer stops; it
   can still say how it ended.
@@ -21,7 +22,6 @@ table refuses every other move, whoever writes it.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from typing import Any, Final
@@ -55,6 +55,8 @@ from brain.core.operator_request_reads import (
     get,
     list_requests,
 )
+from brain.core.operator_request_row import NOT_STORED, change, document_of, moved
+from brain.core.principals import is_name
 
 __all__ = [
     "ALREADY_WAITING",
@@ -87,28 +89,11 @@ MAX_STEPS_BYTES: Final = 256 * 1024
 MAX_RESULT_BYTES: Final = 64 * 1024
 _FAILED_CODE: Final = re.compile(r"[a-z_]{1,64}")
 
-# The moment at which a guard has the row, after it waited for its lock.
+# The moment itself; a guard asks for it once the row is locked.
 _AT_ONCE: Final = "clock_timestamp()"
 _LEASE: Final = f"{_AT_ONCE} + interval '5 minutes'"
 _TAKEN: Final = f"state = 'running', started_at = {_AT_ONCE}, lease_until = {_LEASE}"
 _TAKEABLE: Final = f"state = 'queued' AND performer = %(performer)s AND {QUEUED_UNTIL} > {_AT_ONCE}"
-
-# What the database says about JSON that it does not take. Its message has the text in it.
-_NOT_STORED: Final = (
-    psycopg.errors.DataError,
-    psycopg.errors.IntegrityError,
-    psycopg.errors.StatementTooComplex,
-)
-
-
-def _document(value: object, most: int) -> str | None:
-    """``value`` as JSON; None when it is none, or longer than ``most`` bytes. The table measures
-    its own text of it, which is never shorter than this one."""
-    try:
-        document = json.dumps(value, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
-        return document if len(document.encode("utf-8")) <= most else None
-    except (TypeError, ValueError, RecursionError):  # a lone surrogate is a ValueError too
-        return None
 
 
 async def ask(
@@ -126,17 +111,20 @@ async def ask(
 
     The caller holds the row lock of the source, has compared ``settings_digest`` with it and read
     ``unconfirmed`` from it. **The settings of an ``edit`` have passed the console's whole check
-    before this is called:** a row is kept for good, so nothing that looks like a credential may
-    come here. The digest is None only when there is no source, for ``reindex``, and for a
-    ``remove`` whose settings cannot be read.
+    before this is called,** and names in the steps have been found in the source: a row is kept for
+    good, ``schedule`` and names are any text here, and a pasted secret can look like one. The
+    digest is None only when there is no source, for ``reindex``, and for a ``remove`` whose
+    settings cannot be read. Commit at once: over MCP all others that ask wait for that.
     """
     if conn.info.transaction_status != TransactionStatus.INTRANS:
         raise OperatorRequestError("a request is asked for inside a transaction")
+    if not is_name(asked_by):
+        raise OperatorRequestError("whoever asks has the name of a service identity")
     try:
         planned = plan(steps, channel=channel, unconfirmed=unconfirmed)
     except InvalidSteps:
         raise Refused(INVALID) from None
-    document = _document(planned.steps, MAX_STEPS_BYTES)
+    document = document_of(planned.steps, MAX_STEPS_BYTES)
     if document is None or planned.needs_source != (source_id is not None):
         raise Refused(INVALID)
     if channel == MCP:
@@ -157,17 +145,10 @@ async def ask(
                 ),
             )
             row = await cursor.fetchone()
-    except _NOT_STORED:
+    except NOT_STORED:
         raise Refused(INVALID) from None
     assert row is not None  # an insert returns its row
     return RequestLine(*row)
-
-
-async def _moved(
-    conn: psycopg.AsyncConnection[Any], statement: str, values: dict[str, Any]
-) -> bool:
-    cursor = await conn.execute(f"UPDATE operator_requests SET {statement}", values)
-    return cursor.rowcount == 1
 
 
 async def confirm(
@@ -175,7 +156,7 @@ async def confirm(
 ) -> bool:
     """A person confirms what waits. ``shown`` is the digest that the person saw: that of the
     request, or None for a request that has none. False too for the one who asked."""
-    return await _moved(
+    return await moved(
         conn,
         "state = 'queued', decided_by = %(by)s, decided_at = now() "
         f"WHERE number = %(number)s AND state = 'waiting' AND expires_at > {_AT_ONCE} "
@@ -186,7 +167,7 @@ async def confirm(
 
 async def reject(conn: psycopg.AsyncConnection[Any], number: int, by: str) -> bool:
     """A person says no to what waits."""
-    return await _moved(
+    return await moved(
         conn,
         "state = 'rejected', decided_by = %(by)s, decided_at = now() "
         f"WHERE number = %(number)s AND state = 'waiting' AND expires_at > {_AT_ONCE}",
@@ -196,7 +177,7 @@ async def reject(conn: psycopg.AsyncConnection[Any], number: int, by: str) -> bo
 
 async def withdraw(conn: psycopg.AsyncConnection[Any], number: int, by: str) -> bool:
     """The one who asked takes back what waits."""
-    return await _moved(
+    return await moved(
         conn,
         "state = 'withdrawn' WHERE number = %(number)s AND state = 'waiting' "
         f"AND expires_at > {_AT_ONCE} AND asked_by = %(by)s",
@@ -220,18 +201,18 @@ async def take(conn: psycopg.AsyncConnection[Any], performer: str) -> Request | 
 
 async def start(conn: psycopg.AsyncConnection[Any], number: int, performer: str) -> Request | None:
     """:func:`take` for this one."""
-    cursor = await conn.execute(
-        f"UPDATE operator_requests SET {_TAKEN} WHERE number = %(number)s AND {_TAKEABLE} "
-        f"RETURNING {COLUMNS}",
+    row = await change(
+        conn,
+        f"{_TAKEN} WHERE number = %(number)s AND {_TAKEABLE}",
         {"number": number, "performer": performer},
+        COLUMNS,
     )
-    row = await cursor.fetchone()
     return None if row is None else Request(*row)
 
 
 async def extend(conn: psycopg.AsyncConnection[Any], number: int, performer: str) -> bool:
     """Five more minutes from now. False: the performer has it no longer, and stops."""
-    return await _moved(
+    return await moved(
         conn,
         f"lease_until = {_LEASE} WHERE number = %(number)s AND state = 'running' "
         f"AND performer = %(performer)s AND lease_until > {_AT_ONCE}",
@@ -246,26 +227,22 @@ async def _end(
     code: str | None,
     result: Mapping[str, Any] | None,
 ) -> bool:
-    document = None if result is None else _document(dict(result), MAX_RESULT_BYTES)
+    document = None if result is None else document_of(dict(result), MAX_RESULT_BYTES)
     if result is not None and document is None:
         raise OperatorRequestError("the result of a request is a JSON object of at most 64 KiB")
-    try:
-        async with conn.transaction():
-            return await _moved(
-                conn,
-                "state = %(state)s, failed_code = %(code)s, result = %(result)s::jsonb, "
-                f"finished_at = {_AT_ONCE} WHERE number = %(number)s AND state = 'running' "
-                "AND performer = %(performer)s",
-                {
-                    "state": "done" if code is None else "failed",
-                    "code": code,
-                    "result": document,
-                    "number": number,
-                    "performer": performer,
-                },
-            )
-    except _NOT_STORED:
-        raise OperatorRequestError("the result of a request cannot be stored") from None
+    return await moved(
+        conn,
+        "state = %(state)s, failed_code = %(code)s, result = %(result)s::jsonb, "
+        f"finished_at = {_AT_ONCE} WHERE number = %(number)s AND state = 'running' "
+        "AND performer = %(performer)s",
+        {
+            "state": "done" if code is None else "failed",
+            "code": code,
+            "result": document,
+            "number": number,
+            "performer": performer,
+        },
+    )
 
 
 async def finish(

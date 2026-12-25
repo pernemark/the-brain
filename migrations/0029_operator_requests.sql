@@ -18,9 +18,10 @@ COMMENT ON COLUMN sources.unconfirmed IS
     'act of a person and never comes back. It has nothing to do with '
     'brain.core.reconcile_calc.unconfirmed, content that a reconcile has not confirmed.';
 
+-- Both functions look names up in pg_catalog alone, so nobody can put another clock before theirs.
 -- (The BEGIN of a function opens a PL/pgSQL block, not a transaction: the runner supplies that.)
 CREATE FUNCTION sources_refuse_unconfirmed() RETURNS trigger
-    LANGUAGE plpgsql AS $$
+    LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
     RAISE EXCEPTION 'the settings of a source do not become unconfirmed again'
         USING ERRCODE = 'integrity_constraint_violation';
@@ -60,7 +61,8 @@ CREATE TABLE operator_requests (
     CONSTRAINT operator_requests_names_check CHECK (
         asked_by ~ '^[a-z][a-z0-9-]{0,31}$'
         AND (decided_by IS NULL OR decided_by ~ '^[a-z][a-z0-9-]{0,31}$')),
-    CONSTRAINT operator_requests_times_check CHECK (expires_at > asked_at),
+    CONSTRAINT operator_requests_times_check CHECK (
+        expires_at > asked_at AND expires_at - asked_at <= interval '24 hours'),
     -- CASE: the length of something that is no array is an error of its own.
     CONSTRAINT operator_requests_steps_check CHECK (
         CASE WHEN jsonb_typeof(steps) = 'array' THEN jsonb_array_length(steps) BETWEEN 1 AND 4
@@ -108,7 +110,7 @@ COMMENT ON COLUMN operator_requests.lease_until IS
     'nobody takes it again.';
 
 CREATE FUNCTION operator_requests_guard() RETURNS trigger
-    LANGUAGE plpgsql AS $$
+    LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
         IF NEW.state IS DISTINCT FROM
@@ -117,6 +119,10 @@ BEGIN
                 NEW.finished_at, NEW.result, NEW.failed_code) > 0
         THEN
             RAISE EXCEPTION 'a new operator request has no decision and no work yet'
+                USING ERRCODE = 'integrity_constraint_violation';
+        END IF;
+        IF NEW.asked_at > clock_timestamp() THEN
+            RAISE EXCEPTION 'an operator request is not asked for in the future'
                 USING ERRCODE = 'integrity_constraint_violation';
         END IF;
         RETURN NEW;
@@ -144,15 +150,20 @@ BEGIN
             USING ERRCODE = 'integrity_constraint_violation';
     END IF;
     IF OLD.state = 'waiting' AND NEW.state IN ('queued', 'rejected') THEN
-        IF NEW.decided_by IS NULL THEN
-            RAISE EXCEPTION 'an operator request is decided by somebody'
+        -- A decision in the future would never be too old.
+        IF NEW.decided_by IS NULL OR NEW.decided_at > clock_timestamp() THEN
+            RAISE EXCEPTION 'an operator request is decided by somebody, and not in the future'
                 USING ERRCODE = 'integrity_constraint_violation';
         END IF;
-        IF NEW.state = 'queued'
-            AND (NEW.decided_by = OLD.asked_by OR clock_timestamp() >= OLD.expires_at)
-        THEN
-            RAISE EXCEPTION 'an operator request is confirmed in time and not by whoever asked'
+        IF NEW.state = 'queued' AND NEW.decided_by = OLD.asked_by THEN
+            RAISE EXCEPTION 'an operator request is not confirmed by whoever asked for it'
                 USING ERRCODE = 'integrity_constraint_violation';
+        END IF;
+        -- With a name: brain.core.operator_requests.confirm takes this one refusal as a no.
+        IF NEW.state = 'queued' AND clock_timestamp() >= OLD.expires_at THEN
+            RAISE EXCEPTION 'an operator request is confirmed in time'
+                USING ERRCODE = 'integrity_constraint_violation',
+                    CONSTRAINT = 'operator_requests_in_time';
         END IF;
     ELSIF (NEW.decided_by, NEW.decided_at) IS DISTINCT FROM (OLD.decided_by, OLD.decided_at) THEN
         RAISE EXCEPTION 'the decision about an operator request does not change'
