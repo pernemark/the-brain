@@ -1415,10 +1415,12 @@ def check_source_secrets(root: Path) -> list[Violation]:
     return found
 
 
-# M13-3 decision 9: only the composition root builds the operator token authenticator.
+# M13-3 decision 9: only the composition root builds the operator token authenticator, for the
+# console's token and for that of the operator MCP server (M13-15 decision 10).
 OPERATOR_TOKEN_MODULE = "brain.core.operator_token"
 OPERATOR_TOKEN_USER = "brain.worker"
-OPERATOR_TOKEN_STRING = re.compile(r"([\w.]*\.)?operator_token(\.[\w.]*)?")
+OPERATOR_TOKEN_NAMES = frozenset({"operator_token", "operator_mcp_token"})
+OPERATOR_TOKEN_STRING = re.compile(r"([\w.]*\.)?operator_(mcp_)?token(\.[\w.]*)?")
 PLATFORM_NAMES_MODULE = "brain.core.secret_binding_policy"
 
 
@@ -1440,7 +1442,8 @@ def check_operator_token(root: Path) -> list[Violation]:
     """``brain.core.operator_token`` is reached only by ``brain.worker`` and itself: nobody else
     imports it or a name in it, reaches it through ``brain.core`` (a ``*`` import, the
     ``operator_token`` attribute or a string naming it), or has a dynamic import without a literal
-    name. The secret's name in ``PLATFORM_SECRET_NAMES`` is the one such string allowed."""
+    name. The same for ``operator_mcp_token``, the name of its second file. The two names in
+    ``PLATFORM_SECRET_NAMES`` are the only such strings allowed."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         module = module_name(root, path)
@@ -1457,17 +1460,17 @@ def check_operator_token(root: Path) -> list[Violation]:
             elif ref.name == "brain.core.*" or under(ref.name, OPERATOR_TOKEN_MODULE):
                 add(ref.line, f"imports {ref.name}")
         for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and node.attr == "operator_token":
-                add(node.lineno, "attribute operator_token")
-            elif isinstance(node, ast.Name) and node.id == "operator_token":
-                add(node.lineno, "name operator_token")
+            if isinstance(node, ast.Attribute) and node.attr in OPERATOR_TOKEN_NAMES:
+                add(node.lineno, f"attribute {node.attr}")
+            elif isinstance(node, ast.Name) and node.id in OPERATOR_TOKEN_NAMES:
+                add(node.lineno, f"name {node.id}")
             elif (
                 isinstance(node, ast.Constant)
                 and isinstance(node.value, str)
                 and id(node) not in allowed
                 and OPERATOR_TOKEN_STRING.fullmatch(node.value)
             ):
-                add(node.lineno, "a string naming operator_token")
+                add(node.lineno, "a string naming an operator token")
     return found
 
 
@@ -2832,7 +2835,8 @@ def check_connector_registry(root: Path) -> list[Violation]:
 
 
 # M10-7: the MCP server is a facade over the read API inside its own process. Its SDK stays in it,
-# and it asks nothing over a network: no HTTP client, the SDK's own included.
+# and it asks nothing over a network: no HTTP client, the SDK's own included. M13-15: the same for
+# the operator MCP server, a facade over the operator app: the modules ``operations/mcp_*.py``.
 MCP_SDK = ("mcp", "mcp_types")
 MCP_SDK_USED = ("mcp.server", "mcp.types")
 MCP_CLIENTS = (
@@ -2844,13 +2848,21 @@ MCP_CLIENTS = (
     "starlette.testclient",
 )
 MCP_ENTRY = ("mcp", "__main__.py")
+OPERATOR_MCP = re.compile(r"mcp_\w+\.py")
+
+
+def is_mcp_module(parts: tuple[str, ...]) -> bool:
+    """A module of one of the two MCP servers, by its path under the root."""
+    operator = len(parts) == 2 and parts[0] == "operations" and OPERATOR_MCP.fullmatch(parts[1])
+    return parts[0] == "mcp" or bool(operator)
 
 
 def check_mcp_sdk(root: Path) -> list[Violation]:
-    """Only ``brain.mcp`` imports the MCP SDK (``mcp``, ``mcp_types``)."""
+    """Only ``brain.mcp`` and ``brain/operations/mcp_*.py`` import the MCP SDK (``mcp``,
+    ``mcp_types``)."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
-        if path.relative_to(root).parts[0] == "mcp":
+        if is_mcp_module(path.relative_to(root).parts):
             continue
         for ref in imports_of(tree, package_of(root, path)):
             if ref.name is not None and any(under(ref.name, name) for name in MCP_SDK):
@@ -2859,14 +2871,15 @@ def check_mcp_sdk(root: Path) -> list[Violation]:
 
 
 def check_mcp_client(root: Path) -> list[Violation]:
-    """``brain.mcp`` opens no connection. It imports none of :data:`MCP_CLIENTS`, uses none of
-    :data:`NETWORK_CALLS`, and takes from the SDK only ``mcp.server`` and ``mcp.types`` (``mcp``
-    itself has the client at its top level). Only its ``__main__`` imports ``uvicorn``. It does NOT
-    catch a client that another library opens inside itself."""
+    """``brain.mcp`` and ``brain/operations/mcp_*.py`` open no connection. They import none of
+    :data:`MCP_CLIENTS`, use none of :data:`NETWORK_CALLS`, and take from the SDK only
+    ``mcp.server`` and ``mcp.types`` (``mcp`` itself has the client at its top level). Only the
+    ``__main__`` of ``brain.mcp`` imports ``uvicorn``. It does NOT catch a client that another
+    library opens inside itself."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         parts = path.relative_to(root).parts
-        if parts[0] != "mcp":
+        if not is_mcp_module(parts):
             continue
         for ref in imports_of(tree, package_of(root, path)):
             if ref.name is None:
@@ -2882,6 +2895,45 @@ def check_mcp_client(root: Path) -> list[Violation]:
                 found.append(Violation(shown, ref.line, "mcp-client", f"imports {ref.name}"))
         for line, name in network_calls(tree):
             found.append(Violation(shown, line, "mcp-client", f"uses {name}"))
+    return found
+
+
+# M13-15 decision 3: the key of the scope that says through which door a request to the operator app
+# came. Whoever else could write it could open the door of the other token.
+OPERATOR_DOOR_MODULE = "brain.core.asgi_call"
+OPERATOR_DOOR_USERS = (OPERATOR_DOOR_MODULE, "brain.operations")
+OPERATOR_DOOR_NAME = "OPERATOR_DOOR"
+OPERATOR_DOOR_KEY = "brain.core.asgi_call.operator_door"
+
+
+def check_operator_door(root: Path) -> list[Violation]:
+    """``OPERATOR_DOOR`` of ``brain.core.asgi_call`` is named there and in ``brain.operations``
+    only: nobody else imports it (a ``*`` import included), reaches it as an attribute, a name or a
+    string, writes the key itself in a text, or gives a call the keyword ``door``."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if any(under(module_name(root, path), user) for user in OPERATOR_DOOR_USERS):
+            continue
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "operator-door", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name in {f"{OPERATOR_DOOR_MODULE}.{name}" for name in (OPERATOR_DOOR_NAME, "*")}:
+                add(ref.line, f"imports {ref.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == OPERATOR_DOOR_NAME:
+                add(node.lineno, f"attribute {OPERATOR_DOOR_NAME}")
+            elif isinstance(node, ast.Name) and node.id == OPERATOR_DOOR_NAME:
+                add(node.lineno, f"name {OPERATOR_DOOR_NAME}")
+            elif isinstance(node, ast.keyword) and node.arg == "door":
+                add(node.value.lineno, "the keyword door")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and (OPERATOR_DOOR_KEY in node.value or node.value == OPERATOR_DOOR_NAME)
+            ):
+                add(node.lineno, "a string naming the door")
     return found
 
 
@@ -2906,6 +2958,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "secret-bindings-write": check_secret_bindings,
     "source-secrets-write": check_source_secrets,
     "operator-token": check_operator_token,
+    "operator-door": check_operator_door,
     "source-overview": check_source_overview,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
@@ -3495,6 +3548,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "config.py": "from brain.core.engine import Engine\n",
             "mcp/f.py": "from brain.testing import fake_fetch\nimport httpx\n",
             "api/sdk.py": "import mcp.server\n",
+            "api/door.py": "from brain.core.asgi_call import OPERATOR_DOOR\n",
             "extraction/document.py": "import logging\n",
             "references/m.py": "import os\n",
             "core/x.py": "import xml.etree.ElementTree\n",
@@ -4966,10 +5020,13 @@ def test_operator_token_rule_allows_the_composition_root(tmp_path: Path, source:
     assert check_operator_token(root) == []
 
 
-def test_operator_token_rule_allows_the_module_and_the_secret_name_only(tmp_path: Path) -> None:
-    names = 'PLATFORM_SECRET_NAMES: frozenset[str] = frozenset({"operator_token"})\n'
+@pytest.mark.parametrize("name", ["operator_token", "operator_mcp_token"])
+def test_operator_token_rule_allows_the_module_and_the_secret_name_only(
+    tmp_path: Path, name: str
+) -> None:
+    names = f'PLATFORM_SECRET_NAMES: frozenset[str] = frozenset({{"{name}"}})\n'
     files = {
-        "core/operator_token.py": 'OPERATOR_TOKEN_SECRET = "operator_token"\n',
+        "core/operator_token.py": f'A_SECRET = "{name}"\n',
         "core/secret_binding_policy.py": names,
         "operations/app.py": '"""The operator_token file is read by the caller."""\n',
     }
@@ -4981,10 +5038,12 @@ def test_operator_token_rule_allows_the_module_and_the_secret_name_only(tmp_path
     root = build_tree(
         bad,
         {
-            "core/secret_binding_policy.py": names + 'x = getattr(core, "operator_token")\n',
+            "core/secret_binding_policy.py": names + f'x = getattr(core, "{name}")\n',
             "core/other_policy.py": names,
             "core/operator_token2.py": "from brain.core.operator_token import OPERATOR_NAME\n",
             "worker_x/a.py": "from brain.core.operator_token import OPERATOR_NAME\n",
+            "operations/a.py": f"x = settings.{name}\n",
+            "operations/b.py": f"x = {name}\n",
         },
     )
     assert {(v.path, v.line) for v in check_operator_token(root)} == {
@@ -4992,7 +5051,44 @@ def test_operator_token_rule_allows_the_module_and_the_secret_name_only(tmp_path
         ("brain/core/other_policy.py", 1),
         ("brain/core/operator_token2.py", 1),
         ("brain/worker_x/a.py", 1),
+        ("brain/operations/a.py", 1),
+        ("brain/operations/b.py", 1),
     }
+
+
+# --- M13-15: the door of a request to the operator app --------------------------------------------
+
+DOOR_BAD = {
+    "import": "from brain.core.asgi_call import OPERATOR_DOOR\n",
+    "import as": "from brain.core.asgi_call import OPERATOR_DOOR as D\n",
+    "star": "from brain.core.asgi_call import *\n",
+    "relative": "from ..core.asgi_call import OPERATOR_DOOR\n",
+    "attribute": "from brain.core import asgi_call\nscope[asgi_call.OPERATOR_DOOR] = 'mcp'\n",
+    "getattr": "from brain.core import asgi_call\nk = getattr(asgi_call, 'OPERATOR_DOOR')\n",
+    "the key": "scope['brain.core.asgi_call.operator_door'] = 'mcp'\n",
+    "the key in a longer text": "k = f'{x}brain.core.asgi_call.operator_door'\n",
+    "the keyword": "answer = request(app, 'GET', '/', (), [], None, door='mcp')\n",
+    "partial": "import functools\nask = functools.partial(request, door='mcp')\n",
+    "in a function": "def f() -> None:\n    from brain.core.asgi_call import OPERATOR_DOOR\n",
+}
+
+
+@pytest.mark.parametrize("source", DOOR_BAD.values(), ids=DOOR_BAD.keys())
+def test_operator_door_rule_fails_on(tmp_path: Path, source: str) -> None:
+    files = {f"{package}/x.py": source for package in ("api", "core", "mcp", "testing", "worker")}
+    allowed = {"operations/x.py": source, "core/asgi_call.py": source}
+    found = check_operator_door(build_tree(tmp_path, {**files, **allowed}))
+    assert {v.path for v in found} == {f"brain/{name}" for name in files}
+    assert {v.rule for v in found} == {"operator-door"}
+
+
+def test_operator_door_rule_allows_the_call_without_a_door(tmp_path: Path) -> None:
+    files = {
+        "mcp/server.py": "from brain.core.asgi_call import get, request, values\n",
+        "worker/console.py": "from brain.operations import operator_door\n",
+        "api/x.py": "def f(door: str) -> str:\n    return door\n",
+    }
+    assert check_operator_door(build_tree(tmp_path, files)) == []
 
 
 PLATFORM_BAD = {
@@ -5289,8 +5385,17 @@ def test_adr_amendment_names_every_rule_and_every_new_constant() -> None:
     ],
 )
 def test_mcp_sdk_rule_fails_on(tmp_path: Path, source: str) -> None:
-    root = build_tree(tmp_path, {"api/x.py": source, "testing/x.py": source})
-    assert [v.path for v in check_mcp_sdk(root)] == ["brain/api/x.py", "brain/testing/x.py"]
+    refused = [
+        "api/x.py",
+        "operations/app.py",
+        "operations/mcp.py",
+        "operations/operator_mcp_x.py",
+        "operations/sub/mcp_x.py",
+        "testing/x.py",
+        "worker/mcp_x.py",
+    ]
+    root = build_tree(tmp_path, dict.fromkeys(refused, source))
+    assert {v.path for v in check_mcp_sdk(root)} == {f"brain/{name}" for name in refused}
 
 
 def test_mcp_sdk_rule_allows_the_server_and_names_that_only_look_alike(tmp_path: Path) -> None:
@@ -5299,6 +5404,8 @@ def test_mcp_sdk_rule_allows_the_server_and_names_that_only_look_alike(tmp_path:
         {
             "mcp/server.py": "from mcp.server.lowlevel import Server\nfrom mcp.types import Tool\n",
             "mcp/__main__.py": "import uvicorn\nfrom brain.mcp import server\n",
+            "operations/mcp_server.py": "from mcp.server.lowlevel import Server\n",
+            "operations/mcp_texts.py": "from mcp.types import Tool\n",
             "api/x.py": "import mcpx\nfrom brain import mcp\nimport brain.mcp.server\n",
         },
     )
@@ -5331,8 +5438,12 @@ def test_mcp_sdk_rule_allows_the_server_and_names_that_only_look_alike(tmp_path:
     ],
 )
 def test_mcp_client_rule_fails_on(tmp_path: Path, source: str) -> None:
-    root = build_tree(tmp_path, {"mcp/x.py": source, "api/x.py": source})
-    assert {v.path for v in check_mcp_client(root)} == {"brain/mcp/x.py"}
+    names = ("mcp/x.py", "operations/mcp_x.py", "api/x.py", "operations/app.py")
+    root = build_tree(tmp_path, dict.fromkeys(names, source))
+    assert {v.path for v in check_mcp_client(root)} == {
+        "brain/mcp/x.py",
+        "brain/operations/mcp_x.py",
+    }
 
 
 # --- M09-1 criterion 3: the fakes ---------------------------------------------------------------

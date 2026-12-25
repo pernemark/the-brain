@@ -32,7 +32,7 @@ cut short by a trap rule or a budget is visible: ``complete`` is false once an o
 from __future__ import annotations
 
 from collections import Counter, deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from types import MappingProxyType
 
 from brain.connectors.web.config_policy import CrawlConfig
@@ -98,6 +98,7 @@ class Frontier:
         self._config = config
         self._admit = admit
         self._queue: deque[tuple[WebUrl, int]] = deque()
+        self._waiting: set[str] = set()
         self._admitted: dict[str, int] = {}
         self._aliases: dict[str, int] = {}
         self._variants: Counter[tuple[str, str, int, str]] = Counter()
@@ -164,11 +165,24 @@ class Frontier:
         self._admitted[url.text] = depth
         self._variants[self._variant_key(url)] += 1
         self._queue.append((url, depth))
+        self._waiting.add(url.text)
         return None
 
     def pop(self) -> tuple[WebUrl, int] | None:
         """The next admitted URL and its depth (first in, first out), or ``None`` when empty."""
-        return self._queue.popleft() if self._queue else None
+        if not self._queue:
+            return None
+        popped = self._queue.popleft()
+        self._waiting.discard(popped[0].text)
+        return popped
+
+    def waiting(self) -> Iterator[str]:
+        """The texts of the URLs still to be popped, in that order."""
+        return (url.text for url, _ in self._queue)
+
+    def waits(self, url: WebUrl) -> bool:
+        """Whether ``url`` is still to be popped."""
+        return url.text in self._waiting
 
     def redirected(self, requested: WebUrl, final: WebUrl) -> str | None:
         """Record that ``requested`` led to ``final``: ``requested`` becomes an alias (not an item)

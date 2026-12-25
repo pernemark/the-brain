@@ -15,6 +15,8 @@ With ``use_known`` (off by default) the connector uses ``source.known`` (M04-15)
 reports ``deleted`` for a live known item the backend no longer holds (the sweep's finding is
 logged, so a replay reports it again), and ``permissions`` of a ref without a path resolves the path
 through the view.
+
+:class:`GroupedFakeConnector` also has the optional ``permissions_of`` (``docs/work/M12-72.md``).
 """
 
 from __future__ import annotations
@@ -32,6 +34,8 @@ from brain.core.connector_api import (
     DiscoveredCollection,
     DiscoveredItem,
     Discovery,
+    EvidenceAnswer,
+    EvidenceBatch,
     FetchedItem,
     Fetcher,
     ItemDenied,
@@ -60,6 +64,7 @@ __all__ = [
     "FakeConnector",
     "FakeEvent",
     "FakeItem",
+    "GroupedFakeConnector",
     "make_source",
     "revision_of",
 ]
@@ -207,6 +212,30 @@ class FakeConnector:
         if item_ref.external_id in self.backend.unknown:
             raise PermissionUnknown("the item's permissions cannot be read")
         return PermissionEvidence(item.principals, self.clock())
+
+
+class GroupedFakeConnector(FakeConnector):
+    """The fake with ``permissions_of``: what its own ``permissions`` gives for each item, in the
+    order asked, up to a rate limit. A subclass that overrides ``permissions`` changes both."""
+
+    async def permissions_of(self, source: Source, refs: tuple[ItemRef, ...]) -> EvidenceBatch:
+        answers: list[EvidenceAnswer] = []
+        for ref in refs:
+            try:
+                evidence = await self.permissions(source, ref)
+            except RateLimited as limit:
+                if not answers:
+                    raise
+                return EvidenceBatch(answers, limit)
+            except PermissionUnknown:
+                answers.append(EvidenceAnswer(ref.external_id, outcome="unknown"))
+            except ItemGone:
+                answers.append(EvidenceAnswer(ref.external_id, outcome="gone"))
+            except ConnectorError:
+                answers.append(EvidenceAnswer(ref.external_id, outcome="failed"))
+            else:
+                answers.append(EvidenceAnswer(ref.external_id, evidence))
+        return EvidenceBatch(answers)
 
 
 def make_source(

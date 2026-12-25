@@ -4,8 +4,10 @@
 it may (``listing_policy``), then the URLs a budget cut kept from the pass (decision 7). After a
 transient failure it raises ``CrawlIncomplete``. A ``Discovery`` is ``partial`` when the pass was
 not complete (``report_calc``; M04-22); then the known pages that the pass did not reach are asked
-too (``known_pages``; M12-53). ``step`` is one step of a pass, for ``changes`` too, and ``over``
-is what is said once at the end of a pass.
+too (``known_pages``; M12-53). It is ``partial`` as well when the source is full and a new page was
+left out (``room``; M12-68), but that says nothing about the pages the source holds: no known page
+is asked for it, and one that a complete pass did not find is gone. ``step`` is one step of a pass,
+for ``changes`` too, and ``over`` is what is said once at the end of a pass.
 """
 
 from __future__ import annotations
@@ -36,11 +38,16 @@ async def step(crawl: Pass, observed: Observations) -> PageOutcome | None:
 def over(source: connector_api.Source, crawl: Pass) -> None:
     """The pass, with what followed it, is over. One warning when a robots.txt was past the bound
     (``site_rules``): that lasts, and the site answers it with 200, so the operator is told. It
-    names the source and the number of origins, no address."""
-    count = crawl.site.rules.over_bound
-    if count:
-        fields = {"source_id": str(source.id), "count": count}
-        logger.warning("web robots rules over the bound", extra={"fields": fields})
+    names the source and the number of origins, no address. One in the same way when the source is
+    full (``room``), with the number of new pages that were left out."""
+    said = {
+        "web robots rules over the bound": crawl.site.rules.over_bound,
+        "web source is full": crawl.room.left_out,
+    }
+    for message, count in said.items():
+        if count:
+            fields = {"source_id": str(source.id), "count": count}
+            logger.warning(message, extra={"fields": fields})
 
 
 async def discover(
@@ -78,4 +85,4 @@ async def discover(
     items = [*listing.values(), *uncrawled.values()]
     origins = dict.fromkeys(item.collection_id for item in items if item.collection_id is not None)
     collections = [connector_api.DiscoveredCollection(origin, origin) for origin in origins]
-    return connector_api.Discovery(collections, items, partial=not report.complete)
+    return connector_api.Discovery(collections, items, partial=crawl.partial)

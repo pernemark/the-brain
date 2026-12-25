@@ -81,6 +81,11 @@ Rules:
   item raises ``RateLimited``; with it off, the same connector instance answers all four again, as
   another connector did just before the limit. A connector whose source has such a limit must give
   the pair.
+- ``evidence-together``: only for a connector with the optional ``permissions_of``
+  (``brain.testing.connector_contract_group``). After each step, all items reported so far, asked
+  together in three orders, have the answers they have one by one; with ``rate_limit`` on, the
+  answers given beside the limit are those too. Its scenario needs a step with two items of
+  different principals and one without evidence (rule ``scenario``).
 - ``vacuous``: a run that reported changes fetched at least one item and checked at least one
   piece of evidence.
 """
@@ -94,6 +99,7 @@ from brain.core.connector_api import Change, Checkpoint, Connector, KnownItems, 
 from brain.testing import connector_contract_discovery as discovery_rules
 from brain.testing import connector_contract_limit as limit_rules
 from brain.testing.connector_contract_checks import Checks, ContractFailure, declared
+from brain.testing.connector_contract_group import GroupRule
 from brain.testing.connector_contract_known import KitView
 from brain.testing.connector_contract_limit import LimitSwitch, maybe_await
 from brain.testing.connector_contract_replay import (
@@ -162,6 +168,7 @@ class ContractReport:
     left_deleted: int  # items whose last reported change is ``deleted`` at the end of the run
     too_large: int  # ``ItemTooLarge`` answers seen where the step lists the id in ``too_large``
     rate_limited: int = 0  # ``RateLimited`` answers: 4 with ``Scenario.rate_limit``, else 0
+    together: int = 0  # answers of ``permissions_of`` compared with those of the single call
 
 
 async def _drain(
@@ -224,6 +231,7 @@ async def run_contract(
     source = replace(scenario.source, known=KnownItems(scenario.source.id, view))
     namespaces = declared(make_connector())
     checks = Checks(source, namespaces, _named(scenario), view)
+    group = GroupRule(checks, make_connector)
     checkpoint: Checkpoint | None = None
     total = 0
     kinds: set[str] = set()
@@ -244,6 +252,7 @@ async def run_contract(
             await checks.item(connector, step, change)
         for external_id in sorted((set(step.principals) | step.unknown) - set(last)):
             await checks.stated(connector, step, external_id)
+        await group.step(step)
     final = scenario.steps[-1]
     discovered = await discovery_rules.discovery(checks, make_connector(), final)
     replay = check_replay_present if scenario.snapshot else check_replay_earlier
@@ -257,6 +266,7 @@ async def run_contract(
         limited = await limit_rules.check_limit(
             checks, make_connector, scenario.rate_limit, checkpoint
         )
+    await group.end(scenario.rate_limit, final)
     return ContractReport(
         steps=len(scenario.steps),
         changes=total,
@@ -268,4 +278,5 @@ async def run_contract(
         left_deleted=checks.left_deleted(),
         too_large=checks.too_large,
         rate_limited=limited,
+        together=group.answers,
     )

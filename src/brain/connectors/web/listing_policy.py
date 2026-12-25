@@ -11,7 +11,8 @@ after a deletion is restored.
 ``listing_of(outcome)``: an ``item`` is ``available`` with its revision, ``too_large`` and
 ``refused`` are ``skipped`` (``too_large`` under the marker revision, ``fetch_refused`` without
 one), and deletion outcomes are not listed (decision 6). ``uncrawled(url, reason)`` lists a URL cut
-by a budget ``skipped`` without a revision (decision 7). Every id, path, key, collection and
+by a budget ``skipped`` without a revision (decision 7). A ``silent`` outcome gives neither a
+change nor a listing. Every id, path, key, collection and
 revision comes from ``identity_policy`` or a fixed marker.
 """
 
@@ -27,6 +28,8 @@ from brain.core import connector_api
 
 def change_of(outcome: PageOutcome, epoch: int) -> connector_api.Change | None:
     """The change of one step of pass ``epoch``, or ``None``."""
+    if outcome.silent:
+        return None
     url = outcome.url
     external_id = identity_policy.external_id(url)
     if outcome.kind in DELETIONS:
@@ -59,6 +62,8 @@ def _listed(
 
 def listing_of(outcome: PageOutcome) -> connector_api.DiscoveredItem | None:
     """How ``discover`` lists one step, or ``None`` when it does not."""
+    if outcome.silent:
+        return None
     if outcome.kind == "item" and outcome.revision is not None:
         return _listed(outcome.url, "available", outcome.revision, None)
     if outcome.kind == "too_large":

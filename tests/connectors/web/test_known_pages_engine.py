@@ -234,11 +234,12 @@ async def test_the_child_of_a_page_that_is_gone_goes(start: Start, parent: Page)
         assert await e.live() == {"/", "/b"}
 
 
-@pytest.mark.parametrize("good_reads", [0, 1])
+@pytest.mark.parametrize("good_reads", [0, 1, 4, 5])
 async def test_a_view_that_cannot_answer_deletes_nothing(
     start: Start, monkeypatch: pytest.MonkeyPatch, good_reads: int
 ) -> None:
-    """Criterion 9: also when it fails at its second page."""
+    """Criterion 9: also when it fails at its second page. The first four reads are those at the
+    start of the pass (M12-68)."""
     whole = known_reads.live_after
     reads = 0
 

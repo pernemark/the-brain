@@ -1,0 +1,222 @@
+"""The operator MCP server in the console's process (``docs/work/M13-15.md`` criteria 1, 3, 5 and
+9): real processes, sockets, token files and database, and the SDK's own client in both protocol
+modes. Synthetic data only."""
+
+from __future__ import annotations
+
+import json
+import secrets
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+import httpx2
+import psycopg
+import pytest
+from mcp.client.streamable_http import streamable_http_client
+
+from mcp import Client
+from tests.mcp.support import LEGACY, MODERN, MODES, message, protocol_headers
+from tests.worker.console_process import API, REPO, ConsoleProcess, Site, started, until
+
+UNAUTHORIZED = {"detail": "invalid_credentials"}
+TOOLS = ["list_sources", "get_source", "get_metrics"]
+
+
+@pytest.fixture
+def site(own_database_url: str, tmp_path: Path) -> Site:
+    """The console with both token files and both identities."""
+    found = Site(own_database_url, tmp_path)
+    found.fields["operator_identities"] = '["operator", "operator-mcp"]'
+    found.identity()
+    found.identity("operator-mcp")
+    return found
+
+
+@pytest.fixture
+def token(site: Site) -> str:
+    made = "canary-mcp-token-" + secrets.token_hex(24)
+    site.write_token(made, "operator_mcp_token")
+    return made
+
+
+def ask(
+    process: ConsoleProcess, token: str, method: str, params: Any = None, mode: str = MODERN
+) -> httpx.Response:
+    headers = dict(protocol_headers(method, (params or {}).get("name"), mode))
+    headers["Authorization"] = f"Bearer {token}"
+    return process.send("POST", "/mcp", message(method, params, mode), headers=headers)
+
+
+# --- criterion 1: the SDK's own client ------------------------------------------------------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("client_mode", "version"), [("auto", MODERN), ("legacy", LEGACY)], ids=["modern", "legacy"]
+)
+async def test_the_sdks_client_operates(
+    site: Site, token: str, client_mode: Any, version: str
+) -> None:
+    with started(site) as process:
+        for number in range(3):
+            process.add({"note": "canary-note", "n": number}, name=f"canary-{number}")
+        listed = process.send("GET", API).json()["sources"]
+        headers = {"Authorization": f"Bearer {token}"}
+        url = f"http://127.0.0.1:{site.port}/mcp"
+        async with (
+            httpx2.AsyncClient(headers=headers) as wire,
+            Client(streamable_http_client(url, http_client=wire), mode=client_mode) as mcp,
+        ):
+            assert mcp.protocol_version == version
+            assert mcp.server_info is not None
+            assert mcp.server_info.name == "the-brain-operator"
+            assert "Never put a password" in (mcp.instructions or "")
+            assert [tool.name for tool in (await mcp.list_tools()).tools] == TOOLS
+
+            async def call(name: str, **arguments: Any) -> str:
+                result = await mcp.call_tool(name, arguments)
+                (content,) = result.content
+                assert content.type == "text"
+                assert not result.is_error, content.text
+                return content.text
+
+            page = json.loads(await call("list_sources", limit=2))
+            names = [each["name"] for each in page["sources"]]
+            page = json.loads(await call("list_sources", limit=2, after=page["next"]))
+            names += [each["name"] for each in page["sources"]]
+            assert page["next"] is None
+            assert names == [each["name"] for each in listed] == [f"canary-{n}" for n in range(3)]
+            for each in listed:
+                direct = process.send("GET", f"{API}/{each['id']}").json()
+                shown = json.loads(await call("get_source", source=each["id"]))
+                assert shown["source"] == direct["source"]
+            assert (await call("get_metrics", names=["brain_sources"])).startswith("# HELP brain_s")
+        process.stop(signal.SIGTERM)
+        assert process.ended()[0] == 0
+
+
+# --- criterion 3: the files -----------------------------------------------------------------------
+
+
+def test_each_file_opens_its_own_door_and_the_same_token_opens_one(site: Site, token: str) -> None:
+    call = {"name": "list_sources", "arguments": {}}
+    with started(site) as process:
+        assert ask(process, token, "tools/call", call).status_code == 200
+        for method, params in (("tools/list", {}), ("tools/call", call)):
+            response = ask(process, site.token, method, params)
+            assert (response.status_code, response.json()) == (401, UNAUTHORIZED)
+        response = process.send("GET", API, headers={"Authorization": f"Bearer {token}"})
+        assert (response.status_code, response.json()) == (401, UNAUTHORIZED)
+
+        site.write_token(site.token, "operator_mcp_token")  # no restart
+        for shown in (token, site.token):
+            assert ask(process, shown, "tools/list").status_code == 401
+        assert process.send("GET", API).status_code == 200
+        warned = [each for each in process.records() if each["msg"] == "operator token not usable"]
+        assert [(each["file"], each["reason"]) for each in warned] == [
+            ("operator_mcp_token", "same_as_operator")
+        ]
+
+
+# --- criterion 5: off by default ------------------------------------------------------------------
+
+
+def test_the_console_without_the_token_file_is_as_before(site: Site) -> None:
+    with started(site) as process:
+        assert process.send("GET", "/").status_code == 200
+        source = process.add({})
+        assert [each["id"] for each in process.send("GET", API).json()["sources"]] == [source["id"]]
+        assert ask(process, "x" * 40, "tools/list").status_code == 401
+        assert ask(process, site.token, "tools/list").status_code == 401
+
+
+def imported(site: Site, module: str) -> set[str]:
+    """What the process of ``module`` has imported once it has answered ``POST /mcp``."""
+    expected = 404 if module == "brain.operations" else 401
+    child = subprocess.Popen(
+        [sys.executable, "-X", "importtime", "-m", module],
+        cwd=REPO,
+        env=site.env(),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    lines: list[str] = []
+
+    def read() -> None:
+        assert child.stderr is not None
+        with child.stderr as stream:
+            lines.extend(stream)
+
+    def answered() -> list[int]:
+        try:
+            url = f"http://127.0.0.1:{site.port}/mcp"
+            return [httpx.post(url, json={}, trust_env=False).status_code]
+        except httpx.TransportError:
+            return []
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    try:
+        assert until(answered) == [expected]
+    finally:
+        child.kill()
+        child.wait(30)
+        reader.join(30)
+    return {line.rpartition("|")[2].strip() for line in lines if line.startswith("import time:")}
+
+
+def test_the_operator_listener_without_a_console_has_no_endpoint_and_no_sdk(site: Site) -> None:
+    without = imported(site, "brain.operations")
+    assert "brain.operations.app" in without
+    assert not [name for name in without if name.split(".")[0] in ("mcp", "mcp_types")]
+    assert "brain.operations.mcp_server" not in without
+    assert "mcp.server.lowlevel" in imported(site, "brain.worker.console")
+
+
+# --- criterion 9: the end with a call under way ---------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", MODES, ids=["modern", "legacy"])
+def test_a_call_under_way_does_not_keep_the_process(site: Site, token: str, mode: str) -> None:
+    """The query waits for a lock that nobody gives back; the process ends in its own time, as with
+    a request of the page (``docs/work/M13-7.md`` decision 9)."""
+    site.fields["operator_timeout_seconds"] = 120
+    call = {"name": "list_sources", "arguments": {}}
+    with (
+        started(site) as process,
+        psycopg.connect(site.url) as other,
+        psycopg.connect(site.url, autocommit=True) as seeing,
+    ):
+        other.execute("LOCK TABLE sources IN ACCESS EXCLUSIVE MODE")
+
+        def waiting() -> bool:
+            row = seeing.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                " AND datname = current_database()"
+            ).fetchone()
+            return row is not None and row[0] == 1
+
+        answer = process.pool.submit(_or_error, process, token, call, mode)
+        until(waiting)
+        begun = time.monotonic()
+        process.stop(signal.SIGTERM)
+        code, _ = process.ended()
+        assert (code, time.monotonic() - begun < 10) == (0, True), process.shown()
+        assert process.last()["msg"] == "console_stopped"
+        assert answer.result(20) in (None, 500, 503, 200)
+        noted = [each["outcome"] for each in process.records() if each["msg"] == "tool call"]
+        assert noted == ["cancelled"]
+
+
+def _or_error(process: ConsoleProcess, token: str, call: Any, mode: str) -> int | None:
+    try:
+        return ask(process, token, "tools/call", call, mode).status_code
+    except httpx.TransportError:
+        return None

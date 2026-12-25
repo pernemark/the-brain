@@ -61,10 +61,10 @@ class Site:
         self.token = "canary-token-" + secrets.token_hex(24)
         self.write_token(self.token)
 
-    def write_token(self, token: str) -> None:
+    def write_token(self, token: str, name: str = "operator_token") -> None:
         staged = self.secrets / "staged"
         staged.write_text(token + "\n")
-        staged.replace(self.secrets / "operator_token")
+        staged.replace(self.secrets / name)
 
     def env(self) -> dict[str, str]:
         kept = {key: value for key, value in os.environ.items() if not key.startswith("BRAIN_")}
@@ -79,8 +79,8 @@ class Site:
             cursor = conn.execute(query.encode(), params)
             return [] if cursor.description is None else [tuple(r) for r in cursor.fetchall()]
 
-    def identity(self) -> None:
-        self.sql("INSERT INTO service_identities (name) VALUES ('operator')")
+    def identity(self, name: str = "operator") -> None:
+        self.sql("INSERT INTO service_identities (name) VALUES (%s)", name)
 
     def command(self, module: str, *argv: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(

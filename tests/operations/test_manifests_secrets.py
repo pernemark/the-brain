@@ -35,7 +35,7 @@ READS = {
     "api": {OWN, *STORE, "search_password"},
     "mcp": {OWN, *STORE, "search_password"},
     "worker": {OWN, *STORE, "search_password"},
-    "console": {OWN, "operator_token"},
+    "console": {OWN, "operator_token", "operator_mcp_token"},
     "metrics": {OWN},
     "purge": {OWN, *STORE, "search_password"},
     "content-check": {OWN, *STORE},
@@ -81,6 +81,20 @@ def test_each_process_mounts_what_the_table_says(name: str) -> None:
             assert "secret" not in volume, component  # one projected volume, keys named
             if volume["name"] == "secrets":
                 assert volume["projected"]["defaultMode"] == 0o440, component
+
+
+def test_a_pod_waits_for_every_secret_but_the_optional_ones() -> None:
+    """The table says which; the token of the operator MCP server is one (M13-15 decision 2)."""
+    rows = table(README, "## Secrets")
+    said = {name.split("`")[1] for name, _, _ in rows if name.endswith("(optional)")}
+    found: dict[str, set[bool]] = {}
+    for obj in pods(installed("kubernetes")).values():
+        for volume in pod_spec(obj)["volumes"]:
+            for source in volume.get("projected", {}).get("sources", ()):
+                secret = source["secret"]
+                found.setdefault(secret["name"], set()).add(secret.get("optional", False))
+    assert found == {name.split("`")[1]: {name.split("`")[1] in said} for name, _, _ in rows}
+    assert "brain-operator-mcp-token" in said
 
 
 def test_the_settings_and_the_secrets_agree() -> None:

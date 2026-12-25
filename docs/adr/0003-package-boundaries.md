@@ -133,3 +133,11 @@ The MCP server (`docs/work/M10-7.md`) is a facade over `brain.api` in a process 
 ### 2026-12-24 (M12-50)
 
 The gap report counts items whose permissions could not be read (`docs/work/M12-50.md` decision 3). `source-overview` gets one function: only `brain.core.catalog.gap_counts` and `brain.testing` reach `brain.core.catalog.evidence.count_unreadable` (the unfiltered number of items of a source by collection and evidence status), whether imported, as an attribute or as a string. `brain.operations` does not reach it: it gets the numbers through `gap_counts`. The rule `evidence` does not change.
+
+### 2026-12-24 (M13-15)
+
+The operator MCP server (`docs/work/M13-15.md` decision 10) is a facade over the operator app inside the console's process, in the modules `brain/operations/mcp_*.py`. `mcp-sdk`: they and `brain.mcp` import the MCP SDK, and nobody else, `brain.operations.app` included. `mcp-client` holds for them as for `brain.mcp`: they open no connection, use of the SDK only `mcp.server` and `mcp.types`, and import no `uvicorn`, since the process that serves them is `brain.worker.console`. `brain.operations` still imports nothing from `brain.mcp`: what the two servers share is in `brain.core.asgi_call` and `brain.core.asgi_edge`.
+
+`operator-token` also covers `operator_mcp_token`, the file of the second authenticator of `brain.core.operator_token`: only `brain.worker` reaches it, and the names of both files are strings of `PLATFORM_SECRET_NAMES` and of that module alone.
+
+`operator-door`: a request to the operator app has a door, which decides whose token it takes. It is a key of the ASGI scope that `brain.core.asgi_call` writes into a request made inside the process. Only that module and `brain.operations` name the key `OPERATOR_DOOR`: no other module imports it, reaches it as an attribute, a name or a string, writes the key itself, or gives a call the keyword `door`. The rule reads the text of the code: it catches mistakes, not a hostile author.

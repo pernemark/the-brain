@@ -103,7 +103,8 @@ class PageUnavailable(connector_api.ConnectorError):
 class PageOutcome:
     """One step of a pass: the popped URL, its depth and outcome, when it was observed, and for an
     ``item`` its revision, cleaned title, media type and body (``too_large``: the marker
-    revision)."""
+    revision). ``silent``: the source is full and does not hold the page, so nothing is reported or
+    listed for it (``room``; M12-68). It has no revision and no body then."""
 
     url: WebUrl
     depth: int
@@ -113,6 +114,7 @@ class PageOutcome:
     title: str | None = None
     media_type: str | None = None
     content: bytes | None = field(default=None, repr=False)
+    silent: bool = False
 
     def __post_init__(self) -> None:
         if type(self.url) is not WebUrl or type(self.kind) is not str or self.kind not in OUTCOMES:
