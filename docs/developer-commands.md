@@ -1080,7 +1080,7 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 | `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
 | `not_ready` | The text is not extracted yet, or its stored copy is lost |
 | `unreadable` | No text could be extracted from this file |
-| `too_large` | More than this route loads: the stored extraction is over 2 MiB and has no parts, the place takes in more than 64 parts, or the source text, where that is what is read, is over 1 MiB |
+| `too_large` | More than this route loads: the stored extraction is over 2 MiB and has no parts, it lies in more than 64 parts and a place was asked for, or the source text, where that is what is read, is over 1 MiB |
 | `no_such_range` | Nothing stands at `range`, or `start` is past the end |
 
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
@@ -1096,9 +1096,9 @@ An item that does not exist, that the caller may not see, or that cannot be cite
   200,000 cells are read whole, piece by piece, and at a page or a sheet range.
   - **After an upgrade a source's old results need its next run first,** which makes their parts. Until then one up to 2 MiB is read
     whole, as before, and a larger one is `too_large`. The same holds after the rows of the parts were deleted, until the next run.
-  - **What stays `too_large`:** a result over 24 MiB, which gets no parts; one over 2 MiB that has none yet; a place whose search
-    takes more than 64 parts (tens of thousands of elements with very long sheet names), although the item can be read without
-    `range`; and a source text over 1 MiB: `lines=`, and the whole of a plain text, source code or Markdown file. An HTML page
+  - **What stays `too_large`:** a result over 24 MiB, which gets no parts; one over 2 MiB that has none yet; every place in
+    a document whose anchors lie in more than 64 parts (tens of thousands of elements with very long sheet names), although it can be
+    read without `range`; and a source text over 1 MiB: `lines=`, and the whole of a plain text, source code or Markdown file. An HTML page
     over 1 MiB can so be read whole and by no line.
   - An item that is `too_large` is found by `/search` but not read here. The answer has its citation, so a person can follow the
     link. A set with a lost or damaged part is `not_ready`; "To have a set made again" above is the remedy.
