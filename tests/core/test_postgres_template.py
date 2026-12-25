@@ -10,10 +10,10 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import psycopg
 import pytest
@@ -264,6 +264,77 @@ def test_each_user_has_a_template_of_their_own(own_templates: None) -> None:
                 assert copied == upgraded
         finally:
             postgres.drop_templates()  # the role owns one until now
+            admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(user)))
+
+
+class _Drops(psycopg.Connection[Any]):
+    """An administrator's connection that notes each ``DROP DATABASE``, the name left out, and what
+    became of it; what is in ``then`` is called when the server refuses one."""
+
+    said: ClassVar[list[tuple[str, bool]]]
+    then: ClassVar[list[Callable[[], None]]]
+
+    def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+        text = query if isinstance(query, str) else query.as_string(self)
+        dropping = text.startswith("DROP DATABASE")
+        words = " ".join(word for word in text.split() if not word.startswith('"'))
+        try:
+            done = super().execute(query, *args, **kwargs)
+        except psycopg.errors.InsufficientPrivilege:
+            self.said.append((words, False))
+            for call in self.then:
+                call()
+            raise
+        if dropping:
+            self.said.append((words, True))
+        return done
+
+
+@pytest.fixture
+def drops(monkeypatch: pytest.MonkeyPatch) -> type[_Drops]:
+    monkeypatch.setattr(_Drops, "said", [], raising=False)
+    monkeypatch.setattr(_Drops, "then", [], raising=False)
+    monkeypatch.setattr(
+        postgres, "_admin", lambda url: _Drops.connect(url, autocommit=True, connect_timeout=5)
+    )
+    return _Drops
+
+
+PLAIN, FORCED = "DROP DATABASE IF EXISTS", "DROP DATABASE IF EXISTS WITH (FORCE)"
+
+
+def test_a_template_is_dropped_without_force(own_templates: None, drops: type[_Drops]) -> None:
+    """The server refuses ``FORCE`` to a login that is no superuser while an autovacuum worker is
+    in the template, and it visits a database that takes no connection too. Without ``FORCE`` it
+    ends the worker itself. (With a real worker: by hand, the pull request of M12-91.)"""
+    base = services.database_url()
+    with temporary_database(base):
+        (name,) = _templates()
+    assert drops.said == [(FORCED, True)]
+    postgres.drop_templates()
+    assert drops.said == [(FORCED, True), (PLAIN, True)]
+    assert name not in _databases(base)
+
+
+def test_a_database_is_dropped_when_force_is_refused(
+    own_templates: None, drops: type[_Drops]
+) -> None:
+    """A session of a superuser stands for the worker: the server refuses ``FORCE`` in the same
+    way. It leaves then, as the worker does when the server ends it."""
+    base = services.database_url()
+    user, password = f"t{secrets.token_hex(6)}", secrets.token_hex(16)
+    with psycopg.connect(base, autocommit=True) as admin:
+        login = sql.SQL("CREATE ROLE {} LOGIN CREATEDB PASSWORD {}")
+        admin.execute(login.format(sql.Identifier(user), sql.Literal(password)))
+        try:
+            own = with_user(base, user, password)
+            with temporary_database(own, migrate=False) as url:
+                name = database_name(url)
+                inside = psycopg.connect(with_database(base, name))
+                drops.then.append(inside.close)
+            assert drops.said == [(FORCED, False), (PLAIN, True)]
+            assert name not in _databases(base)
+        finally:
             admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(user)))
 
 

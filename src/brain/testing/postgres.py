@@ -54,9 +54,27 @@ def _admin(base_url: str) -> psycopg.Connection[tuple[object, ...]]:
 
 
 def _drop(base_url: str, name: str) -> None:
+    """Drop a database that a test may still be connected to.
+
+    ``FORCE`` ends its sessions, but the server refuses it to a login that is no superuser while an
+    autovacuum worker is in there. Without it the server ends such a worker itself."""
     drop = sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name))
     with _admin(base_url) as admin:
-        admin.execute(drop)
+        try:
+            admin.execute(drop)
+        except psycopg.errors.InsufficientPrivilege:
+            _drop_unused(admin, name)
+
+
+def _drop_unused(admin: psycopg.Connection[tuple[object, ...]], name: str) -> None:
+    """Drop a database that nobody is connected to, as is every template. The server ends the
+    autovacuum workers in it, for any login, and waits up to five seconds for who is leaving."""
+    admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))
+
+
+def _drop_template(base_url: str, name: str) -> None:
+    with _admin(base_url) as admin:
+        _drop_unused(admin, name)
 
 
 # The templates of this process: what they are for -> (the process that made it, URL, name).
@@ -90,7 +108,7 @@ def _template(base_url: str) -> str:
                     closed = sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS false")
                     admin.execute(closed.format(ident))
             except BaseException:
-                _drop(base_url, name)
+                _drop_template(base_url, name)
                 raise
             _templates[key] = (os.getpid(), base_url, name)
         return _templates[key][2]
@@ -105,7 +123,7 @@ def drop_templates() -> None:
         for key, (pid, base_url, name) in list(_templates.items()):
             if pid == os.getpid():
                 try:
-                    _drop(base_url, name)
+                    _drop_template(base_url, name)
                 except psycopg.Error:
                     print(f"could not drop the template database {name}", file=sys.stderr)
             del _templates[key]
