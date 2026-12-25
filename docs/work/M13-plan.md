@@ -288,7 +288,11 @@ It refuses every call until the owner has chosen how callers sign in ("Caller au
 
 Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not commands. No tool changes them.
 
-**One limit of two tools:** `retire_collection` and `reinstate_collection` need a source whose settings can be read, since a request about a source carries their digest. For one whose settings cannot, the command does it (`python -m brain.operations.retire`; `docs/work/M12-5.md`).
+**Limits of tools,** each with its other way:
+
+- `retire_collection` and `reinstate_collection` need a source whose settings can be read, since a request about a source carries their digest. For one whose settings cannot, the command does it (`python -m brain.operations.retire`; `docs/work/M12-5.md`).
+- **Settings over 64 KiB:** `add_source` and `edit_source` refuse them (M13-17, decision 6; M13-25, decision 2). The console takes up to 256 KiB for a request.
+- **An edit with over 200 changes** cannot be confirmed, since the page would not show all of it (M13-25, decision 3). The person makes it in the form of the source.
 
 **The test that keeps this true** (M13-15): it finds every module under `src/brain` that can be run, every subcommand and option of it, every route of the operator app and of the read API, and every action behind the console's catch-all routes, and looks each up in the table of the code (`operator_tools_policy.py`): a tool, one of the exceptions 1 to 5, or "no action". Something that is in neither the table nor served, or in the table and not served, is red. Until M13-24 a line may say `planned` with its item; M13-24 takes that word out of the code.
 
@@ -458,6 +462,7 @@ M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, e
   - M13-24 at the end.
 - **What was moved for that:** the page's part of M13-28 is M13-31. M13-21 and M13-22 carry out what nobody can ask for yet, so they wait for no page and no tool; the tools stand together in M13-33. The contract's examples and check are M13-32, which M13-19 and M13-29 would both have written.
 - M13-17 can be built after M13-28 and merges only after M13-31: a test of it in Chrome is red until then. Otherwise a client's draft could be switched on by a page that does not say whose settings they are.
+- **M13-21 stays whole.** Its loop could be an item of its own, for which M13-29 and M13-22 would wait less. But M13-29 waits longer for M13-17 anyway, what M13-22 carries out is needed only by M13-33, near the end, and one more item is one more round of three reviews. The lane `core`, where the loop belongs, is taken; `worker` is free, so M13-21 is in it and has the files of the core authorised.
 - **Not split out:** `source_secrets.py` and the time of a stored file, from M13-18. M13-18 does not wait for it, and one move and one small function would cost a security review of their own and hold the lane `core`.
 - Each item has one pull request; the merge gate lets no second one through.
 - `migrations/` is held until a pull request has merged, so M13-16 and M12-75 are built one after the other, M12-75 first.
