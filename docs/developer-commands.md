@@ -329,6 +329,16 @@ leased, as `StartupRefused` with a fixed message and no chained exception (the o
 | 2 | a start-up refusal | `worker_startup_refused` (`code`: `pool_too_small`, `fetch_ca_file`, `connector_registration` or `job_registration`) |
 | 2 | invalid settings (stderr names the keys and fixed messages, never a value) or any argument (a usage line on stderr) | none |
 
+**A stop while PostgreSQL does not answer,** though its host still confirms what is sent (a paused container, a disk that hangs). The worker
+asks for work once a second, and no statement of its queue has a time limit. So a stop that comes later than about a second after the freeze
+ends only when PostgreSQL goes on, and then within a second. Compose kills the worker 10 seconds after the first signal, Kubernetes after 10
+minutes (`deploy/base/worker.yaml`); a second signal ends it after about 14 seconds, with exit code 1. A kill needs no repair by hand:
+
+- A job that was at work stays `running` until its lease ends, a minute after the last heartbeat, and is then run again. It has used one of its
+  attempts.
+- The locks and the open transaction of the killed worker go as soon as PostgreSQL goes on.
+- What an operator asked for is not carried out a second time; it has to be asked for again.
+
 **What an operator asked for** (M13-21; nobody can ask for it before M13-33). Beside its jobs the worker looks every 30 seconds for a queued
 request to reindex a source, or to check or rebuild the index. Its records:
 
@@ -1980,10 +1990,15 @@ uv run python -m brain.operations.purge [--json]
   or another) and ends with 1. A run can also end with 0, and without a failed step, although a sync or a code index job of the source
   lost its session meanwhile: a mirror or a blob of what the run removed can be back, or a shard can still be there, though no search
   gives it. An archive that such a job left in the spool of the code index is replaced by the run itself (M12-78). One that the
-  indexer has just turned into a shard, before Zoekt lists it, the run does not see, and that job can have been lost long before the
-  purge. What makes a removal certain is a further run, after the indexer has worked, that shows `repositories` 0 and `waiting` 0.
-  Such a run removes a mirror or a shard that came back, and the first run more than 24 hours later a blob ("Locks that guard a write
-  outside PostgreSQL"). For a disabled source no code index job runs, so only a purge puts a left-over shard right.
+  indexer has just turned into a shard, before Zoekt lists it, the run does not see, and that job can have been lost long before
+  the purge. What makes a removal certain, in this order: a run; then the indexer has worked and its spool is empty (`docker
+  compose exec zoekt-indexer ls -A /data/spool` lists nothing; on Kubernetes `ls -A /data/spool/requests` in the container
+  `indexer` of the deployment `zoekt`); then a minute passes, so that Zoekt has seen what is there; and only then a further run
+  ends with 0 and shows `repositories` 0 and `waiting` 0. The look into the spool after that run instead of before it proves
+  nothing, and neither do two zeros of a run whose code step was busy or failed, or that has no `BRAIN_ZOEKT_URL` or no spool: it
+  did not look. Each further run removes a mirror or a shard that came back, and the first one more than 24 hours later a blob
+  ("Locks that guard a write outside PostgreSQL"). For a disabled source no code index job runs, so only a purge puts a left-over
+  shard right.
 - **Output.** `name: count` lines on stdout (`due name: count` with `--dry-run`), or one JSON object with `--json`. `waiting` counts
   the repositories that Zoekt still serves until its indexer has worked; the next run should show 0. Each step that did not finish has
   a line `busy: STEP source ID (CLASS)` or `failed: ...`, and the run goes on with the rest. Logs go to stderr. Neither holds a name,
