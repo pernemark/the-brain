@@ -2738,7 +2738,7 @@ depends = ["M12-76", "M13-21", "M13-22", "M13-25"]
 security_critical = true
 title = "feat(operations): the index, the purge and the bucket over MCP"
 
-# Rule (c): the outermost edge of an endpoint, before any token. After M13-34, beside M13-18.
+# Rule (c): the outermost edge of an endpoint, before any token. After M13-34, beside M13-29 and M13-18.
 [[item]]
 key = "M13-36"
 issue = 752

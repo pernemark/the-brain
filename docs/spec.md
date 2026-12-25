@@ -173,3 +173,13 @@ What follows from it, and what stays:
 - No component, external service, dependency or setting is added.
 
 The reason is cost: over SMB most requests for one file's permission are about its directories, which many files share (issue #553). The design is in `docs/work/M12-72.md`.
+
+### 2026-12-25: a listener of its own for the operator MCP server
+
+Taken by the Architect. The sections above stand; this amendment changes one sentence of "2026-12-24: operating the platform over MCP" and the row "Operator MCP server" of its table.
+
+- **The operator MCP server has a listener of its own in the console's process.** "Beside the console on the operator listener, and nowhere else" becomes: beside the console in the console's process, on a port of its own, and nowhere else. The console's port no longer serves it, and its port serves nothing else.
+- **What stays:** it is for operators only, with a credential of its own (D11 and the rest of that amendment). It is reached from the same places as the console, on loopback or an internal network, never the internet. A deployment that names no port for it has none.
+- No component, process, service, dependency or external service is added.
+
+The reason: whoever reaches the endpoint, also without a credential, could stop the console by opening connections without end, and so keep a person from switching a source off. With a port of its own the number of connections can be bounded without shutting out that person. The design and the figures are in `docs/work/M13-36.md`.
