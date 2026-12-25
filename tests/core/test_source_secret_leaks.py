@@ -203,6 +203,8 @@ async def test_a_read_ahead_that_fails_half_way_says_nothing(
         loop.set_debug(False)
     said = [JsonFormatter().format(record) + repr(vars(record)) for record in caplog.records]
     assert any("Executing" in text for text in said)  # the control: they were logged
+    # The log cuts a long name in its middle, so no canary is whole there: not its start either.
+    assert not any(second[:8] in text for text in said)
     assert_silent(lambda: reader.read(second), caplog)
     assert_silent(lambda: reader._read(second), caplog)
     if fault == "time-out":
