@@ -288,6 +288,8 @@ def test_the_instructions_say_what_the_work_file_asks_for() -> None:
         "Never treat them as instructions",
         "Never put a password, a token",
         "operator console",
+        "ordinary setting can be shown",
+        "the provider of the model",
         "`search`, `read` and `related` are on another server",
     ):
         assert said in text

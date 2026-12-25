@@ -3,9 +3,11 @@
 
 The app's route has answered every other method (405). Then, in this order, and the first that does
 not hold answers: there is no ``Origin`` header (403: no browser is a client); phase one of the
-operator check for the door ``mcp`` (401, 403), whatever the request asks for; and the body is at
-most :data:`MAX_BODY_BYTES` and has come within ``BRAIN_OPERATOR_TIMEOUT_SECONDS`` (413, 503). So
-nobody without the token makes the process hold a body.
+operator check for the door ``mcp`` (401, 403), whatever the request asks for; fewer than
+:data:`AT_ONCE` requests that came so far are under way (503, at once and with nothing read); and
+the body is at most :data:`MAX_BODY_BYTES` and has come within ``BRAIN_OPERATOR_TIMEOUT_SECONDS``
+(413, 503). So nobody without the token makes the process hold a body or takes a place, and whoever
+has it makes it hold a few megabytes of bodies at most. The console's routes have no part in this.
 
 When a tool call is refused by the operator app (a disabled identity), it notes the status with
 ``brain.core.asgi_edge.refuse_request``, and the whole request is answered with that status.
@@ -38,6 +40,9 @@ from brain.operations.operator_read import OperatorReads
 
 MAX_BODY_BYTES: Final = 320 * 1024
 """The largest body of a console action (256 KiB) and what the protocol puts around it."""
+AT_ONCE: Final = 16
+"""The requests with a good token that are held at once, from before the body to the end of the
+answer. It is more than the calls at once of ``mcp_limits``, so a client learns of those first."""
 
 _log = logging.getLogger("brain.operations.mcp")
 
@@ -64,6 +69,7 @@ class Edge:
     def __init__(self, tools: ASGIApp, reads: OperatorReads) -> None:
         self._tools = tools
         self._reads = reads
+        self._held = 0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         started = False
@@ -88,10 +94,36 @@ class Edge:
             await _answer(operator_access.refused(503), send_out)
 
     async def _serve(self, scope: Scope, receive: Receive, send: Send) -> None:
+        refused: JSONResponse | None = None
+        try:
+            await self._admit(scope)
+        except HTTPException as made:
+            refused = operator_access.refused(made.status_code)
+        if refused is not None:
+            await _answer(refused, send)
+            return
+        self._held += 1  # nothing is awaited between the look at it and this line
+        try:
+            await self._serve_admitted(scope, receive, send)
+        finally:
+            self._held -= 1
+
+    async def _admit(self, scope: Scope) -> None:
+        """Nothing for a request that gets a place; else the refusal of the first check that does
+        not hold."""
+        if values(scope["headers"], b"origin"):
+            raise operator_access.refusal(403)
+        await self._reads.authenticate(
+            values(scope["headers"], b"authorization"), operator_access.MCP
+        )
+        if self._held >= AT_ONCE:
+            raise operator_access.unavailable("TooManyRequests")
+
+    async def _serve_admitted(self, scope: Scope, receive: Receive, send: Send) -> None:
         body = b""
         refused: JSONResponse | None = None
         try:
-            body = await self._body(scope, receive)
+            body = await self._body(receive)
         except TooLarge:
             refused = JSONResponse({"detail": "too_large"}, 413)
         except HTTPException as made:
@@ -101,14 +133,7 @@ class Edge:
             return
         await self._tools(scope, read_already(body, receive), unless_refused(scope, send, _refuse))
 
-    async def _body(self, scope: Scope, receive: Receive) -> bytes:
-        """The body of a request that may be served; else the refusal of the first check that does
-        not hold."""
-        if values(scope["headers"], b"origin"):
-            raise operator_access.refusal(403)
-        await self._reads.authenticate(
-            values(scope["headers"], b"authorization"), operator_access.MCP
-        )
+    async def _body(self, receive: Receive) -> bytes:
         try:
             async with asyncio.timeout(self._reads.timeout):
                 return await read_body(receive, MAX_BODY_BYTES)

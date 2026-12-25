@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -148,6 +149,53 @@ def test_what_is_served_now() -> None:
     }
     assert {KINDS[name] for name in served_tools()} == {READ}
     assert set(KINDS.values()) == {READ, DIRECT, PERSON}
+
+
+ASKED_FOR = {ACTION + name for name in ("test", "approve", "enable", "credential", "remove")}
+STORES_REQUESTS: frozenset[str] = frozenset()
+"""The lines of the routes that store a request, which such a tool does call. M13-29 adds the first,
+``POST /api/requests``, and the tools of the kind ``person`` get their uses there."""
+
+
+def without_planned(*items: str) -> dict[str, Line]:
+    """The lines of the routes and actions as they are once ``items`` are there; none: all."""
+    return {
+        name: replace(
+            line,
+            uses=tuple(
+                replace(use, planned="") if not items or use.planned in items else use
+                for use in line.uses
+            ),
+        )
+        for name, line in LINES.items()
+        if name.startswith((ROUTE, ACTION))
+    }
+
+
+def test_a_tool_that_stores_a_request_does_not_open_the_route_it_asks_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = served_routes()
+    later = without_planned("M13-18", "M13-25", "M13-29")
+    monkeypatch.setattr(table, "_ROUTES", later)
+    monkeypatch.setattr(table, "LINES", later)
+    assert {"test_source", "set_up_source", "remove_source", "edit_source"} <= served_tools()
+    assert served_routes() == now
+    everything = without_planned()
+    monkeypatch.setattr(table, "_ROUTES", everything)
+    assert served_routes() == now | {
+        ROUTE + "POST /api/sources",
+        *(ACTION + name for name in ("add", "edit", "disable", "sync")),
+    }
+    assert {name for name in LINES if name.startswith(ACTION)} - served_routes() == ASKED_FOR
+
+
+def test_every_tool_with_a_person_says_that_it_asks() -> None:
+    """In the line of each route and action, but for those that store the request."""
+    for name, line in LINES.items():
+        if name.startswith((ROUTE, ACTION)) and name not in STORES_REQUESTS:
+            for use in line.uses:
+                assert use.by_request or KINDS[use.tool] != PERSON, (name, use.tool)
 
 
 def test_the_table_is_read_only() -> None:

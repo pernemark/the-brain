@@ -7,9 +7,12 @@ is no action of an operator. ``tests/operations/test_operator_parity.py`` finds 
 itself and holds them against this table, so what is added later without a line is red. The same
 table as prose, with the reasons, is ``docs/work/M13-plan.md``, "Every command, action and tool".
 
-The table is also the bound of the door ``mcp``: :func:`served_routes` are the only requests that
-the operator app answers there (``brain.operations.operator_door``), and a tool without a kind, or
-without a line, is not served (:func:`served_tools`).
+The table is also the bound of the door ``mcp``: :func:`served_routes` are the only routes and
+actions that the operator app answers there (``brain.operations.operator_door``), and a tool without
+a kind, or without a line, is not served (:func:`served_tools`). The two are not the same: a tool
+can do what a line names without a call to its route, by a request that is stored for a person or
+for the worker (:attr:`Use.by_request`). That opens the route which stores it, on a line of its own,
+and never the one that it asks for.
 
 This module names commands and rights and reaches nothing: it is exempt from the words that
 ``tests/operations/test_operations_sql.py`` refuses, and imports only what that test allows.
@@ -73,11 +76,15 @@ EXCEPTIONS: Final[Mapping[int, str]] = MappingProxyType(
 
 @dataclass(frozen=True)
 class Use:
-    """A tool that does it, with its arguments. ``planned``: the item that brings the tool."""
+    """A tool that does it, with its arguments. ``planned``: the item that brings the tool.
+    ``by_request``, in the line of a route or an action: the tool stores a request for it and never
+    calls that route, which stays closed to tools also when the tool is there. Every tool of the
+    kind ``person`` works so, and a ``direct`` one can (``test_source``)."""
 
     tool: str
     arguments: tuple[str, ...] = ()
     planned: str = ""
+    by_request: bool = False
 
 
 @dataclass(frozen=True)
@@ -103,9 +110,12 @@ def _never(exception: int) -> Line:
 
 _NO_ACTION: Final = Line(no_action=True)
 _SOURCE_FILE: Final = ("name", "connector_type", "settings", "schedule", "reconcile_schedule")
-_EDIT: Final = Line((Use("edit_source", (), "M13-17"), Use("edit_source", (), "M13-25")))
-_TEST: Final = (Use("test_source", (), "M13-29"), Use("set_up_source", ("steps",), "M13-18"))
-_STEP: Final = _planned("M13-18", "set_up_source", "steps")
+_EDIT: Final = Line(
+    (Use("edit_source", (), "M13-17"), Use("edit_source", (), "M13-25", by_request=True))
+)
+_SET_UP: Final = Use("set_up_source", ("steps",), "M13-18", by_request=True)
+_TEST: Final = (Use("test_source", (), "M13-29", by_request=True), _SET_UP)
+_STEP: Final = Line((_SET_UP,))
 _CHANGE: Final = _planned("M13-25", "change_operator")
 _ROLES: Final = "brain.operations.database_roles "
 
@@ -130,7 +140,7 @@ _ROUTES: Final[Mapping[str, Line]] = {
     ACTION + "enable": _STEP,
     ACTION + "disable": _planned("M13-17", "disable_source"),
     ACTION + "sync": _planned("M13-17", "sync_source"),
-    ACTION + "remove": _planned("M13-25", "remove_source"),
+    ACTION + "remove": Line((Use("remove_source", (), "M13-25", by_request=True),)),
     READ_API + "GET /healthz": _NO_ACTION,
     READ_API + "GET /readyz": _NO_ACTION,
 }
@@ -238,15 +248,18 @@ JSON_OPTION: Final = " --json"
 """The option of a command that has no line of its own: every answer over MCP is JSON."""
 
 
-def _served(line: Line) -> set[str]:
-    return {use.tool for use in line.uses if not use.planned and use.tool in KINDS}
+def _served(line: Line) -> list[Use]:
+    return [use for use in line.uses if not use.planned and use.tool in KINDS]
 
 
 def served_tools() -> frozenset[str]:
     """The tools that a line names as there today and that have a kind. No other is served."""
-    return frozenset().union(*(_served(line) for line in LINES.values()))
+    return frozenset(use.tool for line in LINES.values() for use in _served(line))
 
 
 def served_routes() -> frozenset[str]:
-    """The routes and actions that such a tool does: all that the door ``mcp`` answers."""
-    return frozenset(name for name, line in _ROUTES.items() if _served(line))
+    """The routes and actions that such a tool calls: all that the door ``mcp`` answers. What a
+    tool only asks for by a request is not among them."""
+    return frozenset(
+        name for name, line in _ROUTES.items() if any(not use.by_request for use in _served(line))
+    )

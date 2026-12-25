@@ -258,7 +258,8 @@ async def test_an_app_that_raises_or_answers_with_nonsense_is_unavailable(
             [200, json.dumps({"sources": [{"name": CANARY}]}).encode()],
         ):
             assert await server.call("list_sources", mode=mode) == UNAVAILABLE, answer
-        for answer[:] in ([404, b"the route's"], [409, b"the route's"], [422, b"the route's"]):
+        for status in (404, 409, 413, 422):
+            answer[:] = [status, b"the route's"]
             told = await server.call("list_sources", mode=mode)
             assert (told.text, told.error) == ("the route's", True)
     logged = said(caplog)
@@ -397,6 +398,21 @@ async def test_a_refusal_that_is_lost_gives_nothing_of_the_refused_request(
         assert [each.path for each in server.asked] == [LIST]
     assert "RefusalLost" in said(caplog)
     assert CANARY not in said(caplog)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_after_a_refusal_the_text_of_the_tool_holds_nothing_of_the_answer(
+    db_url: str, mode: str, status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision 5: also where the note of the refusal would be lost without a sign."""
+
+    async def inner(*args: Any, **kwargs: Any) -> Any:
+        return Answer(status, [], CANARY.encode())
+
+    monkeypatch.setattr(mcp_server, "request", inner)
+    monkeypatch.setattr(mcp_server, "refuse_request", lambda *args: None)
+    async with serving(db_url) as server:
+        assert await server.call("list_sources", mode=mode) == UNAVAILABLE
 
 
 # --- criterion 10: quiet --------------------------------------------------------------------------

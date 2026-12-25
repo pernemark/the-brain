@@ -27,7 +27,8 @@ Answers: 401 ``invalid_credentials`` (with ``WWW-Authenticate: Bearer``) for eve
 failure, 403 ``forbidden`` for an authenticated caller that is not an operator, 503
 ``unavailable`` for any failure while reading or rendering. Each status has one body and one
 header set, all with ``Cache-Control: no-store``. Refusals are raised outside ``except`` blocks,
-``from None``, and logged with a class name at most, never an exception's text or an identity.
+``from None``, and logged with the door and a class name at most, never an exception's text or an
+identity.
 """
 
 from __future__ import annotations
@@ -92,6 +93,17 @@ def door_of(scope: Scope) -> str:
     return str(scope.get(OPERATOR_DOOR, CONSOLE))
 
 
+def _refuse(status: int, door: str) -> HTTPException:
+    """The fixed ``status`` (401 or 403), logged with the door at which it was refused."""
+    _log.info("operator refused", extra={"fields": {"status": status, "door": door}})
+    return refusal(status)
+
+
+def _door_for(name: str) -> str:
+    """The one door that the operator ``name`` fits."""
+    return MCP if name == MCP_NAME else CONSOLE
+
+
 def unavailable(error: str) -> HTTPException:
     """The fixed 503, logged with the class name of what failed only."""
     _log.warning("operator request unavailable", extra={"fields": {"error": error}})
@@ -142,12 +154,10 @@ async def authenticate_operator(
     token = _token(authorization)
     caller = None if token is None else await _caller(authenticator, token)
     if caller is None:
-        _log.info("operator refused", extra={"fields": {"status": 401}})
-        raise refusal(401) from None
-    fits = door == (MCP if caller.identity == MCP_NAME else CONSOLE)
+        raise _refuse(401, door) from None
+    fits = door == _door_for(caller.identity)
     if caller.kind != SERVICE or caller.identity not in operators or not fits:
-        _log.info("operator refused", extra={"fields": {"status": 403}})
-        raise refusal(403) from None
+        raise _refuse(403, door) from None
     return caller.identity
 
 
@@ -164,6 +174,5 @@ async def confirm_operator(conn: Connection, name: str) -> None:
     except Exception as exc:
         error = type(exc).__name__
     if unknown:
-        _log.info("operator refused", extra={"fields": {"status": 403}})
-        raise refusal(403) from None
+        raise _refuse(403, _door_for(name)) from None
     raise unavailable(error) from None

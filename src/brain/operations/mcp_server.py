@@ -32,7 +32,7 @@ from mcp.types import (
     PaginatedRequestParams,
     TextContent,
 )
-from starlette.routing import Route
+from starlette.routing import Match, Route
 from starlette.types import ASGIApp, Scope
 
 from brain.core.asgi_call import RawHeaders, request
@@ -59,7 +59,7 @@ _log = logging.getLogger("brain.operations.mcp")
 
 def _quiet_sdk() -> None:
     """At ``DEBUG`` the SDK logs a body it cannot parse, with its text, and the method names that
-    a client chose. Its warnings and errors stay (``tests/operations/test_mcp_quiet.py``)."""
+    a client chose. Its warnings and errors stay (``tests/operations/test_mcp_edge.py``)."""
     logging.getLogger("mcp").setLevel(logging.WARNING)
 
 
@@ -134,6 +134,14 @@ class _Tools:
         return UNAVAILABLE, UNAVAILABLE
 
 
+class _Route(Route):
+    """Names itself in the scope, as the framework's own routes do, for the record of a request."""
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        match, found = super().matches(scope)
+        return match, found if match is Match.NONE else {**found, "route": self}
+
+
 class OperatorMcp:
     """The server of one app. Building it opens nothing."""
 
@@ -158,7 +166,7 @@ class OperatorMcp:
             json_cancel_on_disconnect=True,
         )
         # A class instance as the endpoint: the framework gives it the request as an ASGI app.
-        self.route = Route(PATH, Edge(self._transport.handle_request, reads), methods=["POST"])
+        self.route = _Route(PATH, Edge(self._transport.handle_request, reads), methods=["POST"])
 
     def running(self) -> AbstractAsyncContextManager[None]:
         """What the app's lifespan holds open. Once for each app."""

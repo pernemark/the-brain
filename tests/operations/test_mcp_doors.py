@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -21,6 +22,8 @@ from brain.core import operator_token
 from brain.core.asgi_call import OPERATOR_DOOR, request
 from brain.core.operator_token import OPERATOR_MCP_TOKEN_SECRET, OperatorTokenAuthenticator
 from brain.operations import console_body_policy as rules
+from brain.operations import operator_door
+from brain.operations import operator_tools_policy as tools_policy
 from brain.operations.app import create_operator_app
 from brain.operations.console_write_routes import ConsoleWriteRoutes
 from brain.operations.operator_access import MCP_NAME
@@ -37,6 +40,7 @@ from tests.operations.support import (
     AConn,
     operator,
 )
+from tests.operations.test_operator_parity import without_planned
 
 pytestmark = pytest.mark.anyio
 
@@ -235,6 +239,91 @@ async def test_through_this_door_only_what_a_tool_is_for(
         assert server.connections.borrows == borrowed
         assert await bench.everything() == before
         assert bench.files() == files
+
+
+async def test_what_a_tool_only_asks_for_stays_closed_when_the_tool_is_there(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table as it is once no use is ``planned`` any more."""
+    monkeypatch.setattr(tools_policy, "_ROUTES", without_planned())
+    monkeypatch.setattr(operator_door, "_SERVED", tools_policy.served_routes())
+    await identities(bench.conn)
+    source = await bench.ready(on=True)
+    before = await bench.everything()
+    async with serving(bench.url, **bench.changes) as server:
+        reads: list[str] = []
+
+        async def through(action: str, body: bytes) -> int:
+            async def app(scope: Scope, receive: Receive, send: Send) -> None:
+                async def noting() -> Message:
+                    reads.append(action)
+                    return await receive()
+
+                await server.app(scope, noting, send)
+
+            method, path = ACTIONS[action]
+            sent = [(b"authorization", f"Bearer {server.token()}".encode())]
+            where = LIST + path.format(id=source["id"])
+            made = await request(app, method, where, (), sent, None, body=body, door="mcp")
+            return made.status
+
+        for action in (rules.TEST, rules.APPROVE, rules.ENABLE, rules.CREDENTIAL, rules.REMOVE):
+            assert await through(action, b"{}") == 403, action
+        assert (reads, server.connections.borrows) == ([], 0)
+        for action in (rules.ADD, rules.EDIT):  # the control: these are open, and the body is bad
+            assert await through(action, b"{}") == 422, action
+        assert set(reads) == {rules.ADD, rules.EDIT}
+    assert await bench.everything() == before
+
+
+async def test_the_log_names_the_door_and_the_route_of_a_refusal(
+    db_url: str, aconn: AConn, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Constants of the code, never what was sent."""
+    await identities(aconn)
+    await operator(aconn, MCP_NAME, enabled=False)
+    async with serving(db_url) as server:
+        caplog.set_level(logging.INFO)
+
+        def told(text: str) -> list[dict[str, Any]]:
+            found = [each.__dict__["fields"] for each in caplog.records if each.msg == text]
+            return found
+
+        async def refused(door: str, headers: Headers) -> list[dict[str, Any]]:
+            caplog.clear()
+            if door == "mcp":
+                await server.raw_call("list_sources", None, headers)
+            else:
+                transport = httpx.ASGITransport(server.app)
+                async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+                    await http.get(LIST, headers=headers)
+            return told("operator refused")
+
+        for door, token in (
+            ("console", server.token()),
+            ("mcp", server.console.token()),
+            ("mcp", CANARY),
+            ("console", CANARY),
+        ):
+            own = [("Authorization", f"Bearer {token}")]
+            assert await refused(door, own) == [{"status": 401, "door": door}]
+        assert await refused("mcp", server.bearer()) == [{"status": 403, "door": "mcp"}]
+        person = server.token("somebody", "user")
+        own = [("Authorization", f"Bearer {person}")]
+        assert await refused("mcp", own) == [{"status": 403, "door": "mcp"}]
+
+        caplog.clear()
+        transport = httpx.ASGITransport(server.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+            await http.post(f"/mcp?{CANARY}", headers=[("Origin", CANARY)])
+            await http.get(f"/mcp?{CANARY}")
+            await http.post(f"/mcp/{CANARY}")
+        assert told("request") == [
+            {"route": "/mcp", "status": 403},
+            {"route": "/mcp", "status": 405},
+            {"route": "<unmatched>", "status": 404},
+        ]
+        assert CANARY not in str([each.__dict__ for each in caplog.records if "brain" in each.name])
 
 
 @pytest.mark.parametrize("door", ["", "MCP", "x", "consol"])

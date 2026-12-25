@@ -1323,7 +1323,10 @@ uv run python -m brain.worker.console                                           
 - **Where the client runs.** On the operator's machine or in the internal network, where the listener can be reached. A client that runs
   on somebody else's servers cannot reach it, and the listener is not for the internet.
 - **What leaves.** The client sends what a tool answers to the provider of its model: names of sources, their settings and addresses, error
-  classes and counts. No password or token is in an answer. If that must not leave, do not connect a client.
+  classes and counts. If that must not leave, do not connect a client.
+- **Secrets.** A credential that was entered in the console, or that is kept in a file, is never in an answer; its name is. **A secret that
+  somebody wrote into an ordinary setting can be shown**, a key in an address or a header for example, and goes to that provider too. The
+  console shows the same. Look through the settings before you connect a client: replace such a secret, enter the new one as a credential.
 - **Never give a client the console's token.** With it a client could confirm in the console what a person must confirm, and a client keeps
   its token in a file. Each token opens its own door only: the console's is `401` at `/mcp`, and this one at `/api` and `/metrics`.
 - **Both files with the same token:** `/mcp` refuses everyone and the console goes on. The log says once `operator token not usable` with
@@ -1334,13 +1337,15 @@ uv run python -m brain.worker.console                                           
 - **Refusals.** `401`: no token, a wrong one, no usable file. `403`: `operator-mcp` is not in `BRAIN_OPERATOR_IDENTITIES`, or any `Origin` header
   is sent (no browser is a client); at a tool call also when the identity does not exist or is disabled. `404`: the process is
   `python -m brain.operations`, which has no such endpoint. `405`: another method than `POST`. `413`: a body over 320 KiB. `503`: the body did
-  not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`.
+  not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`, or 16 requests with the token are under way (from before the body to the end of the answer).
 - **Errors of a tool:** `unknown_tool`, `invalid` with the name of the argument, the console API's own `not_found`, `rate_limited <seconds>` and
-  `unavailable`. The limits are 120 calls a minute and 4 at once for all clients together; the page is not held back.
+  `unavailable`. The limits are 120 calls a minute and 4 at once for all clients together. None of the limits counts the console's page or its API, so a person can
+  switch a source off while a client uses all of its own. The page also needs database connections: four calls can each hold one until
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS`, so keep `BRAIN_DATABASE_POOL_MAX` over 4 (default 10).
 - **Locking the client out:** `uv run python -m brain.operations.operator_identity disable operator-mcp` refuses every tool call from the next
   one on; emptying the file refuses everything. The console's identity is another one.
-- **Logs.** One record for each call, `tool call`, with the tool, the outcome and `channel` `mcp`; no argument, name or setting. **A proxy before
-  it must not log bodies.**
+- **Logs.** One record for each call, `tool call`, with the tool, the outcome and `channel` `mcp`; no argument, name or setting. A refused token or
+  identity is `operator refused` with `door` `mcp` or `console`. **A proxy before it must not log bodies.**
 - **For a developer: every command, option, route and action has a line** in `src/brain/operations/operator_tools_policy.py`. A new one
   without a line, or a line for one that is gone, fails `tests/operations/test_operator_parity.py`. The line names the tool that does it or the
   item that will bring it; the reasons why something is not done over MCP are a closed list (`docs/work/M13-plan.md`).
