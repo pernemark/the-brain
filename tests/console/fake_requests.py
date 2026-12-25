@@ -1,7 +1,8 @@
 """The console API with requests, as "The contract" of ``docs/work/M13-18.md`` has them.
 
-The stub of ``fake.py`` with the routes that read requests. Every answer that it gives goes through
-``request_contract.problems``; what is wrong is kept in ``wrong``, which the fixture looks at. A
+The stub of ``fake.py`` with the routes that read requests and decide them. Every answer that it
+gives goes through ``request_contract.problems``, and what is sent through ``sent_problems``; what
+is wrong is kept in ``wrong``, which the fixture looks at. A
 test of something that no server of today gives (``outside``) says so.
 """
 
@@ -68,6 +69,7 @@ class Asked:
     why_not: str | None = None  # besides what the source says
     digest: str | None = None  # that of the settings when it was asked for
     since: dict[str, str] = field(default_factory=dict)  # `settings_since` by name
+    stored_at: str = STORED  # of every credential of its source
     shown: dict[str, Any] = field(default_factory=dict)  # replaces keys of every answer
 
     def __post_init__(self) -> None:
@@ -147,7 +149,7 @@ class Asked:
                     "name": name,
                     "field": name.removeprefix("console:") if entered else None,
                     "stored": held if entered else None,
-                    "stored_at": STORED if held else None,
+                    "stored_at": self.stored_at if held else None,
                     "settings_since": self.since.get(name, since),
                     "asked": entered and name.removeprefix("console:") in asked,
                 }
@@ -170,6 +172,13 @@ class Asked:
             "result": self.result,
         }
         return value | self.shown
+
+
+def _over(asked: Asked) -> str | None:
+    """The refusal of a request that does not wait any more."""
+    if asked.state == "waiting":
+        return None
+    return "expired" if asked.state == "expired" else "already_decided"
 
 
 class RequestConsole(FakeConsole):
@@ -196,7 +205,9 @@ class RequestConsole(FakeConsole):
 
     def __call__(self, request: Request) -> Answer:
         if not re.match(r"api/requests(?:[/?]|$)", request.path):
-            return super().__call__(request)
+            return self._refused_credential(request) or super().__call__(request)
+        if request.method == "POST":
+            return self._decide(request)
         found = re.fullmatch(r"api/requests/([1-9][0-9]{0,17})", request.path)
         line = "GET api/requests" if found is None else f"GET {contract.ONE}"
         answer = self._list(request) if found is None else self._read(int(found[1]))
@@ -205,6 +216,78 @@ class RequestConsole(FakeConsole):
         if not self.outside:
             self.wrong += contract.problems(line, answer.status, answer.body)
         return answer
+
+    def _refused_credential(self, request: Request) -> Answer | None:
+        """What the console refuses before it looks at the settings of a source."""
+        found = re.fullmatch(r"api/sources/([^/]+)/credentials/[a-z0-9_]+", request.path)
+        row = next((r for r in self.rows if found and r.id == found[1]), None)
+        if row is None:
+            return None
+        if row.state == "removed":
+            return refusal(409, "removed", "This source is removed.")
+        if not self.entry:
+            return refusal(409, "credential_entry_off", "No credential is taken here.")
+        return None
+
+    def _decide(self, request: Request) -> Answer:
+        found = re.fullmatch(r"api/requests/([1-9][0-9]{0,17})/(confirm|reject)", request.path)
+        assert found is not None, request.path
+        line = f"POST {contract.ONE}/{found[2]}"
+        body = request.json
+        self.wrong += contract.sent_problems(line, body)
+        asked = next((each for each in self.asked if each.number == int(found[1])), None)
+        answer = self._decided(asked, found[2], body)
+        answer = Answer(answer.status, copy.deepcopy(answer.body))
+        if not self.outside:
+            self.wrong += contract.problems(line, answer.status, answer.body)
+        return answer
+
+    def _decided(self, asked: Asked | None, verb: str, body: Any) -> Answer:
+        if asked is None:
+            return refusal(404, "not_found", "There is no such request.")
+        code = self._refuses(asked, body) if verb == "confirm" else _over(asked)
+        if code is not None:
+            return refusal(409, code, f"The server's own words for {code}.")
+        if verb == "reject":
+            asked.moved("rejected")
+            message = f"A person rejected request {asked.number}. Nothing was done."
+        else:
+            asked.moved("queued")
+            if asked.row is not None:
+                asked.row.unconfirmed = False
+            message = f"Request {asked.number} is confirmed and will be carried out."
+        answer = {"now": self.now, "request": asked.line(), "message": message}
+        return Answer(202 if verb == "confirm" else 200, answer)
+
+    def _refuses(self, asked: Asked, body: Any) -> str | None:
+        """The first that fails, in the order of ``docs/work/M13-18.md`` decision 4."""
+        row, code = asked.row, _over(asked)
+        if code is not None:
+            return code
+        if body["asked_at"] != asked.asked_at:
+            return "changed"
+        if asked.asker_off:
+            return "asker_off"
+        if row is None:
+            return None if body["shown_digest"] is None else "changed"
+        if row.state == "removed":
+            return "removed"
+        if not body["shown_digest"] == asked.digest == row.digest:
+            return "changed"
+        fields = [f for step in asked.steps for f in step.get("fields", [])]
+        if fields and not self.entry:
+            return "credential_entry_off"
+        return None if {f"console:{f}" for f in fields} <= row.stored else "not_ready"
+
+    def carry_out(self, asked: Asked) -> None:
+        """Everything that was asked for is done."""
+        for step in asked.steps:
+            if asked.row is not None and step["action"] == "approve":
+                asked.row.approved = (asked.row.digest, frozenset(step["references"]))
+            if asked.row is not None and step["action"] == "enable":
+                asked.row.state = "on"
+        outcomes = result(*((step["action"], "done", None) for step in asked.steps))
+        asked.moved("done", asked.decided_by, result=outcomes)
 
     def _list(self, request: Request) -> Answer:
         query = dict(parse_qsl(urlsplit(request.path).query, strict_parsing=True))

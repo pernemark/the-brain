@@ -1,7 +1,7 @@
 // The named transitions of the console, adapted from the playbook in ADR 0004 decision 8: tab pill
 // glide, skeleton handoff and hold to confirm. The rest is in motion.css.
 
-import { make, within } from "./dom.js";
+import { isOff, make, within } from "./dom.js";
 
 const SKELETON_AFTER = 200;
 const HANDOFF = 700;
@@ -51,7 +51,8 @@ export function handoff(box, rows) {
 }
 
 /** Hold `control` for 1.4 seconds, with a pointer, Space or Enter, to call `confirmed` once. A
- *  click that no hold can precede (assistive technology) calls `ask`. */
+ *  click that no hold can precede (assistive technology) calls `ask`. While the control is
+ *  `aria-disabled` neither begins. */
 export function holdToConfirm(control, confirmed, ask) {
   let timer = 0;
   let keyed = false;
@@ -63,7 +64,7 @@ export function holdToConfirm(control, confirmed, ask) {
     control.classList.remove("is-holding");
   };
   const start = () => {
-    if (timer !== 0 || over) return;
+    if (timer !== 0 || over || isOff(control)) return;
     control.classList.add("is-holding");
     timer = setTimeout(() => {
       stop();
@@ -92,7 +93,7 @@ export function holdToConfirm(control, confirmed, ask) {
     setTimeout(() => { keyed = false; });
   });
   control.addEventListener("click", (event) => {
-    if (event.detail === 0 && !keyed && !over) ask();
+    if (event.detail === 0 && !keyed && !over && !isOff(control)) ask();
   });
   return {
     stop,

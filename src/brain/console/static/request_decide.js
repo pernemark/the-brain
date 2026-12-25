@@ -1,0 +1,242 @@
+// The end of the view of one request: the credentials to enter, what became of the last act, and
+// the decision (`docs/work/M13-30.md` decisions 1 to 5). What is offered is request_offer.js; here
+// it is shown, sent once for one act of the person, and followed by a reading. Nothing is ever sent
+// again by itself, and after an act nothing can be used before the server was read again.
+
+import { Dropped, NOT_OPERATOR, confirmRequest, rejectRequest, task } from "./api.js";
+import { closeDialog } from "./confirm_dialog.js";
+import { isWaiting, make, setWaiting, within } from "./dom.js";
+import { ENTRY_OFF } from "./form_credentials.js";
+import { noticeLine } from "./notice_line.js";
+import { requestCredentials } from "./request_credentials.js";
+import { decisionCard } from "./request_card.js";
+import { confirmBody, offerOf, wayOf } from "./request_offer.js";
+
+const CLEARED = "What you typed was cleared.";
+const NOT_READ = "The request could not be read again.";
+const NOT_READY = "The service is not ready. Try again in a moment.";
+const NO_REQUEST = "There is no such request.";
+const LONGEST = "Credential 1 of 2 is stored. Credential 2 of 2: This request or its source has "
+  + "changed. This value was not stored.";
+/** The end of what is said when the act was refused, and when nobody knows. */
+const ENDS = {
+  store: { refused: "This value was not stored.", unknown: "The value may have been stored." },
+  confirm: { refused: "Nothing was confirmed.",
+    unknown: "The request may have been confirmed." },
+  reject: { refused: "Nothing was rejected.", unknown: "The request may have been rejected." },
+};
+/** The refusals by code: the words, and whether the view is filled anew by the next reading, with
+ *  `all` whatever differs, with `own` when it is what is stored alone. */
+const REFUSED = new Map([
+  ["changed", { text: "This request or its source has changed.", ends: true, all: true }],
+  ["removed", { text: "The source was removed.", ends: true, all: true }],
+  ["asker_off", { text: "The client that asked for this is switched off.", ends: true, all: true }],
+  ["expired", { text: "This request is too old. Nothing was done." }],
+  ["already_decided", { text: "This request was decided already." }],
+  ["not_ready", { text: "A credential is missing.", own: true }],
+  ["credential_entry_off", { text: ENTRY_OFF }],
+  ["not_found", { text: NO_REQUEST }],
+]);
+
+/** What to say of an act that did not succeed, and what the next reading does. */
+function outcome(kind, { status, code }) {
+  const store = kind === "store";
+  // No answer, one that cannot be read, or an error on the way: it may have been done.
+  if (status === 0 || (status >= 500 && status !== 503)) {
+    return { text: `No answer came. ${ENDS[kind].unknown}`, lost: true, own: store };
+  }
+  let found = REFUSED.get(code) ?? { text: "The server refused the request." };
+  if (status === 403) found = { text: NOT_OPERATOR };
+  if (status === 503) found = { text: NOT_READY };
+  if (store && code === "not_found") found = { text: "There is no such source." };
+  const text = store || found.ends ? `${found.text} ${ENDS[kind].refused}` : found.text;
+  return { text, all: found.all, own: found.own || store };
+}
+
+/** `read(which)` reads the request and gives the answer to the view, which calls `take`, `same` or
+ *  `outdate` here; `begun()` says that no reading sent until now counts; `leave()` goes to the
+ *  list; `view` is the open view. */
+export function decisionPart(number, view, { read, begun, leave }) {
+  const line = noticeLine(LONGEST, "Read again");
+  const credentials = requestCredentials(() => draw(), store);
+  const card = decisionCard(number, { confirm, reject });
+  const element = within(make("div", "stack decide"), credentials.element, line.element,
+    card.element);
+  element.hidden = true;
+  const known = { outdated: false, refused: false, entryOff: false, waits: false };
+  let request = null; // the one on the screen
+  let offer = null;
+  let paused = false; // the view is being shown as it is now
+  let sending = ""; // the act that is under way
+  let after = null; // what the next reading ends: `{text, acted, all, own, lost}`
+
+  const hasFocus = () => element.contains(document.activeElement);
+  /** Where the focus goes when what had it is not there any more. */
+  function keepFocus(had, target) {
+    if (had && !(hasFocus() && document.activeElement.checkVisibility())) {
+      target.focus({ preventScroll: target === card.why });
+    }
+  }
+
+  function draw(anew = false) {
+    offer = offerOf(request,
+      { ...known, waits: known.waits || paused, typed: credentials.typed() });
+    credentials.setOff(!offer.on);
+    card.show(request, offer, offer.clear ? wayOf(request, credentials.mine) : null, anew);
+  }
+  /** The fields go when they are not offered any more. True when one had text. */
+  const drop = () => !offer.fields && !known.outdated && credentials.hide();
+  const said = (text, cleared) =>
+    [text, cleared ? CLEARED : ""].filter((part) => part !== "").join(" ");
+
+  /** Read the request for the act that is over, and say so when that does not work. */
+  async function readAfter() {
+    if (isWaiting(line.button)) return;
+    const { text } = after;
+    setWaiting(line.button, true);
+    try {
+      await read(task(view));
+    } catch (error) {
+      if (error instanceof Dropped) return;
+      if (error.status === undefined) throw error;
+      if (after === null) return; // another reading worked meanwhile
+      if (error.code === "not_found") line.say(NO_REQUEST, ["Show all requests", leave]);
+      else line.say(`${text} ${NOT_READ}`.trim(), ["Read again", readAfter]);
+    } finally {
+      setWaiting(line.button, false);
+    }
+  }
+
+  /** One act: `send(which)` sends it and gives the words for when it was done. */
+  async function act(kind, send) {
+    if (sending !== "" || !offer.on) return;
+    sending = kind;
+    known.waits = true;
+    after = null;
+    begun();
+    closeDialog();
+    line.say("");
+    draw();
+    try {
+      after = { text: await send(task(view)), own: kind === "store", acted: true };
+    } catch (error) {
+      if (error instanceof Dropped) return; // the view or the session is over
+      if (error.status === undefined) throw error;
+      after = { ...outcome(kind, error), acted: true };
+      after.text = `${error.before ?? ""}${after.text}`;
+      known.refused ||= error.status === 403;
+      known.entryOff ||= error.code === "credential_entry_off";
+    } finally {
+      sending = "";
+      begun();
+    }
+    const had = hasFocus();
+    draw();
+    after.text = said(after.text, drop());
+    line.say(after.text);
+    if (kind === "store" && had) line.text.focus();
+    else keepFocus(had, line.text);
+    await readAfter();
+  }
+
+  function store() {
+    if (sending !== "" || !offer.fields || !offer.on || !credentials.check()) return;
+    const shown = request;
+    act("store", (which) => credentials.send(which, shown));
+  }
+  function confirm() {
+    if (!offer.confirm) return;
+    const body = confirmBody(request);
+    act("confirm", async (which) => {
+      await confirmRequest(which, number, body);
+      return `Request ${number} is confirmed.`;
+    });
+  }
+  function reject() {
+    if (!offer.reject) return;
+    act("reject", async (which) => {
+      await rejectRequest(which, number);
+      return `Request ${number} is rejected.`;
+    });
+  }
+  /** What is said once the request was read after an act. */
+  function settled(cleared) {
+    let text = after?.text ?? "";
+    if (after?.lost) {
+      text = `No answer came. ${request.state === "waiting" ? "It still waits."
+        : "This is how the request stands now."}`;
+    }
+    after = null;
+    line.say(said(text, cleared));
+  }
+
+  return {
+    element,
+    mine: credentials.mine,
+    sending: () => sending !== "",
+    /** What the next reading ends: `acted` when it is the one after an act of the person, `all`
+     *  when it fills the view anew whatever it says, `own` when it does so for a difference in
+     *  what is stored alone. */
+    awaited: () => after ?? {},
+    /** While the view is being shown as it is now nothing can be used. */
+    pause(now) {
+      paused = now;
+      draw();
+    },
+    /** `next` is on the screen from now on. With `same` it differs in what is stored alone. The
+     *  focus goes to `target` when what had it is gone and no act of the person did that. */
+    take(next, same, target) {
+      const acted = after?.acted === true;
+      const had = hasFocus();
+      closeDialog();
+      request = next;
+      known.outdated = false;
+      known.waits = false;
+      const cleared = !same && credentials.clear();
+      const { fields } = offerOf(request, { ...known, typed: false });
+      credentials.take(request, fields, same);
+      element.hidden = false;
+      draw(true);
+      settled(cleared);
+      keepFocus(had, acted ? line.text : target);
+    },
+    /** A reading said the same as the screen does. */
+    same() {
+      card.letGo();
+      if (!known.waits) return;
+      known.waits = false;
+      draw();
+      settled(false);
+    },
+    /** A reading said something else than the screen does. */
+    outdate() {
+      const had = hasFocus();
+      closeDialog();
+      if (after !== null) settled(false);
+      known.outdated = true;
+      known.waits = false;
+      credentials.leave(credentials.clear() ? CLEARED : "");
+      draw(true);
+      keepFocus(had, card.why);
+    },
+    /** The session ended. Nothing can be used before the request was read again. */
+    expire() {
+      if (request === null) return;
+      closeDialog();
+      card.letGo();
+      known.waits = true;
+      after = { text: said("", credentials.clear()), own: sending === "store" };
+      line.say(after.text);
+      draw();
+    },
+    /** There is a session again. */
+    resume() {
+      if (after !== null) readAfter();
+    },
+    close() {
+      credentials.clear();
+      card.letGo();
+      card.close();
+    },
+  };
+}

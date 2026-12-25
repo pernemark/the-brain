@@ -106,7 +106,10 @@ function expired() {
     dialog.close();
     dialog.remove();
     if (shown !== window.location.hash) route();
-    else if (before?.isConnected) before.focus();
+    else {
+      if (before?.isConnected) before.focus();
+      view.resume?.(); // a view that has to be read again before anything in it can be used
+    }
     count.start();
   });
   modal = dialog;

@@ -174,7 +174,7 @@ def test_the_page_asks_again_after_cancel_and_the_process_takes_what_it_sends(
             assert page.texts(".unconfirmed") == [ADDED]
 
             someone.edit(late)
-            page.fill("Access token", VALUE)
+            page.fill("Credential 1 of 1", VALUE)
             someone.press_main()
             opened(page)
             assert list(site.entered.iterdir()) == []

@@ -27,5 +27,17 @@
 .source-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
 .has-sign::before { content: "! "; font-weight: 800; }
 
+/* Entering the credentials and deciding. What cannot be used now keeps its place and the focus. */
+.request-fields .secret { max-width: 760px; }
+.request-fields .actions > .hint { flex: 1 1 320px; }
+.label-line.is-numbered { justify-content: flex-start; }
+.label-line.is-numbered .entered { margin-left: auto; }
+.decide-actions { align-items: start; }
+.decide-why { flex: 1 1 320px; min-height: 44px; padding-block: 10px; }
+.request-decision .hold { min-height: 44px; padding: 10px 24px; border-radius: 99px; }
+.decide :is(button, textarea)[aria-disabled="true"], .request-fields textarea:read-only { cursor: not-allowed; }
+.decide button[aria-disabled="true"] { opacity: .5; }
+.decide .hold.is-done[aria-disabled="true"] { opacity: 1; }
+
 /* The entry comes first and is not there in every deployment. */
 @media (max-width: 600px) { .band-button[hidden]:first-child + .band-button { margin-left: -14px; } }
