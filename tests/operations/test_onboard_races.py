@@ -15,7 +15,7 @@ import psycopg
 import pytest
 
 from brain.core.catalog import secret_bindings, sources
-from brain.operations import onboard
+from brain.operations import onboard, onboard_stop
 from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import Refused
 from tests.operations.onboard_support import Desk
@@ -50,7 +50,7 @@ class Race:
         return lambda conn: onboard.enable(conn, "wiki", self.settings, person=True)
 
     def unbind(self) -> Write:
-        return lambda conn: onboard.unbind(conn, "wiki")
+        return lambda conn: onboard_stop.unbind(conn, "wiki")
 
     async def _waiting(self, pid: int) -> bool:
         found = await self.desk.rows(

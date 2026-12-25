@@ -26,6 +26,7 @@ NO_ACTION = frozenset(
         "read API: GET /healthz",
         "read API: GET /readyz",
         "brain.extraction.docling_child",
+        "brain.operations.onboard",  # allowed by the Architect: docs/work/M13-35.md decision 7
     }
 )
 # The routes that stand for the actions of ``ConsoleWriteRoutes.operations``.

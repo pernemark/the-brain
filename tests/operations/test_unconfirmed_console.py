@@ -17,7 +17,13 @@ from brain.core.catalog import source_confirmation, sources
 from brain.core.catalog.errors import CatalogError
 from brain.core.connector_api import Source
 from brain.core.secret_binding_policy import config_digest
-from brain.operations import console_actions, console_write_routes, onboard, onboard_source
+from brain.operations import (
+    console_actions,
+    console_write_routes,
+    onboard,
+    onboard_source,
+    onboard_stop,
+)
 from brain.operations.console_actions import Actions, Ask
 from brain.operations.onboard_confirm import confirmed, reviewed
 from brain.operations.operator_access import CONSOLE, MCP
@@ -391,7 +397,7 @@ async def test_the_mark_is_gone_for_good(bench: Bench, name: str) -> None:
     assert status == 200, body
     assert not await marked(bench.conn, source_id)
     await bench.ok("POST", f"/{source_id}/disable", {})
-    await onboard.unbind(bench.conn, source_id)
+    await onboard_stop.unbind(bench.conn, source_id)
     await client_edit(bench.conn, source_id, {"url": B}, bench.settings)
     assert not await marked(bench.conn, source_id)
 

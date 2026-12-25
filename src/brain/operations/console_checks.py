@@ -18,7 +18,7 @@ from typing import Any
 
 from brain.core.catalog import sources
 from brain.core.connector_source import referenced_secrets
-from brain.operations import credential_uses, draft_bounds, onboard
+from brain.operations import credential_uses, draft_bounds, onboard, onboard_stop
 from brain.operations.console_actions import OK, Actions, Answer, Ask, Done, wanted_by
 from brain.operations.console_answer_calc import shown_time
 from brain.operations.console_edit_policy import same_settings
@@ -99,7 +99,7 @@ class ConsoleCheck(Actions):
         commits first: an answer that cannot be read undoes nothing, as for ``disable``."""
 
         async def action(conn: Connection) -> Done:
-            ask.audited = await onboard.unbind(conn, ask.id)
+            ask.audited = await onboard_stop.unbind(conn, ask.id)
             return Done(ask.audited, self.clock())
 
         await self.write(ask, action)
