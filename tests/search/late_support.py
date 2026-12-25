@@ -1,4 +1,4 @@
-"""Two holders of a source's index locks at work at once (M12-75): the session of the first ends
+"""Two holders of an index lock at work at once (M12-75, M12-76): the session of the first ends
 between two of its steps, the second does its whole work, and then the first goes on.
 
 As ``tests/core/lost_lock_support.py``, but without a limit in seconds: a second holder that waited
@@ -59,9 +59,11 @@ class Held(Hooked):
         return self.requests.count(BULK)
 
 
-async def end_session(world: World, source: UUID) -> None:
-    """End the one session that holds the source's lock; it is gone when this returns."""
-    holders = _HOLDER + advisory(index_locks.lock_key(source))
+async def end_session(world: World, lock: UUID | int) -> None:
+    """End the one session that holds ``lock``, a source's or one of ``index_locks``; it is gone
+    when this returns."""
+    key = lock if isinstance(lock, int) else index_locks.lock_key(lock)
+    holders = _HOLDER + advisory(key)
     (holder,) = await world.rows(holders)
     assert await world.rows("SELECT pg_terminate_backend(%s, 60000)", holder[0]) == [(True,)]
     assert await world.rows(holders) == []
@@ -69,7 +71,7 @@ async def end_session(world: World, source: UUID) -> None:
 
 @asynccontextmanager
 async def lost(
-    world: World, source: UUID, first: Coroutine[Any, Any, Any], gate: Gate
+    world: World, lock: UUID | int, first: Coroutine[Any, Any, Any], gate: Gate
 ) -> AsyncIterator[asyncio.Task[Any]]:
     """Inside the block ``first`` stands at ``gate`` and its session is gone, which it does not
     know. After the block it has ended; its outcome is the task's."""
@@ -78,7 +80,7 @@ async def lost(
     try:
         await asyncio.wait({task, reached}, return_when=asyncio.FIRST_COMPLETED)
         assert gate.reached.is_set(), f"the first ended before its gate: {task}"
-        await end_session(world, source)
+        await end_session(world, lock)
         yield task
         gate.release()
         await asyncio.wait({task})
