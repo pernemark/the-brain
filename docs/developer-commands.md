@@ -332,9 +332,14 @@ request to reindex a source, or to check or rebuild the index. Its records:
 - `operator request`, with `event` `started`, `ended` or `lost`, the number, the actions, the source id and the code; never a source's name.
 - `operator request loop`, a warning with the `step` (`take`, `look`, `extend`, `work` or `end`) and the `error_type`. With `take` it comes every
   30 seconds while the database is away, or after an upgrade until `database_roles apply` has run. Nothing is carried out meanwhile, and the
-  jobs go on.
+  jobs go on. After `started` a `look` that failed stops nothing.
 - `worker_requests_crashed`: the loop ended by a mistake in it. The worker goes on with its jobs, and carries out no request until it is started
   again.
+
+**To stop one that is at work,** disable the identity that confirmed it, or that asked for it if nobody had to confirm it
+(`python -m brain.operations.operator_identity disable NAME`), and leave it disabled until the request has ended. Whatever is carried out in
+that name ends within about two minutes, with `not_allowed`. Disabling only the client that asked does not stop what a person has confirmed.
+A `reindex` is done once its job is queued; the job goes on. Until that job has ended, another request to reindex the same source is `busy`.
 
 **Runners and the pool (M12-51).** The worker runs `BRAIN_WORKER_CONCURRENCY` handlers (1 by default) that take every kind, and
 always one more that takes `sync` jobs only, so that a long reconcile or extraction does not hold up the syncs of the other
