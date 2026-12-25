@@ -1272,7 +1272,7 @@ uv run python -m brain.worker.console                                          #
 - **Stop time over 10 seconds, then a kill.** A request has 5 seconds to finish at a stop, and the process ends itself after at most 9. A
   secret that a connector reads from a hung volume during a connection test, or a reader of the log that hangs, blocks the signals
   too; only SIGKILL ends that.
-- **A store that hangs at a stop.** The last record, `console_stopped`, has the number of tasks still running (`tasks`). The source's row stays
+- **A store that hangs at a stop.** The last record, `console_stopped`, has the number of tasks still running (`tasks`): two for each store. The source's row stays
   locked until the process is gone, so on a local file system no file can appear after a later removal or change. Two rests stay:
   a database connection that is lost while the process lives on, and **a network file system**, where the rename can still arrive after
   the process has ended. So after `console_stopped` with a task still running, after a kill, or after a lost connection: store the
@@ -1334,7 +1334,9 @@ uv run python -m brain.worker.console                                           
 - **What leaves.** The client sends what a tool answers to the provider of its model: names of sources, their settings and addresses, names and external ids of
   collections, the names of operator identities that are asked for, names of the database's roles, login users and objects, names of
   adapters, error classes, counts, times, and the revision ids of stalled items. `check_database_roles` tells the provider how the
-  database's users are called. No password is among it. The counts of `list_gaps` include items that nobody may see: they are for
+  database's users are called, and some can be persons. It also names objects of the whole database, outside the platform's schema too, says what weakens it (extra
+  attributes, rights given to a user by name), and answers for each `prefix` in the same PostgreSQL. No password is among it. The name and the external id of
+  a collection can be the address of a site or the name of a person, for a personal space. The counts of `list_gaps` include items that nobody may see: they are for
   operators, not for users. If that must not
   leave, do not connect a client.
 - **Secrets.** A credential that was entered in the console, or that is kept in a file, is never in an answer; its name is. **A secret that
@@ -1362,6 +1364,12 @@ uv run python -m brain.worker.console                                           
   console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
   page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the
   console and the operator MCP server").
+- **A client that leaves.** Its statement in PostgreSQL is cancelled, and its places (of the 16, of the 4 calls at once, the one of the
+  long `list_gaps`) and its database connection are free when the statement has ended there, usually at once. When the server does not
+  answer the cancel request, the connection is closed after a few seconds. **Such a lost statement can go on until its time limit**, whatever closed the
+  connection, a restart of PostgreSQL too. So it holds one of the 4 for that limit and 1 second more: 11 seconds by default, 121 for the longest
+  `list_gaps`. Four of them hold back every tool for that time (`rate_limited 1`). The console page goes on working.
+- **A long `list_gaps` is one for both doors,** a lost one too: while a client has one, a person who asks the console's API for one gets `busy`.
 - In the older protocol version (`2025-11-25`) a call whose client has gone ends at its time limit, not at once.
 - **No name is checked.** The server does not look at the `Host` header; the token protects it. A proxy is the place to refuse a name.
 - **Locking the client out:** `uv run python -m brain.operations.operator_identity disable operator-mcp` refuses every tool call from the next
