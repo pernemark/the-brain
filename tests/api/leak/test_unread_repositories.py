@@ -28,6 +28,7 @@ from tests.permissions.leak.harness import serialise
 from tests.search import code_support as c
 from tests.search import query_support as q
 from tests.search.leak.test_unasked import NO_LIST
+from tests.search.selection_support import SELECTION, kind, repository
 from tests.search.support import ALICE, BOB
 
 pytestmark = pytest.mark.anyio
@@ -145,3 +146,54 @@ async def test_a_table_that_cannot_be_read_is_one_answer_whatever_is_indexed() -
             assert held == [held[0]] * 4, table
         assert world.files.exchanges == []
         assert await answers() == before
+
+
+async def test_each_statement_of_the_selection_failing_is_one_answer_whatever_is_indexed() -> None:
+    """M08-26 criterion 5: with the first files, their set read, the manifests or the last set read
+    failing alone, a source that holds nothing, one whose repositories are wholly hidden, one with
+    repositories hidden in part, and one with readable repositories give the same bytes and the
+    same log line. Each holds a small repository and one of which one file is asked about first."""
+    files = 30
+    everything = range(files + 1)
+    async with search_world() as world:
+        empty, hidden, part, mine = [await world.source() for _ in range(4)]
+        for source, large, small in (
+            (hidden, everything, {0, 1, 2}),
+            (part, {5}, {1}),
+            (mine, (), ()),
+        ):
+            await repository(world.code, source, 1, files, large)
+            await repository(world.code, source, 2, 2, small)
+        runs = [Run("alice").over(source) for source in (empty, hidden, part, mine)]
+        connections, url = world.factory, world.world.connect.url
+        reached: list[str] = []
+
+        def nth(place: int) -> Any:
+            """The statement at this place of the selection fails, in each request."""
+
+            def fails(_: int, text: str) -> bool:
+                found = kind(text)
+                if found is None:
+                    return False
+                reached.append(found)
+                return len(reached) == place + 1
+
+            return fails
+
+        with every_log() as log:
+            watch = Watch(HttpSurface(world.reads), log)
+            for place in range(len(SELECTION)):
+                seen = []
+                for run in runs:
+                    reached.clear()
+                    world.reads.configure(connections=failing(url, nth(place))[0])
+                    seen.append(await watch.ask(run, QUERY, SELECTION[place]))
+                    # It ends the search: no later statement is sent, and Zoekt is not asked.
+                    assert reached == SELECTION[: place + 1]
+                assert (seen[0].answer.status, seen[0].answer.body) == (503, UNAVAILABLE_BODY)
+                assert seen == [seen[0]] * 4, SELECTION[place]
+                assert seen[0].lines != (), SELECTION[place]
+        assert world.files.exchanges == []
+        world.reads.configure(connections=connections)
+        for run in runs:
+            assert (await HttpSurface(world.reads).ask(run, QUERY)).status == 200
