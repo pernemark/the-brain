@@ -1942,15 +1942,17 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    all.
 
    ```bash
-   umask 077
+   umask 077; set -o pipefail
    pg_dump --data-only -t sources -t source_secret_bindings -t collections -t service_identities \
      -t service_identity_principals -t service_identity_sources "$DATABASE" \
      | grep -Ev '^\\(un)?restrict ' | sort > decisions-before.txt
    ```
+
+   Go on only when it ended without an error and the file is not empty: step 3 can overwrite the database that it came from.
 3. **Restore the database and the directory of entered credentials together** ("Entered source credentials"). Then, after a failover too:
-   - `python -m brain.core.migrate upgrade`, then `python -m brain.operations.database_roles apply` and `check` ("Database roles"). A copy
-     of the whole server (a volume, a base backup, a replica) also has the logins and passwords of its day, and perhaps its
-     `pg_hba.conf`: set the passwords again and look at the logins.
+   - `python -m brain.core.migrate upgrade`, then, if you use the roles, `python -m brain.operations.database_roles apply` and
+     `check` ("Database roles"). A copy of the whole server (a volume, a base backup, a replica) also has the logins and passwords of its
+     day, and perhaps its `pg_hba.conf`: set the passwords again and look at the logins.
    - If the bucket is older or newer than the database: `python -m brain.core.content_check --dry-run` ("Checking the bucket").
    - The command of step 2 again, into `decisions-after.txt`; `diff` shows what was lost.
 4. **Switch every source off,** before any process starts: `UPDATE sources SET enabled = false, updated_at = now();`. No reader
@@ -1972,12 +1974,20 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      - when all of it is right, switch the source on.
    - `operator-mcp` last.
 6. **`rebuild_index rebuild`,** with the worker still stopped ("Rebuilding the document index").
-7. **Start the worker.** Every source that is on needs a reconcile that
-   - **began** after this moment (the source's runs in the console; one from the backup is taken up again and does not count),
-   - succeeded, and
-   - was not `partial` ("Finding gaps"): what a partial one did not see keeps the rights of the backup.
+7. **Note the time (`SELECT now();`), then start the worker.** A source is ready when its latest reconcile succeeded and was not
+   `partial` ("Finding gaps"), and when this, with the time that you noted, does not name it any more:
 
-   **Switch off again every source that does not get there,** or wait with step 8 until the freshness window has passed since the backup
+   ```sql
+   SELECT s.name, count(*) FROM sources s JOIN assets a ON a.source_id = s.id
+     JOIN permission_evidence e ON e.id = a.current_evidence_id LEFT JOIN collections c ON c.id = a.collection_id
+     WHERE s.enabled AND a.deleted_at IS NULL AND c.retired_at IS NULL AND e.status = 'known' AND e.read_at < 'TIME'
+     GROUP BY s.name;
+   ```
+
+   It counts the items that are still shown by rights that were read before. That a run began and ended well is not enough: a reconcile
+   out of the backup that is taken up again looks like a new one, and at a rate limit it ends well without reading everything again.
+
+   **Switch off again every source that does not get ready,** or wait with step 8 until the freshness window has passed since the backup
    (below). One without a `reconcile_schedule` never gets there unless you give it one. Then look at `retire list` again: a collection
    that was first seen and retired since the backup is back only now.
 8. **Start the API and the MCP server,** and the schedules.
