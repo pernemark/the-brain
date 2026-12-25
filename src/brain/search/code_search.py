@@ -152,9 +152,13 @@ async def _readable(caller: _Caller, sources: frozenset[str]) -> list[tuple[str,
     asked = list(dict.fromkeys(asset for asset in firsts.values() if asset is not None))
     seen = {asked[index] for index in await caller.whole([[asset] for asset in asked])}
     left = [key for key, asset in firsts.items() if asset is None or asset in seen]
-    manifests = await manifest.complete(caller.conn, left)
-    # What both snapshots of a repository hold is asked about once (M08-26 decision 2).
-    sets = sets_of(manifests, lambda key: (key.source_id, key.repo_key), SMALL)
+    # What both snapshots of a repository hold is asked about once (M08-26 decision 2). Only the
+    # sets are kept while they are asked about: a list of every file is several MiB.
+    sets = sets_of(
+        await manifest.complete(caller.conn, left),
+        lambda key: (key.source_id, key.repo_key),
+        SMALL,
+    )
     return [
         (query.repository_name(key.source_id, key.repo_key), key)
         for key in sets.whole(await caller.whole(sets.asked))

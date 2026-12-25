@@ -74,16 +74,20 @@ _FIRST = (
     "FROM code_index_snapshots s LEFT JOIN LATERAL (SELECT f.asset_id FROM code_index_files f "
     "WHERE s.files > %s AND f.source_id = s.source_id AND f.repo_key = s.repo_key "
     "AND f.snapshot = s.snapshot ORDER BY f.path LIMIT 1) AS first ON true "
-    "WHERE s.source_id = ANY(%s::uuid[]) ORDER BY s.source_id, s.repo_key, s.snapshot"
+    'WHERE s.source_id = ANY(%s::uuid[]) ORDER BY s.source_id, s.repo_key COLLATE "C"'
 )
+# By its place among the snapshots named, from 1, each with its files, both looked up by key: a join
+# of the tables would read every snapshot for each piece, and sort the files. One that lost every
+# row does not come.
 _ARCHIVED = (
-    "SELECT s.source_id, s.repo_key, s.snapshot, s.files, "
-    "array_agg(f.path), array_agg(f.asset_id) "
-    "FROM unnest(%s::uuid[], %s::text[], %s::char(64)[]) AS k (source_id, repo_key, snapshot) "
-    "JOIN code_index_snapshots s USING (source_id, repo_key, snapshot) "
-    "JOIN code_index_files f USING (source_id, repo_key, snapshot) "
-    "GROUP BY s.source_id, s.repo_key, s.snapshot, s.files "
-    "ORDER BY s.source_id, s.repo_key, s.snapshot"
+    "SELECT k.place, s.files, f.paths, f.assets "
+    "FROM unnest(%s::uuid[], %s::text[], %s::char(64)[]) "
+    "WITH ORDINALITY AS k (source_id, repo_key, snapshot, place) "
+    "CROSS JOIN LATERAL (SELECT files FROM code_index_snapshots WHERE source_id = k.source_id "
+    "AND repo_key = k.repo_key AND snapshot = k.snapshot LIMIT 1) AS s "
+    "CROSS JOIN LATERAL (SELECT array_agg(path) AS paths, array_agg(asset_id) AS assets "
+    "FROM code_index_files WHERE source_id = k.source_id AND repo_key = k.repo_key "
+    "AND snapshot = k.snapshot HAVING count(*) > 0) AS f"
 )
 _NAMED = (
     "SELECT k.source_id, k.repo_key, k.snapshot, k.path, f.asset_id, f.revision_id, "
@@ -230,7 +234,7 @@ async def first_files(
     cursor = await conn.execute(_FIRST.encode(), (small, list(sources)), prepare=False)
     return {
         SnapshotKey(source_id, repo_key, snapshot): first
-        async for source_id, repo_key, snapshot, files, first in cursor
+        for source_id, repo_key, snapshot, files, first in await cursor.fetchall()
         if files <= small or first is not None
     }
 
@@ -249,14 +253,14 @@ async def complete(conn: Conn, keys: Sequence[SnapshotKey]) -> dict[SnapshotKey,
     checked: set[str] = set()
     ids: dict[UUID, UUID] = {}
     for first in range(0, max(len(keys), 1), MAX_SNAPSHOTS):
-        columns = _columns(keys[first : first + MAX_SNAPSHOTS])
-        cursor = await conn.execute(_ARCHIVED.encode(), columns, prepare=False)
-        async for source_id, repo_key, snapshot, files, paths, assets in cursor:
+        piece = keys[first : first + MAX_SNAPSHOTS]
+        cursor = await conn.execute(_ARCHIVED.encode(), _columns(piece), prepare=False)
+        async for place, files, paths, assets in cursor:
             named = set(paths)
             if len(paths) != files or any(items.name_of(path) is None for path in named - checked):
                 continue
             checked, ids = named, {one: ids.get(one, one) for one in assets}
-            found[SnapshotKey(source_id, repo_key, snapshot)] = list(ids.values())
+            found[piece[place - 1]] = list(ids.values())
     return found
 
 
