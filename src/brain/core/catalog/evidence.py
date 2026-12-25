@@ -31,6 +31,7 @@ from uuid import UUID
 
 import psycopg
 
+from brain.core.catalog import pieces
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.connector_known import evidence_digest
 from brain.core.exact_types import is_exactly
@@ -159,7 +160,7 @@ async def current_of_source(
         "WHERE a.source_id = %s AND a.deleted_at IS NULL",
         (source_id,),
     )
-    return {UUID(str(row[0])): CurrentEvidence(row[1], row[2]) for row in await cursor.fetchall()}
+    return await pieces.mapped(cursor, lambda row: (row[0], CurrentEvidence(row[1], row[2])))
 
 
 async def count_unreadable(
