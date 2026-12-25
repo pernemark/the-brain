@@ -280,7 +280,7 @@ export function openForm(shell, id) {
     third.main.focus();
   });
 
-  shell.header.open({ back: true });
+  shell.header.open({ back: "sources" });
   heading();
   if (id !== null) shell.header.set("Edit source", "", "Edit source");
   shell.main.replaceChildren(box);

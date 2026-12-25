@@ -1,0 +1,31 @@
+/* The list of requests and the view of one. */
+.notice { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.notice-text { flex: 0 1 auto; font-weight: 600; }
+.notice button { flex: none; }
+.notice.is-kept button[hidden] { display: inline-flex !important; visibility: hidden; }
+.notice-place { display: grid; }
+.notice-place > .notice-text { grid-area: 1 / 1; }
+.notice-place::before { content: attr(data-longest) / ""; grid-area: 1 / 1; visibility: hidden; font-weight: 600; }
+@media (max-width: 600px) { .notice.is-kept { flex-direction: column; align-items: start; } }
+
+.requests { display: flex; flex-direction: column; gap: 12px; }
+.request-row { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-block: 16px; text-decoration: none; }
+.request-row:hover strong { text-decoration: underline; }
+.request-body { display: flex; flex: 1 1 380px; flex-direction: column; gap: 4px; }
+.request-body .secondary { font-size: 14px; }
+.request-what { font-weight: 600; }
+/* Three lines, whatever stands in them: a row keeps its height when its state changes. */
+.request-state { flex: 0 0 260px; }
+.request-line { height: 28px; overflow: clip; font-size: 14px; line-height: 28px; white-space: nowrap; }
+.request-line .badge { padding-block: 0; line-height: 24px; }
+.request-line .client-text { white-space: pre; vertical-align: top; }
+
+.steps, .outcomes { display: flex; flex-direction: column; gap: 16px; margin: 0; padding-left: 24px; }
+.outcomes { gap: 8px; }
+.steps > li > * + * { margin-top: 6px; }
+.steps h3 { margin: 0; font-size: 17px; }
+.source-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+.has-sign::before { content: "! "; font-weight: 800; }
+
+/* The entry comes first and is not there in every deployment. */
+@media (max-width: 600px) { .band-button[hidden]:first-child + .band-button { margin-left: -14px; } }

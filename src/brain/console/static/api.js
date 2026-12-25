@@ -4,6 +4,8 @@
 // opaque object that carries nothing. Every request belongs to a task (a session and the view that
 // asked), and an answer whose session or view is over is dropped unread (`Dropped`).
 
+import { isDetail, isList } from "./request_shape.js";
+
 const LIMIT = 30_000;
 const WRITE_LIMIT = 60_000;
 const TEST_LIMIT = 150_000;
@@ -23,7 +25,7 @@ let token = "";
 let session = null;
 let writes = 0;
 let onExpired = () => {};
-const open = new Set();
+const open = new Map(); // what ends each open request, and whether somebody waits for its answer
 
 /** The answer belongs to a session or a view that is over. Nothing of it is used. */
 export class Dropped extends Error {}
@@ -42,8 +44,8 @@ export const validId = (id) => typeof id === "string" && UUID.test(id);
 export const tokenFormOk = (text) =>
   text.length >= 32 && text.length <= 4096 && TOKEN.test(text);
 export const currentSession = () => session;
-/** True while any request is open. */
-export const busy = () => open.size > 0;
+/** True while any request is open whose answer the open view waits for. */
+export const busy = () => [...open.values()].includes(true);
 /** Changes when a write starts and when it ends: a read that spans a change may be out of date. */
 export const writeMark = () => writes;
 export const whenExpired = (callback) => { onExpired = callback; };
@@ -56,7 +58,7 @@ const live = (which) =>
 function forget() {
   token = "";
   session = null;
-  for (const controller of open) controller.abort();
+  for (const controller of open.keys()) controller.abort();
   open.clear();
 }
 
@@ -89,12 +91,13 @@ function parsed(text) {
   }
 }
 
-/** One exchange with `bearer`; `alive` says whether its answer may still be used. */
-async function exchange(bearer, method, path, body, limit, alive) {
+/** One exchange with `bearer`; `alive` says whether its answer may still be used, `awaited` whether
+ *  the open view waits for it. */
+async function exchange(bearer, method, path, body, limit, alive, awaited = true) {
   const controller = new AbortController();
   let late = false;
   const timer = setTimeout(() => { late = true; controller.abort(); }, limit);
-  open.add(controller);
+  open.set(controller, awaited);
   try {
     const headers = { Authorization: `Bearer ${bearer}`, Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -124,13 +127,13 @@ async function exchange(bearer, method, path, body, limit, alive) {
   }
 }
 
-async function request(which, method, path, body, longer = 0) {
+async function request(which, method, path, body, longer = 0, awaited = true) {
   if (!live(which)) throw new Dropped();
   const write = method !== "GET";
   const limit = longer || (write ? WRITE_LIMIT : LIMIT);
   if (write) writes += 1;
   try {
-    const answer = await exchange(token, method, path, body, limit, () => live(which));
+    const answer = await exchange(token, method, path, body, limit, () => live(which), awaited);
     if (answer.status === 401) {
       forget();
       onExpired();
@@ -210,3 +213,23 @@ export async function testSource(which, id, confirmation) {
   if (value.report === null || typeof value.report !== "object") throw unreadable();
   return value.report;
 }
+
+async function requests(which, query, awaited = true) {
+  const { value } = await request(which, "GET", `api/requests?${query}`, undefined, 0, awaited);
+  if (!isList(value)) throw unreadable();
+  return value;
+}
+/** How many requests wait for a person. No view waits for the answer. */
+export const countRequests = async (which) =>
+  (await requests(which, "state=waiting&limit=1", false)).waiting;
+/** 50 requests, newest first: those that wait or all, from the number `before` on. */
+export const listRequests = async (which, waiting, before = null) => requests(which,
+  `${waiting ? "state=waiting&" : ""}${before === null ? "" : `before=${before}&`}limit=50`);
+export async function readRequest(which, number) {
+  const { value } = await request(which, "GET", `api/requests/${number}`);
+  if (!isDetail(value, number)) throw unreadable();
+  return value;
+}
+/** The answer for a path that this deployment does not have: it has no requests. */
+export const isAbsent = (error) =>
+  error instanceof Failure && error.status === 404 && error.code === "";

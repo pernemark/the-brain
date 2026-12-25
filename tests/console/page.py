@@ -49,6 +49,7 @@ KEYS = {
     "Escape": ("Escape", 27, ""),
     "ArrowRight": ("ArrowRight", 39, ""),
     "ArrowLeft": ("ArrowLeft", 37, ""),
+    "End": ("End", 35, ""),
 }
 CLICKABLE = "button, a, summary, label, h2"
 
