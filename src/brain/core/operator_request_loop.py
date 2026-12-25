@@ -30,6 +30,7 @@ from typing import Any, Final
 
 import psycopg
 
+from brain.core.bounded_waits import Waits
 from brain.core.db import DatabaseUnavailable
 from brain.core.engine_reasons import reason_of
 from brain.core.operator_request_policy import ACTIONS
@@ -96,7 +97,7 @@ class RequestLoop:
         self._sleep = sleep
         self._clock = clock
         self._woken = asyncio.Event()
-        self._left: set[asyncio.Future[Any]] = set()
+        self._waits = Waits(sleep)
 
     def __repr__(self) -> str:
         return f"<RequestLoop {self._performer}>"
@@ -115,7 +116,9 @@ class RequestLoop:
                 self._failed("take", error)
                 more = False
             if not more:
-                await self._first(self._stop.wait(), self._woken.wait(), self._sleep(EVERY_SECONDS))
+                await self._waits.first(
+                    self._stop.wait(), self._woken.wait(), self._sleep(EVERY_SECONDS)
+                )
 
     # --- one request ------------------------------------------------------------------------------
 
@@ -147,9 +150,9 @@ class RequestLoop:
             cancelled = not work.done()
             while not work.done():
                 work.cancel()  # again only after a while: a second one can cut its cleaning up
-                await self._first(asyncio.wait({work}), self._sleep(TRY_SECONDS))
+                await self._waits.first(asyncio.wait({work}), self._sleep(TRY_SECONDS))
         finally:
-            self._drop(work, keep, stop)
+            self._waits.drop(work, keep, stop)
         code, report = self._ended(work, cancelled)
         steps.close(code, report)
         return code
@@ -160,7 +163,7 @@ class RequestLoop:
             return refusal
         try:
             name = request.decided_by or request.asked_by  # whoever confirmed it acts
-            allowed = await self._within(TRY_SECONDS, self._may_act(name))
+            allowed = await self._waits.within(TRY_SECONDS, self._may_act(name))
         except Exception as error:
             self._failed("look", error)
             return UNAVAILABLE
@@ -234,8 +237,6 @@ class RequestLoop:
                 return False
             await self._sleep(RETRY_SECONDS)
 
-    # --- waiting ----------------------------------------------------------------------------------
-
     async def _transaction[T](
         self, work: Callable[[Conn], Awaitable[T]], seconds: float = TRY_SECONDS
     ) -> T:
@@ -247,39 +248,7 @@ class RequestLoop:
                 found = await work(conn)
             return found
 
-        return await self._within(min(seconds, TRY_SECONDS), transaction())
-
-    async def _within[T](self, seconds: float, work: Awaitable[T]) -> T:
-        """What ``work`` gives, or ``TimeoutError``."""
-        task = asyncio.ensure_future(work)
-        try:
-            await self._first(asyncio.wait({task}), self._sleep(seconds))
-            if not task.done() or task.cancelled():
-                raise TimeoutError
-            return task.result()
-        finally:
-            self._drop(task)
-
-    async def _first(self, *waits: Awaitable[object]) -> None:
-        """Until one of these has ended. The others are cancelled."""
-        tasks = [asyncio.ensure_future(wait) for wait in waits]
-        try:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            self._drop(*tasks)
-
-    def _drop(self, *tasks: asyncio.Future[Any]) -> None:
-        """Cancel those that still run, without waiting for them. What they raise is looked at, so
-        that the event loop does not log it with its text."""
-        for task in tasks:
-            self._left.add(task)
-            task.add_done_callback(self._look)
-            task.cancel()
-
-    def _look(self, task: asyncio.Future[Any]) -> None:
-        self._left.discard(task)
-        if not task.cancelled():
-            task.exception()
+        return await self._waits.within(min(seconds, TRY_SECONDS), transaction())
 
     # --- records ----------------------------------------------------------------------------------
 
