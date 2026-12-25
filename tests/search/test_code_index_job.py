@@ -95,8 +95,10 @@ async def test_an_unchanged_repository_reads_no_blob_and_spools_nothing(
         patch.setattr(Mirror, "blob", refuse)
         await run(code, source, r1=A)
     assert code.requests(source) == []
-    # Whatever else Zoekt serves is replaced: nothing, an older shard, or two shards at once.
+    # Whatever else Zoekt serves is replaced: nothing, an older shard, or two shards at once. Each
+    # time for the first job that sees it; the second one in a row waits (M08-31 decision 2).
     for served in ({}, {"r1": "0" * 64}):
+        await run(code, source, r1=A)
         await run(code, source, **served)
         assert code.requests(source) == [TAR]
         (code.spool / f"brain-{source}-{TAR}").unlink()

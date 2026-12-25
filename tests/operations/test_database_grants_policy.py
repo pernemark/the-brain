@@ -117,6 +117,23 @@ def test_the_worker_alone_makes_a_manifest_of_the_code_index() -> None:
             assert {role for role in Role if privilege in on(role, table)} <= {Role.WORKER}
     assert on(Role.PURGE, "code_index_snapshots") == {SELECT, DELETE}
     assert on(Role.PURGE, "code_index_files") == {SELECT}
+    changes = TABLES["code_index_snapshots"][Role.WORKER][UPDATE]
+    assert set(changes) == {"created_at", "unserved", "waited"}
+
+
+def test_the_gap_report_reads_no_path_of_the_code_index() -> None:
+    key = {"source_id", "repo_key", "snapshot"}
+    for role in (Role.CONSOLE, Role.OPERATOR):
+        (snapshots,), (files,) = (
+            TABLES[table][role].items() for table in ("code_index_snapshots", "code_index_files")
+        )
+        assert (snapshots[0], set(snapshots[1])) == (
+            SELECT,
+            key | {"created_at", "unserved", "waited"},
+        )
+        assert (files[0], set(files[1])) == (SELECT, key | {"asset_id", "revision_id"})
+    for table in ("code_index_snapshots", "code_index_files"):
+        assert on(Role.METRICS, table) == set()
 
 
 def test_the_form_of_the_table() -> None:

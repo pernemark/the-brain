@@ -971,6 +971,23 @@ names more than 500 repositories, except the job's one request for repositories 
 no `reindex` archives the repository: the archive could be one that the indexer cannot use, and the older shard, with the text of a
 purged file, would stay. The first job after the indexer has taken the request archives it.
 
+**A repository that the indexer took and Zoekt does not serve (M08-31).** Each `code_index` job looks whether Zoekt serves the newest
+archive of each repository. When the archive is gone from the spool and Zoekt does not serve it, the job counts one for the
+repository, and the worker logs the warning `code index: an archive was taken and is not served` with `source_id`, `repo_key` (`r` and
+the number of the repository) and `unserved`, how many jobs in a row have seen it. The number and the line go on until the
+repository is served or its files change; then the count is 0. An older shard stays meanwhile: its hits are right, and files that changed or came are found
+through the document index alone. One line with `unserved` 1 can be a job that looked in the seconds before Zoekt had read its directory.
+From 2 on, **the same files are archived again once a day only**, not at every run; changed files at once. What to do:
+
+1. Find `index_failed` with the repository's name (`brain-<source id>-<repo_key>`) in the indexer's log (the table below), and look at
+   the free space of the volume of the index.
+2. When the cause is gone, run `python -m brain.worker.reindex --source NAME`: it does not wait for the day.
+3. The next `code_index` job after the indexer has taken the archive sets the count to 0, and the line `not_served` of the gap report
+   goes.
+
+The gap report ("Finding gaps", `code_not_indexed`) shows how many files that concerns, and the files that an archive leaves out.
+An indexer that is down logs nothing in the worker: the gap report shows its repositories as `waiting`. A search answer has no mark.
+
 A caller's search covers only repositories of which they may read **every** indexed file. One file that is hidden from them, deleted
 since the last index run or of unknown permission evidence keeps its whole repository out of their results. A shard whose branch is
 not its snapshot (made before the indexer set it) is not searched until the next `code_index` job of its source has replaced it. A
@@ -981,7 +998,7 @@ documents alone and says that something may be missing (M08-23, "Search over HTT
 tool needs up to about 740 MiB, also for an archive of 1 GB; the container's limit is 1024 MiB. Text with very many different
 trigrams (large amounts in Chinese characters, for instance) can need more: that archive is not taken, and an operator can raise the
 memory limit of the indexer (`mem_limit` of `zoekt-indexer` in Compose, the limit of the container `indexer` of the deployment
-`zoekt` on Kubernetes) and wait for the source's next `code_index` job. The index takes about three times the text of the files, and
+`zoekt` on Kubernetes) and reindex the source. The index takes about three times the text of the files, and
 once more for the repository at work. The tool has 1800 s for one archive. Waiting archives are done one after another, so a large
 one holds up those behind it. **A `.delete` waits for one archive at most (M08-31):** the indexer does every one that waits at the
 beginning of a pass and again before each archive, so it waits for the archive that is at work, up to 1800 s and the minute that a
@@ -1008,7 +1025,8 @@ the mark, which lies on it: it is killed with the mark in place, the next start 
 | `staging`, `publish` | The script could not make the staging directory, or put the new shards in place (no shard at all included) |
 | `remove` | The script could not delete the shards for a `.delete` |
 
-The request is gone in each case; the source's next `code_index` job or purge writes it again if it is still needed.
+The request is gone in each case; the source's next `code_index` job or purge writes it again if it is still needed, an archive of the
+same files after two such jobs only once a day (M08-31, above).
 
 Without `BRAIN_ZOEKT_URL` the combined search still covers every item, because every file is also in the document index, and it
 does not mark its answer as incomplete. What is lost is a way to match: literal matching inside code, matching lines and their line
@@ -2436,10 +2454,23 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 | `extraction_failed` | The extraction failed; `code` says how |
 | `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
 | `index_incomplete` | Vectors or chunks are missing; `code` says why |
+| `code_not_indexed` | Only for a source of GitHub: files that code search does not have (M08-31). The document index can have them all the same. Not shown for a retired collection. `code` says why |
 | `permission_unknown` | The connector could not establish the permissions from what the source says, or a late read contradicts the current one. Nobody sees the item (M12-50) |
 | `permission_error` | The read of the permissions failed, or a change of the item could not be applied and the platform hid it. Nobody sees the item |
 | `permission_missing` | The item has no permission evidence at all. Nobody sees the item |
 
+- **The codes of `code_not_indexed`.** They say what the last `code_index` job of the source saw; the report does not ask Zoekt.
+  Between the job that gives an archive and the next one nobody has looked, and there is no line.
+
+  | `code` | Files |
+  |---|---|
+  | `not_served` | The indexer took the archive of their repository, and Zoekt did not serve it when the last job looked. See "Code search" for what to do. An older version of some can still be found |
+  | `waiting` | An archive that an earlier job gave still waited at the last job: the indexer is down or behind |
+  | `left_out` | The newest archive of their repository does not hold them: over 1 MiB or `BRAIN_MAX_ITEM_BYTES`, without a blob in the mirror, a path that is not UTF-8, or past the first 1 GiB. Also a file that came or changed since the last job, which the next one takes |
+  | `no_archive` | Their repository has no archive: before its first `code_index` job; after a purge asked to remove it, until the first job after the indexer's pass; when every file is left out; without a mirror |
+
+  **Without a code index (`BRAIN_ZOEKT_URL` or `BRAIN_ZOEKT_SPOOL_DIR` unset on the worker) every file of a GitHub source is counted as
+  `no_archive`,** also with `--only-gaps`. That is true, and the report cannot know whether it is meant: pass over the line there.
 - **What to do about a `permission_` line.** The items are stored and stay hidden until a sync or reconcile reads their
   permissions. `permission_error`: check that the source answers, that its credential may read permissions, and the `reason`
   lines; a pass that reads the permissions again clears the line. `permission_unknown`: look at the permissions in the source

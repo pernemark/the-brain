@@ -110,8 +110,8 @@ What each source holds, what is missing and why, as numbers for each collection.
 `id`, `name`, `state`, `last_pass` (when a sync last went through all of it) and `partial`; for \
 each collection the items by state, `reasons` (why an item was denied, skipped or failed) and \
 `gaps`: `not_extracted`, `no_extractor`, `extraction_failed`, `not_indexed`, `index_incomplete`, \
-`permission_unknown`, `permission_error`, `permission_missing`. A collection whose `external_id` \
-is null stands for the items without one.
+`code_not_indexed`, `permission_unknown`, `permission_error`, `permission_missing`. A collection \
+whose `external_id` is null stands for the items without one.
 
 `limit` counts collections, and a page can end before it. `next` is null, or what to give as \
 `after` with the same other arguments. Each page is of its own moment.

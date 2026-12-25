@@ -129,6 +129,31 @@ def test_the_gap_reads_name_no_other_barred_table(table: str) -> None:
     assert problems(f'Q = "SELECT count(*) FROM {table}"\n', "gap_reads.py")
 
 
+# M08-31: which repository an item belongs to, and that it is a file.
+_COMPARED = ("split_part(a.external_id, '/', 2)", "a.external_id ~ '")
+_NAMES = re.compile(r"\b(external_id|path|title|canonical_url|source_revision)\b")
+
+
+def names_given(source: str) -> list[str]:
+    """The names of an item that a statement of the gap reads does more with than to compare."""
+    found: list[str] = []
+    for _, text in literals(source):
+        if "SELECT " in text:
+            for compared in _COMPARED:
+                text = text.replace(compared, "")
+            found += _NAMES.findall(text)
+    return found
+
+
+def test_the_gap_reads_give_no_name_of_an_item() -> None:
+    source = (PACKAGE / "gap_reads.py").read_text(encoding="utf-8")
+    assert all(compared in source for compared in _COMPARED)
+    assert names_given(source) == []
+    assert names_given('Q = "SELECT a.external_id, count(*) FROM assets a"\n') == ["external_id"]
+    assert names_given('Q = "SELECT f.path FROM code_index_files f"\n') == ["path"]
+    assert names_given("Q = \"SELECT 1 FROM assets a WHERE a.external_id ~ 'x'\"\n") == []
+
+
 @pytest.mark.parametrize("keyword", WRITES)
 def test_the_gap_reads_write_nothing(keyword: str) -> None:
     assert problems(f'Q = "{keyword} assets SET path = 1"\n', "gap_reads.py")

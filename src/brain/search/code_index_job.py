@@ -12,6 +12,10 @@ A request to remove a repository is never replaced (M08-31 decision 4): the arch
 take its place can be one that the indexer cannot use, and the older shard, with the text of a
 purged file, would stay. The first job after the indexer has taken it archives the repository.
 
+What a job sees of the newest manifest is recorded (``code_index_state``, M08-31): how many jobs in
+a row found its archive taken and Zoekt without it, which is also logged, and whether an archive
+still waited. From the second such job on, the same files are archived once a day, not at every run.
+
 The manifest is written before its archive reaches the spool, and both while the source's row is
 held, so that it cannot go. The purge (``code_purge``, M12-6) takes the source's code lock, so no
 job spools a file of a catalog it read before the purge. This module decides nothing about access:
@@ -20,6 +24,7 @@ the index holds the files of every live asset, whoever may see it.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID
@@ -34,12 +39,15 @@ from brain.search import code_items_policy as items
 from brain.search import code_manifest as manifest
 from brain.search import zoekt_query_policy as query
 from brain.search.code_archive import holds_exactly, write_archive
+from brain.search.code_index_state import Newest, Seen
 from brain.search.code_items_policy import CodeFile
 from brain.search.code_spool import Spool
 from brain.search.zoekt_client import ZoektClient
 
 JOB_KIND = "code_index"
 JOB_AFTER = AFTER_RUN
+
+logger = logging.getLogger("brain.search.code_index_job")
 
 
 @dataclass(frozen=True, repr=False)
@@ -52,6 +60,7 @@ class _Repository:
     spool: Spool
     source_id: UUID
     key: str
+    newest: Newest | None  # the newest manifest, as the last job left it
     served: frozenset[str]
     complete: bool  # the shards hold the files of the newest manifest, and nothing else
     listed: bool
@@ -77,17 +86,20 @@ class _Repository:
             return False
         return await manifest.is_newest(self.conn, self.source_id, self.key, snapshot, files)
 
-    async def is_unchanged(self, mirror: Mirror, files: list[CodeFile], max_bytes: int) -> bool:
-        """Whether an archive of ``files`` would be the newest manifest's, and that is served or
-        waits to be indexed. No archive is made to know it, and as few blobs as can be are
-        read."""
+    async def is_unchanged(
+        self, mirror: Mirror, files: list[CodeFile], max_bytes: int, *, paused: bool
+    ) -> bool:
+        """Whether an archive of ``files`` would be the newest manifest's, and that is served,
+        waits to be indexed or is ``paused``. No archive is made to know it, and as few blobs as
+        can be are read."""
         newest = await manifest.newest_rows(self.conn, self.source_id, self.key)
         if newest is None:
             return False
         snapshot, rows = newest
         if not self._nothing_else_waits(snapshot):
             return False
-        if not self.pending and not (self.served == {snapshot} and self.complete):
+        served = self.served == {snapshot} and self.complete
+        if not (self.pending or served or paused):
             return False
         if not rows <= {file.row for file in files}:
             return False
@@ -97,6 +109,7 @@ class _Repository:
         if "delete" in self.pending:
             await self._leave_removal()
             return
+        unserved = await self._look()
         files = await manifest.live_files(self.conn, self.source_id, self.key)
         settings = self.env.settings
         max_bytes = min(items.MAX_INDEXED_FILE_BYTES, settings.max_item_bytes)
@@ -105,7 +118,8 @@ class _Repository:
             await self._remove()
             return
         # The archive of an unchanged repository is not made: that would read every blob.
-        if not self.force and await self.is_unchanged(mirror, files, max_bytes):
+        paused = self.newest is not None and self.newest.pauses(unserved)
+        if not self.force and await self.is_unchanged(mirror, files, max_bytes, paused=paused):
             return
         with self.spool.draft(self.name) as draft:
             held = await write_archive(mirror, files, draft.file, max_bytes)
@@ -114,10 +128,35 @@ class _Repository:
                 snapshot = items.snapshot_id(held)
                 async with self.conn.transaction():
                     if await manifest.hold_source(self.conn, self.source_id):
-                        await manifest.write(self.conn, self.source_id, self.key, snapshot, held)
+                        # Another snapshot than the newest begins anew, also one used before.
+                        same = self.newest is not None and self.newest.snapshot == snapshot
+                        seen = Seen(unserved if same else 0, bool(self.pending))
+                        key = (self.source_id, self.key, snapshot)
+                        await code_index_state.begin(self.conn, *key, len(held), seen)
+                        await manifest.write(self.conn, *key, held)
                         draft.publish(f"{snapshot}.tar")
         if not held:
             await self._remove()
+
+    async def _look(self) -> int:
+        """Record what the spool and Zoekt show of the newest manifest, and give its ``unserved``.
+        The spool was read before Zoekt, so a request still at work was seen as waiting."""
+        if self.newest is None:
+            return 0
+        unserved, waits = self.newest.seen.unserved, bool(self.pending)
+        if self.newest.snapshot in self.served:
+            unserved = 0
+        elif not waits:
+            unserved += 1
+            fields = {"source_id": str(self.source_id), "repo_key": self.key, "unserved": unserved}
+            logger.warning(
+                "code index: an archive was taken and is not served", extra={"fields": fields}
+            )
+        seen = Seen(unserved, waits)
+        if seen != self.newest.seen:
+            key = (self.source_id, self.key, self.newest.snapshot)
+            await code_index_state.record(self.conn, *key, seen)
+        return unserved
 
     async def _leave_removal(self) -> None:
         """A request to remove the repository waits, and stays: it alone, without a manifest, so
@@ -163,7 +202,7 @@ async def index_code(
             newest = await code_index_state.newest(conn, source_id)
             # Every answer of Zoekt is read before anything is spooled or removed.
             held = await client.shards(names.values())
-            asked = {names[key]: newest[key][0] for key in newest.keys() & names.keys()}
+            asked = {names[key]: newest[key].snapshot for key in newest.keys() & names.keys()}
             at_newest = await client.documents_at(asked)
             unknown = await client.unknown(source_id, set(names.values()))
             for key in sorted(keys | unknown):
@@ -173,7 +212,7 @@ async def index_code(
                 complete = (
                     key in newest
                     and shards is not None
-                    and at_newest.get(name) == shards.documents == newest[key][1]
+                    and at_newest.get(name) == shards.documents == newest[key].files
                 )
                 versions = frozenset[str]() if shards is None else shards.versions
                 listed = shards is not None or key in unknown
@@ -183,6 +222,7 @@ async def index_code(
                     spool,
                     source_id,
                     key,
+                    newest.get(key),
                     versions,
                     complete,
                     listed,

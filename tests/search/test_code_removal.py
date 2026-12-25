@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+from brain.operations.gap_reads import code_groups
 from brain.search import code_index_job
 from brain.search.code_purge import CodePurge, purge_code
 from brain.search.zoekt_client import ZoektClient
@@ -64,6 +65,13 @@ async def purged_file(code: CodeWorld, indexer: Indexer) -> UUID:
     return source
 
 
+async def missing(code: CodeWorld, source: UUID) -> dict[str, int]:
+    """What the gap report says of the files of the source, which have no collection."""
+    async with code.connect() as conn:
+        groups = await code_groups(conn, source)
+    return {each.code: each.items for each in groups.get(None, [])}
+
+
 def held(indexer: Indexer) -> list[str]:
     return [name.rsplit("-", 1)[1] for name, _, _ in indexer.shards()]
 
@@ -84,7 +92,11 @@ async def test_a_purged_text_goes_with_the_next_pass(
         assert waiting == ["r1.delete"]
     if not (jobs and force):
         assert code.requests(source) == ["r1.delete"]
+    # Of the repository beside it, the second reindex found the archive of the first one waiting.
+    report = {"no_archive": 1} | ({"waiting": 1} if jobs == 3 and force else {})
+    assert await missing(code, source) == report
     await indexer.work()
+    assert await missing(code, source) == report
     assert indexer.holding(CANARY) == []
     assert held(indexer) == ["r2"]
     assert await purge(code, indexer, source) == CodePurge(0, 0)
@@ -93,6 +105,7 @@ async def test_a_purged_text_goes_with_the_next_pass(
     await job(code, indexer, source)  # the first one after the pass
     snapshot = await code.newest(source, 1)
     assert code.requests(source) == [f"r1.{snapshot}.tar"]
+    assert await missing(code, source) == {}
     await indexer.work()
     assert held(indexer) == ["r1", "r2"]
     assert indexer.holding(CANARY) == []
@@ -135,6 +148,8 @@ async def test_a_removal_that_waits_is_left_alone(
         await indexer.work()
     elif beside == "an older archive":
         archive.rename(archive.with_name(f"{repository_name(source, 1)}.{OLD}.tar"))
+    # As when the indexer could not take it once: a further count would begin the pause.
+    await code.execute("UPDATE code_index_snapshots SET unserved = 1")
     request.touch()
     if beside == "nothing":
         os.utime(request, (1, 1))  # to see that it is not written anew
@@ -149,3 +164,4 @@ async def test_a_removal_that_waits_is_left_alone(
     await job(code, indexer, source, force=force)
     assert code.requests(source) == [f"r1.{snapshot}.tar"]
     assert await code.newest(source, 1) == snapshot
+    assert await code.rows("SELECT unserved, waited FROM code_index_snapshots") == [(0, False)]

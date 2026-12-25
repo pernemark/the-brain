@@ -108,6 +108,11 @@ BOUNDS: dict[Role, list[str]] = {
         "INSERT INTO collections DEFAULT VALUES",
         "SELECT result_hash FROM extractions",
         "SELECT selection FROM extraction_stalls",
+        # Which files are in the code index, and never their names (M08-31).
+        "SELECT path FROM code_index_files",
+        "SELECT * FROM code_index_files",
+        "UPDATE code_index_snapshots SET unserved = 0",
+        "DELETE FROM code_index_snapshots",
     ],
     Role.WORKER: [
         *_writes(*IDENTITIES, "source_secret_bindings", "purge_record"),
@@ -141,6 +146,11 @@ BOUNDS: dict[Role, list[str]] = {
         "UPDATE operator_requests SET decided_by = 'operator'",
         "UPDATE operator_requests SET decided_at = now()",
         "UPDATE operator_requests SET steps = '[]'",
+        # Which files are in the code index, and never their names (M08-31).
+        "SELECT path FROM code_index_files",
+        "SELECT * FROM code_index_files",
+        "UPDATE code_index_snapshots SET unserved = 0",
+        "DELETE FROM code_index_snapshots",
     ],
     Role.PURGE: [
         *_writes(*IDENTITIES, "source_secret_bindings", "jobs", "sync_runs"),
@@ -155,6 +165,7 @@ BOUNDS: dict[Role, list[str]] = {
         # It forgets a manifest of the code index and makes none (M08-31).
         "INSERT INTO code_index_snapshots DEFAULT VALUES",
         "UPDATE code_index_snapshots SET created_at = now()",
+        "UPDATE code_index_snapshots SET unserved = 0",
         "INSERT INTO code_index_files DEFAULT VALUES",
         *CARRYING_OUT,
     ],
