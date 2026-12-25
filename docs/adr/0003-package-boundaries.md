@@ -159,3 +159,13 @@ The operator's facts over the console and its MCP server (`docs/work/M13-20.md` 
 ### 2026-12-25 (M13-28)
 
 Who confirms the settings of a source (`docs/work/M13-28.md` decision 1 and its second amendment). `sources.unconfirmed` is true for a source that a client added and whose settings no person has seen; a person's act takes it away for good. The roles of the console and of the operator's commands may update `sources` as a whole, and the column's default says "a person has confirmed", so no right of the database protects it. `source-confirmed`: only `brain.operations` and `brain.testing` reach `brain.core.catalog.source_confirmation`, in every form that `source-overview` knows. A statement that writes `sources` and names `unconfirmed` stands only in that module and, for a new row, in `brain.core.catalog.sources`; one that can add a row to `sources` (`INSERT`, `MERGE`, `COPY`), whether it names the column or not, only in `brain.core.catalog.sources`: a row that another module writes without the column would count as confirmed. The texts are folded as `collection-states` does, and `brain.testing` may do all of it. The rule reads the text of the code: it catches mistakes, not a hostile author. It does not know whether a person acts; the tests of M13-28 do.
+
+### 2026-12-25 (M12-66)
+
+What `change-log-writers` sees more (`docs/work/M12-66.md`, amendment after M12-81, point 2). The amendment of M12-81 above holds, with these additions:
+
+- Outside `assets`, `failures` and `purge` of the catalog no text is exactly `asset_changes`, with or without its schema and quotes, also when it is folded from pieces. `brain.operations.database_grants_tables_policy`, the table of the roles, is named in the rule and may have it. A statement that reads the table is allowed as before.
+- `_apply`, `_lock` and `_log` of `brain.core.catalog.assets` are reached by nobody else: neither imported, nor as an attribute of anything but `self` or `cls` in a module that has `assets`, nor by a string there, nor by a dotted string that names them. `_lock` can insert an item that is deleted, without a change row.
+- A text is matched with and without its SQL comments, and every table of a `TRUNCATE` counts.
+
+The rule refuses a statement that writes `assets` and **names** `deleted_at` anywhere, not only one that writes that column. It still does not see a name that is put together at run time, the table `assets` from a constant or an `sql.Identifier` beside `deleted_at`, and a change of the sequence of `asset_changes`; nor a private writer of the module `assets` when the module goes by the name `self` or `cls`, or comes from `sys.modules` with the private name in a `getattr`.

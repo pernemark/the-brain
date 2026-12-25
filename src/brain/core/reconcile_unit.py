@@ -8,7 +8,7 @@ from uuid import UUID
 from brain.core.catalog import assets
 from brain.core.catalog.errors import InvalidInput
 from brain.core.catalog.revisions import RevisionInput
-from brain.core.catalog.snapshot import AssetState
+from brain.core.catalog.snapshot import AssetState, SeenTo
 from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
 from brain.core.coverage_policy import reason_ok
@@ -38,8 +38,8 @@ class Unit:
 
 @dataclass
 class Writer:
-    """``seen_to`` is the snapshot's number (``snapshot.take``); without it every deleted item
-    counts as changed since the snapshot."""
+    """``seen_to`` is the last change the snapshot saw (``snapshot.take``); without it every deleted
+    item counts as changed since the snapshot."""
 
     env: Env
     source_id: UUID
@@ -49,7 +49,7 @@ class Writer:
     counts: Counts = field(default_factory=Counts)
     identified: str | None = None
     meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt
-    seen_to: int | None = None
+    seen_to: SeenTo | None = None
 
 
 def change_of(w: Writer, unit: Unit) -> assets.Change:

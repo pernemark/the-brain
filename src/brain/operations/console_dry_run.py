@@ -1,9 +1,10 @@
 """The connection test of the console: the dry run of M12-8, bounded for a web request
 (``docs/work/M13-6.md`` decision 20).
 
-- ``Source.secret`` reads its file on the event loop, so a volume that hangs would stop the whole
-  console. When the settings name an entered credential, the directory is therefore listed first,
-  off the event loop and bounded. When that does not work, no connector is called.
+- When the settings name an entered credential, its directory is listed first, off the event loop
+  and bounded. When that does not work, no connector is called. A volume that hangs after that, or
+  that of the operator's files, holds one thread of ``SecretThreads``; the connector is then
+  called without the credential.
 - Only the settings the operator saw are tested: the dry run compares the digest with the very row
   that it builds the connector from (``docs/work/M13-26.md`` decision 3). The listing above comes
   before that, so its refusal can come ahead of ``changed``.
@@ -24,6 +25,7 @@ from typing import Any
 
 from brain.config import Settings
 from brain.core.catalog.source_overview import REMOVED as IS_REMOVED
+from brain.core.secret_ahead import SecretThreads
 from brain.operations import operator_access
 from brain.operations.console_actions import OK, Actions, Answer, Ask, Done
 from brain.operations.console_answer_calc import SourceFacts, shown_time
@@ -51,6 +53,7 @@ class ConsoleTest(Actions):
         directory: CredentialDirectory,
     ) -> None:
         super().__init__(settings, reads, connector_types, clock, directory)
+        self._threads = SecretThreads()  # one pair for every test of the app
         self._running: asyncio.Task[dict[str, Any]] | None = None
 
     async def test(self, ask: Ask) -> Answer:
@@ -82,6 +85,7 @@ class ConsoleTest(Actions):
             self.settings(),
             ask.id,
             expected_digest=ask.body["expected_digest"],
+            threads=self._threads,
         )
         return report.as_dict()
 
