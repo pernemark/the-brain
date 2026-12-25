@@ -7,8 +7,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -19,6 +19,7 @@ from brain.core.catalog import secret_bindings, sources
 from brain.core.connector_api import FetchedItem, ItemRef, ItemTooLarge, Source
 from brain.core.s3_content_store import S3ContentStore
 from brain.core.secret_binding_policy import config_digest
+from brain.extraction import parts_calc
 from brain.operations.database_grants_policy import Role
 from brain.search import reindex_job
 from brain.testing import services
@@ -210,9 +211,20 @@ class Running:
         assert await self.rows(indexed, source) == [(5, True)]
         stalled = "SELECT attempts > 1 FROM extraction_stalls WHERE revision_id = %s"
         assert await self.rows(stalled, lost) == [(True,)]
+        assert await self.rows("SELECT 1 FROM extraction_parts LIMIT 1")
         assert len(await self.rows("SELECT 1 FROM job_costs WHERE source_id = %s", source)) >= 7
         manifests = "SELECT count(*) FROM code_index_snapshots WHERE source_id = %s"
         assert await self.rows(manifests, code) == [(2,)]
+
+
+@contextmanager
+def parts_for_every_result() -> Iterator[None]:
+    before = parts_calc.PARTS_FROM_BYTES
+    parts_calc.PARTS_FROM_BYTES = 0
+    try:
+        yield
+    finally:
+        parts_calc.PARTS_FROM_BYTES = before
 
 
 @asynccontextmanager
@@ -221,6 +233,7 @@ async def worker_work(place: Place) -> AsyncIterator[Work]:
     secret and of one with code; the scheduler and the maintenance."""
     async with contextlib.AsyncExitStack() as stack:
         _, bucket = stack.enter_context(bucket_of_its_own())
+        stack.enter_context(parts_for_every_result())  # so that the worker writes parts too
         embeddings = stack.enter_context(EmbeddingsStandIn(DIMENSION))
         stack.enter_context(restored_logging())
         directory = place.tmp / "worker"
