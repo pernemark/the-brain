@@ -7,7 +7,17 @@
 - the **create** lock: only one job creates a missing index;
 - the **rebuild** lock: one rebuild or check at a time.
 
-Each is released in ``finally`` and with the session; a failed unlock closes the connection.
+Each is released in ``finally`` and with the session, on one way out for all six
+(``docs/work/M12-89.md``). From the moment the statement that takes a lock is sent it counts as
+held, until the answer says no; and a connection whose unlock does not come to its end, for a
+cancellation too, is closed: the lock goes with the session and never back to the pool.
+
+So an unlock is sometimes sent for a lock that was not granted, which does no harm only because
+**no session takes the same key twice**: whoever nests one gives the outer lock back with it.
+Closing gives up **every** lock of the session, and the locks are nested on one connection. A
+cancellation that meets an inner unlock frees the outer lock while the outer block still unwinds,
+so **a block that holds an outer lock does no work after a cancellation**: no ``finally`` and no
+``except BaseException`` that writes.
 """
 
 from __future__ import annotations
@@ -15,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
 
@@ -43,35 +54,57 @@ def lock_key(source_id: UUID) -> int:
     return _key(_SOURCE_DOMAIN + source_id.bytes)
 
 
-async def _unlock(conn: ledger.Conn, key: int, *, shared: bool = False) -> None:
+@dataclass
+class _Answer:
+    refused: bool = False  # the server said no; anything else counts as held
+
+
+async def _unlock(conn: ledger.Conn, key: int, *, shared: bool) -> None:
+    """Give ``key`` back, or close the connection; a cancellation is passed on."""
     function = "pg_advisory_unlock_shared" if shared else "pg_advisory_unlock"
+    given = False
     try:
-        async with conn.transaction():
-            await conn.execute(f"SELECT {function}(%s)".encode(), (key,))
-    except psycopg.Error:
-        await conn.close()  # the lock goes with the session, never back to the pool
+        with contextlib.suppress(psycopg.Error):
+            async with conn.transaction():
+                await conn.execute(f"SELECT {function}(%s)".encode(), (key,))
+            given = True
+    finally:
+        if not given:
+            await conn.close()  # asks the server nothing; the pool replaces the connection
+
+
+@contextlib.asynccontextmanager
+async def _given_back(
+    conn: ledger.Conn, key: int, *, shared: bool = False
+) -> AsyncIterator[_Answer]:
+    """The way out of every lock. The block takes ``key`` and does the work under it, so the unlock
+    begins when the work has ended."""
+    answer = _Answer()
+    try:
+        yield answer
+    finally:
+        if not answer.refused:
+            await _unlock(conn, key, shared=shared)
 
 
 @contextlib.asynccontextmanager
 async def _waited(conn: ledger.Conn, key: int, seconds: float) -> AsyncIterator[None]:
     """``key`` exclusively, or ``IndexBusy`` after ``seconds``."""
-    busy = False
-    try:
+    async with _given_back(conn, key) as answer:
         try:
             async with conn.transaction():
                 await conn.execute(
                     "SELECT set_config('lock_timeout', %s, true)",
                     (f"{max(1, round(seconds * 1000))}ms",),  # 0 would wait for ever
                 )
-                await conn.execute("SELECT pg_advisory_lock(%s)", (key,))
+                try:
+                    await conn.execute("SELECT pg_advisory_lock(%s)", (key,))
+                except psycopg.errors.LockNotAvailable:
+                    answer.refused = True  # before the rollback, which can be cancelled
+                    raise
         except psycopg.errors.LockNotAvailable:
-            busy = True
-        if busy:
-            raise IndexBusy
+            raise IndexBusy from None
         yield
-    finally:
-        if not busy:
-            await _unlock(conn, key)
 
 
 def source_lock(conn: ledger.Conn, source_id: UUID) -> contextlib.AbstractAsyncContextManager[None]:
@@ -94,30 +127,22 @@ def index_lock(conn: ledger.Conn, wait: float) -> contextlib.AbstractAsyncContex
 @contextlib.asynccontextmanager
 async def shared_index_lock(conn: ledger.Conn) -> AsyncIterator[bool]:
     """The index lock shared, without waiting; yields whether it was granted."""
-    granted = False
-    try:
+    async with _given_back(conn, INDEX_LOCK, shared=True) as answer:
         async with conn.transaction():
             cursor = await conn.execute("SELECT pg_try_advisory_lock_shared(%s)", (INDEX_LOCK,))
             row = await cursor.fetchone()
-        granted = row is not None and row[0] is True
-        yield granted
-    finally:
-        if granted:
-            await _unlock(conn, INDEX_LOCK, shared=True)
+            answer.refused = row is None or row[0] is not True
+        yield not answer.refused
 
 
 @contextlib.asynccontextmanager
 async def rebuild_lock(conn: ledger.Conn) -> AsyncIterator[None]:
     """The rebuild lock without waiting, or ``RebuildBusy``."""
-    granted = False
-    try:
+    async with _given_back(conn, REBUILD_LOCK) as answer:
         async with conn.transaction():
             cursor = await conn.execute("SELECT pg_try_advisory_lock(%s)", (REBUILD_LOCK,))
             row = await cursor.fetchone()
-        granted = row is not None and row[0] is True
-        if not granted:
+            answer.refused = row is None or row[0] is not True
+        if answer.refused:
             raise RebuildBusy
         yield
-    finally:
-        if granted:
-            await _unlock(conn, REBUILD_LOCK)
