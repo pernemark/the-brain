@@ -185,7 +185,7 @@ A client that obeys a text it has read can do everything of the kinds R and D wi
 
 - tell its other tools what it read here: names, settings and addresses of sources, names of collections, counts. No tool here gives content of a source, but for the names of its collections;
 - add drafts, whose names are then taken for good, and change them until a person has touched them; switch sources off, take approvals away and change schedules. A person puts that back in the console, and nothing of it deletes anything. *Corrected 2026-12-24 (Security review of PR #660):* the limits by the hour were not enough for that, since drafts that were each allowed could make the console's list and pages answer 503 for good. What makes it true: at most 20 sources that nobody has confirmed, each with at most 64 KiB of settings, both held in the database (M13-17), and answers that read no settings of other or of removed sources than they show (M13-28);
-- queue syncs, tests and reindexing that nobody needs;
+- queue syncs, tests and reindexing that nobody needs (*added 2026-12-25:* a second reindexing of a source is `busy` until the job of the first has ended, M13-21);
 - ask for things and hope that a person confirms without reading.
 
 It cannot send a credential anywhere, make anything visible, read from a new address, delete, or confirm.
@@ -323,6 +323,7 @@ Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not co
 - **The settings are compared again at every step,** under the row lock, before it does anything: `approve`, `test` and `enable`, also in a request that needs nobody.
 - **The connection test runs on the row that was compared:** it is given the row, and does not load it again as `dry_run` does today. A `test_source` compares also that the source is not `unconfirmed` when it starts.
 - The steps run in order by the console's own operations; the first that is refused ends the request, and the result says which steps were done.
+- **What switching off stops** (added 2026-12-25). A request is done in the name of the one who confirmed it, or of the one who asked when nobody had to. When that identity is disabled, what is queued or under way in its name ends, within about two minutes. When only the client that asked is switched off, a confirmed request goes on, and one that waits cannot be confirmed. Switching off a source, a collection or an identity, or taking an approval away, ends every confirmed request that would undo it. The console and both guides say how to stop a confirmed request (`docs/work/M13-18.md`, amendments 6 and 7).
 - Everything that takes long is a request too, also without a person: `test_source`, `reindex_source` and the counts answer with a number, and `get_request` gives the result. So no client waits minutes for one answer.
 
 **What the page shows** (M13-18, M13-19, M13-30; for each action by name in `docs/work/M13-19.md` decision 6):
