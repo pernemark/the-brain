@@ -120,7 +120,8 @@ function expired() {
 
 function tick() {
   if (document.hidden || currentSession() === null || view === null) return;
-  if (view.refresh !== null && !busy() && !dialogOpen() && !view.blocked()) view.refresh();
+  if (busy()) return; // a 401 to one of these would end the session, and with it a write under way
+  if (view.refresh !== null && !dialogOpen() && !view.blocked()) view.refresh();
   count.ask();
 }
 

@@ -10,6 +10,7 @@
 //             `uses`, the `schedules`, who will see the content (`access`);
 //   by        "console" when this process carries it out, which looks at the list of operators
 //             and at the switch; the worker and the runner do not know the list;
+//   source    true when it is about a source, so that a request without one makes no sense;
 //   stop      how it is stopped once a person has confirmed it, by the state of its source, or
 //             null on purpose: `{ text, link }`, `link` for a link to the source.
 
@@ -34,6 +35,7 @@ export const ACTIONS = new Map([
     sentence: () => "Use the credentials that you enter below.",
     shows: { names: "fields" },
     by: "console",
+    source: true,
     stop: null,
   }],
   ["approve", {
@@ -42,6 +44,7 @@ export const ACTIONS = new Map([
     sentence: () => "Let this source use these credentials, and send them to the addresses below:",
     shows: { names: "references", uses: true },
     by: "console",
+    source: true,
     stop: { on: TAKE_AWAY, off: TAKE_AWAY, draft: TAKE_AWAY },
   }],
   ["test", {
@@ -52,6 +55,7 @@ export const ACTIONS = new Map([
       + "Nothing is stored.",
     shows: {},
     by: "console",
+    source: true,
     stop: null,
   }],
   ["enable", {
@@ -62,6 +66,7 @@ export const ACTIONS = new Map([
       + "see it.",
     shows: { schedules: true, access: true },
     by: "console",
+    source: true,
     stop: { on: { text: "Switch the source off.", link: true }, off: COMMAND, draft: COMMAND },
   }],
 ]);

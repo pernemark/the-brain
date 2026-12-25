@@ -84,5 +84,9 @@ class Reader(Operator):
         the machine is."""
         before = self.page.js(COUNTED_FETCHES)
         self.page.tick()
-        self.page.wait("window.fetching <= $0", before)
+        self.answered(before)
+
+    def answered(self, held: int) -> None:
+        """The page waits for no more than ``held`` answers, from the first refresh on."""
+        self.page.wait("window.fetching <= $0", held)
         self.page.quiet()

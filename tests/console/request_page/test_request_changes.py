@@ -10,7 +10,7 @@ import pytest
 
 from tests.console.fake_requests import APPROVE, ENABLE, TEST, Asked, RequestConsole, result
 from tests.console.page import Page
-from tests.console.request_page.reader import CHANGED, NOTICE, SHOW_NOW, Reader
+from tests.console.request_page.reader import CHANGED, COUNTED_FETCHES, NOTICE, SHOW_NOW, Reader
 from tests.console.stub import Answer, Stub
 
 ONE = "GET api/requests/42"
@@ -74,13 +74,22 @@ PARTS: dict[str, Callable[[dict[str, Any]], None]] = {
 }
 
 
+WIDTHS = (320, 360, 412, 480, 599, 601, 1280)
+
+
+def place(page: Page, width: int) -> float:
+    """Where the view begins, below the line that says what has changed."""
+    page.size(width, 900)
+    return float(page.js("document.querySelector('.content').getBoundingClientRect().y"))
+
+
 def check_part(part: str, reader: Reader, page: Page, stub: Stub, fake: RequestConsole) -> None:
     """The view stays, says it, and shows the new one only after the click."""
     asked = fake.ask(steps=[TEST])
     fake.outside = True  # one key alone
     text = reader.request(asked)
     assert reader.notice() == ""
-    before = page.js("document.querySelector('.content').getBoundingClientRect().y")
+    places = [place(page, width) for width in WIDTHS]
     changed = copy.deepcopy(asked.detail())
     PARTS[part](changed)
     assert changed != asked.detail()
@@ -89,7 +98,7 @@ def check_part(part: str, reader: Reader, page: Page, stub: Stub, fake: RequestC
     reader.refresh()
     assert reader.notice() == CHANGED
     assert page.text(".content") == text  # nothing of the later answer, its time neither
-    assert page.js("document.querySelector('.content').getBoundingClientRect().y") == before
+    assert [place(page, width) for width in WIDTHS] == places
     # It stays outdated when the next answer is again what is shown.
     reader.refresh()
     assert reader.notice() == CHANGED
@@ -140,6 +149,7 @@ def test_the_state_of_the_source_of_a_confirmed_one(
     assert "Run the command" in reader.request(asked)
     row.state = "on"
     reader.refresh()
+    assert "State of the source" not in page.text(".content")  # it would be old by now
     text = reader.section("State")
     assert "To stop it: Switch the source off. Open the source" in text
     assert "Run the command" not in text
@@ -246,6 +256,47 @@ def test_a_state_that_comes_before_the_answer_to_the_click(
     page.quiet()
     assert reader.section("State").startswith("Done.")
     assert reader.notice() == OTHER
+
+
+def test_an_answer_to_the_click_that_comes_too_late(
+    reader: Reader, page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    """A reading of the five seconds that was sent after the click and came first: the click asks
+    again, and what is shown is no older than it."""
+    asked = fake.ask(steps=[ENABLE]).moved("running")
+    reader.catch_timers()
+    reader.request(asked)
+    asked.asker_off = True
+    reader.five_seconds()
+    page.wait_text(CHANGED)
+    old = {"now": fake.now, "request": copy.deepcopy(asked.detail())}
+    late = stub.hold("GET", "api/requests/42", Answer(200, old))
+    page.js(COUNTED_FETCHES)
+    page.click(SHOW_NOW)
+    late.wait_arrived()
+    fake.row("issue-tracker").name = "issue-tracker-two"
+    before = reads(stub)
+    reader.five_seconds()
+    reader.answered(1)  # all but the one that is held
+    assert reads(stub) == before + 1
+    late.release()
+    page.wait("document.querySelector($0).textContent === ''", NOTICE)
+    assert "issue-tracker-two" in page.text(".content")
+    assert reads(stub) == before + 2
+
+
+def test_the_state_of_the_source_is_shown(reader: Reader, page: Page, fake: RequestConsole) -> None:
+    """Else a change of it alone would show the same text again after the click."""
+    asked = fake.ask(steps=[TEST])
+    fake.row("issue-tracker").state = "draft"
+    assert "State of the sourceDraft" in reader.request(asked)
+    fake.row("issue-tracker").state = "on"
+    reader.refresh()
+    assert reader.notice() == CHANGED
+    page.click(SHOW_NOW)
+    page.wait_text("State of the source")
+    page.wait("document.querySelector($0).textContent === ''", NOTICE)
+    assert "State of the sourceOn" in page.text(".content")
 
 
 def test_an_answer_that_fails(reader: Reader, page: Page, stub: Stub, fake: RequestConsole) -> None:

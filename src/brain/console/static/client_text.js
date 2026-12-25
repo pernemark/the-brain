@@ -6,13 +6,15 @@ import { schedule } from "./format.js";
 import { boxed } from "./review_box.js";
 
 const MOST = 80;
-const LONG = 300;
 const OPERATOR = /^[a-z][a-z0-9-]{0,31}$/;
 
-/** A value whole. A long one scrolls in its box, so its length stands behind it. */
-export function whole(value) {
-  const length = [...(typeof value === "string" ? value : JSON.stringify(value) ?? "")].length;
-  return length > LONG ? [boxed(value), ` (${length} characters)`] : [boxed(value)];
+/** Behind each box that scrolls stands how long it is: a scroll bar may not be drawn. The number is
+ *  that of the characters in the box. */
+export function measured(element) {
+  for (const box of element.querySelectorAll(".client-text.is-long")) {
+    box.after(` (${[...box.textContent].length} characters)`);
+  }
+  return element;
 }
 
 /** The first 80 characters of a value, for a row that is a link: nothing in it takes the focus. */

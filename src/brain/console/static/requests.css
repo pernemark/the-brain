@@ -2,6 +2,11 @@
 .notice { display: flex; align-items: center; gap: 12px; min-height: 48px; }
 .notice-text { flex: 0 1 auto; font-weight: 600; }
 .notice button { flex: none; }
+.notice.is-kept button[hidden] { display: inline-flex !important; visibility: hidden; }
+.notice-place { display: grid; }
+.notice-place > .notice-text { grid-area: 1 / 1; }
+.notice-place::before { content: attr(data-longest) / ""; grid-area: 1 / 1; visibility: hidden; font-weight: 600; }
+@media (max-width: 600px) { .notice.is-kept { flex-direction: column; align-items: start; } }
 
 .requests { display: flex; flex-direction: column; gap: 12px; }
 .request-row { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-block: 16px; text-decoration: none; }

@@ -69,7 +69,9 @@ def test_the_parts_in_their_order(reader: Reader, page: Page, fake: RequestConso
         "Waits for a person until 2026-12-23 14:00 UTC. That is in 23 hours."
     )
     what = reader.section("What is asked for")
-    assert "Nameissue-trackerTypeJiraAskedover MCP by operator-mcp at 2026-12-22 14:00 UTC" in what
+    assert (
+        "Nameissue-trackerTypeJiraState of the sourceDraftAskedover MCP by operator-mcp at" in what
+    )
     page.click("Open the source", "a")
     page.wait("location.hash.startsWith('#/sources/')")
 
@@ -209,6 +211,9 @@ def test_a_step_that_names_a_credential_the_settings_do_not_have(
     assert text.count(missing) == 2
     assert f"console:other{missing}Credential: console:tokenCredential: other_file{missing}" in text
     assert "is-warning" in warned(page, missing)
+    # The request is not understood then (request_problems.js), so it cannot be confirmed here.
+    above = "The request names a credential that the settings do not have: "
+    assert page.text(".not-understood").startswith(f"{above}console:other{above}other_file")
 
 
 def test_a_file_of_the_deployment(reader: Reader, page: Page, fake: RequestConsole) -> None:
@@ -293,6 +298,39 @@ def test_every_address_and_all_settings(reader: Reader, page: Page, fake: Reques
     assert page.js("(() => { const e = document.querySelector('.settings-text');"
                    " return e.scrollHeight > e.clientHeight && e.clientHeight < 700; })()"
                    )  # fmt: skip
+
+
+def test_blanks_in_the_settings(reader: Reader, page: Page, fake: RequestConsole) -> None:
+    """Several of them are written out, in names and in values, and it stays the same JSON."""
+    asked, row = ask_draft(fake)
+    odd = {"a  key": 'two  blanks, "quoted  too" \\  ', " ": " one", "in": [{"x   y": "   "}]}
+    row.settings = {**WIKI, **odd}
+    asked.digest = row.digest
+    reader.request(asked)
+    text = page.text(".settings-text")
+    assert json.loads(text) == row.settings
+    blank = r"\u0020"
+    assert f'  "a {blank}key": "two {blank}blanks, \\"quoted {blank}too\\" \\\\ {blank}",' in text
+    assert f'      "x {blank}{blank}y": " {blank}{blank}"' in text
+    assert '  " ": " one",' in text
+    # A number that this page can only show as another one, or as none.
+    for number in (2**60, 10**400):
+        row.settings = {**WIKI, "limit": number}
+        asked.digest = row.digest
+        above = "The settings hold a number that this page cannot show exactly."
+        assert above in reader.request(asked)
+
+
+def test_many_addresses(reader: Reader, page: Page, fake: RequestConsole) -> None:
+    """The words of a credential name the part with the addresses, from whichever part they are."""
+    asked, row = ask_draft(fake)
+    entry = row.review()["addresses"][0]
+    use = {"name": "wiki_token", "use": "new", "used_by": [user()], "more": 0}
+    many = [{**entry, **origin(f"h{n}.example.org")} for n in range(12)]
+    reviewed(row, addresses=many, credentials=[use])
+    text = reader.request(asked)
+    assert text.count("each of the 12 addresses under 'Where the platform reads'.") == 2
+    assert "Where the platform reads" in reader.titles()
 
 
 def check_without_settings(state: str, reader: Reader, page: Page, fake: RequestConsole) -> None:

@@ -2,7 +2,7 @@
 // (`docs/work/M13-19.md` decisions 3, 6 and 8). Every part is there; an empty one says so.
 
 import { validId } from "./api.js";
-import { person, scheduleParts, unknown, whole } from "./client_text.js";
+import { measured, person, scheduleParts, unknown } from "./client_text.js";
 import { link, make, setText, within } from "./dom.js";
 import { knownType, stamp, typeLabel } from "./format.js";
 import { ACTIONS, entryOf, stopOf, strangeKeys } from "./request_actions.js";
@@ -10,6 +10,7 @@ import { asked, problemsIn } from "./request_problems.js";
 import { CODES, OUTCOMES, SINCE, WHY_NOT, askerSentence, distance, leftBehind, stateSentence,
   stopSentence } from "./request_text.js";
 import { accessPart, boxed, credentialWords, placesPart, settingsPart } from "./review_box.js";
+import { knownState, stateLabel } from "./source_text.js";
 import { reportText } from "./test_report.js";
 
 const WAITS_ONLY = "The settings are shown only while a request waits.";
@@ -39,15 +40,28 @@ const schedules = (detail) => [["Sync schedule", scheduleParts(detail.schedule)]
 
 // --- what is asked for ---------------------------------------------------------------------------
 
+/** What the review says of the use of a credential. A use that the page does not know stands above
+ *  everything (request_problems.js); here it says that something is missing. */
+function useOf(each, review) {
+  const words = credentialWords(each, review);
+  return words.length > 0 ? words : [line(WARNING, "This page cannot say how it is used.")];
+}
+
+function whoSees(review) {
+  const part = accessPart(review);
+  if (part.childElementCount === 0) part.append(line(WARNING, "This page cannot say who it is."));
+  return part;
+}
+
 /** What a step names; for a file of the deployment, where it would go. */
 function names(step, key, uses, review) {
   const list = make("ul", "places");
   for (const name of step[key]) {
-    const item = within(make("li", "place"), line("", "Credential: ", ...whole(name)));
+    const item = within(make("li", "place"), line("", "Credential: ", boxed(name)));
     if (uses && review !== undefined) {
       const found = review.credentials?.find?.((each) => each?.name === name);
       if (found === undefined) item.append(line(WARNING, "It is not among the credentials below."));
-      else if (found.use !== "own") item.append(...credentialWords(found, review));
+      else if (found.use !== "own") item.append(...useOf(found, review));
     }
     list.append(item);
   }
@@ -59,15 +73,15 @@ function stepOf(step, detail) {
   const entry = entryOf(step);
   if (entry === undefined) {
     if (!ACTIONS.has(step?.action)) item.append(unknown("action", boxed(step?.action ?? step)));
-    return within(item, line("", "As it was asked: ", ...whole(step)));
+    return within(item, line("", "As it was asked: ", boxed(step)));
   }
   const { names: key, uses, schedules: times, access } = entry.shows;
   within(item, make("h3", "", entry.name), line("", entry.sentence(step)));
   if (key !== undefined) item.append(names(step, key, uses, detail?.review));
   if (times && detail !== null) item.append(facts(schedules(detail)));
-  if (access && detail !== null) item.append(accessPart(detail.review));
+  if (access && detail !== null) item.append(whoSees(detail.review));
   for (const strange of strangeKeys(step)) {
-    item.append(unknown("part of a step", ...whole(strange), ": ", ...whole(step[strange])));
+    item.append(unknown("part of a step", boxed(strange), ": ", boxed(step[strange])));
   }
   return item;
 }
@@ -83,8 +97,12 @@ function whatPart(request) {
   const rows = [["Asked", [...asked(request).slice(1), ` at ${stamp(request.asked_at)} UTC`]]];
   if (source !== null) {
     const type = source.connector_type;
-    rows.unshift(["Name", whole(source.name)],
+    rows.unshift(["Name", [boxed(source.name)]],
       ["Type", knownType(type) ? [typeLabel(type)] : [boxed(type)]]);
+  }
+  if (detail !== null) {
+    rows.splice(2, 0, ["State of the source",
+      [knownState(source.state) ? stateLabel(source.state) : boxed(source.state)]]);
   }
   if (detail !== null && !steps.some((step) => entryOf(step)?.shows.schedules)) {
     rows.push(...schedules(detail));
@@ -109,8 +127,8 @@ function credentialOf(each, review) {
     words.push(unknown("approval of a credential", boxed(each.settings_since)));
   }
   const use = review.credentials?.find?.((other) => other?.name === each.name);
-  if (use && use.use !== "own") words.push(...credentialWords(use, review));
-  return within(make("li", "place"), line("", "Credential: ", ...whole(each.name)), ...words);
+  if (use && use.use !== "own") words.push(...useOf(use, review));
+  return within(make("li", "place"), line("", "Credential: ", boxed(each.name)), ...words);
 }
 
 function credentialsPart({ credentials, source_detail: { review } }) {
@@ -138,7 +156,7 @@ function sourceParts(request) {
   const { connector_type: type, review, settings } = detail;
   const where = card("Where the platform reads", placesPart(type, review));
   if (detail.unconfirmed) where.prepend(make("p", "unconfirmed", UNCONFIRMED));
-  return [where, card("Who can see it", accessPart(review)),
+  return [where, card("Who can see it", whoSees(review)),
     card("Credentials", credentialsPart(request)), card("All settings", settingsPart(settings))];
 }
 
@@ -163,7 +181,7 @@ function outcomes(request) {
       const result = reportText(report);
       item.append(line(result.className, result.text));
     } else if (report !== null) {
-      item.append(line("", "Report: ", ...whole(report)));
+      item.append(line("", "Report: ", boxed(report)));
     }
     list.append(item);
   }
@@ -207,6 +225,7 @@ function statePart(request) {
       if (now === state) return;
       state = now;
       stop.replaceChildren(...stopParts(answer.request));
+      measured(stop);
     },
   };
 }
@@ -230,7 +249,8 @@ function abovePart(request) {
 export function requestParts(request) {
   const state = statePart(request);
   return {
-    elements: [...abovePart(request), whatPart(request), ...sourceParts(request), state.element],
+    elements: [...abovePart(request), whatPart(request), ...sourceParts(request), state.element]
+      .map(measured),
     update: state.update,
   };
 }

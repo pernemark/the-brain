@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from tests.console.fake_requests import APPROVE, ENABLE, TEST, RequestConsole, result
+from tests.console.fake_requests import APPROVE, CREDENTIALS, ENABLE, TEST, RequestConsole, result
 from tests.console.page import Page
 from tests.console.request_page.reader import Reader
 from tests.console.request_page.test_request import ask_draft
@@ -82,16 +82,31 @@ def test_no_step_at_all(reader: Reader, page: Page, fake: RequestConsole) -> Non
     assert marked(reader, page) == f"The request names nothing that it asks for.{CANNOT}"
 
 
+UNCLEAR = "The server does not say clearly whether this can be confirmed."
 VALUES: list[tuple[dict[str, Any], str]] = [
     ({"channel": ODD}, f"{UNKNOWN}way to ask: {SHOWN}{SERVER}"),
     (
         {"why_not": ODD, "confirmable": False},
         f"{UNKNOWN}reason why it cannot be confirmed: {SHOWN}{SERVER}",
     ),
-    ({"confirmable": False}, "The server does not say clearly whether this can be confirmed."),
-    ({"why_not": "changed"}, "The server does not say clearly whether this can be confirmed."),
-    ({"proposed": {"changes_more": 1}}, "There are more changes than are shown."),
-    ({"proposed": {"changes_more": None}}, "There are more changes than are shown."),
+    ({"confirmable": False}, UNCLEAR),
+    ({"why_not": "changed"}, UNCLEAR),
+    ({"asker_off": True}, UNCLEAR),
+    ({"why_not": "asker_off", "confirmable": False}, UNCLEAR),
+    ({"state": "running", "source_detail": None, "credentials": []}, UNCLEAR),
+    ({"source": None, "source_detail": None, "credentials": []}, UNCLEAR),
+    (
+        {"proposed": {"changes_more": 1}},
+        f'{UNKNOWN}change: {{"changes_more":1}}{SERVER}There are more changes than are shown.',
+    ),
+    (
+        {"proposed": {"changes_more": None}},
+        f'{UNKNOWN}change: {{"changes_more":null}}{SERVER}There are more changes than are shown.',
+    ),
+    (
+        {"proposed": {"settings": {ODD: 1}, "changes_more": 0}},
+        f'{UNKNOWN}change: {{"settings":{{"{SHOWN}":1}},"changes_more":0}}{SERVER}',
+    ),
     (
         {"source_detail": None, "credentials": []},
         "The server gave no settings for a request that waits.",
@@ -107,10 +122,11 @@ def check_value(
     assert page.js(PROBLEMS, 42) == 0
     fake.outside = True
     asked.shown = changes
-    assert marked(reader, page) == words + CANNOT
-    asked.shown = {"proposed": {"changes_more": 0}}  # that nothing is left out is no problem
+    assert marked(reader, page) == words + CANNOT * ("state" not in changes)
+    asked.shown = {"proposed": None}
     assert page.js(PROBLEMS, 42) == 0
-    assert "more changes" not in reader.request(42)
+    reader.request(42)
+    assert not page.exists(".request-above")
 
 
 def test_a_value_of_a_request_that_waits(reader: Reader, page: Page, fake: RequestConsole) -> None:
@@ -172,6 +188,35 @@ def test_a_credential(reader: Reader, page: Page, fake: RequestConsole) -> None:
     assert "about the credentials could not be read" in marked(reader, page, draft_.number)
 
 
+def test_names_of_the_steps_and_of_the_settings(
+    reader: Reader, page: Page, fake: RequestConsole
+) -> None:
+    """What M13-30 must not let anybody confirm: a step about a credential that is not shown."""
+    missing = "The request names a credential that the settings do not have: "
+    unclear = "The server does not say clearly whether this credential is to be entered: "
+    fields = {"action": "credentials", "fields": ["token", "key"]}
+    fake.ask(steps=[fields])
+    assert marked(reader, page) == f"{missing}key{CANNOT}"
+    fake.ask(steps=[{**APPROVE, "references": ["console:token", "token"]}])
+    assert marked(reader, page, 43) == f"{missing}token{CANNOT}"
+    # The settings were changed since: no answer that cannot be read.
+    fake.ask(digest="1" * 64, steps=[{**fields, "fields": ["key"]}, APPROVE])
+    assert marked(reader, page, 44) == f"{missing}key{CANNOT}"
+    # `asked` is not what the steps say, either way.
+    fake.outside = True
+    held = fake.ask()
+    (one,) = held.detail()["credentials"]
+    held.shown = {"credentials": [{**one, "asked": False}]}
+    assert marked(reader, page, 45) == f"{unclear}console:token{CANNOT}"
+    held.steps = [APPROVE]
+    held.shown = {"credentials": [{**one, "asked": True}]}
+    assert marked(reader, page, 45) == f"{unclear}console:token{CANNOT}"
+    # With a step that is not known the server says `asked` for none.
+    held.steps = [CREDENTIALS, {"action": "purge"}]
+    held.shown = {"credentials": [{**one, "asked": False}]}
+    assert marked(reader, page, 45) == f"{UNKNOWN}action: purge{SERVER}{CANNOT}"
+
+
 def test_an_entry_of_the_review(reader: Reader, page: Page, fake: RequestConsole) -> None:
     """The problems of the dialog of M13-31 count here as well."""
     fake.outside = True
@@ -194,6 +239,86 @@ def test_an_entry_of_the_review(reader: Reader, page: Page, fake: RequestConsole
     row.settings = {**row.settings, "limit": 2**60}
     asked.digest = row.digest
     assert "a number that this page cannot show exactly" in marked(reader, page, asked.number)
+
+
+def test_each_unknown_value_of_the_review(reader: Reader, page: Page, fake: RequestConsole) -> None:
+    """Not only the first of a kind, and the part itself says that something is missing."""
+    fake.outside = True
+    asked, row = ask_draft(fake)
+    first = row.review()["addresses"][0]
+    use = {"name": "wiki_token", "use": "use-one", "used_by": [], "more": 0}
+    changes: dict[str, Any] = {
+        "access": [{"code": code, "where": None} for code in ("code-one", "code-two", "code-one")],
+        "addresses": [
+            first,
+            {**first, "use": "for-one"},
+            {**first, "use": "for-two"},
+            {**first, **origin(scheme="ftp")},
+            {**first, **origin(scheme="gopher")},
+        ],
+        "credentials": [use, {**use, "name": "other", "use": "use-two"}],
+    }
+    reviewed(row, **changes, valid=False)
+    asked.steps = [{"action": "approve", "references": ["wiki_token"]}, ENABLE]
+    above = marked(reader, page, asked.number)
+    for what, values in {
+        "use of an address": ("for-one", "for-two"),
+        "kind of address": ("ftp", "gopher"),
+        "setting of who can see it": ("code-one", "code-two"),
+        "use of a credential": ("use-one", "use-two"),
+    }.items():
+        for value in values:
+            assert above.count(f"{UNKNOWN}{what}: {value}{SERVER}") == 1
+    assert above.count("names no address") == 0
+    how = "This page cannot say how it is used."
+    who = "This page cannot say who it is."
+    assert reader.section("Credentials").endswith(how)
+    assert reader.section("Who can see it") == who
+    shown = page.texts("ol.steps > li")
+    assert shown[0].endswith(how)
+    assert shown[1].endswith(who)
+    # A review that cannot be read at all says nothing that may be half of it.
+    row.shown = {}
+    known = {**use, "use": "approved"}
+    reviewed(row, credentials=[known], more=None, valid=False)
+    above = marked(reader, page, asked.number)
+    assert "The server's answer about these settings could not be read." in above
+    assert reader.section("Credentials").endswith(how)
+    assert "Approved for exactly" not in page.text(".content")
+
+
+def test_a_credential_that_says_two_things(
+    reader: Reader, page: Page, fake: RequestConsole
+) -> None:
+    """One of the console without a word whether it is stored, and a file that says it is."""
+    fake.outside = True
+    held = fake.ask(steps=[TEST])
+    (one,) = held.detail()["credentials"]
+    unread = "The server's answer about the credentials could not be read."
+    held.shown = {"credentials": [{**one, "stored": None}]}
+    assert marked(reader, page) == f"{unread}{CANNOT}"
+    file, _ = ask_draft(fake, steps=[TEST])
+    (one,) = file.detail()["credentials"]
+    file.shown = {"credentials": [{**one, "stored": True, "stored_at": None}]}
+    assert marked(reader, page, file.number) == f"{unread}{CANNOT}"
+
+
+def test_a_source_that_was_removed(reader: Reader, page: Page, fake: RequestConsole) -> None:
+    fake.outside = True
+    held = fake.ask(steps=[TEST])
+    fake.row("issue-tracker").state = "removed"
+    assert "The source was removed." in reader.request(held)
+    assert page.js(PROBLEMS, 42) == 0
+    held.shown = {"confirmable": True, "why_not": None}
+    assert marked(reader, page) == UNCLEAR + CANNOT
+
+
+def test_a_state_of_the_source(reader: Reader, page: Page, fake: RequestConsole) -> None:
+    fake.outside = True
+    fake.ask(steps=[TEST])
+    fake.row("issue-tracker").state = ODD
+    assert marked(reader, page) == f"{UNKNOWN}state of a source: {SHOWN}{SERVER}{CANNOT}"
+    assert f"State of the source{SHOWN}" in page.text(".content")
 
 
 def test_a_source_without_a_usual_id_has_no_link(

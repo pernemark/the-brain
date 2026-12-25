@@ -9,13 +9,13 @@ export class RequestsCount {
   constructor(gone) {
     this.gone = gone;
     this.entry = link("band-button", "Requests", "#/requests");
+    this.asking = false;
     this.end();
   }
 
   /** Nobody is signed in: nothing is known. */
   end() {
     this.none = false;
-    this.asking = null;
     this.entry.hidden = true;
     this.unknown();
   }
@@ -26,7 +26,6 @@ export class RequestsCount {
   /** Somebody signed in: ask anew, also a deployment that had none before. */
   start() {
     this.none = false;
-    this.asking = null;
     this.ask();
   }
 
@@ -38,9 +37,8 @@ export class RequestsCount {
   }
 
   async ask() {
-    if (this.none || this.asking !== null) return;
-    const asking = {};
-    this.asking = asking;
+    if (this.none || this.asking) return;
+    this.asking = true; // the end of a session ends this question too, long before the next one
     try {
       const waiting = await countRequests(task());
       if (this.none) return;
@@ -53,7 +51,7 @@ export class RequestsCount {
       this.unknown();
       this.entry.hidden = this.none;
     } finally {
-      if (this.asking === asking) this.asking = null;
+      this.asking = false;
     }
   }
 }

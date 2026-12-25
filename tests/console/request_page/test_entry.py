@@ -146,6 +146,26 @@ def test_a_number_that_is_slow_holds_nothing_up(
     assert stub.lines() == []
 
 
+def test_nothing_is_asked_while_a_write_is_under_way(
+    reader: Reader, page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    """A 401 to the number ends the session, and the answer to the write would be lost with it."""
+    row = fake.row("issue-tracker")
+    row.state = "on"
+    reader.go(f"#/sources/{row.id}")
+    held = stub.hold("POST", f"api/sources/{row.id}/sync")
+    page.click("Sync now", "button")
+    held.wait_arrived()
+    stub.forget()
+    page.tick()
+    page.quiet()
+    assert stub.lines() == []
+    held.release()
+    page.wait_text("A sync of issue-tracker is queued.")
+    reader.refresh()
+    assert COUNT in stub.lines()
+
+
 def test_the_end_of_the_session_takes_the_number_away(
     reader: Reader, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:

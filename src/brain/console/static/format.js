@@ -42,6 +42,10 @@ export const escaped = (value) =>
 export const settingsText = (settings) =>
   JSON.stringify(settings, null, 2).split("\n").map(unseen).join("\n");
 
+/** The same to read: a blank after a blank inside a string is written out too. */
+export const settingsShown = (settings) => settingsText(settings)
+  .replace(/"(?:[^"\\]|\\.)*"/g, (string) => string.replace(/(?<= ) /g, escape));
+
 export const knownType = (type) => TYPES.has(type);
 export const typeLabel = (type) => TYPES.get(type) ?? words(type);
 

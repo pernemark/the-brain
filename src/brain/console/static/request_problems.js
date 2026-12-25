@@ -3,12 +3,14 @@
 // here (M13-30).
 
 import { person, unknown } from "./client_text.js";
-import { make } from "./dom.js";
+import { make, within } from "./dom.js";
 import { ACTIONS, entryOf, strangeKeys } from "./request_actions.js";
 import { CODES, OUTCOMES, SINCE, STATES, WHY_NOT } from "./request_text.js";
 import { boxed, problemsOf } from "./review_box.js";
+import { knownState } from "./source_text.js";
 
 const CHANNELS = new Map([["mcp", "over MCP"], ["console", "in the console"]]);
+const UNREADABLE = "The server's answer about the credentials could not be read.";
 const line = (text) => make("p", "", text);
 
 /** Who asked, over which channel. */
@@ -47,6 +49,45 @@ const fits = ({ credentials, source_detail: { review } }) => Array.isArray(revie
     && (each.field !== null) === (review.credentials[at].use === "own")
     && (each.field !== null) === (each.stored !== null));
 
+/** What the known steps of this action name. */
+const named = (steps, action, key) => steps
+  .filter((step) => step?.action === action && entryOf(step) !== undefined)
+  .flatMap((step) => step[key]);
+
+/** The credentials that a step names and the settings do not have, and an `asked` that is not what
+ *  the steps say. A step that is not known already counts, and then `asked` says nothing. */
+function ofNames({ steps, credentials }) {
+  const fields = named(steps, "credentials", "fields");
+  const missing = [
+    ...fields.filter((name) => !credentials.some((each) => each.field === name)),
+    ...named(steps, "approve", "references")
+      .filter((name) => !credentials.some((each) => each.name === name)),
+  ].map((name) => within(make("p"),
+    "The request names a credential that the settings do not have: ", boxed(name)));
+  if (steps.some((step) => entryOf(step) === undefined)) return missing;
+  return [...missing, ...credentials.filter((each) => each.asked !== fields.includes(each.field))
+    .map((each) => within(make("p"),
+      "The server does not say clearly whether this credential is to be entered: ",
+      boxed(each.name)))];
+}
+
+/** `problemsOf` names the first unknown value of a kind. Nothing is left out here, so each entry of
+ *  the review is asked about alone too, and what has a box, the value itself, is taken once. */
+function ofReview({ connector_type: type, settings, review }) {
+  const none = { addresses: [], access: [], credentials: [] };
+  const alone = Object.keys(none).filter((key) => Array.isArray(review[key]))
+    .flatMap((key) => review[key].map((each) => ({ ...review, ...none, [key]: [each] })));
+  const found = problemsOf(type, settings, review);
+  const told = new Set(found.map((each) => each.textContent));
+  for (const each of alone.flatMap((one) => problemsOf(type, {}, one))) {
+    if (each.querySelector(".client-text") !== null && !told.has(each.textContent)) {
+      told.add(each.textContent);
+      found.push(each);
+    }
+  }
+  return found;
+}
+
 function ofSource(request) {
   const { source, source_detail: detail, why_not: why } = request;
   if (request.state !== "waiting" || source === null) return [];
@@ -56,10 +97,17 @@ function ofSource(request) {
   }
   const found = request.credentials.filter((each) => !SINCE.has(each.settings_since))
     .map((each) => unknown("approval of a credential", boxed(each.settings_since)));
-  if (!fits(request)) {
-    found.push(line("The server's answer about the credentials could not be read."));
-  }
-  return [...found, ...problemsOf(detail.connector_type, detail.settings, detail.review)];
+  if (!knownState(source.state)) found.push(unknown("state of a source", boxed(source.state)));
+  return [...found, ...(fits(request) ? ofNames(request) : [line(UNREADABLE)]),
+    ...ofReview(detail)];
+}
+
+/** Whether the server says two things about whether this can be confirmed. */
+function unclear({ state, source, steps, confirmable, why_not: why, asker_off: off }) {
+  if (confirmable !== (why === null)) return true;
+  if (state !== "waiting") return confirmable;
+  return off !== (why === "asker_off") || (confirmable && (source === null
+    ? steps.some((step) => entryOf(step)?.source) : source.state === "removed"));
 }
 
 /** One paragraph for each thing that is not known or not shown; none when a person has everything
@@ -75,9 +123,11 @@ export function problemsIn(request) {
   if (state === "waiting" && why !== null && !WHY_NOT.has(why)) {
     found.push(unknown("reason why it cannot be confirmed", boxed(why)));
   }
-  if (request.confirmable !== (why === null)) {
+  if (unclear(request)) {
     found.push(line("The server does not say clearly whether this can be confirmed."));
   }
+  // No action of this page has something proposed: what the server proposes it cannot explain.
+  if (proposed !== null) found.push(unknown("change", boxed(proposed)));
   if (Object.hasOwn(proposed ?? {}, "changes_more") && proposed.changes_more !== 0) {
     found.push(line("There are more changes than are shown."));
   }

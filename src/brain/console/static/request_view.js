@@ -15,12 +15,13 @@ import { warn } from "./toasts.js";
 
 const FOLLOW = 5000;
 const CHANGED = "This request or its source has changed since you opened it.";
+const SHOW_NOW = "Show it as it is now";
 const OTHER_STATE = "The state of this request has changed.";
 
 export function openRequest(shell, number) {
   const box = make("div", "handoff fx");
   const content = make("div", "content stack");
-  const notice = noticeLine();
+  const notice = noticeLine(CHANGED, SHOW_NOW);
   const whole = within(make("div", "stack"), notice.element, box);
   let shown = null; // the request on the screen
   let parts = null;
@@ -99,7 +100,7 @@ export function openRequest(shell, number) {
     if (outdated) return;
     if (shownOf(answer.request) !== shownOf(shown)) {
       outdated = true;
-      notice.say(CHANGED, ["Show it as it is now", showNow]);
+      notice.say(CHANGED, [SHOW_NOW, showNow]);
       return;
     }
     view.now = answer.now;
@@ -110,7 +111,9 @@ export function openRequest(shell, number) {
     if (isWaiting(notice.button)) return;
     setWaiting(notice.button, true);
     try {
-      const now = await read(task(view));
+      let now = await read(task(view));
+      // A reading that was sent after this one may have come before it.
+      while (outdated && now.order < newest) now = await read(task(view));
       if (outdated) fill(now); // else another state came first
     } catch (error) {
       if (error instanceof Dropped) return;

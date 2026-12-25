@@ -7,7 +7,7 @@
 // `problemsOf` says that nobody can confirm these settings here.
 
 import { identify, make, within } from "./dom.js";
-import { escaped, knownType, settingsText } from "./format.js";
+import { escaped, knownType, settingsShown } from "./format.js";
 
 const SCHEMES = new Set(["http", "https", "smb", "file", null]);
 const HOST = /^[!-~]{1,253}$/;
@@ -97,7 +97,7 @@ function targets(review) {
     }
   }
   const places = [...found.values()];
-  return places.length > 10 ? [`each of the ${places.length} addresses above`]
+  return places.length > 10 ? [`each of the ${places.length} addresses under 'Where the platform reads'`]
     : joined(places.map(placeOf));
 }
 
@@ -232,7 +232,7 @@ export const needsHold = (review) =>
 
 /** All settings as JSON, whole, in a box with its own scroll bar. */
 export function settingsPart(settings) {
-  const text = settingsText(settings);
+  const text = settingsShown(settings);
   const count = plural(text.split("\n").length, "line", "lines");
   const label = line("secondary", `As JSON, ${count}.`);
   const box = make("pre", "client-text settings-text", text);
@@ -248,9 +248,7 @@ function inexact(settings) {
   const open = [settings];
   while (open.length > 0) {
     const value = open.pop();
-    if (typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value)) {
-      return true;
-    }
+    if (typeof value === "number" && Math.abs(value) > Number.MAX_SAFE_INTEGER) return true;
     if (isRecord(value)) for (const part of Object.values(value)) open.push(part);
   }
   return false;

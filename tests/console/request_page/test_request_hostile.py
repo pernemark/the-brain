@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import base64
 import copy
+import io
 
 import pytest
+from PIL import Image, ImageChops
 
 from tests.console.fake_requests import ENABLE, RequestConsole, result
 from tests.console.page import Page
@@ -101,13 +104,13 @@ def check_box(kind: str, view: str, reader: Reader, page: Page, fake: RequestCon
         settings = boxes.pop()
         assert "\u202e" not in settings
         assert "\u0007" not in settings
-    expected = {"list": 1, "request": 10, "ended": 11}[view]
+    expected = {"list": 1, "request": 11, "ended": 11}[view]
     assert len(boxes) == expected
     assert set(boxes) == {whole[:80] if view == "list" else whole}
     assert ("(cut)" in page.text(".content")) is (view == "list" and len(text) > 80)
     # A long one scrolls in its box, so its length stands behind it.
     counted = page.text(".content").count("(5000 characters)")
-    assert counted == {"request": 4, "ended": 3}.get(view, 0) * (kind == "long")
+    assert counted == (0 if view == "list" or kind != "long" else expected)
     for width in (1280, 360):
         page.size(width, 900)
         assert page.js(INSIDE, BOX), width
@@ -123,15 +126,31 @@ def test_hostile_text_stays_in_its_box(
         check_box(kind, view, reader, page, fake)
 
 
-def around(page: Page, place: int) -> list[str]:
+# How far two pictures may differ, of 255 levels: those of an unchanged page differ by up to 2 on a
+# busy machine, and those with ink outside a box by 200 and more.
+LEVELS = 8
+
+
+def test_the_length_of_a_box_that_scrolls(reader: Reader, page: Page, fake: RequestConsole) -> None:
+    """Few characters can be a long text in the box, and then the box says so."""
+    asked, row = fake.ask(steps=[ENABLE]), fake.row("issue-tracker")
+    row.name = "x" * 15 + "\u200b" * 60
+    text = reader.request(asked)
+    assert f"{'x' * 15}{r'\u200b' * 60} (375 characters)" in text
+    assert page.js("document.querySelectorAll('.content .is-long').length") == 1
+    row.name = "x" * 300
+    assert "characters)" not in reader.request(42)
+
+
+def around(page: Page, place: int) -> list[Image.Image]:
     """Pictures of what is around a box: above and below it over the width of its card, and beside
-    it."""
+    it. Chrome takes the place of a picture from the top of the document, not of the window."""
     page.js(
         "void document.querySelectorAll($0)[$1].scrollIntoView({ block: 'center' })", BOX, place
     )
     x, y, width, height, left, right = page.js(
         "(e => { const r = e.getBoundingClientRect(), p = e.closest('.card')"
-        ".getBoundingClientRect(); return [r.x, r.y, r.width, r.height, p.x, p.right]; })"
+        ".getBoundingClientRect(); return [r.x, r.y + scrollY, r.width, r.height, p.x, p.right]; })"
         "(document.querySelectorAll($0)[$1])",
         BOX,
         place,
@@ -147,27 +166,45 @@ def around(page: Page, place: int) -> list[str]:
             continue
         keys = dict(zip(("x", "y", "width", "height"), clip, strict=True))
         answer = page.call("Page.captureScreenshot", {"clip": {**keys, "scale": 1}})
-        found.append(str(answer["data"]))
+        found.append(Image.open(io.BytesIO(base64.b64decode(answer["data"]))).convert("RGB"))
     return found
 
 
+def apart(some: list[Image.Image], others: list[Image.Image]) -> int:
+    """The largest difference of a colour at one place, of 255 levels."""
+    assert [each.size for each in some] == [each.size for each in others]
+    return max(
+        highest
+        for one, other in zip(some, others, strict=True)
+        for _, highest in ImageChops.difference(one, other).getextrema()
+    )
+
+
+@pytest.mark.parametrize("width", [360, 1280])
 @pytest.mark.parametrize("view", ["list", "request"])
 def test_hostile_text_draws_nothing_outside_its_box(
-    view: str, reader: Reader, page: Page, fake: RequestConsole
+    view: str, width: int, reader: Reader, page: Page, fake: RequestConsole
 ) -> None:
     ask_hostile(fake, HOSTILE["accents"])
     show(reader, view)
+    page.size(width, 900)
     page.js("document.activeElement.blur()")
     # Whether a font stacks accents differs between machines: a shadow of the text is ink around it
     # with every font.
     ink = ", ".join(f"{at} 0 currentColor" for at in ("0 -26px", "0 26px", "-40px 0", "40px 0"))
-    paint = "void (document.querySelectorAll($0)[$1].style.textShadow = $2)"
-    for place in range(len(page.texts(BOX))):
+    style = "void (document.querySelectorAll($0)[$1].style.cssText = $2)"
+    boxes = len(page.texts(BOX))
+    assert boxes == {"list": 1, "request": 13}[view]
+    for place in range(boxes):
         before = around(page, place)
-        page.js(paint, BOX, place, ink)
-        same = around(page, place) == before  # `==` alone, since pytest would print the pictures
-        page.js(paint, BOX, place, "")
-        assert same, place
+        page.js(style, BOX, place, f"text-shadow: {ink}")
+        kept = apart(around(page, place), before)
+        # The same ink when the box lets it out: the pictures do show what is around this box.
+        page.js(style, BOX, place, f"text-shadow: {ink}; contain: none; overflow: visible")
+        leaked = apart(around(page, place), before)
+        page.js(style, BOX, place, "")
+        assert kept <= LEVELS, place
+        assert leaked >= 100, place
 
 
 NAME = ".content > section:first-child > .facts .client-text"
