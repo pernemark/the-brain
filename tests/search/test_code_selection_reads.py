@@ -108,6 +108,16 @@ async def test_the_first_file_of_a_small_repository_is_not_asked_about(
     assert tapped.exchanges == []
 
 
+async def test_what_both_snapshots_hold_is_asked_about_once(code: CodeWorld) -> None:
+    source = await code.source()
+    made = await repository(code, source, 1, FILES)
+    watched = watch(code)
+    tapped = serving(source, 1)
+    await code.find("needle", source, transport=tapped)
+    assert sorted(watched.selection[-1].assets) == sorted(made.assets.values())
+    assert asked(tapped) == [c.repository_name(source, 1)]
+
+
 def nodes(plan: Any, below: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
     """Every node of a plan with the types of those above it."""
     yield below, plan
