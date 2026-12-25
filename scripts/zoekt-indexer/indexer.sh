@@ -108,6 +108,18 @@ require_index() {
   fi
 }
 
+# Before the first pass: a killed indexer can have left the half-made shard of an archive, with its
+# text, in the staging directory, and a .delete or an empty spool never leads to it again. Only
+# behind the index check: a linked index directory is not cleared behind. A link of the name is
+# removed, never followed. rm's messages hold file names, so none is shown.
+clear_staging() {
+  require_index
+  if ! rm -rf -- "$INDEX/.staging" >/dev/null 2>&1; then
+    echo "zoekt-indexer: could not clear the staging directory" >&2
+    exit 1
+  fi
+}
+
 # remove_others <name> <kept>: delete every file <name>_v* of the index (shards, also behind a gap in
 # their numbers, .meta and .tmp) but those named in <kept>, which is a blank-separated list.
 remove_others() {
@@ -257,6 +269,7 @@ INDEX="$2"
 case "$SPOOL" in "" | -*) usage ;; esac
 case "$INDEX" in "" | -*) usage ;; esac
 
+clear_staging
 while :; do
   if ! spool_ok; then
     echo "zoekt-indexer: the spool check failed" >&2
