@@ -60,10 +60,12 @@ class Directory:
 
 @dataclass(frozen=True, repr=False)
 class SourceFacts:
-    """One source as the catalog has it: its overview, stored configuration and newest runs."""
+    """One source as the catalog has it: its overview, stored configuration, what a person has to
+    look at in it (``credential_uses.review``) and newest runs."""
 
     overview: SourceOverview
     config: Mapping[str, Any]
+    review: Mapping[str, Any]
     runs: Sequence[Run] = field(default=())
 
     def __repr__(self) -> str:
@@ -191,6 +193,7 @@ def detail_answer(facts: SourceFacts, now: datetime, directory: Directory) -> di
         **source_json(source, now, directory, digest),
         "settings": shown_settings(facts.config, source.id),
         "references": references(source.secret_names, source.id, stored),
+        "review": facts.review,
         "credentials_left": source.state == REMOVED and directory.left(source.id),
         "runs": [run_json(run) for run in facts.runs],
         "runs_limit": RUNS_LIMIT,

@@ -12,6 +12,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from tests.console import review_check
+
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 CONSOLE = re.compile(r"console:[a-z][a-z0-9_]{0,63}")
@@ -131,6 +133,7 @@ DETAIL: dict[str, Check] = {
     "settings": obj,
     "settings_digest": filled,
     "references": array,
+    "review": obj,
     "credentials_left": flag,
     "runs": array,
     "runs_limit": number,
@@ -197,6 +200,17 @@ def _names(settings: Any) -> set[str]:
     return names
 
 
+def _review(value: Any, names: list[str]) -> list[str]:
+    """The look at the settings, which names their credentials and no other."""
+    found = review_check.review(value)
+    if not found and (
+        [each["name"] for each in value["credentials"]] != names[: review_check.MOST["credentials"]]
+        or value["credentials_more"] != max(0, len(names) - review_check.MOST["credentials"])
+    ):
+        found.append("review.credentials are not the names of the settings")
+    return found
+
+
 def _detail(value: Any, where: str) -> list[str]:
     found = _source(value, DETAIL, where)
     if found:
@@ -217,6 +231,7 @@ def _detail(value: Any, where: str) -> list[str]:
         found.append(f"{where}.references show a stored name")
     if (value["credential_state"] == "not_needed") != (not names):
         found.append(f"{where}.credential_state does not fit the references")
+    found += [f"{where}.{each}" for each in _review(value["review"], names)]
     if len(value["runs"]) > value["runs_limit"]:
         found.append(f"{where}.runs are more than runs_limit")
     if not found and value["runs"] != sorted(
@@ -248,6 +263,21 @@ def _list_answer(body: Any) -> list[str]:
     return found
 
 
+def _check_answer(body: Any) -> list[str]:
+    checks = {"now": time, "exists": flag, "references": array, "warnings": array, "review": obj}
+    found = _keys(body, checks, "answer")
+    if found:
+        return found
+    names = body["references"]
+    if not all(type(each) is str for each in names) or names != sorted(set(names)):
+        return ["references are not sorted names"]
+    if any(name.startswith("ui.") for name in names):
+        found.append("references show a stored name")
+    if not all(type(each) is str and each for each in body["warnings"]):
+        found.append("warnings are not texts")
+    return found + _review(body["review"], names)
+
+
 def _report_answer(body: Any) -> list[str]:
     found = _keys(body, {"now": time, "report": obj}, "answer")
     if found:
@@ -277,6 +307,7 @@ ANSWERS: dict[str, tuple[int, Callable[[Any], list[str]]]] = {
     "GET api/sources": (200, _list_answer),
     "GET api/sources/{id}": (200, _detail_answer),
     "POST api/sources": (201, _detail_answer),
+    "POST api/sources/check": (200, _check_answer),
     "PUT api/sources/{id}": (200, _detail_answer),
     "PUT api/sources/{id}/credentials/{field}": (200, _detail_answer),
     "POST api/sources/{id}/approve": (200, _detail_answer),

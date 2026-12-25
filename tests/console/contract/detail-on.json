@@ -45,6 +45,47 @@
           "stored": null
         }
       ],
+      "review": {
+        "addresses": [
+          {
+            "use": "read",
+            "understood": true,
+            "scheme": "file",
+            "host": null,
+            "port": null,
+            "subdomains": false,
+            "path": "/srv/share",
+            "written": "/srv/share",
+            "written_cut": false,
+            "where": "settings.root",
+            "count": 1
+          },
+          {
+            "use": "link",
+            "understood": true,
+            "scheme": "https",
+            "host": "files.example.org",
+            "port": 443,
+            "subdomains": false,
+            "path": null,
+            "written": "https://files.example.org/",
+            "written_cut": false,
+            "where": "settings.base_url",
+            "count": 1
+          }
+        ],
+        "more": 0,
+        "access": [],
+        "credentials": [
+          {
+            "name": "share_mount",
+            "use": "approved",
+            "used_by": [],
+            "more": 0
+          }
+        ],
+        "credentials_more": 0
+      },
       "credentials_left": false,
       "runs": [
         {

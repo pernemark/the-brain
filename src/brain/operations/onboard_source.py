@@ -8,8 +8,8 @@ one snapshot, as ``engine_source.load_source`` does for a job, but for a disable
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any, Final
 from uuid import UUID
 
@@ -91,10 +91,18 @@ async def locked(conn: Conn, ref: Ref) -> Source:
         return await sources.lock_live(conn, row.id)
 
 
-async def load(conn: Conn, ref: Ref) -> Loaded:
-    """The source ``ref`` names and its binding, in one read-only snapshot: the binding is the one
-    stored with this configuration. ``conn`` must not be in a transaction."""
+@asynccontextmanager
+async def snapshot(conn: Conn, ref: Ref) -> AsyncIterator[Loaded]:
+    """The source ``ref`` names and its binding, in one read-only snapshot, which lasts as long as
+    the block: the binding is the one stored with this configuration. ``conn`` must not be in a
+    transaction."""
     async with conn.transaction():
         await conn.execute(_SNAPSHOT)
         row = await find(conn, ref)
-        return Loaded(row, await secret_bindings.get(conn, row.id))
+        yield Loaded(row, await secret_bindings.get(conn, row.id))
+
+
+async def load(conn: Conn, ref: Ref) -> Loaded:
+    """The source and its binding from a :func:`snapshot` of their own."""
+    async with snapshot(conn, ref) as loaded:
+        return loaded

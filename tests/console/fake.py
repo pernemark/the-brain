@@ -15,6 +15,9 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from brain.core.secret_binding_policy import Binding
+from brain.operations.credential_review_policy import credentials
+from brain.operations.settings_review_policy import access, addresses
 from tests.console.stub import Answer, Request, refusal
 
 NOW = "2026-12-22T14:39:00Z"
@@ -163,6 +166,18 @@ class Row:
         }
         return value | {key: each for key, each in self.shown.items() if key in value}
 
+    def review(self) -> dict[str, Any]:
+        """As the server's, by its own rules, with no other source that uses a credential."""
+        found = addresses(self.connector_type, self.settings)
+        own = self.approved and Binding(uuid.UUID(self.id), self.approved[1], self.approved[0])
+        names = references(self.settings)
+        return {
+            "addresses": [each.as_dict() for each in found],
+            "more": 0,
+            "access": access(self.connector_type, self.settings),
+            **credentials(names, own or None, self.digest, {}, found, whole=True),
+        }
+
     def detail(self, entry: bool = True) -> dict[str, Any]:
         value = {
             **self.source(entry),
@@ -174,6 +189,7 @@ class Row:
                 }
                 for name in references(self.settings)
             ],
+            "review": self.review(),
             "credentials_left": self.credentials_left,
             "runs": self._newest_first(),
             "runs_limit": 50,
@@ -265,11 +281,29 @@ class FakeConsole:
                     "sources": [row.source(self.entry) for row in rows],
                 },
             )
+        if request.line == "POST api/sources/check":
+            return self._check(body)
         found = re.fullmatch(r"api/sources/([0-9a-f-]{36})(?:/(.+))?", request.path)
         row = next((r for r in self.rows if found and r.id == found[1]), None)
         if found is None or row is None:
             return refusal(404, "not_found", "There is no such source.")
         return self._one(request.method, row, found[2] or "", body)
+
+    def _check(self, body: dict[str, Any]) -> Answer:
+        held = next((row for row in self.rows if row.name == body["name"]), None)
+        if held and (held.state == "removed" or held.connector_type != body["connector_type"]):
+            return refusal(409, "name_taken", "This name is taken.")
+        row = Row(**body, state="draft")
+        if held is not None:
+            row.id, row.approved = held.id, held.approved
+        answer = {
+            "now": self.now,
+            "exists": held is not None,
+            "references": references(row.settings),
+            "warnings": [],
+            "review": row.review(),
+        }
+        return Answer(200, answer)
 
     def _create(self, body: dict[str, Any]) -> Answer:
         if any(row.name == body["name"] for row in self.rows):

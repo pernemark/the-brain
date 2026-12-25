@@ -2,8 +2,8 @@
 
 :class:`Ask` is one request that passed the check and whose body was parsed. :class:`Actions` has
 its transaction, the comparison of the digest under the row lock, the answer and the log records;
-the requests themselves are in ``console_writes``, ``console_sync``, ``console_credentials`` and
-``console_dry_run``.
+the requests themselves are in ``console_writes``, ``console_sync``, ``console_credentials``,
+``console_dry_run`` and ``console_checks``.
 
 An operation gives an :data:`Answer` or raises ``onboard_source.Refused``. The route turns that
 into the answer and logs it, once.
@@ -20,19 +20,22 @@ They hold the action, the source id and a class name, never a name, a setting or
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Collection, Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from brain.config import Settings
 from brain.core.catalog import source_confirmation
 from brain.core.catalog.sources import Source
+from brain.operations import onboard
 from brain.operations.console_answer_calc import SourceFacts, detail_answer
 from brain.operations.console_body_policy import CHANGED
 from brain.operations.console_reads import CredentialDirectory, read_source
-from brain.operations.console_settings_policy import source_digest
+from brain.operations.console_settings_policy import source_digest, stored_settings
+from brain.operations.onboard import Shown
+from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import NOT_FOUND, Refused, locked
 from brain.operations.operator_read import Budget, Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
@@ -41,6 +44,17 @@ Answer = tuple[int, dict[str, Any]]
 OK: Final = 200
 
 _log = logging.getLogger("brain.operations.console")
+
+
+def wanted_by(body: Mapping[str, Any]) -> Definition:
+    """The source that the body of ``add`` or ``check`` describes."""
+    return Definition(
+        body["name"],
+        body["connector_type"],
+        body["settings"],
+        body["schedule"],
+        body["reconcile_schedule"],
+    )
 
 
 class Ask:
@@ -141,6 +155,26 @@ class Actions:
         has seen its settings."""
         if ask.person:
             await source_confirmation.confirm(conn, row.id)
+
+    async def stored_new(
+        self, conn: Connection, wanted: Definition, ask: Ask, *, recorded: bool = True
+    ) -> Shown:
+        """Store a new source, switched off. A ``console:`` name holds the source's id, which only
+        the row gives: such a source is added with empty settings first. Not ``recorded``: the
+        caller rolls everything back."""
+        settings, types = self.settings(), self.connector_types
+        entry = stored_settings(wanted.config, uuid4()) != wanted.config  # refuses a bad name
+        first = replace(wanted, config={}) if entry else wanted
+        shown = await onboard.add(conn, first, settings, types, recorded=recorded)
+        if recorded:
+            ask.audited, ask.source_id = True, shown.row.id
+        if not entry:
+            return shown
+        known = shown.row.id
+        full = replace(wanted, config=stored_settings(wanted.config, known))
+        return await onboard.update(
+            conn, known, full, settings, types, person=ask.person, recorded=recorded
+        )
 
     async def done(self, conn: Connection, source_id: UUID, *, changed: bool = True) -> Done:
         """The facts of the answer, as this transaction leaves them."""

@@ -32,6 +32,7 @@ from brain.operations.onboard_source import (
 
 # The actions, as the log records name them.
 ADD: Final = "add"
+CHECK: Final = "check"
 EDIT: Final = "edit"
 CREDENTIAL: Final = "credential"
 APPROVE: Final = "approve"
@@ -82,9 +83,11 @@ VALUE: Final = "value"
 _FIELDS: Final = frozenset(
     {"name", "connector_type", "schedule", "reconcile_schedule", _SETTINGS, VALUE, REFERENCES}
 )
+_NEW: Final = frozenset({"name", "connector_type", "schedule", "reconcile_schedule", _SETTINGS})
 _KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     {
-        ADD: frozenset({"name", "connector_type", "schedule", "reconcile_schedule", _SETTINGS}),
+        ADD: _NEW,
+        CHECK: _NEW,
         EDIT: frozenset({_DIGEST, "schedule", "reconcile_schedule", _SETTINGS}),
         CREDENTIAL: frozenset({_DIGEST, VALUE}),
         APPROVE: frozenset({_DIGEST, REFERENCES}),
@@ -152,7 +155,7 @@ def _field(refused: Refused) -> str | None:
 def refusal(action: str, refused: Refused) -> tuple[int, dict[str, Any]]:
     """The status and the answer. A code that the contract does not have is an error."""
     code, field = refused.code, _field(refused)
-    if action == ADD and code in (OTHER_TYPE, REMOVED):
+    if action in (ADD, CHECK) and code in (OTHER_TYPE, REMOVED):
         code, field = NAME_TAKEN, "name"  # a source added meanwhile, not by onboarding
     error = {"code": code, "field": field, "message": _TEXTS.get(code, str(refused))}
     return _STATUS[code], {"error": error}

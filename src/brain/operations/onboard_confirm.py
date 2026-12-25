@@ -8,13 +8,14 @@ under the row lock, in the transaction of the act, after whatever may refuse it.
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Final
+from typing import Any, Final
 
 from brain.core.catalog import source_confirmation
 from brain.core.catalog.sources import Source
 from brain.core.secret_binding_policy import config_digest
+from brain.operations import credential_uses
 from brain.operations.console_body_policy import CHANGED
-from brain.operations.console_settings_policy import source_digest
+from brain.operations.console_settings_policy import shown_settings, source_digest
 from brain.operations.onboard_source import UNCONFIRMED, Conn, Ref, Refused, locked
 
 CHANGED_TEXT: Final = (
@@ -42,6 +43,18 @@ def seen(row: Source, expected_digest: str | None) -> None:
             raise Refused(UNCONFIRMED, UNCONFIRMED_TEXT, source_id=row.id)
     elif expected_digest != config_digest(row.connector_type, row.config):
         raise Refused(CHANGED, CHANGED_TEXT, source_id=row.id)
+
+
+async def to_look_at(conn: Conn, row: Source) -> dict[str, Any] | None:
+    """What ``show`` adds for a source that nobody has confirmed: its settings and the ``review``
+    that the console gives, both as the console shows them; None for every other source."""
+    if not row.unconfirmed:
+        return None
+    return {
+        "unconfirmed": True,
+        "settings": shown_settings(row.config, row.id),
+        "review": await credential_uses.review(conn, row.id, row.connector_type, row.config),
+    }
 
 
 async def reviewed(conn: Conn, ref: Ref, *, expected_digest: str, person: bool) -> str:

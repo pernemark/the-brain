@@ -109,7 +109,8 @@ async def update(context: Context, name: str, path: Path) -> Result:
 
 async def show(context: Context, name: str) -> Result:
     async with context.connect() as conn:
-        return Result(_shown(await onboard.show(conn, name, context.settings)))
+        shown = await onboard.show(conn, name, context.settings)
+    return Result({**_shown(shown), **(shown.look or {})})
 
 
 async def bind(context: Context, name: str, digest: str, names: Sequence[str]) -> Result:

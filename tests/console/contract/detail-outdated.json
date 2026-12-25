@@ -51,6 +51,34 @@
           "stored": true
         }
       ],
+      "review": {
+        "addresses": [
+          {
+            "use": "read",
+            "understood": true,
+            "scheme": "https",
+            "host": "wiki.example.org",
+            "port": 443,
+            "subdomains": false,
+            "path": null,
+            "written": "https://wiki.example.org",
+            "written_cut": false,
+            "where": "settings.base_url",
+            "count": 1
+          }
+        ],
+        "more": 0,
+        "access": [],
+        "credentials": [
+          {
+            "name": "console:token",
+            "use": "own",
+            "used_by": [],
+            "more": 0
+          }
+        ],
+        "credentials_more": 0
+      },
       "credentials_left": false,
       "runs": [
         {

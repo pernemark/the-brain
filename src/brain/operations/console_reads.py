@@ -37,6 +37,7 @@ from brain.core.catalog import source_overview
 from brain.core.secret_refs import Secret
 from brain.core.single_thread import SingleThread
 from brain.core.source_secrets import Held, Written
+from brain.operations import credential_uses
 from brain.operations.console_answer_calc import RUNS_LIMIT, Directory, SourceFacts
 from brain.operations.read_snapshot import Connection
 
@@ -66,8 +67,8 @@ async def read_source(
 ) -> SourceFacts | None:
     """The source's overview, stored configuration and newest runs; None for an unknown id. A
     removed source is found too. :class:`UnreadableSettings` when its own settings are. The
-    configuration is that of the overview's one reading of the row, and no other source's is read
-    (``docs/work/M13-28.md`` decision 6)."""
+    configuration is that of the overview's one reading of the row. Of the other sources only what
+    ``review`` needs is read (``credential_uses``; ``docs/work/M13-28.md`` decision 6)."""
     found = await source_overview.overview(
         conn,
         settings_named=settings_named,
@@ -81,8 +82,11 @@ async def read_source(
     if overview.unreadable:
         note_unreadable(source_id)
         raise UnreadableSettings("the stored settings of the source cannot be read")
+    review = await credential_uses.review(
+        conn, source_id, overview.connector_type, overview.derived
+    )
     runs = await source_overview.recent_runs(conn, source_id, RUNS_LIMIT)
-    return SourceFacts(overview, overview.derived, runs)
+    return SourceFacts(overview, overview.derived, review, runs)
 
 
 class CredentialDirectory:

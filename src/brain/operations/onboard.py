@@ -29,9 +29,9 @@ effective, by the engine's own rule. A platform secret never is.
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Any, Final
 from uuid import UUID
 
 from brain.config import Settings
@@ -42,7 +42,7 @@ from brain.operations import onboard_calc
 from brain.operations.credential_name_policy import credential_refusal
 from brain.operations.onboard_calc import CURRENT, Plan, Reference
 from brain.operations.onboard_checks import validate
-from brain.operations.onboard_confirm import confirmed, seen
+from brain.operations.onboard_confirm import confirmed, seen, to_look_at
 from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import (
     INVALID,
@@ -56,8 +56,8 @@ from brain.operations.onboard_source import (
     catalog_refusals,
     find,
     live,
-    load,
     locked,
+    snapshot,
 )
 
 logger = logging.getLogger("brain.operations.onboard")
@@ -79,11 +79,13 @@ class Checked:
 
 @dataclass(frozen=True, repr=False)
 class Shown:
-    """A source row and its plan, read in one transaction."""
+    """A source row and its plan, read in one transaction. ``look``: what a person has to look at
+    (:func:`show`, while nobody has confirmed the settings)."""
 
     row: Source
     plan: Plan
     warnings: tuple[str, ...] = field(default=())
+    look: Mapping[str, Any] | None = None
 
     def __repr__(self) -> str:
         return f"<Shown {self.row.id}>"
@@ -147,10 +149,16 @@ async def check(
 
 
 async def add(
-    conn: Conn, definition: Definition, settings: Settings, types: Collection[str]
+    conn: Conn,
+    definition: Definition,
+    settings: Settings,
+    types: Collection[str],
+    *,
+    recorded: bool = True,
 ) -> Shown:
     """Store a new source, disabled. The name of an existing source, a removed one too, is
-    refused, and that source keeps its settings."""
+    refused, and that source keeps its settings. Not ``recorded``, here and in :func:`update`: the
+    caller only looks what this gives, and rolls it back."""
     warnings = validate(definition, settings, types)
     async with conn.transaction():
         await conn.execute(_ADD_LOCK, (onboard_calc.add_lock_key(definition.name),))
@@ -161,7 +169,8 @@ async def add(
                 text = "a removed source holds this name"
             raise Refused(NAME_TAKEN, text, field="name", source_id=held.id)
         shown = await _shown(conn, await _write(conn, definition, None), settings, warnings)
-    _audit("source added", shown.row)
+    if recorded:
+        _audit("source added", shown.row)
     return shown
 
 
@@ -173,6 +182,7 @@ async def update(
     types: Collection[str],
     *,
     person: bool,
+    recorded: bool = True,
 ) -> Shown:
     """Replace the configuration and the schedules of a source of the same name and type. A source
     that is enabled stays enabled; a changed configuration voids its binding. A person confirms the
@@ -187,14 +197,16 @@ async def update(
         stored = await _write(conn, definition, row)
         stored = await confirmed(conn, stored, person=person)
         shown = await _shown(conn, stored, settings, warnings)
-    _audit("source updated", shown.row)
+    if recorded:
+        _audit("source updated", shown.row)
     return shown
 
 
 async def show(conn: Conn, ref: Ref, settings: Settings) -> Shown:
     """The source, a removed one too, and its plan, from one snapshot of its own."""
-    loaded = await load(conn, ref)
-    return Shown(loaded.row, _plan(loaded.row, loaded.binding, settings))
+    async with snapshot(conn, ref) as loaded:
+        look = await to_look_at(conn, loaded.row)
+    return Shown(loaded.row, _plan(loaded.row, loaded.binding, settings), look=look)
 
 
 async def bind(

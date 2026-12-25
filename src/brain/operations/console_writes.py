@@ -21,7 +21,7 @@ from dataclasses import replace
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Final
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from brain.config import Settings
 from brain.core.catalog import secret_bindings, source_removal
@@ -32,7 +32,7 @@ from brain.core.connector_source import referenced_secrets
 from brain.core.secret_binding_policy import binding_state, config_digest, effective_names
 from brain.core.source_secret_names_policy import field_of
 from brain.operations import onboard
-from brain.operations.console_actions import OK, Actions, Answer, Ask, Done
+from brain.operations.console_actions import OK, Actions, Answer, Ask, Done, wanted_by
 from brain.operations.console_answer_calc import (
     MISSING,
     NOT_NEEDED,
@@ -92,30 +92,12 @@ class ConsoleWrites(Actions):
         return self.same(row, ask)
 
     async def add(self, ask: Ask) -> Answer:
-        """Store a new source, switched off. A ``console:`` name holds the source's id, which
-        only the row gives: such a source is added with empty settings first."""
-        body = ask.body
-        wanted = Definition(
-            body["name"],
-            body["connector_type"],
-            body["settings"],
-            body["schedule"],
-            body["reconcile_schedule"],
-        )
-        settings = self.settings()
+        """Store a new source, switched off."""
+        wanted = wanted_by(ask.body)
 
         async def action(conn: Connection) -> Done:
             check_shape(wanted)
-            entry = stored_settings(wanted.config, uuid4()) != wanted.config  # refuses a bad name
-            first = replace(wanted, config={}) if entry else wanted
-            row = (await onboard.add(conn, first, settings, self.connector_types)).row
-            ask.audited, ask.source_id = True, row.id
-            if entry:
-                full = replace(wanted, config=stored_settings(wanted.config, row.id))
-                await onboard.update(
-                    conn, row.id, full, settings, self.connector_types, person=ask.person
-                )
-            return await self.done(conn, row.id)
+            return await self.done(conn, (await self.stored_new(conn, wanted, ask)).row.id)
 
         done = await self.write(ask, action)
         return await self.detail(done.now, done.facts, status=ADDED)
