@@ -379,6 +379,12 @@ Measured on 2026-12-24 with answers of the largest size built in memory, encoded
 
 **For the work file of M13-25** (added 2026-12-25): it takes over this measurement, on the real console process and against the 384 MiB, with the largest answers that exist by then, four at once. It also gives the sentence that the page shows for `changes_more` over 0, with its test; until then such a request counts as not understood (M13-19, decision 7; M13-30, decision 1).
 
+**Answers that nobody reads** (added 2026-12-25, from the reviews of PR #671). The edge of `/mcp` holds 16 requests at once, from the token check to the end of their answers, while only four calls and two `disable_source` run. So the table's one body for a call is up to 16 at once, 5 MiB together, and besides the calls that run up to 16 finished answers can wait for a client that does not read them: 16 times 2.9 MB, about 45 MB. With the 115 MiB above that is about 165 of the 270 MiB. M13-17, M13-29 and M13-25 measure this case too.
+
+**Also for the work file of M13-25:** it decides whether an answer gets a time limit for its sending. Until then a client that has the token and does not read holds its places, which blocks `/mcp` and not the console (`docs/work/M13-23.md`, amendment). A real MCP client, a cluster and a proxy in front have not been tried.
+
+**For the work file of M13-22** (added 2026-12-25): beside `compose.yaml` it changes the closed tables in `scripts/dev/check-compose-services.sh` with their test, and `tests/operations/test_manifests*.py`; it authorises them.
+
 ## Items
 
 In the order in which they give the owner something.

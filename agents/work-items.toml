@@ -1182,6 +1182,15 @@ depends = ["M08-22"]
 security_critical = true
 title = "fix(search): Zoekt is asked only about repositories the caller may read"
 
+# Next in the lane after M08-26: a test that looks too late turned main red (run 51700203584). Stands before
+# M08-25, M12-76 and M12-78 in this file, so that it is started first.
+[[item]]
+key = "M08-27"
+issue = 677
+lane = "search"
+depends = ["M08-14"]
+title = "test(search): what is spooled is read before the indexer can take it"
+
 # Measures only; decides whether the snapshot in the repository's name is worth an item.
 [[item]]
 key = "M08-25"
