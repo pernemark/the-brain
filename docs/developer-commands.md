@@ -326,6 +326,16 @@ leased, as `StartupRefused` with a fixed message and no chained exception (the o
 | 2 | a start-up refusal | `worker_startup_refused` (`code`: `pool_too_small`, `fetch_ca_file`, `connector_registration` or `job_registration`) |
 | 2 | invalid settings (stderr names the keys and fixed messages, never a value) or any argument (a usage line on stderr) | none |
 
+**What an operator asked for** (M13-21; nobody can ask for it before M13-33). Beside its jobs the worker looks every 30 seconds for a queued
+request to reindex a source, or to check or rebuild the index. Its records:
+
+- `operator request`, with `event` `started`, `ended` or `lost`, the number, the actions, the source id and the code; never a source's name.
+- `operator request loop`, a warning with the `step` (`take`, `look`, `extend`, `work` or `end`) and the `error_type`. With `take` it comes every
+  30 seconds while the database is away, or after an upgrade until `database_roles apply` has run. Nothing is carried out meanwhile, and the
+  jobs go on.
+- `worker_requests_crashed`: the loop ended by a mistake in it. The worker goes on with its jobs, and carries out no request until it is started
+  again.
+
 **Runners and the pool (M12-51).** The worker runs `BRAIN_WORKER_CONCURRENCY` handlers (1 by default) that take every kind, and
 always one more that takes `sync` jobs only, so that a long reconcile or extraction does not hold up the syncs of the other
 sources. Each needs two pool connections: `BRAIN_WORKER_CONCURRENCY + 1` must be at most `BRAIN_DATABASE_POOL_MAX // 2`, else
