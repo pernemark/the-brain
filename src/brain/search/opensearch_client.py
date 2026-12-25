@@ -7,6 +7,7 @@ No redirect is followed, no proxy of the environment is used, and a response is 
 Errors have fixed text and never hold anything of a response: ``IndexUnavailable`` for a
 connection error, a time-out or a ``5xx`` (but the one that refuses an alias a second index to
 write to), ``IndexOvertaken`` for a write that came too late,
+``IndexBlocked``, a kind of ``IndexRejected``, while the node takes no writes,
 ``IndexRejected`` for everything else unexpected.
 """
 
@@ -106,10 +107,9 @@ class OpenSearchClient:
         status, content = await self._call("PUT", f"/{name}", json.dumps(body).encode())
         if status == 200:
             return
-        if not (
-            exists_ok and status == 400 and answers.error_type(answers.parse(content)) == _EXISTS
-        ):
-            raise IndexRejected
+        answer = answers.lenient(content)
+        if not (exists_ok and status == 400 and answers.error_type(answer) == _EXISTS):
+            raise answers.refusal(answer)
 
     async def put_alias(self, index: str, alias: str) -> None:
         """Give ``index`` the alias, as the one index to write to. ``IndexRejected`` when another
@@ -155,7 +155,8 @@ class OpenSearchClient:
         self, actions: list[dict[str, Any]], *, leaving: str | None = None
     ) -> None:
         """All of ``actions`` or none, in one atomic request (``docs/work/M12-76.md``).
-        ``IndexRejected`` for a refusal. After ``IndexUnavailable`` it can still be carried out."""
+        ``IndexRejected`` for a refusal. After ``IndexUnavailable``, which is also a ``200`` that
+        does not say it was acknowledged, it can still be carried out."""
         body = json.dumps({"actions": actions}).encode()
         status, content = await self._call("POST", "/_aliases", body, read=500)
         if (error := answers.alias_error(status, content, leaving)) is not None:
@@ -219,6 +220,6 @@ class OpenSearchClient:
         for held, body in bulk_calc.batches(index, actions):
             status, content = await self._call("POST", "/_bulk", body, "application/x-ndjson")
             if status != 200:
-                raise IndexRejected
+                raise answers.refusal(answers.lenient(content))
             missing |= answers.missing_ids(held, answers.parse(content))
         return missing
