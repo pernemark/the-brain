@@ -780,6 +780,12 @@ everything again. A disabled source is compared after it is enabled again. If yo
 older release and then forward again, run `rebuild_index rebuild`: the older worker writes without a version and leaves the mark of an
 entry that was compared, so what it left wrong is not compared again.
 
+**Before a restore, stop the worker, and start it when the database is complete.** Look that no `operations.purge`, `rebuild_index` or
+`content_check` runs either. A reconcile that began before the restore goes on afterwards with what it had read. It knows deleted items by
+the number of their last change, and the restored database counts from an older number: an item that is created and deleted
+after the restore can then become visible again until the next reconcile. A failover to a replica that lagged behind has the same
+effect; restart the worker after it.
+
 **After a restore.** Run `rebuild_index rebuild` whenever the database was restored from a backup, or failed over to a replica that
 lagged behind, before you trust a search. Its
 sequence and its entries are then behind the index. A write over a newer document fails with `IndexOvertaken`; but where the entry
@@ -1127,7 +1133,7 @@ well-formed token, because the list is a constant.
 - **At the edge.** Another path is `404`, another method `405`, any `Origin` header `403` (no browser is a client; there is no
   setting for one), no single well-formed token `401`, a body over 64 KiB `413`. The body is read only after those checks. Put TLS
   and a time limit for slow bodies in the ingress.
-- **A client that goes away** does not end its call: it runs to its end, at most `BRAIN_API_RUN_TIMEOUT_SECONDS` after it got its place, and keeps its connection and its place among the searches or reads until then. A search or a read may wait for that place first, up to a quarter of that time. A client with a shorter time limit of its own that asks again at once can so hold both places of `read`.
+- **A client that goes away** does not end its call: it runs to its end, at most `BRAIN_API_RUN_TIMEOUT_SECONDS` after it got its place, and keeps its connection and its place among the searches or reads until then. A search or a read may wait for that place first, up to a quarter of that time. A client with a shorter time limit of its own that asks again at once can so hold both places of `read`, those of `search`, and with `related` the connections of the whole MCP process, for up to that limit.
 - **Logs.** The process logs no query, argument, title or text. **A proxy before it must not log request or answer bodies**: they
   hold what people ask and what they may read. Logger `mcp` stays at `WARNING`, because at `DEBUG` the SDK logs bodies that it
   cannot parse.
@@ -1673,7 +1679,8 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   the source, not what may be requested: do not rely on it for an address where a request does something.
 - **A page that redirects to another spelling of its own address** stays a page when only its escapes, the default port or a dropped query
   parameter differ. When the address in the redirect has an escaped `.` or `..` segment (`/docs//%2e%2e/private/a`), the answer can come
-  from elsewhere: the page counts as `redirected` and is not part of the source, with or without an exclude rule.
+  from elsewhere: the page counts as `redirected` and is not part of the source, with or without an exclude rule. The same when the page
+  at the end of the redirect is over the size limit, or is refused at that moment.
 - **Pages that are indexed already** stay visible until the next reconcile that ends, or until the permission freshness window ends. A
   sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
 - **A rule that covers a seed, or an address of `sitemaps`,** contradicts the settings: from then on every sync and reconcile fails
