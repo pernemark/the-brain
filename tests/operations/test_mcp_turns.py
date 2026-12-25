@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from brain.core.asgi_edge import Gone
 from brain.core.catalog import source_overview
 from brain.operations import (
     console_actions,
@@ -107,6 +108,20 @@ async def test_the_pause_is_as_long_as_the_request_and_at_most_a_second() -> Non
     await line.come("f")
     assert line.begun[-1] == "f"
     assert line.pauses == [0.25, 1.0, 0.7]
+
+
+async def test_no_pause_follows_a_turn_whose_client_had_left() -> None:
+    line = Line()
+
+    async def left() -> None:
+        async with line.turns.short_turn():
+            line.now += 0.5
+            raise Gone
+
+    with pytest.raises(Gone):
+        await left()
+    await line.come("a")
+    assert (line.begun, line.pauses) == (["a"], [])
 
 
 async def test_a_pause_that_was_too_short_goes_on() -> None:

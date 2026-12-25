@@ -3,8 +3,15 @@
 ``GET /healthz`` and ``GET /readyz`` are answered by the read API's app. Everything else goes
 through these checks in this order, and the first that does not hold answers: the path is
 :data:`PATH` (404), the method is ``POST`` (405), there is no ``Origin`` header (403: no browser is
-a client), there is exactly one well-formed bearer token (the read API's 401), and the body is at
-most :data:`MAX_BODY_BYTES` (413). Only then does the SDK see the request, its body already read.
+a client), there is exactly one well-formed bearer token (the read API's 401), the body is at most
+:data:`MAX_BODY_BYTES` (413), and what it holds beside the arguments of a tool is at most
+:data:`MAX_ENVELOPE_BYTES` (413). Only then does the SDK see the request, its body already read.
+
+**A body of more than** :data:`SMALL_BODY_BYTES` **takes a turn** for the last check and for the
+SDK's parse (``docs/work/M13-34.md`` decision 5): one at a time, in the order in which they came,
+without a pause, so that a small call and the health routes go on between two of them. The turn is
+over before the read API is asked (``brain.core.body_turns``), so no reader waits for another's
+search. Whoever has waited for :data:`LONGEST_WAIT` seconds gets 503, and nothing was asked.
 
 The token is not verified here: a tool call passes it on to the read API, and nothing else that the
 SDK answers depends on the caller. When the read API refuses the caller, the tool notes the status
@@ -18,6 +25,7 @@ class name in the log.
 from __future__ import annotations
 
 import logging
+from functools import partial
 from typing import Final
 
 from fastapi import HTTPException
@@ -30,16 +38,25 @@ from brain.core.asgi_call import values
 from brain.core.asgi_edge import (
     Gone,
     TooLarge,
+    check_envelope,
     no_store,
     read_already,
     read_body,
     unless_refused,
 )
+from brain.core.body_turns import Line, NoTurn, serve_in_turn
 from brain.core.identity import MAX_CREDENTIAL_LENGTH
 
 PATH: Final = "/mcp"
 HEALTH: Final = frozenset({"/healthz", "/readyz"})
-MAX_BODY_BYTES: Final = 64 * 1024
+MAX_BODY_BYTES: Final = 16 * 1024
+"""The SDK parses a body before anything verifies the token. The longest call that the read API's
+routes accept has about 8 KB in UTF-8."""
+MAX_ENVELOPE_BYTES: Final = 4 * 1024
+"""The name of the client, its capabilities and the id: an ordinary one has a few hundred bytes."""
+SMALL_BODY_BYTES: Final = 2 * 1024
+"""The largest body that waits for no turn: an ordinary call has less."""
+LONGEST_WAIT: Final = 10.0
 
 _log = logging.getLogger("brain.mcp.edge")
 
@@ -90,6 +107,7 @@ class Edge:
     def __init__(self, tools: ASGIApp, api: ASGIApp) -> None:
         self._tools = tools
         self._api = api
+        self._line = Line(LONGEST_WAIT)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":  # the listener serves no WebSocket
@@ -128,5 +146,24 @@ class Edge:
                 refused = HTTPException(413, "too_large")
         if refused is not None:
             await _answer(refused, send)
+        elif len(body) <= SMALL_BODY_BYTES:
+            await self._ask(body, scope, receive, send)
+        else:
+            await self._ask_in_turn(body, scope, receive, send)
+
+    async def _ask_in_turn(self, body: bytes, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            app = partial(self._ask, body)
+            await serve_in_turn(self._line.turn(), app, scope, receive, send)
+            return
+        except NoTurn:
+            pass
+        await _answer(refusal(503), send)
+
+    async def _ask(self, body: bytes, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            check_envelope(body, MAX_ENVELOPE_BYTES)
+        except TooLarge:
+            await _answer(HTTPException(413, "too_large"), send)
             return
         await self._tools(scope, read_already(body, receive), unless_refused(scope, send, _refuse))

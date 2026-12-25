@@ -37,6 +37,7 @@ from brain.api.refusals import RATE_LIMITED, UNAVAILABLE
 from brain.config import Settings
 from brain.core.asgi_call import Answer, get, values
 from brain.core.asgi_edge import refuse_request
+from brain.core.body_turns import body_is_parsed
 from brain.mcp import tool_texts
 from brain.mcp.edge import MAX_BODY_BYTES, Edge
 from brain.mcp.inner_call import SOURCES, forwarded
@@ -44,6 +45,10 @@ from brain.mcp.tool_args_policy import Refused, api_call
 
 _FIXED: Final = frozenset({400, 404, 429, 503})
 """The statuses of the read API that are a tool error with the route's own detail."""
+_SCHEMAS: Final = {tool.name: tool.input_schema for tool in tool_texts.TOOLS}
+"""Given to the SDK by name. Without it the SDK asks the handler of the list inside every call and
+validates what is around the arguments three times (``docs/work/M13-34.md`` decision 4). For a name
+that it does not know the SDK gets ``None``: an exception it would log with the name."""
 
 _log = logging.getLogger("brain.mcp")
 
@@ -86,6 +91,7 @@ class _Tools:
         error = ""
         request: Any = ctx.request  # the HTTP request that carries this one call
         try:
+            body_is_parsed(request.scope)
             return await self._call(request.scope, params)
         except Refused as refused:
             return _result(refused.detail, error=True)
@@ -121,6 +127,7 @@ def create_mcp_app(settings: Settings, api: FastAPI | None = None) -> Router:
         instructions=tool_texts.INSTRUCTIONS,
         on_list_tools=tools.listed,
         on_call_tool=tools.call,
+        get_tool_input_schema=_SCHEMAS.get,
     )
     server.middleware.clear()  # the SDK's tracing: this process exports none
     transport = StreamableHTTPSessionManager(

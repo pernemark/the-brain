@@ -1,17 +1,19 @@
 """What a listener puts around an ASGI app, whatever its own checks are (``docs/work/M10-7.md``
 decisions 2 and 3, ``docs/work/M13-27.md``): a body read up to a bound before the app is asked, and
-given to it again; ``Cache-Control: no-store`` on every answer; and a refusal in place of the app's
-answer, noted while the app served the request.
+given to it again; a bound for what a body holds beside the arguments of a tool
+(``docs/work/M13-34.md`` decision 4); ``Cache-Control: no-store`` on every answer; and a refusal in
+place of the app's answer, noted while the app served the request.
 
-Which requests are refused, in what order and with what text is the listener's. Nothing is caught
-or logged here.
+Which requests are refused, in what order and with what text is the listener's. Nothing of the
+app is caught, and nothing is logged here.
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Final
+from typing import Any, Final
 
+import pydantic_core
 from starlette.types import Message, Receive, Scope, Send
 
 _NO_STORE: Final = b"no-store"
@@ -19,11 +21,11 @@ _REFUSED: Final = "brain.core.asgi_edge.refused"
 
 
 class TooLarge(Exception):
-    """The body is over the bound. Fixed text."""
+    """The body, or what it holds beside the arguments of a tool, is over the bound. Fixed text."""
 
 
 class Gone(Exception):
-    """The client left before its body had come. Fixed text."""
+    """The client left before the app was asked: nobody reads an answer. Fixed text."""
 
 
 class RefusalLost(Exception):
@@ -43,6 +45,29 @@ async def read_body(receive: Receive, bound: int) -> bytes:
             raise TooLarge
         if not message.get("more_body", False):
             return bytes(held)
+
+
+def check_envelope(body: bytes, bound: int) -> None:
+    """:class:`TooLarge` when what ``body``, a request to an MCP server, holds beside the arguments
+    of a tool (``params.arguments``) is more than ``bound`` bytes.
+
+    The SDK walks that part over and over, and the arguments hardly at all. Counted is the part
+    written as compact JSON in UTF-8, not as it came: a client may write each letter of its
+    arguments as ``\\uXXXX``. ``body`` is parsed as the SDK does it, so both see the same one of two
+    equal keys. What is no JSON object is left to the SDK, which refuses it."""
+    if len(body) <= bound:
+        return
+    try:
+        message: Any = pydantic_core.from_json(body)
+    except ValueError:
+        return
+    if not isinstance(message, dict):
+        return
+    params = message.get("params")
+    if isinstance(params, dict):
+        params.pop("arguments", None)
+    if len(pydantic_core.to_json(message)) > bound:
+        raise TooLarge
 
 
 def read_already(body: bytes, receive: Receive) -> Receive:

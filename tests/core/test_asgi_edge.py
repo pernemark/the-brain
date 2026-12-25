@@ -1,13 +1,16 @@
 """What a listener puts around an app, with small apps and by ASGI messages alone
 (``docs/work/M13-27.md`` criteria 2 and 3; ``docs/work/M13-15.md`` decision 5), and what both
-``asgi_*`` modules may hold (M13-27 decision 3). Synthetic data only."""
+``asgi_*`` modules may hold (M13-27 decision 3); and the bound of what is not the arguments of a
+tool (``docs/work/M13-34.md`` criterion 4). Synthetic data only."""
 
 from __future__ import annotations
 
 import ast
 import gc
 import inspect
+import json
 import weakref
+from typing import Any
 
 import pytest
 from starlette.types import Message, Receive, Scope, Send
@@ -17,6 +20,7 @@ from brain.core.asgi_edge import (
     Gone,
     RefusalLost,
     TooLarge,
+    check_envelope,
     no_store,
     read_already,
     read_body,
@@ -229,6 +233,90 @@ async def test_the_scope_of_one_request_is_not_kept_by_its_note() -> None:
         gc.enable()
 
 
+# --- what is not the arguments of a tool ----------------------------------------------------------
+
+ENVELOPE = 300
+
+
+def compact(value: object) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def call(arguments: Any = None, **params: Any) -> dict[str, Any]:
+    given = {} if arguments is None else {"arguments": arguments}
+    return {"jsonrpc": "2.0", "id": "", "params": {"name": "x", **params, **given}}
+
+
+def in_meta(text: str) -> bytes:
+    return compact(call({"a": "y" * 1000}, _meta={"capabilities": [[text]]}))
+
+
+def in_the_id(text: str) -> bytes:
+    return compact({**call({"a": "y" * 1000}), "id": text})
+
+
+def in_an_unknown_key(text: str) -> bytes:
+    return compact({**call({"a": "y" * 1000}), "arguments": [text]})
+
+
+def in_a_second_params(text: str) -> bytes:
+    """The parser takes the last of two equal keys, and so does the SDK."""
+    first = compact(call({"a": "y" * 1000}))
+    return first[:-1] + b',"params":' + compact({"_meta": text}) + b"}"
+
+
+def where_no_params_are(text: str) -> bytes:
+    return compact({"jsonrpc": "2.0", "params": [{"arguments": text}]})
+
+
+@pytest.mark.parametrize(
+    "body", [in_meta, in_the_id, in_an_unknown_key, in_a_second_params, where_no_params_are]
+)
+def test_the_envelope_has_a_bound_and_the_arguments_have_none_here(body: Any) -> None:
+    """To the byte: what is left without ``params.arguments`` is counted here by hand."""
+    message = json.loads(body(""))
+    if isinstance(message["params"], dict):
+        message["params"].pop("arguments", None)
+    room = ENVELOPE - len(compact(message))
+    check_envelope(body("x" * room), ENVELOPE)
+    with pytest.raises(TooLarge) as told:
+        check_envelope(body("x" * (room + 1)), ENVELOPE)
+    assert (str(told.value), told.value.__context__) == ("", None)
+
+
+def test_the_envelope_is_counted_as_written_and_not_as_it_came() -> None:
+    """A client may write each letter as six, and put spaces wherever it likes."""
+    message = call({"a": "\u7ef4" * 5000}, _meta={"name": "\u7ef4" * 60})
+    came = json.dumps(message, indent=4).encode()
+    assert b"\\u7ef4" * 60 in came
+    del message["params"]["arguments"]
+    assert len(compact(message)) <= ENVELOPE < len(json.dumps(message, indent=4).encode())
+    check_envelope(came, ENVELOPE)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        compact(["x" * ENVELOPE]),
+        compact("x" * ENVELOPE),
+        b"{" + b"x" * ENVELOPE,
+        b"\xff" * (ENVELOPE + 1),
+        b"[" * 100_000,
+        b'{"a":' * 1000 + b"1" + b"}" * 1000,
+    ],
+    ids=["a list", "a text", "broken", "no UTF-8", "open lists", "too deep"],
+)
+def test_what_is_no_object_is_left_to_the_app(body: bytes) -> None:
+    check_envelope(body, ENVELOPE)
+
+
+def test_a_body_up_to_the_bound_is_not_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(asgi_edge, "pydantic_core", None)
+    check_envelope(b"x" * ENVELOPE, ENVELOPE)
+    with pytest.raises(AttributeError):
+        check_envelope(b"x" * (ENVELOPE + 1), ENVELOPE)
+
+
 # --- the modules ----------------------------------------------------------------------------------
 
 
@@ -255,6 +343,7 @@ def test_the_modules_import_little_keep_nothing_and_log_nothing() -> None:
         "asyncio",
         "collections.abc",
         "dataclasses",
+        "pydantic_core",  # the parser of the SDK, for ``check_envelope``
         "starlette.types",
         "typing",
         "urllib.parse",
