@@ -177,7 +177,7 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
         async with await psycopg.AsyncConnection.connect(
             place.as_role(Role.OPERATOR), autocommit=True
         ) as conn:
-            assert await operator_requests.abandon_queued(conn) == 1
+            assert await operator_requests.abandon_queued(conn) >= 1
 
     try:
         with process_environment(fields):

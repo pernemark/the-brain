@@ -200,6 +200,7 @@ class Running:
             for name in (ASKER, PERSON):
                 await service_identities.upsert(conn, name)
             off = await source_of_requests(conn)
+            await conn.execute("UPDATE sources SET enabled = false WHERE id = %s", (off,))
             about: dict[str, Any] = {"performer": "worker", "needs_person": False}
             reindex = {"steps": [{"action": "reindex"}], "settings_digest": None, **about}
             rebuild = {"action": "rebuild_index", "lock_wait_seconds": 60, "grace_seconds": 0}
