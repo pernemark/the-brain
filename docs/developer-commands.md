@@ -2003,7 +2003,7 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      - the approval: `onboard unbind` if it was taken back, or approve again if you changed the settings;
      - the retired collections: `retire retire`;
      - when all of it is right, switch the source on.
-   - `operator-mcp` last.
+   - `operator-mcp` last: first reject in the console every request that waits for a person there, and only then `operator_identity enable operator-mcp`.
 6. **`rebuild_index rebuild`,** with the worker still stopped ("Rebuilding the document index").
 7. **Note the time (`SELECT now();`), then start the worker.** A source is ready when **both** hold:
    - a reconcile of it began after that time and succeeded (its runs in the console);
