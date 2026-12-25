@@ -1397,6 +1397,19 @@ uv run python -m brain.worker.console                                          #
   - **No button to go on:** the page says what it cannot show (an address that cannot be read, more entries than are shown, or
     something that this version of the page does not know). Change the settings in the form, or remove the source.
   - **"Cancel" changes nothing.** A test counts as going on: it confirms the settings too.
+- **Requests** (M13-19). What a client may not do by itself it asks for, and a person decides. "Requests (3)" at the top of each view says
+  how many wait. The link is there only when the deployment has the routes for it (M13-29 and M13-18), and has no number when the page
+  could not read it. Nothing opens or sounds when a request comes in.
+  - **The list** has two filters, "Waiting" and "All", newest first, 50 at a time. It is read again every 30 seconds without moving a
+    row: one that was decided elsewhere stays and says "No longer waiting", and new ones come in with "Show them". After "Older" it is not
+    read again by itself; "Read again" does that.
+  - **One request** says, in this order: what is asked for, from where the platform reads, who can see it, each credential and where it
+    would go, all settings, and how the request stands or ended. The settings are there only while it waits.
+  - **"This request or its source has changed since you opened it."** The view stays as you read it until you press "Show it as it is now".
+  - **Text in a box was written by a client.** What the page itself says is never in one. A character that shows nothing or reorders text
+    is written out, and so is a blank at an end or after another one.
+  - **"This page does not know this"** means that the page is older than its server. Reload it. Such a request cannot be confirmed there.
+  - **The page only shows requests.** Entering a credential for one, confirming and rejecting come with M13-30.
 
 ### The operator identity
 
