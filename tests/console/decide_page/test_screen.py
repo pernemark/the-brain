@@ -4,6 +4,7 @@ types, holds or is asked (criteria 7 and 8), and which reading counts after an a
 from __future__ import annotations
 
 import copy
+import json
 from collections.abc import Callable
 
 import pytest
@@ -24,7 +25,7 @@ from tests.console.fake_requests import Asked, RequestConsole
 from tests.console.page import Page
 from tests.console.request_page.reader import CHANGED as ABOVE
 from tests.console.request_page.reader import NOTICE, SHOW_NOW
-from tests.console.stub import Answer, Request, Stub
+from tests.console.stub import Answer, Request, Stub, refusal
 
 ONE = "api/requests/42"
 CHANGED_STORE = "This request or its source has changed. This value was not stored."
@@ -378,3 +379,66 @@ def test_the_two_buttons_keep_their_places(
     assert page.js(PLACE, REJECT) == places[0]
     person.type("")
     assert same()
+
+
+# --- an answer that cannot be drawn ---------------------------------------------------------------
+
+
+def too_deep(asked: Asked, fake: RequestConsole) -> Answer:
+    """No server of today gives it: settings nested so deep that writing them out fails, while
+    everything that the decision hangs on is as it should be."""
+    whole = snapshot(asked, fake)
+    whole.body["request"]["source_detail"]["settings"]["deep"] = "@"
+    depth = 20_000
+    return Answer(200, json.dumps(whole.body).replace('"@"', "[" * depth + "]" * depth).encode())
+
+
+@pytest.mark.parametrize("way", ["first", "show now", "after an act"])
+def test_what_cannot_be_drawn_cannot_be_decided(
+    way: str, person: Decider, page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    page.expect_errors = True
+    asked = ready(fake)
+    if way == "first":
+        stub.once("GET", ONE, too_deep(asked, fake))
+        person.go(f"#/requests/{asked.number}")
+        page.wait("document.querySelector('.load-failure')")
+    else:
+        person.shows(asked)
+        asked.asked_at = "2026-12-22T14:00:01Z"
+        if way == "show now":
+            person.refresh()
+        stub.once("GET", ONE, too_deep(asked, fake))
+        if way == "show now":
+            page.click(SHOW_NOW, "button")
+            page.wait("!document.querySelector('.notice [aria-busy=true]')")
+        else:
+            stub.once("POST", ".*", refusal(409, "changed", "x"))
+            person.confirm()
+            person.says(CHANGED_CONFIRM)
+    page.quiet()
+    person.pass_()
+    stub.forget()
+    assert "on" not in person.offered().values()
+    page.js("(() => { for (const each of document.querySelectorAll('.decide button')) each.click();"
+            "})()")  # fmt: skip
+    person.pass_(1400)
+    page.quiet()
+    assert stub.lines() == []
+    # With an answer that it can draw everything is there again.
+    if way == "first":
+        page.click("Try again", "button")
+    elif way == "show now":
+        page.click(SHOW_NOW, "button")
+    else:
+        person.refresh()
+    page.wait(
+        "document.querySelector($0).textContent === ''"
+        " && document.querySelector('.request-fields')?.checkVisibility()",
+        NOTICE,
+    )
+    person.pass_()
+    assert person.offered() == ALL
+    person.confirm()
+    page.quiet()
+    assert person.sent()[-1][1]["asked_at"] == asked.asked_at

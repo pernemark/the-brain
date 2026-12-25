@@ -83,6 +83,11 @@ export function openRequest(shell, number) {
     if (!content.isConnected) box.append(content);
     const held = box.contains(document.activeElement)
       || notice.element.contains(document.activeElement);
+    // The decision comes last: when the parts cannot be made it is closed, and stays so.
+    const made = requestParts(answer.request, decide.prepare(answer.request));
+    made.update(answer);
+    content.replaceChildren(...made.elements);
+    parts = made;
     notice.say(words);
     newest = order;
     outdated = false;
@@ -90,9 +95,6 @@ export function openRequest(shell, number) {
     shown = answer.request;
     view.now = answer.now;
     decide.take(shown, same, words === "" ? shell.header.heading : notice.text);
-    parts = requestParts(shown, decide.mine);
-    parts.update(answer);
-    content.replaceChildren(...parts.elements);
     if (held) shell.header.heading.focus(); // what had it is gone
     follow();
   }

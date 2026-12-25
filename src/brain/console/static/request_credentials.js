@@ -82,9 +82,20 @@ export function requestCredentials(typed, store) {
     return had;
   };
 
+  /** Take the settings of `request` for `mine`, before anything of it is on the screen. */
+  function learn(request) {
+    digest = request.source_detail?.settings_digest ?? "";
+    for (const each of request.credentials) {
+      // The first answer after the page's own act says since when it is stored.
+      const own = stored.get(each.name);
+      if (own !== undefined && own.at === undefined) own.at = each.stored_at;
+    }
+  }
+
   return {
     element,
     mine,
+    learn,
     typed() {
       some = fields.some(({ field }) => field.filled);
       return some;
@@ -95,12 +106,7 @@ export function requestCredentials(typed, store) {
      *  fields. With `same` it differs in what is stored alone, and a field keeps its text. */
     take(request, offered, same) {
       const asked = offered ? askedOf(request) : [];
-      digest = request.source_detail?.settings_digest ?? "";
-      for (const each of request.credentials) {
-        // The first answer after the page's own act says since when it is stored.
-        const own = stored.get(each.name);
-        if (own !== undefined && own.at === undefined) own.at = each.stored_at;
-      }
+      learn(request);
       const before = same ? fields : [];
       fields = asked.map((each) => before.find(({ name }) => name === each.name) ?? fieldOf(each));
       put(list, fields.map(({ field }) => field.element));

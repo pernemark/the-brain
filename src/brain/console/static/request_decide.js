@@ -14,8 +14,6 @@ import { confirmBody, offerOf, wayOf } from "./request_offer.js";
 const CLEARED = "What you typed was cleared.";
 const NOT_READ = "The request could not be read again.";
 const NO_REQUEST = "There is no such request.";
-const LONGEST = "Credential 1 of 2 is stored. Credential 2 of 2: This request or its source has "
-  + "changed. This value was not stored.";
 /** The end of what is said when the act was refused, and when nobody knows. */
 const ENDS = {
   store: { refused: "This value was not stored.", unknown: "The value may have been stored." },
@@ -43,6 +41,8 @@ const ENTRY_OFF = {
 };
 const TRY_AGAIN = "Open this request again to try once more. If it stays so, ask whoever runs this "
   + "deployment.";
+const LONGEST = "Credential 1 of 2 is stored. Credential 2 of 2: "
+  + `${ENTRY_OFF.store} ${TRY_AGAIN}`;
 
 /** What to say of an act that did not succeed, and what the next reading does. */
 function outcome(kind, { status, code }) {
@@ -79,7 +79,7 @@ export function decisionPart(number, view, { read, leave }) {
   let offer = null;
   let paused = false; // the view is being shown as it is now
   let sending = ""; // the act that is under way
-  let after = null; // what the next reading ends: `{text, acted, all, own, lost}`
+  let after = null; // what the next reading ends: `{text, cleared, acted, all, own, lost}`
 
   const hasFocus = () => element.contains(document.activeElement);
   /** Where the focus goes when what had it is not there any more. */
@@ -103,7 +103,7 @@ export function decisionPart(number, view, { read, leave }) {
   /** Read the request for the act that is over, and say so when that does not work. */
   async function readAfter() {
     if (isWaiting(line.button)) return;
-    const { text } = after;
+    const { text, cleared } = after;
     setWaiting(line.button, true);
     try {
       await read(task(view));
@@ -112,7 +112,7 @@ export function decisionPart(number, view, { read, leave }) {
       if (error.status === undefined) throw error;
       if (after === null) return; // another reading worked meanwhile
       if (error.code === "not_found") line.say(NO_REQUEST, ["Show all requests", leave]);
-      else line.say(`${text} ${NOT_READ}`.trim(), ["Read again", readAfter]);
+      else line.say(`${said(text, cleared)} ${NOT_READ}`.trim(), ["Read again", readAfter]);
     } finally {
       setWaiting(line.button, false);
     }
@@ -141,8 +141,8 @@ export function decisionPart(number, view, { read, leave }) {
     }
     const had = hasFocus();
     draw();
-    after.text = said(after.text, drop());
-    line.say(after.text);
+    after.cleared = drop();
+    line.say(said(after.text, after.cleared));
     if (kind === "store" && had) line.text.focus();
     else keepFocus(had, line.text);
     await readAfter();
@@ -169,8 +169,9 @@ export function decisionPart(number, view, { read, leave }) {
     });
   }
   /** What is said once the request was read after an act. */
-  function settled(cleared) {
+  function settled(now) {
     let text = after?.text ?? "";
+    const cleared = now || after?.cleared;
     if (after?.lost) {
       text = `${after.lost} ${request.state === "waiting" ? "It still waits."
         : "This is how the request stands now."}`;
@@ -181,12 +182,21 @@ export function decisionPart(number, view, { read, leave }) {
 
   return {
     element,
-    mine: credentials.mine,
     sending: () => sending !== "",
     /** What the next reading ends: `acted` when it is the one after an act of the person, `all`
      *  when it fills the view anew whatever it says, `own` when it does so for a difference in
      *  what is stored alone. */
     awaited: () => after ?? {},
+    /** `next` is about to be drawn: nothing can be used until `take`. Gives `mine` of the
+     *  credentials for its settings. */
+    prepare(next) {
+      if (request !== null) {
+        known.waits = true;
+        draw();
+      }
+      credentials.learn(next);
+      return credentials.mine;
+    },
     /** While the view is being shown as it is now nothing can be used. */
     pause(now) {
       paused = now;
@@ -228,14 +238,16 @@ export function decisionPart(number, view, { read, leave }) {
       draw(true);
       keepFocus(had, card.why);
     },
-    /** The session ended. Nothing can be used before the request was read again. */
+    /** The session ended. Nothing can be used before the request was read again. What became of an
+     *  act that is over is still to be said then. */
     expire() {
       if (request === null) return;
       closeDialog();
       card.letGo();
       known.waits = true;
-      after = { text: said("", credentials.clear()), own: sending === "store" };
-      line.say(after.text);
+      const cleared = credentials.clear() || after?.cleared === true;
+      after = { ...(after ?? { text: "", own: sending === "store" }), cleared };
+      line.say(said(after.text, cleared));
       draw();
     },
     /** There is a session again. */

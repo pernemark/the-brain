@@ -8,13 +8,14 @@ from collections.abc import Callable
 
 import pytest
 
-from tests.console.decide_page.decider import CLEARED, Decider, steps, two
-from tests.console.decide_page.test_answers import LOST
+from tests.console.decide_page.decider import CLEARED, WAITS, Decider, steps, two
+from tests.console.decide_page.test_answers import LOST, WORDS, after_all
 from tests.console.decide_page.test_offer import ready
-from tests.console.decide_page.test_screen import ALL, OFF, ONE
+from tests.console.decide_page.test_screen import ALL, CHANGED_CONFIRM, GONE, OFF, ONE
 from tests.console.fake import Row
 from tests.console.fake_requests import RequestConsole
 from tests.console.page import Page
+from tests.console.request_page.reader import NOTICE
 from tests.console.stub import TOKEN, Answer, Reply, Stub, refusal
 from tests.console.test_leaving import hide
 from tests.console.test_sign_in import everywhere
@@ -225,11 +226,15 @@ def test_leaving_while_something_is_sent(
 # --- the end of the session -----------------------------------------------------------------------
 
 
-def sign_in_again(person: Decider) -> None:
+def sign_in_again(person: Decider, over: bool = True) -> None:
+    """``over`` is false when the reading after it ends the session again."""
     page = person.page
+    page.js("(() => { document.querySelector('dialog').before_ = true; })()")
     page.fill("Operator token", TOKEN)
     page.click("Sign in", "dialog button")
-    page.wait("!document.querySelector('dialog')")
+    page.wait("!document.querySelector('dialog')" if over
+              else "document.querySelector('dialog')?.before_ === undefined"
+                   " && document.querySelector('dialog .sign-in')")  # fmt: skip
 
 
 @pytest.mark.parametrize("act", ["store", "confirm", "reject", "nothing"])
@@ -273,6 +278,56 @@ def test_the_session_ends(
     page.quiet()
     assert person.offered() == ALL
     assert len(stub.writes()) == writes
+
+
+NO_ANSWER = "No answer came."
+# An act, what became of it, what is said of it over the sign-in, and what after the reading.
+OVER: dict[str, tuple[str, Reply | None, str, str]] = {
+    "stored": ("store", None, "The credential is stored.", "The credential is stored."),
+    "stored, no answer": ("store", LOST, f"{NO_ANSWER} {WORDS['store']}", WAITS),
+    "confirmed": ("confirm", None, "Request 42 is confirmed.", "Request 42 is confirmed."),
+    "no answer": ("confirm", LOST, f"{NO_ANSWER} {WORDS['confirm']}", WAITS),
+    "changed": ("confirm", refusal(409, "changed", "x"), CHANGED_CONFIRM, CHANGED_CONFIRM),
+    "typed": ("reject", LOST, f"{NO_ANSWER} {WORDS['reject']} {CLEARED}", f"{WAITS} {CLEARED}"),
+}
+
+
+@pytest.mark.parametrize("times", [1, 2])
+def test_the_session_ends_at_the_reading_after_an_act(
+    times: int, person: Decider, page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    """What became of the act is said after the sign-in too, and it is not taken for a change by
+    somebody else."""
+    for case, (act, answer, before, afterwards) in OVER.items():
+        fake.begin(case)
+        asked = fake.ask() if act == "store" else ready(fake)
+        person.shows(asked)
+        if case == "changed":
+            asked.asked_at = "2026-12-22T14:00:01Z"
+        if act == "store" or case == "typed":
+            person.type("s3cret")
+            person.pass_()
+        if answer is not None:
+            method = "PUT" if act == "store" else "POST"
+            stub.once(method, ".*", after_all(fake, LOST) if act == "store" else answer)
+        stub.once("GET", ONE, Answer(401, {}))
+        {"store": person.store, "confirm": person.confirm, "reject": person.reject}[act]()
+        page.wait(SIGN_IN)
+        for more in range(times):
+            page.quiet()
+            assert person.line() == before, case
+            person.pass_()
+            assert "on" not in person.offered().values(), case
+            if more + 1 < times:
+                stub.once("GET", ONE, Answer(401, {}))
+                sign_in_again(person, over=False)
+        sign_in_again(person)
+        person.says(afterwards)
+        assert page.text(NOTICE) == "", case
+        person.pass_()
+        assert person.offered() == (GONE if case == "confirmed" else ALL), case
+        assert ("Stored just now" in page.text(".content")) == (case == "stored"), case
+        assert len(stub.writes()) == 1, case
 
 
 def test_the_reading_after_the_sign_in_fails(
