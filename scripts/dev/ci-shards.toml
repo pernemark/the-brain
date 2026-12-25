@@ -267,6 +267,9 @@ ignore = [
 slug = "core"
 paths = [
   "tests/core",
+  # Two files of the request runner (M13-22): `oper`, where they would land, had no room.
+  "tests/operations/test_request_runner.py",
+  "tests/operations/test_runner_bucket.py",
 ]
 ignore = [
   "tests/core/test_git_api.py",
@@ -386,6 +389,10 @@ ignore = [
   # Two files that `page` runs (M13-17).
   "tests/operations/test_draft_bounds.py",
   "tests/operations/test_mcp_write_tools.py",
+  # Three files of the request runner that `core` and `rest` run (M13-22).
+  "tests/operations/test_request_runner.py",
+  "tests/operations/test_runner_bucket.py",
+  "tests/operations/test_runner_purge.py",
 ]
 
 # The purge of operations and of the core's content, the bucket check and a file of `conn`: a
@@ -421,6 +428,7 @@ paths = [
   "tests/test_audit_allowlist.py",
   "tests/test_package.py",
   "tests/search/test_combined_usable.py",
+  "tests/operations/test_runner_purge.py",  # from `oper` (M13-22), which had no room
 ]
 ignore = [
   "tests/api/leak",

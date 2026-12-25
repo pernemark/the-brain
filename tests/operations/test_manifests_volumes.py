@@ -35,6 +35,10 @@ CLAIMS = {
         "zoekt-spool": ("/data/spool", RW),
     },
     "purge": {"git-mirrors": ("/data/git-mirrors", RW), "zoekt-spool": ("/data/spool", RW)},
+    "request-runner": {
+        "git-mirrors": ("/data/git-mirrors", RW),
+        "zoekt-spool": ("/data/spool", RW),
+    },
     "console": {
         "console-mirrors": ("/data/git-mirrors", RW),
         "source-credentials": ("/data/source-credentials", RW),
@@ -47,6 +51,7 @@ CLAIMS = {
 MADE = {
     "worker": "/data/spool/requests",
     "purge": "/data/spool/requests",
+    "request-runner": "/data/spool/requests",
     "zoekt": "/data/spool/requests",
     "console": "/data/source-credentials/entered",
 }

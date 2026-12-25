@@ -40,11 +40,12 @@
 # runs before it, and the Zoekt archive indexer: `spool-init` gives the `zoekt-spool` volume group 0
 # and mode 2770, the worker writes index requests into it (M08-5 decision 3), and `zoekt-indexer`
 # turns them into shards in `zoekt-index` with scripts/zoekt-indexer/indexer.sh. Only `spool-init`,
-# `worker` and `zoekt-indexer` mount the spool, and only `zoekt-indexer` and the `zoekt-index` tool
+# `worker`, `request-runner` and `zoekt-indexer` mount the spool, and only `zoekt-indexer` and the `zoekt-index` tool
 # write the index: whoever can write either decides the line text code search shows. The mounts of
 # every service are an allowlist in scripts/dev/check-compose-services.sh; a new mount, service or
 # service key needs a reviewed entry there.
-# M08-12 adds the Git mirror volume `git-mirrors` for `worker` and, since M13-8, `console`:
+# M08-12 adds the Git mirror volume `git-mirrors` for `worker` and, since M13-8, `console` and, since
+# M13-22, `request-runner`, whose purge deletes mirrors:
 # `git-mirrors-init` gives it to their user with mode 0700, and BRAIN_GIT_MIRROR_DIR points the mirror
 # store at it. It holds the history of synced repositories, so no other service mounts it (the indexer
 # gets no group access).
@@ -67,9 +68,12 @@
 # and make its identity with the one-shot `operator-mcp-identity` (profile `operator-mcp`, not started by
 # `up`). Nothing else does either of them. Only `console` gets the secret `operator_mcp_token`. Switching it
 # on and off, and what a client gets: docs/developer-commands.md, "Operator MCP server".
+# M13-22 adds the `request-runner` (python -m brain.operations.request_runner, same image), which carries out
+# what an operator asked for and that needs the rights of the purge: docs/developer-commands.md, "The request
+# runner", and how to stop it, "How to stop a confirmed request".
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
 # agents' stacks: the memory limits of the long-running services of the default stack add up to
-# 8064 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
+# 8576 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
 # not slowed down.
 
 name: brain
@@ -272,6 +276,74 @@ services:
       git-mirrors-init:
         condition: service_completed_successfully
       source-credentials-init:
+        condition: service_completed_successfully
+
+  # The request runner (M13-22): what an operator asked for and a person confirmed, and that needs the
+  # rights of the purge: the purge of deleted content, the check and the repair of the bucket. Until M13-33
+  # nobody can ask for one of them. Same image, user and hardening as `worker`, no published port; the
+  # secrets and the two volumes that the purge needs, and nothing else.
+  # - `BRAIN_PURGE_RETENTION_SECONDS` is unset on purpose: without it a purge is refused, and here nobody
+  #   has decided how long deleted content is kept. Who sets it sets it here and in `console` alike, which
+  #   shows it to the person who confirms: scripts/dev/check-compose-services.sh keeps the two equal.
+  # - At a stop it cancels what runs, which has 20 seconds to end, so `stop_grace_period` is 30. Without it
+  #   `docker compose stop` would kill it after 10, in the middle of a deletion.
+  # - The healthcheck is that of `worker`: PID 1 is this process.
+  request-runner:
+    build:
+      context: .
+    image: brain:dev
+    user: "${BRAIN_UID:-10001}:0"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["python", "-m", "brain.operations.request_runner"]
+    stop_grace_period: 30s
+    mem_limit: 512m
+    cpus: 1
+    environment:
+      BRAIN_DATABASE_HOST: postgres
+      BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
+      BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
+      BRAIN_ZOEKT_URL: http://zoekt:6070
+      BRAIN_ZOEKT_SPOOL_DIR: /data/spool
+      BRAIN_SEARCH_URL: https://opensearch:9200
+      BRAIN_SEARCH_USERNAME: admin
+      BRAIN_SEARCH_CA_FILE: /run/secrets/search_ca.pem
+    secrets:
+      - source: postgres_password
+        target: database_password
+      - source: s3_access_key
+        target: content_store_access_key
+      - source: s3_secret_key
+        target: content_store_secret_key
+      - source: opensearch_password
+        target: search_password
+      - source: opensearch_ca
+        target: search_ca.pem
+    volumes:
+      - zoekt-spool:/data/spool
+      - git-mirrors:/data/git-mirrors
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys; a = open('/proc/1/cmdline', 'rb').read().split(bytes(1)); sys.exit(a[1:3] != [b'-m', b'brain.operations.request_runner'])"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      spool-init:
+        condition: service_completed_successfully
+      git-mirrors-init:
         condition: service_completed_successfully
 
   # The operator console (M13-8): the page, its API and /metrics on http://127.0.0.1:8081/. It signs in

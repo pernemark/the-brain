@@ -222,33 +222,34 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     _ROLES + "check --prefix": _by("check_database_roles", "prefix"),
     _ROLES + "apply": _never(3),
     _ROLES + "apply --prefix": _never(3),
-    "brain.worker.reindex": _planned("M13-21", "reindex_source"),
-    "brain.worker.reindex --source": _planned("M13-21", "reindex_source", "source"),
-    "brain.worker.rebuild_index check": _planned("M13-21", "check_index"),
-    "brain.worker.rebuild_index rebuild": _planned("M13-21", "rebuild_index"),
+    "brain.worker.reindex": _planned("M13-33", "reindex_source"),
+    "brain.worker.reindex --source": _planned("M13-33", "reindex_source", "source"),
+    "brain.worker.rebuild_index check": _planned("M13-33", "check_index"),
+    "brain.worker.rebuild_index rebuild": _planned("M13-33", "rebuild_index"),
     "brain.worker.rebuild_index rebuild --lock-wait-seconds": _planned(
-        "M13-21", "rebuild_index", "lock_wait_seconds"
+        "M13-33", "rebuild_index", "lock_wait_seconds"
     ),
     "brain.worker.rebuild_index rebuild --grace-seconds": _planned(
-        "M13-21", "rebuild_index", "grace_seconds"
+        "M13-33", "rebuild_index", "grace_seconds"
     ),
-    "brain.operations.purge": _planned("M13-22", "purge"),
-    "brain.operations.purge --dry-run": _planned("M13-22", "count_purge"),
-    "brain.core.content_check": _planned("M13-22", "repair_content_store"),
-    "brain.core.content_check --dry-run": _planned("M13-22", "check_content_store"),
+    "brain.operations.purge": _planned("M13-33", "purge"),
+    "brain.operations.purge --dry-run": _planned("M13-33", "count_purge"),
+    "brain.core.content_check": _planned("M13-33", "repair_content_store"),
+    "brain.core.content_check --dry-run": _planned("M13-33", "check_content_store"),
     "brain.core.content_check --allow-missing": _planned(
-        "M13-22", "repair_content_store", "allow_missing"
+        "M13-33", "repair_content_store", "allow_missing"
     ),
     "brain.core.content_check --allow-unknown": _planned(
-        "M13-22", "repair_content_store", "allow_unknown"
+        "M13-33", "repair_content_store", "allow_unknown"
     ),
-    "brain.core.s3_content_store": _planned("M13-22", "ensure_bucket"),
+    "brain.core.s3_content_store": _planned("M13-33", "ensure_bucket"),
     "brain.core.migrate upgrade": _never(3),
     "brain.core.migrate upgrade --dir": _never(3),
     "brain.evaluation.embedding_main": _never(4),
     "brain.api": _never(5),
     "brain.mcp": _never(5),
     "brain.operations": _never(5),
+    "brain.operations.request_runner": _never(5),
     "brain.worker": _never(5),
     "brain.worker.console": _never(5),
     "brain.extraction.docling_child": _NO_ACTION,

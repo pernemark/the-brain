@@ -65,7 +65,7 @@ def test_the_example_values_of_each_process_are_valid(
                 assert settings.operator_identities == ["operator"]
             if component in ("console", "metrics"):
                 assert settings.operator_http_host == "0.0.0.0"  # reachable through the service
-            if component == "purge":
+            if component in ("purge", "request-runner"):
                 assert settings.purge_retention_seconds is None  # the operator's decision
 
 
