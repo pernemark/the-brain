@@ -180,6 +180,10 @@ def install(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(owner, name, _awaited(meter, getattr(owner, name)))
     for name in OPERATIONS:
         monkeypatch.setattr(smb_ops, name, _stepped(meter, name, getattr(smb_ops, name)))
-    for name, phase in (("discover", DISCOVER), ("permissions", PERMISSIONS)):
+    for name, phase in (
+        ("discover", DISCOVER),
+        ("permissions", PERMISSIONS),
+        ("permissions_of", PERMISSIONS),
+    ):
         call = getattr(FileShareConnector, name)
         monkeypatch.setattr(FileShareConnector, name, _phased(meter, phase, call))

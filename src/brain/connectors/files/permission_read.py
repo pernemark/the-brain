@@ -13,7 +13,7 @@ platform's UTC clock after that call, and computes the principals with ``access_
 (``evidence_read``). Every backend error, a config or root error, unknown evidence and a principal
 the core refuses give ``PermissionUnknown`` (fixed text, raised outside every ``except`` block, so
 no chain). It never raises ``ItemGone``, never gives evidence of another file and never reuses
-evidence of an earlier call.
+evidence of an earlier call. The evidence of several files at once is ``permission_group``'s.
 """
 
 from __future__ import annotations
@@ -33,7 +33,8 @@ from brain.core.connector_api import (
 )
 
 
-def _config(source: Source) -> config_policy.ShareConfig | None:
+def evidence_config(source: Source) -> config_policy.ShareConfig | None:
+    """The configuration if evidence can be read with it at all, else ``None``; no I/O."""
     try:
         config = config_policy.parse(source.config)
     except ConnectorError:
@@ -57,7 +58,8 @@ async def _principals(
     return read.principals
 
 
-def _evidence(principals: frozenset[str], read_at: datetime) -> PermissionEvidence | None:
+def evidence_of(principals: frozenset[str], read_at: datetime) -> PermissionEvidence | None:
+    """The evidence, or ``None`` when the core refuses a principal or the time."""
     try:
         return PermissionEvidence(principals, read_at)
     except (InvalidPrincipal, InvalidValue):
@@ -66,7 +68,7 @@ def _evidence(principals: frozenset[str], read_at: datetime) -> PermissionEviden
 
 
 async def permissions(source: Source, item_ref: ItemRef) -> PermissionEvidence:
-    config = _config(source)
+    config = evidence_config(source)
     if config is None:
         raise no_evidence()
     ref = (await known_ref.resolve(source, item_ref)).ref
@@ -77,7 +79,7 @@ async def permissions(source: Source, item_ref: ItemRef) -> PermissionEvidence:
     principals = await _principals(source, config, names, file_id)
     if principals is None:
         raise no_evidence()
-    evidence = _evidence(principals, datetime.now(UTC))
+    evidence = evidence_of(principals, datetime.now(UTC))
     if evidence is None:
         raise no_evidence()
     return evidence
