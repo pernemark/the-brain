@@ -5,6 +5,7 @@ and everybody else gets in. Synthetic data only."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import signal
@@ -14,12 +15,15 @@ import time
 from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
 
 from brain.operations.mcp_limits import AT_ONCE
-from tests.mcp.support import message, protocol_headers
+from brain.testing.freezing_proxy import freezing_proxy
+from brain.worker.console import STOP_SECONDS
+from tests.mcp.support import MODERN, MODES, message, protocol_headers
 from tests.worker.console_process import API, Site, started, until
 
 POOL = 6
@@ -44,12 +48,17 @@ def site(own_database_url: str, tmp_path: Path) -> Site:
 
 
 def leaves(
-    port: int, token: str, tool: str, arguments: Mapping[str, object], after: float
+    port: int,
+    token: str,
+    tool: str,
+    arguments: Mapping[str, object],
+    after: float,
+    mode: str = MODERN,
 ) -> bytes:
     """One call whose client closes its socket after a while. What had come by then."""
-    body = json.dumps(message("tools/call", {"name": tool, "arguments": arguments})).encode()
+    body = json.dumps(message("tools/call", {"name": tool, "arguments": arguments}, mode)).encode()
     headers = [
-        *protocol_headers("tools/call", tool),
+        *protocol_headers("tools/call", tool, mode),
         ("Authorization", f"Bearer {token}"),
         ("Host", "127.0.0.1"),
         ("Content-Length", str(len(body))),
@@ -139,3 +148,42 @@ def test_clients_that_leave_pile_nothing_up_in_the_server(site: Site, locked: No
         assert process.send("GET", API).status_code == 200
         process.stop(signal.SIGTERM)
         assert process.ended()[0] == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_stop_while_the_server_does_not_answer_ends_in_time(
+    own_database_url: str, tmp_path: Path, mode: str
+) -> None:
+    """A call over ``/mcp`` is under way and the path to PostgreSQL freezes. The process does not
+    wait for it: at the latest its timer ends it, then with the exit code 1."""
+    token = "canary-mcp-token-" + secrets.token_hex(24)
+    async with freezing_proxy(own_database_url) as (proxy, proxied):
+        site = Site(own_database_url, tmp_path, proxied)
+        site.fields["operator_identities"] = '["operator", "operator-mcp"]'
+        site.identity()
+        site.identity("operator-mcp")
+        site.write_token(token, "operator_mcp_token")
+
+        def stops() -> tuple[int, float, dict[str, Any]]:
+            with started(site) as process, psycopg.connect(site.url) as conn:
+                process.add({"note": "canary"})
+                conn.execute(LOCK.encode())
+                asked = {"timeout_seconds": 120}
+                with ThreadPoolExecutor(1) as clients:
+                    stays = clients.submit(leaves, site.port, token, "list_gaps", asked, 20, mode)
+                    until(lambda: site.sql(SEEN)[0][2] == 1)
+                    proxy.freeze()
+                    process.stop(signal.SIGTERM)
+                    code, took = process.ended()
+                    stays.result()
+                assert (code == 1) == ("StopTimeout" in process.shown())
+                return code, took, process.last()
+
+        try:
+            code, took, last = await asyncio.to_thread(stops)
+        finally:
+            proxy.thaw()
+    assert took < STOP_SECONDS + 2
+    assert last["msg"] == "console_stopped"
+    assert (code, last["exit_code"]) in ((0, 0), (1, 1))
