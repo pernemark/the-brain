@@ -237,7 +237,8 @@ and wait for it to end, above all before a restore. Start the schedules again wi
 `suspend: false`, and brings the request runner back where your overlay has it on. **So an upgrade switches both schedules on, also one that you had suspended by hand before.** To keep one
 off, for example the purge during a legal hold, set `suspend: true` in your overlay, not only with `patch`. **During a legal hold the
 request runner has to be at 0 too:** take its patch ("The request runner") out of the overlay and apply it, since it carries out a purge
-that a person has confirmed, whatever the CronJob's state.
+that a person has confirmed, whatever the CronJob's state. The hold is in force only when its pod is gone too: the line with
+`kubectl wait` above.
 
 ## After a restore of the database
 

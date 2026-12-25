@@ -2079,6 +2079,8 @@ In the Compose stack (a cluster: [deploy/README.md](../deploy/README.md), the sa
 docker compose stop request-runner
 ```
 
+A `docker compose up` starts it again as well, so do not run one before the queue is empty.
+
 Then take every request out of the queue, those that wait for the worker too: the statement in step 4 of "After a restore" below, as the owner of
 the tables. They are shown as `lost`, and nobody takes them. Only then:
 
