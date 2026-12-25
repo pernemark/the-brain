@@ -25,11 +25,15 @@ and :func:`enable` are told whether a person acts, without a default, so that no
 
 **Enabling is gated.** A source is enabled only while every secret its configuration references is
 effective, by the engine's own rule. A platform secret never is.
+
+**Not a command.** Run as one, it says so and ends with 2: with Python's own 0 it would look as if a
+source had been switched off (``docs/work/M13-35.md`` decision 9).
 """
 
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -60,6 +64,9 @@ from brain.operations.onboard_source import (
 
 logger = logging.getLogger("brain.operations.onboard")
 
+_NO_COMMAND: Final = (
+    "This module is not a command, and nothing was done. Use: python -m brain.worker.onboard"
+)
 _ADD_LOCK: Final = b"SELECT pg_advisory_xact_lock(%s)"
 
 
@@ -268,3 +275,8 @@ async def enable(
         stored = await confirmed(conn, stored, person=person)
     audit("source enabled", stored)
     return Shown(stored, shown.plan)
+
+
+if __name__ == "__main__":
+    print(_NO_COMMAND, file=sys.stderr)
+    raise SystemExit(2)

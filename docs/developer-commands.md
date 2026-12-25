@@ -1634,7 +1634,9 @@ These five change something, at once and without a person. Each is the console's
   switching a source off. **If it takes long or ends with an error, look whether the
   source is off. If it is not, empty the token file ("Off, at once" below) and switch it off again:** the token is looked at before a body is
   read, so the page is free after a second or two. Disabling the identity refuses the client's calls, but does not free the page from large
-  bodies. There is no command that switches a source off.
+  bodies.
+- **A command switches a source off without the console,** also when the page does not answer: `python -m brain.worker.onboard disable NAME`
+  ("Source onboarding", with the line for the Compose stack).
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
   console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
   page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the
@@ -1883,6 +1885,7 @@ uv run python -m brain.worker.onboard dry-run team-wiki               # drive th
 uv run python -m brain.worker.onboard enable team-wiki                # switch it on
 uv run python -m brain.worker.onboard update team-wiki wiki.toml      # new configuration or schedules
 uv run python -m brain.worker.onboard unbind team-wiki                # its connector reads no secret from the next job on
+uv run python -m brain.worker.onboard disable team-wiki               # switch it off, the emergency stop
 ```
 
 - **Who can run it.** Whoever has the deployment's settings and the database password: it has no login. Anyone who can run it decides
@@ -1896,6 +1899,22 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **`bind`** takes the digest that `add`, `update` or `show` printed, so it binds only what you reviewed. A platform secret (the database
   password, a content store key, the embeddings credential and so on) is refused by name, in a definition too.
 - **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
+- **`disable` is the emergency stop** (M13-35). It asks nothing back and has no option but `--json`, and it needs the database alone: no
+  console, no MCP server, no worker. It works for every source that is not removed, also for one whose settings cannot be read. In the
+  Compose stack:
+
+  ```bash
+  BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity python -m brain.worker.onboard disable team-wiki
+  ```
+
+  - **The source is off when the command has ended with exit code 0, and only then.** `changed` says whether it was on before. 3 is a name
+    that no source has, or a removed source: nothing was done. After 1 look with `show`, in the same way, whether it is on.
+  - Readers no longer find its content, and it gets no further job. A job that runs goes on to its end.
+  - **When somebody holds the source,** for example a console that stands still in the middle of a write, the command waits as long as that
+    takes. When it has not ended after 10 seconds it says so on stderr: restart the console (`docker compose restart console`), which frees
+    the source, and the command goes on by itself. Ended with Ctrl+C it gives exit code 1, and the source is still on, unless it was just
+    being stored: look with `show`.
+  - **`python -m brain.operations.onboard` is not a command.** Whatever stands behind it, it does nothing, says so and ends with 2.
 - **Settings that nobody has confirmed** (M13-28): those that a client wrote over MCP. For such a source
   `show` also prints `unconfirmed: true`, the settings and each of the two schedules as one line of JSON, and `review`, one line of JSON for each entry: `addresses` (from
   where the platform will read; `understood: false` comes first), `access` (who will see the content) and `credentials` (where each secret

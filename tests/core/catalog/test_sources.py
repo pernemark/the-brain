@@ -247,6 +247,23 @@ async def test_disable_switches_off_a_live_source_once_whatever_its_settings_hol
     assert await sources.disable(aconn, uuid4()) is False
 
 
+async def test_the_id_comes_from_the_exact_name_alone(aconn: AConn) -> None:
+    """M13-35 decision 2: also for settings that cannot be read, and for a removed source."""
+    name = f"src-{uuid4()}"
+    source = await sources.upsert(aconn, name=name, connector_type="fake")
+    digits = "7" * 5000
+    await aconn.execute(
+        "UPDATE sources SET config = %s::jsonb WHERE id = %s", (f'{{"n": {digits}}}', source.id)
+    )
+    with pytest.raises(ValueError, match="integer string conversion"):  # it really cannot be read
+        await sources.get_by_name(aconn, name)
+    assert await sources.id_by_name(aconn, name) == source.id
+    await remove(aconn, source.id)
+    assert await sources.id_by_name(aconn, name) == source.id
+    for other in (f"{name} ", f" {name}", name.upper(), name[:-1], ""):
+        assert await sources.id_by_name(aconn, other) is None
+
+
 async def test_disable_leaves_a_removed_source_as_it_is(aconn: AConn) -> None:
     source = await sources.upsert(aconn, name=f"src-{uuid4()}", connector_type="fake")
     await remove(aconn, source.id)

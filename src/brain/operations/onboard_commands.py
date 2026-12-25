@@ -1,10 +1,10 @@
-"""The eight subcommands of ``python -m brain.worker.onboard`` (``docs/work/M12-8.md`` decisions 1
+"""The nine subcommands of ``python -m brain.worker.onboard`` (``docs/work/M12-8.md`` decisions 1
 and 12): each takes the :class:`Context` of the process and gives the fields to print.
 
 The logic is in ``brain.operations.onboard`` and ``brain.operations.dry_run``; here is what the
-operator sees of it. Secret *names* are in every result but those of ``unbind``, ``enable`` and
-``dry-run``; the digest is in the results that show a stored source. A result exists only after
-the commit.
+operator sees of it. Secret *names* are in every result but those of ``unbind``, ``enable``,
+``disable`` and ``dry-run``; the digest is in the results that show a stored source. A result
+exists only after the commit.
 """
 
 from __future__ import annotations
@@ -15,11 +15,13 @@ from pathlib import Path
 from typing import Any, Final
 
 from brain.config import Settings
+from brain.core.catalog import sources
 from brain.core.content_ledger import ConnectionProvider
 from brain.core.secret_ahead import SecretThreads
 from brain.operations import dry_run as dry
 from brain.operations import onboard, onboard_confirm, onboard_definition, onboard_stop
 from brain.operations.onboard_calc import CURRENT, Reference
+from brain.operations.onboard_source import NOT_FOUND, Refused
 
 Fields = dict[str, Any]
 
@@ -159,3 +161,15 @@ async def enable(context: Context, name: str, digest: str | None) -> Result:
             conn, name, context.settings, person=True, expected_digest=digest
         )
     return Result({"source_id": str(shown.row.id), "name": name, "enabled": shown.row.enabled})
+
+
+async def disable(context: Context, name: str) -> Result:
+    """The emergency stop (``docs/work/M13-35.md``): the name gives the id and nothing else, so
+    nothing here reads the settings. ``changed``: the source was on."""
+    async with context.connect() as conn:
+        source_id = await sources.id_by_name(conn, name)
+        if source_id is None:
+            raise Refused(NOT_FOUND, "unknown source")
+        changed = await onboard_stop.disable(conn, source_id)
+    fields = {"source_id": str(source_id), "name": name, "enabled": False, "changed": changed}
+    return Result(fields)
