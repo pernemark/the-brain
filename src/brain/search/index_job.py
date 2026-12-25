@@ -6,9 +6,11 @@ index (a deletion, a revision that is not fetched, anything ``brain.permissions`
 as a retired collection), then writes what is pending, and ends with a count: documents that no
 entry describes are swept away (``index_sweep.settle``; ``docs/work/M12-75.md``). One job per
 source at a time holds an advisory lock, and every job holds the index lock shared, which a rebuild
-takes exclusively (``index_locks``; ``docs/work/M08-9.md``). The permission terms are those of
-``brain.permissions``; this package decides nothing about access, and no index content is shown
-before ``verify_hits`` (M08-2).
+takes exclusively (``index_locks``; ``docs/work/M08-9.md``). A result that is gone or damaged is
+not taken for no text: the entry stays pending, and the two handlers of the worker also mark the
+link, so that ``extract`` makes the result again (``docs/work/M12-92.md``). The permission terms
+are those of ``brain.permissions``; this package decides nothing about access, and no index content
+is shown before ``verify_hits`` (M08-2).
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from __future__ import annotations
 import logging
 import secrets
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import Final
 from uuid import UUID
 
@@ -23,7 +26,7 @@ from brain.core.embeddings import Embedder, EmbeddingSpace
 from brain.core.engine_env import Env
 from brain.core.job_types import Job
 from brain.core.pipeline_trigger import trigger_payload
-from brain.extraction import extract_job
+from brain.extraction import extract_job, extraction_store
 from brain.permissions.evaluator import freshness_from_settings
 from brain.permissions.index_terms_policy import TERMS_VERSION
 from brain.search import index_ledger as ledger
@@ -120,6 +123,8 @@ async def _rewrite(writer: Writer, embedder: Embedder | None, page: list[ledger.
         if pending.asset_id not in live:
             continue
         content = await asset_content(writer.env, writer.conn, embedder, space, pending)
+        if content.lost is not None and writer.marks_lost:
+            await extraction_store.mark_lost(writer.conn, pending.revision_id, content.lost)
         group.append((pending, content))
         held += len(content.documents)
         if held >= GROUP_CHUNKS:
@@ -171,10 +176,12 @@ async def index_source(
     source_id: UUID,
     *,
     finish: Callable[[Writer], Awaitable[None]] = settle,
+    mark_lost: bool = False,
 ) -> None:
     """The index job of one source. While a rebuild holds the index it does nothing: the
     rebuild's catch-up does this work. ``finish`` runs after the last write, under the same locks,
-    also when there was nothing to write; it takes the documents that no entry describes."""
+    also when there was nothing to write; it takes the documents that no entry describes.
+    ``mark_lost`` needs the right to update the links, which a rebuild does not have."""
     async with env.connect() as conn:  # holds the locks; a second one is the store's, if it asks
         connector_type = await ledger.source_type(conn, source_id)
         if connector_type is None:
@@ -186,6 +193,7 @@ async def index_source(
             async with locks.source_lock(conn, source_id):
                 index = await _ensure_index(env, conn, client, embedder)
                 writer = writer_for(env, conn, client, source_id, connector_type, index)
+                writer = replace(writer, marks_lost=mark_lost)
                 await write_source(writer, embedder)
                 await finish(writer)
 
@@ -196,6 +204,7 @@ def build_handler(
     """The handler of ``index`` jobs; without an embedder the index has no vectors."""
 
     async def handle(job: Job) -> None:
-        await index_source(env, embedder, client, trigger_payload(job).source_id)
+        source_id = trigger_payload(job).source_id
+        await index_source(env, embedder, client, source_id, mark_lost=True)
 
     return handle

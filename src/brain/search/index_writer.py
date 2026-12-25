@@ -39,6 +39,7 @@ class Writer:
     source_id: UUID
     index: str
     layout: str
+    marks_lost: bool = False  # ask for a lost result to be made again; not in a rebuild
 
     async def terms(self, asset_ids: list[UUID]) -> dict[UUID, IndexTerms]:
         """The index terms of the live assets among ``asset_ids``."""
@@ -87,13 +88,15 @@ class Writer:
                 for number, document in enumerate(content.documents)
             ]
             actions += _deletes(pending.asset_id, count, pending.chunks, version)
+            # Without the link the entry stays pending, so the next job looks again.
+            lost = content.lost is not None
             upserts.append(
                 (
                     pending.asset_id,
                     self.source_id,
                     pending.revision_id,
-                    pending.link_outcome,
-                    pending.extraction_id,
+                    None if lost else pending.link_outcome,
+                    None if lost else pending.extraction_id,
                     found.evidence,
                     pending.meta_digest,
                     self.layout,
