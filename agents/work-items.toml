@@ -1890,6 +1890,15 @@ depends = ["M12-65"]
 shared = [".github/workflows/ci.yml"]
 title = "ci: the test shards keep room for new tests and slow runners"
 
+# After M13-16 (it changes the shard map), before the tests of M13-28, M13-17 and M13-29.
+[[item]]
+key = "M12-83"
+issue = 694
+lane = "infra"
+depends = ["M12-82", "M13-16"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: tests that need no service run side by side in jobs without services"
+
 # From the Agent review of PR #507: the gate and the scheduler look at the first key only. Low priority.
 [[item]]
 key = "M12-35"

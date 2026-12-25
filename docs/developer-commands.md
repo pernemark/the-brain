@@ -1056,7 +1056,7 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 | `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
 | `not_ready` | The text is not extracted yet, or its stored copy is lost |
 | `unreadable` | No text could be extracted from this file |
-| `too_large` | More than this route loads: the stored extraction is over 2 MiB and has no parts, the place takes in more than 64 parts, or the source text, where that is what is read, is over 1 MiB |
+| `too_large` | More than this route loads: the stored extraction is over 2 MiB and has no parts, it lies in more than 64 parts and a place was asked for, or the source text, where that is what is read, is over 1 MiB |
 | `no_such_range` | Nothing stands at `range`, or `start` is past the end |
 
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
@@ -1072,9 +1072,9 @@ An item that does not exist, that the caller may not see, or that cannot be cite
   200,000 cells are read whole, piece by piece, and at a page or a sheet range.
   - **After an upgrade a source's old results need its next run first,** which makes their parts. Until then one up to 2 MiB is read
     whole, as before, and a larger one is `too_large`. The same holds after the rows of the parts were deleted, until the next run.
-  - **What stays `too_large`:** a result over 24 MiB, which gets no parts; one over 2 MiB that has none yet; a place whose search
-    takes more than 64 parts (tens of thousands of elements with very long sheet names), although the item can be read without
-    `range`; and a source text over 1 MiB: `lines=`, and the whole of a plain text, source code or Markdown file. An HTML page
+  - **What stays `too_large`:** a result over 24 MiB, which gets no parts; one over 2 MiB that has none yet; every place in
+    a document whose anchors lie in more than 64 parts (tens of thousands of elements with very long sheet names), although it can be
+    read without `range`; and a source text over 1 MiB: `lines=`, and the whole of a plain text, source code or Markdown file. An HTML page
     over 1 MiB can so be read whole and by no line.
   - An item that is `too_large` is found by `/search` but not read here. The answer has its citation, so a person can follow the
     link. A set with a lost or damaged part is `not_ready`; "To have a set made again" above is the remedy.
@@ -1139,7 +1139,7 @@ well-formed token, because the list is a constant.
 - **At the edge.** Another path is `404`, another method `405`, any `Origin` header `403` (no browser is a client; there is no
   setting for one), no single well-formed token `401`, a body over 64 KiB `413`. The body is read only after those checks. Put TLS
   and a time limit for slow bodies in the ingress.
-- **A client that goes away** does not end its call: it runs to its end, at most `BRAIN_API_RUN_TIMEOUT_SECONDS` after it got its place, and keeps its connection and its place among the searches or reads until then. A search or a read may wait for that place first, up to a quarter of that time. A client with a shorter time limit of its own that asks again at once can so hold both places of `read`.
+- **A client that goes away** does not end its call: it runs to its end, at most `BRAIN_API_RUN_TIMEOUT_SECONDS` after it got its place, and keeps its connection and its place among the searches or reads until then. A search or a read may wait for that place first, up to a quarter of that time. A client with a shorter time limit of its own that asks again at once can so hold both places of `read`, those of `search`, and with `related` the connections of the whole MCP process, for up to that limit.
 - **Logs.** The process logs no query, argument, title or text. **A proxy before it must not log request or answer bodies**: they
   hold what people ask and what they may read. Logger `mcp` stays at `WARNING`, because at `DEBUG` the SDK logs bodies that it
   cannot parse.
@@ -1685,7 +1685,8 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   the source, not what may be requested: do not rely on it for an address where a request does something.
 - **A page that redirects to another spelling of its own address** stays a page when only its escapes, the default port or a dropped query
   parameter differ. When the address in the redirect has an escaped `.` or `..` segment (`/docs//%2e%2e/private/a`), the answer can come
-  from elsewhere: the page counts as `redirected` and is not part of the source, with or without an exclude rule.
+  from elsewhere: the page counts as `redirected` and is not part of the source, with or without an exclude rule. The same when the page
+  at the end of the redirect is over the size limit, or is refused at that moment.
 - **Pages that are indexed already** stay visible until the next reconcile that ends, or until the permission freshness window ends. A
   sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
 - **A rule that covers a seed, or an address of `sitemaps`,** contradicts the settings: from then on every sync and reconcile fails

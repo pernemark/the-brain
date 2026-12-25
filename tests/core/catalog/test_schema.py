@@ -39,6 +39,7 @@ TABLES = {
         "created_at",
         "updated_at",
         "removed_at",  # migration *_source_removal (M13-4)
+        "unconfirmed",  # 0029 (M13-16)
     ],
     "collections": ["id", "source_id", "external_id", "name", "retired_at"],  # 0011
     "assets": [
