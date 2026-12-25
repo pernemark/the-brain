@@ -1060,7 +1060,8 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 
 An `index` or `reindex` job that cannot read the stored result of an item (gone, or not matching its hash) logs the warning
 `extraction_result_lost` (`revision_id`, `extraction_id`), writes the item with its title only and leaves its entry pending, so
-`python -m brain.worker.rebuild_index check` counts it. It also marks the revision, and the `extract` job after the source's next
+`python -m brain.worker.rebuild_index check` counts it. It reads only the items that it has to write: a result that is lost after
+its item was indexed is met at the item's next change, or by `reindex`. It also marks the revision, and the `extract` job after the source's next
 sync or reconcile reads the result once and makes it again unless it is whole; the index job behind it writes the text. There is
 nothing to do by hand. A rebuild meets such a result without marking it; the source's next index job marks. A result that cannot
 be made again gives a stall above (`blob_missing` when the source blob is gone too, `result_not_reproduced`). Each index job logs
@@ -1107,7 +1108,7 @@ and a database error still fail the job.
 |---|---|
 | `blob_missing` | The stored source blob is gone, or has no `content_objects` row. **Both** the object and its row must be back (database and bucket from a backup, or the object from a backup and then "Checking the bucket", `python -m brain.core.content_check`, which gives it its row): this job reads the recorded size first and reads no blob without one, unlike `extract`. Otherwise let the connector fetch a new revision |
 | `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup, or let the connector fetch a new revision |
-| `result_unreadable` | The revision's extraction result cannot be used. See "Extraction stalls" first. With no stall for the revision, check the object `sha256/<first two characters>/<result_hash>` (query below). **Gone, or not matching its hash**: the index job notices it, and it is made again by itself ("A lost extraction result" above), so restore nothing. **There and matching its hash**: it does not decode (written in a format this release does not read), and restoring it does not help. It stays set aside until a release that reads it is deployed, or the revision gets another extraction (a new adapter version, or new content at the source) |
+| `result_unreadable` | The revision's extraction result cannot be used. See "Extraction stalls" first. With no stall for the revision, check the object `sha256/<first two characters>/<result_hash>` (query below). **Gone, or not matching its hash**: restore nothing. If the item is not yet in the index with its text, the index job notices the loss and it is made again by itself ("A lost extraction result" above). If it is, no index job reads the result again: `reindex` the source once, which does, and the next sync or reconcile makes it again (for a gone one `python -m brain.core.content_check` does it too, without embedding everything again). **There and matching its hash**: it does not decode (written in a format this release does not read), and restoring it does not help. It stays set aside until a release that reads it is deployed, or the revision gets another extraction (a new adapter version, or new content at the source) |
 
 ```sql
 SELECT e.result_hash FROM revision_extractions l JOIN extractions e ON e.id = l.extraction_id
@@ -2237,8 +2238,8 @@ purge can find it. A row whose object is gone is deleted when it is at least 24 
 lost extraction result again. A part of a large result ("Parts of large extraction results") that is gone counts as a lost result
 (`lost_results`), and the next `extract` job makes it again. The check itself deletes no object.
 
-The index job notices a lost result too ("A lost extraction result"), so the text of such an item is found again without the
-check. An installation that ran an earlier version can hold items that were indexed without their text and count as done: after
+The index job notices a lost result too, when it has to write the item ("A lost extraction result"), and has it made again without
+the check. An installation that ran an earlier version can hold items that were indexed without their text and count as done: after
 the update, `reindex` each source once if the check has ever shown `lost_results`.
 
 **The purge deletes, for good, every adopted object that nothing in this database refers to**, 24 hours after the check at the
