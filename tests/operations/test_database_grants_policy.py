@@ -15,9 +15,10 @@ from brain.operations.database_grants_policy import (
     SEQUENCES,
     TABLES,
     UPDATE,
+    Right,
     Role,
+    rights,
 )
-from brain.operations.database_rights_policy import Right, rights
 
 WRITES = {INSERT, UPDATE, DELETE}
 

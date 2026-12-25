@@ -43,12 +43,37 @@ def refusal(name: str, arguments: Any) -> str:
         ("get_source", {"source": ID}, f"/api/sources/{ID}"),
         ("get_metrics", {}, "/metrics"),
         ("get_metrics", {"names": ["x"]}, "/metrics"),
+        ("list_gaps", {}, "/api/gaps"),
+        ("list_collections", {"source": ID}, "/api/collections"),
+        ("get_collection", {"source": ID, "collection": "a/b"}, "/api/collection"),
+        ("get_operator", {"name": "x"}, "/api/operator"),
+        ("check_database_roles", {"prefix": "x"}, "/api/database-roles"),
+        ("list_stalls", {}, "/api/stalls"),
     ],
 )
 def test_the_request_of_each_tool(name: str, arguments: Any, path: str) -> None:
     made = app_call(name, arguments)
     assert made.path == path
     assert repr(made) == "<AppCall>"
+
+
+def test_what_a_tool_sends_is_what_was_given() -> None:
+    """The arguments alone, each as the route reads it, and in no text that could be logged."""
+    given = {"source": "a&b=c#d%20+\r\n\u00e9", "only_gaps": False, "timeout_seconds": 120}
+    made = app_call("list_gaps", {**given, "limit": 1})
+    assert sorted(made.query) == [
+        ("limit", "1"),
+        ("only_gaps", "false"),
+        ("source", given["source"]),
+        ("timeout_seconds", "120"),
+    ]
+    assert dict(app_call("list_gaps", {"only_gaps": True}).query) == {"only_gaps": "true"}
+    assert not app_call("check_database_roles", {}).query
+    assert (str(made), repr(made)) == ("<AppCall>", "<AppCall>")
+
+
+def test_a_tool_that_reads_the_list_sends_no_query() -> None:
+    assert not app_call("list_sources", {"after": "a", "limit": 1}).query
 
 
 @pytest.mark.parametrize("name", ["", "search", "read", "LIST_SOURCES", "list_sources ", "purge"])
@@ -229,7 +254,7 @@ def begun(limits: Limits) -> bool:
 
 def test_a_minute_holds_no_more_than_its_calls_wherever_it_begins() -> None:
     clock = Time()
-    limits = Limits(clock)
+    limits = Limits(lambda: 0, clock)
     for _ in range(CALLS_A_MINUTE // 2):
         assert begun(limits)
     clock.now += 40.5
@@ -250,7 +275,7 @@ def test_a_minute_holds_no_more_than_its_calls_wherever_it_begins() -> None:
 
 
 def test_a_call_that_fails_gives_its_place_back() -> None:
-    limits = Limits(Time())
+    limits = Limits(lambda: 0, Time())
     held = [limits.call() for _ in range(AT_ONCE)]
     for each in held:
         each.__enter__()
@@ -265,6 +290,19 @@ def test_a_call_that_fails_gives_its_place_back() -> None:
         held.append(limits.call())
         held[-1].__enter__()
     assert not begun(limits)
+
+
+def test_a_lost_statement_takes_a_place_and_no_call_of_the_minute() -> None:
+    lost = AT_ONCE - 1
+    limits = Limits(lambda: lost, Time())
+    with limits.call():
+        assert not begun(limits)
+    lost = AT_ONCE
+    with pytest.raises(RateLimited) as told, limits.call():
+        pass
+    assert told.value.seconds == 1
+    lost = 0
+    assert [begun(limits) for _ in range(CALLS_A_MINUTE)] == [*[True] * (CALLS_A_MINUTE - 1), False]
 
 
 # --- the texts ------------------------------------------------------------------------------------

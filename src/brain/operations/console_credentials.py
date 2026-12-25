@@ -14,7 +14,8 @@ operator, locks the source's row, compares the digest and tests that the setting
 one that ends late could put a file back after a removal. So step 3 runs in a task that this object
 keeps. A request whose time is up, or that is cancelled, leaves it alone once the thread has
 started; the transaction, its lock and its connection then stay until the thread ends. Before that
-the task is cancelled.
+the task is cancelled. The cancellation reaches the action some turns of the event loop later
+(``brain.core.own_task``), so the request notes that it has given up, and no thread starts then.
 
 **The lock can go first**, with the database session, while the volume hangs
 (``docs/work/M12-62.md``). Two rules keep the credential from an address it was not typed for:
@@ -141,10 +142,16 @@ class ConsoleCredentials(Actions):
     async def _store(self, ask: Ask, value: Secret) -> Done:
         """Step 3, in the kept task; the request waits for it as long as its budget lasts."""
         begun = asyncio.Event()
+        given_up = False
+
+        def begin() -> None:
+            if given_up:
+                raise asyncio.CancelledError
+            begun.set()
 
         async def action(conn: Connection) -> Done:
             try:
-                return await self._file(conn, ask, value, begun.set)
+                return await self._file(conn, ask, value, begin)
             finally:  # nothing of this store reaches the directory any more; the lock is still held
                 self._under_way.pop(begun, None)
 
@@ -158,6 +165,7 @@ class ConsoleCredentials(Actions):
                 await asyncio.wait({task})  # never cancels the task
         finally:
             if not task.done() and not begun.is_set():
+                given_up = True
                 task.cancel()
         return task.result()
 

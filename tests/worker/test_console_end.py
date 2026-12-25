@@ -147,7 +147,7 @@ def test_a_hung_store_keeps_its_lock_until_the_process_is_gone(site: Site, numbe
         assert process.ended()[0] == 0
         last = process.last()
         assert (last["msg"], last["level"]) == ("console_stopped", "WARNING")
-        assert last["tasks"] == 1
+        assert last["tasks"] == 2  # the store, and its transaction (brain.core.own_task)
     until(lambda: lockable(site, source_id))
     # A new process removes the source: nothing is left, and nothing comes later.
     with started(site) as process:

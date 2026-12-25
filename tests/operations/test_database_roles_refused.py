@@ -74,6 +74,10 @@ BOUNDS: dict[Role, list[str]] = {
         "SELECT title FROM assets",
         "SELECT 1 FROM content_objects",
         "SELECT content_hash FROM asset_revisions",
+        "UPDATE collections SET retired_at = now()",
+        "INSERT INTO collections DEFAULT VALUES",
+        "SELECT result_hash FROM extractions",
+        "SELECT selection FROM extraction_stalls",
     ],
     Role.WORKER: [
         *_writes(*IDENTITIES, "source_secret_bindings", "purge_record"),

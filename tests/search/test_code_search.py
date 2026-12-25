@@ -88,8 +88,9 @@ async def test_end_to_end(zoekt: CodeWorld) -> None:
     assert hit.lines[0].anchor == LineAnchor(3, 3)
     assert not found.more
     assert found.fresh_until is not None
-    await zoekt.run(source)
-    assert zoekt.requests(source) == []
+    with zoekt.held_back():
+        await zoekt.run(source)
+        assert zoekt.requests(source) == []
 
 
 async def test_a_path_match_and_an_unindexed_file(zoekt: CodeWorld) -> None:

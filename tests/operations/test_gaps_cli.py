@@ -297,9 +297,7 @@ async def test_the_cost_does_not_follow_the_items(
     for name in made:
         conn: Any = Counting(aconn)
         started = time.monotonic()
-        found = await gaps.report(
-            conn, name, only_gaps=False, timeout_seconds=60, settings_named=None
-        )
+        found = await gaps.report(conn, name, only_gaps=False, timeout_seconds=60)
         elapsed = time.monotonic() - started
         assert elapsed < 30
         assert (

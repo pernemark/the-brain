@@ -183,6 +183,35 @@ async def test_each_end_gives_the_place_back(
         assert (await Asking(server, server.bearer(), part(LISTED))())[0] == 200
 
 
+class SlowReader(Asking):
+    """Its whole body is there at once, and it takes nothing of the answer until it is let go."""
+
+    def __init__(self, server: Server, gate: asyncio.Event) -> None:
+        super().__init__(server, server.bearer(), part(LISTED))
+        self.answered = False
+        self._gate = gate
+
+    async def _send(self, told: Message) -> None:
+        self.answered = True
+        await self._gate.wait()
+        await super()._send(told)
+
+
+async def test_a_place_is_held_until_the_answer_has_gone(db_url: str) -> None:
+    """Not only until the body has come: the memory of the answer counts too."""
+    async with serving(db_url, operator_timeout_seconds=30) as server:
+        gate = asyncio.Event()
+        slow = [SlowReader(server, gate) for _ in range(AT_ONCE)]
+        tasks = [asyncio.create_task(each()) for each in slow]
+        await until(lambda: all(each.answered for each in slow))
+        more = Asking(server, server.bearer(), part(LISTED))
+        assert await more() == (503, UNAVAILABLE_BODY)
+        assert more.reads == 0
+        gate.set()
+        assert [status for status, _ in await asyncio.gather(*tasks)] == [200] * AT_ONCE
+        assert (await Asking(server, server.bearer(), part(LISTED))())[0] == 200
+
+
 async def test_a_cancelled_request_gives_the_place_back(db_url: str) -> None:
     async with serving(db_url, operator_timeout_seconds=30) as server:
         for _ in range(2):

@@ -297,14 +297,14 @@ async def test_one_read_only_snapshot(
         name = await name_of(rig)
         before = await report(capsys, db_url)
 
-        overview, groups = source_overview.overview, gap_reads.fetched_groups
+        states, groups = source_overview.states, gap_reads.fetched_groups
 
         async def change(statement: str) -> None:
             async with await psycopg.AsyncConnection.connect(db_url, autocommit=True) as other:
                 await other.execute(statement.encode())
 
         async def after_the_first(*args: Any, **kwargs: Any) -> Any:
-            found = await overview(*args, **kwargs)
+            found = await states(*args, **kwargs)
             await change("UPDATE coverage_items SET reason = 'Changed' WHERE state = 'failed'")
             await change("UPDATE coverage_sources SET partial = true")
             return found
@@ -316,7 +316,7 @@ async def test_one_read_only_snapshot(
             return await groups(conn, source_id)
 
         with monkeypatch.context() as patched:
-            patched.setattr(source_overview, "overview", after_the_first)
+            patched.setattr(source_overview, "states", after_the_first)
             patched.setattr(gap_reads, "fetched_groups", before_the_last)
             assert await report(capsys, db_url) == before
         assert modes == [("on",)]

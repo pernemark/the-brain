@@ -16,12 +16,14 @@ from uuid import UUID
 
 import pytest
 
+from brain.core import source_secrets
 from brain.core.catalog.source_removal import remove
 from brain.core.db import Database
 from brain.core.log import JsonFormatter
 from brain.core.secret_binding_policy import config_digest
 from brain.operations import console_credentials, console_reads, onboard
 from brain.operations.console_answer_calc import Directory
+from brain.operations.console_reads import CredentialDirectory
 from brain.operations.console_writes import StoreUnderWay
 from brain.operations.onboard_definition import Definition
 from brain.operations.operator_read import Budget, OperatorReads
@@ -497,6 +499,60 @@ async def test_an_edit_is_refused_until_the_temporary_file_is_removed_too(
     assert await request == 409
     assert bench.files() == []
     assert await edit(bench, source) == 200
+
+
+class LastMoment(Lapsing):
+    """Gives the slot of the one thread back in the turn in which the request gives up."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.slot: asyncio.Semaphore | None = None
+
+    @asynccontextmanager
+    async def spend(self) -> AsyncIterator[None]:
+        async with super().spend():
+            try:
+                yield
+            finally:
+                if self.slot is not None and self.up.is_set():
+                    self.slot.release()
+
+
+async def test_no_thread_starts_once_the_request_has_given_up(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await bench.add("wiki", A)
+    budget = LastMoment()
+    waits = asyncio.Event()
+    started: list[str] = []
+    real, store = CredentialDirectory.write, source_secrets.store
+
+    async def write(directory: Any, *args: Any) -> Any:
+        budget.slot = directory._thread._slot
+        await budget.slot.acquire()  # another store's thread, so to say
+        waits.set()
+        return await real(directory, *args)
+
+    def noted(*args: Any) -> Any:
+        started.append("a thread")
+        return store(*args)
+
+    monkeypatch.setattr(source_secrets, "store", noted)
+    with monkeypatch.context() as patched:
+        patched.setattr(CredentialDirectory, "write", write)
+        patched.setattr(OperatorReads, "budget", lambda _: budget)
+        request = asyncio.create_task(storing(bench, source))
+        await waits.wait()
+        await asyncio.sleep(0)
+        budget.up.set()
+        assert await request == 503
+    await idle(bench)
+    assert (started, bench.files()) == ([], [])
+    assert budget.slot is not None
+    assert not budget.slot.locked()
+    assert await edit(bench, source) == 200  # no store is under way
+    assert await storing(bench, await bench.detail(source)) == 200
+    assert started == ["a thread"]
 
 
 async def test_a_store_that_never_got_its_transaction_is_forgotten(bench: Bench) -> None:

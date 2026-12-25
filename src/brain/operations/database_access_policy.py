@@ -14,8 +14,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from brain.operations.database_grants_policy import NAMES, Role
-from brain.operations.database_rights_policy import Right, rights
+from brain.operations.database_grants_policy import NAMES, Right, Role, rights
 
 ATTRIBUTES: Final = ("SUPERUSER", "CREATEROLE", "CREATEDB", "BYPASSRLS", "REPLICATION")
 LOGIN: Final = "LOGIN"

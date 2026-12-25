@@ -30,7 +30,7 @@ from tests.operations.console_support import (
 )
 from tests.operations.console_write_support import until
 from tests.operations.mcp_support import Server, identities, serving
-from tests.operations.support import NOW, REQUEST_ID, AConn, run, settings
+from tests.operations.support import NOW, OPERATOR, REQUEST_ID, AConn, run, settings
 
 pytestmark = pytest.mark.anyio
 
@@ -100,7 +100,10 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
         assert server.asked == []
         assert server.connections.borrows == 0
     listed = first.json()["result"]["tools"]
-    assert [tool["name"] for tool in listed] == ["list_sources", "get_source", "get_metrics"]
+    assert [tool["name"] for tool in listed] == [
+        *("list_sources", "get_source", "get_metrics", "list_gaps", "list_collections"),
+        *("get_collection", "get_operator", "check_database_roles", "list_stalls"),
+    ]
     assert [tool.name for tool in mcp_texts.TOOLS] == [tool["name"] for tool in listed]
     assert {json.dumps(tool["annotations"], sort_keys=True) for tool in listed} == {
         '{"openWorldHint": false, "readOnlyHint": true}'
@@ -153,7 +156,17 @@ async def test_a_digest_is_given_only_with_its_settings(
         "list_sources": [{}, {"limit": 1}, {"state": "on"}],
         "get_source": [{"source": str(each)} for each in seeded.values()],
         "get_metrics": [{}],
+        "list_gaps": [{}, *({"source": str(each)} for each in seeded.values())],
+        "list_collections": [{"source": str(seeded["on"])}],
+        "get_collection": [{"source": str(seeded["on"]), "collection": "A"}],
+        "get_operator": [{"name": OPERATOR}],
+        "check_database_roles": [{}],
+        "list_stalls": [{}],
     }
+    await aconn.execute(
+        "INSERT INTO collections (source_id, external_id, name) VALUES (%s, 'A', 'a')",
+        (seeded["on"],),
+    )
     seen = 0
     async with serving(db_url, **changes) as server:
         assert "settings_digest" in (await server.console.get(LIST)).text

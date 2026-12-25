@@ -5,13 +5,14 @@ path imports it (``brain.operations``, and ``brain.testing``; an architecture ru
 It returns no configuration, no count, nothing of a job or a checkpoint, and nothing about assets.
 A ``repr`` shows a source id at most.
 
-Both functions run on the caller's connection and write nothing. The caller supplies one
+All functions run on the caller's connection and write nothing. The caller supplies one
 ``REPEATABLE READ`` transaction: :func:`overview` makes several queries, and only a snapshot makes
 their answers agree.
 
 A row whose settings Python cannot represent (a number of over 4 300 digits, or one that becomes
 infinity), which only SQL can write, is contained (``docs/work/M13-7.md`` decision 12): the settings
 are read as text and parsed row by row, and such a source is listed as ``unreadable``.
+:func:`states`, for who needs no more than the state, does not read them at all.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from brain.core.secret_binding_policy import (
     effective_names,
 )
 
-__all__ = ["Run", "SourceOverview", "overview", "recent_runs"]
+__all__ = ["Run", "SourceOverview", "SourceState", "overview", "recent_runs", "states"]
 
 DRAFT = "draft"
 ON = "on"
@@ -67,6 +68,13 @@ _LATEST = (
     "WHERE r.source_id = s.id AND r.kind = k.kind AND r.status = 'succeeded' "
     "ORDER BY r.started_at DESC LIMIT 1) AS good ON true "
     "WHERE %s OR s.removed_at IS NULL"
+)
+# In the order of `_SOURCES`. The settings are not named: they can be large, or unreadable.
+_STATES = (
+    "SELECT s.id, s.name, s.enabled, s.removed_at, "
+    "EXISTS (SELECT 1 FROM sync_runs AS r WHERE r.source_id = s.id) FROM sources AS s "
+    "WHERE (%(removed)s OR s.removed_at IS NULL) AND (%(id)s::uuid IS NULL OR s.id = %(id)s) "
+    "ORDER BY s.name"
 )
 _RECENT = (
     "SELECT kind, status, started_at, finished_at, counts->>'error_class' FROM sync_runs "
@@ -227,6 +235,33 @@ async def overview(
             )
         )
     return found
+
+
+@dataclass(frozen=True, repr=False)
+class SourceState:
+    """A source with nothing but its name and state, as :class:`SourceOverview` has them."""
+
+    id: UUID
+    name: str
+    state: str
+
+    def __repr__(self) -> str:
+        return f"<SourceState {self.id}>"
+
+
+async def states(
+    conn: psycopg.AsyncConnection[Any],
+    *,
+    source_id: UUID | None = None,
+    include_removed: bool = False,
+) -> list[SourceState]:
+    """Every source, or the one with the id, in the order of :func:`overview`, the removed ones
+    only when asked for. One statement, which reads no settings."""
+    cursor = await conn.execute(_STATES, {"removed": include_removed, "id": source_id})
+    return [
+        SourceState(row[0], row[1], _state(row[2], row[3], row[4]))
+        for row in await cursor.fetchall()
+    ]
 
 
 async def recent_runs(conn: psycopg.AsyncConnection[Any], source_id: UUID, limit: int) -> list[Run]:
