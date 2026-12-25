@@ -1649,6 +1649,59 @@ def check_change_log_writers(root: Path) -> list[Violation]:
     return found
 
 
+# M13-16 decision 11: only the operator's path asks for, confirms and carries out requests. The
+# other modules are parts of the first.
+OPERATOR_REQUESTS_MODULES = (
+    "brain.core.operator_requests",
+    "brain.core.operator_request_bounds",
+    "brain.core.operator_request_reads",
+    "brain.core.operator_request_row",
+)
+OPERATOR_REQUESTS_USERS = (
+    *OPERATOR_REQUESTS_MODULES,
+    *("brain.operations", "brain.worker", "brain.testing"),
+)
+OPERATOR_REQUESTS_NAMES = frozenset(name.rpartition(".")[2] for name in OPERATOR_REQUESTS_MODULES)
+
+
+def check_operator_requests(root: Path) -> list[Violation]:
+    """The modules of :data:`OPERATOR_REQUESTS_MODULES` are reached only by each other and by
+    ``brain.operations``, ``brain.worker`` and ``brain.testing``, in every form that
+    ``source-overview`` knows: nobody else imports one or a name in it, reaches it through
+    ``brain.core`` (a ``*`` import, the attribute, a name or a string naming it), or has a dynamic
+    import without a literal name. The read API, the MCP server of the callers, the connectors and
+    every other part of the core are among the others."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if any(under(module, user) for user in OPERATOR_REQUESTS_USERS):
+            continue
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "operator-requests", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif ref.name == "brain.core.*" or any(
+                under(ref.name, barred) for barred in OPERATOR_REQUESTS_MODULES
+            ):
+                add(ref.line, f"imports {ref.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in OPERATOR_REQUESTS_NAMES:
+                add(node.lineno, f"attribute {node.attr}")
+            elif isinstance(node, ast.Name) and node.id in OPERATOR_REQUESTS_NAMES:
+                add(node.lineno, f"name {node.id}")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and re.fullmatch(r"[\w.]+", node.value)
+                and not OPERATOR_REQUESTS_NAMES.isdisjoint(node.value.split("."))
+            ):
+                add(node.lineno, "a string naming the module of the operator requests")
+    return found
+
+
 def check_file_secret_reader(root: Path) -> list[Violation]:
     """The core's file readers are named (imported, called, passed or spelled in a string) only
     in the modules allowed for each."""
@@ -3075,6 +3128,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "operator-door": check_operator_door,
     "source-overview": check_source_overview,
     "change-log-writers": check_change_log_writers,
+    "operator-requests": check_operator_requests,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
     "packages": check_packages,
@@ -3658,6 +3712,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "worker/s.py": "from brain.core.source_secrets import store\n",
             "api/ov.py": "from brain.core.catalog.source_overview import overview\n",
             "core/cl.py": "from brain.core.catalog.assets import apply_change\n",
+            "api/rq.py": "from brain.core.operator_requests import confirm\n",
             "api/dr.py": "from brain.operations import database_roles\n",
             "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
             "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
@@ -5249,6 +5304,68 @@ def test_the_modules_of_the_change_log_rule_are_those_of_the_tree(name: str) -> 
         ):
             using.add(module_name(SRC_ROOT, path))
     assert {m for m in using if not under(m, CHANGE_LOG_FREE)} - {home} == set(users)
+
+
+# --- M13-16 criterion 8: only the operator's path reaches the requests ---------------------------
+
+OPERATOR_REQUESTS_BAD = {
+    f"{name}: {form}": source.replace("source_secrets", name)
+    .replace("import store", f"import {function}")
+    .replace("import delete_all", f"import {function}")
+    .replace("import SourceSecretsUnavailable", f"import {other}")
+    for name, function, other in (
+        ("operator_requests", "confirm", "Refused"),
+        ("operator_request_bounds", "look_at_bounds", "Refused"),
+        ("operator_request_reads", "get", "Request"),
+        ("operator_request_row", "change", "moved"),
+    )
+    for form, source in SOURCE_SECRETS_BAD.items()
+}
+
+
+@pytest.mark.parametrize("source", OPERATOR_REQUESTS_BAD.values(), ids=OPERATOR_REQUESTS_BAD.keys())
+@pytest.mark.parametrize(
+    "module",
+    [
+        *("api/app.py", "mcp/app.py", "search/app.py", "permissions/app.py", "core/app.py"),
+        *("connectors/app.py", "operations_x/app.py"),
+    ],
+)
+def test_the_operator_requests_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
+    found = check_operator_requests(build_tree(tmp_path, {module: source}))
+    assert found
+    assert {v.rule for v in found} == {"operator-requests"}
+
+
+def test_the_operator_requests_rule_fails_on_a_connector_and_a_sibling(tmp_path: Path) -> None:
+    files = {
+        "connectors/github/x.py": "from ...core.operator_requests import ask\n",
+        "core/jobs.py": "from .operator_requests import take\n",
+        "core/operator_requests2.py": "from . import operator_requests\n",
+        "core/operator_request_policy.py": "from .operator_request_reads import get\n",
+    }
+    shown = {v.path for v in check_operator_requests(build_tree(tmp_path, files))}
+    assert shown == {f"brain/{path}" for path in files}
+
+
+def test_the_operator_requests_rule_allows_its_users(tmp_path: Path) -> None:
+    uses = (
+        "from brain.core import operator_requests\n"
+        "from brain.core.operator_requests import Refused, ask, confirm\n"
+        "x = operator_requests.take\n"
+    )
+    files = {
+        "core/operator_requests.py": "from brain.core.operator_request_reads import get\n",
+        "core/operator_request_reads.py": '"""Taken from ``operator_requests``."""\n',
+        "core/operator_request_bounds.py": "from .operator_request_reads import NOW\n",
+        "operations/request_routes.py": uses,
+        "operations/sub/more.py": uses,
+        "worker/index_requests.py": uses,
+        "testing/rows.py": uses,
+        "core/note.py": '"""The console uses operator_requests for this."""\n',
+        "api/other.py": "from brain.core import operator_request_policy\n",
+    }
+    assert check_operator_requests(build_tree(tmp_path, files)) == []
 
 
 # --- M13-3 criterion 9: only the composition root reaches the operator token authenticator ------

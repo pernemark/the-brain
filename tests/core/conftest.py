@@ -116,3 +116,13 @@ async def mdb(engine_url: str) -> AsyncIterator[Db]:
     async with await psycopg.AsyncConnection.connect(engine_url, autocommit=True) as conn:
         created = await sources.upsert(conn, name="maint", connector_type="fake")
         yield Db(conn, engine_url, created.id)
+
+
+@pytest.fixture
+async def requests_conn(migrated_database_url: str) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
+    """The migrated database in one transaction, which is rolled back: no operator request (M13-16)
+    outlives its test, and none of another test counts for a bound."""
+    async with await psycopg.AsyncConnection.connect(migrated_database_url) as conn:
+        await conn.execute("SELECT 1")  # the transaction begins
+        yield conn
+        await conn.rollback()

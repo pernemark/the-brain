@@ -193,6 +193,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         ),
         PURGE: _on(SELECT, INSERT, UPDATE),
     },
+    "operator_requests": {},  # no process uses it yet: M13-29 gives the first rights
     # --- content and what is made of it -----------------------------------------------------------
     "content_objects": {
         API: _read("content_hash", "size"),
