@@ -306,7 +306,7 @@ The owner asked on 2026-12-22 for a user interface to add sources, check the las
 | M13-29 | #663 | `operations` | M13-17, M13-21, M13-32 | yes | requests are asked for, listed, withdrawn and carried out; the test of a confirmed source (split out of M13-18; work file written 2026-12-24) |
 | M13-18 | #631 | `operations` | M13-29, M13-34, M13-35 | yes | requests that a person confirms, and setting up a source (work file written 2026-12-24, with the contract that M13-29, M13-19 and M13-30 are built against) |
 | M13-19 | #632 | `console` | M13-31, M13-32 | yes | the page lists the requests and shows what one asks for; it sends no write (work file written 2026-12-24; **Implemented**, see below) |
-| M13-30 | #668 | `console` | M13-19 | yes | a person enters credentials and confirms or rejects a request (split out of M13-19; work file written 2026-12-24) |
+| M13-30 | #668 | `console` | M13-19 | yes | a person enters credentials and confirms or rejects a request (split out of M13-19; work file written 2026-12-24; **Implemented**, see below) |
 | M13-25 | #642 | `operations` | M13-18, M13-20, M13-30 | yes | what else a person confirms: edit, remove, retire, reinstate, operator identities (work file written 2026-12-25) |
 | M13-21 | #634 | `worker` | M13-16 | yes | the loop that carries out requests; reindex, index check and rebuild in the worker; no tool asks for them before M13-33 (work file written 2026-12-25; **Implemented**, see below) |
 | M13-22 | #635 | `infra` | M13-21 | yes | the request runner with its deployment: purge and bucket on request, with the purge's rights; no tool asks for them before M13-33 (work file written 2026-12-25; **Implemented**, see below) |
