@@ -98,15 +98,15 @@ is also seen.
 | `brain-database-worker` | `database_password` | worker |
 | `brain-database-console` | `database_password` | console |
 | `brain-database-metrics` | `database_password` | metrics |
-| `brain-database-purge` | `database_password` | purge, content-check |
+| `brain-database-purge` | `database_password` | purge, content-check, request-runner |
 | `brain-database-operator` | `database_password` | operator |
 | `brain-store-reader` | `content_store_access_key`, `content_store_secret_key` | api, mcp, operator |
-| `brain-store-writer` | `content_store_access_key`, `content_store_secret_key` | worker, purge, content-check, prepare-store |
+| `brain-store-writer` | `content_store_access_key`, `content_store_secret_key` | worker, purge, content-check, prepare-store, request-runner |
 | `brain-search-reader` | `search_password` | api, mcp |
-| `brain-search-writer` | `search_password` | worker, purge, operator |
+| `brain-search-writer` | `search_password` | worker, purge, operator, request-runner |
 | `brain-operator-token` | `operator_token` | console |
 | `brain-operator-mcp-token` (optional) | `operator_mcp_token` | console |
-| `brain-ca` | `database_ca.pem`, `search_ca.pem` | migrate, api, mcp, worker, console, metrics, purge, content-check, operator |
+| `brain-ca` | `database_ca.pem`, `search_ca.pem` | migrate, api, mcp, worker, console, metrics, purge, content-check, operator, request-runner |
 | `brain-embeddings` (optional) | every key | api, mcp, worker, operator |
 | `brain-source-secrets` (optional) | every key | worker, console, operator |
 
@@ -122,7 +122,7 @@ is also seen.
 
 The owner of the tables (`brain`) runs the migrations. Make the six roles and one login user for each process, as
 `docs/developer-commands.md`, "Database roles", says, with the user names of the ConfigMaps: `brain_api_user` (the MCP server too),
-`brain_worker_user`, `brain_console_user`, `brain_metrics_user`, `brain_operator_user`, `brain_purge_user`.
+`brain_worker_user`, `brain_console_user`, `brain_metrics_user`, `brain_operator_user`, `brain_purge_user` (the purge, the bucket check and the request runner).
 
 ### Store users
 
@@ -214,6 +214,8 @@ reading an entered credential fails.
 ```bash
 kubectl patch -n brain cronjob purge -p '{"spec":{"suspend":true}}'
 kubectl patch -n brain cronjob content-check -p '{"spec":{"suspend":true}}'
+kubectl scale -n brain deployment/request-runner --replicas=0
+kubectl wait -n brain --for=delete pod -l app.kubernetes.io/component=request-runner --timeout=2m
 kubectl scale -n brain deployment/worker --replicas=0       # migrations can build indexes that block writes
 kubectl wait -n brain --for=delete pod -l app.kubernetes.io/component=worker --timeout=11m
 kubectl delete -n brain job/migrate                          # a Job cannot be changed
@@ -224,28 +226,32 @@ kubectl apply -n brain -k overlay -l brain.example/phase=processes
 kubectl apply -n brain -k overlay -l brain.example/phase=schedules
 ```
 
-Run the lines one at a time. If `migrate` fails, stop: the worker is at 0 and the schedules are suspended, and both stay so.
+Run the lines one at a time. The first upgrade to a release with the request runner has none yet: its two lines find nothing, go on. If
+`migrate` fails, stop: the worker and the request runner are at 0 and the schedules are suspended, and all stay so.
 Read `kubectl logs -n brain job/migrate --all-containers`, mend the cause, then delete the job and apply it again. Do not
 apply the processes before it has succeeded.
 
-The other processes go on meanwhile. Suspend both CronJobs also **before a restore** of the database or the bucket, and keep
+The other processes go on meanwhile. Suspend both CronJobs and bring the request runner to 0 also **before a restore** of the database or the bucket, and keep
 them suspended until it is complete. Suspending does not stop a job that already runs: look with `kubectl get jobs -n brain`
 and wait for it to end, above all before a restore. Start the schedules again with the last line above; it sets
-`suspend: false`. **So an upgrade switches both schedules on, also one that you had suspended by hand before.** To keep one
-off, for example the purge during a legal hold, set `suspend: true` in your overlay, not only with `patch`.
+`suspend: false`, and brings the request runner back where your overlay has it on. **So an upgrade switches both schedules on, also one that you had suspended by hand before.** To keep one
+off, for example the purge during a legal hold, set `suspend: true` in your overlay, not only with `patch`. **During a legal hold the
+request runner has to be at 0 too:** take its patch ("The request runner") out of the overlay and apply it, since it carries out a purge
+that a person has confirmed, whatever the CronJob's state.
 
 ## After a restore of the database
 
 The steps are those of `docs/developer-commands.md`, "After a restore". Here "stop everything" means the replicas of `api`, `mcp`,
-`console` and `worker` at 0, their pods gone, and both schedules suspended. Before the console and the worker start again, switch
-every source off **and take every request out of the queue**, else they carry out by themselves what the backup still has as queued.
-As the owner of the tables:
+`console`, `worker` and `request-runner` at 0, their pods gone, and both schedules suspended. Before the console, the worker and the request
+runner start again, switch every source off **and take every request out of the queue**, else they carry out by themselves what the backup
+still has as queued, a purge that was confirmed before the restore too. As the owner of the tables:
 
 ```sql
 UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
 ```
 
-A request that was taken out is shown as `lost`, and nobody carries it out. Who still wants it asks for it again.
+A request that was taken out is shown as `lost`, and nobody carries it out. Who still wants it asks for it again. The request
+runner starts last, with the schedules.
 
 ## Commands a person runs
 
@@ -338,6 +344,7 @@ Every entry point of the image:
 | `python -m brain.core.s3_content_store ensure-bucket` | job `prepare-store` |
 | `python -m brain.operations.purge` | cronjob `purge` (first with `--dry-run`, below) |
 | `python -m brain.core.content_check` | cronjob `content-check` |
+| `python -m brain.operations.request_runner` | deployment `request-runner`, off until you switch it on ("The request runner") |
 | `python -m brain.operations.operator_identity` | operator pod |
 | `python -m brain.worker.onboard` | operator pod |
 | `python -m brain.operations.retire` | operator pod |
@@ -432,6 +439,59 @@ connection, a restart of PostgreSQL too. So it holds one of the 4 for that limit
 `list_gaps`. Four of them hold back every tool for that time (`rate_limited 1`). The console page goes on working.
 
 **A long `list_gaps` is one for both doors,** a lost one too: while a client has one, a person who asks the console's API for one gets `busy`.
+
+## The request runner
+
+The process that carries out what an operator asked for over MCP, or on the console, and that needs the rights of the purge: the purge and its
+count, the check and the repair of the bucket (`docs/developer-commands.md`, "The request runner"). **It deletes stored content for good, once a
+person has confirmed that on the console.** For now nobody can ask for one of these actions (M13-33 brings that), so there is no reason yet to
+switch it on.
+
+**It is off after an installation and after an upgrade.** While it is off, a request stays in the queue and is shown as `expired` after 24 hours.
+To switch it on:
+
+```yaml
+# switch on the request runner: under patches in your overlay
+  - target: {kind: Deployment, name: request-runner}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+```
+
+```bash
+kubectl apply -n brain -k overlay -l brain.example/phase=schedules
+```
+
+- **Never more than 1 replica.** Two would do no harm and help nothing.
+- The line above also sets both CronJobs as your overlay has them.
+- `BRAIN_PURGE_RETENTION_SECONDS` is in the ConfigMap `brain-purge`, which the runner reads at its start: after a change
+  `kubectl rollout restart -n brain deployment/request-runner`, and count again before a purge.
+- **Not during a legal hold, and not beside a restore** ("Upgrade", "After a restore of the database").
+
+## How to stop a confirmed request
+
+For now nobody can confirm a request: that comes with M13-33.
+
+A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
+confirmed it; it ends within about two minutes, and the search goes on with the index that is in use.
+
+Before you start `request-runner` again, make sure that nothing of it is left in the queue: else it goes on with the next request.
+
+What was done by then stays done. What a purge has deleted cannot be brought back.
+
+```bash
+kubectl scale -n brain deployment/request-runner --replicas=0
+kubectl wait -n brain --for=delete pod -l app.kubernetes.io/component=request-runner --timeout=2m
+```
+
+Then take every request out of the queue, those that wait for the worker too: the statement of "After a restore of the database", as the owner of
+the tables. Only then:
+
+```bash
+kubectl scale -n brain deployment/request-runner --replicas=1
+```
+
+An `apply` of the phase `schedules` starts it as well, so do not run one before the queue is empty. To disable an operator, in the operator pod:
+`python -m brain.operations.operator_identity disable NAME`.
 
 ## The ingress in front of the MCP server and the API
 
@@ -578,16 +638,17 @@ is not counted by its Deployment, and keeps its pool until it has ended):
 | `metrics` | 2 (one replica and one more) | 10 | 20 |
 | `purge` | 1 | 2 | 2 |
 | `content-check` | 1 | 1 | 1 |
-| **Together** | | | **135** |
+| `request-runner` | 1 (`Recreate`), where it is on | 3 (the lock and the step of a purge, and 1 that says it is still at work) | 3 |
+| **Together** | | | **138** |
 
 `max_connections` of PostgreSQL is 100 by default, and 3 of those are kept for superusers: **set it to 150 or more**. Or lower
-`BRAIN_DATABASE_POOL_MAX` for both servers, in the ConfigMap `brain-api`: `"5"` brings the figure to 95, which leaves room for
+`BRAIN_DATABASE_POOL_MAX` for both servers, in the ConfigMap `brain-api`: without the request runner `"5"` brings the figure to 95, which leaves room for
 the operator pod's ordinary commands but not for `rebuild_index`, and lets 2 searches run at once in each pod; `"4"` brings it
-to 87. The figure does not hold the migration (1, while the worker is stopped), the operator pod (1 or 2 for most commands, up to
+to 87. With the request runner it is 98 and 90, and 98 is over the default. The figure does not hold the migration (1, while the worker is stopped), the operator pod (1 or 2 for most commands, up to
 10 for `rebuild_index`), your own clients, or more `/readyz` calls at once than the kubelet's one, which the ingress has to
 keep away. It is counted from the code, not measured.
 
-Without an update the base opens at most 81 (two pods of each server, one of `metrics`), which fits in the default. Over the
+Without an update the base opens at most 81 (two pods of each server, one of `metrics`, no request runner; 84 with it), which fits in the default. Over the
 limit PostgreSQL refuses the new connection: that run, job step or readiness check gets an error until connections are free,
 and nothing is lost.
 
@@ -595,10 +656,10 @@ and nothing is lost.
 
 | Claim | Access | Size | Mounted by | What makes it grow, and how to see it |
 |---|---|---|---|---|
-| `git-mirrors` | `ReadWriteMany` | 20Gi | worker, purge | the history of every synced repository; `du -sh /data/git-mirrors` in the worker. `BRAIN_GIT_MAX_MIRROR_BYTES` bounds one |
+| `git-mirrors` | `ReadWriteMany` | 20Gi | worker, purge, request-runner | the history of every synced repository; `du -sh /data/git-mirrors` in the worker. `BRAIN_GIT_MAX_MIRROR_BYTES` bounds one |
 | `console-mirrors` | `ReadWriteOnce` | 5Gi | console | repositories that were dry-run in the console; `du -sh /data/git-mirrors` in the console |
 | `source-credentials` | `ReadWriteMany` | 100Mi | console (writes), worker, operator (read) | a few hundred bytes for each entered credential |
-| `zoekt-spool` | `ReadWriteMany` | 10Gi | worker, indexer, purge | archives that wait for the indexer; more than a few entries for long means the indexer is behind (`ls /data/spool/requests`) |
+| `zoekt-spool` | `ReadWriteMany` | 10Gi | worker, indexer, purge, request-runner | archives that wait for the indexer; more than a few entries for long means the indexer is behind (`ls /data/spool/requests`) |
 | `zoekt-index` | `ReadWriteOnce` | 20Gi | indexer (writes), Zoekt (reads) | the code of every indexed repository; `du -sh /data/index` in the pod `zoekt` |
 
 - **Without `ReadWriteMany`:** patch those claims to `ReadWriteOnce` and keep every pod that mounts them on one node
@@ -635,4 +696,6 @@ and nothing is lost.
   replicas, and the rate limits count for each, and apart from the API's. What the ingress in front of it must do is above.
 - **Purge:** daily. Until `BRAIN_PURGE_RETENTION_SECONDS` is set in the ConfigMap `brain-purge` it refuses with
   `refused: no retention policy` and removes nothing, so its job shows as failed.
+- **Request runner:** off (0 replicas) until you switch it on, and never more than one ("The request runner"). It has the settings, the
+  Secrets, the volumes and the limits of the purge, and no listener. It has 30 seconds to stop.
 - **Bucket check:** weekly. A refusal leaves a failed job (`docs/developer-commands.md`, "Checking the bucket").
