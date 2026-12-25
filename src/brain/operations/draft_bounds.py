@@ -8,8 +8,10 @@ at once pass them. What a person writes in the console has the bound of a reques
 
 from __future__ import annotations
 
-from typing import Final
-from uuid import UUID
+from collections.abc import Mapping
+from typing import Any, Final
+
+from psycopg.types.json import Jsonb
 
 from brain.operations.console_body_policy import TOO_LARGE, TOO_MANY_DRAFTS
 from brain.operations.onboard_source import Refused
@@ -25,13 +27,13 @@ MAX_DRAFTS: Final = 20
 _LOCK_KEY: Final = int.from_bytes(b"drafts", "big")
 _LOCK: Final = "SELECT pg_advisory_xact_lock(%s)"
 _DRAFTS: Final = "SELECT count(*) FROM sources WHERE unconfirmed AND removed_at IS NULL"
-_BYTES: Final = "SELECT octet_length(config::text) FROM sources WHERE id = %s"
+_BYTES: Final = "SELECT octet_length(%s::jsonb::text)"
 
 
 async def _number(conn: Connection, query: str, *params: object) -> int:
     row = await (await conn.execute(query.encode(), params)).fetchone()
     if row is None:
-        raise LookupError("the source has no row")
+        raise LookupError("no row")
     return int(row[0])
 
 
@@ -44,7 +46,9 @@ async def room_for_one(conn: Connection) -> None:
         raise Refused(TOO_MANY_DRAFTS, TOO_MANY_DRAFTS)
 
 
-async def small_enough(conn: Connection, source_id: UUID) -> None:
-    """:class:`Refused` when the settings that this transaction has written are too large."""
-    if await _number(conn, _BYTES, source_id) > MAX_SETTINGS_BYTES:
+async def small_enough(conn: Connection, config: Mapping[str, Any]) -> None:
+    """:class:`Refused` when ``config``, as it is to be stored, is too large. Before it is written:
+    of four times the bound, which a request can have, the write and the review are the dear part.
+    """
+    if await _number(conn, _BYTES, Jsonb(config)) > MAX_SETTINGS_BYTES:
         raise Refused(TOO_LARGE, TOO_LARGE)

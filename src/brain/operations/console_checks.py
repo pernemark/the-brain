@@ -23,6 +23,7 @@ from brain.operations.console_actions import OK, Actions, Answer, Ask, Done, wan
 from brain.operations.console_answer_calc import shown_time
 from brain.operations.console_edit_policy import same_settings
 from brain.operations.console_settings_policy import shown_name, stored_settings
+from brain.operations.draft_name_policy import check_new_name
 from brain.operations.onboard import Shown
 from brain.operations.onboard_definition import check_shape
 from brain.operations.onboard_source import Refused
@@ -50,15 +51,17 @@ class ConsoleCheck(Actions):
             async with conn.transaction(force_rollback=True):
                 held = await sources.get_by_name(conn, wanted.name)
                 live = held is not None and held.removed_at is None
-                measured = not ask.person
+                if held is None and not ask.person:
+                    check_new_name(wanted.name)
                 if held is None or not live or held.connector_type != wanted.connector_type:
-                    if not ask.person:
-                        await draft_bounds.room_for_one(conn)
                     exists, shown = False, await self.stored_new(conn, wanted, ask, recorded=False)
                 else:
                     full = replace(wanted, config=stored_settings(wanted.config, held.id))
-                    if same_settings(held.connector_type, held.config, full.config):
-                        measured = False  # a change of the schedules alone, as for an edit
+                    # A change of the schedules alone has no bound, as for an edit.
+                    if not ask.person and not same_settings(
+                        held.connector_type, held.config, full.config
+                    ):
+                        await draft_bounds.small_enough(conn, full.config)
                     exists, shown = (
                         True,
                         await onboard.update(
@@ -71,10 +74,10 @@ class ConsoleCheck(Actions):
                             recorded=False,
                         ),
                     )
-                row = shown.row
-                if measured:
-                    await draft_bounds.small_enough(conn, row.id)
-                review = await credential_uses.review(conn, row.id, row.connector_type, row.config)
+            # After the rollback, which gives the locks back: nobody waits for the review. It is of
+            # the other sources, and of an approval that no write of settings changes.
+            row = shown.row
+            review = await credential_uses.review(conn, row.id, row.connector_type, row.config)
             return Found(exists, shown, review)
 
         found = await self.reads.write(ask.operator, action, ask.budget)

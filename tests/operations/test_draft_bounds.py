@@ -11,10 +11,11 @@ from uuid import UUID
 
 import pytest
 
-from brain.operations import draft_bounds
+from brain.operations import draft_bounds, onboard
+from brain.operations.console_settings_policy import stored_settings
 from brain.operations.draft_bounds import MAX_DRAFTS, MAX_SETTINGS_BYTES
 from tests.operations.console_support import add
-from tests.operations.console_write_support import Bench
+from tests.operations.console_write_support import UNKNOWN, Bench
 from tests.operations.draft_support import (
     KINDS,
     fill_up,
@@ -60,6 +61,44 @@ async def test_64_kib_go_in_and_one_byte_more_does_not(bench: Bench, kind: str) 
         # The console has the bound of a request alone.
         await both.bench.edited(await both.bench.detail(small), more)
         await both.bench.add("page", more)
+
+
+async def test_what_is_too_large_is_refused_before_it_is_written(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A request can have four times the bound. Its write and its review are the dear part."""
+    async with doors(bench) as both:
+        small = await both.add("small", {"a": 1})
+        more = {"a": "x" * MAX_SETTINGS_BYTES}
+        entry = {"token_ref": "console:token", **more}
+
+        async def never(*_: Any, **__: Any) -> None:
+            raise AssertionError("it was written")
+
+        monkeypatch.setattr(onboard, "add", never)
+        monkeypatch.setattr(onboard, "update", never)
+        for config in (more, entry):
+            for tool in ("add_source", "check_source"):
+                assert await both.refused(tool, **bench.definition("new", config)) == "too_large"
+            assert await both.refused("check_source", **bench.definition("small", config)) == (
+                "too_large"
+            )
+            arguments = {"source": small["id"], **both.bench.edit(small, config)}
+            assert await both.refused("edit_source", **arguments) == "too_large"
+
+
+async def test_the_id_in_a_credentials_name_counts(bench: Bench) -> None:
+    """The settings are measured with the name that is stored, which holds the source's id."""
+    async with doors(bench) as both:
+        config = {"token_ref": "console:token", "pad": ""}
+        stored = stored_settings(config, UUID(UNKNOWN))
+        assert len(json.dumps(stored)) > len(json.dumps(config))
+        left = MAX_SETTINGS_BYTES - await stored_size(bench.conn, stored)
+        more = {**config, "pad": "x" * (left + 1)}
+        assert await both.refused("add_source", **bench.definition("draft", more)) == "too_large"
+        source = await both.add("draft", {**config, "pad": "x" * left})
+        size = "SELECT octet_length(config::text) FROM sources WHERE id = %s"
+        assert await bench.rows(size, source["id"]) == [(MAX_SETTINGS_BYTES,)]
 
 
 async def test_what_counts_is_what_the_database_writes(bench: Bench) -> None:

@@ -46,6 +46,7 @@ from brain.operations.console_body_policy import REFERENCES
 from brain.operations.console_edit_policy import settings_to_write
 from brain.operations.console_reads import CredentialDirectory
 from brain.operations.console_settings_policy import stored_name, stored_settings
+from brain.operations.draft_name_policy import check_new_name
 from brain.operations.onboard_definition import Definition, check_shape
 from brain.operations.onboard_source import NOT_FOUND, NOT_READY, REMOVED, Refused, locked
 from brain.operations.operator_read import OperatorReads
@@ -100,11 +101,9 @@ class ConsoleWrites(Actions):
         async def action(conn: Connection) -> Done:
             check_shape(wanted)
             if not ask.person:
-                await draft_bounds.room_for_one(conn)
-            source_id = (await self.stored_new(conn, wanted, ask)).row.id
-            if not ask.person:
-                await draft_bounds.small_enough(conn, source_id)
-            return await self.done(conn, source_id)
+                check_new_name(wanted.name)
+            shown = await self.stored_new(conn, wanted, ask)
+            return await self.done(conn, shown.row.id)
 
         done = await self.write(ask, action)
         return await self.detail(done.now, done.facts, status=ADDED)
@@ -131,13 +130,13 @@ class ConsoleWrites(Actions):
                 unconfirmed=row.unconfirmed,
                 person=ask.person,
             )
+            if other is not None and not ask.person:
+                await draft_bounds.small_enough(conn, other)
             full = replace(given, config=row.config if other is None else other)
             await onboard.update(
                 conn, row.id, full, self.settings(), self.connector_types, person=ask.person
             )
             ask.audited = True
-            if other is not None and not ask.person:
-                await draft_bounds.small_enough(conn, row.id)
             return await self.done(conn, row.id)
 
         done = await self.write(ask, action)

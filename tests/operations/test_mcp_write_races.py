@@ -5,12 +5,14 @@ no tool takes the mark away. Real PostgreSQL and a real directory. Synthetic dat
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from brain.core.connector_api import Source
+from brain.operations import credential_uses
 from brain.operations.console_actions import Actions
 from tests.operations.console_write_support import ENTERED, Bench
 from tests.operations.mcp_write_support import WRITES, Doors, code, doors
@@ -148,3 +150,36 @@ async def test_the_edit_is_decided_on_the_locked_row(
                 "UPDATE sources SET unconfirmed = false WHERE id = %s", (source_id,)
             )
         assert await editing == "needs_person"
+
+
+# --- a check holds nobody back --------------------------------------------------------------------
+
+
+async def test_nobody_waits_for_the_review_of_a_check(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Amendment 7, point 6: it comes behind the rollback of the trial write, and is about the
+    settings that were asked for, whatever becomes of the source meanwhile."""
+    async with doors(bench) as both:
+        config = {"token_ref": "placed", "url": A}
+        source = await both.bench.add("wiki", config)
+        source = await both.bench.approve(source, "placed")
+        await bench.conn.execute("UPDATE sources SET enabled = true")
+        held = Held(monkeypatch, credential_uses, "other_users")  # the slow part
+        checking = asyncio.create_task(
+            both.call("check_source", **bench.definition("wiki", {**config, "url": B}))
+        )
+        await held.wait(checking)
+        stopped = await both.one("disable_source", source)
+        assert stopped["source"]["state"] == "draft"
+        detail = await both.bench.detail(source)
+        await both.bench.edited(detail, {"token_ref": "other", "url": "https://c.invalid"})
+        await both.add("draft")  # nor does it hold the places of the drafts
+        assert not checking.done()
+        held.release()
+        told = await checking
+    assert not told.error, told.text
+    found = json.loads(told.text)
+    assert (found["exists"], found["references"]) == (True, ["placed"])
+    (credential,) = found["review"]["credentials"]
+    assert (credential["name"], credential["use"]) == ("placed", "changed")

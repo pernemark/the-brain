@@ -33,7 +33,7 @@ from uuid import UUID, uuid4
 from brain.config import Settings
 from brain.core.catalog import source_confirmation
 from brain.core.catalog.sources import Source
-from brain.operations import onboard
+from brain.operations import draft_bounds, onboard
 from brain.operations.console_answer_calc import SourceFacts, detail_answer
 from brain.operations.console_body_policy import CHANGED
 from brain.operations.console_reads import CredentialDirectory, read_source
@@ -170,10 +170,14 @@ class Actions:
         self, conn: Connection, wanted: Definition, ask: Ask, *, recorded: bool = True
     ) -> Shown:
         """Store a new source, switched off. A ``console:`` name holds the source's id, which only
-        the row gives: such a source is added with empty settings first. Not ``recorded``: the
-        caller rolls everything back."""
+        the row gives: such a source is added with empty settings first. One that no person adds has
+        the bounds of a draft. Not ``recorded``: the caller rolls everything back."""
         settings, types = self.settings(), self.connector_types
-        entry = stored_settings(wanted.config, uuid4()) != wanted.config  # refuses a bad name
+        stored = stored_settings(wanted.config, uuid4())  # refuses a bad name
+        entry = stored != wanted.config
+        if not ask.person:
+            await draft_bounds.room_for_one(conn)
+            await draft_bounds.small_enough(conn, stored)  # every id is as long as another
         first = replace(wanted, config={}) if entry else wanted
         shown = await onboard.add(
             conn, first, settings, types, person=ask.person, recorded=recorded

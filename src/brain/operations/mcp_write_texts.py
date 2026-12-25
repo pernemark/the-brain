@@ -59,6 +59,10 @@ _WHOLE: Final = "Answers the source as `get_source` does, with its new `settings
 _LIMIT: Final = "At most 10 calls a minute that write, for all clients together."
 _NOT_THERE: Final = "`not_found` (no such source), `removed`"
 
+_NEW_NAME: Final = """\
+In a new name everything has to be seen: no control or format character, none that \
+shows nothing, only single blanks between words, and Unicode NFC; else it is `invalid`."""
+
 _CHECK_SOURCE: Final = f"""\
 Check settings without storing anything: what `add_source` would refuse is refused here too, and \
 for the name of a source that is there it checks a change of that one. It changes nothing. Answers \
@@ -67,7 +71,7 @@ platform would read, who would see the content, and who else uses the credential
 
 It does not see whether the connector accepts the settings: only the connection test in the \
 operator console shows that. Nor does it say that you may change a source that is there: when a \
-person has confirmed its settings, `edit_source` answers `needs_person`.
+person has confirmed its settings, `edit_source` answers `needs_person`. {_NEW_NAME}
 
 {_NO_SECRET}
 
@@ -79,7 +83,7 @@ person has confirmed its settings, `edit_source` answers `needs_person`.
 _ADD_SOURCE: Final = f"""\
 Add a source. {_AT_ONCE} It is stored switched off and `unconfirmed`: nothing is read from it \
 until a person has looked at its settings in the operator console, entered its credentials and \
-switched it on. Its name is taken for good, also after a removal.
+switched it on. Its name is taken for good, also after a removal. {_NEW_NAME}
 
 {_NO_SECRET}
 
