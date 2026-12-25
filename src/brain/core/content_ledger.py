@@ -32,7 +32,8 @@ _ADOPT = (
 )
 _NAMED = (
     "SELECT EXISTS (SELECT 1 FROM asset_revisions WHERE content_hash = %s), "
-    "EXISTS (SELECT 1 FROM extractions WHERE result_hash = %s)"
+    "EXISTS (SELECT 1 FROM extractions WHERE result_hash = %s) "
+    "OR EXISTS (SELECT 1 FROM extraction_parts WHERE part_hash = %s)"
 )
 
 
@@ -89,7 +90,8 @@ async def adopt(conn: psycopg.AsyncConnection[Any], content_hash: str, size: int
 
 
 async def named_by(conn: psycopg.AsyncConnection[Any], content_hash: str) -> tuple[bool, bool]:
-    """Whether a revision names the blob as its source, and an extraction as its result."""
-    row = await (await conn.execute(_NAMED, (content_hash, content_hash))).fetchone()
+    """Whether a revision names the blob as its source, and an extraction as its result or as a
+    part of one: what the ``extract`` job makes again."""
+    row = await (await conn.execute(_NAMED, (content_hash,) * 3)).fetchone()
     assert row is not None  # a SELECT of two EXISTS has exactly one row
     return bool(row[0]), bool(row[1])

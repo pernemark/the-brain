@@ -26,6 +26,8 @@ attempt first. An adapter that could not be used ``OUTAGE_STOP`` times in a row 
 in the run. At the end the job fails, to be retried, while a service failure is young and attempts
 are left; else it completes, so that its followers run.
 
+When the walk has ended, ``parts_job`` makes the parts of the source's large results (M07-13).
+
 Database transactions are short and hold nothing while an adapter runs.
 """
 
@@ -51,6 +53,7 @@ from brain.extraction.document_policy import essence_of, stops_fallback
 from brain.extraction.errors import ExtractorUnavailable
 from brain.extraction.extractor import ExtractionRequest, Extractors, SelectedExtractor
 from brain.extraction.extractor_guard import run
+from brain.extraction.parts_job import make_parts
 from brain.extraction.records import EXTRACTION_MEDIA_TYPE
 from brain.extraction.result import ExtractionFailure, ExtractionResult
 from brain.extraction.slices import off_loop
@@ -287,7 +290,9 @@ def build_handler(env: Env, extractors: Extractors) -> Callable[[Job], Awaitable
     """The handler of ``extract`` jobs, over the adapters of the deployment."""
 
     async def handle(job: Job) -> None:
-        young = await _extract_source(env, extractors, trigger_payload(job).source_id)
+        source_id = trigger_payload(job).source_id
+        young = await _extract_source(env, extractors, source_id)
+        await make_parts(env, source_id)  # after the adapters: one large document at a time
         if young and job.attempts < job.max_attempts:
             raise ExtractorUnavailable
 

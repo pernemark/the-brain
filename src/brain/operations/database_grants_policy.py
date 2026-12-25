@@ -206,6 +206,10 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         OPERATOR: _on(SELECT),
     },
     "extraction_stalls": {WORKER: _on(*_CHANGED)},
+    "extraction_parts": {  # none for the API: nothing there reads them yet (M10-15)
+        WORKER: _on(SELECT, INSERT, DELETE),
+        PURGE: _on(SELECT),  # a row goes with its record, by the database
+    },
     "relationships": {
         API: _read("id", "subject_asset_id", "predicate", "object_key", "object_asset_id"),
         WORKER: _on(*_CHANGED),
