@@ -311,6 +311,9 @@ NULLABLE = {
         "request.settings_digest",
         "request.source_detail.schedule",
         "request.source_detail.reconcile_schedule",
+        # Both schemes, or the usual port of each: a rule of a web site.
+        "request.source_detail.review.addresses.0.scheme",
+        "request.source_detail.review.addresses.0.port",
     },
     "request-done": {
         "request.source",
@@ -590,6 +593,21 @@ def test_a_stored_request_of_an_unknown_shape_is_shown() -> None:
     assert found(other) != []
     value["body"]["request"]["result"] = {"steps": []}
     assert found(value) != []
+
+
+@pytest.mark.parametrize("actions", [[], ["later"], ["test", "later"]], ids=repr)
+def test_a_line_has_the_names_of_the_table_unless_it_ended_as_invalid(actions: list[str]) -> None:
+    value = example("list")
+    ended = _done()["body"]["request"]
+    line = {**value["body"]["requests"][0], **{key: ended[key] for key in contract.LINE}}
+    value["body"].update(requests=[line], waiting=0, next=None)
+    assert found(value) == []
+    line["actions"] = actions
+    assert found(value) != []
+    line.update(state="failed", failed_code="busy")
+    assert found(value) != []
+    line["failed_code"] = "invalid"
+    assert found(value) == []
 
 
 def test_credentials_are_at_most_64_by_name() -> None:
