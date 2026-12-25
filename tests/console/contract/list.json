@@ -39,7 +39,8 @@
         },
         "last_sync_success_at": "2026-12-22T14:17:00Z",
         "last_reconcile_success_at": "2026-12-22T02:06:12Z",
-        "settings_digest": "7b97f19fd714b3d3c2bd8bde3d6ce17785da40ab3bea02df5a81925fa101a5da"
+        "settings_digest": "7b97f19fd714b3d3c2bd8bde3d6ce17785da40ab3bea02df5a81925fa101a5da",
+        "unconfirmed": false
       },
       {
         "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c02",
@@ -68,7 +69,8 @@
         },
         "last_sync_success_at": "2026-12-19T14:01:00Z",
         "last_reconcile_success_at": "2026-12-22T02:06:12Z",
-        "settings_digest": "fb3ac12d98fb56cd7477318b2e1462e9c3ba60843c2adb0074ad04f68b91513f"
+        "settings_digest": "fb3ac12d98fb56cd7477318b2e1462e9c3ba60843c2adb0074ad04f68b91513f",
+        "unconfirmed": false
       },
       {
         "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c03",
@@ -91,7 +93,8 @@
         "last_reconcile": null,
         "last_sync_success_at": null,
         "last_reconcile_success_at": null,
-        "settings_digest": "ee555722f3fb16cce33ecc4ba32ae63f22dcf5b1a66fd6a57c3107e6fa7a4ee4"
+        "settings_digest": "ee555722f3fb16cce33ecc4ba32ae63f22dcf5b1a66fd6a57c3107e6fa7a4ee4",
+        "unconfirmed": false
       },
       {
         "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c04",
@@ -103,12 +106,13 @@
         "reconcile_schedule": "0 2 * * *",
         "next_sync_at": null,
         "next_reconcile_at": null,
-        "credential_state": "not_needed",
+        "credential_state": "outdated",
         "last_sync": null,
         "last_reconcile": null,
         "last_sync_success_at": null,
         "last_reconcile_success_at": null,
-        "settings_digest": "b5dafdc3a5ac67d89a406fba4a10faaa2ccf369ec4c919140afd41143c2bbeea"
+        "settings_digest": null,
+        "unconfirmed": false
       },
       {
         "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c05",
@@ -137,7 +141,8 @@
         },
         "last_sync_success_at": "2026-12-22T14:33:00Z",
         "last_reconcile_success_at": "2026-12-22T02:06:12Z",
-        "settings_digest": "8df3401bdd87c767ee3655a8fb4677da5094ceeca31ccb04d291e351857fa0df"
+        "settings_digest": "8df3401bdd87c767ee3655a8fb4677da5094ceeca31ccb04d291e351857fa0df",
+        "unconfirmed": false
       },
       {
         "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c06",
@@ -154,7 +159,8 @@
         "last_reconcile": null,
         "last_sync_success_at": null,
         "last_reconcile_success_at": null,
-        "settings_digest": "b59fe9d6044e2f218e86463b494cb98dbc0f273dda36cc4dc1cb3f80f02e326c"
+        "settings_digest": "b59fe9d6044e2f218e86463b494cb98dbc0f273dda36cc4dc1cb3f80f02e326c",
+        "unconfirmed": false
       },
       {
         "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c07",
@@ -183,7 +189,8 @@
         },
         "last_sync_success_at": "2026-12-22T10:30:41Z",
         "last_reconcile_success_at": "2026-12-22T02:06:12Z",
-        "settings_digest": "ad3dc2eaaf95ad8ef2b8552018849bc0f878a3874e688f3b64c52fba03f02fa3"
+        "settings_digest": "ad3dc2eaaf95ad8ef2b8552018849bc0f878a3874e688f3b64c52fba03f02fa3",
+        "unconfirmed": false
       }
     ]
   }

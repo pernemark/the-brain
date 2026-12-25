@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 
-from brain.core.catalog import sources
+from brain.core.catalog import source_config_policy
 from brain.core.catalog.errors import InvalidInput
 from brain.core.connector_source import referenced_secrets
 from brain.core.secret_binding_policy import config_digest
@@ -86,7 +86,7 @@ def test_a_value_that_is_no_name_is_null(value: Any) -> None:
 def test_a_pasted_token_in_the_form_of_a_name_is_shown_as_one() -> None:
     """The documented limit: the writer accepts it too."""
     pasted = "SyntheticToken_0123456789"
-    sources.check_config_key("token_ref", pasted)
+    source_config_policy.check_config_key("token_ref", pasted)
     assert shown_settings({"token_ref": pasted}, A) == {"token_ref": pasted}
 
 
@@ -118,7 +118,7 @@ def test_an_object_or_list_under_a_ref_key_shows_only_its_names() -> None:
 )
 def test_the_value_of_a_key_the_writer_refuses_is_null(key: str) -> None:
     with pytest.raises(InvalidInput):
-        sources.check_config_key(key, "x")
+        source_config_policy.check_config_key(key, "x")
     config = {key: "synthetic-value", "in": [{key: {"a": 1, "b_ref": "a_file"}}], "author": "kept"}
     assert shown_settings(config, A) == {
         key: None,
@@ -224,7 +224,7 @@ def test_the_shown_settings_turn_back_into_the_stored_ones() -> None:
     for _ in range(200):
         config = writable(rng, 3)
         for key, value in config.items():
-            sources.check_config_key(key, value)
+            source_config_policy.check_config_key(key, value)
         shown = shown_settings(config, A)
         kept = copy.deepcopy(shown)
         assert stored_settings(shown, A) == config
@@ -273,4 +273,4 @@ def test_the_null_of_a_hidden_value_is_not_stored() -> None:
         ((key, value),) = back.items()
         assert value is None
         with pytest.raises(InvalidInput):
-            sources.check_config_key(key, value)
+            source_config_policy.check_config_key(key, value)

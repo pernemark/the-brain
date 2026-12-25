@@ -215,11 +215,18 @@ async def test_an_edit_after_the_row_is_loaded_does_not_reach_the_connector(
     assert (await bench.detail(source))["settings"]["url"] == B
 
 
+@pytest.mark.parametrize(("when", "credential"), [("before", False), ("after", True)])
 async def test_a_source_removed_before_the_row_is_loaded_is_removed(
-    bench: Bench, monkeypatch: pytest.MonkeyPatch
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, when: str, credential: bool
 ) -> None:
-    source = await make(bench, False)
-    at_the_load(monkeypatch, lambda: bench.ok("DELETE", f"/{source['id']}"), "before")
+    """Also when it was changed before, and at the second look of a source with a credential."""
+    source = await make(bench, credential)
+
+    async def gone() -> None:
+        await elsewhere(bench, source)
+        await bench.ok("DELETE", f"/{source['id']}")
+
+    at_the_load(monkeypatch, gone, when)
     response = await bench.send("POST", f"/{source['id']}/test", seen(source))
     assert response.json()["error"]["code"] == "removed"
     assert bench.connector.sources == []
@@ -315,10 +322,13 @@ async def test_the_list_has_the_digest_of_the_detail_in_every_state(
         if name.startswith("bad"):
             assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
             assert (source["settings_digest"], source["credential_state"]) == (None, "outdated")
+        elif name == "removed":  # the list does not read its settings (M13-28 decision 6)
+            assert response.json()["source"]["settings_digest"]
+            assert (source["settings_digest"], source["credential_state"]) == (None, "outdated")
         else:
             assert source["settings_digest"] == response.json()["source"]["settings_digest"]
             digests.add(source["settings_digest"])
-    assert len(digests) == 6  # each holds a credential name of its own
+    assert len(digests) == 5  # each holds a credential name of its own
     # The digest of the list is the one that `enable` and `test` take.
     assert (await bench.post(listed["off"], "test"))["report"]["passed"] is True
     assert (await bench.post(listed["off"], "enable"))["source"]["state"] == "on"

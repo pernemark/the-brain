@@ -32,9 +32,11 @@ from brain.core.source_secret_names_policy import is_field
 from brain.operations import console_body_policy as rules
 from brain.operations import operator_access
 from brain.operations.console_actions import Answer, Ask
+from brain.operations.console_checks import ConsoleCheck
 from brain.operations.console_credentials import ConsoleCredentials
 from brain.operations.console_dry_run import ConsoleTest
 from brain.operations.console_routes import SOURCE_REST, SOURCES, ConsoleReads, source_id_of
+from brain.operations.console_sync import ConsoleSync
 from brain.operations.console_writes import ConsoleWrites
 from brain.operations.onboard_source import NOT_FOUND, Refused
 from brain.operations.read_snapshot import Connection
@@ -58,7 +60,9 @@ NOWHERE: Final = Target(rules.UNKNOWN)
 
 
 def posted(rest: str) -> Target:
-    """``{id}/approve``, ``/test``, ``/enable``, ``/disable`` or ``/sync``."""
+    """``check``, or ``{id}/approve``, ``/test``, ``/enable``, ``/disable`` or ``/sync``."""
+    if rest == rules.CHECK:
+        return Target(rules.CHECK)
     text, _, action = rest.partition("/")
     source_id = source_id_of(text)
     return NOWHERE if source_id is None or action not in _POSTED else Target(action, source_id)
@@ -112,13 +116,14 @@ class ConsoleWriteRoutes:
         self.reads = console.reads
         self.operations: Mapping[str, Callable[[Ask], Awaitable[Answer]]] = {
             rules.ADD: writes.add,
+            rules.CHECK: ConsoleCheck(*parts).check,
             rules.EDIT: writes.edit,
             rules.CREDENTIAL: credentials.credential,
             rules.APPROVE: writes.approve,
             rules.TEST: ConsoleTest(*parts).test,
             rules.ENABLE: writes.enable,
             rules.DISABLE: writes.disable,
-            rules.SYNC: writes.sync,
+            rules.SYNC: ConsoleSync(*parts).sync,
             rules.REMOVE: writes.remove,
         }
 
@@ -157,7 +162,9 @@ class ConsoleWriteRoutes:
         )
         started = asyncio.get_running_loop().time()
         action, budget = target.action, self.reads.budget()
-        ask = Ask(operator, action, target.source_id, target.field, {}, budget, started)
+        ask = Ask(
+            operator, action, target.source_id, target.field, {}, budget, started, person=True
+        )
         failed: HTTPException | None = None
         status: int
         content: dict[str, Any]

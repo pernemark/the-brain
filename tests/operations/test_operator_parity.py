@@ -233,7 +233,7 @@ def test_a_tool_that_stores_a_request_does_not_open_the_route_it_asks_for(
     monkeypatch.setattr(table, "_ROUTES", everything)
     assert served_routes() == now | {
         ROUTE + "POST /api/sources",
-        *(ACTION + name for name in ("add", "edit", "disable", "sync")),
+        *(ACTION + name for name in ("add", "check", "edit", "disable", "sync")),
     }
     assert {name for name in LINES if name.startswith(ACTION)} - served_routes() == ASKED_FOR
 

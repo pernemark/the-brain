@@ -1,0 +1,143 @@
+{
+  "request": "GET api/sources/{id}",
+  "status": 200,
+  "body": {
+    "now": "2026-12-22T14:39:00Z",
+    "credential_entry": true,
+    "source": {
+      "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c21",
+      "name": "share-draft",
+      "connector_type": "files",
+      "state": "draft",
+      "removed_at": null,
+      "schedule": "0 * * * *",
+      "reconcile_schedule": "0 2 * * *",
+      "next_sync_at": null,
+      "next_reconcile_at": null,
+      "credential_state": "outdated",
+      "last_sync": null,
+      "last_reconcile": null,
+      "last_sync_success_at": null,
+      "last_reconcile_success_at": null,
+      "settings": {
+        "backend": "smb",
+        "host": "files.example.org",
+        "share": "team",
+        "share_path": "docs",
+        "base_url": "files.example.org/browse",
+        "share_access": [
+          "S-1-1-0"
+        ],
+        "principal_host": "files",
+        "username_ref": "smb_user",
+        "password_ref": "smb_password"
+      },
+      "settings_digest": "fb3ac12d98fb56cd7477318b2e1462e9c3ba60843c2adb0074ad04f68b91513f",
+      "unconfirmed": true,
+      "references": [
+        {
+          "name": "smb_password",
+          "stored": null
+        },
+        {
+          "name": "smb_user",
+          "stored": null
+        }
+      ],
+      "review": {
+        "addresses": [
+          {
+            "use": "link",
+            "understood": false,
+            "scheme": null,
+            "host": null,
+            "port": null,
+            "subdomains": false,
+            "path": null,
+            "written": "files.example.org/browse",
+            "written_cut": false,
+            "where": "settings.base_url",
+            "count": 1
+          },
+          {
+            "use": "read",
+            "understood": true,
+            "scheme": "smb",
+            "host": "files.example.org",
+            "port": 445,
+            "subdomains": false,
+            "path": "team/docs",
+            "written": "files.example.org",
+            "written_cut": false,
+            "where": "settings.host",
+            "count": 1
+          }
+        ],
+        "more": 0,
+        "access": [
+          {
+            "code": "share_access",
+            "where": "settings.share_access"
+          },
+          {
+            "code": "principal_host",
+            "where": "settings.principal_host"
+          }
+        ],
+        "credentials": [
+          {
+            "name": "smb_password",
+            "use": "new",
+            "used_by": [
+              {
+                "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c11",
+                "name": "team-wiki",
+                "name_cut": false,
+                "state": "on",
+                "current": true,
+                "addresses": [
+                  {
+                    "scheme": "https",
+                    "host": "wiki.example.org",
+                    "port": 443,
+                    "subdomains": false
+                  }
+                ],
+                "addresses_more": 0
+              },
+              {
+                "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c12",
+                "name": "old-wiki",
+                "name_cut": false,
+                "state": "removed",
+                "current": false,
+                "addresses": [],
+                "addresses_more": 0
+              },
+              {
+                "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c13",
+                "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                "name_cut": true,
+                "state": "draft",
+                "current": null,
+                "addresses": [],
+                "addresses_more": 0
+              }
+            ],
+            "more": 0
+          },
+          {
+            "name": "smb_user",
+            "use": "changed",
+            "used_by": [],
+            "more": 0
+          }
+        ],
+        "credentials_more": 0
+      },
+      "credentials_left": false,
+      "runs": [],
+      "runs_limit": 50
+    }
+  }
+}

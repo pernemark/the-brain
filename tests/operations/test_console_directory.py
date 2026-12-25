@@ -90,7 +90,7 @@ async def test_without_a_usable_directory_the_rest_is_answered(
         found = await console.list()
     assert found["credential_entry"] is False
     states = {each["name"]: each["credential_state"] for each in found["sources"]}
-    assert states == {"synthetic": "missing", "placed": "ready", "removed": "not_needed"}
+    assert states == {"synthetic": "missing", "placed": "ready", "removed": "outdated"}
     warned = [
         record.__dict__["fields"]
         for record in caplog.records

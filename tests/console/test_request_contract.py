@@ -27,8 +27,6 @@ ASK = "POST api/requests"
 CONFIRM = f"POST {ONE}/confirm"
 AT = "2026-12-24T09:00:00Z"
 DIGEST = "c53e8b8fb38548e3fd084be06b917de20d41e31f5c284ac509dd23296770bb45"
-# M13-28's keys of a `Detail` are looked for by name until the console's check has them.
-LATER = tuple(key for key in ("unconfirmed", "review") if key not in console.DETAIL)
 
 
 def example(name: str) -> dict[str, Any]:
@@ -233,7 +231,7 @@ def test_what_the_document_shows_as_sent_keeps_to_the_contract() -> None:
 # --- Each key of each example ----------------------------------------------------------------
 
 # Objects whose keys are not those of the contract: settings, and counts by free names.
-FREE = ("settings", "items", "refused", "changes", "outcomes", "review")
+FREE = ("settings", "items", "refused", "changes", "outcomes")
 
 
 def _walk(value: Any, path: tuple[Any, ...] = ()) -> Iterator[tuple[tuple[Any, ...], Any]]:
@@ -241,8 +239,7 @@ def _walk(value: Any, path: tuple[Any, ...] = ()) -> Iterator[tuple[tuple[Any, .
     yield path, value
     items = value.items() if type(value) is dict else enumerate(value)
     for key, each in items:
-        free = key in FREE and not (key == "review" and "review" not in LATER)
-        if type(each) in (dict, list) and not free:
+        if type(each) in (dict, list) and key not in FREE:
             yield from _walk(each, (*path, key))
 
 
@@ -272,11 +269,6 @@ def test_each_key_of_an_example_is_held(path: Path) -> None:
             at["one_more"] = 1
             assert _refused(changed), (where, "one more")
         for key in keys:
-            if key in LATER:
-                changed, at = _changed_copy(value, where)
-                del at[key]
-                assert _refused(changed), (where, key, "taken away")
-                continue
             changed, at = _changed_copy(value, where)
             at[key] = 1.5
             assert _refused(changed), (where, key, "another type")
@@ -311,6 +303,9 @@ NULLABLE = {
         "request.settings_digest",
         "request.source_detail.schedule",
         "request.source_detail.reconcile_schedule",
+        # Both schemes, or the usual port of each: a rule of a web site.
+        "request.source_detail.review.addresses.0.scheme",
+        "request.source_detail.review.addresses.0.port",
     },
     "request-done": {
         "request.source",
@@ -486,6 +481,8 @@ def test_a_stored_credential_has_a_time_and_a_file_of_the_deployment_has_none() 
     assert found(value) == []
     detail["settings"]["ca_ref"] = "company-ca"
     detail["references"].insert(0, {"name": "company-ca", "stored": None})
+    looked_at = {"name": "company-ca", "use": "first", "used_by": [], "more": 0}
+    detail["review"]["credentials"].insert(0, looked_at)
     file: dict[str, Any] = {"name": "company-ca", "field": None, "stored": None}
     file.update(stored_at=None, settings_since="same", asked=False)
     value["body"]["request"]["credentials"].insert(0, file)
@@ -527,8 +524,9 @@ def test_what_an_edit_proposes_has_the_contracts_form() -> None:
     for key in proposed:
         value["body"]["request"]["proposed"] = {k: v for k, v in proposed.items() if k != key}
         assert found(value) != [], key
-    # The review goes the way of a source's detail, which M13-28 brings.
-    assert ("review" in console.DETAIL) == hasattr(console, "_review")
+    # The review goes through the same check as that of a source.
+    value["body"]["request"]["proposed"] = {**proposed, "review": {**proposed["review"], "more": 1}}
+    assert found(value) != []
 
 
 def _result(outcome: str, code: str | None, report: Any, action: int = 2) -> dict[str, Any]:
@@ -597,6 +595,8 @@ def test_credentials_are_at_most_64_by_name() -> None:
     fields = [f"f{n:02}" for n in range(65)]
     detail["settings"] = {f"{field}_ref": f"console:{field}" for field in fields}
     detail["references"] = [{"name": f"console:{field}", "stored": False} for field in fields]
+    looked_at = detail["review"]["credentials"][0]
+    detail["review"]["credentials"] = [{**looked_at, "name": f"console:{f}"} for f in fields[:64]]
     detail["review"]["credentials_more"] = 1
     value["body"]["request"]["credentials"] = [
         {**credential, "name": f"console:{field}", "field": field, "asked": False}

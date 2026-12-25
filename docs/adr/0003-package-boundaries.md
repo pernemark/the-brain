@@ -156,6 +156,10 @@ The operator's facts over the console and its MCP server (`docs/work/M13-20.md` 
 
 `source-overview` gets two modules, as it got `gap_counts`: `brain.core.catalog.source_names` (the name of a source by its id, and whether a name exists) and `brain.core.catalog.stall_list` (the extraction stalls of every source). Both answer whatever the caller may see, so only `brain.operations` and `brain.testing` reach them, and none of the five modules imports another.
 
+### 2026-12-25 (M13-28)
+
+Who confirms the settings of a source (`docs/work/M13-28.md` decision 1 and its second amendment). `sources.unconfirmed` is true for a source that a client added and whose settings no person has seen; a person's act takes it away for good. The roles of the console and of the operator's commands may update `sources` as a whole, and the column's default says "a person has confirmed", so no right of the database protects it. `source-confirmed`: only `brain.operations` and `brain.testing` reach `brain.core.catalog.source_confirmation`, in every form that `source-overview` knows. A statement that writes `sources` and names `unconfirmed` stands only in that module and, for a new row, in `brain.core.catalog.sources`; one that can add a row to `sources` (`INSERT`, `MERGE`, `COPY`), whether it names the column or not, only in `brain.core.catalog.sources`: a row that another module writes without the column would count as confirmed. The texts are folded as `collection-states` does, and `brain.testing` may do all of it. The rule reads the text of the code: it catches mistakes, not a hostile author. It does not know whether a person acts; the tests of M13-28 do.
+
 ### 2026-12-25 (M12-66)
 
 What `change-log-writers` sees more (`docs/work/M12-66.md`, amendment after M12-81, point 2). The amendment of M12-81 above holds, with these additions:

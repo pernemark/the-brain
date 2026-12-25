@@ -55,9 +55,9 @@ COMMANDS: dict[str, Callable[[Context, argparse.Namespace], Awaitable[Result]]] 
     ),
     "unbind": lambda context, args: onboard_commands.unbind(context, args.name),
     "dry-run": lambda context, args: onboard_commands.dry_run(
-        context, args.name, args.sample, args.timeout
+        context, args.name, args.sample, args.timeout, args.digest
     ),
-    "enable": lambda context, args: onboard_commands.enable(context, args.name),
+    "enable": lambda context, args: onboard_commands.enable(context, args.name, args.digest),
 }
 HELPS = {
     "check": "validate a definition file, writing nothing",
@@ -108,6 +108,10 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("--digest", metavar="D", required=True, help="from show")
             command.add_argument(
                 "--secret", metavar="N", action="append", default=[], help="a name; repeat"
+            )
+        if name in ("dry-run", "enable"):
+            command.add_argument(
+                "--digest", metavar="D", help="from show; required while nobody has confirmed it"
             )
         if name == "dry-run":
             command.add_argument(

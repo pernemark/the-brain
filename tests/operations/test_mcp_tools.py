@@ -140,7 +140,10 @@ async def test_each_tool_gives_what_its_route_gives(
             told = await server.call("get_source", {"source": str(source_id)}, mode=mode)
             assert told == Told(direct.text, False)
             source = json.loads(told.text)["source"]
-            assert source["settings_digest"] == digests[source["id"]]
+            if source["state"] == "removed":  # the list does not read its settings
+                assert digests[source["id"]] is None
+            else:
+                assert source["settings_digest"] == digests[source["id"]]
         direct = await server.console.get("/metrics")
         assert await server.call("get_metrics", mode=mode) == Told(direct.text, False)
 

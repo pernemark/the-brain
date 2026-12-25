@@ -27,21 +27,18 @@ dead mount can block an operation for ever, so:
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-from collections.abc import Callable, Iterable, Sequence
-from typing import Final
+from collections.abc import Callable, Sequence
 from uuid import UUID
 
 from brain.config import Settings
 from brain.core import source_secrets
-from brain.core.catalog import source_overview, sources
-from brain.core.catalog.source_overview import SourceOverview
+from brain.core.catalog import source_overview
 from brain.core.secret_refs import Secret
 from brain.core.single_thread import SingleThread
 from brain.core.source_secrets import Held, Written
+from brain.operations import credential_uses
 from brain.operations.console_answer_calc import RUNS_LIMIT, Directory, SourceFacts
-from brain.operations.console_settings_policy import settings_digest
 from brain.operations.read_snapshot import Connection
 
 THREAD_NAME = "operator-credential-directory"
@@ -51,8 +48,6 @@ directory_timeout_seconds: float = 5.0
 
 _log = logging.getLogger("brain.operations.console")
 
-_SETTINGS: Final = "SELECT id, config::text FROM sources"
-
 _Found = dict[UUID, Held]
 
 
@@ -60,48 +55,38 @@ class UnreadableSettings(Exception):
     """The stored settings of the source asked for cannot be read. Fixed text."""
 
 
-def note_unreadable(source_ids: Iterable[UUID]) -> None:
-    """One warning per source whose settings could not be read for an answer; called once for each
+def note_unreadable(source_id: UUID) -> None:
+    """The warning for a source whose settings could not be read for an answer, once for each
     answer. The id only: the settings stay out."""
-    for source_id in source_ids:
-        fields = {"source_id": str(source_id)}
-        _log.warning("source settings not readable", extra={"fields": fields})
+    fields = {"source_id": str(source_id)}
+    _log.warning("source settings not readable", extra={"fields": fields})
 
 
 async def read_source(
     conn: Connection, source_id: UUID, *, settings_named: str | None
 ) -> SourceFacts | None:
     """The source's overview, stored configuration and newest runs; None for an unknown id. A
-    removed source is found too. :class:`UnreadableSettings` when its own settings are."""
-    listed = await source_overview.overview(
-        conn, settings_named=settings_named, include_removed=True
+    removed source is found too. :class:`UnreadableSettings` when its own settings are. The
+    configuration is that of the overview's one reading of the row. Of the other sources only what
+    ``review`` needs is read (``credential_uses``; ``docs/work/M13-28.md`` decision 6)."""
+    found = await source_overview.overview(
+        conn,
+        settings_named=settings_named,
+        include_removed=True,
+        source_id=source_id,
+        derive=lambda _type, config, _schedule, _reconcile: config,
     )
-    overview = next((each for each in listed if each.id == source_id), None)
-    if overview is not None and overview.unreadable:
-        note_unreadable([source_id])
-        raise UnreadableSettings("the stored settings of the source cannot be read")
-    stored = None if overview is None else await sources.get(conn, source_id)
-    if overview is None or stored is None:
+    if not found:
         return None
+    (overview,) = found
+    if overview.unreadable:
+        note_unreadable(source_id)
+        raise UnreadableSettings("the stored settings of the source cannot be read")
+    review = await credential_uses.review(
+        conn, source_id, overview.connector_type, overview.derived
+    )
     runs = await source_overview.recent_runs(conn, source_id, RUNS_LIMIT)
-    unreadable = tuple(each.id for each in listed if each.unreadable)
-    return SourceFacts(overview, stored.config, runs, unreadable)
-
-
-async def read_digests(conn: Connection, listed: Iterable[SourceOverview]) -> dict[UUID, str]:
-    """The ``settings_digest`` of each of the ``listed`` sources whose settings can be read. One
-    statement for all; the caller gives the snapshot in which the overview was read, so a state and
-    its digest are of one moment (``docs/work/M13-26.md``). The settings come as text and are
-    parsed only for a source that the overview could read, so another one does no harm here."""
-    readable = {each.id: each for each in listed if not each.unreadable}
-    cursor = await conn.execute(_SETTINGS)
-    return {
-        source_id: settings_digest(
-            found.connector_type, json.loads(stored), found.schedule, found.reconcile_schedule
-        )
-        for source_id, stored in await cursor.fetchall()
-        if (found := readable.get(source_id)) is not None
-    }
+    return SourceFacts(overview, overview.derived, review, runs)
 
 
 class CredentialDirectory:

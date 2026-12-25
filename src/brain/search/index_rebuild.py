@@ -8,6 +8,10 @@ says. While it builds, the index lock is held exclusively and index jobs do noth
 **catch-up** then runs each source's job, and the old index is deleted after a grace period for
 the searches in flight.
 
+The locks end with the database session, and a request that is under way does not. So what is
+deleted and what is switched is decided while the connection that holds them still answers, and
+OpenSearch itself refuses the alias a second index (``docs/work/M12-76.md``).
+
 The check writes nothing and loads no content. Reports and log events hold index names, counts,
 source ids and error class names only.
 """
@@ -29,7 +33,12 @@ from brain.search import index_ledger as ledger
 from brain.search import index_mapping_policy as mapping
 from brain.search.index_writer import Writer
 from brain.search.opensearch_client import OpenSearchClient
-from brain.search.search_errors import IndexRejected, RebuildIncomplete, SearchError
+from brain.search.search_errors import (
+    IndexRejected,
+    IndexUnavailable,
+    RebuildIncomplete,
+    SearchError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,24 +75,48 @@ class _Built:
     switched_at: datetime
 
 
-async def delete_unnamed(client: OpenSearchClient, alias: str, live: list[str]) -> int:
+async def _prove_lock(conn: ledger.Conn) -> None:
+    """One statement on the connection that holds the locks. They end with its session, and then
+    this raises: what was read before it was read under them."""
+    async with conn.transaction():
+        await conn.execute("SELECT 1")
+
+
+async def delete_unnamed(
+    client: OpenSearchClient, conn: ledger.Conn, alias: str, live: list[str]
+) -> int:
     """Delete the indexes of this alias other than ``live``, those it names: a failed rebuild, a
-    removed alias. How many. The caller holds the rebuild lock and keeps index jobs from creating
-    an index meanwhile."""
-    deleted = 0
-    for name in await client.alias_indexes(alias):
-        if name not in live and mapping.is_owned_index(alias, name):
+    removed alias. How many. The caller holds the rebuild lock on ``conn``, has read ``live`` under
+    it and keeps index jobs from creating an index meanwhile.
+
+    Nobody else took the lock before the statement, so no index on the list is one that another
+    rebuild fills. But the switch of a rebuild that lost the lock can still arrive and make one of
+    them live. So while the alias names an index, OpenSearch deletes only as long as it does:
+    ``IndexRejected`` when it has moved on, and nothing is deleted. Without a live index there is
+    none to keep: a rebuild goes on to build one."""
+    listed = await client.alias_indexes(alias)
+    unnamed = [n for n in listed if n not in live and mapping.is_owned_index(alias, n)]
+    await _prove_lock(conn)
+    for name in unnamed:
+        if live:
+            await client.delete_beside(name, alias, live)
+        else:
             await client.delete_index(name)
-            deleted += 1
-    return deleted
+    return len(unnamed)
 
 
-async def _discard(client: OpenSearchClient, alias: str, new: str) -> None:
-    """Delete the index of a failed rebuild, unless the alias came to name it: a switch whose
-    answer was lost may have happened. An index left behind is deleted by the next rebuild."""
+async def _discard(client: OpenSearchClient, alias: str, new: str, asked: list[str] | None) -> None:
+    """Delete the index of a failed rebuild, unless the alias names it. An index left behind is
+    deleted by the next rebuild.
+
+    ``asked`` is what the alias named when a switch was sent that got no answer. That one can still
+    arrive: the index goes only while the alias is where it was, and stays if there was none."""
     try:
-        if new not in await client.alias_targets(alias):
-            await client.delete_index(new)
+        if asked is None:
+            if new not in await client.alias_targets(alias):
+                await client.delete_index(new)
+        elif asked:
+            await client.delete_beside(new, alias, asked)
     except SearchError as error:
         fields = {"error_type": type(error).__name__, "step": "discard"}
         logger.error("index_rebuild_failed", extra={"fields": fields})
@@ -113,18 +146,24 @@ async def _build_and_switch(
     """Under the exclusive index lock: clean up, build, switch, and forget the other entries."""
     alias = env.settings.search_index
     old = await client.alias_targets(alias)
-    await delete_unnamed(client, alias, old)
+    await delete_unnamed(client, conn, alias, old)
     space = None if embedder is None else embedder.space
     new = index_job.new_generation(env, space)
     body = mapping.index_body(space, env.settings.search_index_replicas)
     await client.create_index(new, body, exists_ok=False)
+    asked: list[str] | None = None
     try:
         sources = await _build(env, conn, embedder, client, new)
-        await client.switch_alias(new, alias)
+        # Again: an index job that lost the lock can have made a first index and alias meanwhile.
+        named = await client.alias_targets(alias)
+        await _prove_lock(conn)
+        asked = named
+        await client.switch_alias(new, alias, named)
         if await client.alias_targets(alias) != [new]:
             raise IndexRejected
-    except Exception:
-        await _discard(client, alias, new)
+    except Exception as error:
+        unanswered = isinstance(error, IndexUnavailable)
+        await _discard(client, alias, new, asked if unanswered else None)
         raise
     switched_at = env.clock()
     logger.info("index_rebuild_switched", extra={"fields": {"index": new, "replaced": old}})

@@ -39,7 +39,8 @@
         },
         "last_sync_success_at": "2026-12-19T14:01:00Z",
         "last_reconcile_success_at": "2026-12-22T02:06:12Z",
-        "settings_digest": null
+        "settings_digest": null,
+        "unconfirmed": false
       }
     ]
   }
