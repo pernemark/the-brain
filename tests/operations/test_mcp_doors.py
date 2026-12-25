@@ -21,14 +21,17 @@ from brain.core import operator_token
 from brain.core.asgi_call import OPERATOR_DOOR, request
 from brain.core.operator_token import OPERATOR_MCP_TOKEN_SECRET, OperatorTokenAuthenticator
 from brain.operations import console_body_policy as rules
+from brain.operations.app import create_operator_app
 from brain.operations.console_write_routes import ConsoleWriteRoutes
 from brain.operations.operator_access import MCP_NAME
+from brain.testing.fake_identity import FakeAuthenticator
 from tests.mcp.support import MODES, Headers, no_store, protocol_headers
 from tests.operations.console_support import LIST, UNKNOWN, add, directories
 from tests.operations.console_write_support import Bench
 from tests.operations.mcp_support import CLIENT, Server, identities, serving
 from tests.operations.support import (
     FORBIDDEN_BODY,
+    HOUR,
     OPERATOR,
     UNAUTHORIZED_BODY,
     AConn,
@@ -244,6 +247,23 @@ async def test_an_unknown_door_is_nobodys(db_url: str, aconn: AConn, door: str) 
             assert (made.status, made.body) == (401, UNAUTHORIZED_BODY)
             made = await request(server.app, "POST", LIST, (), sent, None, door=door)
             assert (made.status, made.body) == (403, FORBIDDEN_BODY)
+
+
+async def test_without_its_authenticator_or_the_console_the_path_is_unknown() -> None:
+    """Criterion 5; that no SDK is imported then is in ``tests/worker/test_console_mcp.py``."""
+    fake = FakeAuthenticator()
+    token = [("Authorization", f"Bearer {fake.issue('service', MCP_NAME, HOUR)}")]
+    listed = Settings(operator_identities=[MCP_NAME])
+    for given, status in (
+        ({"connector_types": ["web"]}, 404),
+        ({"mcp_authenticator": fake}, 404),
+        ({"connector_types": ["web"], "mcp_authenticator": fake}, 401),
+    ):
+        app = create_operator_app(listed, authenticator=fake, **given)
+        transport = httpx.ASGITransport(app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+            own = [] if status == 401 else token
+            assert (await http.post("/mcp", json={}, headers=own)).status_code == status
 
 
 # --- criterion 3: refused -------------------------------------------------------------------------
