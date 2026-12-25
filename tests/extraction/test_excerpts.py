@@ -175,7 +175,7 @@ async def test_a_result_is_decoded_and_cut_in_one_call_of_the_given_work(world: 
 # --- the text of a revision (M10-4 decision 4) ----------------------------------------------------
 
 BIG = 1_000_000
-BOUNDS = {"limit": BIG, "max_result_bytes": BIG, "max_source_bytes": BIG}
+BOUNDS = {"limit": BIG, "max_failures": 100, "max_result_bytes": BIG, "max_source_bytes": BIG}
 
 
 async def whole(

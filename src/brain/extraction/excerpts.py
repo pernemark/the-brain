@@ -1,6 +1,7 @@
 """The excerpt of a revision, from its stored extraction (``docs/work/M07-7.md`` decision 6), and
 the text of a revision at a range, from its source bytes or its extraction
-(``docs/work/M10-4.md`` decisions 4, 5 and 7).
+(``docs/work/M10-4.md`` decisions 4, 5 and 7). A large extraction is read from its parts
+(``docs/work/M10-15.md`` decisions 1 and 4).
 
 Keyed on a revision id, never on a hash. **These reads decide no access.** A caller that serves a
 subject asks ``brain.permissions`` about the revision's asset first. Nothing here logs.
@@ -15,6 +16,7 @@ from uuid import UUID
 
 import psycopg
 
+from brain.extraction import parts_calc
 from brain.extraction.anchors import Anchor, LineAnchor
 from brain.extraction.document_policy import essence_of
 from brain.extraction.excerpt_calc import Excerpt, check_range, excerpt_at, piece_of
@@ -23,6 +25,7 @@ from brain.extraction.excerpt_calc import NoExcerptReason as NoExcerptReason
 from brain.extraction.extraction_store import blob_size
 from brain.extraction.line_cut_calc import lines_at
 from brain.extraction.markdown_extractor import MarkdownExtractor
+from brain.extraction.parts_excerpt import parts_excerpt_for
 from brain.extraction.records import (
     Blobs,
     any_extraction_for,
@@ -73,6 +76,7 @@ async def excerpt_for(
     *,
     start: int = 0,
     limit: int,
+    max_failures: int = 100,
     older: bool = False,
     max_bytes: int | None = None,
     work: OffLoop = off_loop,
@@ -80,9 +84,14 @@ async def excerpt_for(
     """The excerpt of the revision at ``anchor``, as :func:`excerpt_at` gives it, or why there is
     none. **It decides no access.** A store that cannot be reached raises, as everywhere.
 
-    ``older`` answers for any fetched revision of a live asset, not only the current one. With
-    ``max_bytes`` a stored result over that size, by the ledger, is ``too_large`` and not loaded.
-    ``work`` decodes the result and cuts the excerpt, in one call, off the event loop."""
+    ``older`` answers for any fetched revision of a live asset, not only the current one.
+
+    With ``max_bytes`` no stored result over that size, by the ledger, is loaded whole. One over
+    ``PARTS_FROM_BYTES`` is read from its parts, whatever its size, with at most ``max_failures``
+    failures. Only when its record has no set of parts is the whole result taken, or is it
+    ``too_large`` over ``max_bytes``; what the parts say, a loss too, is the answer.
+
+    ``work`` decodes and cuts, off the event loop: the result in one call, or one part at a time."""
     check_range(start, limit)
     record = await (any_extraction_for if older else extraction_for)(conn, revision_id)
     if record is None:
@@ -95,6 +104,19 @@ async def excerpt_for(
         size = None if record.result_hash is None else await blob_size(conn, record.result_hash)
         if size is None:
             return NoExcerpt("result_lost")
+        if size > parts_calc.PARTS_FROM_BYTES:
+            read = await parts_excerpt_for(
+                conn,
+                store,
+                record,
+                anchor,
+                start=start,
+                limit=limit,
+                max_failures=max_failures,
+                work=work,
+            )
+            if read is not None:
+                return _found(read, record.extraction_id)
         if size > max_bytes:
             return NoExcerpt("too_large")
     result = await load_result(store, record)
@@ -103,7 +125,11 @@ async def excerpt_for(
     made: Excerpt | NoExcerpt = await work(
         partial(_stored_excerpt, anchor=anchor, start=start, limit=limit), result
     )
-    return made if isinstance(made, NoExcerpt) else FoundExcerpt(made, record.extraction_id)
+    return _found(made, record.extraction_id)
+
+
+def _found(read: Excerpt | NoExcerpt, extraction_id: UUID) -> FoundExcerpt | NoExcerpt:
+    return read if isinstance(read, NoExcerpt) else FoundExcerpt(read, extraction_id)
 
 
 def _source_excerpt(
@@ -130,6 +156,7 @@ async def text_for(
     *,
     start: int = 0,
     limit: int,
+    max_failures: int,
     max_result_bytes: int,
     max_source_bytes: int,
     work: OffLoop = off_loop,
@@ -141,9 +168,10 @@ async def text_for(
     as decoded: for an HTML page the lines hold its markup. They need no extraction. Everything else
     is the excerpt of the stored extraction. ``work`` decodes and cuts, off the event loop.
 
-    Two bounds, since a stored result costs many times the memory of a source text of its size: a
-    source over ``max_source_bytes`` and a result over ``max_result_bytes``, by the ledger, are
-    ``too_large`` and not loaded."""
+    Two bounds, since a stored result costs many times the memory of a source text of its size: no
+    source over ``max_source_bytes`` and no result over ``max_result_bytes``, by the ledger, is
+    loaded whole. Such a source is ``too_large``, and so is such a result unless it has parts
+    (:func:`excerpt_for`, ``max_failures`` too)."""
     check_range(start, limit)
     source = await source_for(conn, revision_id)
     if source is None:
@@ -160,6 +188,7 @@ async def text_for(
             anchor,
             start=start,
             limit=limit,
+            max_failures=max_failures,
             older=True,
             max_bytes=max_result_bytes,
             work=work,

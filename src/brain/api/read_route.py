@@ -2,7 +2,8 @@
 
 ``brain.permissions.revision_facts`` decides first; only for a revision it gives, and that can be
 cited, is anything read from the extraction tables or the content store, and by that revision's id
-alone. The one run has one read-only snapshot. Nothing is cached or logged.
+alone. The one run has one read-only snapshot. Nothing is cached or logged, so nothing is known of
+an earlier piece of the same text: every request is decided anew (``docs/work/M10-15.md``).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from fastapi import FastAPI, Request, Response
 
 from brain.api.cited_calc import citable
 from brain.api.envelope import respond
-from brain.api.read_calc import answer, unavailable
+from brain.api.read_calc import MAX_MISSING, answer, unavailable
 from brain.api.read_query_policy import InvalidQuery, ReadQuery, parse
 from brain.api.read_store import MAX_RESULT_BYTES, MAX_SOURCE_BYTES, DecodeThread
 from brain.api.refusals import invalid_request, not_found
@@ -91,6 +92,7 @@ async def _answer(
         query.anchor,
         start=query.start,
         limit=query.limit,
+        max_failures=MAX_MISSING,
         max_result_bytes=MAX_RESULT_BYTES,
         max_source_bytes=MAX_SOURCE_BYTES,
         work=work,

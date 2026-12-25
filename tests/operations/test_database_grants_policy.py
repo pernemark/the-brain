@@ -41,6 +41,9 @@ def test_two_roles_only_read_and_only_named_columns(role: Role) -> None:
 
 def test_the_bounds_of_the_api() -> None:
     assert TABLES["coverage_items"][Role.API] == {SELECT: ("asset_id", "state")}
+    assert TABLES["extraction_parts"][Role.API] == {
+        SELECT: ("extraction_id", "kind", "position", "format", "part_hash")
+    }
     for table in (
         *("coverage_counts", "jobs", "job_costs", "sync_runs", "sync_checkpoints"),
         *("purge_record", "source_secret_bindings", "schema_migrations", "extraction_stalls"),

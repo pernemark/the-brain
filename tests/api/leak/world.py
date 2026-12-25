@@ -30,6 +30,7 @@ from brain.core.content_store import ContentStore
 from brain.extraction.anchor_calc import anchor_text
 from brain.extraction.anchors import SheetAnchor
 from brain.extraction.document import Document, Element
+from brain.extraction.parts_job import make_parts
 from brain.relationships import store as relationships
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.zoekt_client import ZoektClient
@@ -177,7 +178,8 @@ class Files(LeakWorld):
 
 @dataclass
 class Workbooks(LeakWorld):
-    """A workbook in the document index for each condition, with a sheet name of its own."""
+    """A workbook in the document index for each condition, with a sheet name of its own. It is
+    stored in parts as well (M10-15), where the ``leak`` fixture lowers the bound."""
 
     sheets: dict[UUID, str] = field(default_factory=dict)
 
@@ -191,6 +193,7 @@ class Workbooks(LeakWorld):
         await lower.describe(self.both, asset, title, link)
         await revisions(self.both, asset, WORKBOOK, link, f"before: {body}")
         self.sheets[asset] = sheet
+        await make_parts(self.both.world.env, source)
         return asset, None
 
     async def _ghost_documents(self) -> None:
@@ -256,6 +259,9 @@ class ApiLeakWorld:
         """Every hidden item, where each may still be seen, and its relationships."""
         await self.files.add_hidden()
         await self.workbooks.add_hidden()
+        assert len(await self.both.world.rows(_PARTS, list(self.workbooks.sheets))) >= 2 * len(
+            self.workbooks.sheets
+        )
         for item in self.files.hidden:
             self.hidden.append(Hidden(item, "lines=1", item.shown))
         for item in self.workbooks.hidden:
@@ -349,6 +355,11 @@ class ApiLeakWorld:
         return Run(who).over(self.main, self.disabled, self.outside)
 
 
+_PARTS: Final = (
+    "SELECT p.part_hash FROM extraction_parts p "
+    "JOIN revision_extractions l ON l.extraction_id = p.extraction_id "
+    "JOIN asset_revisions r ON r.id = l.revision_id WHERE r.asset_id = ANY(%s)"
+)
 _IDS: Final = (
     "SELECT id FROM asset_revisions WHERE asset_id = ANY(%s)",
     "SELECT content_hash::text FROM asset_revisions "
@@ -360,6 +371,7 @@ _IDS: Final = (
     "SELECT l.extraction_id FROM revision_extractions l "
     "JOIN asset_revisions r ON r.id = l.revision_id "
     "WHERE r.asset_id = ANY(%s) AND l.extraction_id IS NOT NULL",
+    _PARTS,
     "SELECT id FROM relationship_evidence WHERE evidence_asset_id = ANY(%s)",
     "SELECT id FROM relationships WHERE subject_asset_id = ANY(%s)",
 )
