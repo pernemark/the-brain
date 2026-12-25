@@ -16,7 +16,7 @@ import argparse
 import asyncio
 import contextlib
 import sys
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from pydantic import ValidationError
@@ -24,6 +24,7 @@ from pydantic import ValidationError
 from brain.config import Settings
 from brain.core import db, job_types
 from brain.core import log as core_log
+from brain.core.content_store import ContentStore
 from brain.core.embeddings import Embedder
 from brain.core.engine_env import Env
 from brain.core.http_embedder import HttpEmbedder
@@ -111,28 +112,42 @@ class Parts:
     client: OpenSearchClient
 
 
+_Built = tuple[db.Database, ContentStore, HttpEmbedder | None, OpenSearchClient]
+
+
+def _built(settings: Settings, pool: int) -> _Built:
+    """Reads the secret files; nothing is connected yet."""
+    least = min(settings.database_pool_min, pool)
+    database = db.Database(
+        settings.model_copy(update={"database_pool_max": pool, "database_pool_min": least})
+    )
+    embedder = None if settings.embeddings_endpoint is None else HttpEmbedder(settings)
+    store = S3ContentStore(settings, database.connection)
+    return database, store, embedder, OpenSearchClient(settings)
+
+
+async def _here(build: Callable[[], _Built]) -> _Built:
+    return build()
+
+
 @contextlib.asynccontextmanager
-async def opened(settings: Settings, pool: int) -> AsyncIterator[Parts]:
-    """The parts, with a pool of their own of at most ``pool`` connections; closed at the end."""
+async def opened(
+    settings: Settings,
+    pool: int,
+    *,
+    build: Callable[[Callable[[], _Built]], Awaitable[_Built]] = _here,
+) -> AsyncIterator[Parts]:
+    """The parts, with a pool of their own of at most ``pool`` connections; closed at the end.
+    ``build`` runs what reads the secret files: a process that does other work too has it done
+    beside its event loop."""
     async with contextlib.AsyncExitStack() as resources:
-        least = min(settings.database_pool_min, pool)
-        database = db.Database(
-            settings.model_copy(update={"database_pool_max": pool, "database_pool_min": least})
-        )
-        await database.open()
-        resources.push_async_callback(database.close)
-        env = Env(
-            settings,
-            database.connection,
-            S3ContentStore(settings, database.connection),
-            job_types.utc_now,
-        )
-        embedder = None
-        if settings.embeddings_endpoint is not None:
-            embedder = HttpEmbedder(settings)
-            resources.push_async_callback(embedder.aclose)
-        client = OpenSearchClient(settings)
+        database, store, embedder, client = await build(lambda: _built(settings, pool))
         resources.push_async_callback(client.aclose)
+        if embedder is not None:
+            resources.push_async_callback(embedder.aclose)
+        resources.push_async_callback(database.close)
+        await database.open()
+        env = Env(settings, database.connection, store, job_types.utc_now)
         yield Parts(env, embedder, client)
 
 

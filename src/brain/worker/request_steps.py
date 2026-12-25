@@ -6,7 +6,9 @@ commands of the same names.
 at them again and writes how they end. Nothing here uses the engine's pool: each transaction has a
 connection of its own, and a check or a rebuild a pool of its own for as long as it works, which is
 built when it begins. So a deployment that cannot build one still starts, and a sync never waits
-for a rebuild's connection.
+for a rebuild's connection. Whatever reads a secret file is built in a thread of its own, one at a
+time (``brain.core.single_thread``), so a secrets volume that hangs holds this loop and not the
+worker; the loop's own limits end the wait.
 
 The worker does not know which names may operate the platform. It looks that the one in whose name
 something is done is an enabled identity.
@@ -18,6 +20,8 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field
 from typing import Any, Final
 
 import psycopg
@@ -31,6 +35,7 @@ from brain.core.operator_request_loop import CarryOut, RequestLoop
 from brain.core.operator_request_policy import WORKER
 from brain.core.operator_request_steps_policy import DONE, FAILED, Report, Steps
 from brain.core.operator_requests import Request
+from brain.core.single_thread import SingleThread
 from brain.search.search_errors import IndexBusy, RebuildBusy
 from brain.worker import rebuild_index, reindex
 
@@ -53,10 +58,19 @@ Outcome = tuple[str | None, Report | None]
 """The code of a step that failed, None for one that is done, and its report."""
 
 
+@dataclass(frozen=True)
+class Own:
+    """What the actions have: the settings, and the one thread that reads secret files."""
+
+    settings: Settings
+    files: SingleThread = field(default_factory=lambda: SingleThread("operator-request-secrets"))
+
+
 @contextlib.asynccontextmanager
-async def connected(settings: Settings) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
+async def connected(own: Own) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
     """A connection that is closed afterwards, and with it whatever lock its session has."""
-    conn = await psycopg.AsyncConnection.connect(**connection_kwargs(settings), autocommit=True)
+    settings = await own.files.run(lambda: connection_kwargs(own.settings))
+    conn = await psycopg.AsyncConnection.connect(**settings, autocommit=True)
     try:
         async with conn:
             yield conn
@@ -64,10 +78,10 @@ async def connected(settings: Settings) -> AsyncIterator[psycopg.AsyncConnection
         await conn.close()  # also when a cancellation cut the end of the block above
 
 
-async def _reindex(settings: Settings, request: Request, step: Mapping[str, Any]) -> Outcome:
+async def _reindex(own: Own, request: Request, step: Mapping[str, Any]) -> Outcome:
     """Done when the job is queued: it can take hours, and the queue has it from there."""
     assert request.source_id is not None  # the loop has looked
-    async with connected(settings) as conn:
+    async with connected(own) as conn:
         source = await sources.get(conn, request.source_id)
         if source is not None and source.removed_at is not None:
             return REMOVED, None
@@ -77,9 +91,13 @@ async def _reindex(settings: Settings, request: Request, step: Mapping[str, Any]
             return _REFUSED[str(refused)], None
 
 
-async def _check_index(settings: Settings, request: Request, step: Mapping[str, Any]) -> Outcome:
+def _opened(own: Own) -> AbstractAsyncContextManager[rebuild_index.Parts]:
+    return rebuild_index.opened(own.settings, rebuild_index.POOL_NEEDED, build=own.files.run)
+
+
+async def _check_index(own: Own, request: Request, step: Mapping[str, Any]) -> Outcome:
     """Done when it was looked at, whatever was found."""
-    async with rebuild_index.opened(settings, rebuild_index.POOL_NEEDED) as parts:
+    async with _opened(own) as parts:
         found = await rebuild_index.check(parts)
     return None, {
         "state": found.state,
@@ -90,8 +108,8 @@ async def _check_index(settings: Settings, request: Request, step: Mapping[str, 
     }
 
 
-async def _rebuild_index(settings: Settings, request: Request, step: Mapping[str, Any]) -> Outcome:
-    async with rebuild_index.opened(settings, rebuild_index.POOL_NEEDED) as parts:
+async def _rebuild_index(own: Own, request: Request, step: Mapping[str, Any]) -> Outcome:
+    async with _opened(own) as parts:
         made = await rebuild_index.rebuild(
             parts, lock_wait=step["lock_wait_seconds"], grace=step["grace_seconds"]
         )
@@ -105,7 +123,7 @@ async def _rebuild_index(settings: Settings, request: Request, step: Mapping[str
     }
 
 
-Action = Callable[[Settings, Request, Mapping[str, Any]], Awaitable[Outcome]]
+Action = Callable[[Own, Request, Mapping[str, Any]], Awaitable[Outcome]]
 ACTIONS: Final[Mapping[str, Action]] = {
     "reindex": _reindex,
     "check_index": _check_index,
@@ -113,13 +131,13 @@ ACTIONS: Final[Mapping[str, Action]] = {
 }
 
 
-def carrying_out(settings: Settings) -> CarryOut:
+def carrying_out(own: Own) -> CarryOut:
     """The steps in order; the first that fails ends the request."""
 
     async def carry_out(request: Request, ended: Steps) -> str | None:
         for step in request.steps:
             try:
-                code, report = await ACTIONS[step["action"]](settings, request, step)
+                code, report = await ACTIONS[step["action"]](own, request, step)
             except (IndexBusy, RebuildBusy):
                 code, report = BUSY, None
             ended(DONE if code is None else FAILED, code, report)
@@ -143,14 +161,16 @@ async def run(
     """Carry out what is asked of the worker until ``stop`` is set, which cancels it. It has
     :data:`STOP_SECONDS` then. An error of the loop does not come out. Tests give ``carry_out``."""
 
+    own = Own(settings)
+
     async def may_act(name: str) -> bool:
-        async with connected(settings) as conn:
+        async with connected(own) as conn:
             return await service_identities.is_enabled(conn, name)
 
     loop = RequestLoop(
         WORKER,
-        connect=lambda: connected(settings),
-        carry_out=carry_out or carrying_out(settings),
+        connect=lambda: connected(own),
+        carry_out=carry_out or carrying_out(own),
         may_act=may_act,
         stop=stop,
     )

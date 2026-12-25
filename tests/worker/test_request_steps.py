@@ -16,6 +16,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from brain.config import Settings
 from brain.core.operator_request_policy import ACTIONS, WORKER
 from brain.search import index_job, index_locks, index_rebuild, reindex_job
 from brain.search.opensearch_client import OpenSearchClient
@@ -259,18 +260,21 @@ async def test_a_rebuild_whose_catch_up_fails_is_incomplete(
 
 
 @pytest.mark.parametrize("where", ["before", "after"])
-async def test_a_cancelled_rebuild_leaves_no_lock_and_no_connection(
+async def test_a_cancelled_rebuild_leaves_nothing_that_refuses_the_next(
     site: Site, monkeypatch: pytest.MonkeyPatch, where: str
 ) -> None:
-    """The lease is over while it works. The worker goes on, so nothing may stay behind in it."""
-    await site.indexed_source()
+    """The lease is over while it works. The worker goes on, so no lock and no connection may stay
+    behind in it, and the next rebuild is carried out by the same process."""
+    source = await site.indexed_source()
     held = asyncio.Event()
-    monkeypatch.setattr(
-        rebuild_index,
-        "OpenSearchClient",
-        lambda settings: OpenSearchClient(settings, Holding(where, held.set)),
-    )
+
+    def client(settings: Settings) -> OpenSearchClient:
+        """The first rebuild is held, and no other."""
+        return OpenSearchClient(settings, None if held.is_set() else Holding(where, held.set))
+
+    monkeypatch.setattr(rebuild_index, "OpenSearchClient", client)
     monkeypatch.setattr("brain.core.operator_request_loop.EXTEND_SECONDS", 0.05)
+    monkeypatch.setattr("brain.core.operator_request_loop.EVERY_SECONDS", 0.05)
     number = await site.ask(REBUILD)
     async with site.loop():
         await asyncio.wait_for(held.wait(), 60)
@@ -286,6 +290,8 @@ async def test_a_cancelled_rebuild_leaves_no_lock_and_no_connection(
         async with asyncio.timeout(30):
             while await site.world.rows(others + own) != [(0,)]:
                 await asyncio.sleep(0.02)
+        assert (await site.ended(await site.ask(REBUILD))).state == "done"
+        assert (await site.ended(await site.ask(REINDEX, source))).state == "done"
 
 
 async def test_a_connection_goes_with_its_lock_also_when_its_end_is_cut(site: Site) -> None:
@@ -293,7 +299,7 @@ async def test_a_connection_goes_with_its_lock_also_when_its_end_is_cut(site: Si
     inside = asyncio.Event()
 
     async def work() -> None:
-        async with request_steps.connected(site.settings()) as conn:
+        async with request_steps.connected(request_steps.Own(site.settings())) as conn:
             await conn.execute("SELECT pg_advisory_lock(7)")
             real = psycopg.AsyncConnection.rollback
 

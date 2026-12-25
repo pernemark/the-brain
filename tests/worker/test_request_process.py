@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import functools
 import signal
+import threading
 from collections.abc import AsyncIterator, Iterator
 from contextvars import ContextVar
 from pathlib import Path
@@ -307,6 +308,40 @@ async def test_a_sync_runs_to_its_end_during_a_rebuild(
     assert own.taken
     assert all(own.taken)
     assert 4 < most <= 4 + 4
+
+
+@pytest.mark.parametrize("what", ["the loop", "a rebuild"])
+async def test_a_secrets_volume_that_hangs_holds_no_sync(
+    site: Site, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """The files are read beside the event loop (as M12-66 has it for a source's credentials)."""
+    reached, answers = threading.Event(), threading.Event()
+
+    def hanging(real: Any) -> Any:
+        def read(settings: Settings) -> Any:
+            reached.set()
+            answers.wait(BOUND)  # bounded: on the event loop it would hold the test
+            return real(settings)
+
+        return read
+
+    name = f"we{uuid4().hex[:8]}"
+    connector = connector_of(name)
+    if what == "the loop":
+        monkeypatch.setattr(request_steps, "connection_kwargs", hanging(db.connection_kwargs))
+    else:
+        monkeypatch.setattr(rebuild_index, "OpenSearchClient", hanging(OpenSearchClient))
+    number = await site.ask(REBUILD)
+    try:
+        async with composed(site.settings(), connectors=(connector,)):
+            assert await asyncio.to_thread(reached.wait, BOUND)
+            await synced(site.url, name)
+            assert not answers.is_set()
+        # And it stopped, with the file still not read.
+        state = "queued" if what == "the loop" else "running"
+        assert (await site.get(number)).state == state
+    finally:
+        answers.set()
 
 
 async def test_an_ordinary_stop_lets_the_job_finish(site: Site) -> None:
