@@ -16,13 +16,15 @@ import argparse
 import asyncio
 import contextlib
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from dataclasses import dataclass
 
 from pydantic import ValidationError
 
 from brain.config import Settings
 from brain.core import db, job_types
 from brain.core import log as core_log
+from brain.core.embeddings import Embedder
 from brain.core.engine_env import Env
 from brain.core.http_embedder import HttpEmbedder
 from brain.core.s3_content_store import S3ContentStore
@@ -32,7 +34,7 @@ from brain.search.search_errors import IndexBusy, RebuildBusy
 from brain.worker.command_output import say, settings_error
 
 OK, FAILED, USAGE, BUSY, NOT_OK = 0, 1, 2, 3, 4
-# The command's own connection, an index job's and the content store's.
+# Its own connection, an index job's and the content store's.
 POOL_NEEDED = 3
 DEFAULT_LOCK_WAIT = 600
 MAX_LOCK_WAIT = 86_400
@@ -100,10 +102,23 @@ def _checked_line(report: index_rebuild.CheckReport) -> str:
     return f"not ok {report.state}: {detail}"
 
 
-async def _run(settings: Settings, arguments: argparse.Namespace) -> int:
-    pool = max(settings.database_pool_max, POOL_NEEDED)
+@dataclass(frozen=True)
+class Parts:
+    """What a rebuild and a check work with."""
+
+    env: Env
+    embedder: Embedder | None
+    client: OpenSearchClient
+
+
+@contextlib.asynccontextmanager
+async def opened(settings: Settings, pool: int) -> AsyncIterator[Parts]:
+    """The parts, with a pool of their own of at most ``pool`` connections; closed at the end."""
     async with contextlib.AsyncExitStack() as resources:
-        database = db.Database(settings.model_copy(update={"database_pool_max": pool}))
+        least = min(settings.database_pool_min, pool)
+        database = db.Database(
+            settings.model_copy(update={"database_pool_max": pool, "database_pool_min": least})
+        )
         await database.open()
         resources.push_async_callback(database.close)
         env = Env(
@@ -118,17 +133,32 @@ async def _run(settings: Settings, arguments: argparse.Namespace) -> int:
             resources.push_async_callback(embedder.aclose)
         client = OpenSearchClient(settings)
         resources.push_async_callback(client.aclose)
+        yield Parts(env, embedder, client)
+
+
+async def check(parts: Parts) -> index_rebuild.CheckReport:
+    return await index_rebuild.check(parts.env, parts.embedder, parts.client)
+
+
+async def rebuild(
+    parts: Parts, *, lock_wait: float, grace: float | None
+) -> index_rebuild.RebuildReport:
+    """``grace`` None: four search time-outs."""
+    if grace is None:
+        grace = SEARCH_REQUESTS * parts.env.settings.search_timeout_seconds
+    return await index_rebuild.rebuild(
+        parts.env, parts.embedder, parts.client, lock_wait=lock_wait, grace=grace
+    )
+
+
+async def _run(settings: Settings, arguments: argparse.Namespace) -> int:
+    async with opened(settings, max(settings.database_pool_max, POOL_NEEDED)) as parts:
         if arguments.command == "check":
-            checked = await index_rebuild.check(env, embedder, client)
+            checked = await check(parts)
             print(_checked_line(checked))
             return OK if checked.state == index_rebuild.OK else NOT_OK
-        grace = arguments.grace_seconds
-        report = await index_rebuild.rebuild(
-            env,
-            embedder,
-            client,
-            lock_wait=arguments.lock_wait_seconds,
-            grace=SEARCH_REQUESTS * settings.search_timeout_seconds if grace is None else grace,
+        report = await rebuild(
+            parts, lock_wait=arguments.lock_wait_seconds, grace=arguments.grace_seconds
         )
         print(_rebuilt_line(report))
         if report.catch_up_failed:
