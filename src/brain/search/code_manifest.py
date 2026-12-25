@@ -231,7 +231,8 @@ async def first_files(
     """The snapshots kept of the repositories of ``sources``, the two of one repository one after
     the other, each with the asset of its first file by path, or ``None`` when it has at most
     ``small`` files. A larger one that lost every row is left out. One statement, always sent."""
-    cursor = await conn.execute(_FIRST.encode(), (small, list(sources)), prepare=False)
+    asked = (small, list(sources))
+    cursor = await conn.execute(_FIRST.encode(), asked, prepare=False, binary=True)
     return {
         SnapshotKey(source_id, repo_key, snapshot): first
         for source_id, repo_key, snapshot, files, first in await cursor.fetchall()
@@ -254,7 +255,7 @@ async def complete(conn: Conn, keys: Sequence[SnapshotKey]) -> dict[SnapshotKey,
     ids: dict[UUID, UUID] = {}
     for first in range(0, max(len(keys), 1), MAX_SNAPSHOTS):
         piece = keys[first : first + MAX_SNAPSHOTS]
-        cursor = await conn.execute(_ARCHIVED.encode(), _columns(piece), prepare=False)
+        cursor = await conn.execute(_ARCHIVED.encode(), _columns(piece), prepare=False, binary=True)
         async for place, files, paths, assets in cursor:
             named = set(paths)
             if len(paths) != files or any(items.name_of(path) is None for path in named - checked):
