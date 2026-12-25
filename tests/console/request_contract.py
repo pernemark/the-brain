@@ -366,6 +366,7 @@ DETAIL: dict[str, Check] = {
     "settings_digest": _or_null(filled),
     "confirmable": flag,
     "why_not": _or_null(_one_of(WHY_NOT)),
+    "asker_off": flag,
     "credentials": console.array,
     "source_detail": _or_null(obj),
     "proposed": _or_null(obj),
@@ -579,6 +580,8 @@ def _confirmable(detail: dict[str, Any]) -> list[str]:
         found.append("confirmable is true for a request that does not wait")
     if not confirmable and (why_not == "state") == (state == "waiting"):
         found.append("why_not is state for a request that waits, or another for one that does not")
+    if state == "waiting" and detail["asker_off"] != (why_not == "asker_off"):
+        found.append("asker_off and why_not do not go together for a request that waits")
     return found
 
 
