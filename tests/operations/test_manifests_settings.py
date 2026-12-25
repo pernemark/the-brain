@@ -58,7 +58,10 @@ def test_the_example_values_of_each_process_are_valid(
                 assert settings.tika_endpoint
                 assert settings.zoekt_url
                 assert settings.zoekt_spool_dir
-            if component in ("console", "metrics", "operator"):
+            # The operator MCP server is the console's; the metrics listener has none (M13-23).
+            if component in ("console", "operator"):
+                assert settings.operator_identities == ["operator", "operator-mcp"]
+            if component == "metrics":
                 assert settings.operator_identities == ["operator"]
             if component in ("console", "metrics"):
                 assert settings.operator_http_host == "0.0.0.0"  # reachable through the service
