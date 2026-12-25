@@ -483,13 +483,10 @@ def _credentials(detail: dict[str, Any]) -> list[str]:
             found.append(f"{where}: a file of the deployment has no field and nothing stored")
         if each["asked"] != (each["field"] is not None and each["field"] in fields):
             found.append(f"{where}.asked does not fit the steps")
-    names = [each["name"] for each in credentials]
-    if names != sorted(set(names)) or len(names) > MAX_NAMES:
-        found.append("credentials are not at most 64 names in order")
-    if detail["source_detail"] is not None and not found:
-        settings = detail["source_detail"].get("settings")
-        if names != sorted(_names(settings))[:MAX_NAMES]:
-            found.append("credentials are not the names of the settings")
+    # By name, at most 64: the names of the settings, which are there when credentials are.
+    settings = detail["source_detail"]["settings"]
+    if [each["name"] for each in credentials] != sorted(_names(settings))[:MAX_NAMES]:
+        found.append("credentials are not the names of the settings, by name")
     return found
 
 

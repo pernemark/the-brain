@@ -444,6 +444,7 @@ def _waiting(**change: Any) -> dict[str, Any]:
         _waiting(source=None),
         _waiting(actions=["enable", "test"]),
         _waiting(actions=["approve"]),
+        _waiting(source={**example("waiting")["body"]["request"]["source"], "name": "other"}),
     ],
 )
 def test_a_detail_that_does_not_fit_its_state_is_refused(value: dict[str, Any]) -> None:
@@ -538,6 +539,7 @@ def _result(outcome: str, code: str | None, report: Any, action: int = 2) -> dic
 
 
 def test_the_result_of_each_step() -> None:
+    steps = example("done")["body"]["request"]["result"]["steps"]
     report = example("done")["body"]["request"]["result"]["steps"][2]["report"]
     failed = {**report, "passed": False}
     for good in [
@@ -563,6 +565,10 @@ def test_the_result_of_each_step() -> None:
         _result("done", None, report, action=0),
         _result("done", None, {**report, "extra": 1}),
         _done(result={"steps": example("done")["body"]["request"]["result"]["steps"][:3]}),
+        # A request that is done has every step done.
+        _done(
+            result={"steps": [{**each, "outcome": "not_started", "report": None} for each in steps]}
+        ),
     ]:
         assert found(bad) != []
 
@@ -581,6 +587,26 @@ def test_a_stored_request_of_an_unknown_shape_is_shown() -> None:
     other["body"]["request"]["failed_code"] = "busy"
     assert found(other) != []
     value["body"]["request"]["result"] = {"steps": []}
+    assert found(value) != []
+
+
+def test_credentials_are_at_most_64_by_name() -> None:
+    value = example("waiting")
+    detail = value["body"]["request"]["source_detail"]
+    credential = value["body"]["request"]["credentials"][0]
+    fields = [f"f{n:02}" for n in range(65)]
+    detail["settings"] = {f"{field}_ref": f"console:{field}" for field in fields}
+    detail["references"] = [{"name": f"console:{field}", "stored": False} for field in fields]
+    detail["review"]["credentials_more"] = 1
+    value["body"]["request"]["credentials"] = [
+        {**credential, "name": f"console:{field}", "field": field, "asked": False}
+        for field in fields[:64]
+    ]
+    value["body"]["request"]["steps"][0]["fields"] = ["other"]
+    assert found(value) == []
+    value["body"]["request"]["credentials"].append(
+        {**credential, "name": "console:f64", "field": "f64", "asked": False}
+    )
     assert found(value) != []
 
 
