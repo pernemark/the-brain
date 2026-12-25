@@ -19,8 +19,9 @@ import psycopg
 import pytest
 
 from brain.config import Settings
-from brain.core import db
+from brain.core import db, operator_request_process
 from brain.core.operator_request_policy import ACTIONS, WORKER
+from brain.core.operator_request_process import Own
 from brain.search import index_job, index_locks, index_rebuild, reindex_job
 from brain.search.opensearch_client import OpenSearchClient
 from brain.worker import rebuild_index, request_steps
@@ -445,7 +446,7 @@ async def test_a_connection_goes_with_its_lock_also_when_its_end_is_cut(site: Si
     inside = asyncio.Event()
 
     async def work() -> None:
-        async with request_steps.connected(request_steps.Own(site.settings())) as conn:
+        async with operator_request_process.connected(Own(site.settings())) as conn:
             await conn.execute("SELECT pg_advisory_lock(7)")
             real = psycopg.AsyncConnection.rollback
 

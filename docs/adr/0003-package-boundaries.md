@@ -146,6 +146,10 @@ Who carries the requests out (`docs/work/M13-21.md` decisions 1 and 5). `operato
 
 `restored-requests`: a database that was restored has the queue of its day, and whoever takes requests would carry them out before anybody has looked. So while a module under `src/brain` takes one (`take` or `start` of `brain.core.operator_requests`), that module has `abandon_queued`, which empties the queue. That the guides say when to run it is held by a test of the guides, not by this rule.
 
+### 2026-12-25 (M13-22)
+
+What the worker and the request runner have around the loop (`docs/work/M13-22.md`, amendment, point 1). `operator-requests` gets one module more, `brain.core.operator_request_process`: the connection for one transaction, the thread that reads secret files, and the end of the loop with its bound. It is reached as the others of the rule are, by `brain.operations`, `brain.worker` and `brain.testing` alone, so `brain.operations` need not import `brain.worker` for it.
+
 ### 2026-12-24 (M13-15)
 
 The operator MCP server (`docs/work/M13-15.md` decision 10) is a facade over the operator app inside the console's process, in the modules `brain/operations/mcp_*.py`. `mcp-sdk`: they and `brain.mcp` import the MCP SDK, and nobody else, `brain.operations.app` included. `mcp-client` holds for them as for `brain.mcp`: they open no connection, use of the SDK only `mcp.server` and `mcp.types`, and import no `uvicorn`, since the process that serves them is `brain.worker.console`. `brain.operations` still imports nothing from `brain.mcp`: what the two servers share is in `brain.core.asgi_call` and `brain.core.asgi_edge`.

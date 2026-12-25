@@ -30,6 +30,7 @@ from tests.core.operator_request_support import put
 from tests.operations.onboard_support import DeskConnector, toml
 from tests.operations.purge_support import CANARY, bucket_of_its_own, purge_world
 from tests.operations.role_work import Place, Work, object_store
+from tests.operations.runner_support import BUCKET, CHECK, PURGE, Site, repair
 from tests.operations.unconfirmed_support import insert
 from tests.search.code_support import SPOOL_DIR, CodeWorld
 from tests.search.support import World
@@ -204,7 +205,7 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
 @asynccontextmanager
 async def purge_work(place: Place) -> AsyncIterator[Work]:
     """The purge of a deleted item, a retired collection and a removed source from every store, its
-    record, and the bucket check."""
+    record, and the bucket check; then what an operator asks of the request runner (M13-22)."""
     spool = services.require(SPOOL_DIR)
     code_directory = place.tmp / "code"
     code_directory.mkdir()
@@ -273,6 +274,18 @@ async def purge_work(place: Place) -> AsyncIterator[Work]:
             ledger = "SELECT content_hash FROM content_objects WHERE content_hash = ANY(%s)"
             wanted = [hashlib.sha256(each).hexdigest() for each in (stray, stray + b"lost")]
             assert await world.rows(ledger, wanted) == [(wanted[0],)]
+            await requested()
+
+        async def requested() -> None:
+            """Each action, and one that is refused."""
+            site = Site(place.url, place.as_role(Role.PURGE), secrets, fields)
+            await site.identities()
+            await site.counted()
+            (refused,) = await site.carried(await site.ask(PURGE, needs_person=False))
+            assert refused.failed_code == "not_confirmed"
+            asked = [await site.ask(step) for step in (PURGE, CHECK, repair(), BUCKET)]
+            for found in await site.carried(*asked):
+                assert found.state == "done", found.result
 
         try:
             with process_environment(fields):
