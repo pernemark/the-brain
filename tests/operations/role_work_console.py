@@ -13,7 +13,7 @@ import psycopg
 from brain.core.connector_api import Source
 from brain.operations.database_grants_policy import Role
 from tests.operations.console_support import add, approve
-from tests.operations.console_write_support import ENTERED, Bench, make_bench
+from tests.operations.console_write_support import ENTERED, Bench, make_bench, shown
 from tests.operations.fact_support import ROUTES, Catalog
 from tests.operations.role_work import Place, Work, scraped, seed_metrics
 from tests.operations.support import OPERATOR, CountingConnections, Harness, operator
@@ -78,9 +78,9 @@ async def unconfirmed(bench: Bench) -> None:
         assert detail["unconfirmed"] is True
         assert str(other) in str(detail["review"]["credentials"])
         if act == "test":
-            await bench.post(detail, "test")
+            await bench.ok("POST", f"/{detail['id']}/test", shown(detail))
         else:
-            await bench.edited(detail, {**config, "page": "2"})
+            await bench.edited(detail, {**config, "page": "2"}, unconfirmed_shown=True)
         assert (await bench.detail(source))["unconfirmed"] is False
 
 

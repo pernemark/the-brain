@@ -71,8 +71,8 @@ def test_a_new_source_with_one_credential(
             "reconcile_schedule": None,
             "settings": WIKI,
         },
-        {"expected_digest": digest, "value": "s3cret"},
-        {"expected_digest": digest, "references": ["console:token"]},
+        {"expected_digest": digest, "unconfirmed_shown": False, "value": "s3cret"},
+        {"expected_digest": digest, "unconfirmed_shown": False, "references": ["console:token"]},
     ]
     # The page is now the edit form of the source, and goes on.
     assert page.js("location.hash") == f"#/sources/{row.id}/edit"
@@ -132,7 +132,9 @@ def test_editing_only_what_changed(
     assert operator.main_button() == "Save and approve credential"
     press(operator)
     assert operator.write_lines() == [TOKEN]
-    assert bodies(operator) == [{"expected_digest": digest, "value": "rotated"}]
+    assert bodies(operator) == [
+        {"expected_digest": digest, "unconfirmed_shown": False, "value": "rotated"}
+    ]
     assert operator.main_button() == "Test connection"
     press(operator)
     page.wait_text("Test passed")
@@ -145,6 +147,7 @@ def test_editing_only_what_changed(
     assert operator.write_lines() == [UPDATE, APPROVE]
     assert bodies(operator)[0] == {
         "expected_digest": digest,
+        "unconfirmed_shown": False,
         "schedule": "*/20 * * * *",
         "reconcile_schedule": "0 2 * * *",
         "settings": row.settings,

@@ -267,6 +267,7 @@ async def test_without_exactly_a_digest_nothing_is_done(
 ) -> None:
     source = await make(bench, True)
     path = f"/{source['id']}/{action}"
+    others: list[object] = [None, 0, 1, "true", []]
     for body in (
         {},
         {**seen(source), "other": 1},
@@ -274,6 +275,7 @@ async def test_without_exactly_a_digest_nothing_is_done(
         {"expected_digest": None},
         {"expected_digest": 7},
         {"expected_digest": [source["settings_digest"]]},
+        *({**seen(source), "unconfirmed_shown": wrong} for wrong in others),
     ):
         assert await bench.refused("POST", path, body) == (422, "invalid", None), body
     for text in ("", source["settings_digest"].upper(), source["settings_digest"] + " "):

@@ -107,14 +107,16 @@ class Spool:
 
     def pending(self, source_id: UUID) -> dict[str, frozenset[str]]:
         """By mirror key, the requests seen for the source's repositories that have one:
-        ``<snapshot>.tar`` or ``delete``. Drafts a crashed job of this source left behind are
-        deleted."""
+        ``<snapshot>.tar`` or ``delete``. Drafts an earlier holder of this source left behind are
+        deleted before the requests are listed: a holder that lost its lock has then either
+        renamed its draft, and the request is seen, or finds no draft to rename."""
         found: dict[str, frozenset[str]] = {}
         with _guarded():
             for entry in os.listdir(self._directory):
                 if entry.startswith(f".brain-{source_id}-r") and entry.endswith(".tmp"):
                     with contextlib.suppress(FileNotFoundError):
                         os.unlink(self._directory / entry)
+            for entry in os.listdir(self._directory):
                 request = _REQUEST.fullmatch(entry)
                 parsed = None if request is None else query.parse_name(request[1])
                 if request is not None and parsed is not None and parsed[0] == source_id:

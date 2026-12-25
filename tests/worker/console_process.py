@@ -258,9 +258,11 @@ class ConsoleProcess:
 
 
 @contextlib.contextmanager
-def started(site: Site, *faults: str, wait: bool = True) -> Iterator[ConsoleProcess]:
+def started(
+    site: Site, *faults: str, wait: bool = True, kind: str = TYPE
+) -> Iterator[ConsoleProcess]:
     """The process, listening unless told otherwise; killed at the end."""
-    process = ConsoleProcess(site, *faults)
+    process = ConsoleProcess(site, *faults, kind=kind)
     try:
         yield process.listening() if wait else process
         process.clean()

@@ -2,7 +2,8 @@
 and 5). Pure, no I/O. The contract is ``docs/work/M13-9.md`` decisions 23 and 24.
 
 :func:`parse` gives the values of exactly the keys of the contract, each of the right JSON type, or
-raises ``Refused``. What a value means (a name, a schedule, a setting) is judged later, by the
+raises ``Refused``. :data:`SHOWN` alone may be left out, by a page that is older than its server,
+and is then false. What a value means (a name, a schedule, a setting) is judged later, by the
 catalog and onboarding. A credential is a ``Secret`` from here on.
 
 :func:`refusal` is the one place where a refusal gets its status, field and text. No text repeats
@@ -79,6 +80,9 @@ _TEXTS: Final[Mapping[str, str]] = MappingProxyType(
 _SETTINGS: Final = "settings"
 REFERENCES: Final = "references"
 _DIGEST: Final = "expected_digest"
+# The page showed this person, for exactly this digest, that nobody has confirmed the settings
+# (``docs/work/M13-31.md`` decision 3).
+SHOWN: Final = "unconfirmed_shown"
 VALUE: Final = "value"
 _FIELDS: Final = frozenset(
     {"name", "connector_type", "schedule", "reconcile_schedule", _SETTINGS, VALUE, REFERENCES}
@@ -127,8 +131,14 @@ def parse(action: str, raw: bytes) -> dict[str, Any]:
     found = _loaded(raw)
     if type(found) is not dict:
         _refuse("The request is not a JSON object in UTF-8 with each key once.")
-    if found.keys() != _KEYS.get(action, frozenset()):
+    wanted = _KEYS.get(action, frozenset())
+    if _DIGEST in wanted:  # each request that confirms the settings
+        found.setdefault(SHOWN, False)
+        wanted |= {SHOWN}
+    if found.keys() != wanted:
         _refuse("The request does not have exactly the keys of this action.")
+    if SHOWN in found and type(found[SHOWN]) is not bool:
+        _refuse(f"`{SHOWN}` must be true or false")
     if _DIGEST in found and type(found[_DIGEST]) is not str:
         _refuse(f"`{_DIGEST}` must be text")
     for key in _TEXT_KEYS:
