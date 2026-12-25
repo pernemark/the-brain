@@ -280,6 +280,18 @@ async def test_a_page_held_again_by_the_replay_makes_no_room(
         assert (then.items, then.deleted) == (items, set())
 
 
+@pytest.mark.parametrize(("room", "items"), [(0, set()), (cost("/to"), {"/to"})])
+async def test_an_address_gone_for_long_that_still_redirects(
+    room: int, items: set[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The replay cannot tell it from a page that went in the steps before the checkpoint: what it
+    keeps for the target comes out of what is left, so the source does not grow by it."""
+    w = full(monkeypatch, moving(), ["/"], room=room)
+    w.view.delete(f"{SITE}/ol")
+    then = await by_changes(w, start="web1:1:2")
+    assert (then.items, then.deleted) == (items, set())
+
+
 async def test_a_replay_of_an_ordinary_source_looks_nothing_up(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

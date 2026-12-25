@@ -15,18 +15,13 @@ from brain.core.catalog import checkpoints
 from brain.core.catalog import known as known_reads
 
 from .crawl_support import Page, html, redirect, status, text
-from .full_support import area, bound, cost, left_out, new_area
-from .known_support import Engine, Start, path_of
+from .full_support import area, bound, cost, held, left_out, new_area
+from .known_support import Start, path_of
 
 pytestmark = pytest.mark.anyio
 
 
 PLAIN = {f"/n{n}": html(title=f"N{n}") for n in range(5)}
-
-
-async def held(e: Engine) -> set[str]:
-    """The live pages with a revision."""
-    return {path for path, page in (await e.assets()).items() if page["revision"] is not None}
 
 
 async def test_a_site_with_new_addresses_for_ever(

@@ -18,7 +18,7 @@ from brain.connectors.web.connector import WebConnector
 from brain.core import connector_api
 
 from .crawl_support import ROBOTS_OPEN, SITE, Page, Web, drain, html, web
-from .known_support import ChangingTransport, addressed, path_of
+from .known_support import ChangingTransport, Engine, addressed, path_of
 
 FULL = "web source is full"
 
@@ -108,3 +108,8 @@ def write(w: Web, seen: Seen) -> None:
     w.view.add(*addressed(dict.fromkeys(seen.items, Page())))
     for path in addressed(dict.fromkeys(seen.deleted, Page())):
         w.view.delete(path)
+
+
+async def held(e: Engine) -> set[str]:
+    """The live pages with a revision."""
+    return {path for path, page in (await e.assets()).items() if page["revision"] is not None}
