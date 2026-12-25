@@ -72,6 +72,14 @@ def test_the_console_process(roles: RoleSet, database: str, tmp_path: Path) -> N
             answer = process.send("POST", f"{API}/{source['id']}/{action}", sent)
             assert answer.status_code == code, (answer.text, process.shown())
         assert process.send("GET", "/metrics").status_code == 200
+        for path in (
+            *("/api/gaps", "/api/stalls", "/api/operator?name=operator"),
+            f"/api/collections?source={source['id']}",
+            f"/api/database-roles?prefix={roles.prefix}",
+        ):
+            answer = process.send("GET", path)
+            assert answer.status_code == 200, (path, answer.text, process.shown())
+        assert answer.json()["differences"] == []
         assert process.send("DELETE", f"{API}/{source['id']}").status_code == 200
         process.stop(signal.SIGTERM)
         assert process.ended()[0] == 0

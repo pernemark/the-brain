@@ -32,6 +32,7 @@ from tests.operations.console_support import (
     approve,
     build_console,
 )
+from tests.operations.fact_support import ROUTES
 from tests.operations.support import (
     OPERATOR,
     REQUEST_ID,
@@ -149,6 +150,7 @@ def test_the_routes_are_there_only_when_the_types_are_passed() -> None:
         assert {path: found.pop(path) for path in plain} == plain
         # One route per method: the last one listed is the one a dict of paths keeps.
         page = {"/", "/static/{name:operator_rest}"}  # M13-7
+        page |= set(ROUTES.values())  # M13-20: GET alone too
         assert set(found) == {LIST, f"{LIST}/{{source_id:operator_rest}}", *page}
         assert {path: found[path] for path in page} == {path: {"GET"} for path in page}
         served = sorted(
@@ -162,7 +164,7 @@ def test_the_routes_are_there_only_when_the_types_are_passed() -> None:
             (LIST, "POST"),
             *((rest, method) for method in ("DELETE", "GET", "POST", "PUT")),
         ]
-        assert len(app.routes) == 10
+        assert len(app.routes) == 16
 
 
 def test_the_caller_facing_app_has_no_console_route() -> None:

@@ -59,6 +59,13 @@ GRANTS_MODULES = (
     "database_role_reads",
     "database_roles",
 )
+# M13-20 decision 7: the console awaits the check that the command runs, and one module takes it
+# over: these names, imported from their module. Neither what gives rights nor the blocking check.
+ROLE_CHECK_MODULE = "brain.operations.role_check_read"
+ROLE_CHECK_NAMES = tuple(
+    f"brain.operations.database_roles.{name}"
+    for name in ("role_differences", "OldServer", "PREFIX", "printable")
+)
 # A table, a column, or a function with its argument types in brackets.
 BARE_NAME = re.compile(r"[a-z_]+(?:\([a-z_, \[\]]*\))?")
 PURE_SUFFIXES = ("_policy.py", "_calc.py")
@@ -526,7 +533,8 @@ def grants_queries(path: Path, shown: str, rule: str, word: str) -> list[Violati
 def check_database_grants(root: Path) -> list[Violation]:
     """The modules of the database roles (M12-36): the two files of the policy, which may name every
     table, import nothing that reaches a database, but the one the rows of the other, and the six
-    are imported by each other alone, so nobody takes a name from the rows to build a query."""
+    are imported by each other alone, so nobody takes a name from the rows to build a query. One
+    module more may import the four names of the check (M13-20)."""
     found: list[Violation] = []
     theirs = tuple(f"brain.operations.{name}" for name in GRANTS_MODULES)
     for path, shown, tree in modules(root):
@@ -538,13 +546,16 @@ def check_database_grants(root: Path) -> list[Violation]:
         rel = path.relative_to(root).parts
         if rel in GRANTS_POLICY:
             rows = () if rel == GRANTS_TABLES else (GRANTS_TABLES_MODULE,)
+            modules_of_it = (*GRANTS_IMPORTS, *rows)
             for ref in refs:
-                allowed = (*GRANTS_IMPORTS, *rows)
-                if ref.name is None or not any(under(ref.name, each) for each in allowed):
+                if ref.name is None or not any(under(ref.name, each) for each in modules_of_it):
                     add(ref.line, f"imports {ref.name}")
         if module_name(root, path) in theirs:
             continue
+        allowed = ROLE_CHECK_NAMES if module_name(root, path) == ROLE_CHECK_MODULE else ()
         for ref in refs:
+            if ref.name in allowed:
+                continue
             if ref.name is not None and any(under(ref.name, each) for each in theirs):
                 add(ref.line, f"imports {ref.name}")
         for node in ast.walk(tree):
@@ -1480,14 +1491,19 @@ def check_operator_token(root: Path) -> list[Violation]:
 
 
 # M13-4 decision 9: only the operator's path sees every source or removes one. M12-3 decision 4:
-# only it reads the unfiltered counts and reasons of a source.
+# only it reads the unfiltered counts and reasons of a source. M13-20 decision 1: and the name of
+# any source, and the extraction stalls of all.
 SOURCE_OVERVIEW_MODULES = (
     "brain.core.catalog.gap_counts",
+    "brain.core.catalog.source_names",
     "brain.core.catalog.source_overview",
     "brain.core.catalog.source_removal",
+    "brain.core.catalog.stall_list",
 )
 SOURCE_OVERVIEW_USERS = ("brain.operations", "brain.testing")
-SOURCE_OVERVIEW_NAMES = frozenset({"gap_counts", "source_overview", "source_removal"})
+SOURCE_OVERVIEW_NAMES = frozenset(
+    {"gap_counts", "source_names", "source_overview", "source_removal", "stall_list"}
+)
 # M12-50 decision 3: one function of the evidence module gives an unfiltered count. Only
 # ``gap_counts`` calls it, so ``brain.operations`` is not among its users.
 UNREADABLE_COUNT = "count_unreadable"
@@ -1496,8 +1512,8 @@ UNREADABLE_COUNT_USERS = ("brain.core.catalog.gap_counts", "brain.testing")
 
 
 def check_source_overview(root: Path) -> list[Violation]:
-    """``source_overview``, ``source_removal`` and ``gap_counts`` are reached only by
-    ``brain.operations``, ``brain.testing`` and, each, itself: nobody else imports one or a name in
+    """The modules of :data:`SOURCE_OVERVIEW_MODULES` are reached only by ``brain.operations``,
+    ``brain.testing`` and, each, itself: nobody else imports one or a name in
     it, reaches it through ``brain.core.catalog`` (a ``*`` import, the attribute or a string naming
     it), or has a dynamic import without a literal name. In the same forms,
     ``evidence.count_unreadable`` is reached only by ``gap_counts`` and ``brain.testing``."""
@@ -4884,6 +4900,8 @@ SOURCE_OVERVIEW_BAD = {
         ("source_overview", "overview", "SourceOverview"),
         ("source_removal", "remove", "remove, _LOCK"),
         ("gap_counts", "read", "SourceGaps"),
+        ("source_names", "name_of", "exists"),
+        ("stall_list", "stalls", "Stall"),
     )
     for form, source in SOURCE_SECRETS_BAD.items()
 }
@@ -4919,6 +4937,8 @@ def test_source_overview_rule_fails_on_a_connector_and_a_sibling(tmp_path: Path)
         "core/catalog/source_overview2.py": "from .source_overview import overview\n",
         "core/catalog/assets.py": "from .gap_counts import read\n",
         "core/catalog/gap_counts.py": "from .source_overview import overview\n",
+        "core/catalog/source_names.py": "from .source_overview import states\n",
+        "core/catalog/stall_list.py": "from .source_names import name_of\n",
         "operations_x/a.py": "from brain.core.catalog.source_removal import remove\n",
     }
     shown = {v.path for v in check_source_overview(build_tree(tmp_path, files))}
@@ -4931,6 +4951,8 @@ def test_source_overview_rule_allows_the_modules_the_operator_and_testing(tmp_pa
         "from brain.core.catalog.gap_counts import SourceGaps, read\n"
         "from brain.core.catalog.source_overview import overview, recent_runs\n"
         "from brain.core.catalog.source_removal import remove\n"
+        "from brain.core.catalog import source_names, stall_list\n"
+        "from brain.core.catalog.stall_list import stalls\n"
         "x = source_removal.remove\n"
         "y = gap_counts.read\n"
     )
@@ -7171,11 +7193,63 @@ GRANTS_REACHED = {
 
 @pytest.mark.parametrize("form", GRANTS_REACHED)
 @pytest.mark.parametrize("name", GRANTS_MODULES)
-@pytest.mark.parametrize("rel", ["operations/gaps.py", "api/app.py", "worker/main.py"])
+@pytest.mark.parametrize(
+    "rel", ["operations/gaps.py", "operations/fact_routes.py", "api/app.py", "worker/main.py"]
+)
 def test_nobody_else_reaches_the_rights(tmp_path: Path, rel: str, name: str, form: str) -> None:
     source = GRANTS_REACHED[form].format(name=name)
     found = check_database_grants(build_tree(tmp_path, {rel: source}))
     assert {violation.rule for violation in found} == {"database-grants"}
+
+
+ROLE_CHECK = "operations/role_check_read.py"
+ROLE_CHECK_REFUSED = {
+    "apply": "from brain.operations.database_roles import apply\n",
+    "execute": "from brain.operations.database_roles import execute\n",
+    "the blocking check": "from brain.operations.database_roles import check\n",
+    "one beside the four": "from .database_roles import PREFIX, apply as printable\n",
+    "everything": "from brain.operations.database_roles import *\n",
+    "the privileges": "from brain.operations.database_grants_policy import TABLES\n",
+    "the reads": "from brain.operations.database_role_reads import blocking\n",
+    "through the module": "import brain.operations\nx = brain.operations.database_roles.apply\n",
+    "a name of the check, by string": 'x = "brain.operations.database_roles"\n',
+}
+
+
+def test_one_module_takes_over_the_check_of_the_roles(tmp_path: Path) -> None:
+    names = ", ".join(name.rpartition(".")[2] for name in ROLE_CHECK_NAMES)
+    source = f"from brain.operations.database_roles import {names}\n"
+    allowed = build_tree(tmp_path, {ROLE_CHECK: source + "x = printable(PREFIX)\n"})
+    assert check_database_grants(allowed) == []
+
+
+@pytest.mark.parametrize("source", ROLE_CHECK_REFUSED.values(), ids=ROLE_CHECK_REFUSED)
+def test_it_takes_over_nothing_else(tmp_path: Path, source: str) -> None:
+    assert check_database_grants(build_tree(tmp_path, {ROLE_CHECK: source}))
+
+
+@pytest.mark.parametrize("form", GRANTS_REACHED)
+@pytest.mark.parametrize("name", GRANTS_MODULES)
+def test_it_reaches_no_module_of_the_roles(tmp_path: Path, name: str, form: str) -> None:
+    source = GRANTS_REACHED[form].format(name=name)
+    assert check_database_grants(build_tree(tmp_path, {ROLE_CHECK: source}))
+
+
+@pytest.mark.parametrize("name", [name.rpartition(".")[2] for name in ROLE_CHECK_NAMES])
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "operations/fact_routes.py",
+        "operations/sub/role_check_read.py",
+        "operations/role_check_read2.py",
+        "operations/mcp_server.py",
+        "worker/role_check_read.py",
+        "api/app.py",
+    ],
+)
+def test_no_other_module_takes_over_the_check(tmp_path: Path, rel: str, name: str) -> None:
+    source = f"from brain.operations.database_roles import {name}\n"
+    assert check_database_grants(build_tree(tmp_path, {rel: source}))
 
 
 def test_the_modules_of_the_rights_use_each_other(tmp_path: Path) -> None:

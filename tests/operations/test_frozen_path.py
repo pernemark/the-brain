@@ -23,7 +23,8 @@ from tests.api.frozen_support import timed
 from tests.api.read_support import CountingFactory, pool_settings
 from tests.operations.console_support import LIST, Console, add, build_console, directories
 from tests.operations.console_write_support import Bench, make_bench, seen
-from tests.operations.support import AConn, operator
+from tests.operations.fact_support import ROUTES, Catalog
+from tests.operations.support import OPERATOR, AConn, operator
 
 pytestmark = pytest.mark.anyio
 
@@ -87,10 +88,18 @@ async def test_a_scrape_a_read_and_a_write_end_within_their_budget(
 ) -> None:
     await operator(aconn)
     source: UUID = await add(aconn, "one")
+    await Catalog(aconn).collection(source, "A")
+    of_one = f"source={source}"
     cases = {
         "scrape, the ending waits": ("GET", "/metrics", b"ROLLBACK"),
         "read, a statement runs": ("GET", LIST, b"service_identities"),
         "write, the commit waits": ("POST", f"{LIST}/{source}/disable", b"COMMIT"),
+        "gaps": ("GET", ROUTES["list_gaps"], b"coverage_counts"),
+        "collections": ("GET", f"{ROUTES['list_collections']}?{of_one}", b"external_id"),
+        "a collection": ("GET", f"{ROUTES['get_collection']}?{of_one}&collection=A", b"retired_at"),
+        "an identity": ("GET", f"{ROUTES['get_operator']}?name={OPERATOR}", b"principals"),
+        "the roles": ("GET", ROUTES["check_database_roles"], b"pg_roles"),
+        "stalls": ("GET", ROUTES["list_stalls"], b"extraction_stalls"),
     }
     found = await asyncio.gather(
         *(_one(db_url, tmp_path / str(n), *case) for n, case in enumerate(cases.values()))

@@ -98,7 +98,7 @@ ignore = [
 ]
 
 # The other connectors without the web memory tests, five SMB files and four other files that `page`,
-# `oper` or `purge` run (about 400 s).
+# `oper` or `purge` run, and two files of the operator's facts (about 470 s).
 [[shard]]
 slug = "conn"
 paths = [
@@ -106,6 +106,9 @@ paths = [
   "tests/connectors/files",
   "tests/connectors/jira",
   "tests/connectors/web",
+  # Two files of `oper` (M13-20, about 70 s).
+  "tests/operations/test_fact_pages.py",
+  "tests/operations/test_fact_refused.py",
 ]
 ignore = [
   # Three SMB files that `office` runs (M12-43).
@@ -144,11 +147,11 @@ ignore = [
 ]
 
 # The search over every source type (M08-8), an SMB file of `conn`, the MCP server (M10-7), the leak
-# suite of the read API (M10-6) and the check of the database roles (M12-36), about 445 s. The rigs
-# of the first replace process-wide seams: only files that register no fake under a real connector
-# type may join it. The leak suite registers none. It imports the world of tests/search/leak but not
-# its tests, and sets the level of every logger itself, so the order against tests/api or
-# tests/search cannot matter to it.
+# suite of the read API (M10-6) and two files of the database roles (M12-36, M13-20), about 480 s.
+# The rigs of the first replace process-wide seams: only files that register no fake under a real
+# connector type may join it. The leak suite registers none. It imports the world of
+# tests/search/leak but not its tests, and sets the level of every logger itself, so the order
+# against tests/api or tests/search cannot matter to it.
 [[shard]]
 slug = "srcs"
 paths = [
@@ -156,6 +159,7 @@ paths = [
   "tests/connectors/files/test_smb_group_races.py",
   "tests/mcp",
   "tests/operations/test_database_roles_check.py",
+  "tests/operations/test_fact_roles.py",
   "tests/search/sources",
 ]
 ignore = ["tests/mcp/leak"]  # `page` runs it (M10-8)
@@ -263,7 +267,7 @@ paths = [
 ]
 
 # The console page tests, which drive a browser, relationships but one file, the leak suite of the
-# MCP server (M10-8, about 2 minutes) and two files of `conn`, about 450 s.
+# MCP server (M10-8, about 2 minutes), two files of `conn` and one of `oper`, about 480 s.
 [[shard]]
 slug = "page"
 paths = [
@@ -273,11 +277,14 @@ paths = [
   # Two files of `conn` (M12-65).
   "tests/connectors/files/test_smb_changes.py",
   "tests/connectors/jira/test_kit.py",
+  # A file of `oper` (M13-20, about 30 s).
+  "tests/operations/test_fact_same.py",
 ]
 ignore = ["tests/relationships/test_infer_pipeline.py"]  # `ghmore` runs it (M12-65)
 
-# The operator operations without the purge files, two files of the database roles and one of the gap
-# report, and three files of `conn` (about 490 s). A new file of operations lands here.
+# The operator operations without the purge files, two files of the database roles, one of the gap
+# report and four of the operator's facts, and three files of `conn` (about 510 s). A new file of
+# operations lands here.
 [[shard]]
 slug = "oper"
 paths = [
@@ -289,6 +296,10 @@ paths = [
   "tests/connectors/files/test_cost.py",
 ]
 ignore = [
+  "tests/operations/test_fact_pages.py",
+  "tests/operations/test_fact_refused.py",
+  "tests/operations/test_fact_roles.py",
+  "tests/operations/test_fact_same.py",
   "tests/operations/test_database_roles_check.py",
   "tests/operations/test_role_minimum.py",
   "tests/operations/test_gap_permissions.py",

@@ -437,9 +437,7 @@ async def test_the_cost_with_200_000_items(
         for name, number in sizes.items():
             conn: Any = Counting(reader)
             started = time.monotonic()
-            (found,) = await gaps.report(
-                conn, name, only_gaps=False, timeout_seconds=60, settings_named=None
-            )
+            (found,) = await gaps.report(conn, name, only_gaps=False, timeout_seconds=60)
             elapsed = time.monotonic() - started
             started = time.monotonic()
             await evidence.count_unreadable(reader, made[name])
