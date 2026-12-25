@@ -49,10 +49,9 @@ const fits = ({ credentials, source_detail: { review } }) => Array.isArray(revie
     && (each.field !== null) === (review.credentials[at].use === "own")
     && (each.field !== null) === (each.stored !== null));
 
-/** What the known steps of this action name. */
+/** What the steps of this action name. */
 const named = (steps, action, key) => steps
-  .filter((step) => step?.action === action && entryOf(step) !== undefined)
-  .flatMap((step) => step[key]);
+  .filter((step) => step?.action === action).flatMap((step) => step[key]);
 
 /** The credentials that a step names and the settings do not have, and an `asked` that is not what
  *  the steps say. A step that is not known already counts, and then `asked` says nothing. */

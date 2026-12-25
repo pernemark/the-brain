@@ -173,11 +173,8 @@ def around(page: Page, place: int) -> list[Image.Image]:
 def apart(some: list[Image.Image], others: list[Image.Image]) -> int:
     """The largest difference of a colour at one place, of 255 levels."""
     assert [each.size for each in some] == [each.size for each in others]
-    return max(
-        highest
-        for one, other in zip(some, others, strict=True)
-        for _, highest in ImageChops.difference(one, other).getextrema()
-    )
+    pairs = zip(some, others, strict=True)
+    return max(max(ImageChops.difference(one, other).tobytes()) for one, other in pairs)
 
 
 @pytest.mark.parametrize("width", [360, 1280])

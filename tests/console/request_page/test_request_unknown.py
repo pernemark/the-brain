@@ -230,6 +230,7 @@ def test_an_entry_of_the_review(reader: Reader, page: Page, fake: RequestConsole
         ({"addresses": []}, "The server names no address that the platform would read from."),
         ({"more": 2}, "There are more addresses than are shown."),
         ({"more": None}, "The server's answer about these settings could not be read."),
+        ({"access": None}, "The server's answer about these settings could not be read."),
     ]
     for changes, words in cases:
         row.shown = {}
