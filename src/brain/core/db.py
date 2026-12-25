@@ -88,7 +88,20 @@ def _server_options() -> str:
     """The server's values. ``options`` as an argument replaces ``PGOPTIONS``, so what a deployment
     gives there is put after them, where it wins."""
     ours = " ".join(f"-c {name}={value}" for name, value in SERVER_NOTICES.items())
-    return f"{ours} {os.environ.get('PGOPTIONS', '')}"
+    given = os.environ.get("PGOPTIONS", "")
+    if not _is_utf8(given):
+        # The driver's own error would hold the whole connection string, the password included.
+        raise DatabaseUnavailable("PGOPTIONS is not valid UTF-8")
+    return f"{ours} {given}"
+
+
+def _is_utf8(text: str) -> bool:
+    """Bytes of the environment that are not UTF-8 are in the text as surrogates."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _ended(conn: psycopg.AsyncConnection[Any]) -> bool:

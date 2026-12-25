@@ -127,12 +127,14 @@ PostgreSQL, the readiness check and the commands included, in `brain.core.db`; t
 | End | Set | Gives up |
 |---|---|---|
 | The platform's | `keepalives_idle=30`, `keepalives_interval=10`, `keepalives_count=3`, `tcp_user_timeout=60000` | after about a minute |
-| PostgreSQL's, asked for by each session through `options` | `tcp_keepalives_idle=30`, `tcp_keepalives_interval=10`, `tcp_keepalives_count=15`, `tcp_user_timeout=180000` | after about three minutes; then its transaction is rolled back and its locks are free |
+| PostgreSQL's, asked for by each session through `options` | `tcp_keepalives_idle=30`, `tcp_keepalives_interval=10`, `tcp_keepalives_count=15`, `tcp_user_timeout=180000` | after three to about five minutes; then its transaction is rolled back and its locks are free |
 
 - The server gives up clearly later than the platform, so that in a cut which both see a lock is free only after the client of
   its holder has given up. The holder learns of it when it uses the connection again ("Locks that guard a write outside
-  PostgreSQL"). When the path is back before the three minutes are over, the server's next probe ends the session, up to ten
-  seconds later.
+  PostgreSQL"). When the path is back before the server has given up, its next probe ends a session without a statement under
+  way, up to ten seconds later; another ends with its statement.
+- **Three to about five minutes,** measured from the end of the last statement: 184 to 211 seconds when both ways are cut, 235
+  to 260 when only the way from the server is, and 221 to 320 when the client's machine is gone as well.
 - **What follows** is an outage like any other: the statement fails, the pool replaces the connection, the job is tried again
   or its lease ends. What waits for a lock of the lost session goes on when the server has given that session up: the next sync
   of the same source, for example, which holds one of the worker's places for syncs until then.
@@ -141,13 +143,15 @@ PostgreSQL, the readiness check and the commands included, in `brain.core.db`; t
   process); and a session that is still at work on a statement when its client goes: the server looks at the connection when
   that has ended. A connection over a Unix socket has none of this.
 - **A heartbeat** whose answer was lost keeps the row of its job until the server has given that session up. The worker's
-  runner that wants to record the end of this job waits for it, up to about three minutes.
+  runner that wants to record the end of this job waits for it, up to about five minutes.
 - **`PGOPTIONS`** of a deployment stays in force, and where it names one of the four values, its own wins. One that sets the
   server's values below the platform's minute turns the order round: a lock is then free while its holder still believes in it.
+  It is no place for a secret: a value that PostgreSQL refuses is in the log, with the server's host. One that is not UTF-8 is
+  refused before anything connects, with `PGOPTIONS is not valid UTF-8`.
 - **A pooler** between the platform and PostgreSQL is not supported: session locks need one session for each connection, and a
   pooler can refuse `options`.
 
-A lock can be held by a session that nobody needs any more all the same, for a deployment's own values or in the three minutes.
+A lock can be held by a session that nobody needs any more all the same, for a deployment's own values or in these minutes.
 This shows the sessions that others wait for, and what waits:
 
 ```sql
@@ -162,7 +166,10 @@ WHERE holder.wait_event_type IS DISTINCT FROM 'Lock' ORDER BY since DESC;
 `idle in transaction` alone is no sign of it: a sync is in that state while it asks its source. The session is one that nobody
 needs when no process of the platform runs at `client_addr` any more, or the one that runs there has been started since. Then
 `SELECT pg_terminate_backend(<pid>);` ends it, its transaction is rolled back and its locks are free at once. It takes the
-role of that session, a superuser or a member of `pg_signal_backend`. For a process that still lives this is an outage.
+role of that session, a superuser or a member of `pg_signal_backend`; but the session of a superuser takes a superuser, and in
+the Compose stack the platform's own role is one. The query above takes a superuser or a role with `pg_read_all_stats`: another
+sees the pid of a session of another role, but not its address, its state or what waits. For a process that still lives this is
+an outage.
 
 Check `/readyz` against the Compose stack (the `brain` container needs the image from `docker compose build`; run migrations
 first only if you want tables, `/readyz` needs none):
@@ -1897,6 +1904,9 @@ The console process ("Operator console", above) serves these routes: `create_ope
   below and another console process do not know of the store. So do not change and approve a source with the command while a store of
   its credential hangs: the credential typed for the old address could then be stored for the new one, and the next sync sends it there.
   On a dead path to the database a store can wait for minutes before it learns that its session is gone; restarting the console ends it.
+  **After a change made while a store was hanging,** store the credential for the new address again before the source is switched on.
+  First stop the console process whose store hangs, and store again only when the volume answers and that process has ended: another
+  process does not wait for it, and a rename that comes late would put the credential for the old address over the new one.
 - **A changed source and its credential.** Storing a credential removes an approval that is for other settings, also when the store
   then fails: approve again. A running job, or a test, that started before the change keeps the old address with the old credential.
   A credential that is stored after the change is never sent to the old address ("When a changed credential is used", below).

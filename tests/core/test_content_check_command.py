@@ -8,7 +8,7 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
 
@@ -16,10 +16,19 @@ from brain.core import content_check
 from brain.core.content_check_calc import MISSING_REFUSAL, UNKNOWN_REFUSAL
 from tests.core.conftest import S3Env
 from tests.core.content_check_support import Bench, bench_on
+from tests.worker.support import restored_logging
 
 pytestmark = pytest.mark.anyio
 
 NAMES = ["objects", "rows", "adopted", "lost_results", "lost_sources", "lost_unused", "foreign"]
+
+
+@pytest.fixture(autouse=True)
+def logging_restored() -> Iterator[None]:
+    """A test that calls ``main`` in this process leaves the root logger as it was: a level that
+    stays hides the records which tests of other files count."""
+    with restored_logging():
+        yield
 
 
 @pytest.fixture

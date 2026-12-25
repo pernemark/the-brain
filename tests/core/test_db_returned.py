@@ -220,3 +220,31 @@ async def test_a_giving_back_that_raises_is_the_error_of_its_caller(
         with pytest.raises(RuntimeError, match="synthetic"):
             await served(used)
         used._pool.putconn = real  # type: ignore[method-assign]
+
+
+async def test_a_giving_back_that_is_cancelled_leaves_nothing_in_the_log(
+    migrated_database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``close`` cancels one that is late. Asked for its exception, a cancelled task raises, and
+    asyncio logs that as an error of the callback (M12-91).
+    Mutation: ``_returned`` without its look at ``task.cancelled()``."""
+    said: list[dict[str, Any]] = []
+    loop = asyncio.get_running_loop()
+    handler = loop.get_exception_handler()
+    monkeypatch.setattr(db, "RETURN_TIMEOUT_SECONDS", 0.05)
+    async with database(migrated_database_url, tmp_path) as used:
+        gates = Gates(used)
+        run = Run(used)
+        await run.entered.wait()
+        run.leave()
+        await until(lambda: run.conn in gates.gates)
+        (late,) = used._returning
+        loop.set_exception_handler(lambda _, context: said.append(context))
+        try:
+            await used.close()
+            assert late.cancelled()
+            await asyncio.wait({run.task})
+            assert used._returning == set()  # its callback has run
+            assert said == []
+        finally:
+            loop.set_exception_handler(handler)
