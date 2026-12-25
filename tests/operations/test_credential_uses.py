@@ -17,7 +17,13 @@ from brain.core.secret_binding_policy import config_digest
 from brain.operations import credential_uses
 from tests.operations.console_support import add, approve, configure, own
 from tests.operations.console_write_support import NOW, Bench
-from tests.operations.reading_support import LARGEST, Readings, add_large, parsed_now
+from tests.operations.reading_support import (
+    LARGEST,
+    Readings,
+    add_large,
+    codec_lengths,
+    parsed_now,
+)
 from tests.operations.support import run
 from tests.operations.unconfirmed_support import insert
 
@@ -387,6 +393,21 @@ async def test_settings_that_cannot_be_read_have_no_look(bench: Bench) -> None:
     )
     entry = await look(bench, await draft(bench, wiki()))
     assert (entry["use"], entry["used_by"][0]["current"]) == ("new", None)
+
+
+async def test_the_hosts_of_another_source_have_the_same_bound(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = "".join(chr(0x4E00 + place) for place in range(2_600))
+    config = {"seeds": [{"url": f"https://{host}/"}], "include": [{"host": host}], "token_ref": KEY}
+    other = await insert(bench.conn, "other", "web", config)
+    await approve(bench.conn, other, KEY)
+    source_id = await draft(bench, wiki())
+    lengths = codec_lengths(monkeypatch)
+    entry = await look(bench, source_id)
+    (user,) = entry["used_by"]
+    assert (entry["use"], user["current"], user["addresses"]) == ("new", True, [])
+    assert max(lengths, default=0) <= 63
 
 
 async def test_a_source_of_another_is_shown_with_five_places(bench: Bench) -> None:

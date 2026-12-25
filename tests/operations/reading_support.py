@@ -9,8 +9,11 @@ from __future__ import annotations
 import gc
 import json
 import re
+from encodings import punycode
 from typing import Any
 from uuid import UUID
+
+import pytest
 
 from tests.operations.console_support import ActiveConnections, add
 from tests.operations.support import AConn
@@ -106,3 +109,17 @@ async def size_of(conn: AConn, source_id: UUID) -> int:
     row = await cursor.fetchone()
     assert row is not None
     return int(row[0])
+
+
+def codec_lengths(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The length of each label that the ``idna`` codec gives to punycode from now on. The time of
+    punycode grows with the square of it."""
+    lengths: list[int] = []
+    encode = punycode.punycode_encode
+
+    def counting(text: str) -> bytes:
+        lengths.append(len(text))
+        return encode(text)
+
+    monkeypatch.setattr(punycode, "punycode_encode", counting)
+    return lengths

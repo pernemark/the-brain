@@ -31,6 +31,7 @@ from brain.operations.settings_review_policy import (
 )
 from brain.worker.connectors import CONNECTORS
 from tests.console.review_check import review
+from tests.operations.reading_support import codec_lengths
 
 Place = tuple[str | None, str | None, int | None, bool]
 SITE = "https://docs.example.org/"
@@ -136,6 +137,65 @@ def test_every_key_of_every_connector_has_a_line() -> None:
     for table in TABLES.values():
         named = {key for key, meaning in table.items() if meaning == CREDENTIAL}
         assert named == {key for key in table if key.endswith("_ref")}
+
+
+E40 = ("\u00e9" * 40).encode("idna").decode()
+CJK = "".join(chr(0x4E00 + place) for place in range(2_600))
+
+
+def in_web(key: str, host: str) -> dict[str, Any]:
+    """Settings with ``host`` in one of the three places where the web connector reads one."""
+    url = {"url": f"https://{host}/"}
+    settings: dict[str, Any] = {"seeds": [{"url": SITE}]}
+    settings[key] = [*settings.get(key, []), {"host": host} if key == "include" else url]
+    if key == "include":  # the seed has to be inside the rules
+        settings[key].append({"host": "docs.example.org"})
+    return settings
+
+
+@pytest.mark.parametrize("key", ["seeds", "sitemaps", "include"])
+@pytest.mark.parametrize(
+    "host",
+    [
+        CJK,
+        CJK * 8,
+        CJK[:64],
+        f"a.{CJK}.example.org",
+        f"{CJK}\uff0eexample.org",
+        "\u00ad" * 100 + CJK[:64],
+        "\ufdfa" * 4,  # each becomes 18 characters
+    ],
+    ids=["long", "over the bound", "64", "inner", "full-width dot", "soft hyphens", "expands"],
+)
+def test_a_label_that_is_too_long_never_reaches_punycode(
+    key: str, host: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lengths = codec_lengths(monkeypatch)
+    assert [each.understood for each in addresses("web", in_web(key, host))].count(False) == 1
+    assert max(lengths, default=0) <= 63
+
+
+@pytest.mark.parametrize("key", ["seeds", "include"])
+@pytest.mark.parametrize(
+    ("host", "name"),
+    [
+        ("b\u00fccher" + "\u00ad" * 900 + ".example.org", "xn--bcher-kva.example.org"),
+        ("\u200b" * 900 + "help.example.org", "help.example.org"),
+        ("\uff41" * 63 + ".example.org", "a" * 63 + ".example.org"),
+        (
+            "\u00e9" * 40 + "\u3002" + "\u00e9" * 40 + "\uff0eexample.org",
+            f"{E40}.{E40}.example.org",
+        ),
+        ("e\u0301" * 40 + ".example.org", f"{E40}.example.org"),
+    ],
+    ids=["soft hyphens", "zero width", "full width", "ideographic dots", "composed"],
+)
+def test_a_label_that_becomes_short_is_understood_as_the_connector_does(
+    key: str, host: str, name: str
+) -> None:
+    settings = in_web(key, host)
+    assert by_web(settings) == shown("web", settings)
+    assert name in {place[1] for place in shown("web", settings)}
 
 
 SCHEMES = ("https", "http", "HTTPS", "ftp")
@@ -353,6 +413,13 @@ def test_what_is_no_address_is_not_understood_and_first(value: object) -> None:
         ("web", {"seeds": SITE}, "seeds", SITE),
         ("web", {"seeds": [SITE]}, "seeds[0]", SITE),
         ("web", {"seeds": [{}]}, "seeds[0].url", ""),
+        ("web", {"seeds": [[]]}, "seeds[0]", "[]"),
+        ("web", {"seeds": [{"url": SITE}], "sitemaps": [[]]}, "sitemaps[0]", "[]"),
+        ("web", {"seeds": [{"url": SITE}], "sitemaps": [None]}, "sitemaps[0]", ""),
+        ("web", {"seeds": [{"url": SITE}], "sitemaps": {}}, "sitemaps", "{}"),
+        ("web", {"seeds": {"url": "x"}}, "seeds", '{"url":"x"}'),
+        ("web", {"seeds": [{"url": SITE}], "include": {"host": "x"}}, "include", '{"host":"x"}'),
+        ("web", {"seeds": [{"url": SITE}], "include": []}, "include", "[]"),
         ("confluence", {}, "base_url", ""),
         ("confluence", {"base_url": "null"}, "base_url", "null"),
         ("jira", {}, "base_url", ""),
@@ -394,15 +461,24 @@ def test_a_place_that_is_missing_or_wrong_says_where(
         {"host": "docs.example.org", "scheme": None},
         {"host": "docs.example.org", "port": "443"},
         {"host": "docs.example.org", "port": None},
+        {"host": "\u00ad" * 4_096 + "docs.example.org"},  # more bytes than the connector reads
         {"host": "docs.example.org", "subdomains": 1},
+        {"host": "docs.example.org", "subdomains": 1.0},
+        {"host": "docs.example.org", "subdomains": 0.0},
+        {"host": "docs.example.org", "subdomains": None},
     ],
-    ids=repr,
+    ids=lambda rule: repr(rule)[:60],
 )
 def test_a_rule_that_cannot_be_read_is_not_understood(rule: object) -> None:
     settings = {"seeds": [{"url": SITE}], "include": [rule]}
     found = addresses("web", settings)[0]
     assert not found.understood
     assert found.where.startswith("settings.include[0]")
+
+
+def test_no_sitemaps_is_no_entry() -> None:
+    settings = {"seeds": [{"url": SITE}], "sitemaps": []}
+    assert by_web(settings) == shown("web", settings) == {("https", "docs.example.org", 443, False)}
 
 
 def test_two_texts_that_are_not_understood_are_two_entries() -> None:

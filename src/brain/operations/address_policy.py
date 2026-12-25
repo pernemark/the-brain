@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from encodings import idna
 from typing import Any, Final
 
 from brain.core import text_policy
@@ -30,6 +31,7 @@ _ADDRESS: Final = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)", re.DOTALL
 REFUSED: Final = re.compile(r"[\x00-\x1f\x7f-\x9f\\]")
 _WEB_TRIM: Final = " \t\n\x0c\r"  # what the web connector trims
 _MAX_PATH_BYTES: Final = 4_096
+_MAX_LABEL: Final = 63
 
 
 @dataclass(frozen=True, repr=False)
@@ -80,10 +82,18 @@ def shown_text(value: object) -> str:
 
 
 def web_host(host: str) -> str:
-    """As the web connector turns a host into ASCII: IDNA 2003, and one trailing dot goes."""
+    """As the web connector turns a host into ASCII: IDNA 2003, and one trailing dot goes.
+
+    The codec looks at the length of a label only after punycode, whose time grows with the square
+    of it and which never makes a label shorter. So a label that is too long is refused before."""
+    if not text_policy.text_ok(host, text_policy.MAX_URL_BYTES):  # as the connector does
+        raise FetchRefused("host")
     if host.startswith("["):
         return host
     try:
+        for label in idna.dots.split(host):
+            if not label.isascii() and len(idna.nameprep(label)) > _MAX_LABEL:
+                raise FetchRefused("host")
         return host.encode("idna").decode("ascii").removesuffix(".")
     except UnicodeError:
         raise FetchRefused("host") from None

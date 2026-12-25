@@ -86,12 +86,13 @@ _GITHUB_WEB: Final = "https://github.com"
 
 
 def _listed(settings: Mapping[str, Any], key: str) -> Iterator[tuple[object, str]]:
-    """Each entry of a list, with its place; a value that is no list, or an empty one, is one."""
+    """Each entry of a list, with its place. A value that is no list, or an empty one, is one text,
+    since no connector reads an entry from it."""
     value, where = settings.get(key), f"{SETTINGS}.{key}"
     if isinstance(value, list) and value:
         yield from ((entry, f"{where}[{place}]") for place, entry in enumerate(value))
     else:
-        yield value, where
+        yield shown_text(value), where
 
 
 def _rule(entry: object, where: str) -> Address:
@@ -108,7 +109,7 @@ def _rule(entry: object, where: str) -> Address:
             raise FetchRefused("scheme")
         if "port" in entry and not is_port(port):
             raise FetchRefused("port")
-        if subdomains not in (None, True, False) or type(subdomains) is int:
+        if "subdomains" in entry and type(subdomains) is not bool:
             raise FetchRefused("host")
     except FetchRefused:
         shown = shown_text(written) if isinstance(written, str) else shown_text(entry)
@@ -119,11 +120,11 @@ def _rule(entry: object, where: str) -> Address:
 
 def _web(settings: Mapping[str, Any]) -> Iterator[Address]:
     for key in ("seeds", "sitemaps"):
-        if key == "seeds" or key in settings:
+        if key == "seeds" or settings.get(key, []) != []:  # an empty list says: no sitemaps
             for entry, where in _listed(settings, key):
                 if isinstance(entry, dict):
                     yield url(WEB, entry.get("url"), f"{where}.url")
-                elif entry != [] or key == "seeds":  # no sitemaps is what an empty list says
+                else:
                     yield Address(READ, shown_text(entry), where, understood=False)
     if "include" in settings:
         yield from (_rule(entry, where) for entry, where in _listed(settings, "include"))
