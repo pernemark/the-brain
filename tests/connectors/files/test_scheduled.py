@@ -165,6 +165,19 @@ class World:
         async with await psycopg.AsyncConnection.connect(self.url, autocommit=True) as conn:
             return await snapshot.source_state(conn, self.source.id)
 
+    async def deleted(self, ext: str) -> bool:
+        """Whether the catalog holds the item as deleted, by its last change (``state`` holds live
+        items only)."""
+        async with await psycopg.AsyncConnection.connect(self.url, autocommit=True) as conn:
+            cursor = await conn.execute(
+                "SELECT a.deleted_at IS NOT NULL AND c.kind = 'deleted' FROM assets a "
+                "JOIN asset_changes c ON c.asset_id = a.id "
+                "WHERE a.source_id = %s AND a.external_id = %s ORDER BY c.seq DESC LIMIT 1",
+                (self.source.id, ext),
+            )
+            row = await cursor.fetchone()
+        return row is not None and row[0] is True
+
     async def runs(self, kind: str, status: str) -> int:
         """Runs of a ``sync`` (``backfill`` or ``incremental``) or ``reconcile`` job so ended."""
         async with await psycopg.AsyncConnection.connect(self.url, autocommit=True) as conn:
@@ -350,8 +363,8 @@ async def _moves(world: World, root: Path, ids: dict[str, str]) -> None:
     assert state[by_rel["a.txt"]].last_change == "renamed"
     assert state[by_rel["d1/b.txt"]].path == "x/d1/b.txt"
     assert state[by_rel["d1/b.txt"]].last_change == "renamed"
-    assert not state[by_rel["gone.txt"]].live
-    assert state[by_rel["gone.txt"]].last_change == "deleted"
+    assert by_rel["gone.txt"] not in state
+    assert await world.deleted(by_rel["gone.txt"])
     for rel in ("open.txt", "closed/c.txt"):
         assert state[by_rel[rel]].last_change == "changed"
         assert state[by_rel[rel]].changes == before[by_rel[rel]].changes + 1

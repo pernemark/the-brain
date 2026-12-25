@@ -341,6 +341,9 @@ least 4) or lower the concurrency; the defaults (10 and 1) fit.
   the syncs go on.
 - Two long syncs still hold up the sync of a third source (with the default of 1). Raising `BRAIN_WORKER_CONCURRENCY` is what
   helps then; its price is memory, since each further handler can be an extraction (`docs/work/M07-5.md`).
+- A reconcile holds what the catalog says of its source in memory while it runs. Only the live items count, however many the source ever
+  deleted (`docs/work/M12-81.md`): the state of 10,000 items took about 90 MiB with addresses of 2,048 characters, that of 20,000 with
+  short ones about 28.
 - Web sources on one host take turns, request by request, so their passes take longer than one alone. This too holds in one
   worker process.
 
@@ -1136,8 +1139,7 @@ well-formed token, because the list is a constant.
 - **At the edge.** Another path is `404`, another method `405`, any `Origin` header `403` (no browser is a client; there is no
   setting for one), no single well-formed token `401`, a body over 64 KiB `413`. The body is read only after those checks. Put TLS
   and a time limit for slow bodies in the ingress.
-- **A client that goes away** ends its search at once in the newest protocol version. In the older mode the SDK cannot tell, and
-  the hold bound ends it.
+- **A client that goes away** does not end its call: it runs to its end, at most `BRAIN_API_RUN_TIMEOUT_SECONDS` after it got its place, and keeps its connection and its place among the searches or reads until then. A search or a read may wait for that place first, up to a quarter of that time. A client with a shorter time limit of its own that asks again at once can so hold both places of `read`.
 - **Logs.** The process logs no query, argument, title or text. **A proxy before it must not log request or answer bodies**: they
   hold what people ask and what they may read. Logger `mcp` stays at `WARNING`, because at `DEBUG` the SDK logs bodies that it
   cannot parse.
@@ -1764,8 +1766,9 @@ short addresses (100,000 at 40 characters), and about 14,000 with 2,048 characte
 - **Memory:** with one source at the bound a worker needed at most 477 MiB of its 1,536 for a reconcile, and 141 MiB for a sync. The bound is
   for each source, so with `BRAIN_WORKER_CONCURRENCY` above 1 the figures of several full sources add up. Reading what the source holds takes
   6 to 10 seconds at the start of each pass of a source with 99,000 pages.
-  Deleted pages are not counted in the bound, but a reconcile reads them too, so a site that moves its pages all the time still raises its
-  memory slowly.
+  Deleted pages are not counted in the bound and take none of this memory. Their rows stay in the database ("What stays" under
+  "Purging deleted content"), so a site that moves its pages all the time still raises what the database takes on the disk: about 4 kB
+  and its index entries for a page with an address of 2,048 characters.
 - **Upgrade:** a source that is over the bound already keeps every page it has.
 
 ### A robots.txt over the bound (M12-77)
@@ -1870,7 +1873,8 @@ uv run python -m brain.operations.purge [--json]
   what was purged stays purged, and the old row stays.
 - **What stays.**
   - The external id of a deleted or retired item, which can hold a path, with its collection: this is how the item is recognised
-    when it returns. The name of a removed source stays taken, and its sync runs stay.
+    when it returns. So the row of every item that a source ever deleted stays on the disk, for good. The name of a removed source
+    stays taken, and its sync runs stay.
   - Live items that their source denies, or that nobody may see, with their titles, paths and copies. They stay invisible.
   - The history of a live repository in its mirror, deleted files included, as at the source.
   - The mirror of a retired repository that its source still lists: the next sync clones it again, and the next purge removes it again.

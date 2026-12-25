@@ -542,3 +542,15 @@ async def test_asset_changes_have_an_increasing_sequence_within_one_transaction(
     assert [r[0] for r in await cursor.fetchall()] == ["k1", "k2", "k3"]
     with pytest.raises(psycopg.errors.GeneratedAlways):
         await aconn.execute("UPDATE asset_changes SET seq = 1 WHERE asset_id = %s", (row[0],))
+
+
+async def test_the_sequence_of_the_changes_gives_one_number_at_a_time(aconn: AConn) -> None:
+    """A connection that took several numbers ahead would log a later change under a lower one, and
+    ``snapshot.seen_to`` would take it for one that the snapshot saw."""
+    cursor = await aconn.execute(
+        "SELECT cache_size, increment_by, cycle FROM pg_sequences "
+        "WHERE format('%%I.%%I', schemaname, sequencename) = "
+        "pg_get_serial_sequence('asset_changes', 'seq')",
+        (),
+    )
+    assert await cursor.fetchall() == [(1, 1, False)]

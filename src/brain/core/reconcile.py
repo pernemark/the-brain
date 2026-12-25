@@ -4,8 +4,8 @@ permissions (criterion 9; amendments M01-9 1, M02-8 11, M02-11 10).
 Order of one run (a retried job reuses its ``sync_runs`` row, found by the job's idempotency key,
 so the per-run change keys ``reconcile:<run>:<kind>`` replay as no-ops):
 
-1. the snapshot of the source's assets and of the age of their evidence, in one ``REPEATABLE READ``
-   transaction (before ``discover``);
+1. the snapshot of the source's live assets, of the number of its last change and of the age of the
+   evidence, in one ``REPEATABLE READ`` transaction (before ``discover``);
 2. ``discover``; the collections are written in a transaction that holds the checkpoint lock;
 3. the listed items, the oldest evidence first (``brain.core.reconcile_order_calc``), in slices of
    ``BRAIN_SYNC_BATCH_SIZE``: for each slice first the reads
@@ -153,7 +153,7 @@ async def _run(
 ) -> None:
     async with env.connect() as conn, conn.transaction():
         await conn.execute(_SNAPSHOT)
-        before = await snapshot.source_state(conn, w.source_id)
+        w.seen_to, before = await snapshot.take(conn, w.source_id)
         read_before = await evidence.current_of_source(conn, w.source_id)
     checked = await connector.discover(source)
     discovery = checked.discovery
@@ -178,7 +178,7 @@ async def _run(
         )
     names = {item.ref.external_id for item in order.items}
     names.update(entry.external_id for entry in refused if entry.external_id is not None)
-    missing = sorted(ext for ext, state in before.items() if state.live and ext not in names)
+    missing = sorted(ext for ext in before if ext not in names)
     for gone in _slices(missing, size):
         await _write(env, w, totals, [Unit(ext, before[ext], delete=True) for ext in gone])
     if (failure := reader.failure) is not None:  # after every write that needs no read
