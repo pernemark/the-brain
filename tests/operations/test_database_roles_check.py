@@ -371,9 +371,9 @@ def test_the_command_knows_every_list_of_the_server(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with site.state() as conn:
-        assert reads.unknown_acl_columns(conn) == []
+        assert reads.blocking(conn, reads.unknown_acl_columns) == []
         monkeypatch.setattr(reads, "CATALOGS", ())
-        assert reads.unknown_acl_columns(conn) == sorted(
+        assert reads.blocking(conn, reads.unknown_acl_columns) == sorted(
             f"{each.table}.{each.column}" for each in CATALOGS
         )
 
