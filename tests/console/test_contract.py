@@ -180,12 +180,14 @@ def test_a_changed_copy_is_refused(name: str, change: Callable[[dict[str, Any]],
 
 def _paths(value: Any, path: tuple[str | int, ...] = ()) -> Iterator[tuple[str | int, ...]]:
     yield path
-    items = value.items() if type(value) is dict else enumerate(value) if type(value) is list else ()
+    items = (
+        value.items() if type(value) is dict else enumerate(value) if type(value) is list else ()
+    )
     for key, each in items:
         yield from _paths(each, (*path, key))
 
 
-@pytest.mark.parametrize("wrong", (1.5, [1.5], {"no": 1.5}, None, True, -1, "no", [], {}), ids=repr)
+@pytest.mark.parametrize("wrong", [1.5, [1.5], {"no": 1.5}, None, True, -1, "no", [], {}], ids=repr)
 def test_the_check_of_a_look_names_the_problem_at_every_place(wrong: Any) -> None:
     """It raises for no value, and lets one that is of no key's type through nowhere."""
     for name in ("checked", "checked-unknown-type", "detail-unconfirmed"):

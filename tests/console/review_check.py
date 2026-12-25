@@ -150,8 +150,10 @@ def review(value: Any) -> list[str]:
         found += _credential(credential, f"review.credentials[{at}]")
     for at, entry in enumerate(value["access"]):
         wrong = _keys(entry, {"code", "where"}, f"review.access[{at}]")
-        if not wrong and (entry["code"] not in ACCESS or type(entry["where"]) is not str):
-            wrong = [f"review.access[{at}] has an unknown code or no place"]
+        if not wrong and entry["code"] not in ACCESS:
+            wrong = [f"review.access[{at}] has an unknown code"]
+        elif not wrong and type(entry["where"]) not in (str, type(None)):
+            wrong = [f"review.access[{at}].where is not a text"]
         found += wrong
     if found:
         return found
