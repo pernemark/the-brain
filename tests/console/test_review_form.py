@@ -325,11 +325,25 @@ def test_a_source_that_the_person_adds_has_no_dialog(
     assert not page.exists(DIALOG)
 
 
+def test_only_the_settings_that_were_shown_count_as_shown(page: Page) -> None:
+    """The fields that the dialog showed are not what the server has under the digest. No way
+    through the form leads there, so this asks the function."""
+    found = page.js(
+        "import('/static/form_save.js').then(({ pinned }) =>"
+        " [['a', 'a'], ['a', 'b'], [null, 'b'], [null, null]].map(([shown, saved]) =>"
+        " pinned({ digest: 'd', shown, saved }).unconfirmed_shown))"
+    )
+    assert found == [True, False, False, False]
+
+
+@pytest.mark.parametrize("place", ["top", "list", "object"])
 def test_settings_that_the_page_would_change_are_not_confirmed(
-    operator: Operator, page: Page, fake: FakeConsole
+    place: str, operator: Operator, page: Page, fake: FakeConsole
 ) -> None:
     """``JSON.parse`` rounds the number, so the dialog would show another one."""
-    row = draft(fake, {"seeds": [{"url": "https://docs.example.org/"}], "max_pages": 2**62 + 1})
+    number = 2**62 + 1
+    held = {"top": number, "list": [1, [number]], "object": {"a": {"b": number}}}[place]
+    row = draft(fake, {"seeds": [{"url": "https://docs.example.org/"}], "max_pages": held})
     row.connector_type = "web"
     row.approve()
     operator.edit(row)

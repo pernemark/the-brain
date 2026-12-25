@@ -241,6 +241,49 @@ def test_one_that_somebody_confirmed_meanwhile_needs_no_dialog(
     assert [each.json for each in operator.writes()] == [confirming(row.digest, shown=False)]
 
 
+def test_other_settings_that_somebody_confirmed_meanwhile_are_not_switched_on(
+    operator: Operator, page: Page, row: Row
+) -> None:
+    """This person has seen neither them nor a dialog: the list sends the digest that it has."""
+    shows(operator, "list", row)
+    old = row.digest
+    move(row)
+    row.unconfirmed = False
+    act(operator, "list", row)
+    page.wait_text(TOLD)
+    page.quiet()
+    operator.idle()
+    assert not page.exists("dialog")
+    assert [each.json for each in operator.writes()] == [confirming(old, shown=False)]
+    assert (row.state, switch(page, "list")) == ("draft", (False, "Draft"))
+
+
+def test_a_dialog_that_could_not_open_confirms_nothing(
+    operator: Operator, page: Page, stub: Stub, fake: FakeConsole, row: Row
+) -> None:
+    """The answer for one source comes while the dialog of another one is open."""
+    other = draft(fake)
+    other.name = "other-draft"
+    shows(operator, "list", row)
+    gate = stub.hold("GET", f"api/sources/{row.id}")
+    operator.flip(row.name)
+    gate.wait_arrived()
+    operator.flip(other.name)
+    text = opened(page)
+    gate.release()
+    page.quiet()
+    assert opened(page) == text
+    assert "other-draft" in text
+    assert operator.writes() == []
+    go_on(page)
+    page.wait_text("other-draft is on.")
+    page.quiet()
+    operator.idle()
+    assert [each.path for each in operator.writes()] == [f"api/sources/{other.id}/enable"]
+    assert row.unconfirmed
+    assert operator.card(row.name)["on"] is False
+
+
 def test_switching_off_needs_no_dialog(operator: Operator, page: Page, row: Row) -> None:
     row.state = "on"
     shows(operator, "list", row)
