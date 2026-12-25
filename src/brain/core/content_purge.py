@@ -1,7 +1,8 @@
 """The purge of blobs that nothing refers to (``docs/work/M12-6.md`` decision 9; spec D13).
 
 A blob is shared between revisions and sources, so it is removed only when no catalog row refers to
-it: ``asset_revisions.content_hash`` and ``extractions.result_hash``. An ``extractions`` row refers
+it: ``asset_revisions.content_hash``, ``extractions.result_hash`` and ``extraction_parts.part_hash``
+(M07-13: the parts of a large result). An ``extractions`` row refers
 to its result, not to its source blob, so its caller first removes the extraction records whose
 source blob no revision names (``brain.extraction.extraction_purge``) and then calls
 :func:`purge_blobs`. The work comes from the whole ledger, never from what another step did: it also
@@ -41,11 +42,12 @@ __all__ = ["BLOB_GRACE", "BLOB_PAGE", "blob_cutoff", "lock_old_blob", "purge_blo
 BLOB_GRACE = timedelta(hours=24)
 BLOB_PAGE = 1000
 
-# `result_hash` is text and the ledger's key is char(64): the cast on the ledger's side keeps the
-# index on `result_hash` usable.
+# `result_hash` and `part_hash` are text and the ledger's key is char(64): the cast on the ledger's
+# side keeps their indexes usable.
 _REFERENCED = (
     "(EXISTS (SELECT 1 FROM asset_revisions r WHERE r.content_hash = o.content_hash) "
-    "OR EXISTS (SELECT 1 FROM extractions e WHERE e.result_hash = o.content_hash::text))"
+    "OR EXISTS (SELECT 1 FROM extractions e WHERE e.result_hash = o.content_hash::text) "
+    "OR EXISTS (SELECT 1 FROM extraction_parts p WHERE p.part_hash = o.content_hash::text))"
 )
 _PAGE = (
     "SELECT o.content_hash FROM content_objects o WHERE o.stored_at <= %(before)s "

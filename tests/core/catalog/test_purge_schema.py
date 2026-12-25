@@ -38,7 +38,9 @@ _FILL = (
     "WHERE e.extractor = 'm12-29'",
     f"INSERT INTO content_objects (content_hash, size, media_type) SELECT {_HASH.format('k')}, 1, "
     f"'text/plain' FROM generate_series(1, {ROWS}) n, (VALUES ('s'), ('r')) AS kinds (k)",
-    "ANALYZE asset_revisions, extractions, revision_extractions, content_objects",
+    "INSERT INTO extraction_parts (extraction_id, kind, position, format, part_hash) "
+    "SELECT id, 'text', 0, 1, result_hash FROM extractions WHERE extractor = 'm12-29'",
+    "ANALYZE asset_revisions, extractions, revision_extractions, content_objects, extraction_parts",
 )
 
 
@@ -69,6 +71,7 @@ def test_the_references_of_a_blob_are_found_by_index(filled: Conn) -> None:
     found = plan(filled, content_purge._IS_REFERENCED, ("a" * 64,))
     assert "asset_revisions_content_hash_idx" in found
     assert "extractions_result_hash_idx" in found
+    assert "extraction_parts_part_hash_idx" in found
     assert "Seq Scan" not in found
 
 

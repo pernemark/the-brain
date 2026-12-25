@@ -51,6 +51,7 @@ GRANTS_POLICY = ("operations", "database_grants_policy.py")
 GRANTS_IMPORTS = ("__future__", "collections.abc", "dataclasses", "enum", "typing")
 GRANTS_MODULES = (
     "database_grants_policy",
+    "database_rights_policy",
     "database_access_policy",
     "database_acl_catalogs",
     "database_role_reads",
@@ -522,7 +523,7 @@ def grants_queries(path: Path, shown: str, rule: str, word: str) -> list[Violati
 
 def check_database_grants(root: Path) -> list[Violation]:
     """The modules of the database roles (M12-36): the policy, which may name every table, imports
-    nothing that reaches a database, and the five are imported by each other alone, so nobody takes
+    nothing that reaches a database, and the six are imported by each other alone, so nobody takes
     a name from the policy's table to build a query."""
     found: list[Violation] = []
     theirs = tuple(f"brain.operations.{name}" for name in GRANTS_MODULES)

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from brain.core.exact_types import is_exactly
 from brain.extraction.anchors import (
@@ -29,6 +30,16 @@ from brain.extraction.document import LAYOUT_ANCHORS, Document, Element, PartFai
 from brain.extraction.document_policy import is_blank
 from brain.extraction.text_calc import JOIN, element_text, split_text
 
+NoExcerptReason = Literal[
+    "not_extracted",
+    "extraction_failed",
+    "no_extractor",
+    "result_lost",
+    "source_lost",
+    "not_text",
+    "too_large",
+    "nothing_there",
+]
 _BAD_RANGE = "start must be an integer from 0 and limit an integer from 1"
 
 
@@ -48,6 +59,16 @@ class Excerpt:
 
     def __repr__(self) -> str:
         return f"Excerpt(failures={len(self.failures)}, next={self.next})"
+
+
+@dataclass(frozen=True, slots=True)
+class NoExcerpt:
+    """Why there is none. ``not_extracted`` also answers for a revision that is not one of those
+    asked for (the current one of a live asset, or with ``older`` any fetched one). ``failure`` is
+    the recorded reason of ``extraction_failed`` alone."""
+
+    reason: NoExcerptReason
+    failure: str | None = None
 
 
 def check_range(start: int, limit: int) -> None:
