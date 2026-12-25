@@ -112,10 +112,12 @@ async def _write(
     """
     try:
         async with conn.transaction():
-            # Lock the asset first, then read the current evidence in a second statement: a join
-            # under FOR UPDATE would keep the evidence row from before a concurrent writer's commit.
+            # Lock first, then read the evidence in a second statement: a join under the lock would
+            # keep the row from before a concurrent writer's commit. This lock is enough: whoever
+            # writes an asset's evidence holds it or a stronger one, and a foreign key reads none.
             cursor = await conn.execute(
-                "SELECT current_evidence_id FROM assets WHERE id = %s FOR UPDATE", (asset_id,)
+                "SELECT current_evidence_id FROM assets WHERE id = %s FOR NO KEY UPDATE",
+                (asset_id,),
             )
             locked = await cursor.fetchone()
             if locked is None:

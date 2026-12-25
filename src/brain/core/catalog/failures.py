@@ -73,7 +73,7 @@ async def record_failed(
             )
             cursor = await conn.execute(
                 "SELECT id, deleted_at IS NOT NULL FROM assets "
-                "WHERE source_id = %s AND external_id = %s FOR UPDATE",
+                "WHERE source_id = %s AND external_id = %s FOR NO KEY UPDATE",
                 (source_id, external_id),
             )
             row = await cursor.fetchone()

@@ -1,7 +1,7 @@
 """One item's writes in a reconcile write transaction (M02-11 10 b to f; the case table g).
  ``write_unit`` runs in a transaction that already holds the source's ``sync_checkpoints`` lock.
-It re-reads the item's asset by ``(source_id, external_id)`` with ``FOR UPDATE`` (never by the
-snapshot's id) and compares it with the snapshot (``snapshot.changed``). The snapshot holds no
+It re-reads the item's asset by ``(source_id, external_id)`` with ``FOR NO KEY UPDATE`` (never by
+the snapshot's id) and compares it with the snapshot (``snapshot.changed``). The snapshot holds no
 deleted item: one that was deleted then and has not changed since (``snapshot.deleted_before``) is
 unchanged, and its locked state takes the place of the missing one. Each item is written at most
 once per attempt, in its own savepoint, so reconcile never compares an item against its own

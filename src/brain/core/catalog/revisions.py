@@ -114,7 +114,7 @@ async def record(
         return UUID(str(inserted[0]))
     cursor = await conn.execute(
         "SELECT id, crawl_status, content_hash FROM asset_revisions "
-        "WHERE asset_id = %s AND source_revision = %s FOR UPDATE",
+        "WHERE asset_id = %s AND source_revision = %s FOR NO KEY UPDATE",
         (asset_id, revision.source_revision),
     )
     existing = await cursor.fetchone()
