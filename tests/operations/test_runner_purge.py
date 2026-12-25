@@ -16,7 +16,6 @@ import logging
 import re
 import signal
 import threading
-import time
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from datetime import timedelta
@@ -460,15 +459,15 @@ def often(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class Clock:
-    """The loop's own, which a test can move."""
+    """The loop's own. It moves only when the test moves it, so a slow machine costs no lease."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.ahead = 0.0
+        self.now = 0.0
         loop = functools.partial(operator_request_loop.RequestLoop, clock=self)
         monkeypatch.setattr(operator_request_process, "RequestLoop", loop)
 
     def __call__(self) -> float:
-        return time.monotonic() + self.ahead
+        return self.now
 
 
 @pytest.mark.parametrize("where", ["before", "after"])
@@ -537,7 +536,7 @@ async def test_a_purge_whose_person_may_not_act_any_more(
             with psycopg.connect(site.url, autocommit=True) as conn:
                 execute(conn, "REVOKE SELECT ON service_identities FROM {}", roles.role(Role.PURGE))
             assert (await site.get(number)).state == "running"
-            clock.ahead = 86_400.0  # its lease is over
+            clock.now += 86_400.0  # its lease is over
         found = await site.ended(number)
     code = "not_allowed" if how == "disabled" else "unavailable"
     assert (found.failed_code, report(found)) == (code, ("unknown", code, None))
@@ -615,14 +614,15 @@ async def test_a_long_deletion_costs_no_lease(
     async with site.loop():
         assert await asyncio.to_thread(removal.reached.wait, BOUND)
         assert threading.main_thread() not in removal.threads
-        for _ in range(3):  # each time near the end of the lease, and longer than one in all
-            was = await lease()
+        for _ in range(3):  # each time to the last second of the lease
+            for _ in range(2):  # the first one can have begun before the clock moved
+                was = await lease()
 
-            async def extended(was: Any = was) -> bool:
-                return bool(await lease() > was)
+                async def extended(was: Any = was) -> bool:
+                    return bool(await lease() > was)
 
-            await until(extended)
-            clock.ahead += 200.0
+                await until(extended)
+            clock.now += operator_request_loop.LEASE_SECONDS - 1
         assert await lock_taken(root, source, "r1")
         assert (await site.get(number)).state == "running"
         removal.go.set()
