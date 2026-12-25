@@ -50,13 +50,17 @@ __all__ = [
 # ``USAGE`` allows the next number; nobody may set one back.
 SEQUENCES: Final[Mapping[str, tuple[Role, ...]]] = {
     "asset_changes_seq_seq": (),  # an identity column needs no right on it
+    "operator_requests_number_seq": (),  # the same
     "search_index_writes_seq": (WORKER, OPERATOR, PURGE),
 }
 # The first two are called by the constraints of a credential's binding, as the role that writes it.
 FUNCTIONS: Final[Mapping[str, tuple[Role, ...]]] = {
     "secret_names_are_names(text[])": (CONSOLE, OPERATOR),
     "secret_names_are_distinct(text[])": (CONSOLE, OPERATOR),
-    "permission_evidence_refuse_update()": (),  # a trigger's: nobody calls it
+    # Those of triggers: nobody calls them.
+    "permission_evidence_refuse_update()": (),
+    "operator_requests_guard()": (),
+    "sources_refuse_unconfirmed()": (),
 }
 NAMES: Final[Mapping[str, frozenset[str]]] = {
     "table": frozenset(TABLES),
