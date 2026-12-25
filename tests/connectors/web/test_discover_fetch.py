@@ -16,7 +16,19 @@ from brain.connectors.web.polite_fetch import HostUnavailable
 from brain.connectors.web.url_policy import WebUrl, normalise
 from brain.core import connector_api
 
-from .crawl_support import ROBOTS_OPEN, SITE, Page, Web, drain, html, redirect, status, text, web
+from .crawl_support import (
+    ROBOTS_OPEN,
+    SHUT,
+    SITE,
+    Page,
+    Web,
+    drain,
+    html,
+    redirect,
+    status,
+    text,
+    web,
+)
 from .site_support import START
 
 pytestmark = pytest.mark.anyio
@@ -46,6 +58,7 @@ def every_outcome() -> dict[str, Page]:
             "/refused",
             "/private/x",
             f"{OTHER}/o",
+            f"{SHUT}/s",
             title="Home",
         ),
         f"{SITE}/item": html(title="Item"),
@@ -58,11 +71,12 @@ def every_outcome() -> dict[str, Page]:
         f"{SITE}/big": text("x" * 3000),
         f"{SITE}/refused": redirect("http://site.test/plain"),
         f"{OTHER}/o": html(title="Other"),
+        f"{SHUT}/s": html(title="Shut"),
     }
 
 
 def every_site(**config: object) -> Web:
-    scope = {"include": [{"host": "site.test"}, {"host": "other.test"}]}
+    scope = {"include": [{"host": "site.test"}, {"host": "other.test"}, {"host": "shut.test"}]}
     return web(every_outcome(), scope | dict(config), max_item_bytes=2000)
 
 
@@ -83,12 +97,13 @@ async def test_discover_lists_by_the_outcome_table() -> None:
         (f"{SITE}/item", "available", None, revision(pages[f"{SITE}/item"].body)),
         (f"{SITE}/dup1", "available", None, revision(pages[f"{SITE}/dup1"].body)),
         (f"{SITE}/big", "skipped", "too_large", "too_large"),
-        (f"{SITE}/refused", "skipped", "fetch_refused", None),
         (f"{OTHER}/o", "available", None, revision(pages[f"{OTHER}/o"].body)),
+        (f"{SHUT}/s", "skipped", "fetch_refused", None),
     ]
     assert [(c.external_id, c.name) for c in discovery.collections] == [
         (SITE, SITE),
         (OTHER, OTHER),
+        (SHUT, SHUT),
     ]
     for item in discovery.items:
         assert item.collection_id == identity_policy.collection_of(url(item.ref.external_id))[0]
@@ -269,7 +284,8 @@ async def test_a_canonical_url_meets_rule_12() -> None:
         (f"{SITE}/noindex", connector_api.ItemGone),
         (f"{SITE}/denied", connector_api.ItemDenied),
         (f"{SITE}/big", connector_api.ItemTooLarge),
-        (f"{SITE}/refused", PageUnavailable),
+        (f"{SITE}/refused", connector_api.ItemGone),
+        (f"{SHUT}/s", PageUnavailable),
         (f"{SITE}/private/x", connector_api.ItemGone),
         ("https://far.test/x", connector_api.ItemGone),
     ],

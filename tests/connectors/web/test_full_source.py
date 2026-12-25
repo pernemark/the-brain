@@ -16,7 +16,7 @@ from brain.connectors.web import budget_calc
 from brain.connectors.web.url_policy import WebUrl, normalise
 from brain.core import connector_api
 
-from .crawl_support import ROBOTS_OPEN, SITE, Page, drain, html, status, text, web
+from .crawl_support import ROBOTS_OPEN, SHUT, SITE, Page, drain, html, status, text, web
 from .full_support import (
     BOTH_RUNS,
     Run,
@@ -189,12 +189,13 @@ async def test_an_address_listed_without_a_revision_takes_no_room(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Decision 3: one that a budget cut from the pass, and a request that was refused."""
-    refused = Page(301, (("Location", "http://site.test/plain"),))
-    pages = {"/": html("/refused", "/n0", "/n1"), "/refused": refused} | NEW
-    w = full(monkeypatch, pages, ["/"], room=cost("/n0"), max_pages=3)
+    refused = f"{SHUT}/x"
+    pages = {"/": html(refused, "/n0", "/n1"), refused: html(title="Shut")} | NEW
+    include = [{"host": "site.test"}, {"host": "shut.test"}]
+    w = full(monkeypatch, pages, ["/"], room=cost("/n0"), max_pages=3, include=include)
     seen = await by_discover(w)
     assert seen.items == {"/", "/n0"}
-    assert seen.skipped == {"/refused", "/n1"}
+    assert seen.skipped == {refused, "/n1"}
 
 
 # --- what a pass without a limit asks (criterion 8) ---

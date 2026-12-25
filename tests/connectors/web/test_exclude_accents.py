@@ -80,6 +80,8 @@ def test_each_spelling_of_the_letter(prefix: str, slashes: str, name: str) -> No
         # Bytes that are not UTF-8 are no letters.
         ("/%E9", "//%E9%CC%81/a", "excluded"),
         ("/priv%E9", "//priv%C3%A9/a", None),
+        # A full-width letter is another letter, although a server may not think so.
+        ("/a", "//%EF%BD%81/x", None),
         # An accent alone.
         ("/%CC%81", "//%CC%A3%CC%81/a", "excluded"),
         ("/%CC%81", "//%CC%A3/a", None),

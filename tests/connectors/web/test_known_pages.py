@@ -101,7 +101,12 @@ WAYS: dict[str, Case] = {
     "trap_segments": ({"/": html("/s" * 65)}, {}, None, "trap_segments"),
     "trap_repeat": ({"/": html(LOOP)}, {}, None, "trap_repeat"),
     "too_large": ({"/cut": BIG}, {}, None, "too_large"),
-    "fetch_refused": ({"/cut": redirect("http://site.test/plain")}, {}, None, "fetch_refused"),
+    "fetch_refused": (
+        {"/": html("/cut", "/odd"), "/odd": redirect("http://site.test/plain")},
+        {},
+        None,
+        "fetch_refused",
+    ),
     "links_truncated": (
         {"/": html("/cut", "/far")},
         {},
@@ -249,7 +254,7 @@ SEEN: dict[str, tuple[Page, tuple[str, str | None] | None]] = {
     "redirect out of scope": (redirect("https://third.test/x"), None),
     "a duplicate": (html("/cut", title="Home"), None),
     "too large": (BIG, ("skipped", "too_large")),
-    "refused": (redirect("http://site.test/plain"), ("skipped", "fetch_refused")),
+    "redirect to a refused address": (redirect("http://site.test/plain"), None),  # M12-48
     "readable": (html("/new", title="Other"), ("available", None)),
 }
 DENIED = {"401", "403"}

@@ -20,7 +20,19 @@ from brain.core import connector_api
 from brain.testing.connector_contract import ContractFailure
 from brain.testing.connector_contract_evidence import check_evidence
 
-from .crawl_support import ROBOTS_OPEN, SITE, Page, Web, drain, html, redirect, status, text, web
+from .crawl_support import (
+    ROBOTS_OPEN,
+    SHUT,
+    SITE,
+    Page,
+    Web,
+    drain,
+    html,
+    redirect,
+    status,
+    text,
+    web,
+)
 from .site_support import START
 
 pytestmark = pytest.mark.anyio
@@ -52,6 +64,7 @@ def pages() -> dict[str, Page]:
             "/failed",
             "/refused",
             "/big",
+            f"{SHUT}/s",
         ),
         f"{SITE}/a": html(title="A"),
         f"{SITE}/b": html(title="B"),
@@ -64,11 +77,13 @@ def pages() -> dict[str, Page]:
         f"{SITE}/refused": redirect("http://site.test/a"),
         f"{SITE}/big": text("x" * 5000),
         f"{SITE}/private/p": html(title="P"),
+        f"{SHUT}/s": html(title="Shut"),
     }
 
 
 def site(**config: object) -> Web:
-    return web(pages(), dict(config), max_item_bytes=4000)
+    include = {"include": [{"host": "site.test"}, {"host": "shut.test"}]}
+    return web(pages(), include | config, max_item_bytes=4000)
 
 
 def assert_public(evidence: connector_api.PermissionEvidence) -> None:
@@ -157,7 +172,8 @@ async def test_a_duplicate_is_public() -> None:
         ("/noindex", connector_api.ItemGone),
         ("/denied", connector_api.ItemDenied),
         ("/failed", connector_api.PermissionUnknown),
-        ("/refused", connector_api.PermissionUnknown),
+        ("/refused", connector_api.ItemGone),
+        (f"{SHUT}/s", connector_api.PermissionUnknown),
         ("/big", connector_api.PermissionUnknown),
     ],
 )
@@ -169,7 +185,7 @@ async def test_each_row(path: str, error: type[Exception], observed_by_the_pass:
         await drain(connector, w.source)
         w.reset_requests()
     with pytest.raises(error):
-        await connector.permissions(w.source, ref(SITE + path))
+        await connector.permissions(w.source, ref(path if path.startswith(SHUT) else SITE + path))
     if observed_by_the_pass:
         assert w.asked() == []
 
@@ -362,7 +378,9 @@ async def test_fetch_failed_is_unknown() -> None:
 async def test_fetch_refused_is_unknown() -> None:
     w = site()
     with pytest.raises(connector_api.PermissionUnknown):
-        await w.connector().permissions(w.source, ref(f"{SITE}/refused"))
+        await w.connector().permissions(w.source, ref(f"{SHUT}/s"))
+    assert f"{SHUT}/robots.txt" in w.asked()
+    assert f"{SHUT}/s" not in w.asked()
 
 
 async def test_host_unavailable_is_unknown() -> None:

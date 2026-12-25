@@ -147,7 +147,7 @@ def test_the_crawl_reaches_the_network_only_through_polite_fetcher_get() -> None
         "connector.py": [],
         "discovery.py": [],
         "known_pages.py": ["given_up", "backoffs", "given_up"],  # the state of a host, no request
-        "page_read.py": ["get"],
+        "page_read.py": ["get", "get"],  # the second one without redirects (M12-48)
     }
 
 

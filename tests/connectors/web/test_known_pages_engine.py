@@ -119,7 +119,7 @@ ANSWERS: dict[str, Page] = {
     "new": html(title="New", body="changed"),
     "same": html(title="same"),
 }
-KEPT = {"big", "refused", "new", "same"}
+KEPT = {"big", "new", "same"}
 
 
 async def test_what_a_known_page_answers_counts(start: Start) -> None:
@@ -144,7 +144,7 @@ async def test_what_a_known_page_answers_counts(start: Start) -> None:
         kept = {path for path in (*offered, *never) if path[3:] in KEPT}
         # "/hub" now holds what "/n-same" holds, and comes before it.
         assert await e.live() == {"/", "/hub"} | kept - {"/n-same"} | {"/dup"}
-        unread = {f"/{kind}-{name}" for kind in "on" for name in ("big", "refused")}
+        unread = {f"/{kind}-big" for kind in "on"}
         assert await e.shown() == await e.live() - unread - {"/dup"}
         asked = e.asked_by()
         assert "/target" in asked  # the hop of the redirect alone

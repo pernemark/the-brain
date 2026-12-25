@@ -1581,7 +1581,9 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   `excluded`. An `include` rule compares plain text, with case.
 - **End a prefix with `/`** when it names one directory. A prefix without a slash at its end covers every name that begins so, whatever
   accents its last letter has besides: `/prive` covers `/privet/a`, `/priv%C3%A9/a` and `//prive%CC%81/a`, and
-  `/priv%C3%A9` covers an `é` with a dot below too, not `/prive/a`. A Korean syllable at the end covers those that add a final consonant.
+  `/priv%C3%A9` covers an `é` with a dot below too, not `/prive/a`. A Korean syllable at the end covers those that add a final consonant,
+  and a vowel sign of some Indic scripts those that Unicode writes as two signs, of which it is the first
+  (`/%E0%A6%95%E0%A7%87` covers `/%E0%A6%95%E0%A7%8B/a`).
 - **An unclear path is covered by every exclude rule whose scheme, host and port fit, whatever its prefix,** and by an `include` rule only
   when its prefix is `/`: servers take it for different pages. Unclear are an encoded `..` or one with a `;` (`/x/..%2Fprivate/a`,
   `/x/..;/private/a`), a slash or backslash that is encoded behind a `;` (`/;%2Fx/a`), and more than three levels of encoding.
@@ -1591,7 +1593,9 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8, letters in an old
   one-byte encoding (`/priv%E9/a` for `/privé/`), the Turkish dotted and dotless i, control characters (`/private%09/a`), the
   `/(S(x))/` that ASP.NET puts before a path, and, for a prefix without a slash at its end, a Greek letter with an iota subscript that
-  carries a further accent. To be sure, name what belongs to the source with `include`, or shut the area out at the server.
+  carries a further accent. Nor, on a server that ignores letter case, the capital of a Greek letter with both a circumflex and an iota
+  subscript (`U+1FB7`, `U+1FC7`, `U+1FF7`) in a whole name: `/%E1%BE%B7/` does not cover `//%E1%BE%BC%CD%82/a`.
+  To be sure, name what belongs to the source with `include`, or shut the area out at the server.
 - **A redirect to an excluded address is still followed:** the pass requests the address (each time it reads the page that redirects, and
   again after a 429, a 503 or a timeout) and drops the answer. The page is not stored, named or shown. An exclude rule says what is part of
   the source, not what may be requested: do not rely on it for an address where a request does something.
@@ -1631,10 +1635,11 @@ same.
 - **At most `max_pages` such pages are asked in one run,** and a tenth of that more for pages that are hidden. First those that readers can
   see, then hidden ones in random order. The rest stays hidden. The worker then logs the warning `web known pages left unasked` with the
   source id and the number (`count`). The remedy is a higher `max_pages`, or a narrower scope.
-- **The cost** is one request for each page asked, with the crawl delay between two, and up to four for one that fails. A reconcile can take
-  twice as long as the pass alone. So can a dry run: raise `--timeout` (default 120 seconds). With 10,000 pages in the pass and 10,000 more
-  asked, a crawl delay over four seconds makes a reconcile longer than a day, the freshness window, and pages are hidden meanwhile: narrow
-  the scope, or split the source.
+- **The cost** is one request for each page asked, with the crawl delay between two, and up to four for one that fails. A page that is over
+  the item limit, or that redirects to a refused address, can be asked a second time, with attempts of its own. A reconcile can take twice as
+  long as the pass alone. So can a dry run: raise `--timeout` (default 120 seconds). With 10,000 pages in the pass and 10,000 more asked, a
+  crawl delay over four seconds makes a reconcile longer than a day, the freshness window, and pages are hidden meanwhile: narrow the scope,
+  or split the source.
 - **A page that lost its last link** goes with the first complete pass. On a site that no pass sees whole it stays while it answers 200:
   nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
 - **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the

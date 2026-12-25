@@ -7,11 +7,15 @@ Each popped URL gets exactly one outcome of ``OUTCOMES``:
 - ``duplicate``: as ``item``, but an earlier URL of the pass had the same digest (``deleted``);
 - ``noindex``: 2xx with ``noindex`` or ``none`` in an ``X-Robots-Tag`` or a robots meta element
   that names no agent or the crawler's product token (``deleted``);
-- ``redirected``: the final URL differs from the requested one, whatever the status (``deleted``);
+- ``redirected``: the page itself answered with a redirect, and what came at its end is not taken
+  for the page: the final URL differs from the requested one, whatever the status, or it is another
+  spelling that can lead elsewhere (M12-59), or the target was refused or over the limit and gave
+  nothing (M12-48) (``deleted``);
 - ``gone``: 404 or 410; ``denied``: 401 or 403 (both ``deleted``);
 - ``too_large``: ``ResponseTooLarge`` (``added`` under the marker revision ``TOO_LARGE``, which
   names no content; ``discover``: ``skipped``);
-- ``refused``: ``FetchRefused`` (no change; ``discover``: ``skipped``);
+- ``refused``: ``FetchRefused``, and nothing shows that the page itself answered (no change;
+  ``discover``: ``skipped``);
 - ``failed``: 429 or 5xx after the polite fetcher's retries, any other status, or a
   ``FetchFailed`` other than ``ResponseTooLarge``; ``unavailable``: ``HostUnavailable`` (no change;
   ``discover`` raises ``CrawlIncomplete``, decision 7).
@@ -77,6 +81,10 @@ GONE = frozenset({"noindex", "redirected", "gone"})
 READABLE = frozenset({"item", "duplicate"})
 FAILURES = frozenset({"failed", "unavailable"})
 TOO_LARGE = "too_large"
+# The reasons of ``FetchRefused`` that can only follow a redirect of the page itself.
+AFTER_REDIRECT = frozenset(
+    {"redirect_limit", "redirect_loop", "redirect_downgrade", "redirect_url"}
+)
 HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 _KNOWN_DIRECTIVES_WITH_VALUE = frozenset(
     {"unavailable_after", "max-snippet", "max-image-preview", "max-video-preview"}
