@@ -777,8 +777,9 @@ with an error of the database or with `IndexUnavailable`, run `rebuild` again.
 **An unused index on a full disk.** A purge or a rebuild deletes an unused index in a request that names the live one too. While
 OpenSearch blocks changes to the live index because its disk is nearly full (`cluster_block_exception`; from 95 % by default), it refuses
 that request: the command ends with `IndexRejected` and deletes nothing. If you can free space in another way, do that and run the command
-again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule) and none ended with
-`IndexUnavailable` in the last minutes. As the user with the role `brain_index`, with the names of the example above:
+again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule) and none ended in
+the last minutes with `IndexUnavailable` or an error of the database, or was killed: its switch can still arrive.
+As the user with the role `brain_index`, with the names of the example above:
 
 ```bash
 worker() { curl --fail-with-body -sS -K <(printf 'user = "%s:%s"\n' brain-worker "$(cat worker/search_password)") --cacert "$ca" "$@"; }
@@ -1872,6 +1873,19 @@ setting for it.
   `BRAIN_WORKER_CONCURRENCY` of 1, two such passes can take both runners, and then the other jobs wait until one has ended ("Runners and the
   pool"). The remedies are a lower `max_pages`, a narrower scope, or disabling the source.
 - **Upgrade:** a site that was read up to M12-77 and is past the bound is closed from then on. Look for the warning after the first sync.
+
+### A long host name in an address (M12-90)
+
+The connector refuses a host name that no address needs before it works out its normal form, since that costs more the longer the name is.
+There is no setting for it.
+
+- **Refused is a host with letters outside ASCII and more than 512 characters** as it stands in the address, even when most of them would
+  go away (soft hyphens, accents written apart). As before, so is a name of more than 253 characters in its ASCII (`xn--`) form, and one
+  with a label of more than 63.
+- **In a page or a sitemap** such an address is counted as `link_invalid` or `sitemap_url_invalid` and left out; the others are followed.
+  **In the settings** (`seeds`, `include`, `exclude`, `sitemaps`) it is an invalid entry: every sync fails with `WebConfigError`
+  and "Test connection" with `connector-error`, never with the text itself.
+- **Upgrade:** nothing that is indexed changes, because stored addresses are in ASCII.
 
 ## Retiring a collection
 

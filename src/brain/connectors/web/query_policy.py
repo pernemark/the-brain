@@ -34,9 +34,6 @@ class QueryRule:
         if not connector_api.text_ok(self.value, connector_api.MAX_URL_BYTES) or self.value == "":
             raise connector_api.InvalidValue("query rule value must be non-empty text")
 
-    def matches(self, name: str) -> bool:
-        return name == self.value if self.kind == "name" else name.startswith(self.value)
-
 
 @dataclass(frozen=True)
 class QueryRules:
@@ -61,15 +58,26 @@ def part_name(part: str) -> str:
     return part.partition("=")[0]
 
 
+def _kept(parts: list[str], drop: tuple[QueryRule, ...]) -> list[str]:
+    """The parts that no rule drops. A name is looked up once for each kind of rule and not tried
+    against every rule: the rules are the operator's, the parts are the page's."""
+    names = frozenset(rule.value for rule in drop if rule.kind == "name")
+    prefixes = tuple(rule.value for rule in drop if rule.kind == "prefix")
+
+    def dropped(name: str) -> bool:
+        return name in names or name.startswith(prefixes)
+
+    return [part for part in parts if not dropped(part_name(part))]
+
+
 def normalise_query(raw: str | None, rules: QueryRules) -> str | None:
     """The normal query, or ``None`` when nothing is left (also for ``raw`` ``None`` or empty)."""
     if not raw:
         return None
     escaped = percent_policy.normalise_component(raw, percent_policy.QUERY_ALLOWED)
     parts = [part for part in escaped.split("&") if part != ""]
-    parts = [
-        part for part in parts if not any(rule.matches(part_name(part)) for rule in rules.drop)
-    ]
+    if rules.drop:
+        parts = _kept(parts, rules.drop)
     if rules.sort:
         parts.sort(key=part_name)
     return "&".join(parts) or None
