@@ -56,7 +56,7 @@ def once(person: Decider, stub: Stub, act: str) -> None:
     path = person.stub.writes()[0].path
     assert path.endswith({"store": "/credentials/token"}.get(act, f"/{act}"))
     method = "PUT" if act == "store" else "POST"
-    assert [each for each in stub.lines() if each != "GET api/requests?state=waiting"][:2] == [
+    assert [each for each in stub.lines() if "?" not in each] == [
         f"{method} {path}",
         f"GET {ONE}",
     ]
