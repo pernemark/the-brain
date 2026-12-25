@@ -1525,7 +1525,8 @@ These five change something, at once and without a person. Each is the console's
   A call that waits keeps its place among the 4 at once, so four `list_gaps` refuse the other tools but `disable_source` meanwhile.
   **What this does not hold back:** the body of every request, up to 320 KiB, is parsed before any limit sees the call, one that is refused
   too. A client that sends large bodies on many connections without a pause can make a person wait several seconds for the page, also for
-  switching a source off. `python -m brain.worker.onboard disable NAME` ("Source onboarding") runs in a process of its own and does not wait for the console.
+  switching a source off. Who cannot wait locks the client out first ("Off, at once" below) and empties the
+  token file as well: the token is looked at before a body is read. Then the page is free, and the source is switched off there.
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
   console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
   page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the
