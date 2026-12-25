@@ -1077,9 +1077,12 @@ An item that does not exist, that the caller may not see, or that cannot be cite
     link. A set with a lost or damaged part is `not_ready`; "To have a set made again" above is the remedy.
   - A piece can be shorter than `limit` when the place lies far apart in the document, such as a column of a wide sheet: at most
     eight parts of the text are loaded for one answer. `next` goes on as always.
-- **What a long document costs.** Each piece decodes the whole document again, so ask for large pieces (`limit`, at most 100,000
-  characters). A Word file of 500 pages (1.6 MiB stored) took 15 pieces and about 3 s, a workbook of 100,000 cells 12 pieces and
-  about 2 s. One piece of the dearest document at the bound takes about 0.6 s of CPU.
+- **What a long document costs.** Each piece is a request with a decision of its own, so ask for large pieces (`limit`, at most
+  100,000 characters). Measured in the built image (384 MiB, one CPU, over HTTP, machine load 27, three times each; the environment
+  of the image as it is, without a fixed mmap threshold), read from parts: a PDF of 1,000 pages 34 pieces and at most 2.4 s (8.2 s
+  when each piece decoded the whole), a Word file of 500 pages 15 pieces and at most 1.1 s, a workbook of 100,000 cells 12 pieces
+  and BOOK100 s, one of 200,000 cells with every second row empty 12 pieces and BOOK200 s. A document without parts is decoded
+  whole for each piece: the dearest one of 2 MiB takes about 0.6 s of CPU a piece.
 - **Bound.** At most two reads per process hold a connection and load content. A further one waits, without a connection, for at
   most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and is then the fixed `503`, with `SlotsBusy` in the log. One text or
   document is decoded at a time, also after a client has gone: a second read waits for it within its own time. As with searches, one client can hold both
