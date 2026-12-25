@@ -71,10 +71,16 @@ def test_the_bounds_of_the_console() -> None:
 
 def test_the_bounds_of_the_worker() -> None:
     for table in (
-        *("service_identities", "service_identity_principals", "service_identity_sources"),
+        *("service_identity_principals", "service_identity_sources"),
         "purge_record",
     ):
         assert on(Role.WORKER, table) == set()
+    # Whether the one who asked for something, or confirmed it, may still act (M13-21).
+    assert TABLES["service_identities"][Role.WORKER] == {SELECT: ("name", "enabled")}
+    # It says how a request goes on and never that somebody has confirmed it.
+    changes = TABLES["operator_requests"][Role.WORKER]
+    assert on(Role.WORKER, "operator_requests") == {SELECT, UPDATE}
+    assert not {"decided_by", "decided_at", "*"} & set(changes[UPDATE])
     assert on(Role.WORKER, "source_secret_bindings") == {SELECT}
     assert TABLES["sources"][Role.WORKER] == {SELECT: EVERY, UPDATE: ("updated_at",)}  # a lock
     assert TABLES["collections"][Role.WORKER][UPDATE] == ("name",)

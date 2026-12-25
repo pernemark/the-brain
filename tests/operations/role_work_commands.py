@@ -15,7 +15,9 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from brain.core import connector_api, content_check
+import psycopg
+
+from brain.core import connector_api, content_check, operator_requests
 from brain.core.connector_api import Source
 from brain.core.content_store import object_key
 from brain.core.s3_content_store import S3ContentStore
@@ -24,6 +26,7 @@ from brain.operations.database_grants_policy import Role
 from brain.testing import services
 from brain.testing.fake_connector import FakeBackend
 from brain.worker import onboard, rebuild_index, reindex
+from tests.core.operator_request_support import put
 from tests.operations.onboard_support import DeskConnector, toml
 from tests.operations.purge_support import CANARY, bucket_of_its_own, purge_world
 from tests.operations.role_work import Place, Work, object_store
@@ -165,6 +168,16 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
         await command(rebuild_index.main, "rebuild", "--grace-seconds", "0")
         await world.refresh()
         await command(rebuild_index.main, "check")
+        await restored()
+
+    async def restored() -> None:
+        """The queue of a restored database is emptied (M13-21)."""
+        async with world.connect() as owner:
+            await put(owner, "queued", performer="runner", steps=[{"action": "purge"}])
+        async with await psycopg.AsyncConnection.connect(
+            place.as_role(Role.OPERATOR), autocommit=True
+        ) as conn:
+            assert await operator_requests.abandon_queued(conn) == 1
 
     try:
         with process_environment(fields):

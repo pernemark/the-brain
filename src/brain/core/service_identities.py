@@ -159,6 +159,14 @@ async def state(
     return None if row is None else IdentityState(row[0], row[1], row[2])
 
 
+async def is_enabled(conn: psycopg.AsyncConnection[Any], name: str) -> bool:
+    """Whether there is an enabled identity ``name``. It reads the flag alone, so a process that may
+    not see what an identity holds can ask."""
+    cursor = await conn.execute("SELECT enabled FROM service_identities WHERE name = %s", (name,))
+    row = await cursor.fetchone()
+    return row is not None and row[0] is True
+
+
 async def set_enabled(conn: psycopg.AsyncConnection[Any], name: str, enabled: bool) -> bool:
     """Set the flag of ``name`` and nothing else; True when it was the other one. False for an
     unknown name: :func:`state` tells the two apart."""
