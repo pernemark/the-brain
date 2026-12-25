@@ -102,16 +102,19 @@ def test_headings_are_carried_into_later_chunks() -> None:
 
 def test_bulk_bodies_are_bounded_and_deterministic(monkeypatch: pytest.MonkeyPatch) -> None:
     asset = UUID(int=1)
-    actions = [Action("index", bulk_calc.doc_id(asset, n), {"b": "é", "a": n}) for n in range(1001)]
+    actions = [
+        Action("index", bulk_calc.doc_id(asset, n), {"b": "é", "a": n}, 7) for n in range(1001)
+    ]
     made = list(bulk_calc.batches("i", actions))
     assert [len(held) for held, _ in made] == [500, 500, 1]
     assert made[2][1] == (
-        b'{"index":{"_id":"00000000-0000-0000-0000-000000000001:1000","_index":"i"}}\n'
+        b'{"index":{"_id":"00000000-0000-0000-0000-000000000001:1000","_index":"i",'
+        b'"version":7,"version_type":"external"}}\n'
         b'{"a":1000,"b":"\xc3\xa9"}\n'
     )
-    monkeypatch.setattr(bulk_calc, "MAX_BYTES", 200)
+    monkeypatch.setattr(bulk_calc, "MAX_BYTES", 300)
     sizes = [(len(held), len(body)) for held, body in bulk_calc.batches("i", actions[:5])]
     assert len(sizes) > 1
-    assert all(size <= 200 for _, size in sizes)
+    assert all(size <= 300 for _, size in sizes)
     monkeypatch.setattr(bulk_calc, "MAX_BYTES", 1)
     assert [len(held) for held, _ in bulk_calc.batches("i", actions[:3])] == [1, 1, 1]

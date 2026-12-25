@@ -5,7 +5,8 @@ TLS is verified (host name too) against ``search_ca_file`` and the system store,
 user is sent as Basic authentication over ``https`` only (``docs/work/M08-11.md`` 3 and 4).
 No redirect is followed, no proxy of the environment is used, and a response is read with a bound.
 Errors have fixed text and never hold anything of a response: ``IndexUnavailable`` for a
-connection error, a time-out or a ``5xx``, ``IndexRejected`` for everything else unexpected.
+connection error, a time-out or a ``5xx``, ``IndexOvertaken`` for a write that came too late,
+``IndexRejected`` for everything else unexpected.
 """
 
 from __future__ import annotations
@@ -20,11 +21,17 @@ from brain.config import Settings
 from brain.core import fetch_transport
 from brain.search import bulk_calc
 from brain.search.search_credential import credential
-from brain.search.search_errors import IndexRejected, IndexUnavailable, SearchError
+from brain.search.search_errors import (
+    IndexOvertaken,
+    IndexRejected,
+    IndexUnavailable,
+    SearchError,
+)
 
 MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
 _EXISTS: Final = "resource_already_exists_exception"
 _MISSING_DOC: Final = "document_missing_exception"
+_CONFLICT: Final = "version_conflict_engine_exception"
 
 
 def _parse(content: bytes) -> dict[str, Any]:
@@ -55,7 +62,8 @@ def _all_shards(status: int, answer: dict[str, Any]) -> None:
 
 
 def _missing_ids(actions: list[bulk_calc.Action], answer: dict[str, Any]) -> set[str]:
-    """The ids an ``update`` found no document for; any other item error is ``IndexRejected``."""
+    """The ids an ``update`` found no document for. ``IndexOvertaken`` for a document that another
+    call has written since; any other item error is ``IndexRejected``."""
     items = answer.get("items")
     if type(items) is not list or len(items) != len(actions):
         raise IndexRejected
@@ -66,6 +74,8 @@ def _missing_ids(actions: list[bulk_calc.Action], answer: dict[str, Any]) -> set
             raise IndexRejected
         if action.verb == "update" and status == 404 and _error_type(result) == _MISSING_DOC:
             missing.add(action.doc_id)
+        elif status == 409 and _error_type(result) == _CONFLICT:
+            raise IndexOvertaken
         elif "error" in result or not (
             200 <= status < 300 or (action.verb == "delete" and status == 404)
         ):
@@ -178,9 +188,11 @@ class OpenSearchClient:
         status, content = await self._call("POST", f"/{index}/_refresh")
         _all_shards(status, _parse(content))
 
-    async def count(self, index: str) -> int:
-        """The documents of ``index`` as of its last refresh."""
-        status, content = await self._call("GET", f"/{index}/_count")
+    async def count(self, index: str, body: bytes | None = None) -> int:
+        """The documents of ``index`` as of its last refresh, or those that the query matches."""
+        status, content = await self._call(
+            "GET" if body is None else "POST", f"/{index}/_count", body
+        )
         answer = _parse(content)
         _all_shards(status, answer)
         if type(found := answer.get("count")) is not int:

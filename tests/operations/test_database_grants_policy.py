@@ -12,6 +12,7 @@ from brain.operations.database_grants_policy import (
     INSERT,
     NAMES,
     SELECT,
+    SEQUENCES,
     TABLES,
     UPDATE,
     Right,
@@ -89,6 +90,13 @@ def test_what_one_role_alone_may_write() -> None:
     assert changes == [Role.OPERATOR]
 
 
+def test_the_purge_changes_only_the_mark_of_an_index_entry() -> None:
+    assert TABLES["search_index_entries"][Role.PURGE] == {
+        **{SELECT: EVERY, DELETE: EVERY},
+        UPDATE: ("index_name",),
+    }
+
+
 def test_the_form_of_the_table() -> None:
     for table, held in TABLES.items():
         for role, by_privilege in held.items():
@@ -107,7 +115,10 @@ def test_every_right_of_a_role() -> None:
         *(SELECT, INSERT, UPDATE, DELETE),
         *("USAGE", "EXECUTE"),
     }
-    assert NAMES["sequence"]  # none of them has a right
-    assert not any(right.kind == "sequence" for role in Role for right in rights(role))
+    assert set(SEQUENCES) == NAMES["sequence"]
+    taken = {(role, right) for role in Role for right in rights(role) if right.kind == "sequence"}
+    # Whoever writes documents to the index takes its version; UPDATE would let it set one back.
+    version = Right("sequence", "search_index_writes_seq", None, "USAGE")
+    assert taken == {(role, version) for role in (Role.WORKER, Role.OPERATOR, Role.PURGE)}
     assert str(Right("table", "sources", "id", SELECT)) == "SELECT (id) on table sources"
     assert str(Right("schema", "", None, "USAGE")) == "USAGE on schema"

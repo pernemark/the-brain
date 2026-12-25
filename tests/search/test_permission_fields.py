@@ -193,7 +193,8 @@ async def test_a_retired_collection_leaves_and_returns(world: World, indexed: In
     await world.run(indexed.source, indexed.embedder, transport)  # stays pending, costs nothing
     assert len(indexed.embedder.calls) == indexed.calls
     assert len(world.store.gets) == indexed.gets
-    assert all(request.startswith("GET ") for request in transport.requests)
+    sent = [request for request in transport.requests if not request.startswith("GET ")]
+    assert sent == await world.counted()
     async with world.connect() as conn:
         await collection_states.reinstate(conn, indexed.collection)
     assert len(await indexed.rerun()) == 2
