@@ -6,9 +6,12 @@ built next, bound late) and the ``SiteRules`` of one pass or one ``fetch``/``per
 and classifies the answer by ``page_policy``: a too large, refused or failed request, a host
 given up, a redirect, a gone or denied page, a ``noindex`` page, or a readable item with the facts
 of its HTML. ``ResponseTooLarge`` is caught before ``FetchFailed`` (it is a subclass); every other
-exception, ``CancelledError`` included, propagates unchanged. ``observed_at`` is the injected wall
-clock when the response or the error arrived. ``outcome_of`` is the outcome of a pass that a read
-gives, and ``raise_for`` the error of one that gives neither content nor evidence.
+exception, ``CancelledError`` included, propagates unchanged. An answer that came by a redirect is
+the page itself only when its address has the page's normal form and no dot segment, plain or
+escaped: a server can take ``/docs//%2e%2e/private/a`` for ``/private/a`` (M12-59 decision 2).
+``observed_at`` is the injected wall clock when the response or the error arrived. ``outcome_of`` is
+the outcome of a pass that a read gives, and ``raise_for`` the error of one that gives neither
+content nor evidence.
 """
 
 from __future__ import annotations
@@ -22,6 +25,8 @@ from brain.connectors.web import (
     html_policy,
     identity_policy,
     page_policy,
+    path_policy,
+    reference_policy,
     robots_policy,
     title_policy,
     url_policy,
@@ -71,7 +76,8 @@ def open_site(source: connector_api.Source, settings: WebSettings, clocks: Clock
 @dataclass(frozen=True)
 class PageRead:
     """The outcome of one request. ``final`` is the normalised final URL of a redirect (``None``
-    when it is not a web URL); ``response`` and ``facts`` are set for ``item`` only."""
+    when it is not a web URL; the page's own when only its spelling leads elsewhere); ``response``
+    and ``facts`` are set for ``item`` only."""
 
     kind: str
     observed_at: datetime
@@ -79,6 +85,12 @@ class PageRead:
     response: connector_api.HttpResponse | None = field(default=None, repr=False)
     facts: PageFacts | None = field(default=None, repr=False)
     nofollow: bool = False
+
+
+def _has_dot_segment(address: str) -> bool:
+    """Whether the path of an address, as it was sent, has a dot segment, plain or escaped."""
+    reference = reference_policy.split_reference(address)
+    return reference is None or path_policy.has_dot_segment(reference.path)
 
 
 async def read_page(
@@ -97,8 +109,10 @@ async def read_page(
         return PageRead("unavailable", clocks.wall_clock())
     observed_at = clocks.wall_clock()
     final = url_policy.normalise(response.url, query=settings.crawl.query)
-    if type(final) is not WebUrl or final.text != url.text:
-        return PageRead("redirected", observed_at, final if type(final) is WebUrl else None)
+    if type(final) is not WebUrl:
+        return PageRead("redirected", observed_at)
+    if final.text != url.text or _has_dot_segment(response.url):
+        return PageRead("redirected", observed_at, final)
     kind = page_policy.status_outcome(response.status)
     if kind is not None:
         return PageRead(kind, observed_at)
