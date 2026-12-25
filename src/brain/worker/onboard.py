@@ -78,7 +78,7 @@ HELPS = {
     "unbind": "take every secret away from the source's connector",
     "dry-run": "run the connector once, storing nothing, and print counts",
     "enable": "switch a source on",
-    "disable": "switch a source off; it is off when this ends with exit code 0",
+    "disable": "switch a source off, the emergency stop",
 }
 
 

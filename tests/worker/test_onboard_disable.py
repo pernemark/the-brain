@@ -280,7 +280,7 @@ def test_a_name_that_is_not_that_of_a_live_source_is_refused(station: Station) -
         assert found.returncode == 3, (name, found)
         assert json.loads(found.stdout)["code"] == code, name
         assert audited(found.stderr) == []
-    for argv in ((), ("wiki", "canary")):
+    for argv in ((), ("wiki", "canary"), ("wiki", "--help")):
         found = station.run(*COMMAND, *argv)
         assert station.rows() == rows, argv
         assert (found.returncode, found.stdout) == (2, ""), (argv, found)
