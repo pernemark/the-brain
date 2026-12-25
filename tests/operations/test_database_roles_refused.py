@@ -152,6 +152,10 @@ BOUNDS: dict[Role, list[str]] = {
         "UPDATE assets SET source_id = source_id",
         "DELETE FROM sources",
         "SELECT 1 FROM source_secret_bindings",
+        # It forgets a manifest of the code index and makes none (M08-31).
+        "INSERT INTO code_index_snapshots DEFAULT VALUES",
+        "UPDATE code_index_snapshots SET created_at = now()",
+        "INSERT INTO code_index_files DEFAULT VALUES",
         *CARRYING_OUT,
     ],
 }

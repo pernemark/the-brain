@@ -262,12 +262,12 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "code_index_snapshots": {
         API: _read("source_id", "repo_key", "snapshot", "files"),
         WORKER: {**_on(SELECT, INSERT, DELETE), UPDATE: ("created_at",)},
-        PURGE: {**_on(SELECT, INSERT, DELETE), UPDATE: ("created_at",)},
+        PURGE: _on(SELECT, DELETE),
     },
     "code_index_files": {
         API: _read("source_id", "repo_key", "snapshot", "path", "asset_id", "revision_id"),
         WORKER: _on(SELECT, INSERT, DELETE),
-        PURGE: _on(SELECT, INSERT, DELETE),
+        PURGE: _on(SELECT),  # a row goes with its manifest or its asset, by the database
     },
     # --- the owner's alone ------------------------------------------------------------------------
     "brain_instance": {},

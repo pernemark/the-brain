@@ -361,7 +361,7 @@ async def test_a_pending_archive_is_left(code: CodeWorld, seen: Seen, serves: st
     assert inode(code, source, f"r1.{snapshot}.tar") == first
 
 
-@pytest.mark.parametrize("case", ["changed", "second tar", "second delete", "delete", "other"])
+@pytest.mark.parametrize("case", ["changed", "second tar", "other"])
 async def test_anything_beside_the_one_pending_archive_is_archived(
     code: CodeWorld, seen: Seen, case: str
 ) -> None:
@@ -371,16 +371,33 @@ async def test_anything_beside_the_one_pending_archive_is_archived(
         await new_file(code, source)
     elif case == "second tar":
         (code.spool / f"brain-{source}-r1.{OLD}.tar").touch()
-    elif case == "second delete":
-        (code.spool / f"brain-{source}-r1.delete").touch()
     else:
-        other = "r1.delete" if case == "delete" else f"r1.{OLD}.tar"
-        (code.spool / f"brain-{source}-{name}").rename(code.spool / f"brain-{source}-{other}")
+        other = f"brain-{source}-r1.{OLD}.tar"
+        (code.spool / f"brain-{source}-{name}").rename(code.spool / other)
     seen.events.clear()
     await run(code, source)
     assert seen.archives == 1
     newest = await code.newest(source, 1)
     assert code.requests(source) == [f"r1.{newest}.tar"]
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["second delete", "delete"])
+async def test_a_pending_removal_is_not_archived_over(
+    code: CodeWorld, seen: Seen, beside: bool
+) -> None:
+    """No blob is read for it either (M08-31 decision 4)."""
+    source, _, snapshot = await pending(code)
+    if not beside:
+        take(code, source)
+    (code.spool / f"brain-{source}-r1.delete").touch()
+    seen.events.clear()
+    await run(code, source)
+    assert seen.events == []
+    assert code.requests(source) == ["r1.delete"]
+    take(code, source)
+    await run(code, source)
+    assert seen.archives == 1
+    assert code.requests(source) == [f"r1.{snapshot}.tar"]
 
 
 async def test_a_reindex_archives_whatever_is_pending(code: CodeWorld, seen: Seen) -> None:

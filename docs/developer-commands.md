@@ -278,7 +278,7 @@ of its steps and lets the second work at that moment.
 | The same, the first switch of all, while another rebuild cleans up | That rebuild can delete the index that it made live. There was none before, and the rebuild builds one | Accepted, `docs/work/M12-76.md`, second amendment of 2026-12-25 |
 | Rebuild lock, a rebuild in its grace | The deletes of the indexes it replaced, whose names never come back | `test_a_rebuild_in_its_grace_deletes_only_what_it_replaced` |
 | Code lock, and in its transaction the source's row (`code_manifest.hold_source`): `code_index_job`, `code_purge` | The next holder's request in the spool can go, until the next job or purge | Accepted (1), `test_a_late_removal_takes_a_request_until_the_next_job` |
-| The same | An older archive, put in place before the next holder had deleted the drafts. The next code index job and the next purge of the source put a new archive, or a request to delete, in its place. One that the indexer turns into a shard before their first look, and that Zoekt does not list yet, stays until the next of them; no search gives it | Issue #641, `test_the_next_job_replaces_an_older_request`, `test_the_purge_replaces_an_older_archive`, `test_the_job_of_the_purge_knows_what_the_purge_saw`, `test_an_older_request_the_indexer_takes_during_the_run`; the seconds are accepted, `docs/work/M12-78.md` decision 6. The drafts: `test_the_draft_of_an_older_archive_is_deleted`, `test_the_draft_with_purged_files_is_deleted`, `test_an_archive_put_in_place_while_the_next_holder_looks` |
+| The same | An older archive, put in place before the next holder had deleted the drafts. The next code index job of the source puts a new archive in its place, the next purge a request to delete. One that the indexer turns into a shard before their first look, and that Zoekt does not list yet, stays until the next of them; no search gives it | Issue #641, `test_the_next_job_replaces_an_older_request`, `test_the_purge_replaces_an_older_archive`, `test_the_purge_asks_to_delete_what_it_saw`, `test_an_older_request_the_indexer_takes_during_the_run`; the seconds are accepted, `docs/work/M12-78.md` decision 6. The drafts: `test_the_draft_of_an_older_archive_is_deleted`, `test_the_draft_with_purged_files_is_deleted`, `test_an_archive_put_in_place_while_the_next_holder_looks` |
 | Checkpoint row, a sync's batch | Blobs that nothing names; the purge takes them after 24 hours | `test_the_late_blob_of_a_batch_changes_nothing_and_goes_with_the_purge` |
 | The same | A mirror that a purge removed is back, until the next purge | Accepted (2), `test_a_late_sync_brings_a_mirror_back_until_the_next_purge` |
 | The same | A mirror's head is moved. The next sync does not report what changed up to it: until the next reconcile a deleted file stays visible, and an edited one is found with its older text | Accepted (5), `docs/work/M05-4.md` |
@@ -932,7 +932,8 @@ python -m brain.worker.reindex --source NAME [--json]
 It queues a `reindex` job for the worker and prints `source`, `source_id` and `job_id`; it does not wait. It reads the
 worker's settings and opens the database only. The job writes every document of the source again from the catalog and
 content store (permission fields and vectors included), deletes the documents that no ledger entry describes, and archives
-every code repository of the source again for Zoekt. No source system is called and no resync is needed.
+every code repository of the source again for Zoekt, but for one that waits to be removed ("Code search"). No source system is
+called and no resync is needed.
 
 Use it when one source's search results are wrong or incomplete: documents written without vectors because the embeddings
 service failed, an index or ledger that was changed or partly lost, or a code search that misses a repository although the
@@ -965,6 +966,10 @@ worker and the indexer only.
 The job also asks Zoekt how many files each repository's shards hold, and archives a repository again when a shard is missing or
 left over (M08-14). Until the source's next `code_index` job, such a repository can miss files in search. No request to Zoekt
 names more than 500 repositories, except the job's one request for repositories it does not know.
+
+**A request to remove a repository is never replaced (M08-31).** While a `.delete` of it waits in the spool, no `code_index` job and
+no `reindex` archives the repository: the archive could be one that the indexer cannot use, and the older shard, with the text of a
+purged file, would stay. The first job after the indexer has taken the request archives it.
 
 A caller's search covers only repositories of which they may read **every** indexed file. One file that is hidden from them, deleted
 since the last index run or of unknown permission evidence keeps its whole repository out of their results. A shard whose branch is
@@ -2166,7 +2171,8 @@ uv run python -m brain.operations.purge [--json]
 - **When a removal has to be certain, run it again.** A run that lost its own database session has a failed step (`record`, `mirrors`
   or another) and ends with 1. A run can also end with 0, and without a failed step, although a sync or a code index job of the source
   lost its session meanwhile: a mirror or a blob of what the run removed can be back, or a shard can still be there, though no search
-  gives it. An archive that such a job left in the spool of the code index is replaced by the run itself (M12-78). One that the
+  gives it. An archive that such a job left in the spool of the code index is replaced by the run itself, by a request to remove the
+  repository (M12-78, M08-31). One that the
   indexer has just turned into a shard, before Zoekt lists it, the run does not see, and that job can have been lost long before
   the purge. What makes a removal certain, in this order: a run; then the indexer has worked and its spool is empty (`docker
   compose exec zoekt-indexer ls -A /data/spool` lists nothing; on Kubernetes `ls -A /data/spool/requests` in the container
@@ -2176,6 +2182,13 @@ uv run python -m brain.operations.purge [--json]
   did not look. Each further run removes a mirror or a shard that came back, and the first one more than 24 hours later a blob
   ("Locks that guard a write outside PostgreSQL"). For a disabled source no code index job runs, so only a purge puts a left-over
   shard right.
+- **Code search after a purge (M08-31).** A repository whose shard, or whose waiting archive, holds a purged file is asked to be
+  removed, also when its source is enabled. The text goes with the indexer's next pass, whatever the indexer can take. The repository
+  is missing from code search until the source's first `code_index` job after that pass, which comes with its next sync; its files are
+  found through the document index meanwhile. As a rule few are concerned: the job after the deletion of a file has long made
+  an archive without it. **With an indexer that is far behind it can be many repositories in one purge:** only the two newest
+  manifests of each are kept, so one that changed twice or more since the shard that Zoekt serves is asked to go too, with the
+  good archive that waits. A good repository can also be taken out when Zoekt has not listed its new shard yet.
 - **Output.** `name: count` lines on stdout (`due name: count` with `--dry-run`), or one JSON object with `--json`. `waiting` counts
   the repositories that Zoekt still serves until its indexer has worked; the next run should show 0. Each step that did not finish has
   a line `busy: STEP source ID (CLASS)` or `failed: ...`, and the run goes on with the rest. Logs go to stderr. Neither holds a name,

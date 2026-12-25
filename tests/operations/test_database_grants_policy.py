@@ -110,6 +110,15 @@ def test_the_purge_changes_only_the_mark_of_an_index_entry() -> None:
     }
 
 
+def test_the_worker_alone_makes_a_manifest_of_the_code_index() -> None:
+    """The purge asks for a removal and forgets the manifest, for an enabled source too (M08-31)."""
+    for table in ("code_index_snapshots", "code_index_files"):
+        for privilege in (INSERT, UPDATE):
+            assert {role for role in Role if privilege in on(role, table)} <= {Role.WORKER}
+    assert on(Role.PURGE, "code_index_snapshots") == {SELECT, DELETE}
+    assert on(Role.PURGE, "code_index_files") == {SELECT}
+
+
 def test_the_form_of_the_table() -> None:
     for table, held in TABLES.items():
         for role, by_privilege in held.items():

@@ -16,7 +16,6 @@ import httpx
 import psycopg
 import pytest
 
-from brain.search import code_purge
 from brain.search.code_index_job import index_code
 from brain.search.code_purge import CodePurge, purge_code
 from brain.search.code_spool import Draft, Spool
@@ -127,13 +126,11 @@ def whole(source: UUID, served: str) -> Any:
     return serving(source, {"r1": [served]}, files=1)
 
 
-async def purged(
-    code: CodeWorld, source: UUID, served: str, *, enabled: bool = True, removed: bool = False
-) -> CodePurge:
+async def purged(code: CodeWorld, source: UUID, served: str, *, removed: bool = False) -> CodePurge:
     env = code.env()
     client = ZoektClient(env.settings, whole(source, served))
     try:
-        return await purge_code(env, client, source, "github", enabled=enabled, removed=removed)
+        return await purge_code(env, client, source, "github", removed=removed)
     finally:
         await client.aclose()
 
@@ -141,31 +138,20 @@ async def purged(
 # --- the next job (criterion 1) ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "left", ["lost session", "killed process", "stray delete", "beside the right one"]
-)
+@pytest.mark.parametrize("left", ["lost session", "killed process", "beside the right one"])
 async def test_the_next_job_replaces_an_older_request(
     code: CodeWorld, monkeypatch: pytest.MonkeyPatch, left: str
 ) -> None:
     source = await code.source()
-    if left == "stray delete":
-        await add(code, source, KEPT, TEXT)
-        await code.run(source, serving(source))
-        served = await newest(code, source)
-        take(code, source)
-        put(code, source, 1, "delete")
-        older = None
-    else:
-        how = "killed process" if left == "killed process" else "lost session"
-        served, older = await whole_then_lost(code, source, monkeypatch, how)
-        await drop(code, source, SECRET)
-        if left == "beside the right one":
-            put(code, source, 1, f"{served}.tar")
+    how = "killed process" if left == "killed process" else "lost session"
+    served, older = await whole_then_lost(code, source, monkeypatch, how)
+    await drop(code, source, SECRET)
+    if left == "beside the right one":
+        put(code, source, 1, f"{served}.tar")
 
     async def searches() -> None:
         assert await hits(code, source, served, KEPT) == 1
-        if older is not None:
-            assert await hits(code, source, older, SECRET) == 0
+        assert await hits(code, source, older, SECRET) == 0
 
     await searches()
     await code.run(source, whole(source, served))
@@ -182,18 +168,21 @@ async def test_the_next_job_replaces_an_older_request(
 async def test_the_purge_replaces_an_older_archive(
     code: CodeWorld, monkeypatch: pytest.MonkeyPatch, how: str, beside: bool
 ) -> None:
+    """By a request to delete, which no archive of the next job replaces (M08-31 decision 4)."""
     source = await code.source()
     served, _ = await whole_then_lost(code, source, monkeypatch, how)
     await drop(code, source, SECRET)
     if beside:
         put(code, source, 1, f"{served}.tar")
     assert await purged(code, source, served) == CodePurge(1, 1)
-    assert code.requests(source) == [f"r1.{served}.tar"]
+    assert code.requests(source) == ["r1.delete"]
     assert holding_canary(code) == []
+    assert await code.newest(source, 1) is None
 
 
 async def test_the_purge_leaves_a_stray_delete_to_the_next_job(code: CodeWorld) -> None:
-    """Accepted (M12-78 decision 6): no text is left by it."""
+    """Accepted (M12-78 decision 6): no text is left by it. The next job leaves it too, and the
+    first one after the indexer has taken it archives the repository (M08-31 decision 4)."""
     source = await code.source()
     await add(code, source, KEPT, TEXT)
     await code.run(source, serving(source))
@@ -203,16 +192,19 @@ async def test_the_purge_leaves_a_stray_delete_to_the_next_job(code: CodeWorld) 
     assert await purged(code, source, served) == CodePurge()
     assert code.requests(source) == ["r1.delete"]
     await code.run(source, whole(source, served))
+    assert code.requests(source) == ["r1.delete"]
+    take(code, source)
+    await code.run(source, serving(source))
     assert code.requests(source) == [f"r1.{served}.tar"]
 
 
-@pytest.mark.parametrize("removed", [False, True], ids=["disabled", "removed"])
+@pytest.mark.parametrize("removed", [False, True], ids=["not removed", "removed"])
 async def test_the_purge_of_a_stopped_source_asks_to_delete(
     code: CodeWorld, monkeypatch: pytest.MonkeyPatch, removed: bool
 ) -> None:
     source = await code.source()
     served, _ = await whole_then_lost(code, source, monkeypatch, "lost session")
-    found = await purged(code, source, served, enabled=False, removed=removed)
+    found = await purged(code, source, served, removed=removed)
     assert found == CodePurge(1, 1)
     assert code.requests(source) == ["r1.delete"]
     assert holding_canary(code) == []
@@ -222,12 +214,11 @@ async def test_the_purge_of_a_stopped_source_asks_to_delete(
 
 
 @pytest.mark.parametrize("left", ["a file left", "no file, a manifest", "no file and no manifest"])
-async def test_the_job_of_the_purge_knows_what_the_purge_saw(
+async def test_the_purge_asks_to_delete_what_it_saw(
     code: CodeWorld, monkeypatch: pytest.MonkeyPatch, left: str
 ) -> None:
-    """The older request goes after the purge's first look and before the job's, and Zoekt still
-    names the newer snapshot. Mutation: ``purge_code`` does not hand the stale repositories on,
-    or hands them on as ``force``."""
+    """The indexer takes the older request after the purge's look, while Zoekt still names the newer
+    snapshot. Mutation: ``purge_code`` asks only for what it sees in Zoekt, or for every one."""
     source = await code.source()
     await add(code, source, KEPT, b"needle other\n", repo=2)
     if left != "no file and no manifest":
@@ -248,19 +239,23 @@ async def test_the_job_of_the_purge_knows_what_the_purge_saw(
     if left != "a file left" and served is not None:
         await drop(code, source, KEPT)
 
-    async def after_the_first_look(*given: Any, **named: Any) -> None:
-        (code.spool / f"{repository_name(source, 1)}.{older}.tar").unlink()
-        await index_code(*given, **named)
+    unknown = ZoektClient.unknown
 
-    monkeypatch.setattr(code_purge, "index_code", after_the_first_look)
+    async def after_the_last_look(client: ZoektClient, *given: Any) -> set[str]:
+        found = await unknown(client, *given)
+        (code.spool / f"{repository_name(source, 1)}.{older}.tar").unlink()
+        return found
+
+    monkeypatch.setattr(ZoektClient, "unknown", after_the_last_look)
     env = code.env()
     client = ZoektClient(env.settings, scripted)
     try:
-        await purge_code(env, client, source, "github", enabled=True, removed=False)
+        await purge_code(env, client, source, "github", removed=False)
     finally:
         await client.aclose()
-    wanted = f"r1.{served}.tar" if left == "a file left" else "r1.delete"
-    assert code.requests(source) == [wanted]
+    assert code.requests(source) == ["r1.delete"]
+    assert await code.newest(source, 1) is None
+    assert await code.newest(source, 2) == other
 
 
 # --- ordinary work (criterion 6) -----------------------------------------------------------------
@@ -355,7 +350,6 @@ async def test_an_older_request_the_indexer_takes_during_the_run(
 
     pending, unknown = Spool.pending, ZoektClient.unknown
     answers: list[None] = []
-    last = 2 if who == "purge" else 1  # the purge asks, then the job of the purge
 
     def listed(spool: Spool, source_id: UUID) -> dict[str, frozenset[str]]:
         # The listing holds the older request, which the indexer cannot take before it has it.
@@ -366,7 +360,7 @@ async def test_an_older_request_the_indexer_takes_during_the_run(
     async def answered(client: ZoektClient, *given: Any) -> set[str]:
         found = await unknown(client, *given)
         answers.append(None)
-        if len(answers) == last:
+        if len(answers) == 1:
             (aside / request).rename(real / request)
             async with asyncio.timeout(WAIT_SECONDS):
                 while (real / request).exists():
@@ -383,10 +377,10 @@ async def test_an_older_request_the_indexer_takes_during_the_run(
             env = code.env()
             client = ZoektClient(env.settings)
             try:
-                await purge_code(env, client, source, "github", enabled=True, removed=False)
+                await purge_code(env, client, source, "github", removed=False)
             finally:
                 await client.aclose()
-    assert len(answers) == last
+    assert len(answers) == 1
     aside.rmdir()
     async with asyncio.timeout(WAIT_SECONDS):
         while code.requests(source):

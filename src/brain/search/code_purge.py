@@ -5,11 +5,11 @@ repository is **stale** when Zoekt serves, or the spool holds, a snapshot withou
 with one that lost a file. All is read and written under the source's code lock: the code index job
 reads the catalog and spools under it, so none spools from a catalog read before the purge.
 
-An enabled source with a stale repository gets one run of the code index job's own function, after
-that lock is released. The run is told which repositories are stale: the indexer can take the older
-request before the job looks, while Zoekt still names the newer snapshot. For a disabled source
-every stale repository is asked to be removed, and the job builds it again once the source is
-enabled. A removed source loses all it has.
+Every stale repository is asked to be removed, whatever the state of its source, and its manifest
+goes: an archive in its place can be one that the indexer cannot use, and the text would stay in the
+older shard (M08-31 decision 4). For an enabled source the first code index job after the indexer
+has taken the request archives it again; for a disabled one a job after it is enabled. A removed
+source loses all it has.
 
 Nothing here decides access or reads a file's content.
 """
@@ -24,7 +24,6 @@ from brain.search import code_items_policy as items
 from brain.search import code_manifest as manifest
 from brain.search import index_locks
 from brain.search import zoekt_query_policy as query
-from brain.search.code_index_job import index_code
 from brain.search.code_spool import Spool
 from brain.search.zoekt_client import ZoektClient
 
@@ -60,7 +59,6 @@ async def purge_code(
     source_id: UUID,
     connector_type: str,
     *,
-    enabled: bool,
     removed: bool,
 ) -> CodePurge:
     """The code index step of one source. Without a Zoekt server or a spool it does nothing."""
@@ -86,10 +84,6 @@ async def purge_code(
         there |= {(key, snapshot) for key, snapshots in served.items() for snapshot in snapshots}
         stale = keys | unknown if removed else unknown | {key for key, _ in there - whole}
         found = CodePurge(len(stale), len(stale & (served.keys() | unknown)))
-        if not enabled:
-            for key in sorted(stale):
-                await _remove(conn, spool, source_id, key)
-            return found
-    if stale:
-        await index_code(env, client, source_id, stale=frozenset(stale))
+        for key in sorted(stale):
+            await _remove(conn, spool, source_id, key)
     return found

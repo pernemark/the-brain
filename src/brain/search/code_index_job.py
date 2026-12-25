@@ -8,6 +8,10 @@ writes a new archive to the indexer's spool (M08-14, M08-15, M12-78). A shard th
 the catalog or missing, whatever the reason, is replaced by the next run. Until then its files map
 to revisions that are no longer current, which ``verify_hits`` drops.
 
+A request to remove a repository is never replaced (M08-31 decision 4): the archive that would
+take its place can be one that the indexer cannot use, and the older shard, with the text of a
+purged file, would stay. The first job after the indexer has taken it archives the repository.
+
 The manifest is written before its archive reaches the spool, and both while the source's row is
 held, so that it cannot go. The purge (``code_purge``, M12-6) takes the source's code lock, so no
 job spools a file of a catalog it read before the purge. This module decides nothing about access:
@@ -53,7 +57,6 @@ class _Repository:
     listed: bool
     pending: frozenset[str]
     force: bool  # archive again, even what Zoekt already serves (a reindex)
-    stale: bool  # the purge saw an older snapshot: archive or remove, whatever is seen now
 
     @property
     def name(self) -> str:
@@ -91,6 +94,9 @@ class _Repository:
         return await holds_exactly(mirror, files, snapshot, rows, max_bytes)
 
     async def update(self) -> None:
+        if "delete" in self.pending:
+            await self._leave_removal()
+            return
         files = await manifest.live_files(self.conn, self.source_id, self.key)
         settings = self.env.settings
         max_bytes = min(items.MAX_INDEXED_FILE_BYTES, settings.max_item_bytes)
@@ -99,12 +105,11 @@ class _Repository:
             await self._remove()
             return
         # The archive of an unchanged repository is not made: that would read every blob.
-        again = self.force or self.stale
-        if not again and await self.is_unchanged(mirror, files, max_bytes):
+        if not self.force and await self.is_unchanged(mirror, files, max_bytes):
             return
         with self.spool.draft(self.name) as draft:
             held = await write_archive(mirror, files, draft.file, max_bytes)
-            if held and (again or not await self.is_done(held)):
+            if held and (self.force or not await self.is_done(held)):
                 await draft.sync()
                 snapshot = items.snapshot_id(held)
                 async with self.conn.transaction():
@@ -114,6 +119,16 @@ class _Repository:
         if not held:
             await self._remove()
 
+    async def _leave_removal(self) -> None:
+        """A request to remove the repository waits, and stays: it alone, without a manifest, so
+        that the first job after the indexer has taken it finds a repository not yet indexed."""
+        if self.pending != {"delete"}:
+            await self._remove()
+            return
+        async with self.conn.transaction():
+            if await manifest.hold_source(self.conn, self.source_id):
+                await manifest.forget(self.conn, self.source_id, self.key)
+
     async def _remove(self) -> None:
         """Nothing of the repository is indexed: no manifest, no pending archive, no shard. What
         the indexer may be at work on (a request was seen) is asked to go, not only deleted."""
@@ -122,24 +137,18 @@ class _Repository:
             async with self.conn.transaction():
                 if await manifest.hold_source(self.conn, self.source_id):
                     await manifest.forget(self.conn, self.source_id, self.key)
-                    if self.listed or self.pending or self.stale:
+                    if self.listed or self.pending:
                         draft.publish("delete")
                     else:
                         self.spool.clear(self.name)
 
 
 async def index_code(
-    env: Env,
-    client: ZoektClient,
-    source_id: UUID,
-    *,
-    force: bool = False,
-    stale: frozenset[str] = frozenset(),
+    env: Env, client: ZoektClient, source_id: UUID, *, force: bool = False
 ) -> None:
     """The code index job of one source. Without a Zoekt server or a spool it does nothing.
-    With ``force`` every repository with files is archived again, whatever Zoekt serves. The
-    repositories of ``stale`` (mirror keys, from the purge) are archived again, or asked to be
-    removed, even if nothing of them is seen any more."""
+    With ``force`` every repository with files is archived again, whatever Zoekt serves, but for
+    one that waits to be removed."""
     directory = env.settings.zoekt_spool_dir
     if directory is None or not client.configured:
         return
@@ -149,7 +158,7 @@ async def index_code(
         async with index_locks.code_lock(conn, source_id):
             spool = Spool(directory)
             pending = spool.pending(source_id)
-            keys = pending.keys() | await manifest.repositories(conn, source_id) | stale
+            keys = pending.keys() | await manifest.repositories(conn, source_id)
             names = {key: query.repository_name(source_id, key) for key in keys}
             newest = await manifest.newest(conn, source_id)
             # Every answer of Zoekt is read before anything is spooled or removed.
@@ -179,7 +188,6 @@ async def index_code(
                     listed,
                     pending.get(key, frozenset()),
                     force,
-                    key in stale,
                 )
                 await repository.update()
 
