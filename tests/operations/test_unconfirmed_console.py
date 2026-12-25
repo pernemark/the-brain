@@ -21,7 +21,7 @@ from brain.operations import console_actions, console_write_routes, onboard, onb
 from brain.operations.console_actions import Actions, Ask
 from brain.operations.onboard_confirm import confirmed, reviewed
 from tests.operations.console_support import own
-from tests.operations.console_write_support import VALUE, Bench, seen
+from tests.operations.console_write_support import VALUE, Bench, shown
 from tests.operations.unconfirmed_support import (
     Held,
     at_the_load,
@@ -37,6 +37,7 @@ pytestmark = pytest.mark.anyio
 A = "https://a.invalid"
 B = "https://b.invalid"
 CHANGED = (409, "changed", None)
+SHOWN = "unconfirmed_shown"
 UPDATED = "SELECT updated_at FROM sources WHERE id = %s"
 
 
@@ -58,20 +59,20 @@ ACTS = {
         "PUT",
         "",
         lambda source: {
-            **seen(source),
+            **shown(source),
             "schedule": None,
             "reconcile_schedule": None,
             "settings": {**source["settings"], "n": 1},
         },
     ),
     "credential": Act(
-        "PUT", "/credentials/token", lambda source: {**seen(source), "value": VALUE}, "console"
+        "PUT", "/credentials/token", lambda source: {**shown(source), "value": VALUE}, "console"
     ),
     "approve": Act(
-        "POST", "/approve", lambda source: {**seen(source), "references": ["placed"]}, "placed"
+        "POST", "/approve", lambda source: {**shown(source), "references": ["placed"]}, "placed"
     ),
-    "test": Act("POST", "/test", seen, held=(console_actions, "locked")),
-    "enable": Act("POST", "/enable", seen),
+    "test": Act("POST", "/test", shown, held=(console_actions, "locked")),
+    "enable": Act("POST", "/enable", shown),
 }
 EACH = pytest.mark.parametrize("name", ACTS)
 
@@ -252,6 +253,46 @@ async def test_removed_comes_before_changed_at_the_row_that_is_loaded(
     assert bench.connector.sources == []
 
 
+# --- a page that did not show it (M13-31, decision 3) -------------------------------------------
+
+
+@EACH
+@pytest.mark.parametrize("on", [False, True], ids=["off", "on"])
+async def test_an_act_on_settings_that_were_not_shown_as_such_is_changed(
+    bench: Bench, name: str, on: bool
+) -> None:
+    """The digest is right, as that of a page is which is older than its server."""
+    act = ACTS[name]
+    source = await draft(bench, act, enabled=on)
+    source_id = UUID(source["id"])
+    before = await state(bench, source_id)
+    without = {key: value for key, value in act.body(source).items() if key != SHOWN}
+    path = f"/{source_id}{act.path}"
+    for body in (without, {**without, SHOWN: False}):
+        assert await bench.refused(act.method, path, body) == CHANGED
+        assert await state(bench, source_id) == before
+        assert await marked(bench.conn, source_id)
+    assert bench.connector.sources == []
+    assert await bench.rows("SELECT count(*) FROM jobs") == [(0,)]
+    status, _ = await do(bench, act, source)
+    assert status == 200
+    assert not await marked(bench.conn, source_id)
+
+
+@EACH
+async def test_without_the_mark_the_key_means_nothing(bench: Bench, name: str) -> None:
+    act = ACTS[name]
+    for number, more in enumerate(({}, {SHOWN: False}, {SHOWN: True})):
+        source_id = uuid4()
+        held = config(source_id, act, A)
+        await insert(
+            bench.conn, f"w{number}", bench.type, held, source_id=source_id, unconfirmed=False
+        )
+        source = (await bench.ok("GET", f"/{source_id}"))["source"]
+        body = {key: value for key, value in act.body(source).items() if key != SHOWN}
+        await bench.ok(act.method, f"/{source_id}{act.path}", {**body, **more})
+
+
 # --- what leaves the mark ------------------------------------------------------------------------
 
 
@@ -262,7 +303,7 @@ async def test_an_act_that_is_refused_leaves_the_mark(bench: Bench) -> None:
     await insert(bench.conn, "wiki", bench.type, held, source_id=source_id)
     path = f"/{source_id}"
     source = (await bench.ok("GET", path))["source"]
-    digest = seen(source)
+    digest = shown(source)
     crons = {"schedule": None, "reconcile_schedule": None}
     settings = source["settings"]
     absent = bench.rebuilt(source_secrets_dir=bench.entered / "absent")
@@ -312,7 +353,8 @@ async def test_the_stop_a_sync_a_removal_and_reading_leave_the_mark(bench: Bench
 
 async def test_a_switch_that_is_on_already_confirms_too(bench: Bench) -> None:
     source = await draft(bench, ACTS["enable"], enabled=True)
-    found = (await bench.post(source, "enable"))["source"]
+    path = f"/{source['id']}/enable"
+    found = (await bench.ok("POST", path, shown(source)))["source"]
     assert (found["state"], found["unconfirmed"]) == ("on", False)
 
 
@@ -320,7 +362,8 @@ async def test_a_switch_that_is_on_already_confirms_too(bench: Bench) -> None:
 async def test_an_act_of_no_person_leaves_the_mark(
     bench: Bench, name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The act is done; ``Ask`` alone says that no person acts, as M13-17 will for its door."""
+    """The act is done without a word about the dialog, which is a person's; ``Ask`` alone says
+    that no person acts, as M13-17 will for its door."""
 
     def nobody(*args: Any, person: bool) -> Ask:
         assert person is True  # what every request of the console says today
@@ -329,7 +372,9 @@ async def test_an_act_of_no_person_leaves_the_mark(
     act = ACTS[name]
     source = await draft(bench, act)
     monkeypatch.setattr(console_write_routes, "Ask", nobody)
-    status, body = await do(bench, act, source)
+    asked = {key: value for key, value in act.body(source).items() if key != SHOWN}
+    response = await bench.send(act.method, f"/{source['id']}{act.path}", asked)
+    status, body = response.status_code, response.json()
     assert status == 200, body
     assert await marked(bench.conn, UUID(source["id"]))
     if name != "test":

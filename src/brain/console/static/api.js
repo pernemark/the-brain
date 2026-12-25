@@ -188,9 +188,13 @@ export const updateSource = async (which, id, body) => answerOf(which, "PUT", ba
 export const removeSource = async (which, id) => answerOf(which, "DELETE", base(id), undefined, id);
 export const approve = async (which, id, body) =>
   answerOf(which, "POST", `${base(id)}/approve`, body, id);
-/** Switch on the settings of `digest`, else `changed`. Switching off needs no digest. */
-export const switchSource = async (which, id, on, digest) => (on
-  ? answerOf(which, "POST", `${base(id)}/enable`, { expected_digest: digest }, id)
+/** What adding or changing a source to `body` would mean. Nothing is stored. */
+export const checkSource = async (which, body) =>
+  (await request(which, "POST", "api/sources/check", body)).value;
+/** Switch on the settings of `confirmation` (review_dialog.js), else `changed`. Switching off needs
+ *  none. */
+export const switchSource = async (which, id, on, confirmation) => (on
+  ? answerOf(which, "POST", `${base(id)}/enable`, confirmation, id)
   : answerOf(which, "POST", `${base(id)}/disable`, {}, id));
 
 export async function storeCredential(which, id, field, body) {
@@ -200,10 +204,9 @@ export async function storeCredential(which, id, field, body) {
 export async function queueSync(which, id) {
   return (await request(which, "POST", `${base(id)}/sync`, {})).value.queued === true;
 }
-/** Test the settings of `digest`, else `changed`. */
-export async function testSource(which, id, digest) {
-  const { value } = await request(which, "POST", `${base(id)}/test`, { expected_digest: digest },
-    TEST_LIMIT);
+/** Test the settings of `confirmation` (review_dialog.js), else `changed`. */
+export async function testSource(which, id, confirmation) {
+  const { value } = await request(which, "POST", `${base(id)}/test`, confirmation, TEST_LIMIT);
   if (value.report === null || typeof value.report !== "object") throw unreadable();
   return value.report;
 }

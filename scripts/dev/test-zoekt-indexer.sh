@@ -32,7 +32,8 @@ ok() { echo "ok: $*"; }
 
 # The stub records each call (one argument per line) and prints a canary path on both streams,
 # which the indexer must never log. It writes STUB_SHARDS shards (default 1) into its -index
-# directory, then ends with STUB_RC, or is stopped by a signal with STUB_STOP=1.
+# directory, then ends with STUB_RC, or is stopped by a signal with STUB_STOP=1. With STUB_HOLD set it
+# writes the archive's text into one shard, records its own pid in that file and stays (M12-78).
 canary="canary-archive-path-$$/do-not-log"
 mkdir "$work/bin"
 cat >"$work/bin/zoekt-archive-index" <<'STUB'
@@ -51,6 +52,12 @@ for a in "$@"; do
   esac
   prev="$a"
 done
+if [ -n "${STUB_HOLD:-}" ]; then
+  cp -- "$a" "$out/${repo}_v16.00000.zoekt"
+  echo "$$" >"$STUB_HOLD.tmp"
+  mv "$STUB_HOLD.tmp" "$STUB_HOLD"
+  exec sleep 300
+fi
 i=0
 while [ "$i" -lt "${STUB_SHARDS:-1}" ]; do
   echo "new shard $i" >"$out/${repo}_v16.0000$i.zoekt"
@@ -232,6 +239,89 @@ if [ "$rc" -eq 0 ] && [ "$(entries "$index")" = "$wanted" ] && has_log "removed 
   ok "10 a .delete removes shards behind a gap, .meta and .tmp"
 else
   fail "10 .delete behind a gap (rc=$rc, index: $(entries "$index"))"
+fi
+
+# --- M12-78 5: a killed indexer -----------------------------------------------------------------
+# killed: an older shard of the name, then an indexer that is killed while the tool writes the shard
+# of an archive with a canary (a restart ends both), which stays in .staging.
+killed() {
+  local pid i=0
+  new_case
+  echo "old shard" >"$index/${name}_v16.00000.zoekt"
+  echo "synthetic KILLED-CANARY" >"$spool/$name.$snap.tar"
+  (cd "$c" && exec env PATH="$work/bin:$PATH" STUB_LOG="$c/stub.log" STUB_CANARY="$canary" STUB_HOLD="$c/held" \
+    ZOEKT_INDEXER_ALIVE="$c/alive" "$shell" "$indexer" --once "$spool" "$index") >"$c/log" 2>&1 &
+  pid=$!
+  while [ ! -s "$c/held" ] && [ "$i" -lt 600 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  kill -0 "$pid" 2>/dev/null || fail "M12-78 the indexer had ended before it was killed"
+  { # the shell's own note about the killed job goes with stderr
+    kill -KILL "$pid" || true
+    [ ! -s "$c/held" ] || kill -KILL "$(cat "$c/held")" || true
+    wait "$pid" || true
+  } 2>/dev/null
+  grep -rqF KILLED-CANARY "$index/.staging" || fail "M12-78 the control: no half-made shard was left"
+}
+holds_canary() { grep -rqF KILLED-CANARY "$index"; }
+
+killed
+rm -- "$spool/$name.$snap.tar"
+: >"$spool/$name.delete"
+run --once "$spool" "$index"
+if [ "$rc" -eq 0 ] && [ -z "$(ls -A "$index")" ] && ! holds_canary && has_log "removed $name.delete"; then
+  ok "M12-78 after a kill, a .delete leaves neither the shard nor the half-made one"
+else
+  fail "M12-78 a .delete after a kill (rc=$rc, index: $(entries "$index"))"
+fi
+
+killed
+rm -- "$spool/$name.$snap.tar"
+run --once "$spool" "$index"
+if [ "$rc" -eq 0 ] && [ "$(entries "$index")" = "${name}_v16.00000.zoekt " ] && ! holds_canary; then
+  ok "M12-78 after a kill, a pass over an empty spool clears the half-made shard"
+else
+  fail "M12-78 an empty spool after a kill (rc=$rc, index: $(entries "$index"))"
+fi
+
+new_case
+mkdir "$c/elsewhere"
+echo outside >"$c/elsewhere/file"
+ln -s "$c/elsewhere" "$index/.staging"
+before="$(listing "$c/elsewhere")"
+run --once "$spool" "$index"
+if [ "$rc" -eq 0 ] && [ -z "$(entries "$index")" ] && [ "$(listing "$c/elsewhere")" = "$before" ]; then
+  ok "M12-78 at the start a link named .staging is removed, never followed"
+else
+  fail "M12-78 a .staging link at the start (rc=$rc, index: $(entries "$index"))"
+fi
+
+new_case
+mkdir "$index/.staging"
+echo stale >"$index/.staging/${name}_v16.00005.zoekt"
+chmod 0500 "$index/.staging"
+request
+run --once "$spool" "$index"
+chmod 0700 "$index/.staging"
+if [ "$rc" -eq 1 ] && [ "$(cat "$c/log")" = "zoekt-indexer: could not clear the staging directory" ] &&
+  [ "$(calls)" -eq 0 ] && [ -f "$spool/$name.$snap.tar" ] && [ ! -e "$c/alive" ]; then
+  ok "M12-78 a .staging that cannot be removed ends the script with one line"
+else
+  fail "M12-78 a .staging that stays (rc=$rc, calls=$(calls))"
+fi
+
+new_case
+mkdir "$c/real-index" "$c/real-index/.staging"
+echo kept >"$c/real-index/.staging/file"
+rmdir "$index"
+ln -s "$c/real-index" "$index"
+before="$(listing "$c/real-index")"
+run --once "$spool" "$index"
+if [ "$rc" -eq 1 ] && [ "$(listing "$c/real-index")" = "$before" ] && has_log "the index is not a directory"; then
+  ok "M12-78 behind a linked index directory nothing is cleared"
+else
+  fail "M12-78 a linked index with .staging (rc=$rc)"
 fi
 
 # --- 5.3 a .delete request --------------------------------------------------------------------

@@ -47,6 +47,8 @@ FILES: Final = (
     "static/motion.js",
     "static/page_header.js",
     "static/references.js",
+    "static/review_box.js",
+    "static/review_dialog.js",
     "static/runs_table.js",
     "static/sign_in.js",
     "static/source_card.js",

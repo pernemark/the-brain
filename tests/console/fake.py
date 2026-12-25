@@ -167,7 +167,11 @@ class Row:
         return value | {key: each for key, each in self.shown.items() if key in value}
 
     def review(self) -> dict[str, Any]:
-        """As the server's, by its own rules, with no other source that uses a credential."""
+        """As the server's, by its own rules, with no other source that uses a credential; or what
+        the test put into ``shown``."""
+        if "review" in self.shown:
+            given: dict[str, Any] = self.shown["review"]
+            return given
         found = addresses(self.connector_type, self.settings)
         own = self.approved and Binding(uuid.UUID(self.id), self.approved[1], self.approved[0])
         names = references(self.settings)
@@ -295,7 +299,7 @@ class FakeConsole:
             return refusal(409, "name_taken", "This name is taken.")
         row = Row(**body, state="draft")
         if held is not None:
-            row.id, row.approved = held.id, held.approved
+            row.id, row.approved, row.shown = held.id, held.approved, held.shown
         answer = {
             "now": self.now,
             "exists": held is not None,
@@ -319,6 +323,9 @@ class FakeConsole:
             row.state, row.removed_at, row.approved = "removed", self.now, None
             row.stored = set()
             return self._detail(row)
+        shown = body.pop("unconfirmed_shown", False) if "expected_digest" in body else False
+        if type(shown) is not bool:
+            return refusal(422, "invalid", "`unconfirmed_shown` must be true or false")
         keys = {"test": {"expected_digest"}, "enable": {"expected_digest"}}
         if action in ("test", "enable", "disable", "sync") and set(body) != keys.get(action, set()):
             return refusal(422, "invalid", "The request does not have exactly the keys.")
@@ -329,6 +336,9 @@ class FakeConsole:
             return self._detail(row)
         if self.checks_digest and body["expected_digest"] != row.digest:
             return refusal(409, "changed", "The settings were changed since they were read.")
+        if row.unconfirmed and not shown:
+            return refusal(409, "changed", "The settings were changed since they were read.")
+        row.unconfirmed = False
         if action == "test":
             return Answer(200, {"now": self.now, "report": self.report})
         if action == "enable":

@@ -23,6 +23,7 @@ from tests.search import query_support as q
 from tests.search import rebuild_support
 from tests.search.code_support import CodeWorld
 from tests.search.support import World, lines
+from tests.search.test_code_index_unchanged import zoekt as serving_zoekt
 
 pytestmark = pytest.mark.anyio
 
@@ -188,14 +189,29 @@ async def test_the_draft_with_purged_files_is_deleted(
     assert code.requests(source) == ["r1.delete"]
 
 
-async def test_an_archive_put_in_place_while_the_purge_looks_goes_with_the_next(
-    code: CodeWorld, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("shard", [True, False], ids=["a shard", "no shard"])
+@pytest.mark.parametrize("holder", ["job", "purge"])
+@pytest.mark.parametrize("renamed", ["before", "after"])
+async def test_an_archive_put_in_place_while_the_next_holder_looks(
+    code: CodeWorld, monkeypatch: pytest.MonkeyPatch, renamed: str, holder: str, shard: bool
 ) -> None:
-    """The first job renames its draft after the purge has listed the directory and before it
-    deletes the draft. No archive was indexed before (issue #641 is about one that is served).
-    Mutation: ``purge_code`` without the requests in the spool."""
+    """The first job renames its draft just before the next holder deletes the drafts, and the
+    archive is replaced in the same run, or just after, and finds no draft.
+    Mutation: ``Spool.pending`` lists the requests before it deletes the drafts."""
     source = await code.source()
+    served: list[str] = []
     await add(code, source, ONE)
+    if shard:
+        await code.run(source, serving(source))
+        indexed = await code.newest(source, 1)
+        assert indexed is not None
+        served = [indexed]
+        (code.spool / f"{c.repository_name(source, 1)}.{indexed}.tar").unlink()  # taken
+
+    def whole() -> q.Tapped:
+        return serving_zoekt(source, {"r1": served} if served else {}, files=1)
+
+    await code.repository(source, 1, {TWO: b"needle LATE-CANARY\n"})
     gate = Gate()
     snapshots = writing(monkeypatch, gate)
     drafts: list[code_spool.Draft] = []
@@ -206,23 +222,53 @@ async def test_an_archive_put_in_place_while_the_purge_looks_goes_with_the_next(
             drafts.append(self)
 
     monkeypatch.setattr(code_spool, "Draft", Kept)
-    first_job = code.run(source, serving(source))
+    first_job = code.run(source, whole())
+    outcome: list[str] = []
     async with lost_lock(code.connect.url, ADVISORY, first_job, gate) as first:
-        await drop(code, source, ONE)
-        listdir = os.listdir
+        await drop(code, source, TWO)
+        listdir, unlink = os.listdir, os.unlink
+        draft, older = drafts[0], f"{snapshots[0]}.tar"
 
-        def looked(path: Any) -> list[str]:
+        def rename_late() -> None:
+            monkeypatch.setattr(os, "listdir", listdir)
+            monkeypatch.setattr(os, "unlink", unlink)
+            try:
+                draft.publish(older)
+                outcome.append("renamed")
+            except SpoolFailed:
+                outcome.append("no draft")
+            monkeypatch.setattr(draft, "publish", lambda _: None)  # it is done
+
+        def listed(path: Any) -> list[str]:
             found = listdir(path)
             if path == code.spool:
-                monkeypatch.setattr(os, "listdir", listdir)
-                drafts[0].publish(f"{snapshots[0]}.tar")
-                monkeypatch.setattr(drafts[0], "publish", lambda _: None)  # it is done
+                rename_late()
             return found
 
-        monkeypatch.setattr(os, "listdir", looked)
-        assert await purged(code, source) == CodePurge()
+        def unlinked(path: Any) -> None:
+            unlink(path)
+            if path == draft._path:
+                rename_late()
+
+        if renamed == "before":
+            monkeypatch.setattr(os, "listdir", listed)
+        else:
+            monkeypatch.setattr(os, "unlink", unlinked)
+        if holder == "job":
+            await code.run(source, whole())
+        else:
+            env = code.env()
+            client = ZoektClient(env.settings, whole())
+            try:
+                await purge_code(env, client, source, "github", enabled=True, removed=False)
+            finally:
+                await client.aclose()
+        assert outcome == ["renamed" if renamed == "before" else "no draft"]
     assert isinstance(first.exception(), psycopg.OperationalError)
-    assert code.requests(source) == [f"r1.{snapshots[0]}.tar"]
-    assert await hits(code, source, snapshots[0], ONE) == 0
-    assert (await purged(code, source)).repositories == 1
-    assert code.requests(source) == []
+    newest = await code.newest(source, 1)
+    # A new archive takes the late one's place. Without it, a job archives what has no shard, and
+    # a purge has nothing to do.
+    archived = renamed == "before" or (holder == "job" and not shard)
+    assert code.requests(source) == ([f"r1.{newest}.tar"] if archived else [])
+    for request in code.spool.iterdir():
+        assert b"LATE-CANARY" not in request.read_bytes()

@@ -59,6 +59,11 @@ def seen(source: dict[str, Any]) -> dict[str, Any]:
     return {"expected_digest": source["settings_digest"]}
 
 
+def shown(source: dict[str, Any]) -> dict[str, Any]:
+    """:func:`seen`, by a page that showed that nobody has confirmed these settings (M13-31)."""
+    return {**seen(source), "unconfirmed_shown": True}
+
+
 def posted(source: dict[str, Any], action: str) -> dict[str, Any]:
     return seen(source) if action in ("enable", "test") else {}
 
