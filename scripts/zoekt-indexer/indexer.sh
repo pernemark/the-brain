@@ -12,6 +12,9 @@
 # request. An indexer that starts and finds it naming an archive that still waits was killed at that
 # archive, and drops it. SIGTERM is an ordinary stop: the tool is ended, the mark removed, exit 143.
 #
+# A removal waits for one archive at most (M08-31): every `.delete` is done at the beginning of a pass
+# and again before each archive of it.
+#
 # The worker writes `<name>.<snapshot>.tar` (an archive to index) and `<name>.delete` (remove that
 # repository's shards), each as a dot file renamed into place. Everything in the spool is untrusted
 # input: a name reaches a command only after it passed the whole-name check below, and only as one
@@ -32,6 +35,8 @@ ALIVE="${ZOEKT_INDEXER_ALIVE:-/tmp/indexer-alive}"
 # The tool's time in seconds for one archive (M08-30 decision 2). ZOEKT_INDEXER_TIMEOUT is for the
 # script tests alone, as ZOEKT_INDEXER_ALIVE: no setting of a deployment.
 LIMIT="${ZOEKT_INDEXER_TIMEOUT:-1800}"
+# The seconds a tool over its time has to end before it is killed. ZOEKT_INDEXER_GRACE: for the tests too.
+GRACE="${ZOEKT_INDEXER_GRACE:-60}"
 
 usage() {
   echo "usage: indexer.sh [--once] SPOOL INDEX | indexer.sh --init SPOOL" >&2
@@ -91,26 +96,14 @@ valid_request() {
   printf '%s\n' "$1" | grep -Eqx "${NAME_RE}\\.delete"
 }
 
-# base_of <valid request name>: its repository name.
-base_of() {
-  case "$1" in
-    *.delete) printf '%s' "${1%.delete}" ;;
-    *) printf '%s' "${1%.*.tar}" ;;
-  esac
-}
-
-# wins <a> <b>: request a beats request b (both valid, same repository). The newer modification time
-# wins; on a tie a .delete beats a .tar, and of two .tar files the greater name wins.
+# wins <archive> <b>: the archive beats request b of the same repository (both valid). The newer
+# modification time wins; on a tie a .delete does, and of two archives the greater name.
 wins() {
   ta="$(stat -c %Y "$SPOOL/$1" 2>/dev/null)" || return 1
   tb="$(stat -c %Y "$SPOOL/$2" 2>/dev/null)" || return 0
   [ "$ta" -gt "$tb" ] && return 0
   [ "$ta" -lt "$tb" ] && return 1
-  case "$1/$2" in
-    *.delete/*.delete) return 1 ;;
-    *.delete/*) return 0 ;;
-    */*.delete) return 1 ;;
-  esac
+  case "$2" in *.delete) return 1 ;; esac
   [ "$(printf '%s\n%s\n' "$1" "$2" | sort | tail -n 1)" = "$1" ] && [ "$1" != "$2" ]
 }
 
@@ -189,11 +182,11 @@ run_tool() {
   # older one, left by an interrupted replacement, are then never read. One shard at a time, of
   # 50 MB at most, bounds the memory (M08-30 decision 1).
   working=true
-  timeout -k 60 "$LIMIT" zoekt-archive-index -incremental=false -disable_ctags -parallelism 1 -shard_limit 50000000 \
+  timeout -k "$GRACE" "$LIMIT" zoekt-archive-index -incremental=false -disable_ctags -parallelism 1 -shard_limit 50000000 \
     -name "$1" -branch "$2" -commit "$2" -index "$STAGING" "$3" >/dev/null 2>&1 &
   turns=0
   while kill -0 "$!" 2>/dev/null; do
-    [ "$turns" -ge $((LIMIT + 60)) ] || touch "$ALIVE"
+    [ "$turns" -ge $((LIMIT + GRACE)) ] || touch "$ALIVE"
     turns=$((turns + 1))
     sleep 1
   done
@@ -231,8 +224,41 @@ publish() {
   remove_others "$1" "$new"
 }
 
-# process <valid request name>: index the archive or remove the shards, then delete the request.
-process() {
+# remove <valid name of a .delete, a regular file>: the archives of the repository that are not newer
+# go, so that none brings back what is removed; then its shards, then the request. A newer archive
+# stays and has its turn. A removal that fails is dropped too: the source's next code index job or
+# purge asks again, and kept it would come first for as long as the volume is broken.
+remove() {
+  req="$1"
+  base="${req%.delete}"
+  require_index
+  for path in "$SPOOL/$base".*.tar; do
+    if [ -L "$path" ] || [ ! -f "$path" ]; then continue; fi
+    entry="${path##*/}"
+    if ! valid_request "$entry" || wins "$entry" "$req"; then continue; fi
+    drop "$path"
+    say "discarded $entry"
+  done
+  if remove_others "$base" " "; then
+    say "removed $req"
+  else
+    say "index_failed $req status=remove"
+  fi
+  drop "$SPOOL/$req"
+}
+
+# removals: every .delete that waits, with a sign of life after each, since a purge can write
+# thousands. What is no request is left to the pass, which throws it away.
+removals() {
+  for request in "$SPOOL"/*.delete; do
+    if [ -L "$request" ] || [ ! -f "$request" ] || ! valid_request "${request##*/}"; then continue; fi
+    remove "${request##*/}"
+    touch "$ALIVE"
+  done
+}
+
+# index_archive <valid name of an archive>: index it, then delete the request.
+index_archive() {
   req="$1"
   path="$SPOOL/$req"
   # Checked again right before use: a regular file, not a link.
@@ -241,53 +267,42 @@ process() {
     say "discarded $req"
     return
   fi
-  base="$(base_of "$req")"
+  base="${req%.*.tar}"
   require_index
-  case "$req" in
-    *.delete)
-      if remove_others "$base" " "; then
-        say "removed $req"
-      else
-        say "index_failed $req status=remove"
-      fi
-      drop "$path"
-      ;;
-    *)
-      snapshot="${req%.tar}"
-      snapshot="${snapshot##*.}"
-      # The tool writes into an empty directory of the index, which the web server does not read;
-      # a link of that name is removed, never followed.
-      STAGING="$INDEX/.staging"
-      if ! rm -rf -- "$STAGING" || ! mkdir -- "$STAGING"; then
-        drop "$path"
-        say "index_failed $req status=staging"
-        return
-      fi
-      if ! write_mark "$req"; then
-        rm -rf -- "$STAGING"
-        drop "$path"
-        say "index_failed $req status=mark"
-        return
-      fi
-      run_tool "$base" "$snapshot" "$path"
-      status=$?
-      if [ "$status" -eq 0 ] && ! publish "$base"; then status=publish; fi
-      rm -rf -- "$STAGING"
-      # Only now: whoever waits for the request to go finds the shards in place.
-      drop "$path"
-      rm -rf -- "$MARK" >/dev/null 2>&1
-      if [ "$status" = 0 ]; then
-        say "indexed $req"
-      else
-        say "index_failed $req status=$status"
-      fi
-      ;;
-  esac
+  snapshot="${req%.tar}"
+  snapshot="${snapshot##*.}"
+  # The tool writes into an empty directory of the index, which the web server does not read;
+  # a link of that name is removed, never followed.
+  STAGING="$INDEX/.staging"
+  if ! rm -rf -- "$STAGING" || ! mkdir -- "$STAGING"; then
+    drop "$path"
+    say "index_failed $req status=staging"
+    return
+  fi
+  if ! write_mark "$req"; then
+    rm -rf -- "$STAGING"
+    drop "$path"
+    say "index_failed $req status=mark"
+    return
+  fi
+  run_tool "$base" "$snapshot" "$path"
+  status=$?
+  if [ "$status" -eq 0 ] && ! publish "$base"; then status=publish; fi
+  rm -rf -- "$STAGING"
+  # Only now: whoever waits for the request to go finds the shards in place.
+  drop "$path"
+  rm -rf -- "$MARK" >/dev/null 2>&1
+  if [ "$status" = 0 ]; then
+    say "indexed $req"
+  else
+    say "index_failed $req status=$status"
+  fi
 }
 
 one_pass() {
-  valid=""
-  # 1-4: list with a glob (no dot files), delete links, non-regular files and invalid names.
+  removals
+  archives=""
+  # List with a glob (no dot files), delete links, non-regular files and invalid names.
   for path in "$SPOOL"/*; do
     if [ ! -e "$path" ] && [ ! -L "$path" ]; then continue; fi
     entry="${path##*/}"
@@ -301,43 +316,52 @@ one_pass() {
       say "discarded an invalid name"
       continue
     fi
-    valid="$valid$entry
+    case "$entry" in *.delete) continue ;; esac # it came since, and is done before the next archive
+    archives="$archives$entry
 "
   done
 
-  # 5-6: per repository, the winning request is processed and the others are deleted unprocessed.
+  # Per repository, the winning archive is indexed and the others are deleted unprocessed. The list
+  # is not read anew, so that a repository which changes often does not go before the others.
   # A valid name has no blank, newline or glob character, so splitting on newlines is exact.
   done_bases=" "
-  set -f
   old_ifs="$IFS"
   IFS='
 '
-  for req in $valid; do
-    base="$(base_of "$req")"
-    case "$done_bases" in *" $base "*) continue ;; esac
-    done_bases="$done_bases$base "
-    best="$req"
-    for other in $valid; do
-      [ "$other" = "$best" ] && continue
-      [ "$(base_of "$other")" = "$base" ] || continue
-      if wins "$other" "$best"; then best="$other"; fi
-    done
-    for other in $valid; do
-      [ "$other" = "$best" ] && continue
-      [ "$(base_of "$other")" = "$base" ] || continue
-      drop "$SPOOL/$other"
-      say "discarded $other"
+  for first in $archives; do
+    name="${first%.*.tar}"
+    case "$done_bases" in *" $name "*) continue ;; esac
+    done_bases="$done_bases$name "
+    IFS="$old_ifs"
+    removals
+    IFS='
+'
+    best=""
+    # The archives that a removal took with it are not there any more. No other repository has the
+    # name and a dot at its beginning.
+    for other in $archives; do
+      case "$other" in "$name".*) ;; *) continue ;; esac
+      if [ ! -e "$SPOOL/$other" ] && [ ! -L "$SPOOL/$other" ]; then continue; fi
+      if [ -z "$best" ]; then
+        best="$other"
+        continue
+      fi
+      if wins "$other" "$best"; then
+        beaten="$best"
+        best="$other"
+      else
+        beaten="$other"
+      fi
+      drop "$SPOOL/$beaten"
+      say "discarded $beaten"
     done
     IFS="$old_ifs"
-    set +f
-    process "$best"
+    if [ -n "$best" ]; then index_archive "$best"; fi
     touch "$ALIVE"
-    set -f
     IFS='
 '
   done
   IFS="$old_ifs"
-  set +f
 }
 
 once=false

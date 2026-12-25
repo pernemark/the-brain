@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests of scripts/zoekt-indexer/indexer.sh (M08-10 criteria 5 and 6, M08-14 criterion 10, M08-30), with a stub
+# Tests of scripts/zoekt-indexer/indexer.sh (M08-10 criteria 5 and 6, M08-14 criterion 10, M08-30, M08-31), with a stub
 # zoekt-archive-index and stub shard files in a temporary directory. No Docker; needs bash, a POSIX
 # sh (dash if installed, else sh; INDEXER_SHELL overrides), GNU or busybox coreutils and grep.
 # Every name and file here is synthetic. Run it as a non-root user: root passes every write check, and
@@ -67,7 +67,7 @@ done
 [ -z "${STUB_MARK:-}" ] || cp -- "$out/../.at-work" "$STUB_MARK"
 if [ -n "${STUB_GATE:-}" ]; then
   : >"$STUB_GATE/$repo.started"
-  while [ ! -e "$STUB_GATE/$repo.go" ]; do sleep 1; done
+  while [ ! -e "$STUB_GATE/$repo.go" ]; do sleep 0.5; done
 fi
 if [ -n "${STUB_HOLD:-}" ] && [ "${STUB_HOLD_REPO:-$repo}" = "$repo" ]; then
   [ "${STUB_DEAF:-}" != 1 ] || trap "" TERM
@@ -120,7 +120,7 @@ indexer_env() {
     STUB_RC="${STUB_RC:-0}" STUB_CANARY="$canary" STUB_SHARDS="${STUB_SHARDS:-1}" STUB_STOP="${STUB_STOP:-}" \
     STUB_KILL="${STUB_KILL:-}" STUB_HOLD="${STUB_HOLD:-}" STUB_HOLD_REPO="${STUB_HOLD_REPO:-}" \
     STUB_GATE="${STUB_GATE:-}" STUB_MARK="${STUB_MARK:-}" STUB_DEAF="${STUB_DEAF:-}" STUB_SLOW="${STUB_SLOW:-}" \
-    ZOEKT_INDEXER_TIMEOUT="${ZOEKT_INDEXER_TIMEOUT:-}" ZOEKT_INDEXER_ALIVE="$c/alive" "$@"
+    ZOEKT_INDEXER_TIMEOUT="${ZOEKT_INDEXER_TIMEOUT:-}" ZOEKT_INDEXER_GRACE="${ZOEKT_INDEXER_GRACE:-}" ZOEKT_INDEXER_ALIVE="$c/alive" "$@"
 }
 # The guard of `run`, by its path: a case may put its own `timeout` in front of the script's.
 guard="$(command -v timeout)"
@@ -814,6 +814,194 @@ else
   fail "M08-30 3 a tool that cannot be ended (signed=$signed, silent=$silent, waiting=$waiting, rc=$rc, log: $(cat "$c/log"))"
 fi
 no_process "a tool that was waited for"
+
+# --- M08-31: the turns of the sign of life, and of a stop ---------------------------------------
+# turning: the script's `sleep 1` is made short, and each turn is written down: the request at work, and
+# whether a sign of life came since the turn before. While <case>/pause is there a turn does not end.
+# The `timeout` in front becomes the tool and sets no bound. The stub sleeps 0.5, which is no turn.
+turning() {
+  : >"$c/turns"
+  mkdir "$c/shims"
+  cat >"$c/shims/sleep" <<SHIM
+#!/bin/sh
+PATH="\${PATH#*:}"
+[ "\$1" = 1 ] || exec sleep "\$@"
+at="\$(cat "$index/.at-work" 2>/dev/null)"
+sign=silent
+[ "\$(stat -c %Y "$c/alive" 2>/dev/null || echo 0)" -le 1000 ] || sign=signed
+touch -d @1000 "$c/alive"
+[ ! -e "$c/stopping" ] || sign=stopping
+echo "\$at \$sign" >>"$c/turns"
+[ ! -e "$c/pause" ] || : >"$c/paused"
+while [ -e "$c/pause" ]; do sleep 0.05; done
+exec sleep 0.02
+SHIM
+  printf '#!/bin/sh\nshift 3\nexec "$@"\n' >"$c/shims/timeout"
+  chmod 0755 "$c/shims/sleep" "$c/shims/timeout"
+}
+turns() { grep -cxF -- "$1" "$c/turns" 2>/dev/null || true; }
+silent_at() { [ "$(turns "$1 silent")" -ge 3 ]; }
+
+new_case
+two_requests
+mkdir "$c/gate"
+turning
+SHIMS="$c/shims" ZOEKT_INDEXER_TIMEOUT=2 ZOEKT_INDEXER_GRACE=3 STUB_GATE="$c/gate" start --once "$spool" "$index"
+for repo in "$name" "$other"; do
+  wait_for "the turns without a sign" silent_at "$repo.$snap.tar" || true
+  : >"$c/gate/$repo.go"
+done
+ended
+if [ "$rc" -eq 0 ] && [ "$(turns "$name.$snap.tar signed")" -eq 5 ] && [ "$(turns "$other.$snap.tar signed")" -eq 5 ]; then
+  ok "M08-31 each archive has the sign of life for the tool's time and its grace, and no longer"
+else
+  fail "M08-31 the turns of the sign of life (rc=$rc, turns: $(sort "$c/turns" | uniq -c | tr '\n' ';'))"
+fi
+no_process "a run whose tools had more than their time"
+
+new_case
+request
+turning
+SHIMS="$c/shims" STUB_HOLD="$c/held" STUB_DEAF=1 start "$spool" "$index"
+wait_for "the tool to start" test -s "$c/held" || true
+: >"$c/pause"
+wait_for "a turn to stand" test -e "$c/paused" || true
+kill -TERM "$pid" 2>/dev/null || true # taken when the turn ends
+: >"$c/stopping"
+rm -- "$c/pause"
+ended
+if [ "$rc" -eq 143 ] && [ "$(turns "$name.$snap.tar stopping")" -eq 5 ]; then
+  ok "M08-31 a stop gives the tool five turns to end, and then SIGKILL"
+else
+  fail "M08-31 the turns of a stop (rc=$rc, turns: $(sort "$c/turns" | uniq -c | tr '\n' ';'))"
+fi
+no_process "a run stopped with a tool that ignores SIGTERM"
+
+# --- M08-31 9: a removal waits for one archive at most ------------------------------------------
+tar_of() { printf 'synthetic archive\n' >"$spool/$1.$2.tar"; } # tar_of <repository> <snapshot>
+shard_of() { echo "old shard" >"$index/$1_v16.00000.zoekt"; }
+has_shard() { [ -e "$index/$1_v16.00000.zoekt" ]; }
+order() { grep -E '^zoekt-indexer: (indexed|removed|discarded|index_failed) ' "$c/log" | cut -d' ' -f2- | tr '\n' ';'; }
+
+new_case
+tar_of "$name" "$snap"
+tar_of "$name2" "$snap"
+shard_of "$other"
+: >"$spool/$other.delete"
+run --once "$spool" "$index"
+if [ "$rc" -eq 0 ] && ! has_shard "$other" && [ -z "$(ls -A "$spool")" ] &&
+  [ "$(order)" = "removed $other.delete;indexed $name.$snap.tar;indexed $name2.$snap.tar;" ]; then
+  ok "M08-31 9 a removal that waits is done before the archives"
+else
+  fail "M08-31 9 a waiting removal (rc=$rc, order: $(order))"
+fi
+
+# Requests that come while the first of three archives is at work: a removal, one of a repository whose
+# older archive is on the list of the pass, and a new archive of the first repository, which does
+# not go before the others.
+new_case
+third="brain-$uuid-r2"
+for repo in "$name" "$name2" "$other"; do
+  tar_of "$repo" "$snap"
+  shard_of "$repo"
+done
+shard_of "$third"
+mkdir "$c/gate"
+STUB_GATE="$c/gate" start --once "$spool" "$index"
+wait_for "the first archive" test -e "$c/gate/$name.started" || true
+tar_of "$name" "$snap2"
+touch -d @1700000000 "$spool/$name2.$snap.tar"
+: >"$spool/$name2.delete"
+: >"$spool/$third.delete"
+: >"$c/gate/$name.go"
+wait_for "the next archive" test -e "$c/gate/$other.started" || true
+before_next=false
+! has_shard "$third" && ! has_shard "$name2" && [ ! -e "$spool/$third.delete" ] && [ ! -e "$spool/$name2.delete" ] &&
+  before_next=true
+: >"$c/gate/$other.go"
+ended
+wanted="indexed $name.$snap.tar;discarded $name2.$snap.tar;removed $name2.delete;removed $third.delete;indexed $other.$snap.tar;"
+if [ "$rc" -eq 0 ] && [ "$before_next" = true ] && [ "$(calls)" -eq 2 ] && [ "$(order)" = "$wanted" ] &&
+  [ "$(ls -A "$spool")" = "$name.$snap2.tar" ]; then
+  ok "M08-31 9 a removal that comes during an archive is done before the next one, and each repository keeps its turn"
+else
+  fail "M08-31 9 a removal during a pass (rc=$rc, before the next: $before_next, order: $(order))"
+fi
+no_process "a pass with removals"
+
+# The archive beside a removal: one that is not newer goes and is never given to the tool; before a
+# newer one the shards go too, so that none is left when the tool cannot take it.
+for beside in older newer; do
+  new_case
+  shard_of "$name"
+  shard_of "$name2"
+  tar_of "$name" "$snap"
+  tar_of "$name" "$snap2"
+  : >"$spool/$name.delete"
+  touch -d @1700000000 "$spool/$name.$snap2.tar" "$spool/$name.delete"
+  if [ "$beside" = older ]; then
+    touch -d @1600000000 "$spool/$name.$snap.tar"
+    wanted="discarded $name.$snap.tar;discarded $name.$snap2.tar;removed $name.delete;"
+  else
+    touch -d @1700000100 "$spool/$name.$snap.tar"
+    wanted="discarded $name.$snap2.tar;removed $name.delete;index_failed $name.$snap.tar status=3;"
+  fi
+  STUB_RC=3 run --once "$spool" "$index"
+  if [ "$rc" -eq 0 ] && [ "$(order)" = "$wanted" ] && ! has_shard "$name" && has_shard "$name2" &&
+    [ -z "$(ls -A "$spool")" ]; then
+    ok "M08-31 9 a .delete is carried out, whatever archive waits beside it: $beside"
+  else
+    fail "M08-31 9 a .delete beside an archive, $beside (rc=$rc, order: $(order))"
+  fi
+done
+
+for kind in link directory; do
+  new_case
+  shard_of "$name"
+  echo outside >"$c/outside"
+  if [ "$kind" = link ]; then ln -s "$c/outside" "$spool/$name.delete"; else mkdir "$spool/$name.delete"; fi
+  run --once "$spool" "$index"
+  if [ "$rc" -eq 0 ] && has_shard "$name" && [ -z "$(ls -A "$spool")" ] && [ -z "$(order | grep removed)" ] &&
+    [ "$(cat "$c/outside")" = outside ]; then
+    ok "M08-31 9 a $kind named like a .delete is thrown away and removes nothing"
+  else
+    fail "M08-31 9 a $kind named like a .delete (rc=$rc, order: $(order))"
+  fi
+done
+
+# A purge can write thousands: the sign of life is there when the second is done.
+new_case
+shard_of "$name"
+shard_of "$other"
+: >"$spool/$name.delete"
+: >"$spool/$other.delete"
+mkdir "$c/shims"
+cat >"$c/shims/rm" <<SHIM
+#!/bin/sh
+case "\$*" in *"/${other}_v"*) [ ! -f "$c/alive" ] || : >"$c/alive-between" ;; esac
+PATH="\${PATH#*:}"
+exec rm "\$@"
+SHIM
+chmod 0755 "$c/shims/rm"
+SHIMS="$c/shims" run --once "$spool" "$index"
+if [ "$rc" -eq 0 ] && [ "$(order)" = "removed $name.delete;removed $other.delete;" ] && [ -e "$c/alive-between" ]; then
+  ok "M08-31 9 the sign of life comes after each removal"
+else
+  fail "M08-31 9 the sign of life between removals (rc=$rc, order: $(order))"
+fi
+
+new_case
+mkdir "$index/${name}_v16.00000.zoekt"
+: >"$index/${name}_v16.00000.zoekt/inner"
+: >"$spool/$name.delete"
+tar_of "$other" "$snap"
+run --once "$spool" "$index"
+if [ "$rc" -eq 0 ] && [ -z "$(ls -A "$spool")" ] &&
+  [ "$(order)" = "index_failed $name.delete status=remove;indexed $other.$snap.tar;" ]; then
+  ok "M08-31 9 a removal that fails is dropped and stops nothing"
+else
+  fail "M08-31 9 a removal that fails (rc=$rc, order: $(order))"
+fi
 
 # --- M08-30 5: SIGTERM is a stop, not a kill ---------------------------------------------------
 new_case
