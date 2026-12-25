@@ -880,6 +880,33 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 | `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
 | `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup, or the object alone and then `python -m brain.core.content_check`, "Checking the bucket"): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled. A result whose object is gone while its row stays is found by the check too, which deletes the row so that it is made again |
 
+## Parts of large extraction results (M07-13)
+
+A stored extraction result over 1 MiB gets a second stored form: **parts**, from which the text at a page, slide, sheet range or
+section, or a piece of the whole, is read without loading and decoding the result (table `extraction_parts`, migration `0028`;
+`brain.extraction.parts_excerpt.parts_excerpt_for`). Nothing in the API reads them yet (M10-15). The result itself is unchanged and
+the other jobs read it as before.
+
+- **The store holds large texts a second time:** the parts are about as large as the result they are made from, or smaller.
+- **The `extract` job makes them**, after its extraction, for every result over 1 MiB and up to 24 MiB that a fetched revision of a
+  live asset of the source uses, older revisions too, and that has no complete set. No adapter runs and nothing is extracted
+  again. **The first runs of each source after the upgrade make the sets of everything it already holds.** A run begins no further
+  result after 10 minutes, so it can hold up the source's new text (the jobs that follow it) by about that long each time until
+  all sets are made.
+- **A result over 24 MiB** gets no parts and stays unreadable by `GET /read`; each run logs
+  `extraction_results_too_large_for_parts` (`source_id`, `results`).
+- **`extraction_parts_not_made`** (`extraction_id`, `reason`): no set could be made of that record; the job goes on with the others.
+  `result_missing`, `result_damaged` and `result_not_decodable` mean what the parts of `result_unreadable` in "Link parsing set
+  aside" below say for a result that is gone, does not match its hash or does not decode. Every run tries again.
+- **To have a set made again**, delete the rows of the record; the next `extract` job of the source writes them:
+  `DELETE FROM extraction_parts WHERE extraction_id = '<extraction_id>';`
+- **Purge.** The rows go with their record. The parts of a purged item whose sets were made less than a day earlier stay in the
+  bucket until the first purge a day after they were made (no read gives their text: the rows are gone).
+- **Memory.** Making the parts decodes the whole result, up to 33 times its stored size: up to about 800 MiB for one near 24 MiB
+  (measured with 200,000 elements in 24 MiB: the process's peak went from 83 MiB to 264 MiB; costlier shapes exist). Two job
+  handlers that each decode such a result need up to 1,584 MiB, more than the worker's 1536 MiB: a worker with such documents runs
+  one handler (`BRAIN_WORKER_CONCURRENCY` 1, the default) or gets more memory.
+
 ## Link parsing set aside (M09-14)
 
 A revision that the `link_relationships` job cannot parse now is set aside: a warning `link_parse_set_aside` (`source_id`,
@@ -1607,7 +1634,8 @@ uv run python -m brain.operations.purge [--json]
 `python -m brain.core.content_check` (M12-32) compares the bucket with the ledger `content_objects`. An object without a row
 (a `put` that crashed between the object and its row, or an object restored from a backup) is **adopted**: it gets a row, so that a
 purge can find it. A row whose object is gone is deleted when it is at least 24 hours old, so that the next `extract` job makes a
-lost extraction result again. The check itself deletes no object.
+lost extraction result again. A part of a large result ("Parts of large extraction results") that is gone counts as a lost result
+(`lost_results`), and the next `extract` job makes it again. The check itself deletes no object.
 
 **The purge deletes, for good, every adopted object that nothing in this database refers to**, 24 hours after the check at the
 earliest.
