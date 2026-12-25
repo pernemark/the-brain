@@ -754,7 +754,9 @@ Cost: every chunk is embedded again, and index jobs do nothing while the rebuild
 `index_deferred`; the catch-up does their work). A rebuild that fails before the alias switch leaves the alias and its index
 as they were. If the switch happened and the command then failed (its answer was lost, or a later step did), the alias names
 the new index, the command exits 1 and the old index stays; run `check`. A stopped or failed rebuild can leave an unused index
-that the next `rebuild` deletes. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
+that the next `rebuild` deletes. **After a rebuild that was stopped** (the process ended, or a request of it that ended with `stopped`)
+search goes on with one index, the old one or the new one, but `check` says `pending`: what changes meanwhile is not found until the
+next index job of each source, which writes every document again. So start the rebuild again, or reindex each source. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
 running index jobs; `--grace-seconds` (0 to 3600, default four times `BRAIN_SEARCH_TIMEOUT_SECONDS`) keeps the replaced
 index for the searches in flight.
 
@@ -1958,7 +1960,15 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      of the file. A source that differs in `updated_at` alone needs nothing.
 4. **Switch every source off,** before any process starts: `UPDATE sources SET enabled = false, updated_at = now();`. No reader
    sees an item of a source that is off, and the worker does not read it. The same for `operator-mcp`, if there is one:
-   `operator_identity disable operator-mcp`.
+   `operator_identity disable operator-mcp`. **And take every request out of the queue** that a client or a person had asked for: the
+   console and the worker carry out by themselves what the backup still has as queued, in the first 24 hours after it.
+
+   ```sql
+   UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
+   ```
+
+   They are shown as `lost` then, and nobody takes them; who still wants one asks for it again. (A whole dump restores the requests. One
+   of the data alone, into a schema that is there, is refused by their table, unless the triggers are off.)
 5. **Put right what `diff` shows.** Without the first file go by your own records, and **what you do not know stays off.**
    - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
      could use at once, and those that read content. No command lists them (`SELECT * FROM service_identities;` and the two other tables).

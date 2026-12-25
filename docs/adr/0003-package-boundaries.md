@@ -140,6 +140,12 @@ Who writes the change log (`docs/work/M12-81.md` decision 5). A reconcile does n
 
 Who reaches the operator's requests (`docs/work/M13-16.md` decision 11). `operator-requests`: `brain.core.operator_requests`, which asks for, confirms and takes the rows of `operator_requests`, and its parts `operator_request_bounds`, `operator_request_reads` and `operator_request_row` are reached only by `brain.operations`, `brain.worker` and `brain.testing`, in every form that `source-overview` knows. `brain.api`, `brain.mcp`, the connectors and every other module of the core never do, so nothing that a caller can reach confirms a request or sees one. `brain.core.operator_request_policy` is pure and says only which actions there are, so the rule leaves it free. The rule reads the text of the code: it catches mistakes, not a hostile author. What it cannot see, the table's own trigger and the rights of the database roles hold.
 
+### 2026-12-25 (M13-21)
+
+Who carries the requests out (`docs/work/M13-21.md` decisions 1 and 5). `operator-requests` gets two modules. `brain.core.operator_request_loop` is the one loop that takes a request, looks at it again and writes how it ended, for the console, the worker and the request runner. `brain.core.operator_request_steps_policy` is its pure part: whether a person had to confirm the request, and what became of its steps. Both are reached as the others of the rule are, by `brain.operations`, `brain.worker` and `brain.testing` alone.
+
+`restored-requests`: a database that was restored has the queue of its day, and whoever takes requests would carry them out before anybody has looked. So while a module under `src/brain` takes one (`take` or `start` of `brain.core.operator_requests`), that module has `abandon_queued`, which empties the queue. That the guides say when to run it is held by a test of the guides, not by this rule.
+
 ### 2026-12-24 (M13-15)
 
 The operator MCP server (`docs/work/M13-15.md` decision 10) is a facade over the operator app inside the console's process, in the modules `brain/operations/mcp_*.py`. `mcp-sdk`: they and `brain.mcp` import the MCP SDK, and nobody else, `brain.operations.app` included. `mcp-client` holds for them as for `brain.mcp`: they open no connection, use of the SDK only `mcp.server` and `mcp.types`, and import no `uvicorn`, since the process that serves them is `brain.worker.console`. `brain.operations` still imports nothing from `brain.mcp`: what the two servers share is in `brain.core.asgi_call` and `brain.core.asgi_edge`.
