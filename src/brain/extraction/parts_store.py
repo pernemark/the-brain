@@ -75,7 +75,12 @@ async def write(
     parts: list[tuple[str, int, str]],
 ) -> bool:
     """Make ``parts``, as (kind, position, part hash), the set of the record; ``False`` if the
-    record is gone by now, and then nothing is written."""
+    record is gone by now, and then nothing is written.
+
+    Rows that differ from the new ones, of an old format, are deleted before the record is locked
+    by the first insert. A purge of the record at that moment can deadlock with this: the attempt
+    of one of the two fails and is made again, and no text is left. The worker has no right to lock
+    the record first. It cannot happen before there is a second ``PARTS_FORMAT``."""
     ordered = sorted(parts)
     params = {
         "extraction": extraction_id,

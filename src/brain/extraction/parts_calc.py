@@ -19,7 +19,8 @@ the entry at which names and entries reach ``MAP_PART_BYTES``. An anchor of a sh
 of its name among those of its part. The same result gives the same bytes every time.
 
 **A change of the sizes, of an entry or of the order of ``PART_FAILURE_REASONS`` other than by
-adding one is a new ``PARTS_FORMAT``.**
+adding one is a new ``PARTS_FORMAT``.** Before the second one, see ``parts_store.write`` on the
+purge.
 """
 
 from __future__ import annotations
