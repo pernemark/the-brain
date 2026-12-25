@@ -377,6 +377,8 @@ Measured on 2026-12-24 with answers of the largest size built in memory, encoded
 
 **The sum:** four calls at once (M13-15) and two `disable_source` beside them (M13-17), the largest answer each: 4 times 24 and 2 times 9, about 115 MiB. With 384 MiB for the process, 270 are left for the process itself, the page's own requests and one connection test. These are figures of a model, not of the process: M13-17, M13-29 and M13-25 each measure the process with their largest answers at once, and **over 300 MiB the Developer stops for the Architect.** A test that reads a large item (up to 50 MiB, one test at a time, M13-29) is measured there beside them.
 
+**For the work file of M13-25** (added 2026-12-25): it takes over this measurement, on the real console process and against the 384 MiB, with the largest answers that exist by then, four at once. It also gives the sentence that the page shows for `changes_more` over 0, with its test; until then such a request counts as not understood (M13-19, decision 7; M13-30, decision 1).
+
 ## Items
 
 In the order in which they give the owner something.

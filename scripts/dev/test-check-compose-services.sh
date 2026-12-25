@@ -30,7 +30,7 @@ good_template='
     "spool-init": {"restart":"no","cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"bind","source":"@ROOT@/scripts/zoekt-indexer","target":"/etc/zoekt-indexer","read_only":true,"bind":{}}]},
     "tika": {"cap_drop":["ALL"],"cpus":2,"command":["true"],"entrypoint":null,"environment":{"JDK_JAVA_OPTIONS":"-Xmx256m"},"image":"apache/tika:4.3.0","mem_limit":"1073741824","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp:size=128m"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/dev/tika","target":"/etc/tika","read_only":true,"bind":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":9998,"published":"9998","protocol":"tcp"}]},
     "worker": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres","BRAIN_GIT_MIRROR_DIR":"/data/git-mirrors","BRAIN_SOURCE_SECRETS_DIR":"/data/source-credentials"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"},{"source":"opensearch_password","target":"search_password"},{"source":"opensearch_ca","target":"search_ca.pem"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}},{"type":"volume","source":"source-credentials","target":"/data/source-credentials","read_only":true,"volume":{}}],"build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"migrate":{"condition":"service_completed_successfully"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"},"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
-    "console": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres","BRAIN_GIT_MIRROR_DIR":"/data/git-mirrors","BRAIN_OPERATOR_HTTP_HOST":"0.0.0.0","BRAIN_SOURCE_SECRETS_DIR":"/data/source-credentials"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"operator_token","target":"/run/secrets/operator_token"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"postgres":{"condition":"service_healthy"}},"init":true,"stop_grace_period":"15s","volumes":[{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}},{"type":"volume","source":"source-credentials","target":"/data/source-credentials","volume":{}}],"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":8081,"published":"8081","protocol":"tcp"}],"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
+    "console": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres","BRAIN_GIT_MIRROR_DIR":"/data/git-mirrors","BRAIN_OPERATOR_HTTP_HOST":"0.0.0.0","BRAIN_SOURCE_SECRETS_DIR":"/data/source-credentials"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"operator_token","target":"/run/secrets/operator_token"},{"source":"operator_mcp_token","target":"/run/secrets/operator_mcp_token"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"postgres":{"condition":"service_healthy"}},"init":true,"stop_grace_period":"15s","volumes":[{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}},{"type":"volume","source":"source-credentials","target":"/data/source-credentials","volume":{}}],"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":8081,"published":"8081","protocol":"tcp"}],"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
     "operator-identity": {"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres","BRAIN_OPERATOR_IDENTITIES":"[\"operator\"]"},"image":"brain:dev","mem_limit":"268435456","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"postgres":{"condition":"service_healthy"}}},
     "source-credentials-init": {"restart":"no","cap_add":["CHOWN","FOWNER"],"cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"brain:dev","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"volumes":[{"type":"volume","source":"source-credentials","target":"/data/source-credentials","volume":{}}]},
     "git-mirrors-init": {"restart":"no","cap_add":["CHOWN","FOWNER"],"cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"brain:dev","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"volumes":[{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}}]},
@@ -38,15 +38,17 @@ good_template='
     "zoekt-index": {"profiles":["tools"],"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{},"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"536870912","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"volumes":[{"type":"volume","source":"zoekt-index","target":"/data/index","volume":{}}]},
     "zoekt-indexer": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"group_add":["0"],"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"1073741824","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/zoekt-indexer","target":"/etc/zoekt-indexer","read_only":true,"bind":{}},{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"zoekt-index","target":"/data/index","volume":{}}],"depends_on":{"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}}
   },
-  "secrets": {"postgres_password":{"name":"brain_postgres_password","file":"@ROOT@/secrets/postgres_password"},"s3_access_key":{"name":"brain_s3_access_key","file":"@ROOT@/secrets/s3_access_key"},"s3_config":{"name":"brain_s3_config","file":"@ROOT@/secrets/s3_config.json"},"s3_secret_key":{"name":"brain_s3_secret_key","file":"@ROOT@/secrets/s3_secret_key"},"smb_password":{"name":"brain_smb_password","file":"@ROOT@/secrets/smb_password"},"opensearch_ca":{"name":"brain_opensearch_ca","file":"@ROOT@/secrets/opensearch_ca.pem"},"opensearch_password":{"name":"brain_opensearch_password","file":"@ROOT@/secrets/opensearch_password"},"opensearch_server":{"name":"brain_opensearch_server","file":"@ROOT@/secrets/opensearch_server.pem"},"opensearch_server_key":{"name":"brain_opensearch_server_key","file":"@ROOT@/secrets/opensearch_server_key.pem"},"operator_token":{"name":"brain_operator_token","file":"@ROOT@/secrets/operator_token"}},
+  "secrets": {"postgres_password":{"name":"brain_postgres_password","file":"@ROOT@/secrets/postgres_password"},"s3_access_key":{"name":"brain_s3_access_key","file":"@ROOT@/secrets/s3_access_key"},"s3_config":{"name":"brain_s3_config","file":"@ROOT@/secrets/s3_config.json"},"s3_secret_key":{"name":"brain_s3_secret_key","file":"@ROOT@/secrets/s3_secret_key"},"smb_password":{"name":"brain_smb_password","file":"@ROOT@/secrets/smb_password"},"opensearch_ca":{"name":"brain_opensearch_ca","file":"@ROOT@/secrets/opensearch_ca.pem"},"opensearch_password":{"name":"brain_opensearch_password","file":"@ROOT@/secrets/opensearch_password"},"opensearch_server":{"name":"brain_opensearch_server","file":"@ROOT@/secrets/opensearch_server.pem"},"opensearch_server_key":{"name":"brain_opensearch_server_key","file":"@ROOT@/secrets/opensearch_server_key.pem"},"operator_token":{"name":"brain_operator_token","file":"@ROOT@/secrets/operator_token"},"operator_mcp_token":{"name":"brain_operator_mcp_token","file":"@ROOT@/secrets/operator_mcp_token"}},
   "volumes": {"git-mirrors":{"name":"brain_git-mirrors"},"opensearch-data":{"name":"brain_opensearch-data"},"postgres-data":{"name":"brain_postgres-data"},"s3-data":{"name":"brain_s3-data"},"source-credentials":{"name":"brain_source-credentials"},"samba-share":{"name":"brain_samba-share"},"zoekt-index":{"name":"brain_zoekt-index"},"zoekt-spool":{"name":"brain_zoekt-spool"}}
 }
 '
-# `mcp` is `brain` with another command and port, in a profile of its own (M12-37).
+# `mcp` is `brain` with another command and port, in a profile of its own (M12-37), and
+# `operator-mcp-identity` is `operator-identity` with another command, in one too (M13-23).
 good="$(printf '%s' "$good_template" | jq -c --arg root "$root" '
   walk(if type == "string" then sub("^@ROOT@"; $root) else . end)
   | .services.mcp = (.services.brain + {"profiles": ["mcp"], "command": ["python", "-m", "brain.mcp"]})
-  | .services.mcp.ports[0].published = "8001"')"
+  | .services.mcp.ports[0].published = "8001"
+  | .services["operator-mcp-identity"] = (.services["operator-identity"] + {"profiles": ["operator-mcp"]})')"
 
 expect() { # expect pass|fail <description> <json> [text the message must contain]
   local want="$1" what="$2" json="$3" got=pass msg
@@ -169,7 +171,7 @@ expect fail "tika adds any capability" "$(mutate '.services.tika.cap_add = ["CHO
 expect fail "brain adds SYS_ADMIN" "$(mutate '.services.brain.cap_add = ["SYS_ADMIN"]')" "brain: adds capability SYS_ADMIN"
 expect fail "spool-init adds CHOWN" "$(mutate '.services["spool-init"].cap_add = ["CHOWN"]')" "spool-init: adds capability CHOWN"
 expect pass "samba with a smaller cap_add" "$(mutate '.services.samba.cap_add = ["CHOWN"]')"
-for svc in tika samba zoekt-index brain mcp s3-init migrate worker console operator-identity source-credentials-init git-mirrors-init spool-init zoekt zoekt-indexer opensearch opensearch-secure; do
+for svc in tika samba zoekt-index brain mcp s3-init migrate worker console operator-identity operator-mcp-identity source-credentials-init git-mirrors-init spool-init zoekt zoekt-indexer opensearch opensearch-secure; do
   expect fail "$svc without cap_drop" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].cap_drop)')" "$svc: cap_drop does not include ALL"
   expect fail "$svc without no-new-privileges" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].security_opt)')" "$svc: no-new-privileges is not set"
 done
@@ -180,7 +182,7 @@ expect fail "security_opt label=disable" "$(mutate '.services["zoekt-indexer"].s
 expect fail "security_opt on a service that has none" "$(mutate '.services.zoekt.security_opt = ["seccomp=unconfined"]')" "zoekt: security_opt other than"
 expect fail "no-new-privileges false" "$(mutate '.services.samba.security_opt = ["no-new-privileges:false"]')" "samba: no-new-privileges is not set"
 expect fail "no-new-privileges spelt with =" "$(mutate '.services.tika.security_opt = ["no-new-privileges=true"]')" "tika: security_opt other than"
-for svc in brain mcp s3-init migrate worker console operator-identity source-credentials-init git-mirrors-init spool-init tika zoekt zoekt-index zoekt-indexer; do
+for svc in brain mcp s3-init migrate worker console operator-identity operator-mcp-identity source-credentials-init git-mirrors-init spool-init tika zoekt zoekt-index zoekt-indexer; do
   expect fail "$svc root file system writable" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].read_only)')" "$svc: root file system is not read-only"
 done
 expect fail "tika switched to the -full image" "$(mutate '.services.tika.image = "apache/tika:4.3.0-full"')" "tika: image is a -full variant"
@@ -250,7 +252,7 @@ expect fail "git-mirrors-init with a port" "$(mutate '.services["git-mirrors-ini
 
 # The console and the entered source credentials (M13-8): `console` writes them, `worker` reads them.
 credentials_mount='{"type": "volume", "source": "source-credentials", "target": "/data/source-credentials", "volume": {}}'
-for svc in brain zoekt-indexer migrate operator-identity; do
+for svc in brain zoekt-indexer migrate operator-identity operator-mcp-identity; do
   expect fail "$svc mounts source-credentials" "$(mutate ".services[\"$svc\"].volumes += [$credentials_mount]")" "$svc: mount at /data/source-credentials is not on its allowlist"
   expect fail "$svc mounts source-credentials read-only" "$(mutate ".services[\"$svc\"].volumes += [$credentials_mount + {\"read_only\": true}]")" "$svc: mount at /data/source-credentials is not on its allowlist"
 done
@@ -263,6 +265,28 @@ operator_token='{"source": "operator_token", "target": "/run/secrets/operator_to
 for svc in worker brain operator-identity migrate; do
   expect fail "operator_token in $svc" "$(mutate ".services[\"$svc\"].secrets += [$operator_token]")" "$svc: secret operator_token is not on its allowlist"
 done
+# The token of the operator MCP server (M13-23): `console` alone, from its own file and at its own name.
+mcp_token='{"source": "operator_mcp_token", "target": "/run/secrets/operator_mcp_token"}'
+while IFS= read -r svc; do
+  [ "$svc" != console ] || continue
+  expect fail "operator_mcp_token in $svc" "$(mutate ".services[\"$svc\"].secrets += [$mcp_token]")" "$svc: secret operator_mcp_token is not on its allowlist"
+done < <(jq -r '.services | keys[]' <<<"$good")
+expect fail "the console without the MCP token" "$(mutate 'del(.services.console.secrets[2])')" "console: secret operator_mcp_token is missing"
+expect fail "the MCP token under the name of the console's" "$(mutate '.services.console.secrets[2].target = "/run/secrets/operator_token"')" "console: secret operator_mcp_token is not on its allowlist"
+expect fail "the MCP token with a mode" "$(mutate '.services.console.secrets[2].mode = "0444"')" "console: secret operator_mcp_token is not on its allowlist"
+expect fail "the console's token file as the MCP token" "$(mutate '.secrets.operator_mcp_token.file = .secrets.operator_token.file')" "secret operator_mcp_token: must be exactly"
+expect fail "the MCP token in a variable of the console" "$(mutate '.services.console.environment.BRAIN_OPERATOR_MCP_TOKEN = "x"')" "console: environment variable BRAIN_OPERATOR_MCP_TOKEN looks like a secret"
+# Its identity is made by a one-shot that only a person starts.
+identity='.services["operator-mcp-identity"]'
+expect fail "the one-shot without its profile" "$(mutate "del($identity.profiles)")" "operator-mcp-identity: profiles are not exactly operator-mcp"
+expect fail "the one-shot in another profile too" "$(mutate "$identity.profiles += [\"mcp\"]")" "operator-mcp-identity: profiles are not exactly operator-mcp"
+for svc in console operator-identity worker; do
+  expect fail "$svc waits for the one-shot" "$(mutate ".services[\"$svc\"].depends_on[\"operator-mcp-identity\"] = {\"condition\": \"service_completed_successfully\"}")" "$svc: waits for operator-mcp-identity"
+done
+expect fail "the one-shot with a volume" "$(mutate "$identity.volumes = [$credentials_mount]")" "operator-mcp-identity: mount at /data/source-credentials is not on its allowlist"
+expect fail "the one-shot with a port" "$(mutate "$identity.ports = [{\"mode\": \"ingress\", \"host_ip\": \"127.0.0.1\", \"target\": 8081, \"published\": \"8082\", \"protocol\": \"tcp\"}]")" "operator-mcp-identity: key ports is not in its key set"
+expect fail "the one-shot without the database's password" "$(mutate "del($identity.secrets)")" "operator-mcp-identity: secret postgres_password is missing"
+expect fail "the one-shot adds CHOWN" "$(mutate "$identity.cap_add = [\"CHOWN\"]")" "operator-mcp-identity: adds capability CHOWN"
 for name in s3_access_key s3_secret_key opensearch_password opensearch_ca; do
   expect fail "$name in the console" "$(mutate ".services.console.secrets += [{\"source\": \"$name\", \"target\": \"$name\"}]")" "console: secret $name is not on its allowlist"
 done
