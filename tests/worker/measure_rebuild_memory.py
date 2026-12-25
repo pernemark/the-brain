@@ -151,6 +151,8 @@ async def measured(url: str, directory: Path, items: int, synced: int) -> None:
             print(f"idle: {memory(pid, 'VmRSS'):.0f} MiB", flush=True)
             load, begun = os.getloadavg(), time.monotonic()
             number = await site.ask({**REBUILD, "grace_seconds": 5})
+            while (await site.get(number)).state != "running":
+                await asyncio.sleep(0.2)
             async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
                 source = await sources.upsert(conn, name=kind, connector_type=kind)
             job = await enqueue(url, "sync", kind, {"source_id": str(source.id)})
@@ -163,7 +165,8 @@ async def measured(url: str, directory: Path, items: int, synced: int) -> None:
             peak = memory(pid, "VmHWM")
             made = request.result and report(request)
             print(f"rebuild: {request.state} after {took:.0f} s, {made}")
-            print(f"sync of {synced} items: {await state_of(url, job)}, after {sync_ended:.0f} s")
+            during = f"during the rebuild, after {sync_ended:.0f} s" if sync_ended else "too late"
+            print(f"sync of {synced} items: {await state_of(url, job)}, {during}")
             print(f"peak of the worker's process: {peak:.0f} MiB; load {load} to {os.getloadavg()}")
             worker.process.send_signal(signal.SIGTERM)
             await asyncio.to_thread(worker.wait)
