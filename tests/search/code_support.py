@@ -12,7 +12,8 @@ import base64
 import contextlib
 import json
 import os
-from collections.abc import AsyncIterator, Callable
+import shutil
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -181,11 +182,31 @@ class CodeWorld:
             await client.aclose()
 
     def requests(self, source: UUID) -> list[str]:
-        """The visible requests of the source, without the ``brain-<source>-`` prefix."""
+        """The visible requests of the source, without the ``brain-<source>-`` prefix.
+
+        The real indexer takes a request within seconds. On its spool, ask inside ``held_back``,
+        or wait until a request has gone."""
         prefix = f"brain-{source}-"
         return sorted(
             name.removeprefix(prefix) for name in os.listdir(self.spool) if name.startswith(prefix)
         )
+
+    @contextlib.contextmanager
+    def held_back(self) -> Iterator[None]:
+        """What is spooled inside goes to a directory the indexer does not look into, so
+        ``requests`` sees all of it. The indexer gets it at the end, after an error too.
+
+        First wait until no request is left: one in the real spool is not seen inside."""
+        real, aside = self.spool, self.spool / f".{uuid4().hex}"
+        aside.mkdir(mode=0o700)
+        self.spool = aside
+        try:
+            yield
+        finally:
+            self.spool = real
+            for name in os.listdir(aside):
+                (aside / name).rename(real / name)
+            shutil.rmtree(aside)
 
     async def served(self, source: UUID) -> dict[str, frozenset[str]]:
         body = {"Q": query.restriction([str(source)])}
