@@ -5,6 +5,7 @@ directory; two connections and barriers, no waiting for a time. Synthetic data o
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -18,6 +19,7 @@ from brain.core.connector_api import Source
 from brain.core.secret_binding_policy import config_digest
 from brain.operations import console_write_routes, onboard, onboard_source
 from brain.operations.console_actions import Actions, Ask
+from brain.operations.onboard_confirm import confirmed, reviewed
 from tests.operations.console_support import own
 from tests.operations.console_write_support import VALUE, Bench, seen
 from tests.operations.unconfirmed_support import (
@@ -368,3 +370,13 @@ async def test_a_source_is_confirmed_only_inside_a_transaction(bench: Bench) -> 
         async with bench.conn.transaction():
             assert await source_confirmation.confirm(bench.conn, source_id) is expected
     assert await bench.rows(UPDATED, source_id) == before
+
+
+@pytest.mark.parametrize(
+    "asked", [Ask, onboard.update, onboard.bind, onboard.enable, confirmed, reviewed]
+)
+def test_whether_a_person_acts_has_no_default(asked: Callable[..., Any]) -> None:
+    """So no caller forgets it: a client would confirm its own settings."""
+    person = inspect.signature(asked).parameters["person"]
+    assert person.kind is inspect.Parameter.KEYWORD_ONLY
+    assert person.default is inspect.Parameter.empty

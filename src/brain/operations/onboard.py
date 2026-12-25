@@ -19,7 +19,7 @@ read and what is written:
 
 All of it needs READ COMMITTED, the default: what is read after a lock is then the newest state.
 
-**A person confirms** (``brain.operations.onboard_confirm``). :func:`update`, :func:`bind` and
+**A person confirms** (``brain.operations.onboard_confirm``). A change, :func:`bind` and
 :func:`enable` are told whether a person acts, without a default, so that no caller forgets it.
 
 **Enabling is gated.** A source is enabled only while every secret its configuration references is
@@ -157,8 +157,8 @@ async def add(
     recorded: bool = True,
 ) -> Shown:
     """Store a new source, disabled. The name of an existing source, a removed one too, is
-    refused, and that source keeps its settings. Not ``recorded``, here and in :func:`update`: the
-    caller only looks what this gives, and rolls it back."""
+    refused, and that source keeps its settings. Not ``recorded``, here and for a change: the caller
+    only looks what this gives, and rolls it back."""
     warnings = validate(definition, settings, types)
     async with conn.transaction():
         await conn.execute(_ADD_LOCK, (onboard_calc.add_lock_key(definition.name),))
