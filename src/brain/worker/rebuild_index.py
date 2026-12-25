@@ -126,6 +126,17 @@ def _built(settings: Settings, pool: int) -> _Built:
     return database, store, embedder, OpenSearchClient(settings)
 
 
+async def _close(database: db.Database) -> None:
+    """To its end, also when this is cancelled meanwhile: a pool whose closing is cut leaves its
+    connections open. It is bounded itself."""
+    closing = asyncio.create_task(database.close())
+    try:
+        await asyncio.shield(closing)
+    except asyncio.CancelledError:
+        await asyncio.wait({closing})
+        raise
+
+
 async def _here(build: Callable[[], _Built]) -> _Built:
     return build()
 
@@ -145,7 +156,7 @@ async def opened(
         resources.push_async_callback(client.aclose)
         if embedder is not None:
             resources.push_async_callback(embedder.aclose)
-        resources.push_async_callback(database.close)
+        resources.push_async_callback(_close, database)
         await database.open()
         env = Env(settings, database.connection, store, job_types.utc_now)
         yield Parts(env, embedder, client)

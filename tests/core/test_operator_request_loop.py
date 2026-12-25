@@ -435,6 +435,27 @@ async def test_a_database_that_is_away_for_longer_than_the_lease(rig: Rig) -> No
     assert (await rig.get(number)).state == "lost"
 
 
+async def test_an_extend_that_hangs_does_not_outlast_the_lease(rig: Rig) -> None:
+    rig.carry = held = Held(rig)
+    await rig.add()
+    async with rig.running():
+        await held.begun.wait()
+        begin = rig.time.now
+        await rig.time.asleep(60)
+        rig.away = True
+        rig.time.go_on(60)
+        await rig.time.asleep(5)
+        rig.away, rig.held = False, asyncio.Event()
+        rig.time.go_on(215)  # 25 seconds are left, and an extend may take 30
+        await until(lambda: rig.open == 1)
+        await rig.time.asleep(25)
+        assert held.cancelled_at is None
+        rig.time.go_on(25)
+        await until(lambda: held.cancelled_at is not None)
+        assert held.cancelled_at == begin + 300
+        rig.held.set()
+
+
 async def test_the_first_lease_is_counted_from_before_the_take(rig: Rig) -> None:
     rig.carry = held = Held(rig)
     await rig.add()

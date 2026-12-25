@@ -139,6 +139,22 @@ async def test_reindex_queues_the_job_and_does_not_wait(site: Site) -> None:
     assert (kind, state, payload["source_id"]) == (reindex_job.JOB_KIND, "queued", str(source))
 
 
+# --- criterion 2 ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("channel", ["mcp", "console"])
+async def test_what_no_person_confirmed_leaves_everything_as_it_was(
+    site: Site, channel: str
+) -> None:
+    await site.indexed_source()
+    entries = "SELECT e::text FROM search_index_entries e ORDER BY 1"
+    before = await site.world.indexes(), await site.world.index(), await site.world.rows(entries)
+    (found,) = await site.carried(await site.ask(REBUILD, channel=channel, needs_person=False))
+    assert (found.failed_code, report(found)) == ("not_confirmed", ("not_started", None, None))
+    after = await site.world.indexes(), await site.world.index(), await site.world.rows(entries)
+    assert after == before
+
+
 # --- criterion 3 ----------------------------------------------------------------------------------
 
 
@@ -207,6 +223,8 @@ async def test_who_is_switched_off_during_a_rebuild_ends_it(
             ("unknown", "not_allowed", None),
         )
         assert await site.world.rows(waiting) == [(0,)]
+        await stack.aclose()  # the index is free now, and the loop goes on
+        assert (await site.ended(await site.ask(CHECK))).state == "done"
     assert await site.world.index() == old
     if where == "waiting":
         assert await site.world.indexes() == [old]
@@ -419,9 +437,41 @@ async def test_what_a_rebuild_needs_is_built_when_it_begins(
     assert CANARY not in said + "".join(str(each.result) for each in found)
 
 
+async def test_a_stop_while_the_pool_closes_leaves_no_connection(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closing, go = asyncio.Event(), asyncio.Event()
+    pools: list[db.Database] = []  # kept, so that no connection ends by being collected
+    close = db.Database.close
+
+    async def held(self: db.Database) -> None:
+        pools.append(self)
+        closing.set()
+        await go.wait()
+        await close(self)
+
+    monkeypatch.setattr(db.Database, "close", held)
+    number = await site.ask(CHECK)
+    async with site.loop() as stop:
+        await asyncio.wait_for(closing.wait(), 30)
+        stop.set()
+        await asyncio.sleep(0.05)  # the cancellation has come to the closing
+        go.set()
+    assert (await site.get(number)).state in ("done", "failed")
+    assert len(pools) == 1
+    open_ones = (
+        "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'brain' "
+        "AND datname = current_database() AND state <> 'active'"
+    )
+    async with asyncio.timeout(10):  # the server ends a session a moment after its client
+        while await site.world.rows(open_ones) != [(0,)]:
+            await asyncio.sleep(0.02)
+
+
 async def test_a_loop_that_does_not_end_is_left_behind(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    assert request_steps.STOP_SECONDS == 5
     monkeypatch.setattr(request_steps, "STOP_SECONDS", 0.05)
     begun, release = asyncio.Event(), asyncio.Event()
 
@@ -436,9 +486,12 @@ async def test_a_loop_that_does_not_end_is_left_behind(
 
     number = await site.ask(CHECK)
     stop = asyncio.Event()
+    others = asyncio.all_tasks()
     task = asyncio.create_task(request_steps.run(site.settings(), stop, carry_out=stubborn))
     await asyncio.wait_for(begun.wait(), 30)
     stop.set()
     await asyncio.wait_for(task, 30)
+    left = asyncio.all_tasks() - others
     release.set()
-    assert (await site.get(number)).state == "running"
+    await asyncio.wait_for(asyncio.wait(left), 30)
+    assert (await site.get(number)).state == "running"  # nothing writes its end after that
