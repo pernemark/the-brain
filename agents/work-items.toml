@@ -2738,13 +2738,23 @@ depends = ["M12-76", "M13-21", "M13-22", "M13-25"]
 security_critical = true
 title = "feat(operations): the index, the purge and the bucket over MCP"
 
+# Rule (c): the outermost edge of an endpoint, before any token. After M13-34, beside M13-29 and M13-18.
+[[item]]
+key = "M13-36"
+issue = 752
+lane = "infra"
+depends = ["M13-34"]
+security_critical = true
+shared = ["compose.yaml", "src/brain/config.py"]
+title = "feat(infra): the operator MCP server listens on a port of its own"
+
 # Rule (d). It takes the word `planned` out of the parity table of M13-15. migrations/: the search path of the two
 # trigger functions of 0029 (docs/work/M13-plan.md).
 [[item]]
 key = "M13-24"
 issue = 637
 lane = "infra"
-depends = ["M13-21", "M13-22", "M13-23", "M13-25", "M13-30", "M13-33"]
+depends = ["M13-21", "M13-22", "M13-23", "M13-25", "M13-30", "M13-33", "M13-36"]
 security_critical = true
 shared = [".github/workflows/ci.yml", "migrations/"]
 title = "test: the operator MCP server end to end, with hostile text, and parity without a gap"

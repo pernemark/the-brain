@@ -145,7 +145,7 @@ async def _lock(conn: psycopg.AsyncConnection[Any], change: Change) -> _Locked:
         created = await cursor.fetchone() is not None
     cursor = await conn.execute(
         "SELECT id, path, deleted_at IS NOT NULL FROM assets "
-        "WHERE source_id = %s AND external_id = %s FOR UPDATE",
+        "WHERE source_id = %s AND external_id = %s FOR NO KEY UPDATE",
         (change.source_id, change.external_id),
     )
     row = await cursor.fetchone()

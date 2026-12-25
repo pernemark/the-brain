@@ -175,7 +175,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M13-15 to M13-30 (operating over MCP, docs/work/M13-plan.md, part two) were added flagged on 2026-12-24: rules (a) to (d).
 # M13-21 too: it gives the worker rights on the table of confirmations and does an action that needs one.
 # M13-31 (the page's part of M13-28) and M13-33 (the tools of M13-21 and M13-22) were added flagged on 2026-12-25: rules (a) and (b).
-# M13-34 (rule (c): the edge of the operator MCP endpoint) and M13-35 (rule (a): it hides a source) likewise.
+# M13-34, M13-36 (rule (c): the edge of the operator MCP endpoint) and M13-35 (rule (a): it hides a source) likewise.
 # M13-32, examples and a check for tests, is not flagged.
 # M07-5 was flagged on 2026-12-23 by an Architect ruling during its implementation (docs/work/M07-5.md,
 # amendment), rule (c): the child that parses untrusted Office files, with libraries that read XML themselves.
@@ -192,7 +192,7 @@ SECURITY_CRITICAL_FROM_M04 = {
     "M13-12", "M13-13",
     "M13-15", "M13-16", "M13-17", "M13-18", "M13-19", "M13-20", "M13-21", "M13-22",
     "M13-23", "M13-24", "M13-25", "M13-26", "M13-27", "M13-28", "M13-29", "M13-30",
-    "M13-31", "M13-33", "M13-34", "M13-35",
+    "M13-31", "M13-33", "M13-34", "M13-35", "M13-36",
 }
 
 

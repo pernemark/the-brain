@@ -5,10 +5,12 @@ checkpoint lock, so a sync can commit in between. ``take`` reads its snapshot. `
 every **live** asset of the source, in **one statement** (one READ COMMITTED statement sees one
 snapshot). Deleted assets and tombstones stay in the catalog for good, so a reconcile does not hold
 them (``docs/work/M12-81.md``): in their place it holds one change, ``seen_to``. ``lock_asset``
-re-reads one asset with ``SELECT ... FOR UPDATE`` by ``(source_id, external_id)``, never by a
+re-reads one asset with ``SELECT ... FOR NO KEY UPDATE`` by ``(source_id, external_id)``, never by a
 remembered asset id, and counts its changes in a second statement, after the lock is held, so the
 counts it returns are those of the last committed state (a subquery inside the locking statement
-could be evaluated against the older snapshot).
+could be evaluated against the older snapshot). The lock keeps out every other writer of the asset,
+and not a row that refers to it, such as an entry of the index: nothing compared here is in one
+(``docs/work/M12-91.md``).
 
 ``changed`` says whether anything a sync or reconcile writes to an asset's content or state differs:
 the asset id, ``deleted_at``, ``current_revision_id`` and the number of ``asset_changes`` rows.
@@ -180,10 +182,11 @@ async def lock_asset(
     """Lock the asset ``(source_id, external_id)`` and read it; None when it does not exist.
 
     The lock is held to the end of the caller's transaction, so from here to the commit no other
-    transaction can change or delete the row (a purge, M12, takes the checkpoint lock first).
+    transaction can change or delete the row (a purge, M12, takes the checkpoint lock first). A row
+    that refers to it can come in between.
     """
     cursor = await conn.execute(
-        "SELECT id FROM assets WHERE source_id = %s AND external_id = %s FOR UPDATE",
+        "SELECT id FROM assets WHERE source_id = %s AND external_id = %s FOR NO KEY UPDATE",
         (source_id, external_id),
     )
     locked = await cursor.fetchone()
