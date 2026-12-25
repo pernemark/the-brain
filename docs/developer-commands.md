@@ -1991,7 +1991,8 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    is not enough either: a source without such an item in the backup is never named, and what is new comes with its first reconcile.
 
    **Switch off again every source that does not get ready.** One without a `reconcile_schedule` never does unless you give it one. When
-   all are ready, look at `retire list` again: a collection that was first seen and retired since the backup is back only now.
+   all are ready, look at `retire list` again: a collection that was first seen and retired since the backup is back only now, and
+   `retire retire` takes it. If one that you know was retired is not there, a pass can have missed it: keep its source off.
 8. **Start the API and the MCP server,** and the schedules.
 
 **Later:** a source that you switch on, or a collection that you reinstate, is shown by the rights of the backup until its next reconcile
