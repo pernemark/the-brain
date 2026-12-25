@@ -1515,13 +1515,14 @@ These five change something, at once and without a person. Each is the console's
 - **Limits,** for all clients together, counted in the console's process and begun anew with it: 120 calls a minute and 4 at once; of these 10 a
   minute that change something, and 30 added sources an hour. **`disable_source` is held back by none of them.** It has places of its own: one
   call for each source, two at once over all, and ten that wait. None of the limits counts the console's page or its API, so a person can
-  switch a source off while a client uses all of its own. The page also needs database connections: four calls and two `disable_source` can
-  each hold one until `BRAIN_OPERATOR_TIMEOUT_SECONDS`, and one of them, a `list_gaps` with a larger `timeout_seconds`, for up to 120 seconds,
-  so keep `BRAIN_DATABASE_POOL_MAX` over 6 (default 10).
+  switch a source off while a client uses all of its own. The page also needs database connections: the call that works and two `disable_source` can
+  each hold one until `BRAIN_OPERATOR_TIMEOUT_SECONDS`, and a `list_gaps` beside them with a larger `timeout_seconds` for up to 120 seconds,
+  so keep `BRAIN_DATABASE_POOL_MAX` over 4 (default 10).
 - **One call works at a time,** in the order in which they came, and the next begins after a pause as long as the last one took, of at most a
   second. So a client that calls without end leaves the console to the person at the page. A call whose turn has not come within
   `BRAIN_OPERATOR_TIMEOUT_SECONDS` gets `rate_limited 1`, and nothing was done. `disable_source`, the list of the tools and the page have no
   turn. `list_gaps` has one of its own beside that of the others, since it can read for up to 120 seconds: a second one waits for the first.
+  A call that waits keeps its place among the 4 at once, so four `list_gaps` refuse the other tools but `disable_source` meanwhile.
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
   console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
   page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the
