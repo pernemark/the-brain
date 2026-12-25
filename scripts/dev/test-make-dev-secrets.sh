@@ -20,12 +20,12 @@ scratch="$work/tmp"
 mkdir "$scratch"
 run() { TMPDIR="$scratch" BRAIN_SECRETS_OUT="$1" "$script"; }
 
-private_files=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password operator_token)
+private_files=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password operator_token operator_mcp_token)
 certificates=(opensearch_ca.pem opensearch_server.pem opensearch_server_key.pem)
 readable_files=(opensearch_password "${certificates[@]}")
 files=("${private_files[@]}" "${readable_files[@]}")
 
-# Fresh run: exactly these files, six 0600 and four 0444 (M08-17), directory 0700; a second run
+# Fresh run: exactly these files, seven 0600 (M13-23) and four 0444 (M08-17), directory 0700; a second run
 # changes nothing.
 out="$work/fresh/secrets"
 mkdir -p "$work/fresh"
@@ -37,6 +37,8 @@ for f in "${files[@]}"; do
   case "$f" in opensearch_*) want=444 ;; esac
   [ "$(mode "$out/$f")" = "$want" ] || fail "$f mode is $(mode "$out/$f"), want $want"
 done
+[ "$(find "$out" -type f -perm 0600 | wc -l)" -eq 7 ] || fail "not seven files are 0600"
+[ "$(find "$out" -type f -perm 0444 | wc -l)" -eq 4 ] || fail "not four files are 0444"
 [ "$(find "$out" -mindepth 1 | wc -l)" -eq "${#files[@]}" ] || fail "unexpected extra files after a run"
 [ -z "$(ls -A "$scratch")" ] || fail "a run left something in the temporary directory"
 before="$(cd "$out" && cat "${files[@]}" | sha256sum)"
@@ -228,6 +230,37 @@ run "$out" >/dev/null || fail "run after deleting operator_token failed"
 [ -s "$out/operator_token" ] && [ "$(cat "$out/operator_token")" != "$token" ] || fail "operator_token was not made anew"
 [ "$(mode "$out/operator_token")" = 600 ] || fail "the new operator_token is not 0600"
 
+# The operator MCP server's token (M13-23): the script makes the file empty and never fills it, so the
+# server stays off until a person writes a token. One that is there stays byte for byte.
+mcp="$out/operator_mcp_token"
+off="operator_mcp_token is empty: no token for the operator MCP server."
+on="operator_mcp_token has content: a token for the operator MCP server"
+restart="the old token still works until: docker compose restart console"
+[ -f "$mcp" ] && [ ! -s "$mcp" ] || fail "operator_mcp_token is not an empty file after two runs"
+said="$(run "$out" 2>&1)" || fail "the run with an empty operator_mcp_token failed"
+[ "$(grep -c "operator MCP server" <<<"$said")" -eq 1 ] && grep -qF -- "$off" <<<"$said" || fail "the script does not say in one line that there is no token"
+printf 'synthetic-mcp-canary\n\n  x' >"$mcp" # not a form that anything else would leave alone by accident
+cp "$mcp" "$work/mcp.before"
+chmod 0644 "$mcp"
+said="$(run "$out" 2>&1)" || fail "the run with a filled operator_mcp_token failed"
+cmp -s "$mcp" "$work/mcp.before" || fail "a filled operator_mcp_token was changed"
+[ "$(mode "$mcp")" = 600 ] || fail "a filled operator_mcp_token is $(mode "$mcp"), want 600"
+[ "$(grep -c "operator MCP server" <<<"$said")" -eq 1 ] && grep -qF -- "$on" <<<"$said" || fail "the script does not say in one line that there is a token"
+[[ "$said" != *canary* ]] || fail "the script prints what operator_mcp_token holds"
+rm "$mcp"
+said="$(run "$out" 2>&1)" || fail "run after deleting operator_mcp_token failed"
+grep -F -- "$off" <<<"$said" | grep -qF -- "$restart" || fail "after a deleted token the script does not say that a running console still takes it"
+if grep -qiE "MCP server is off|is refused" <<<"$said"; then fail "the script says more than it knows of a running console"; fi
+[ -f "$mcp" ] && [ ! -s "$mcp" ] && [ "$(mode "$mcp")" = 600 ] || fail "a deleted operator_mcp_token is not empty and 0600 again"
+
+# No value of a file is in what the script prints, on a first run and on a later one.
+run "$work/quiet" >"$work/said" 2>&1 || fail "the run for the output failed"
+run "$work/quiet" >>"$work/said" 2>&1 || fail "the second run for the output failed"
+for name in "${private_files[@]}" opensearch_password; do
+  [ -s "$work/quiet/$name" ] || continue
+  if grep -qF -f "$work/quiet/$name" "$work/said"; then fail "the script prints the content of $name"; fi
+done
+
 # A deleted file is recreated; the others are kept.
 keep="$(cat "$out/s3_access_key")"
 rm "$out/postgres_password"
@@ -275,10 +308,14 @@ for name in "${files[@]}"; do
   case_file_link "$name" dangling
 done
 
-# A directory where a file should be is refused too.
-mkdir -p "$work/dirfile/secrets/postgres_password"
-chmod 0700 "$work/dirfile/secrets"
-if run "$work/dirfile/secrets" >/dev/null 2>&1; then fail "a directory named postgres_password was accepted"; fi
+# A directory where a file should be is refused too, with nothing written.
+for name in postgres_password operator_mcp_token; do
+  base="$work/dirfile-$name/secrets"
+  mkdir -p "$base/$name"
+  chmod 0700 "$base"
+  if run "$base" >/dev/null 2>&1; then fail "a directory named $name was accepted"; fi
+  [ -d "$base/$name" ] && [ "$(find "$base" -mindepth 1 | wc -l)" -eq 1 ] || fail "something changed next to the directory $name"
+done
 
 if [ "$failures" -ne 0 ]; then
   echo "test-make-dev-secrets: $failures failure(s)" >&2
