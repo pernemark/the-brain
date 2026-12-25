@@ -61,7 +61,7 @@ _WANTED = "(%(removed)s OR s.removed_at IS NULL) AND (%(id)s::uuid IS NULL OR s.
 # The settings of a removed source are not read for a list: null.
 _SOURCES = (
     "SELECT s.id, s.name, s.connector_type, s.schedule, s.reconcile_schedule, s.enabled, "
-    "s.removed_at, CASE WHEN s.removed_at IS NULL OR %(id)s::uuid IS NOT NULL "
+    "s.removed_at, s.unconfirmed, CASE WHEN s.removed_at IS NULL OR %(id)s::uuid IS NOT NULL "
     f"THEN s.config::text END FROM sources AS s WHERE {_WANTED} ORDER BY s.name"
 )
 # One row per source and kind that has a run: the latest run, and the latest successful one. Each is
@@ -115,7 +115,8 @@ class SourceOverview:
     is then not known: ``secret_names`` is empty and ``binding_state`` is ``outdated``. A reader
     must not take that for a source that needs no secret. A removed source of a list, whose settings
     are not read, has the same two values and is not ``unreadable``. ``derived`` is what the
-    caller's own function made of the settings; None when it was not called."""
+    caller's own function made of the settings; None when it was not called. ``unconfirmed``: no
+    person has confirmed the settings yet (``source_confirmation``)."""
 
     id: UUID
     name: str
@@ -130,6 +131,7 @@ class SourceOverview:
     last_reconcile: Run | None
     last_sync_success_at: datetime | None
     last_reconcile_success_at: datetime | None
+    unconfirmed: bool = False
     unreadable: bool = False
     derived: Any = None
 
@@ -172,7 +174,7 @@ def _told(
 ) -> dict[str, Any]:
     """The four fields of :class:`SourceOverview` that come from the settings, as PostgreSQL writes
     them. Any failure is that of this one row, and its text could hold a value: it ends here."""
-    connector_type, schedule, reconcile, stored = row
+    _, _, connector_type, schedule, reconcile, *_, stored = row
     if stored is None:  # not read
         return {"secret_names": (), "binding_state": OUTDATED}
     try:
@@ -231,14 +233,14 @@ async def overview(
     bindings = await _bindings(conn, source_id)
     latest = await _latest_runs(conn, wanted)
     found: list[SourceOverview] = []
-    for each, name, connector_type, schedule, reconcile, enabled, removed_at, stored in rows:
+    for row in rows:
+        each, name, connector_type, schedule, reconcile, enabled, removed_at, unconfirmed, _ = row
         sync, sync_success = _newest(
             latest[each, kind] for kind in SYNC_KINDS if (each, kind) in latest
         )
         check, check_success = _newest(
             latest[each, kind] for kind in RECONCILE_KINDS if (each, kind) in latest
         )
-        read = (connector_type, schedule, reconcile, stored)
         found.append(
             SourceOverview(
                 id=each,
@@ -252,7 +254,8 @@ async def overview(
                 last_reconcile=check,
                 last_sync_success_at=sync_success,
                 last_reconcile_success_at=check_success,
-                **_told(read, bindings.get(each), settings_named, derive),
+                unconfirmed=unconfirmed,
+                **_told(row, bindings.get(each), settings_named, derive),
             )
         )
     return found

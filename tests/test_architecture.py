@@ -1702,6 +1702,72 @@ def check_operator_requests(root: Path) -> list[Violation]:
     return found
 
 
+# M13-28 decision 1 and its second amendment of 2026-12-25: a person's act alone takes away the mark
+# of a source whose settings nobody has confirmed. No database right protects the column, and its
+# default says "a person has confirmed", so the statements are looked at too.
+SOURCE_CONFIRMATION = "brain.core.catalog.source_confirmation"
+SOURCE_CONFIRMATION_NAME = "source_confirmation"
+SOURCE_CONFIRMATION_USERS = (SOURCE_CONFIRMATION, "brain.operations", "brain.testing")
+SOURCES_WRITER = "brain.core.catalog.sources"
+UNCONFIRMED = re.compile(r"\bunconfirmed\b", re.IGNORECASE)
+# A statement that can make a row of ``sources``.
+_ADDS_A_SOURCE = re.compile(
+    r"\b(?:insert\s+into|merge\s+into|copy)\s+(?:only\s+)?"
+    r'(?:"?\w+"?\s*\.\s*)?"?sources\b',
+    re.IGNORECASE,
+)
+
+
+def check_source_confirmed(root: Path) -> list[Violation]:
+    """``source_confirmation`` is reached only by itself, ``brain.operations`` and
+    ``brain.testing``, in every form that ``source-overview`` knows. A text, folded as
+    ``collection-states`` does, that writes ``sources`` and names ``unconfirmed`` stands only in
+    that module and in ``sources`` of the catalog; one that can add a row to ``sources``, whether it
+    names the column or not, only in ``sources``. ``brain.testing`` may do all of it."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if under(module, "brain.testing"):
+            continue
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "source-confirmed", detail))
+
+        if not any(under(module, user) for user in SOURCE_CONFIRMATION_USERS):
+            for ref in imports_of(tree, package_of(root, path)):
+                if ref.name is None:
+                    add(ref.line, "dynamic import without a literal name")
+                elif ref.name == "brain.core.catalog.*" or under(ref.name, SOURCE_CONFIRMATION):
+                    add(ref.line, f"imports {ref.name}")
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute) and node.attr == SOURCE_CONFIRMATION_NAME:
+                    add(node.lineno, f"attribute {node.attr}")
+                elif isinstance(node, ast.Name) and node.id == SOURCE_CONFIRMATION_NAME:
+                    add(node.lineno, f"name {node.id}")
+                elif (
+                    isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and re.fullmatch(r"[\w.]+", node.value)
+                    and SOURCE_CONFIRMATION_NAME in node.value.split(".")
+                ):
+                    add(node.lineno, "a string naming the module that confirms a source")
+        try:
+            folded = texts(path.read_bytes()).folded
+        except Unreadable as exc:
+            add(exc.line, "cannot be read as Python reads it")
+            continue
+        for line, text in folded:
+            if (
+                module not in (SOURCE_CONFIRMATION, SOURCES_WRITER)
+                and UNCONFIRMED.search(text)
+                and _writes_table(text, "sources")
+            ):
+                add(line, "a statement that writes sources and names unconfirmed")
+            if module != SOURCES_WRITER and _ADDS_A_SOURCE.search(text):
+                add(line, "a statement that can add a row to sources")
+    return found
+
+
 def check_file_secret_reader(root: Path) -> list[Violation]:
     """The core's file readers are named (imported, called, passed or spelled in a string) only
     in the modules allowed for each."""
@@ -3129,6 +3195,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "source-overview": check_source_overview,
     "change-log-writers": check_change_log_writers,
     "operator-requests": check_operator_requests,
+    "source-confirmed": check_source_confirmed,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
     "packages": check_packages,
@@ -3713,6 +3780,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "api/ov.py": "from brain.core.catalog.source_overview import overview\n",
             "core/cl.py": "from brain.core.catalog.assets import apply_change\n",
             "api/rq.py": "from brain.core.operator_requests import confirm\n",
+            "core/uc.py": "x = 'UPDATE sources SET unconfirmed = false'\n",
             "api/dr.py": "from brain.operations import database_roles\n",
             "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
             "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
@@ -5366,6 +5434,93 @@ def test_the_operator_requests_rule_allows_its_users(tmp_path: Path) -> None:
         "api/other.py": "from brain.core import operator_request_policy\n",
     }
     assert check_operator_requests(build_tree(tmp_path, files)) == []
+
+
+# --- M13-28: only a person's act takes away the mark of a source --------------------------------
+
+SOURCE_CONFIRMED_BAD = {
+    form.removeprefix("source_overview: "): source.replace("source_overview", "source_confirmation")
+    .replace("import overview", "import confirm")
+    .replace("SourceOverview", "CatalogError")
+    for form, source in SOURCE_OVERVIEW_BAD.items()
+    if form.startswith("source_overview: ")
+}
+CONFIRMING_STATEMENTS = {
+    "update": "x = 'UPDATE sources SET unconfirmed = false WHERE id = %s'\n",
+    "update, one of several": "x = 'UPDATE ONLY sources SET name = %s, ' + 'unconfirmed = false'\n",
+    "update, schema and alias": 'x = \'update "public"."sources" s set "unconfirmed" = %s\'\n',
+    "update, f-string": 'x = f\'UPDATE {"sources"} SET {"unconfirmed"} = false\'\n',
+    "update after a read": "x = b'WITH a AS (TABLE b) UPDATE sources SET unconfirmed = false'\n",
+}
+ADDING_STATEMENTS = {
+    "insert without the column": "x = 'INSERT INTO sources (name) VALUES (%s)'\n",
+    "insert with it": "x = 'INSERT INTO sources (name, unconfirmed) VALUES (%s, true)'\n",
+    "insert on conflict": "x = ('INSERT INTO public.sources (name) VALUES (%s) '\n"
+    "    'ON CONFLICT (name) DO UPDATE SET unconfirmed = false')\n",
+    "merge": "x = 'MERGE INTO sources s USING t ON s.id = t.id '\n"
+    "y = x + 'WHEN MATCHED THEN UPDATE SET unconfirmed = false'\n",
+    "merge that inserts": "x = 'MERGE INTO sources USING t ON b WHEN NOT MATCHED THEN INSERT'\n",
+    "copy": "x = 'COPY sources (name) FROM STDIN'\n",
+}
+
+
+@pytest.mark.parametrize("source", SOURCE_CONFIRMED_BAD.values(), ids=SOURCE_CONFIRMED_BAD.keys())
+@pytest.mark.parametrize(
+    "module",
+    [
+        *("api/app.py", "mcp/app.py", "search/app.py", "permissions/app.py", "core/app.py"),
+        *("connectors/app.py", "worker/app.py", "operations_x/app.py"),
+    ],
+)
+def test_the_source_confirmed_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
+    found = check_source_confirmed(build_tree(tmp_path, {module: source}))
+    assert found
+    assert {v.rule for v in found} == {"source-confirmed"}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [*CONFIRMING_STATEMENTS.values(), *ADDING_STATEMENTS.values()],
+    ids=[*CONFIRMING_STATEMENTS, *ADDING_STATEMENTS],
+)
+@pytest.mark.parametrize("module", OTHER_MODULES)
+def test_the_source_confirmed_rule_fails_on_a_statement_in_another_module(
+    tmp_path: Path, module: str, source: str
+) -> None:
+    found = check_source_confirmed(build_tree(tmp_path, {module: source}))
+    assert {(v.rule, v.path) for v in found} == {("source-confirmed", f"brain/{module}")}
+
+
+def test_the_source_confirmed_rule_gives_each_module_its_own_part_only(tmp_path: Path) -> None:
+    files = {
+        "core/catalog/source_confirmation.py": ADDING_STATEMENTS["insert without the column"],
+        "core/catalog/source_removal.py": "from .source_confirmation import confirm\n",
+        "core/catalog/sources.py": "from . import source_confirmation\n",
+        "testing_x/a.py": CONFIRMING_STATEMENTS["update"],
+    }
+    shown = {v.path for v in check_source_confirmed(build_tree(tmp_path, files))}
+    assert shown == {f"brain/{path}" for path in files}
+
+
+def test_the_source_confirmed_rule_allows_its_users_and_other_statements(tmp_path: Path) -> None:
+    uses = (
+        "from brain.core.catalog import source_confirmation\n"
+        "from brain.core.catalog.source_confirmation import confirm\n"
+        "x = source_confirmation.confirm\n"
+    )
+    written = "".join(CONFIRMING_STATEMENTS.values())
+    files = {
+        "core/catalog/source_confirmation.py": written,
+        "core/catalog/sources.py": written + "".join(ADDING_STATEMENTS.values()),
+        "operations/console_actions.py": uses,
+        "operations/sub/more.py": uses,
+        "testing/rows.py": uses + written + "".join(ADDING_STATEMENTS.values()),
+        "core/note.py": '"""A person confirms it with source_confirmation.confirm."""\n',
+        "core/catalog/other.py": "x = 'UPDATE sources SET enabled = false WHERE id = %s'\n"
+        "y = 'SELECT unconfirmed FROM sources WHERE id = %s FOR NO KEY UPDATE'\n"
+        "z = 'INSERT INTO sources_x SELECT unconfirmed FROM sources'\n",
+    }
+    assert check_source_confirmed(build_tree(tmp_path, files)) == []
 
 
 # --- M13-3 criterion 9: only the composition root reaches the operator token authenticator ------

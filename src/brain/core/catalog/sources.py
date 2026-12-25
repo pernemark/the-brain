@@ -21,7 +21,7 @@ from brain.core.principals import is_name
 
 _COLUMNS = (
     "id, connector_type, name, config, schedule, reconcile_schedule, "
-    "enabled, created_at, updated_at, removed_at"
+    "enabled, created_at, updated_at, removed_at, unconfirmed"
 )
 
 
@@ -37,6 +37,7 @@ class Source:
     created_at: datetime
     updated_at: datetime
     removed_at: datetime | None = None  # set: disabled, and never revived (`source_removal`)
+    unconfirmed: bool = False  # true: no person has confirmed the settings (`source_confirmation`)
 
     def __repr__(self) -> str:
         return f"<Source {self.id}>"  # config and name stay out of logs
