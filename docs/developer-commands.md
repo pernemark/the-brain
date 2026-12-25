@@ -1935,11 +1935,14 @@ and every source is off until a person has looked at it. Whoever stops halfway h
 1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the schedules; no purge, `content_check`
    or `rebuild_index`. Before a restore wait until the worker's process has **ended**: a reconcile that goes on over it can show a deleted
    item again. After a failover end it at once (a second signal, or a kill).
-2. **If the old database still answers, keep what people decided,** to compare with. The file holds addresses and names, no credential:
+2. **If the old database still answers, keep what people decided,** to compare with. The file holds addresses, names
+   and principals and should hold no credential; keep it as safely as a backup:
 
    ```bash
+   umask 077
    pg_dump --data-only -t sources -t source_secret_bindings -t collections -t service_identities \
-     -t service_identity_principals -t service_identity_sources "$DATABASE" | sort > decisions-before.txt
+     -t service_identity_principals -t service_identity_sources "$DATABASE" \
+     | grep -Ev '^\\(un)?restrict ' | sort > decisions-before.txt
    ```
 3. **Restore the database and the directory of entered credentials together** ("Entered source credentials"). Then, after a failover too:
    - `python -m brain.core.migrate upgrade`, then `python -m brain.operations.database_roles apply` and `check` ("Database roles"). A copy
@@ -1951,19 +1954,22 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    sees an item of a source that is off, and the worker does not read it. The same for `operator-mcp`, if there is one:
    `operator_identity disable operator-mcp`.
 5. **Put right what `diff` shows.** Without the first file go by your own records, and **what you do not know stays off.**
-   - **Every service identity,** above all those that read content. No command lists them (`SELECT * FROM service_identities;` and the two
-     other tables). `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take
-     those away again, and to switch such an identity on after that, there is only SQL.
-   - **Every source, in the console:** its settings (scope, exclude rules, what counts as public, addresses), its approval (`onboard unbind`
-     if it was taken back), its retired collections (`retire retire`), and whether it was removed. **No connection test and no `dry-run`
-     before the settings are right:** both send the credential, also for a source that is off. If you have no file to compare with, put the
-     credential in again too, whether it was entered in the console or is a file in `BRAIN_SECRETS_DIR`.
+   - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
+     could use at once, and those that read content. No command lists them (`SELECT * FROM service_identities;` and the two other tables).
+     `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take those away again,
+     and to switch such an identity on after that, there is only SQL.
+   - **Start the console, and look at every source:** its settings (scope, exclude rules, what counts as public, addresses), its approval
+     (`onboard unbind` if it was taken back), its retired collections (`retire retire`), and whether it was removed. **No connection test
+     and no `dry-run` before the settings are right:** both send the credential, also for a source that is off. Put the credential in
+     again for every source whose settings you put right, and for every one if you have no file to compare with, whether it was entered in
+     the console or is a file in `BRAIN_SECRETS_DIR`: the older one would go to the newer address.
    - Then switch on what is right, source by source, and `operator-mcp` last.
 6. **`rebuild_index rebuild`,** with the worker still stopped ("Rebuilding the document index").
 7. **Start the worker.** Every source that is on needs a reconcile that **began** after this moment (one from the backup is taken up again
-   and does not count) and succeeded. If it was `partial` ("Finding gaps"), what it did not see keeps the rights of the backup until the
-   freshness window has passed (below). Switch off again a source that does not get there, and one without a `reconcile_schedule` unless
-   you give it one. Then look at `retire list` again: a collection that was first seen and retired since the backup is back only now.
+   and does not count), succeeded and was not `partial` ("Finding gaps"): what a partial one did not see keeps the rights of the backup.
+   **Switch off again every source that does not get there,** or wait with step 8 until the freshness window has passed since the backup
+   (below). One without a `reconcile_schedule` never gets there unless you give it one. Then look at `retire list` again: a collection
+   that was first seen and retired since the backup is back only now.
 8. **Start the API and the MCP server,** and the schedules.
 
 **Later:** a source that you switch on, or a collection that you reinstate, is shown by the rights of the backup until its next reconcile
