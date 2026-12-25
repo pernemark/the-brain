@@ -218,6 +218,7 @@ def test_the_pattern_takes_what_is_its_own_name_and_nothing_else(seed: int) -> N
         ("a b", None),
         ("å", None),
         ("日", None),
+        ("\u212a", None),  # the Kelvin sign: a k, to a pattern that looks past the case
         ("a%20\u0660", None),
         ("a/\ud800", None),
     ],

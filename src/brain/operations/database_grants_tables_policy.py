@@ -65,7 +65,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         CONSOLE: _on(SELECT, INSERT, UPDATE),
         METRICS: _read("id", "connector_type", "enabled", "removed_at"),
         OPERATOR: _on(SELECT, INSERT, UPDATE),
-        PURGE: {**_on(SELECT), **_LOCK},
+        PURGE: _on(SELECT),
     },
     "collections": {
         API: _read("id", "source_id", "retired_at"),
@@ -261,13 +261,21 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     },
     "code_index_snapshots": {
         API: _read("source_id", "repo_key", "snapshot", "files"),
-        WORKER: {**_on(SELECT, INSERT, DELETE), UPDATE: ("created_at",)},
-        PURGE: {**_on(SELECT, INSERT, DELETE), UPDATE: ("created_at",)},
+        WORKER: {**_on(SELECT, INSERT, DELETE), UPDATE: ("created_at", "unserved", "waited")},
+        **dict.fromkeys(  # the gap report
+            (CONSOLE, OPERATOR),
+            _read("source_id", "repo_key", "snapshot", "created_at", "unserved", "waited"),
+        ),
+        PURGE: _on(SELECT, DELETE),
     },
     "code_index_files": {
         API: _read("source_id", "repo_key", "snapshot", "path", "asset_id", "revision_id"),
         WORKER: _on(SELECT, INSERT, DELETE),
-        PURGE: _on(SELECT, INSERT, DELETE),
+        **dict.fromkeys(  # the gap report: never ``path``
+            (CONSOLE, OPERATOR),
+            _read("source_id", "repo_key", "snapshot", "asset_id", "revision_id"),
+        ),
+        PURGE: _on(SELECT),  # a row goes with its manifest or its asset, by the database
     },
     # --- the owner's alone ------------------------------------------------------------------------
     "brain_instance": {},

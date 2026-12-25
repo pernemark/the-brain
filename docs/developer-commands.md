@@ -214,7 +214,9 @@ uv run python -m brain.operations.database_roles check   # changes nothing; prin
 
 `apply` takes every right on the platform's schema from the six roles and from `PUBLIC`, gives those of the list and checks the
 result, in one transaction. A process at work is not disturbed, as long as a
-release takes away only what the release before it no longer used: the old processes work with the new rights until they stop. What it cannot repair it refuses and names, with nothing changed: a role
+release takes away only what the release before it no longer used: the old processes work with the new rights until they stop. The
+release with migration `0030` takes more (M08-31): a purge of the release before that is still at work can then fail in its step `code`, and the
+next purge does it. What it cannot repair it refuses and names, with nothing changed: a role
 that is missing or has an attribute, a second membership, an object that a role owns, a right that somebody else gave, a table or a
 function that the list does not name. Exit codes: 0 applied or no difference, 1 the database failed, 2 usage, settings or a server
 older than 16, 3 a role is missing or a difference was found.
@@ -278,7 +280,7 @@ of its steps and lets the second work at that moment.
 | The same, the first switch of all, while another rebuild cleans up | That rebuild can delete the index that it made live. There was none before, and the rebuild builds one | Accepted, `docs/work/M12-76.md`, second amendment of 2026-12-25 |
 | Rebuild lock, a rebuild in its grace | The deletes of the indexes it replaced, whose names never come back | `test_a_rebuild_in_its_grace_deletes_only_what_it_replaced` |
 | Code lock, and in its transaction the source's row (`code_manifest.hold_source`): `code_index_job`, `code_purge` | The next holder's request in the spool can go, until the next job or purge | Accepted (1), `test_a_late_removal_takes_a_request_until_the_next_job` |
-| The same | An older archive, put in place before the next holder had deleted the drafts. The next code index job and the next purge of the source put a new archive, or a request to delete, in its place. One that the indexer turns into a shard before their first look, and that Zoekt does not list yet, stays until the next of them; no search gives it | Issue #641, `test_the_next_job_replaces_an_older_request`, `test_the_purge_replaces_an_older_archive`, `test_the_job_of_the_purge_knows_what_the_purge_saw`, `test_an_older_request_the_indexer_takes_during_the_run`; the seconds are accepted, `docs/work/M12-78.md` decision 6. The drafts: `test_the_draft_of_an_older_archive_is_deleted`, `test_the_draft_with_purged_files_is_deleted`, `test_an_archive_put_in_place_while_the_next_holder_looks` |
+| The same | An older archive, put in place before the next holder had deleted the drafts. The next code index job of the source puts a new archive in its place, the next purge a request to delete. One that the indexer turns into a shard before their first look, and that Zoekt does not list yet, stays until the next of them; no search gives it | Issue #641, `test_the_next_job_replaces_an_older_request`, `test_the_purge_replaces_an_older_archive`, `test_the_purge_asks_to_delete_what_it_saw`, `test_an_older_request_the_indexer_takes_during_the_run`; the seconds are accepted, `docs/work/M12-78.md` decision 6. The drafts: `test_the_draft_of_an_older_archive_is_deleted`, `test_the_draft_with_purged_files_is_deleted`, `test_an_archive_put_in_place_while_the_next_holder_looks` |
 | Checkpoint row, a sync's batch | Blobs that nothing names; the purge takes them after 24 hours | `test_the_late_blob_of_a_batch_changes_nothing_and_goes_with_the_purge` |
 | The same | A mirror that a purge removed is back, until the next purge | Accepted (2), `test_a_late_sync_brings_a_mirror_back_until_the_next_purge` |
 | The same | A mirror's head is moved. The next sync does not report what changed up to it: until the next reconcile a deleted file stays visible, and an edited one is found with its older text | Accepted (5), `docs/work/M05-4.md` |
@@ -932,7 +934,8 @@ python -m brain.worker.reindex --source NAME [--json]
 It queues a `reindex` job for the worker and prints `source`, `source_id` and `job_id`; it does not wait. It reads the
 worker's settings and opens the database only. The job writes every document of the source again from the catalog and
 content store (permission fields and vectors included), deletes the documents that no ledger entry describes, and archives
-every code repository of the source again for Zoekt. No source system is called and no resync is needed.
+every code repository of the source again for Zoekt, but for one that waits to be removed ("Code search"). No source system is
+called and no resync is needed.
 
 Use it when one source's search results are wrong or incomplete: documents written without vectors because the embeddings
 service failed, an index or ledger that was changed or partly lost, or a code search that misses a repository although the
@@ -966,6 +969,27 @@ The job also asks Zoekt how many files each repository's shards hold, and archiv
 left over (M08-14). Until the source's next `code_index` job, such a repository can miss files in search. No request to Zoekt
 names more than 500 repositories, except the job's one request for repositories it does not know.
 
+**A request to remove a repository is never replaced (M08-31).** While a `.delete` of it waits in the spool, no `code_index` job and
+no `reindex` archives the repository: the archive could be one that the indexer cannot use, and the older shard, with the text of a
+purged file, would stay. The first job after the indexer has taken the request archives it.
+
+**A repository that the indexer took and Zoekt does not serve (M08-31).** Each `code_index` job looks whether Zoekt serves the newest
+archive of each repository. When the archive is gone from the spool and Zoekt does not serve it, the job counts one for the
+repository, and the worker logs the warning `code index: an archive was taken and is not served` with `source_id`, `repo_key` (`r` and
+the number of the repository) and `unserved`, how many jobs in a row have seen it. The number and the line go on until the
+repository is served or its files change; then the count is 0. An older shard stays meanwhile: its hits are right, and files that changed or came are found
+through the document index alone. One line with `unserved` 1 can be a job that looked in the seconds before Zoekt had read its directory.
+From 2 on, **the same files are archived again once a day only**, not at every run; changed files at once. What to do:
+
+1. Find `index_failed` with the repository's name (`brain-<source id>-<repo_key>`) in the indexer's log (the table below), and look at
+   the free space of the volume of the index.
+2. When the cause is gone, run `python -m brain.worker.reindex --source NAME`: it does not wait for the day.
+3. The next `code_index` job after the indexer has taken the archive sets the count to 0, and the line `not_served` of the gap report
+   goes.
+
+The gap report ("Finding gaps", `code_not_indexed`) shows how many files that concerns, and the files that an archive leaves out.
+An indexer that is down logs nothing in the worker: the gap report shows its repositories as `waiting`. A search answer has no mark.
+
 A caller's search covers only repositories of which they may read **every** indexed file. One file that is hidden from them, deleted
 since the last index run or of unknown permission evidence keeps its whole repository out of their results. A shard whose branch is
 not its snapshot (made before the indexer set it) is not searched until the next `code_index` job of its source has replaced it. A
@@ -976,11 +1000,12 @@ documents alone and says that something may be missing (M08-23, "Search over HTT
 tool needs up to about 740 MiB, also for an archive of 1 GB; the container's limit is 1024 MiB. Text with very many different
 trigrams (large amounts in Chinese characters, for instance) can need more: that archive is not taken, and an operator can raise the
 memory limit of the indexer (`mem_limit` of `zoekt-indexer` in Compose, the limit of the container `indexer` of the deployment
-`zoekt` on Kubernetes) and wait for the source's next `code_index` job. The index takes about three times the text of the files, and
-once more for the repository at work. The tool has 1800 s for one archive. Waiting requests are done one after another, so a large
-one holds up those behind it, a
-`.delete` among them: it waits up to 1800 s for each archive ahead of it. While the tool works, the indexer shows that it is alive (`/tmp/indexer-alive`) every second. A tool that
-has not ended at its 1800 s gets SIGTERM, and SIGKILL a minute later.
+`zoekt` on Kubernetes) and reindex the source. The index takes about three times the text of the files, and
+once more for the repository at work. The tool has 1800 s for one archive. Waiting archives are done one after another, so a large
+one holds up those behind it. **A `.delete` waits for one archive at most (M08-31):** the indexer does every one that waits at the
+beginning of a pass and again before each archive, so it waits for the archive that is at work, up to 1800 s and the minute that a
+tool over its time has to end. While the tool works, the indexer shows that it is alive (`/tmp/indexer-alive`) every second. A tool
+that has not ended at its 1800 s gets SIGTERM, and SIGKILL a minute later.
 
 **A tool that cannot be killed** (it waits for a volume that hangs) is waited for, and from a minute after the 1800 s the signs
 stop: the indexer is then unhealthy, and no request behind that one is done. On Kubernetes the liveness probe ends the container.
@@ -988,7 +1013,9 @@ Compose restarts nothing by itself: `docker compose ps` shows `zoekt-indexer` as
 the spool; once they answer, run `docker compose restart zoekt-indexer` if the indexer has not gone on by itself. In both cases
 `docker compose logs zoekt-indexer` (the log of the container `indexer`) then tells what became of the archive: `status=killed`
 means it was dropped because the indexer was killed at it without a stop. A restart and the probe send SIGTERM first, at which the
-indexer removes its mark, and the archive is then begun again.
+indexer removes its mark, and the archive is then begun again. When the volume of the index itself hangs, the indexer cannot remove
+the mark, which lies on it: it is killed with the mark in place, the next start drops the archive as `killed`, and the source's next
+`code_index` job gives it again.
 
 | `index_failed <request> status=` | What happened |
 |---|---|
@@ -1000,7 +1027,8 @@ indexer removes its mark, and the archive is then begun again.
 | `staging`, `publish` | The script could not make the staging directory, or put the new shards in place (no shard at all included) |
 | `remove` | The script could not delete the shards for a `.delete` |
 
-The request is gone in each case; the source's next `code_index` job or purge writes it again if it is still needed.
+The request is gone in each case; the source's next `code_index` job or purge writes it again if it is still needed, an archive of the
+same files after two such jobs only once a day (M08-31, above).
 
 Without `BRAIN_ZOEKT_URL` the combined search still covers every item, because every file is also in the document index, and it
 does not mark its answer as incomplete. What is lost is a way to match: literal matching inside code, matching lines and their line
@@ -2201,7 +2229,8 @@ uv run python -m brain.operations.purge [--json]
 - **When a removal has to be certain, run it again.** A run that lost its own database session has a failed step (`record`, `mirrors`
   or another) and ends with 1. A run can also end with 0, and without a failed step, although a sync or a code index job of the source
   lost its session meanwhile: a mirror or a blob of what the run removed can be back, or a shard can still be there, though no search
-  gives it. An archive that such a job left in the spool of the code index is replaced by the run itself (M12-78). One that the
+  gives it. An archive that such a job left in the spool of the code index is replaced by the run itself, by a request to remove the
+  repository (M12-78, M08-31). One that the
   indexer has just turned into a shard, before Zoekt lists it, the run does not see, and that job can have been lost long before
   the purge. What makes a removal certain, in this order: a run; then the indexer has worked and its spool is empty (`docker
   compose exec zoekt-indexer ls -A /data/spool` lists nothing; on Kubernetes `ls -A /data/spool/requests` in the container
@@ -2211,6 +2240,14 @@ uv run python -m brain.operations.purge [--json]
   did not look. Each further run removes a mirror or a shard that came back, and the first one more than 24 hours later a blob
   ("Locks that guard a write outside PostgreSQL"). For a disabled source no code index job runs, so only a purge puts a left-over
   shard right.
+- **Code search after a purge (M08-31).** A repository whose shard, or whose waiting archive, holds a purged file is asked to be
+  removed, also when its source is enabled. The text goes with the indexer's next pass, whatever the indexer can take, or before the
+  next archive of a pass at work: at the latest when that one archive is done, up to 1800 s and a minute. The repository
+  is missing from code search until the source's first `code_index` job after that pass, which comes with its next sync; its files are
+  found through the document index meanwhile. As a rule few are concerned: the job after the deletion of a file has long made
+  an archive without it. **With an indexer that is far behind it can be many repositories in one purge:** only the two newest
+  manifests of each are kept, so one that changed twice or more since the shard that Zoekt serves is asked to go too, with the
+  good archive that waits. A good repository can also be taken out when Zoekt has not listed its new shard yet.
 - **Output.** `name: count` lines on stdout (`due name: count` with `--dry-run`), or one JSON object with `--json`. `waiting` counts
   the repositories that Zoekt still serves until its indexer has worked; the next run should show 0. Each step that did not finish has
   a line `busy: STEP source ID (CLASS)` or `failed: ...`, and the run goes on with the rest. Logs go to stderr. Neither holds a name,
@@ -2458,10 +2495,23 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 | `extraction_failed` | The extraction failed; `code` says how |
 | `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
 | `index_incomplete` | Vectors or chunks are missing; `code` says why |
+| `code_not_indexed` | Only for a source of GitHub: files that code search does not have (M08-31). The document index can have them all the same. Not shown for a retired collection. `code` says why |
 | `permission_unknown` | The connector could not establish the permissions from what the source says, or a late read contradicts the current one. Nobody sees the item (M12-50) |
 | `permission_error` | The read of the permissions failed, or a change of the item could not be applied and the platform hid it. Nobody sees the item |
 | `permission_missing` | The item has no permission evidence at all. Nobody sees the item |
 
+- **The codes of `code_not_indexed`.** They say what the last `code_index` job of the source saw; the report does not ask Zoekt.
+  Between the job that gives an archive and the next one nobody has looked, and there is no line.
+
+  | `code` | Files |
+  |---|---|
+  | `not_served` | The indexer took the archive of their repository, and Zoekt did not serve it when the last job looked. See "Code search" for what to do. An older version of some can still be found |
+  | `waiting` | An archive that an earlier job gave still waited at the last job: the indexer is down or behind. After a `reindex` these can also be files that Zoekt serves |
+  | `left_out` | The newest archive of their repository does not hold them: over 1 MiB or `BRAIN_MAX_ITEM_BYTES`, without a blob in the mirror, a path that is not UTF-8, or past the first 1 GiB. Also a file that came or changed since the last job, which the next one takes |
+  | `no_archive` | Their repository has no archive: before its first `code_index` job; after a purge asked to remove it, until the first job after the indexer's pass; when every file is left out; without a mirror |
+
+  **Without a code index (`BRAIN_ZOEKT_URL` or `BRAIN_ZOEKT_SPOOL_DIR` unset on the worker) every file of a GitHub source is counted as
+  `no_archive`,** also with `--only-gaps`. That is true, and the report cannot know whether it is meant: pass over the line there.
 - **What to do about a `permission_` line.** The items are stored and stay hidden until a sync or reconcile reads their
   permissions. `permission_error`: check that the source answers, that its credential may read permissions, and the `reason`
   lines; a pass that reads the permissions again clears the line. `permission_unknown`: look at the permissions in the source
@@ -2597,12 +2647,13 @@ docker compose down -v                           # stop and delete the stack's d
   `<name>.<snapshot>.tar` and removal requests `<name>.delete` (`<name>` is `brain-<source UUID>-r<id>`) into the `zoekt-spool`
   volume at `/data/spool`, each as a dot file renamed into place. `zoekt-indexer` runs `scripts/zoekt-indexer/indexer.sh /data/spool
   /data/index` in the pinned Zoekt image: every 2 s it deletes every entry that is a link, not a regular file or not a valid name,
-  takes the newest request per name (on a tie a `.delete` beats a `.tar`), runs `zoekt-archive-index -incremental=false -disable_ctags
+  takes the newest archive per name, runs `zoekt-archive-index -incremental=false -disable_ctags
   -parallelism 1 -shard_limit 50000000 -name <name> -branch <snapshot> -commit <snapshot> -index /data/index/.staging <file>` (timeout
   1800 s, SIGKILL a minute later; output discarded), renames
   the new shards into `/data/index` and then deletes every other `<name>_v*` file there (M08-14); a `.delete` deletes every
   `<name>_v*` file. Then it deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
-  with a validated name. When it starts, before the first pass, it removes `/data/index/.staging`, where an indexer that was killed
+  with a validated name. Every `.delete` that waits is done at the beginning of a pass and again before each archive of it: an
+  archive of the same repository that is not newer goes with it, and a newer one is indexed afterwards (M08-31). When it starts, before the first pass, it removes `/data/index/.staging`, where an indexer that was killed
   at work leaves a half-made shard; it does so only when the index is a directory and no link, and exits 1 when it cannot (M12-78).
   It touches `/tmp/indexer-alive`, which the healthcheck and the probes read, after every request and pass, and every second while the
   tool works, up to a minute past its timeout. While the tool works `/data/index/.at-work` names its request: an indexer that starts, finds the spool in order and

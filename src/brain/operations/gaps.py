@@ -106,10 +106,11 @@ async def _source(conn: Connection, source: SourceState, only_gaps: bool) -> Sou
     """What the report has of one source. The caller supplies the snapshot."""
     held = await gap_counts.read(conn, source.id)
     groups = await gap_reads.fetched_groups(conn, source.id)
+    code = await gap_reads.code_groups(conn, source.id)
     rows = []
     for each in held.collections:
         key = each.counts.collection_id
-        fields = collection_fields(each, groups.get(key, ()))
+        fields = collection_fields(each, groups.get(key, ()), code.get(key, ()))
         if has_gap(fields) or not only_gaps:
             rows.append((key, fields))
     head = source_fields(source.name, source.state, held, (), only_gaps=only_gaps)

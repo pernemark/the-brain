@@ -11,11 +11,13 @@ from uuid import UUID
 
 import httpx
 import pytest
+from psycopg.pq import Format
 
 from brain.search import code_manifest as manifest
 from brain.search import zoekt_client
 from brain.search.code_results import CodeResults
 from tests.permissions.leak.harness import serialise
+from tests.permissions.test_set_visibility_binary import Kept
 from tests.search import code_support as c
 from tests.search import query_support as q
 from tests.search.code_support import CodeWorld
@@ -221,3 +223,15 @@ async def test_the_manifests_are_read_in_pieces(
             assert await manifest.complete(conn, []) == {}
         assert set(found) == keys, size
         assert {len(held) for key, held in found.items() if key.repo_key == "r1"} == {2}, size
+
+
+async def test_both_reads_of_the_manifests_come_in_binary_form(code: CodeWorld) -> None:
+    """They move an id for every file (M08-28 decision 3)."""
+    source = await code.source()
+    await repository(code, source, 1, "ab")
+    await code.run(source, c.scripted())
+    async with code.connect() as conn:
+        watched: Any = Kept(conn)
+        held = await manifest.complete(watched, await kept(watched, source))
+    assert [len(assets) for assets in held.values()] == [2]
+    assert watched.formats == [Format.BINARY, Format.BINARY]

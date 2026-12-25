@@ -152,7 +152,7 @@ async def purged(code: CodeWorld, source: UUID, *served: str) -> CodePurge:
     env = code.env()
     client = ZoektClient(env.settings, serving(source, *served))
     try:
-        return await purge_code(env, client, source, "github", enabled=True, removed=False)
+        return await purge_code(env, client, source, "github", removed=False)
     finally:
         await client.aclose()
 
@@ -260,15 +260,18 @@ async def test_an_archive_put_in_place_while_the_next_holder_looks(
             env = code.env()
             client = ZoektClient(env.settings, whole())
             try:
-                await purge_code(env, client, source, "github", enabled=True, removed=False)
+                await purge_code(env, client, source, "github", removed=False)
             finally:
                 await client.aclose()
         assert outcome == ["renamed" if renamed == "before" else "no draft"]
     assert isinstance(first.exception(), psycopg.OperationalError)
     newest = await code.newest(source, 1)
-    # A new archive takes the late one's place. Without it, a job archives what has no shard, and
-    # a purge has nothing to do.
-    archived = renamed == "before" or (holder == "job" and not shard)
-    assert code.requests(source) == ([f"r1.{newest}.tar"] if archived else [])
+    # A new archive takes the late one's place, or the purge's request to delete. Without it, a job
+    # archives what has no shard, and a purge has nothing to do.
+    if holder == "purge":
+        assert code.requests(source) == (["r1.delete"] if renamed == "before" else [])
+    else:
+        archived = renamed == "before" or not shard
+        assert code.requests(source) == ([f"r1.{newest}.tar"] if archived else [])
     for request in code.spool.iterdir():
         assert b"LATE-CANARY" not in request.read_bytes()

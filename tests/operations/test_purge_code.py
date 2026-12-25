@@ -70,22 +70,22 @@ async def purged(code: CodeWorld) -> dict[str, int]:
     return report.totals
 
 
-async def test_an_enabled_source_is_archived_again(code: CodeWorld) -> None:
-    """In the same run, which released its own code lock first."""
+async def test_an_enabled_source_is_asked_to_remove_first(code: CodeWorld) -> None:
+    """Also over an archive that the indexer has at work or that its tool cannot take: the text goes
+    with the next pass, and the first job after it archives what is live (M08-31 decision 4)."""
     source = await code.source()
     await code.repository(source, 1, FILES)
     await code.index(source)
     assert any(CANARY.encode() in shard for shard in shards(source))  # the control
     await code.delete(source, 1, GONE)
     await expire(code.connect.url)
-    async with asyncio.timeout(25):  # under the 30 s a lock is waited for
+    with code.held_back():
         totals = await purged(code)
+        assert code.requests(source) == ["r1.delete"]
     assert (totals["deleted"], totals["repositories"], totals["waiting"]) == (1, 1, 1)
-    snapshot = await code.newest(source, 1)
-    assert snapshot is not None
-    await code.until(source, {"r1": snapshot})
-    assert shards(source)
-    assert not any(CANARY.encode() in shard for shard in shards(source))
+    assert await manifests(code, source) == 0
+    await code.until(source, {})
+    assert shards(source) == []
     assert await columns_holding(code.connect.url, CANARY) == {
         ("assets", "external_id"),
         ("assets", "path"),
@@ -94,6 +94,10 @@ async def test_an_enabled_source_is_archived_again(code: CodeWorld) -> None:
         totals = await purged(code)
         assert code.requests(source) == []
     assert (totals["repositories"], totals["waiting"]) == (0, 0)
+    await code.index(source)
+    assert set(await code.served(source)) == {"r1"}
+    assert shards(source)
+    assert not any(CANARY.encode() in shard for shard in shards(source))
 
 
 async def test_a_disabled_source_loses_its_stale_repositories_alone(code: CodeWorld) -> None:
