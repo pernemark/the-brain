@@ -1087,8 +1087,8 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 | `reason` | Meaning and what to do |
 |---|---|
 | `service_unavailable` | The service behind the adapter in `extractor` could not be used for this revision. Check that it is up and of the pinned version. A document that stalls while others pass is one the service fails on every time |
-| `blob_missing` | The stored source blob is gone. Restore it in the object store (if its row is gone too, "Checking the bucket", `python -m brain.core.content_check`, gives it back), or let the connector fetch a new revision |
-| `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
+| `blob_missing` | The stored source blob is gone. The source's next reconcile fetches the item again, and the `extract` job behind it ends the stall: "Lost source content" below, also for what is left to you |
+| `blob_damaged` | The stored source blob does not match its hash. As `blob_missing` |
 | `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup, or the object alone and then `python -m brain.core.content_check`, "Checking the bucket"): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled. A result whose object is gone while its row stays is found by the check too, which deletes the row so that it is made again. A lost or damaged result is also found by the index job ("A lost extraction result" below), which has it made again by the same rules |
 
 ### A lost extraction result
@@ -1102,6 +1102,29 @@ nothing to do by hand. A rebuild meets such a result without marking it; the sou
 be made again gives a stall above (`blob_missing` when the source blob is gone too, `result_not_reproduced`). Each index job logs
 the warning again until the item is whole. A result that is there and does not decode is not lost: the item is indexed by its
 title and is done.
+
+### Lost source content
+
+The next reconcile of a source fetches an item again whose stored source blob is lost (M12-93), and stores it under the same
+revision. An item counts as lost when its current revision has the stall `blob_missing` or `blob_damaged` and the content was not
+stored again since, or when its blob has no row in `content_objects`. The reconcile does not ask the bucket, so somebody has to have
+met the loss before:
+
+| The blob | The item still has to be extracted | The item was extracted before |
+|---|---|---|
+| gone | healed by the next reconcile | healed by the first reconcile after the bucket check has deleted the row ("Checking the bucket"), which leaves the row of a blob that was last put less than 24 hours ago |
+| damaged | healed by the next reconcile | not healed by itself: see `blob_damaged` in "Link parsing set aside" |
+
+- The counts of the run (`sync_runs.counts`) have `content_lost`: how many items it fetched only for this. While the source does not
+  give an item, it keeps its revision and its evidence is read as always, it is counted `unconfirmed` too, and every reconcile asks again.
+- **A result and its source blob both gone:** when the index job meets the lost result, the extraction leaves the stall `blob_missing`,
+  and the next reconcile heals the item without the bucket check.
+- **A wrong bucket in the settings** gives stalls too, and the reconcile fetches those items into that bucket. A `reindex` meanwhile marks
+  every item of the source, so the next reconcile then fetches all of them. Nothing is deleted, and it ends when the setting is right.
+- **What is left to you:** a backup is the only way for an item that its source no longer gives and for an older revision, which no source
+  gives again (a read of it says `not_ready`). A source without a `reconcile_schedule` needs one, since nothing else starts a reconcile.
+  To put a blob back, store the object from the backup under its key, `sha256/<first two characters>/<content_hash>`; if its row is
+  gone, the bucket check gives it one.
 
 ## Parts of large extraction results (M07-13)
 
@@ -1141,13 +1164,17 @@ and a database error still fail the job.
 
 | `reason` | Meaning and what to do |
 |---|---|
-| `blob_missing` | The stored source blob is gone, or has no `content_objects` row. **Both** the object and its row must be back (database and bucket from a backup, or the object from a backup and then "Checking the bucket", `python -m brain.core.content_check`, which gives it its row): this job reads the recorded size first and reads no blob without one, unlike `extract`. Otherwise let the connector fetch a new revision |
-| `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup, or let the connector fetch a new revision |
+| `blob_missing` | The stored source blob is gone, or has no `content_objects` row: this job reads the recorded size first and reads no blob without one, unlike `extract`. Such an item is often extracted already, and then nothing records the loss until the bucket check: run `python -m brain.core.content_check` ("Checking the bucket"), at once if you like, and the source's first reconcile after it heals the item. The check leaves the row of a blob that was last put less than 24 hours ago. For an item that its source no longer gives, a backup: "Lost source content" above |
+| `blob_damaged` | The stored source blob does not match its hash. With a stall `blob_damaged` for the revision the next reconcile heals it. **Without one it is yours:** neither the bucket check nor a reconcile reads the bytes. Put the object back from a backup. Without a backup, delete the damaged object (its key: query below), run the bucket check, which deletes its row once the blob was last put more than 24 hours ago, and wait for the source's next reconcile, which fetches the item. A new revision of the item ends it too |
 | `result_unreadable` | The revision's extraction result cannot be used. See "Extraction stalls" first. With no stall for the revision, check the object `sha256/<first two characters>/<result_hash>` (query below). **Gone, or not matching its hash**: restore nothing. If the item is not yet in the index with its text, the index job notices the loss and it is made again by itself ("A lost extraction result" above). If it is, no index job reads the result again: `reindex` the source once, which does, and the next sync or reconcile makes it again (for a gone one `python -m brain.core.content_check` does it too, without embedding everything again). **There and matching its hash**: it does not decode (written in a format this release does not read), and restoring it does not help. It stays set aside until a release that reads it is deployed, or the revision gets another extraction (a new adapter version, or new content at the source) |
 
 ```sql
 SELECT e.result_hash FROM revision_extractions l JOIN extractions e ON e.id = l.extraction_id
 WHERE l.revision_id = '<revision_id of the warning>';
+-- The source blob: its key, and when it was last put (nothing without a row in content_objects).
+SELECT 'sha256/' || left(r.content_hash, 2) || '/' || r.content_hash AS key, c.stored_at
+FROM asset_revisions r LEFT JOIN content_objects c ON c.content_hash = r.content_hash
+WHERE r.id = '<revision_id of the warning>';
 ```
 
 ## Inference set aside (M09-15)
@@ -2281,9 +2308,10 @@ uv run python -m brain.operations.purge [--json]
 
 `python -m brain.core.content_check` (M12-32) compares the bucket with the ledger `content_objects`. An object without a row
 (a `put` that crashed between the object and its row, or an object restored from a backup) is **adopted**: it gets a row, so that a
-purge can find it. A row whose object is gone is deleted when it is at least 24 hours old, so that the next `extract` job makes a
-lost extraction result again. A part of a large result ("Parts of large extraction results") that is gone counts as a lost result
-(`lost_results`), and the next `extract` job makes it again. The check itself deletes no object.
+purge can find it. A row whose object is gone is deleted when the object was last put at least 24 hours ago, so that the next
+`extract` job makes a lost extraction result again and the source's next reconcile fetches an item whose source blob is lost. A
+part of a large result ("Parts of large extraction results") that is gone counts as a lost result (`lost_results`), and the next
+`extract` job makes it again. The check itself deletes no object.
 
 The index job notices a lost result too, when it has to write the item ("A lost extraction result"), and has it made again without
 the check. An installation that ran an earlier version can hold items that were indexed without their text and count as done: after
@@ -2317,9 +2345,20 @@ uv run python -m brain.core.content_check [--json]
   (rows of the ledger), `adopted`, `lost_results`, `lost_sources`, `lost_unused` (rows deleted, by what names the blob) and
   `foreign` (keys under `sha256/` that are no blob's key: never touched; keys outside `sha256/` are not listed). With `--dry-run`
   and before a refusal these are what the first, counting pass found: what would be done.
-- **Lost sources.** A source blob that a revision names is not made again by the platform. Restore the object from a backup and run
-  the check, which gives it its row back (with `--allow-unknown` when there are more than 10), or let the connector fetch a new
-  revision.
+- **Lost sources** (`lost_sources`) are source blobs that a revision names. For the current revision of an item the source's next
+  reconcile fetches it again ("Lost source content"). What is left to you: an item that its source no longer gives, a source without
+  a reconcile schedule, and an older revision. For those restore the object from a backup and run the check, which gives it its row
+  back (with `--allow-unknown` when there are more than 10).
+- **Every week.** Only the check finds a loss that no job meets, so let it run by itself. On Kubernetes the CronJob `content-check` does.
+  Elsewhere a line in the crontab of the user who runs the stack; for Compose, Sundays at 03:41, with that user's id and the
+  directory of `compose.yaml`:
+
+  ```
+  41 3 * * 0 cd /srv/the-brain && BRAIN_UID=1000 docker compose run --rm --no-deps -T worker python -m brain.core.content_check
+  ```
+
+  Every exit but 0 needs a look: cron mails what was printed, not the code, so watch for a line `refused:` or `content_check:`. Take the
+  line out while a database or a bucket is being restored.
 - **Exit codes.** 0 done; 1 the store or the database failed, or (`content_check: LimitReached`) the bucket or the ledger changed
   during the run so that more would be deleted or adopted than the counting pass allows: what was done until then stays, and a new
   run starts over; 2 usage or settings; 3 refused.
