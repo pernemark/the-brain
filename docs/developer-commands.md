@@ -329,6 +329,16 @@ leased, as `StartupRefused` with a fixed message and no chained exception (the o
 | 2 | a start-up refusal | `worker_startup_refused` (`code`: `pool_too_small`, `fetch_ca_file`, `connector_registration` or `job_registration`) |
 | 2 | invalid settings (stderr names the keys and fixed messages, never a value) or any argument (a usage line on stderr) | none |
 
+**A stop while PostgreSQL does not answer,** though its host still confirms what is sent (a paused container, a disk that hangs). The worker
+asks for work once a second, and no statement of its queue has a time limit. So a stop that comes later than about a second after the freeze
+ends only when PostgreSQL goes on, and then within a second. Compose kills the worker 10 seconds after the first signal, Kubernetes after 10
+minutes (`deploy/base/worker.yaml`); a second signal ends it after about 14 seconds, with exit code 1. A kill needs no repair by hand:
+
+- A job that was at work stays `running` until its lease ends, a minute after the last heartbeat, and is then run again. It has used one of its
+  attempts.
+- The locks and the open transaction of the killed worker go as soon as PostgreSQL goes on.
+- What an operator asked for is not carried out a second time; it has to be asked for again.
+
 **What an operator asked for** (M13-21; nobody can ask for it before M13-33). Beside its jobs the worker looks every 30 seconds for a queued
 request to reindex a source, or to check or rebuild the index. Its records:
 
