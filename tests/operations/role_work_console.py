@@ -1,5 +1,5 @@
-"""The work of the role ``console`` (M12-36 criteria 3 and 4): every request that the page makes, in
-the app that the console's process serves. The process itself is in
+"""The work of the role ``console`` (M12-36 criteria 3 and 4): every request that the page makes and
+every tool that writes, in the app that the console's process serves. The process itself is in
 ``tests/worker/test_database_roles.py``. Synthetic data only."""
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from brain.operations.database_grants_policy import Role
 from tests.operations.console_support import add, approve
 from tests.operations.console_write_support import ENTERED, Bench, make_bench
 from tests.operations.fact_support import ROUTES, Catalog
+from tests.operations.mcp_write_support import doors
 from tests.operations.role_work import Place, Work, scraped, seed_metrics
 from tests.operations.support import OPERATOR, CountingConnections, Harness, operator
 from tests.operations.unconfirmed_support import insert
@@ -84,10 +85,24 @@ async def unconfirmed(bench: Bench) -> None:
         assert (await bench.detail(source))["unconfirmed"] is False
 
 
+async def client(bench: Bench, role: CountingConnections) -> None:
+    """Each tool of the operator MCP server that writes (M13-17), and its two bounds."""
+    async with doors(bench, connections=role) as both:
+        config = {**ENTERED, "x": 1}
+        name = f"tool-{uuid4().hex}"
+        await both.ok("check_source", **bench.definition(name, config))
+        source = await both.add(name, config)
+        await both.ok("check_source", **bench.definition(name, {"x": 1}))
+        assert not (await both.edit(source, {"x": 2}, schedule="0 * * * *")).error
+        await bench.conn.execute("UPDATE sources SET enabled = true WHERE id = %s", (source["id"],))
+        for tool in ("sync_source", "disable_source", "unapprove_source"):
+            await both.one(tool, source)
+
+
 @asynccontextmanager
 async def console_work(place: Place) -> AsyncIterator[Work]:
-    """Sign in, ask the operator's facts, look at a source that a client added, add,
-    read, store and approve a credential, test, switch
+    """Sign in, ask the operator's facts, look at a source that a client added, call the tools of a
+    client, add, read, store and approve a credential, test, switch
     on, sync, edit, switch off and remove; a refused request; and the metrics, which this process
     serves too. The facts come early: a right that they alone need is refused soon."""
     async with await psycopg.AsyncConnection.connect(place.url, autocommit=True) as conn:
@@ -106,6 +121,7 @@ async def console_work(place: Place) -> AsyncIterator[Work]:
         async def work() -> None:
             await facts(bench)
             await unconfirmed(bench)
+            await client(bench, role)
             source = await bench.add(f"wiki-{uuid4().hex}", ENTERED)
             await bench.ok("GET", "")
             source = await bench.approve(await bench.store(source))

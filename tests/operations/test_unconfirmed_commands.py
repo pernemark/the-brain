@@ -13,8 +13,10 @@ import pytest
 
 from brain.core.catalog import secret_bindings
 from brain.core.connector_api import Source
+from brain.core.secret_binding_policy import config_digest
 from brain.operations import onboard, onboard_confirm, onboard_source
 from brain.operations.onboard_confirm import CHANGED_TEXT, UNCONFIRMED_TEXT
+from brain.operations.onboard_output_calc import SCHEDULES
 from tests.operations.onboard_support import Desk, Outcome, bound
 from tests.operations.support import AConn
 from tests.operations.unconfirmed_support import (
@@ -273,8 +275,41 @@ async def test_each_address_is_a_line_of_json(desk: Desk, aconn: AConn) -> None:
     assert [each["understood"] for each in found["review"]["addresses"]] == [False, True]
 
 
+@pytest.mark.parametrize(
+    ("schedule", "reconcile_schedule"),
+    [(HOURLY, "5 1 * * *"), (HOURLY, None), (None, "5 1 * * *"), (None, None)],
+)
+async def test_show_prints_the_schedules_that_a_client_chose(
+    desk: Desk, aconn: AConn, schedule: str | None, reconcile_schedule: str | None
+) -> None:
+    source_id = await draft(desk, aconn)
+    query = "UPDATE sources SET schedule = %s, reconcile_schedule = %s WHERE id = %s"
+    before = await digest(desk)
+    await aconn.execute(query.encode(), (schedule, reconcile_schedule, source_id))
+    found = await desk.ok("show", "wiki")
+    assert (found["schedule"], found["reconcile_schedule"]) == (schedule, reconcile_schedule)
+    assert found["digest"] == before == config_digest(desk.type, A)  # of the settings alone
+    lines = (await desk.run("show", "wiki")).out.splitlines()
+    for key, value in (("schedule", schedule), ("reconcile_schedule", reconcile_schedule)):
+        assert [line for line in lines if line.startswith(f"{key}: ")] == [
+            f"{key}: {json.dumps(value)}"
+        ]
+
+
+async def test_a_schedule_makes_no_line_of_its_own(desk: Desk, aconn: AConn) -> None:
+    """Whatever the table holds: the writers check a schedule, the table does not."""
+    source_id = await draft(desk, aconn)
+    wrong = f"0 * * * *\ndigest: {WRONG}\u2028x digest={WRONG}\u202e"
+    await aconn.execute("UPDATE sources SET schedule = %s WHERE id = %s", (wrong, source_id))
+    out = (await desk.run("show", "wiki")).out
+    assert out.isascii()
+    (line,) = [each for each in out.splitlines() if WRONG in each]
+    assert json.loads(line.removeprefix("schedule: ")) == wrong
+    assert (await desk.ok("show", "wiki"))["schedule"] == wrong
+
+
 async def test_a_confirmed_source_is_shown_as_before(desk: Desk) -> None:
     await desk.ready(config=A, enable=False)
     found = await desk.ok("show", "wiki")
-    assert not {"unconfirmed", "settings", "review"} & set(found)
+    assert not {"unconfirmed", "settings", "review", *SCHEDULES} & set(found)
     assert "review" not in (await desk.run("show", "wiki")).out

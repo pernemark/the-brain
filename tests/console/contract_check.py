@@ -311,6 +311,7 @@ ANSWERS: dict[str, tuple[int, Callable[[Any], list[str]]]] = {
     "PUT api/sources/{id}": (200, _detail_answer),
     "PUT api/sources/{id}/credentials/{field}": (200, _detail_answer),
     "POST api/sources/{id}/approve": (200, _detail_answer),
+    "POST api/sources/{id}/unapprove": (200, _detail_answer),
     "POST api/sources/{id}/test": (200, _report_answer),
     "POST api/sources/{id}/enable": (200, _detail_answer),
     "POST api/sources/{id}/disable": (200, _detail_answer),

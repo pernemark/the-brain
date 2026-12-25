@@ -28,6 +28,8 @@ UNAUTHORIZED = {"detail": "invalid_credentials"}
 TOOLS = [
     *("list_sources", "get_source", "get_metrics", "list_gaps", "list_collections"),
     *("get_collection", "get_operator", "check_database_roles", "list_stalls"),
+    *("check_source", "add_source", "edit_source", "disable_source", "sync_source"),
+    "unapprove_source",
 ]
 
 
@@ -118,6 +120,35 @@ async def test_the_sdks_client_operates(
             (content,) = wrong.content
             assert content.type == "text"
             assert json.loads(content.text)["error"]["field"] == "collection"
+
+            # The tools that write (docs/work/M13-17.md criterion 1).
+            wanted = {
+                "name": "drafted",
+                "connector_type": listed[0]["connector_type"],
+                "settings": {"token_ref": "console:token"},
+            }
+            checked = json.loads(await call("check_source", **wanted))
+            assert (checked["exists"], checked["references"]) == (False, ["console:token"])
+            drafted = json.loads(await call("add_source", **wanted))["source"]
+            assert (drafted["state"], drafted["unconfirmed"]) == ("draft", True)
+            edited = json.loads(
+                await call(
+                    "edit_source",
+                    source=drafted["id"],
+                    expected_digest=drafted["settings_digest"],
+                    settings={"n": 1},
+                    schedule="0 * * * *",
+                    reconcile_schedule=None,
+                )
+            )["source"]
+            assert (edited["settings"], edited["unconfirmed"]) == ({"n": 1}, True)
+            for tool in ("disable_source", "unapprove_source"):
+                assert json.loads(await call(tool, source=drafted["id"]))["source"] == edited
+            refused = await mcp.call_tool("sync_source", {"source": drafted["id"]})
+            (content,) = refused.content
+            assert content.type == "text"
+            assert json.loads(content.text)["error"]["code"] == "not_on"
+            assert process.send("GET", f"{API}/{drafted['id']}").json()["source"] == edited
         process.stop(signal.SIGTERM)
         assert process.ended()[0] == 0
 

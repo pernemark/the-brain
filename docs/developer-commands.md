@@ -1371,11 +1371,12 @@ uv run python -m brain.operations.operator_identity enable operator
 - Exit codes: 0 success, 2 usage, 3 refused (`not_listed`, `unknown`, `disabled`, `not_empty`), 1 anything else. `--json` prints one
   object. An unknown name is always refused, so a mistyped `disable` never looks like success.
 
-## Operator MCP server (M13-15)
+## Operator MCP server (M13-15, M13-17)
 
 The console's process ("Operator console" above) serves a second MCP server at `POST /mcp` on the operator listener, for a client that
 helps an operator. It is not the server of "MCP server": that one reads content for callers, this one shows the platform's sources and
-numbers. For now its tools only read. **It is off until a person gives it a token and makes its identity.** In the Compose stack: "On, off
+numbers, and changes some of it. **What nobody has confirmed yet, a client may change; what a person has confirmed, only a person
+changes.** **It is off until a person gives it a token and makes its identity.** In the Compose stack: "On, off
 and a new token in the Compose stack" below. In a cluster: [deploy/README.md](../deploy/README.md), "The operator MCP server". For a
 process that you start yourself:
 
@@ -1397,7 +1398,27 @@ uv run python -m brain.worker.console                                           
 | `get_operator` | `name` (required) | `GET /api/operator`: a service identity's state, how many principals and sources it holds, and whether it is listed |
 | `check_database_roles` | `prefix` (default `brain`) | `GET /api/database-roles`: what `database_roles check` finds; `apply` stays a command |
 | `list_stalls` | `source` (its id), `after` (a revision id), `limit` (1 to 500, default 100) | `GET /api/stalls`: the revisions set aside ("Extraction stalls") |
+| `check_source` | `name`, `connector_type`, `settings`; `schedule`, `reconcile_schedule` | `POST /api/sources/check`: what `add_source` would refuse, and what a person would have to look at. Stores nothing |
 
+These five change something, at once and without a person. Each is the console's own request ("Console writes") and gives its answer:
+
+| Tool | Arguments | Does |
+|---|---|---|
+| `add_source` | as `check_source` | adds a source, switched off and `unconfirmed` |
+| `edit_source` | `source`, `expected_digest`, `settings`, `schedule`, `reconcile_schedule`, all required, the schedules may be null | replaces the settings of a source that is `unconfirmed`, and the schedules of every source |
+| `disable_source` | `source` | switches a source off, whoever has confirmed it |
+| `sync_source` | `source` | queues a sync of a source that is on |
+| `unapprove_source` | `source` | takes the approval of its credentials away |
+
+- **What a client cannot do:** enter or approve a credential, test the connection, switch a source on, remove one. These requests are
+  `403` with its token. Nor can it change settings that a person has confirmed, also not after it has switched the source off or taken its
+  approval away: `needs_person`. A person changes them in the console.
+- **A source that a client added** is read by nobody until a person has confirmed its settings: "Settings that no person has confirmed" under
+  "Console writes". **Its name is taken for good,** also when you remove it, as every name is: a client can use names up that you wanted.
+- **Two bounds hold for what a client adds and changes,** in the database, so a restart does not reset them; the console has neither.
+  - `too_large`: its settings are over 64 KiB, as PostgreSQL writes them out. Add or change such a source in the console.
+  - `too_many_drafts`: 20 sources are `unconfirmed`. Look at them in the console, and confirm or remove them; each makes a place. When a
+    client fills the places again with sources that you do not want, lock it out (below) and look at what it was told.
 - **Connecting.** Streamable HTTP, `POST` only, JSON answers, no session: the protocol version `2026-07-28` and the older ones with a
   handshake (`2025-11-25`). The address is the console's, and the client sends one header:
 
@@ -1432,10 +1453,14 @@ uv run python -m brain.worker.console                                           
   `python -m brain.operations`, which has no such endpoint, or a proxy before it that does not pass `/mcp` on. `405`: another method than `POST`. `413`: a body over 320 KiB. `503`: the body did
   not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`, or 16 requests with the token are under way (from before the body to the end of the answer).
 - **Errors of a tool:** `unknown_tool`, `invalid` with the name of the argument, the console API's own `not_found`, `invalid`, `busy` and
-  `old_server` (as JSON, "Console API"), `rate_limited <seconds>` and `unavailable`. The limits are 120 calls a minute and 4 at once for all clients together. None of the limits counts the console's page or its API, so a person can
-  switch a source off while a client uses all of its own. The page also needs database connections: four calls can each hold one until
-  `BRAIN_OPERATOR_TIMEOUT_SECONDS`, and one of them, a `list_gaps` with a larger `timeout_seconds`, for up to 120 seconds, so keep
-  `BRAIN_DATABASE_POOL_MAX` over 4 (default 10).
+  `old_server` (as JSON, "Console API"; a tool that changes something has those of "Console writes" and the three above),
+  `rate_limited <seconds>` and `unavailable`. After `unavailable` from a tool that changes something nobody knows whether it was done.
+- **Limits,** for all clients together, counted in the console's process and begun anew with it: 120 calls a minute and 4 at once; of these 10 a
+  minute that change something, and 30 added sources an hour. **`disable_source` is held back by none of them.** It has places of its own: one
+  call for each source, two at once over all, and ten that wait. None of the limits counts the console's page or its API, so a person can
+  switch a source off while a client uses all of its own. The page also needs database connections: four calls and two `disable_source` can
+  each hold one until `BRAIN_OPERATOR_TIMEOUT_SECONDS`, and one of them, a `list_gaps` with a larger `timeout_seconds`, for up to 120 seconds,
+  so keep `BRAIN_DATABASE_POOL_MAX` over 6 (default 10).
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
   console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
   page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the
@@ -1444,15 +1469,23 @@ uv run python -m brain.worker.console                                           
   long `list_gaps`) and its database connection are free when the statement has ended there, usually at once. When the server does not
   answer the cancel request, the connection is closed after a few seconds. **Such a lost statement can go on until its time limit**, whatever closed the
   connection, a restart of PostgreSQL too. So it holds one of the 4 for that limit and 1 second more: 11 seconds by default, 121 for the longest
-  `list_gaps`. Four of them hold back every tool for that time (`rate_limited 1`). The console page goes on working.
+  `list_gaps`. Four of them hold back every tool but `disable_source` for that time (`rate_limited 1`); a lost `disable_source` takes one of its
+  own two places. The console page goes on working.
+- **A client that leaves while it changes something.** Cancelled before the commit, nothing is written; during the commit the change is there as a
+  whole or not at all. The server cannot say which, and never repeats it by itself; the call keeps its place in the limits in time. The record
+  `tool call` says `cancelled`. The console's record beside it is `console write` when the change is there. `console write not stored` with
+  `CancelledError`, or no such record, says nothing of it: look with `list_sources`, or in the console.
 - **A long `list_gaps` is one for both doors,** a lost one too: while a client has one, a person who asks the console's API for one gets `busy`.
 - **A stop while PostgreSQL does not answer:** a call over `/mcp` that is under way can hold the end of the console for its whole 9 seconds. It then ends with
-  exit code 1 and `console_crashed` with `StopTimeout` in the log. The tools only read, so nothing is half done.
+  exit code 1 and `console_crashed` with `StopTimeout` in the log. A change that is cut there is stored as a whole or not at all, and nobody
+  knows which: look with `list_sources` or in the console.
 - In the older protocol version (`2025-11-25`) a call whose client has gone ends at its time limit, not at once.
 - **No name is checked.** The server does not look at the `Host` header; the token protects it. A proxy is the place to refuse a name.
 - **Locking the client out:** `uv run python -m brain.operations.operator_identity disable operator-mcp` refuses every tool call from the next
   one on; emptying the file refuses everything. The console's identity is another one.
-- **Logs.** One record for each call, `tool call`, with the tool, the outcome and `channel` `mcp`; no argument, name or setting. A refused token or
+- **Logs.** One record for each call, `tool call`, with the tool, the outcome, `channel` `mcp` and the id of the source when it is about one; no
+  argument, name or setting. The console's records of a change (`console write`, `console write refused`, `console write not stored`) say with
+  `channel` whether it came from the page (`console`) or from a client (`mcp`). A refused token or
   identity is `operator refused` with `door` `mcp` or `console`. **A proxy before it must not log bodies.**
 - **For a developer: every command, option, route and action has a line** in `src/brain/operations/operator_tools_policy.py`. A new one
   without a line, or a line for one that is gone, fails `tests/operations/test_operator_parity.py`. The line names the tool that does it or the
@@ -1509,7 +1542,9 @@ commands of the identity; on one that is not, they end with an error and change 
 
    The console and its token go on working in each case. An identity that was disabled stays so, also after an `up`, and the first command under
    "On" refuses it with exit 3: somebody locked it out. The way back is a command of its own. **If the token
-   leaked, write a new one first,** as under 4: `enable` lets in whoever has the one in the file.
+   leaked, write a new one first,** as under 4: `enable` lets in whoever has the one in the file. **And look through what he can have changed,**
+   in the console: the sources that nobody has confirmed, those that were switched off or lost their approval, and the schedules of all. The
+   server cannot tell what he did from what your own client did; the records with `channel` `mcp` have the time and the source.
 
    ```bash
    BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity enable operator-mcp
@@ -1593,6 +1628,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `PUT /api/sources/{id}` | Replaces the settings and both schedules; the switch stays |
 | `PUT /api/sources/{id}/credentials/{field}` | Stores a credential that the settings name as `console:<field>` |
 | `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
+| `POST /api/sources/{id}/unapprove` | Takes that approval away, whatever the settings are now; the stored values stay; repeating is no error. The page has no button for it |
 | `POST /api/sources/{id}/test` | One dry run of the settings with the given `expected_digest`, else 409 `changed`; at most 135 seconds; one at a time in the process, another one is 503 |
 | `POST /api/sources/{id}/enable` | Switches on the settings with the given `expected_digest`, else 409 `changed`; repeating is no error |
 | `POST /api/sources/{id}/disable` | Switches off, whatever the settings are now; repeating is no error |
@@ -1602,10 +1638,11 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **Settings that no person has confirmed** (`unconfirmed`, M13-28) are those that a client wrote over MCP. The answers for one source have
   `review`: from where the platform will read, who will see it, and which other sources use the same credentials. An edit, a stored
   credential, an approval, a test and a switch-on by a person confirm the settings with the digest that was sent; switching off, a sync and
-  a removal do not. **No source has the mark before M13-17, and the page does not show it or `review` before M13-31.**
+  a removal do not. A schedule is nothing that is confirmed: a client can change that of every source.
+  **The page does not show the mark or `review` before M13-31.**
 - **After a 503 the outcome can be unknown.** Send the request again: a write that did happen is then refused as `changed` or
   `name_taken`, or repeating it is no error. `disable` and `DELETE` commit before their answer is read, so they hold although the
-  answer is a 503.
+  answer is a 503. So does `unapprove`.
 - **Time.** The body, the transactions of a request together, and each use of the credential directory have a limit of their own:
   `BRAIN_OPERATOR_TIMEOUT_SECONDS` for the first two, 5 seconds for the last. With the defaults the slowest write takes up to 40 seconds.
   The page waits 60 seconds for a write, 30 for a read and 150 for the connection test, so keep that setting at 15 or below.
@@ -1678,12 +1715,13 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **`bind`** takes the digest that `add`, `update` or `show` printed, so it binds only what you reviewed. A platform secret (the database
   password, a content store key, the embeddings credential and so on) is refused by name, in a definition too.
 - **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
-- **Settings that nobody has confirmed** (M13-28): those that a client wrote over MCP; no source has them before M13-17. For such a source
-  `show` also prints `unconfirmed: true`, the settings as one line of JSON, and `review`, one line of JSON for each entry: `addresses` (from
+- **Settings that nobody has confirmed** (M13-28): those that a client wrote over MCP. For such a source
+  `show` also prints `unconfirmed: true`, the settings and each of the two schedules as one line of JSON, and `review`, one line of JSON for each entry: `addresses` (from
   where the platform will read; `understood: false` comes first), `access` (who will see the content) and `credentials` (where each secret
   would go, and which other sources use it; `new` and `changed` need a closer look). Read them, then give the digest that `show` printed:
   `dry-run team-wiki --digest D`, `enable team-wiki --digest D`. Without `--digest` both are refused, and with another digest than that of
-  the settings of now too. The first command that goes through confirms the settings. For every other source `--digest` is optional.
+  the settings of now too. The first command that goes through confirms the settings. **The digest is of the settings alone:** a client can change
+  the schedules at any time, so look at them as well, but nothing holds them. For every other source `--digest` is optional.
 - **When a changed credential is used** (M12-66). A job reads the credentials of its source once, before it begins, and keeps them to its
   end. So does a dry run or a connection test.
   - A file that you replace is used by the next job. The settings are looked at again after the files were read, so a job never sends a
@@ -2020,6 +2058,8 @@ and every source is off until a person has looked at it. Whoever stops halfway h
 5. **Put right what `diff` shows.** Without the first file go by your own records, and **what you do not know stays off.**
    - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
      could use at once, and those that read content. No command lists them (`SELECT * FROM service_identities;` and the two other tables).
+     Look with `operator_identity show` at each name in `BRAIN_OPERATOR_IDENTITIES`: an older backup brings back one that was disabled since.
+     `operator-mcp` stays disabled in any case, and comes last.
      `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take those away again,
      and to switch such an identity on after that, there is only SQL.
    - **Then start the console.** For every source, in this order:

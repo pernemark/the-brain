@@ -40,12 +40,22 @@ MAX_BYTES: Final = 65_536
 # a person confirmed come first, then those approved for the name, then those not removed, then the
 # last approved: a client cannot push the real source out with drafts of its own. The numbers and
 # lists of the settings are dropped by the path itself, before any name is compared.
+#
+# The path costs the most, 0.1 s for some settings of 64 KiB, so it runs only for a row whose text
+# holds one of the names: PostgreSQL writes the name as it writes the settings, so this leaves
+# nothing out, and the path decides. A removed source that no person had confirmed is not searched:
+# it was never approved or tested, so it used no credential, and a client's drafts would make this
+# slower for good (``docs/work/M13-17.md``, amendment 6). Each ``OFFSET 0`` keeps the order.
 _USERS: Final = (
     "WITH bound AS (SELECT * FROM unnest(%(ids)s::uuid[], %(bound)s::text[], "
     "%(times)s::timestamptz[]) AS b (source_id, name, bound_at)), "
     "named AS (SELECT source_id, name FROM bound UNION "
-    "SELECT s.id, t.value #>> '{}' FROM sources AS s CROSS JOIN LATERAL "
-    "jsonb_path_query(s.config, 'strict $.** ? (@.type() == \"string\")') AS t (value) "
+    "SELECT h.id, t.value #>> '{}' FROM (SELECT w.id, w.config FROM (SELECT s.id, s.config, "
+    "s.config::text AS written FROM sources AS s "
+    "WHERE NOT (s.unconfirmed AND s.removed_at IS NOT NULL) OFFSET 0) AS w "
+    "WHERE EXISTS (SELECT 1 FROM unnest(%(names)s::text[]) AS n (name) "
+    "WHERE strpos(w.written, to_jsonb(n.name)::text) > 0) OFFSET 0) AS h CROSS JOIN LATERAL "
+    "jsonb_path_query(h.config, 'strict $.** ? (@.type() == \"string\")') AS t (value) "
     "WHERE t.value #>> '{}' = ANY (%(names)s::text[])), "
     "placed AS (SELECT n.name AS credential, s.id, s.name, s.enabled, s.removed_at, "
     "b.source_id IS NOT NULL AS approved, count(*) OVER (PARTITION BY n.name) AS users, "
