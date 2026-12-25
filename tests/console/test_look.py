@@ -10,6 +10,7 @@ import pytest
 from tests.console.fake import FAILED, FakeConsole, Row, run
 from tests.console.operator import Operator
 from tests.console.page import Page
+from tests.console.review_support import draft, opened, origin, reviewed, user
 from tests.console.stub import Answer, Stub, refusal
 
 # Every element with text of its own: its colour, the colours behind it from the inside out, and
@@ -98,6 +99,25 @@ def _views(operator: Operator, stub: Stub) -> list[tuple[str, Any]]:
         page.js("document.querySelector('.hold').click()")
         page.wait("document.querySelector('dialog')?.open")
 
+    def review() -> None:
+        # An address that cannot be read, a link, a credential of another source, and a warning.
+        row = next((row for row in fake.rows if row.name == "client-draft"), None) or draft(fake)
+        first = {**origin(), "understood": True, "written": "https://wiki.example.org"}
+        entry = {**first, "use": "read", "written_cut": False, "path": None, "count": 2}
+        entry["where"] = "settings.base_url"
+        unread = {"understood": False, "scheme": None, "host": None, "port": None}
+        used = {"name": "wiki_token", "use": "new", "used_by": [user("n" * 200)], "more": 0}
+        reviewed(
+            row,
+            addresses=[entry, {**entry, "use": "link", **unread}],
+            credentials=[used, {**used, "use": "first", "used_by": []}],
+            valid=False,
+        )
+        operator.sources_again()
+        operator.detail(row)
+        page.click("Test connection")
+        opened(page)
+
     def signed_out() -> None:
         operator.sources_again()
         operator.detail(share)
@@ -113,6 +133,7 @@ def _views(operator: Operator, stub: Stub) -> list[tuple[str, Any]]:
         ("form", form),
         ("removed", lambda: operator.detail(gone)),
         ("dialog", dialog),
+        ("settings that nobody has confirmed", review),
         ("sign-in", signed_out),
     ]
 

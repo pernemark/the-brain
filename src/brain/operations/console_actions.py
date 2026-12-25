@@ -9,8 +9,9 @@ An operation gives an :data:`Answer` or raises ``onboard_source.Refused``. The r
 into the answer and logs it, once.
 
 **A person's act** (``docs/work/M13-28.md`` decision 1) takes away the mark of settings that nobody
-has confirmed: :meth:`Actions.confirmed`, only after the digest was compared, under that row lock
-and in that transaction. ``Ask.person`` has no default, so whoever builds one has to say it.
+has confirmed: :meth:`Actions.confirmed`, only after :meth:`Actions.same` has compared the digest
+and seen that they were shown as such, under that row lock and in that transaction. ``Ask.person``
+has no default, so whoever builds one has to say it.
 
 **Records.** ``console write`` after the commit of a write; ``console write not stored`` when a
 transaction ended without a commit although onboarding had already written its own audit record.
@@ -31,7 +32,7 @@ from brain.core.catalog import source_confirmation
 from brain.core.catalog.sources import Source
 from brain.operations import onboard
 from brain.operations.console_answer_calc import SourceFacts, detail_answer
-from brain.operations.console_body_policy import CHANGED
+from brain.operations.console_body_policy import CHANGED, SHOWN
 from brain.operations.console_reads import CredentialDirectory, read_source
 from brain.operations.console_settings_policy import source_digest, stored_settings
 from brain.operations.onboard import Shown
@@ -144,8 +145,13 @@ class Actions:
 
     @staticmethod
     def same(row: Source, ask: Ask) -> Source:
-        """The locked row, when its settings are those the operator saw."""
+        """The locked row, when its settings are those the operator saw. For settings that nobody
+        has confirmed a person's page has to say that it showed them as such: one that is older
+        than its server has the right digest and shows nothing (``docs/work/M13-31.md``
+        decision 3)."""
         if ask.body["expected_digest"] != source_digest(row):
+            raise Refused(CHANGED, CHANGED)
+        if ask.person and row.unconfirmed and ask.body.get(SHOWN) is not True:
             raise Refused(CHANGED, CHANGED)
         return row
 

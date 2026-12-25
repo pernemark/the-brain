@@ -11,6 +11,8 @@ const TYPES = new Map([
   ["jira", "Jira"],
 ]);
 
+// Every character that shows nothing, or shows as a blank, and those that reorder what follows.
+const UNSEEN = /[\p{Cc}\p{Cs}\p{Zs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\ufff9-\ufffb]/gu;
 const HIDDEN =
   /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
 
@@ -20,6 +22,23 @@ const words = (value) => (typeof value === "string" ? value : JSON.stringify(val
   .replace(HIDDEN, (character) =>
     `[U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`);
 
+const unit = (code) => `\\u${code.toString(16).padStart(4, "0")}`;
+const escape = (character) => character.split("").map((each) => unit(each.charCodeAt(0))).join("");
+const unseen = (text) =>
+  text.replace(UNSEEN, (character) => (character === " " ? " " : escape(character)));
+
+/** A value that stands by itself, whole: what does not show is written as its JSON escape, and so
+ *  is a blank at either end or after another one. */
+export const escaped = (value) =>
+  unseen(typeof value === "string" ? value : JSON.stringify(value) ?? "")
+    .replace(/^ | $|(?<= ) /g, escape);
+
+/** Settings as JSON to read or to edit. An escape stands for its character, so the text parses to
+ *  the same settings. */
+export const settingsText = (settings) =>
+  JSON.stringify(settings, null, 2).split("\n").map(unseen).join("\n");
+
+export const knownType = (type) => TYPES.has(type);
 export const typeLabel = (type) => TYPES.get(type) ?? words(type);
 
 /** Milliseconds of a contract time, or null when it has another form. */
