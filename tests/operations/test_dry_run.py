@@ -466,7 +466,7 @@ async def test_ten_dry_runs_during_a_hang_start_one_thread(
     given = context(desk)
     try:
         for _ in range(10):
-            found = await onboard_commands.dry_run(given, "wiki", None, 1, 10)
+            found = await onboard_commands.dry_run(given, "wiki", 1, 10)
             assert found.passed is False
         assert len(held.threads) == 1
         assert held.threads[0].is_alive()
@@ -483,7 +483,7 @@ async def test_an_edit_while_the_credential_is_read(
     desk.secret("wiki_token", VALUE)
     await desk.ready("wiki", {**ONE, "url": "https://a.invalid"})
     held = Held().reads(monkeypatch, "read_secret_file")
-    task = asyncio.create_task(onboard_commands.dry_run(context(desk), "wiki", None, 1, 10))
+    task = asyncio.create_task(onboard_commands.dry_run(context(desk), "wiki", 1, 10))
     try:
         for number in range(edits):
             await held.arrived()

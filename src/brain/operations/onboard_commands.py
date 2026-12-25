@@ -129,7 +129,7 @@ async def unbind(context: Context, name: str) -> Result:
 
 
 async def dry_run(
-    context: Context, name: str, digest: str | None, sample: int, timeout_seconds: int
+    context: Context, name: str, sample: int, timeout_seconds: int, digest: str | None = None
 ) -> Result:
     """``digest`` is that of ``show``. What is compared again when the row is loaded is the digest
     of the console, of the very row that had this one: the two never agree."""

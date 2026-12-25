@@ -387,13 +387,13 @@ STEP_RESULT: dict[str, Check] = {
 }
 
 
-def _ended_invalid(line: dict[str, Any]) -> bool:
-    return (line["state"], line["failed_code"]) == ("failed", "invalid")
-
-
 def _unknown_shape(line: dict[str, Any], steps: Any) -> bool:
     """ "A stored request whose shape the server does not know": it ended as ``invalid``."""
-    return _ended_invalid(line) and bool(step_problems(steps, stored=True))
+    return (
+        line["state"] == "failed"
+        and line["failed_code"] == "invalid"
+        and bool(step_problems(steps, stored=True))
+    )
 
 
 def _state_problems(line: dict[str, Any], where: str) -> list[str]:
@@ -431,13 +431,12 @@ def _line(value: Any, where: str, checks: dict[str, Check]) -> list[str]:
 
 
 def _line_actions(line: dict[str, Any], where: str) -> list[str]:
-    """For a line alone: names of the table go together. A name that is not of the table, or no
-    name, is that of a stored request whose shape is not known, which ended as ``invalid``."""
+    """For a line alone: names of the table go together. A name that is not of the table is that
+    of a stored request whose shape is not known."""
     actions = line["actions"]
-    if not actions or any(each not in STEPS for each in actions):
-        known = f"{where}.actions are not all names of the table"
-        return [] if _ended_invalid(line) else [known]
-    return [] if _combination(actions) else [f"{where}.actions do not go together in this order"]
+    if actions and all(each in STEPS for each in actions) and not _combination(actions):
+        return [f"{where}.actions do not go together in this order"]
+    return []
 
 
 def _message(value: Any, number_: int) -> list[str]:

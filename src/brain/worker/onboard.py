@@ -55,7 +55,7 @@ COMMANDS: dict[str, Callable[[Context, argparse.Namespace], Awaitable[Result]]] 
     ),
     "unbind": lambda context, args: onboard_commands.unbind(context, args.name),
     "dry-run": lambda context, args: onboard_commands.dry_run(
-        context, args.name, args.digest, args.sample, args.timeout
+        context, args.name, args.sample, args.timeout, args.digest
     ),
     "enable": lambda context, args: onboard_commands.enable(context, args.name, args.digest),
 }
