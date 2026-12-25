@@ -127,7 +127,7 @@ The open questions of the plan are decided, with their reasons, in ADR 0004, "De
 
 # Part two: everything over MCP
 
-Added 2026-12-24. The owner decided that The Brain has an MCP server and that everything one can do with The Brain can be done over MCP, reading and writing; whatever can be done on the command line is included. Spec: the amendment of 2026-12-24. Architecture: ADR 0005. This part is the design; the work files M13-15 to M13-27 bind the items. Written against main at 043dbbc and changed the same day after the three reviews of PR #638.
+Added 2026-12-24. The owner decided that The Brain has an MCP server and that everything one can do with The Brain can be done over MCP, reading and writing; whatever can be done on the command line is included. Spec: the amendment of 2026-12-24. Architecture: ADR 0005. This part is the design; the work files M13-15 to M13-33 bind the items. Written against main at 043dbbc and changed the same day after the three reviews of PR #638.
 
 ## What it is
 
@@ -194,7 +194,7 @@ It cannot send a credential anywhere, make anything visible, read from a new add
 
 ## Every command, action and tool
 
-`P`, `D` and `R` as above. "Item" is the one that brings the tool. Options become arguments of the same meaning.
+`P`, `D` and `R` as above. "Item" is the one that brings the tool; for the index, the purge and the bucket M13-21 and M13-22 carry the action out, and M13-33 brings the tool. Options become arguments of the same meaning.
 
 ### The console
 
@@ -240,14 +240,14 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `... add NAME`, `enable NAME`, `disable NAME` | `change_operator` | P; one case is **exception 2** | M13-25 |
 | `brain.operations.database_roles check --prefix` | `check_database_roles` | R | M13-20 |
 | `... apply --prefix` | none | **exception 3** | - |
-| `brain.worker.reindex --source` | `reindex_source` | D | M13-21 |
-| `brain.worker.rebuild_index check` | `check_index` | D | M13-21 |
-| `... rebuild --lock-wait-seconds --grace-seconds` | `rebuild_index` | P | M13-21 |
-| `brain.operations.purge --dry-run` | `count_purge` | D | M13-22 |
-| `brain.operations.purge` | `purge` | P | M13-22 |
-| `brain.core.content_check --dry-run` | `check_content_store` | D | M13-22 |
-| `brain.core.content_check --allow-missing --allow-unknown` | `repair_content_store` | P | M13-22 |
-| `brain.core.s3_content_store ensure-bucket` | `ensure_bucket` | D | M13-22 |
+| `brain.worker.reindex --source` | `reindex_source` | D | M13-21, M13-33 |
+| `brain.worker.rebuild_index check` | `check_index` | D | M13-21, M13-33 |
+| `... rebuild --lock-wait-seconds --grace-seconds` | `rebuild_index` | P | M13-21, M13-33 |
+| `brain.operations.purge --dry-run` | `count_purge` | D | M13-22, M13-33 |
+| `brain.operations.purge` | `purge` | P | M13-22, M13-33 |
+| `brain.core.content_check --dry-run` | `check_content_store` | D | M13-22, M13-33 |
+| `brain.core.content_check --allow-missing --allow-unknown` | `repair_content_store` | P | M13-22, M13-33 |
+| `brain.core.s3_content_store ensure-bucket` | `ensure_bucket` | D | M13-22, M13-33 |
 | `brain.core.migrate upgrade --dir` | none | **exception 3** | - |
 | `brain.evaluation.embedding_main SET_DIR OUT_DIR` | none | **exception 4** | - |
 | `brain.api`, `brain.mcp`, `brain.worker`, `brain.worker.console`, `brain.operations`, the request runner | none | **exception 5** | - |
@@ -260,7 +260,7 @@ Added 2026-12-24 (first reviews of PR #660): what an operator does today with ot
 |---|---|---|---|
 | the list of extraction stalls (SQL in `docs/developer-commands.md`) | `list_stalls` | R | M13-20 |
 | backup and restore of the database, the bucket and the directory of credentials | none | **exception 6** | - |
-| the hash of one revision's extraction result, to look at its object in the bucket by hand (SQL there) | none: the work is in the bucket itself; `check_content_store` and `repair_content_store` do what the platform can do about it | - | M13-22 |
+| the hash of one revision's extraction result, to look at its object in the bucket by hand (SQL there) | none: the work is in the bucket itself; `check_content_store` and `repair_content_store` do what the platform can do about it | - | M13-22, M13-33 |
 | login users of the database, their passwords, and who is connected (SQL there) | none | part of **exception 3** | - |
 
 ### No action
@@ -288,7 +288,11 @@ It refuses every call until the owner has chosen how callers sign in ("Caller au
 
 Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not commands. No tool changes them.
 
-**One limit of two tools:** `retire_collection` and `reinstate_collection` need a source whose settings can be read. For one whose settings cannot, the command does it (`python -m brain.operations.retire`; `docs/work/M12-5.md`).
+**Limits of tools,** each with its other way:
+
+- `retire_collection` and `reinstate_collection` need a source whose settings can be read, since a request about a source carries their digest. For one whose settings cannot, the command does it (`python -m brain.operations.retire`; `docs/work/M12-5.md`).
+- **Settings over 64 KiB:** `add_source` and `edit_source` refuse them (M13-17, decision 6; M13-25, decision 2). The console takes up to 256 KiB for a request.
+- **An edit with over 200 changes** cannot be confirmed, since the page would not show all of it (M13-25, decision 3). The person makes it in the form of the source.
 
 **The test that keeps this true** (M13-15): it finds every module under `src/brain` that can be run, every subcommand and option of it, every route of the operator app and of the read API, and every action behind the console's catch-all routes, and looks each up in the table of the code (`operator_tools_policy.py`): a tool, one of the exceptions 1 to 5, or "no action". Something that is in neither the table nor served, or in the table and not served, is red. Until M13-24 a line may say `planned` with its item; M13-24 takes that word out of the code.
 
@@ -298,13 +302,13 @@ Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not co
 |---|---|---|---|
 | all of kind R but the index, purge and bucket counts; all work on sources, collections and identities | console | `brain_console` | `operator_requests`: read, add, and the columns of its state. `collections`: read, change `retired_at`. The coverage and extraction columns that the gap report reads. `service_identities`: name, description and `enabled` when adding, `enabled` alone when changing; nothing on principals and sources of identities. Nothing for `check_database_roles` (tried on 2026-12-24: as a member of `brain_console` it finds the same differences as the owner) |
 | the connection test | console, as today | `brain_console` | none |
-| reindex, check and rebuild of the index | worker, as a job | `brain_worker` | `operator_requests`: read, and the columns of its state, without those of a confirmation |
+| reindex, check and rebuild of the index | worker, in a loop of its own beside the engine and not as a job (`docs/work/M13-21.md`, decision 2) | `brain_worker` | `operator_requests`: read, and the columns of its state, without those of a confirmation. `service_identities`: read `name` and `enabled` |
 | purge and bucket check, their counts, making the bucket | the request runner: one new process, with the role, the secrets and the volumes that the scheduled purge has | `brain_purge` | the same as the worker's |
 
 - The console gets no right on the search index or the store, no password for either, no new volume, and no right to delete.
 - A purge on request deletes what the scheduled one would delete: the same command's functions, the same retention window, the same lock. Without a window it is refused, as on the command line.
 - Worker and runner cannot confirm a request, and none of the three processes can change what a request says. Before they start they work out again from the steps and the channel whether a person was needed.
-- **What a process that was taken over could do in addition.** The worker or the runner: mark requests as done that were not, or those of the other as begun; the rights on columns do not tell rows apart. They cannot bring a rejected or finished one back (the trigger of M13-16). The console: have the runner purge, and repair with the `--allow` options, as if a person had confirmed; and switch on a disabled identity. That can be the identity of a caller, one with principals too.
+- **What a process that was taken over could do in addition.** The worker or the runner: mark requests as done that were not, or those of the other as begun; withdraw what waits; write the result of another process's request, a count that a person reads before a purge among them (*added 2026-12-25*); the rights on columns do not tell rows apart. They cannot bring a rejected or finished one back (the trigger of M13-16). The console: have the runner purge, and repair with the `--allow` options, as if a person had confirmed; and switch on a disabled identity. That can be the identity of a caller, one with principals too.
 - The reading server and the read API get nothing.
 
 ## Requests
@@ -339,8 +343,8 @@ Each tool call leaves one record: the tool, the outcome, `channel: mcp`, the sou
 - **The same token in both files:** the endpoint refuses, but the client then holds the console's token, which goes on working at `/api`. The documentation says to replace both, not only the new one.
 - **Off until it is wanted:** without the file `operator_mcp_token` the endpoint refuses everything; without the enabled identity `operator-mcp` it refuses every call of a tool. *Corrected 2026-12-24 with the work file of M13-23:* with the token and without the identity, `initialize`, `ping` and `tools/list` answer, with constants of the code.
 - M13-15 brings the token's key into the console's volume in the manifests, optional, so that the pod starts without it. M13-23, right after it: the token's secret in Compose, the identity in `BRAIN_OPERATOR_IDENTITIES` and what makes it, as `operator` is made: a one-shot in Compose, a person's command in the operator pod in Kubernetes (*corrected 2026-12-24:* a job there would make it unasked). A proxy in front must not log bodies.
-- M13-22 brings its own process: one replica, the purge's network rules, no way in. It is stopped beside a restore, as the schedules are, and it starts without a bucket.
-- Connections: a tool call holds one of the console's pool at a time. The runner holds two at most.
+- M13-22 brings its own process: 0 replicas in the base and 1 in the overlay of who wants it, the purge's network rules, no way in. It is stopped beside a restore, as the schedules are, and it starts without a bucket.
+- Connections: a tool call holds one of the console's pool at a time. The runner opens up to three, and the worker up to four besides its engine's (*corrected 2026-12-25*, `docs/work/M13-21.md` and `M13-22.md`).
 - Memory: the MCP library comes into the console's process; M13-15 measures it against the 384 MiB; what the answers add is in the next part.
 
 ### What an answer can cost
@@ -364,6 +368,8 @@ Added 2026-12-24, after two reviews had each found a list without a bound. **Eve
 | `steps` of a request | 4 | 256 KiB | M13-16, decision 6 |
 | `result` | one for each step | 64 KiB | M13-16, decision 6 |
 | `proposed.changes` | 200, `where` 512 characters | `before` and `after` together less than the two settings | M13-18, the contract; built by M13-25 |
+| `proposed` of a collection, an identity or a last count | 1 | a collection as `get_collection`; a report within the 64 KiB of `result` | M13-25 and M13-33, decision 3 |
+| `report` of the index, the purge or the bucket | numbers; the steps that stopped 50 | within the 64 KiB of `result` | M13-21, decision 3; M13-22, decision 2 |
 | a call's body | 1 | 320 KiB, the ask in it 256 KiB | M13-15, M13-18 |
 | collections in a page of `list_gaps` | 500 | 256 KiB for the page, or one row; 50 reasons for each state of a collection | M13-20, decision 5 |
 | collections in a page of `list_collections` | 1,000 | 256 KiB for the page, or one row | M13-20, decision 5 |
@@ -387,28 +393,26 @@ Measured on 2026-12-24 with answers of the largest size built in memory, encoded
 
 **The sum:** four calls at once (M13-15) and two `disable_source` beside them (M13-17), the largest answer each: 4 times 24 and 2 times 9, about 115 MiB. With 384 MiB for the process, 270 are left for the process itself, the page's own requests and one connection test. These are figures of a model, not of the process: M13-17, M13-29 and M13-25 each measure the process with their largest answers at once, and **over 300 MiB the Developer stops for the Architect.** A test that reads a large item (up to 50 MiB, one test at a time, M13-29) is measured there beside them.
 
-**For the work file of M13-25** (added 2026-12-25): it takes over this measurement, on the real console process and against the 384 MiB, with the largest answers that exist by then, four at once. It also gives the sentence that the page shows for `changes_more` over 0, with its test; until then such a request counts as not understood (M13-19, decision 7; M13-30, decision 1).
+**M13-25 repeats this measurement** (its criterion 12) on the real console process, against the 384 MiB, with the largest answers that exist by then. It also brings the sentence of the page for `changes_more` over 0; until then such a request counts as not understood (M13-19, decision 7; M13-30, decision 1).
 
 **Answers that nobody reads** (added 2026-12-25, from the reviews of PR #671). The edge of `/mcp` holds 16 requests at once, from the token check to the end of their answers, while only four calls and two `disable_source` run. So the table's one body for a call is up to 16 at once, 5 MiB together, and besides the calls that run up to 16 finished answers can wait for a client that does not read them: 16 times 2.9 MB, about 45 MB. With the 115 MiB above that is about 165 of the 270 MiB. M13-17, M13-29 and M13-25 measure this case too.
 
-**Also for the work file of M13-25:** it decides whether an answer gets a time limit for its sending. Until then a client that has the token and does not read holds its places, which blocks `/mcp` and not the console (`docs/work/M13-23.md`, amendment). A real MCP client, a cluster and a proxy in front have not been tried.
+**No time limit for the sending of an answer** (decided 2026-12-25, `docs/work/M13-25.md`, decision 8). A client that has the token and does not read holds its places, which blocks `/mcp` and not the console (`docs/work/M13-23.md`, amendment). A real MCP client, a cluster and a proxy in front have not been tried.
 
-**For the work file of M13-22** (added 2026-12-25): beside `compose.yaml` it changes the closed tables in `scripts/dev/check-compose-services.sh` with their test, and `tests/operations/test_manifests*.py`; it authorises them.
-
-**For the work files of M13-21, M13-22 and M13-25** (added 2026-12-25, with M13-20, PR #679): each authorises `src/brain/operations/database_grants_tables_policy.py`, for the rights alone that it names column by column, `scripts/dev/ci-shards.toml`, and `tests/operations/test_operations_sql.py`, where every new file of tool texts goes into `TEXTS`. What a tool runs in the database goes through `OperatorReads`; M13-20 is to say there what a client that leaves holds and what a lost statement counts for. A lost statement of another tool never holds back `disable_source` (M13-17).
+**Rights and texts** (M13-20, PR #679): an item with a new right puts it into `src/brain/operations/database_grants_tables_policy.py`, column by column, and one with a new file of tool texts puts that into `TEXTS` of `tests/operations/test_operations_sql.py`. The work files of M13-21, M13-22, M13-25 and M13-33 authorise what they need. What a tool runs in the database goes through `OperatorReads`. A lost statement of another tool never holds back `disable_source` (M13-17).
 
 **For every item of M13 that brings tests** (added 2026-12-25; M13-28, M13-17, M13-29 and M13-18 come first): the shard `oper` will have less than a minute left once M13-20 and M07-13 have merged. Such an item moves a whole test file to a shard that names its files.
 
-**A restored queue, for the work files of M13-22 and M13-25** (added 2026-12-25, from the Security review of PR #688): a backup can hold a request that a person confirmed and that was not carried out yet. Within its 24 hours it runs when its performer starts, against a database and a bucket that are no longer those the person looked at. `purge`, `repair_content_store` with its `--allow` options and `remove` cannot be taken back. Each of the two work files decides how a restored queue is emptied before its performer starts, with a test, and what the guides say.
+**A restored queue** (from the Security review of PR #688; decided 2026-12-25): a backup can hold a request that a person confirmed and that was not carried out yet. Within its 24 hours it would run when its performer starts, against a database and a bucket that are no longer those the person looked at, and `purge`, `repair_content_store` and `remove` cannot be taken back. **So whoever restores takes every queued request out of the queue before any process starts,** with one function for all performers. `docs/work/M13-18.md`, amendment 3, point 8, has it; the first item that merges with something that carries out requests brings it, M13-21 or M13-29. No performer has a way of its own.
 
 **Two answers for the work file of M13-25** (added 2026-12-25, from the reviews of PR #693):
 
 - An `edit` that is asked for about a source that is `unconfirmed` is `invalid` over both channels: over MCP such an edit is made directly, and the console makes its own directly too.
-- **`retire` and `reinstate` need a source whose settings can be read,** since a request about a source carries its digest. The command does both for a source whose settings cannot be read (`docs/work/M12-5.md`). That difference stays: over MCP it is a limit, the refusal says to use the command, and the parity table and "The exceptions" name it. Only `remove` is asked for without a digest.
+- **`retire` and `reinstate` need a source whose settings can be read,** since a request about a source carries its digest. The command does both for a source whose settings cannot be read (`docs/work/M12-5.md`). That difference stays: over MCP it is a limit, the refusal says to use the command, and the parity table and "The exceptions" name it. Of the steps of M13-25 about a source only `remove` is asked for without a digest.
 
 **For the tests of M13-21, M13-22 and M13-25:** rows of `operator_requests` that a test puts in by hand fit the checks of the table (`docs/work/M13-29.md`, amendment 3, point 6), and a stored request of an unknown shape ends as `failed` with `invalid` at the worker and the runner too, without stopping them.
 
-**The search path of two trigger functions, for the work file of M13-24** (added 2026-12-25, from the Agent review of PR #693): the functions of migration 0029 have `SET search_path = pg_catalog`. PostgreSQL still looks types up in `pg_temp` first when the path does not name it. So whoever may change `steps`, which is the table's owner and by this plan no role ever, could get round the check that they do not change. The cure is `pg_catalog, pg_temp` for both, in a migration, with one test that has a type of its own in `pg_temp`. No planned item has a migration: the first item of M13 that gets one takes this in, else M13-24 does, as a small change of its own.
+**The search path of two trigger functions, for M13-24** (added 2026-12-25, from the Agent review of PR #693): the functions of migration 0029 have `SET search_path = pg_catalog`. PostgreSQL still looks types up in `pg_temp` first when the path does not name it. So whoever may change `steps`, which is the table's owner and by this plan no role ever, could get round the check that they do not change. The cure is `pg_catalog, pg_temp` for both, in a migration, with one test that has a type of its own in `pg_temp`. No other planned item has a migration, so M13-24 takes it in, as a small change of its own (`migrations/` is in its entry).
 
 ## Items
 
@@ -422,15 +426,18 @@ In the order in which they give the owner something.
 | M13-20 | #633 | operations: `list_gaps`, `list_stalls`, `list_collections`, `get_collection`, `get_operator`, `check_database_roles` | yes | M13-15 |
 | M13-16 | #629 | core: the table of requests and its states, and the mark `unconfirmed` | yes | M12-36 |
 | M13-26 | #647 | operations: the console's own `enable` and `test` take `expected_digest` (merged) | yes | M12-62, M13-12 |
-| M13-28 | #662 | operations: what a person is shown before settings that nobody has confirmed are used: the mark goes, `review`, the page's dialog, `--digest`, the route `check`; the console's answers read one source's settings alone | yes | M13-16, M13-26 |
+| M13-28 | #662 | operations: what a person is shown before settings that nobody has confirmed are used, the server's part: the mark goes, `review`, `--digest`, the route `check`; the console's answers read one source's settings alone | yes | M13-16, M13-26 |
+| M13-31 | #704 | console: the page shows such settings, with the address, before it uses them (split out of M13-28) | yes | M13-28 |
+| M13-32 | #705 | console: the contract of the requests as examples and a check, for M13-19 and M13-29 | - | M13-16 |
 | M13-17 | #630 | operations: the six tools that write at once, what a client may change, the bounds of drafts, the limits, the records | yes | M13-28, M13-15, M13-20 |
-| M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17 |
+| M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17, M13-21, M13-32 |
 | M13-18 | #631 | operations: a person confirms or rejects; `set_up_source` with its four steps; what the page is given. Its work file holds the contract | yes | M13-29 |
-| M13-19 | #632 | console: the page lists the requests and shows what one asks for, built against the exact JSON in the work file of M13-18, as M13-9 was before its API. It sends no write | yes | M13-28 |
+| M13-19 | #632 | console: the page lists the requests and shows what one asks for, built against the exact JSON in the work file of M13-18, as M13-9 was before its API. It sends no write | yes | M13-31, M13-32 |
 | M13-30 | #668 | console: a person enters the credentials of a request and confirms or rejects it | yes | M13-19 |
 | M13-25 | #642 | operations: what else a person confirms: `edit_source`, `remove_source`, `retire_collection`, `reinstate_collection`, `change_operator`, with what the page shows for them | yes | M13-18, M13-30, M13-20 |
-| M13-21 | #634 | worker: reindex, index check, rebuild, with what the page shows for them | yes | M13-18, M13-30, M12-76 |
-| M13-22 | #635 | operations: the runner with its deployment, purge, bucket check, making the bucket, with what the page shows for them | yes | M13-18, M13-30 |
+| M13-21 | #634 | worker: the loop that carries out requests, for all three processes; reindex, index check and rebuild in the worker. Nobody can ask for them yet | yes | M13-16 |
+| M13-22 | #635 | infra: the runner with its deployment: purge, bucket check, making the bucket. Nobody can ask for them yet | yes | M13-21 |
+| M13-33 | #706 | operations: the tools for the index, the purge and the bucket, with what the page shows for them | yes | M13-21, M13-22, M13-25, M12-76 |
 | M13-24 | #637 | infra: end to end, hostile text, leaks, no `planned` left | yes | all of them |
 
 What the owner has after which item:
@@ -439,17 +446,24 @@ What the owner has after which item:
 |---|---|
 | M13-15, M13-23 | reading the sources, their runs and the numbers, in a deployment |
 | M13-20 | reading gaps, stalls, collections, an operator identity, the role check |
-| M13-26, M13-28 | nothing new; the console and the commands are ready for a second writer |
+| M13-26, M13-28, M13-31 | nothing new; the console and the commands are ready for a second writer |
 | M13-17 | checking and adding a source, changing a draft, switching off, syncing, taking an approval away |
 | M13-29 | testing the connection of a source that a person has confirmed |
 | M13-18 and M13-30 | a whole new source, credential included, with one confirmation in the console |
 | M13-25 | changing and removing a confirmed source, retiring collections, operator identities |
-| M13-21, M13-22 | the index; the purge and the bucket |
+| M13-33 | the index, the purge and the bucket |
 | M13-24 | everything, proved end to end |
 
 M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, each into two pull requests that can be read whole: M13-28 is the first part of M13-17 and M13-29 the first of M13-18. The page was split the same day with its work file: M13-19 shows and sends nothing but `GET`, M13-30 decides.
 
-- The items of the lane `operations` are built one after another: M13-26, M13-15, M13-20, M13-28, M13-17, M13-29, M13-18, M13-25, M13-22. When M13-16 has merged before M13-15 or M13-20 can start, M13-28 goes first. Beside them: M13-23 (lane `infra`) with M13-20, and M13-19, then M13-30 (lane `console`), as soon as M13-28 has merged.
+- **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-29, M13-18, M13-25, M13-33; M12-84 shares this lane and can go between any two of them, M12-85 goes after M13-25. Beside them:
+  - lane `console`: M13-32 now, M13-31 after M13-28, M13-19 after both, M13-30;
+  - lane `worker`: M13-21 now; lane `infra`: M13-22 after it, and after M12-83, which holds this lane first.
+  - M13-24 at the end.
+- **What was moved for that:** the page's part of M13-28 is M13-31. M13-21 and M13-22 carry out what nobody can ask for yet, so they wait for no page and no tool; the tools stand together in M13-33. The contract's examples and check are M13-32, which M13-19 and M13-29 would both have written.
+- M13-17 can be built after M13-28 and merges only after M13-31: a test of it in Chrome is red until then. Otherwise a client's draft could be switched on by a page that does not say whose settings they are.
+- **M13-21 stays whole.** Its loop could be an item of its own, for which M13-29 and M13-22 would wait less. But M13-29 waits longer for M13-17 anyway, what M13-22 carries out is needed only by M13-33, near the end, and one more item is one more round of three reviews. The lane `core`, where the loop belongs, is taken; `worker` is free, so M13-21 is in it and has the files of the core authorised.
+- **Not split out:** `source_secrets.py` and the time of a stored file, from M13-18. M13-18 does not wait for it, and one move and one small function would cost a security review of their own and hold the lane `core`.
 - Each item has one pull request; the merge gate lets no second one through.
 - `migrations/` is held until a pull request has merged, so M13-16 and M12-75 are built one after the other, M12-75 first.
 - The work file of M13-18 is written before M13-19 starts; it holds the contract. Until the routes are there, the page shows no Requests.
