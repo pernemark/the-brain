@@ -115,8 +115,54 @@ which the sessions are being ended; and every request while the server is down, 
 `BRAIN_DATABASE_CONNECT_TIMEOUT`, the first ones after a stop too, and so can one that was begun shortly before the server
 was healthy. With `BRAIN_DATABASE_CONNECT_TIMEOUT` below the pause of 2 seconds a request can end before the next attempt. A
 request that waits at the moment in which an attempt is given up starts none of its own: if no other comes, it fails, and the
-next one is answered. A server that vanished without a goodbye (a cut network, a lost machine) is not seen by this look. No
-statement, read or job is repeated.
+next one is answered. A server that vanished without a goodbye (a cut network, a lost machine) is not seen by
+this look: such a connection ends within about a minute (next paragraph), and the statement that waits on it fails then. The
+look sees one that has ended like this while nobody used it. No statement and no read is repeated. The queue tries a job
+again after an attempt that failed, as after every failed attempt, as long as it has attempts left.
+
+**When the other end is gone without a goodbye** (M12-57): a cut network, a lost machine, a firewall that forgets a
+connection. The operating systems ask after two hours. The platform sets shorter times for every connection that it opens to
+PostgreSQL, the readiness check and the commands included, in `brain.core.db`; they are constants, not settings.
+
+| End | Set | Gives up |
+|---|---|---|
+| The platform's | `keepalives_idle=30`, `keepalives_interval=10`, `keepalives_count=3`, `tcp_user_timeout=60000` | after about a minute |
+| PostgreSQL's, asked for by each session through `options` | `tcp_keepalives_idle=30`, `tcp_keepalives_interval=10`, `tcp_keepalives_count=15`, `tcp_user_timeout=180000` | after about three minutes; then its transaction is rolled back and its locks are free |
+
+- The server gives up clearly later than the platform, so that in a cut which both see a lock is free only after the client of
+  its holder has given up. The holder learns of it when it uses the connection again ("Locks that guard a write outside
+  PostgreSQL"). When the path is back before the three minutes are over, the server's next probe ends the session, up to ten
+  seconds later.
+- **What follows** is an outage like any other: the statement fails, the pool replaces the connection, the job is tried again
+  or its lease ends. What waits for a lock of the lost session goes on when the server has given that session up: the next sync
+  of the same source, for example, which holds one of the worker's places for syncs until then.
+- **The price:** an end that takes no data for that time is given up too, although it still answers.
+- **Not covered:** a PostgreSQL that stands still while the kernel of its machine answers (a paused container, a frozen
+  process); and a session that is still at work on a statement when its client goes: the server looks at the connection when
+  that has ended. A connection over a Unix socket has none of this.
+- **A heartbeat** whose answer was lost keeps the row of its job until the server has given that session up. The worker's
+  runner that wants to record the end of this job waits for it, up to about three minutes.
+- **`PGOPTIONS`** of a deployment stays in force, and where it names one of the four values, its own wins. One that sets the
+  server's values below the platform's minute turns the order round: a lock is then free while its holder still believes in it.
+- **A pooler** between the platform and PostgreSQL is not supported: session locks need one session for each connection, and a
+  pooler can refuse `options`.
+
+A lock can be held by a session that nobody needs any more all the same, for a deployment's own values or in the three minutes.
+This shows the sessions that others wait for, and what waits:
+
+```sql
+SELECT DISTINCT holder.pid, holder.usename, holder.client_addr, holder.state,
+       date_trunc('second', now() - holder.state_change) AS since, left(waiter.query, 60) AS waits
+FROM pg_stat_activity AS waiter
+CROSS JOIN unnest(pg_blocking_pids(waiter.pid)) AS blocking (pid)
+JOIN pg_stat_activity AS holder ON holder.pid = blocking.pid
+WHERE holder.wait_event_type IS DISTINCT FROM 'Lock' ORDER BY since DESC;
+```
+
+`idle in transaction` alone is no sign of it: a sync is in that state while it asks its source. The session is one that nobody
+needs when no process of the platform runs at `client_addr` any more, or the one that runs there has been started since. Then
+`SELECT pg_terminate_backend(<pid>);` ends it, its transaction is rolled back and its locks are free at once. It takes the
+role of that session, a superuser or a member of `pg_signal_backend`. For a process that still lives this is an outage.
 
 Check `/readyz` against the Compose stack (the `brain` container needs the image from `docker compose build`; run migrations
 first only if you want tables, `/readyz` needs none):
