@@ -7,6 +7,7 @@ asked; the text of an exception in the report; a connection that keeps its lock.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -172,6 +173,45 @@ async def test_a_confirmed_request_is_the_persons(site: Site) -> None:
     assert found.state == "done"
 
 
+@pytest.mark.parametrize("where", ["waiting", "building"])
+async def test_who_is_switched_off_during_a_rebuild_ends_it(
+    site: Site, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """While it waits for the index jobs, and once it builds."""
+    monkeypatch.setattr("brain.core.operator_request_loop.EXTEND_SECONDS", 0.05)
+    monkeypatch.setattr("brain.core.operator_request_loop.EVERY_SECONDS", 0.05)
+    await site.indexed_source()
+    old = await site.world.index()
+    held = asyncio.Event()
+    if where == "building":
+        monkeypatch.setattr(
+            rebuild_index,
+            "OpenSearchClient",
+            lambda settings: OpenSearchClient(settings, Holding("before", held.set)),
+        )
+    waiting = LOCKS + " AND NOT l.granted"
+    async with contextlib.AsyncExitStack() as stack, site.loop():
+        if where == "waiting":
+            holder = await stack.enter_async_context(site.world.connect())
+            await stack.enter_async_context(index_locks.shared_index_lock(holder))
+        number = await site.ask(REBUILD)
+        async with asyncio.timeout(30):
+            while where == "waiting" and await site.world.rows(waiting) == [(0,)]:
+                await asyncio.sleep(0.02)
+            if where == "building":
+                await held.wait()
+        await disable(site, PERSON, "disabled")
+        found = await site.ended(number)
+        assert (found.failed_code, report(found)) == (
+            "not_allowed",
+            ("unknown", "not_allowed", None),
+        )
+        assert await site.world.rows(waiting) == [(0,)]
+    assert await site.world.index() == old
+    if where == "waiting":
+        assert await site.world.indexes() == [old]
+
+
 async def test_a_catalog_that_cannot_be_read_is_no_yes(site: Site) -> None:
     source = await site.indexed_source()
     number = await site.ask(REINDEX, source)
@@ -221,6 +261,33 @@ async def test_busy_while_another_rebuild_has_the_index(site: Site) -> None:
     assert [report(each) for each in found] == [("failed", "busy", None)] * 3
     assert (await world.index(), made.catch_up_failed) == (made.index, 0)
     assert await world.rows("SELECT 1 FROM jobs") == []
+
+
+@pytest.mark.parametrize(
+    ("state", "same", "busy"),
+    [
+        *(("queued", True, True), ("running", True, True), ("failed", True, True)),
+        *(("succeeded", True, False), ("dead", True, False), ("queued", False, False)),
+    ],
+)
+async def test_one_reindex_of_a_source_at_a_time(
+    site: Site, state: str, same: bool, busy: bool
+) -> None:
+    source, other = await site.indexed_source(), await site.world.source()
+    async with site.world.connect() as conn:
+        job = await reindex_job.request(conn, source if same else other)
+    lease = "lease_owner = 'w', lease_until = now()" if state == "running" else "lease_owner = NULL"
+    await site.world.execute(f"UPDATE jobs SET state = %s, {lease} WHERE id = %s", state, job)
+    await site.world.execute("UPDATE search_index_entries SET index_name = 'there'")
+    (found,) = await site.carried(await site.ask(REINDEX, source))
+    jobs = await site.world.rows("SELECT count(*) FROM jobs")
+    marked = await site.world.rows("SELECT DISTINCT index_name FROM search_index_entries")
+    if busy:
+        assert report(found) == ("failed", "busy", None)
+        assert (jobs, marked) == ([(1,)], [("there",)])
+    else:
+        assert report(found)[0] == "done"
+        assert (jobs, marked) == ([(2,)], [("",)])
 
 
 async def test_busy_when_index_jobs_keep_the_index(site: Site) -> None:

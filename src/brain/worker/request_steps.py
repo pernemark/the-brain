@@ -23,6 +23,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Any, Final
+from uuid import UUID
 
 import psycopg
 
@@ -31,11 +32,13 @@ from brain.core import service_identities
 from brain.core.catalog import sources
 from brain.core.db import connection_kwargs
 from brain.core.engine_reasons import reason_of
+from brain.core.job_types import DEAD, SUCCEEDED
 from brain.core.operator_request_loop import CarryOut, RequestLoop
 from brain.core.operator_request_policy import WORKER
 from brain.core.operator_request_steps_policy import DONE, FAILED, Report, Steps
 from brain.core.operator_requests import Request
 from brain.core.single_thread import SingleThread
+from brain.search import reindex_job
 from brain.search.search_errors import IndexBusy, RebuildBusy
 from brain.worker import rebuild_index, reindex
 
@@ -78,6 +81,16 @@ async def connected(own: Own) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
         await conn.close()  # also when a cancellation cut the end of the block above
 
 
+async def _reindexing(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> bool:
+    """Whether a ``reindex`` job of this source has not ended: one that failed is tried again."""
+    cursor = await conn.execute(
+        "SELECT EXISTS (SELECT FROM jobs WHERE kind = %s AND state <> ALL(%s) "
+        "AND payload ->> 'source_id' = %s)",
+        (reindex_job.JOB_KIND, [SUCCEEDED, DEAD], str(source_id)),
+    )
+    return await cursor.fetchone() == (True,)
+
+
 async def _reindex(own: Own, request: Request, step: Mapping[str, Any]) -> Outcome:
     """Done when the job is queued: it can take hours, and the queue has it from there."""
     assert request.source_id is not None  # the loop has looked
@@ -85,6 +98,8 @@ async def _reindex(own: Own, request: Request, step: Mapping[str, Any]) -> Outco
         source = await sources.get(conn, request.source_id)
         if source is not None and source.removed_at is not None:
             return REMOVED, None
+        if source is not None and source.enabled and await _reindexing(conn, source.id):
+            return BUSY, None
         try:
             return None, {"job_id": str(await reindex.queue(conn, source))}
         except reindex.Refused as refused:
