@@ -306,6 +306,61 @@ async def test_a_client_that_goes_away_gives_the_connection_back(
     assert [each["outcome"] for each in outcomes] == [ended, "ok"]
 
 
+class Unread:
+    """One call whose client sends its whole request and then does not read the answer."""
+
+    def __init__(self, server: Server) -> None:
+        self.answered = asyncio.Event()
+        self.reads = asyncio.Event()
+        self.task = asyncio.create_task(self._ask(server))
+
+    async def _ask(self, server: Server) -> None:
+        params = {"name": "list_sources", "arguments": {}}
+        whole = json.dumps(message("tools/call", params)).encode()
+        headers = [*protocol_headers("tools/call", "list_sources"), *server.bearer()]
+        body = iter([{"type": "http.request", "body": whole, "more_body": False}])
+
+        async def receive() -> Message:
+            for part in body:
+                return part
+            await asyncio.Event().wait()  # it stays, and says nothing more
+            raise AssertionError
+
+        async def send(told: Message) -> None:
+            if told["type"] == "http.response.body":
+                self.answered.set()
+                await self.reads.wait()
+
+        scope = {
+            **{"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1"},
+            **{"method": "POST", "scheme": "http", "path": "/mcp", "raw_path": b"/mcp"},
+            **{"query_string": b"", "root_path": "", "client": CLIENT, "server": ("test", 80)},
+            "headers": [(key.lower().encode(), value.encode()) for key, value in headers],
+        }
+        await server.app(scope, receive, send)
+
+
+async def test_answers_that_nobody_reads_hold_their_places(db_url: str, aconn: AConn) -> None:
+    """The limits of the tools rest on it (``docs/work/M13-17.md``, the first amendment, point 4):
+    a place is free at the end of an answer, not after the body of its request."""
+    await identities(aconn)
+    async with serving(db_url) as server:
+        clients = []
+        for _ in range(mcp_edge.AT_ONCE):
+            clients.append(Unread(server))
+            await clients[-1].answered.wait()
+        assert server.connections.active == 0
+        for _ in range(2):
+            response = await server.raw_call("list_sources")
+            assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
+        clients[0].reads.set()
+        await clients[0].task
+        assert not (await server.call("list_sources")).error
+        for each in clients[1:]:
+            each.reads.set()
+            await each.task
+
+
 def behind_the_edge(app: Any, server: Server) -> mcp_edge.Edge:
     """The edge alone, without the console's app around it, and ``app`` in place of the SDK's."""
     return mcp_edge.Edge(app, server.app.router.routes[-1].app._reads)

@@ -1557,7 +1557,7 @@ commands of the identity; on one that is not, they end with an error and change 
 `scripts/dev/smoke-operator-mcp.sh` runs these commands on the running stack, with synthetic data, and leaves the server off as it was. It
 refuses, and changes nothing, when somebody has switched it on.
 
-Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp.py` needs PostgreSQL.
+Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_draft_bounds.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp.py` needs PostgreSQL.
 `uv run pytest tests/operations/test_manifests_operator_mcp.py` needs nothing; it holds the commands above to those of the script.
 
 ## Console API (M13-5, M13-6)
