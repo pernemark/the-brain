@@ -408,6 +408,8 @@ Measured on 2026-12-24 with answers of the largest size built in memory, encoded
 
 **For the tests of M13-21, M13-22 and M13-25:** rows of `operator_requests` that a test puts in by hand fit the checks of the table (`docs/work/M13-29.md`, amendment 3, point 6), and a stored request of an unknown shape ends as `failed` with `invalid` at the worker and the runner too, without stopping them.
 
+**The search path of two trigger functions, for the work file of M13-24** (added 2026-12-25, from the Agent review of PR #693): the functions of migration 0029 have `SET search_path = pg_catalog`. PostgreSQL still looks types up in `pg_temp` first when the path does not name it. So whoever may change `steps`, which is the table's owner and by this plan no role ever, could get round the check that they do not change. The cure is `pg_catalog, pg_temp` for both, in a migration, with one test that has a type of its own in `pg_temp`. No planned item has a migration: the first item of M13 that gets one takes this in, else M13-24 does, as a small change of its own.
+
 ## Items
 
 In the order in which they give the owner something.
