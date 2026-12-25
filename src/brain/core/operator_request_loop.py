@@ -9,6 +9,8 @@ it ended. It carries nothing out itself: whoever builds it gives ``carry_out`` a
   answer is no request: nothing is done, and the row is ``lost`` when its lease is over.
 - **Before anything is done** it works out again whether a person had to confirm the request, and
   asks ``may_act`` for the one in whose name it is done. No answer is no.
+- **While it works** it asks ``may_act`` again each minute: a clear no cancels the work. No answer
+  changes nothing then, since the lease already bounds a catalog that is away.
 - **The lease** is counted from before the call that gave it, so it ends here before it ends in the
   database. It is extended each minute. When that is refused, or cannot be done until the lease is
   over, the work is cancelled. Nothing else is taken until the work has ended.
@@ -72,7 +74,10 @@ is committed,** so that this is true whatever follows. What it raises becomes ``
 
 @dataclass
 class _Lease:
+    """When it is over, and the code that the work ends with once nothing extends it any more."""
+
     until: float
+    code: str = STOPPED
 
 
 class RequestLoop:
@@ -143,11 +148,11 @@ class RequestLoop:
             steps.close(STOPPED, None)
             return STOPPED
         work = asyncio.create_task(self._work(request, steps))
-        keep = asyncio.create_task(self._keep(request.number, lease))
+        keep = asyncio.create_task(self._keep(request, lease))
         stop = asyncio.create_task(self._stop.wait())
         try:
             await asyncio.wait({work, keep, stop}, return_when=asyncio.FIRST_COMPLETED)
-            cancelled = not work.done()
+            cancelled = None if work.done() else lease.code
             while not work.done():
                 work.cancel()  # again only after a while: a second one can cut its cleaning up
                 await self._waits.first(asyncio.wait({work}), self._sleep(TRY_SECONDS))
@@ -161,14 +166,8 @@ class RequestLoop:
         """Both looks, then the steps."""
         if (refusal := refusal_of(request)) is not None:
             return refusal
-        try:
-            name = request.decided_by or request.asked_by  # whoever confirmed it acts
-            allowed = await self._waits.within(TRY_SECONDS, self._may_act(name))
-        except Exception as error:
-            self._failed("look", error)
-            return UNAVAILABLE
-        if allowed is not True:
-            return NOT_ALLOWED
+        if (allowed := await self._allowed(request)) is not True:
+            return UNAVAILABLE if allowed is None else NOT_ALLOWED
         steps.at_work = True
         code = await self._carry_out(request, steps)
         if not (steps.complete if code is None else is_code(code)):
@@ -176,22 +175,33 @@ class RequestLoop:
         steps.at_work = False
         return code
 
+    async def _allowed(self, request: Request) -> bool | None:
+        """Whether the one in whose name it is done may have it done now. None: not known."""
+        name = request.decided_by or request.asked_by  # whoever confirmed it acts
+        try:
+            return await self._waits.within(TRY_SECONDS, self._may_act(name)) is True
+        except Exception as error:
+            self._failed("look", error)
+            return None
+
     def _ended(
-        self, work: asyncio.Task[str | None], cancelled: bool
+        self, work: asyncio.Task[str | None], cancelled: str | None
     ) -> tuple[str | None, Report | None]:
-        """The code of work that has ended, and what is said of the step that it was at."""
+        """The code of work that has ended, and what is said of the step that it was at.
+        ``cancelled``: why it was cancelled, if it was."""
         error = asyncio.CancelledError() if work.cancelled() else work.exception()
         if error is None:
             return work.result(), None  # also when it was done before the cancellation reached it
-        if cancelled:
-            return STOPPED, None
+        if cancelled is not None:
+            return cancelled, None
         self._failed("work", error)
         if isinstance(error, psycopg.Error | DatabaseUnavailable):
             return UNAVAILABLE, None
         return ERROR, {"error_class": reason_of(error)}
 
-    async def _keep(self, number: int, lease: _Lease) -> None:
-        """Extend the lease each minute. It returns when the lease is over or refused."""
+    async def _keep(self, request: Request, lease: _Lease) -> None:
+        """Extend the lease each minute, and look again at who acts. It returns when the lease is
+        over or refused, or on a clear no."""
         pause = EXTEND_SECONDS
         while (left := lease.until - self._clock()) > 0:
             await self._sleep(min(pause, left))
@@ -200,7 +210,7 @@ class RequestLoop:
                 return
             try:
                 extended = await self._transaction(
-                    lambda conn: extend(conn, number, self._performer), lease.until - sent
+                    lambda conn: extend(conn, request.number, self._performer), lease.until - sent
                 )
             except Exception as error:
                 self._failed("extend", error)
@@ -210,6 +220,9 @@ class RequestLoop:
                 return
             lease.until = sent + LEASE_SECONDS
             pause = EXTEND_SECONDS
+            if await self._allowed(request) is False:
+                lease.code = NOT_ALLOWED
+                return
 
     async def _end(self, number: int, code: str | None, result: Report, lease: _Lease) -> bool:
         """Write how it ended, once at least and again until the lease is over. False: it was never

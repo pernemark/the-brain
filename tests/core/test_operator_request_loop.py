@@ -6,7 +6,8 @@ the channel of the row; carried out before the commit of ``take`` is known; the 
 the answer of ``extend``, and of ``take``; ``InvalidSteps`` ending the loop; ``may_act`` left out,
 asked for the asker, and taken as yes when it could not be asked; ``extend`` left out; the steps
 that were done lost at a cancellation; the next request taken before the cancelled work has ended;
-an end not tried again; the text of an exception in the report."""
+an end not tried again; the text of an exception in the report; the look at who acts left out while
+it works, an error there taken as a no, and the asker looked at."""
 
 from __future__ import annotations
 
@@ -271,6 +272,60 @@ async def test_a_look_without_an_answer_ends_after_its_time(rig: Rig) -> None:
     assert (found.failed_code, rig.carried) == ("unavailable", [])
 
 
+# --- who is switched off while it works ----------------------------------------------------------
+
+
+async def test_who_is_switched_off_ends_the_work(rig: Rig) -> None:
+    enabled = {PERSON}  # who asked is off all the time, which stops nothing
+
+    async def looked(name: str) -> bool:
+        return name in enabled
+
+    rig.allowed, rig.carry = looked, (held := Held(rig))
+    number = await rig.add(confirmed=True)
+    async with rig.running():
+        await held.begun.wait()
+        for _ in range(2):
+            await rig.time.asleep(60)
+            rig.time.go_on(60)
+        await rig.time.asleep(60)
+        assert held.cancelled_at is None
+        enabled.clear()
+        rig.time.go_on(60)
+        found = await rig.ended(number)
+    assert (found.state, found.failed_code) == ("failed", "not_allowed")
+    assert [each[1:] for each in outcomes(found)] == [("unknown", "not_allowed")]
+    assert set(rig.asked) == {PERSON}
+
+
+@pytest.mark.parametrize("how", ["raises", "hangs"])
+async def test_no_answer_while_it_works_changes_nothing(rig: Rig, how: str) -> None:
+    held = Held(rig)
+
+    async def looked(name: str) -> bool:
+        if held.begun.is_set() and how == "raises":
+            raise psycopg.OperationalError(CANARY)
+        if held.begun.is_set():
+            await asyncio.Event().wait()
+        return True
+
+    rig.allowed, rig.carry = looked, held
+    number = await rig.add()
+    async with rig.running():
+        await held.begun.wait()
+        for asked in (2, 3):
+            await rig.time.asleep(60)
+            rig.time.go_on(60)
+            await until(lambda seen=asked: len(rig.asked) == seen)  # type: ignore[misc]
+            if how == "hangs":
+                await rig.time.asleep(30)
+                rig.time.go_on(30)
+        await rig.time.asleep(60)
+        assert held.cancelled_at is None
+        held.go.set()
+        assert (await rig.ended(number)).state == "done"
+
+
 # --- the lease (criterion 5) ----------------------------------------------------------------------
 
 
@@ -451,7 +506,7 @@ async def test_a_killed_process_leaves_a_lost_request(rig: Rig, url: str) -> Non
 # --- how it ends ----------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("how", ["stop", "lease", "error", "database", "code"])
+@pytest.mark.parametrize("how", ["stop", "lease", "person", "error", "database", "code"])
 async def test_the_steps_that_were_done_are_in_the_result(
     build: Build, how: str, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -472,7 +527,10 @@ async def test_the_steps_that_were_done_are_in_the_result(
         await asyncio.Event().wait()
         return None
 
-    rig.carry = carry
+    async def looked(name: str) -> bool:
+        return how != "person" or not at_work.is_set()
+
+    rig.carry, rig.allowed = carry, looked
     number = await rig.add(
         confirmed=True, steps=[CREDENTIALS, APPROVE, TEST], source_id=await source(rig.conn)
     )
@@ -482,12 +540,14 @@ async def test_the_steps_that_were_done_are_in_the_result(
             rig.stop.set()
         if how == "lease":
             await update(rig.conn, number, "lease_until = now() - interval '1 second'")
+        if how in ("lease", "person"):
             await rig.time.asleep(60)
             rig.time.go_on(60)
         found = await rig.ended(number)
     second = {
         "stop": ("unknown", "stopped", None),
         "lease": ("unknown", "stopped", None),
+        "person": ("unknown", "not_allowed", None),
         "error": ("unknown", "error", {"error_class": "RuntimeError"}),
         "database": ("unknown", "unavailable", None),
         "code": ("failed", "changed", {"seen": 2}),
