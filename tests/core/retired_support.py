@@ -251,9 +251,9 @@ class HoldRig:
 
 
 @asynccontextmanager
-async def hold_rig(url: str) -> AsyncIterator[HoldRig]:
+async def hold_rig(url: str, connector_cls: type[Scripted] = Scripted) -> AsyncIterator[HoldRig]:
     async with (
-        make_rig(url, connector_cls=Scripted) as base,
+        make_rig(url, connector_cls=connector_cls) as base,
         make_rig(url, connector_cls=Scripted) as other_base,
     ):
         rig = await named_rig(base, HOLD_SRC)

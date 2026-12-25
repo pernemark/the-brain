@@ -127,7 +127,10 @@ class ManyKnown:
         return head + "x" * (self.length - len(head))
 
     async def lookup(self, external_ids: tuple[str, ...]) -> dict[str, connector_api.KnownItem]:
-        raise AssertionError("discover reads the view in pages")
+        """The source holds the pages of the pass too, so that none is left out (M12-68)."""
+        return {
+            one: connector_api.KnownItem(one, one[8:], False, "r", "k", "d") for one in external_ids
+        }
 
     async def live_after(
         self, after: str | None, limit: int

@@ -58,7 +58,13 @@ gives them. It is never turned into another error, an ``ExceptionGroup``,
 :class:`PermissionUnknown`, :class:`ItemGone`, a shorter listing or a partial result, and it wins
 over an earlier error that a read was only made to explain. Clean-up the call owes is still done
 first. A limit on one part of the source that the others do not share (one host of a web crawl) is
-not this error.
+not this error. The one exception is ``permissions_of`` below, whose answers each stand by
+themselves.
+
+Evidence for several items (``docs/work/M12-72.md``): a connector may also have ``permissions_of``
+(:class:`GroupEvidence`), which gives for up to ``MAX_EVIDENCE_GROUP`` items what ``permissions``
+gives for one. Beside a rate limit it returns the answers read before it, and the limit in
+``EvidenceBatch.limit``; an item without an answer was not reached.
 
 A variable holding a :class:`PermissionEvidence` is named ``evidence``.
 """
@@ -88,6 +94,12 @@ from brain.core.connector_errors import (
     SecretUnavailable,
 )
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
+from brain.core.connector_evidence_group import (
+    EVIDENCE_OUTCOMES,
+    MAX_EVIDENCE_GROUP,
+    EvidenceAnswer,
+    EvidenceBatch,
+)
 from brain.core.connector_known import (
     MAX_KNOWN_LOOKUP,
     MAX_KNOWN_PAGE,
@@ -95,7 +107,7 @@ from brain.core.connector_known import (
     KnownItems,
     evidence_digest,
 )
-from brain.core.connector_protocol import Connector, ConnectorFactory
+from brain.core.connector_protocol import Connector, ConnectorFactory, GroupEvidence
 from brain.core.connector_registry import CheckedConnector, Registry, get, register
 from brain.core.connector_registry import types as registered_types
 from brain.core.connector_source import Source, SourceLimits
@@ -142,10 +154,12 @@ from brain.core.text_policy import (
 )
 
 __all__ = [
+    "EVIDENCE_OUTCOMES",
     "FAILED_REASONS",
     "MAX_CHANGES",
     "MAX_CHECKPOINT_BYTES",
     "MAX_DNS_ADDRESSES",
+    "MAX_EVIDENCE_GROUP",
     "MAX_HEADER_VALUE_BYTES",
     "MAX_KEY_BYTES",
     "MAX_KNOWN_LOOKUP",
@@ -178,10 +192,13 @@ __all__ = [
     "DiscoveredCollection",
     "DiscoveredItem",
     "Discovery",
+    "EvidenceAnswer",
+    "EvidenceBatch",
     "FetchFailed",
     "FetchRefused",
     "FetchedItem",
     "Fetcher",
+    "GroupEvidence",
     "HttpResponse",
     "InvalidPrincipal",
     "InvalidValue",

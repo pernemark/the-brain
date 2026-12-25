@@ -213,7 +213,7 @@ async def test_after_a_transient_failure_no_known_page_is_asked(case: str) -> No
     with pytest.raises(CrawlIncomplete):
         await discover(w)
     assert FAR not in w.asked()
-    assert w.view.reads == 0
+    assert w.view.reads == 2  # once whole, at the start of the pass (M12-68)
 
 
 async def test_a_complete_pass_asks_for_nothing_more() -> None:
@@ -230,7 +230,7 @@ async def test_a_complete_pass_asks_for_nothing_more() -> None:
     found = await discover(w)
     assert found.partial is False
     assert set(listed(found)) == {f"{SITE}/", f"{SITE}/cut"}
-    assert w.view.reads == 0
+    assert w.view.reads == 2  # once whole, at the start of the pass (M12-68)
     assert FAR not in w.asked()
 
 
@@ -307,11 +307,11 @@ async def test_an_item_without_a_revision_makes_no_request() -> None:
     assert FAR not in w.asked()
 
 
-@pytest.mark.parametrize("cut_after", [0, 1])
+@pytest.mark.parametrize("cut_after", [0, 1, 3, 4])
 async def test_a_view_that_cannot_answer_ends_discover(
     cut_after: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Criterion 9: also when it fails at the second page."""
+    """Criterion 9: also at the second page; three reads are those at the start (M12-68)."""
     monkeypatch.setattr(connector_api, "MAX_KNOWN_PAGE", 1)
     w = site()
     w.view.add(FAR, f"{SITE}/cut")
@@ -327,7 +327,7 @@ async def test_a_view_of_several_pages_is_read_to_its_end(monkeypatch: pytest.Mo
     w = site(pages)
     w.view.add(*(SITE + path for path in pages))
     assert {SITE + path for path in pages} <= set(listed(await discover(w)))
-    assert w.view.reads == 4
+    assert w.view.reads == 8  # and once at the start of the pass (M12-68)
 
 
 async def test_permissions_asks_for_no_page_again(monkeypatch: pytest.MonkeyPatch) -> None:

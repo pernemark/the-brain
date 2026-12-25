@@ -38,6 +38,7 @@ from brain.core.connector_api import (
     PermissionEvidence,
     Source,
 )
+from brain.core.connector_evidence_check import CheckedEvidence
 from brain.core.connector_refusals import CheckedBatch, CheckedDiscovery
 from brain.core.content_ledger import ConnectionProvider
 
@@ -133,3 +134,11 @@ class BoundConnector:
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         async with viewing(source, self._open) as bound:
             return await self._connector.permissions(bound, item_ref)
+
+    @property
+    def answers_groups(self) -> bool:
+        return self._connector.answers_groups
+
+    async def permissions_of(self, source: Source, refs: tuple[ItemRef, ...]) -> CheckedEvidence:
+        async with viewing(source, self._open) as bound:
+            return await self._connector.permissions_of(bound, refs)
