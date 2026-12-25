@@ -47,6 +47,7 @@ import contextlib
 import cProfile
 import io
 import json
+import logging
 import math
 import os
 import pstats
@@ -642,6 +643,13 @@ async def combined(out: Path, directory: Path, seconds: float, *rest: str) -> No
     ((size, corpus),) = (await opened(directory, dict([server.split("=", 1)]))).items()
     client, subject = OpenSearchClient(Settings(search_url=url)), q.alice()
     meters = {"postgres": Container(postgres), "zoekt": corpus.zoekt}
+    without_code: list[logging.LogRecord] = []
+
+    def warned(record: logging.LogRecord) -> bool:
+        without_code.append(record)
+        return True
+
+    logging.getLogger("brain.search.combined_search").addFilter(warned)
 
     def cell(word: str) -> Callable[[str], Run]:
         async def find(variant: str) -> list[str]:
@@ -658,7 +666,9 @@ async def combined(out: Path, directory: Path, seconds: float, *rest: str) -> No
                     embedder=None,
                     code=corpus.client,
                 )
-            assert not found.partial
+            if without_code:  # the documents came alone
+                without_code.clear()
+                raise CodeIndexUnavailable
             return [str(hit.facts.asset.id) for hit in found.hits]
 
         async def run(variant: str) -> tuple[dict[str, Any], Any]:
