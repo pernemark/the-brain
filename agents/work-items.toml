@@ -2187,7 +2187,7 @@ depends = ["M12-53", "M12-77"]
 security_critical = true
 title = "fix(connector/web): a source that makes new addresses for ever stops growing"
 
-# Rule (a): whether a deleted item that is listed again comes back. After M12-72, before M13-16, M12-66 and M12-70,
+# Rule (a): whether a deleted item that is listed again comes back. After M12-72; before or after M13-16, whichever can start first; before M12-66 and M12-70,
 # and before the first web source whose content the operator does not control.
 [[item]]
 key = "M12-81"
