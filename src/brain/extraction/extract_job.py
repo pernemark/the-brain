@@ -41,22 +41,17 @@ from uuid import UUID
 
 import psycopg
 
-from brain.core.content_store import BlobNotFound, ContentIntegrityError, hash_bytes
 from brain.core.engine_env import Env
 from brain.core.job_registry import AFTER_RUN
 from brain.core.job_types import Job
 from brain.core.pipeline_trigger import trigger_payload
 from brain.extraction import extraction_stalls as stalls
 from brain.extraction import extraction_store as store
-from brain.extraction.document_codec import encode
 from brain.extraction.document_policy import essence_of, stops_fallback
 from brain.extraction.errors import ExtractorUnavailable
-from brain.extraction.extractor import ExtractionRequest, Extractors, SelectedExtractor
-from brain.extraction.extractor_guard import run
+from brain.extraction.extract_attempt import Blob, SetAside, Skipped, attempt
+from brain.extraction.extractor import Extractors, SelectedExtractor
 from brain.extraction.parts_job import make_parts
-from brain.extraction.records import EXTRACTION_MEDIA_TYPE
-from brain.extraction.result import ExtractionFailure, ExtractionResult
-from brain.extraction.slices import off_loop
 from brain.extraction.stall_policy import Outage, is_young
 
 JOB_KIND = "extract"
@@ -67,19 +62,6 @@ EXTRACT_TIMEOUT = 300.0
 _log = logging.getLogger(__name__)
 
 
-class _SetAside(Exception):
-    """The revision cannot be extracted now; ``extractor`` for ``service_unavailable`` only."""
-
-    def __init__(self, reason: str, extractor: str | None = None) -> None:
-        super().__init__(reason)
-        self.reason = reason
-        self.extractor = extractor
-
-
-class _Skipped(Exception):
-    """The revision needs an adapter that is not asked again in this run."""
-
-
 def selection_of(candidates: tuple[SelectedExtractor, ...], limits: store.Limits) -> str:
     """``name@version`` entries joined by ``,``, then ``;limits=<bytes>/<milliseconds>``; empty
     with no candidate, since ``no_extractor`` depends on no limit."""
@@ -87,93 +69,6 @@ def selection_of(candidates: tuple[SelectedExtractor, ...], limits: store.Limits
         return ""
     names = ",".join(f"{item.name}@{item.version}" for item in candidates)
     return f"{names};limits={limits.max_item_bytes}/{limits.timeout_ms}"
-
-
-class _Blob:
-    """The source blob of one revision, read at most once and only if a candidate must run."""
-
-    def __init__(self, env: Env, content_hash: str) -> None:
-        self._env = env
-        self._content_hash = content_hash
-        self._content: bytes | None = None
-
-    async def too_large(self, conn: psycopg.AsyncConnection[Any]) -> bool:
-        size = await store.blob_size(conn, self._content_hash)
-        return size is not None and size > self._env.settings.max_item_bytes
-
-    async def content(self) -> bytes:
-        if self._content is None:
-            try:
-                self._content = await self._env.store.get(self._content_hash)
-            except BlobNotFound:
-                raise _SetAside("blob_missing") from None
-            except ContentIntegrityError:
-                raise _SetAside("blob_damaged") from None
-        return self._content
-
-
-async def _call(
-    env: Env, selected: SelectedExtractor, media_type: str, blob: _Blob, outage: Outage
-) -> ExtractionResult:
-    """Run one adapter on the source blob."""
-    if outage.stopped(selected.name):
-        raise _Skipped
-    request = ExtractionRequest(await blob.content(), media_type)
-    try:
-        result = await run(
-            selected, request, max_bytes=env.settings.max_item_bytes, timeout=EXTRACT_TIMEOUT
-        )
-    except ExtractorUnavailable:
-        outage.unavailable(selected.name)
-        raise _SetAside("service_unavailable", selected.name) from None
-    outage.answered(selected.name)
-    return result
-
-
-async def _repair(
-    env: Env,
-    conn: psycopg.AsyncConnection[Any],
-    selected: SelectedExtractor,
-    record: store.StoredRecord,
-    media_type: str,
-    blob: _Blob,
-    outage: Outage,
-) -> None:
-    """Store the lost result of ``record`` again; the record itself is never changed."""
-    if not await blob.too_large(conn):
-        result = await _call(env, selected, media_type, blob, outage)
-        if type(result.outcome) is not ExtractionFailure:
-            encoded = await off_loop(encode, result)
-            if hash_bytes(encoded) == record.result_hash:
-                await env.store.put(encoded, EXTRACTION_MEDIA_TYPE)
-                return
-    raise _SetAside("result_not_reproduced")
-
-
-async def _attempt(
-    env: Env,
-    conn: psycopg.AsyncConnection[Any],
-    selected: SelectedExtractor,
-    key: store.RecordKey,
-    media_type: str,
-    blob: _Blob,
-    limits: store.Limits,
-    outage: Outage,
-) -> store.StoredRecord:
-    """The record of one candidate for one blob: the one there is, or a new one."""
-    found = await store.find(conn, key, limits)
-    if found is not None:
-        if found.lost:
-            await _repair(env, conn, selected, found, media_type, blob, outage)
-        return found
-    if await blob.too_large(conn):
-        return await store.insert(conn, key, limits, reason="too_large", result_hash=None)
-    result = await _call(env, selected, media_type, blob, outage)
-    if type(result.outcome) is ExtractionFailure:
-        reason = result.outcome.reason
-        return await store.insert(conn, key, limits, reason=reason, result_hash=None)
-    stored = await env.store.put(await off_loop(encode, result), EXTRACTION_MEDIA_TYPE)
-    return await store.insert(conn, key, limits, reason=None, result_hash=stored.content_hash)
 
 
 async def _extract_revision(
@@ -190,10 +85,10 @@ async def _extract_revision(
     if candidates and media_type is not None:
         essence = essence_of(media_type)
         assert essence is not None  # a candidate takes it
-        blob = _Blob(env, pending.content_hash)
+        blob = Blob(env, pending.content_hash)
         for selected in candidates:
             key = store.RecordKey(pending.content_hash, essence, selected.name, selected.version)
-            record = await _attempt(env, conn, selected, key, media_type, blob, limits, outage)
+            record = await attempt(env, conn, selected, key, media_type, blob, limits, outage)
             primary = primary or record
             if record.status == "extracted":
                 winner = record
@@ -230,13 +125,13 @@ class _Walk:
             await _extract_revision(
                 self.env, self.conn, pending, candidates, self.limits, self.outage
             )
-        except _Skipped:
+        except Skipped:
             attempts = pending.stall_attempts if pending.stall_selection == selection else None
             self.young = self.young or attempts is None or is_young(attempts)
-        except _SetAside as aside:
+        except SetAside as aside:
             await self._set_aside(pending, selection, aside)
 
-    async def _set_aside(self, pending: store.Pending, selection: str, aside: _SetAside) -> None:
+    async def _set_aside(self, pending: store.Pending, selection: str, aside: SetAside) -> None:
         attempts = await stalls.record(
             self.conn,
             asset_id=pending.asset_id,

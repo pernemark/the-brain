@@ -12,7 +12,7 @@ import pytest
 from brain.core import engine, job_registry
 from brain.core.content_store import BlobRef, ContentStoreUnavailable
 from brain.core.job_types import InvalidJob
-from brain.extraction import extract_job, extractor_guard
+from brain.extraction import extract_attempt, extract_job, extractor_guard
 from brain.extraction.document import Document
 from brain.extraction.document_codec import decode, encode
 from brain.extraction.document_policy import ADAPTER_REASONS, GUARD_REASONS
@@ -448,7 +448,7 @@ async def test_the_job_leaves_the_loop_free_while_it_encodes(
     source = await world.source()
     _, revision = await world.add(source, "a")
     turns = Turns()
-    taken = turns.during(monkeypatch, extract_job, "encode")
+    taken = turns.during(monkeypatch, extract_attempt, "encode")
     async with turns.ticking():
         await world.run(source, Built(bound_document()))
     assert len(taken) == 1
@@ -456,7 +456,7 @@ async def test_the_job_leaves_the_loop_free_while_it_encodes(
     assert (await world.links())[revision][0] == "extracted"
 
 
-@pytest.mark.parametrize("module", [extractor_guard, extract_job], ids=["rebuild", "store"])
+@pytest.mark.parametrize("module", [extractor_guard, extract_attempt], ids=["rebuild", "store"])
 async def test_a_job_cancelled_while_encoding_writes_nothing(
     world: World, monkeypatch: pytest.MonkeyPatch, module: ModuleType
 ) -> None:
