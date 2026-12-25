@@ -1511,7 +1511,7 @@ These five change something, at once and without a person. Each is the console's
 - **One call works at a time,** in the order in which they came, and the next begins after a pause as long as the last one took, of at most a
   second. So a client that calls without end leaves the console to the person at the page. A call whose turn has not come within
   `BRAIN_OPERATOR_TIMEOUT_SECONDS` gets `rate_limited 1`, and nothing was done. `disable_source`, the list of the tools and the page have no
-  turn. A `list_gaps` with a larger `timeout_seconds` keeps its turn for as long as it reads, and the other tools wait or are told to come again.
+  turn. `list_gaps` has one of its own beside that of the others, since it can read for up to 120 seconds: a second one waits for the first.
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
   console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
   page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the

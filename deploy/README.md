@@ -450,7 +450,7 @@ frees no place that is held; the restart above does. A proxy in front
 bounds it ("A proxy in front of the console and the operator MCP server").
 
 **It does not hold back the page.** One call of a tool works at a time, with a pause after it, and `disable_source` is not among them.
-A long `list_gaps` lets the other tools wait or answers them `rate_limited 1`.
+`list_gaps` waits only for another `list_gaps`.
 
 **A client that leaves.** Its statement in PostgreSQL is cancelled, and its places (of the 16, of the 4 calls at once, the one of the
 long `list_gaps`) and its database connection are free when the statement has ended there, usually at once. When the server does not

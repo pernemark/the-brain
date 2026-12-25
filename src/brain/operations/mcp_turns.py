@@ -6,6 +6,9 @@ order in which they came, and the next begins after a pause as long as the last 
 person's request goes on in the gaps. The emergency stop has no turn (``mcp_limits.Limits.stop``),
 nor has anything that comes from the page.
 
+``list_gaps`` has turns of its own beside those of the others: it can read for two minutes, and the
+event loop is hardly at work meanwhile.
+
 Nobody begins out of turn: clients in a loop would all have waited too long again and again, and
 then work side by side. A request that hangs at a lock ends by the time limit of its statement.
 """

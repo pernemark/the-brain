@@ -22,10 +22,11 @@ from brain.operations import (
     mcp_server,
 )
 from brain.operations.console_body_policy import MAX_WALKED_BYTES
+from brain.operations.mcp_args_policy import AppCall
 from brain.operations.mcp_limits import RateLimited
 from brain.operations.mcp_turns import LONGEST_PAUSE, Turns
 from tests.mcp.support import Told
-from tests.operations.console_write_support import Bench
+from tests.operations.console_write_support import Bench, until
 from tests.operations.mcp_write_support import Doors, code, doors
 from tests.operations.unconfirmed_support import until_a_lock
 
@@ -209,6 +210,35 @@ async def test_neither_the_page_nor_the_stop_waits_for_a_turn(bench: Bench) -> N
             ]
             assert not any(each.done() for each in others)
         assert [(await each).error for each in others] == [False] * 3
+
+
+@pytest.mark.parametrize(
+    ("held", "other"), [("list_gaps", "get_source"), ("get_source", "list_gaps")]
+)
+async def test_a_long_read_has_turns_of_its_own(
+    bench: Bench, held: str, other: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate, asked = asyncio.Event(), []
+    real = mcp_server._Tools._ask
+
+    async def ask(tools: Any, scope: Any, made: AppCall) -> tuple[str, str]:
+        asked.append(made.path)
+        if len(asked) == 1:
+            await gate.wait()
+        return await real(tools, scope, made)
+
+    async with doors(bench) as both:
+        source = (await both.bench.add("wiki"))["id"]
+        monkeypatch.setattr(mcp_server._Tools, "_ask", ask)
+        first = asyncio.create_task(both.call(held, source=source))
+        await until(lambda: len(asked) == 1)
+        second = asyncio.create_task(both.call(held, source=source))
+        assert not (await both.call(other, source=source)).error
+        assert (len(asked), first.done(), second.done()) == (2, False, False)
+        gate.set()
+        assert not (await first).error
+        assert not (await second).error
+        assert len(asked) == 3
 
 
 @pytest.mark.parametrize("tool", ["add_source", "list_sources"])

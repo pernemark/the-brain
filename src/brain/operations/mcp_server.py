@@ -47,6 +47,7 @@ from brain.operations.mcp_answer_calc import Refused, id_of
 from brain.operations.mcp_args_policy import AppCall, app_call
 from brain.operations.mcp_edge import MAX_BODY_BYTES, Edge
 from brain.operations.mcp_limits import Limits, RateLimited
+from brain.operations.mcp_texts import LIST_GAPS
 from brain.operations.mcp_turns import Turns
 from brain.operations.mcp_write_texts import ADD_SOURCE, DISABLE_SOURCE
 from brain.operations.operator_access import MCP, UNAVAILABLE
@@ -101,6 +102,7 @@ class _Tools:
         self._app = app
         self._limits = Limits(reads.lost[MCP].count, reads.lost[STOPS].count)
         self._turns = Turns(reads.timeout)
+        self._long_turns = Turns(reads.timeout)
 
     async def listed(
         self, ctx: ServerRequestContext[Any], params: PaginatedRequestParams | None
@@ -139,7 +141,8 @@ class _Tools:
                 raise Refused("unknown_tool")
             made = app_call(params.name, params.arguments)
             about.append(made.source)
-            async with self._turns.turn():
+            turns = self._long_turns if params.name == LIST_GAPS else self._turns
+            async with turns.turn():
                 if KINDS[params.name] == READ:  # every other kind counts, one that is new too
                     return await self._ask(scope, made)
                 adds = params.name == ADD_SOURCE
