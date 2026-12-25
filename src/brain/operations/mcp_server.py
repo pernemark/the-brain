@@ -122,7 +122,7 @@ class _Tools:
         made = app_call(params.name, params.arguments)
         headers = _forwarded(scope["headers"])
         answer = await request(
-            self._app, "GET", made.path, (), headers, scope.get("client"), door=MCP
+            self._app, "GET", made.path, made.query, headers, scope.get("client"), door=MCP
         )
         if answer.status == 200:
             return made.shown(answer.body.decode("utf-8")), "ok"

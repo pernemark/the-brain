@@ -14,7 +14,8 @@ check and one mapping of failures:
 3. any other failure is the one fixed 503, logged by class name only and raised without a chained
    exception. An ``HTTPException`` of the action is such a failure too.
 
-The transactions of one request share a :class:`Budget` of ``BRAIN_OPERATOR_TIMEOUT_SECONDS``.
+The transactions of one request share a :class:`Budget` of ``BRAIN_OPERATOR_TIMEOUT_SECONDS``. A
+read can have a bound of its own in the place of that setting (``docs/work/M13-20.md`` decision 6).
 
 A write's action refuses by raising ``onboard_source.Refused``: everything is rolled back, and the
 refusal is given back as a value. After a 503 of a write nobody can say whether it was committed.
@@ -128,9 +129,15 @@ class OperatorReads:
         operator: Operator,
         action: Callable[[Connection], Awaitable[T]],
         budget: Budget | None = None,
+        *,
+        timeout_seconds: int | None = None,
     ) -> T:
-        """:meth:`read` for a caller that passed phase one."""
-        found = await self._run(read_snapshot, operator, action, budget or self.budget(), _ignored)
+        """:meth:`read` for a caller that passed phase one. ``timeout_seconds`` bounds the whole
+        read and each statement in the place of the setting."""
+        seconds = self.timeout if timeout_seconds is None else timeout_seconds
+        found = await self._run(
+            read_snapshot, operator, action, budget or Budget(seconds), _ignored, seconds
+        )
         if isinstance(found, Refused):  # the caller of a read refuses, with what was found
             raise operator_access.unavailable("Refused")
         return found
@@ -154,6 +161,7 @@ class OperatorReads:
         action: Callable[[Connection], Awaitable[T]],
         budget: Budget,
         failed: Callable[[str], None],
+        seconds: int | None = None,
     ) -> T | Refused:
         refused: int | None = None
         error = ""
@@ -161,7 +169,7 @@ class OperatorReads:
             async with (
                 budget.spend(),
                 self.connections() as conn,
-                transaction(conn, timeout_seconds=self.timeout),
+                transaction(conn, timeout_seconds=seconds or self.timeout),
             ):
                 try:
                     await operator_access.confirm_operator(conn, operator.name)

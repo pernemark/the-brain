@@ -66,6 +66,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         API: _read("id", "source_id", "retired_at"),
         # Not ``retired_at``: the worker brings no retired collection back.
         WORKER: {**_on(SELECT), INSERT: ("source_id", "external_id", "name"), UPDATE: ("name",)},
+        CONSOLE: _read("id", "source_id", "external_id", "name", "retired_at"),
         OPERATOR: {**_on(SELECT), UPDATE: ("retired_at",)},
         PURGE: {**_on(SELECT, DELETE), UPDATE: ("name",)},  # a lock
     },
@@ -76,7 +77,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         ),
         WORKER: _on(SELECT, INSERT, UPDATE),
         CONSOLE: _read(
-            *("id", "source_id", "external_id", "path", "deleted_at"),
+            *("id", "source_id", "collection_id", "external_id", "path", "deleted_at"),
             *("current_revision_id", "current_evidence_id"),
         ),
         OPERATOR: _on(SELECT),
@@ -100,7 +101,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
                 *("fetched_at", "reason"),
             ),
         },
-        CONSOLE: _read("id", "asset_id", "source_revision"),
+        CONSOLE: _read("id", "asset_id", "source_revision", "crawl_status"),
         OPERATOR: _on(SELECT),
         PURGE: _on(SELECT, DELETE),
     },
@@ -120,13 +121,21 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "coverage_items": {
         API: _read("asset_id", "state"),
         WORKER: _on(*_CHANGED),
+        CONSOLE: _read("asset_id", "state", "reason"),
         OPERATOR: _on(SELECT),
         PURGE: _on(SELECT, DELETE),
     },
-    "coverage_counts": {OPERATOR: _on(SELECT)},
+    "coverage_counts": {
+        CONSOLE: _read(
+            *("source_id", "collection_id", "discovered", "indexed", "stale", "denied"),
+            *("skipped", "failed", "total"),
+        ),
+        OPERATOR: _on(SELECT),
+    },
     "coverage_sources": {
         API: _read("source_id", "partial"),
         WORKER: _on(SELECT, INSERT, UPDATE),
+        CONSOLE: _read("source_id", "finished_at", "partial"),
         OPERATOR: _on(SELECT),
     },
     # --- identities and credentials ---------------------------------------------------------------
@@ -193,15 +202,22 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "extractions": {
         API: _read("id", "reason", "extractor", "extractor_version", "result_hash"),
         WORKER: _on(SELECT, INSERT),
+        CONSOLE: _read("id", "reason"),
         OPERATOR: _on(SELECT),
         PURGE: {**_on(SELECT, DELETE), UPDATE: ("created_at",)},  # a lock
     },
     "revision_extractions": {
         API: _read("revision_id", "outcome", "extraction_id"),
         WORKER: _on(SELECT, INSERT, UPDATE),
+        CONSOLE: _read("revision_id", "outcome", "extraction_id"),
         OPERATOR: _on(SELECT),
     },
-    "extraction_stalls": {WORKER: _on(*_CHANGED)},
+    "extraction_stalls": {
+        WORKER: _on(*_CHANGED),
+        CONSOLE: _read(
+            *("asset_id", "revision_id", "reason", "extractor", "attempts", "first_at", "last_at"),
+        ),
+    },
     "relationships": {
         API: _read("id", "subject_asset_id", "predicate", "object_key", "object_asset_id"),
         WORKER: _on(*_CHANGED),
@@ -220,6 +236,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "relationship_links": {WORKER: _on(*_CHANGED)},
     "search_index_entries": {
         WORKER: _on(*_CHANGED),
+        CONSOLE: _read("asset_id", "revision_id", "reason"),
         OPERATOR: _on(*_CHANGED),
         PURGE: {**_on(SELECT, DELETE), UPDATE: ("index_name",)},  # the mark before a bulk call
     },
