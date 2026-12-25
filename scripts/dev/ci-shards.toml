@@ -130,6 +130,9 @@ paths = [
 ]
 ignore = [
   "tests/worker/test_console_end.py",
+  # Two files that `page` runs (M13-21).
+  "tests/worker/test_request_process.py",
+  "tests/worker/test_request_steps.py",
   "tests/connectors/github/test_access_cycles.py",
   "tests/connectors/github/test_change_cycles.py",
   "tests/connectors/github/test_gone_cycles.py",
@@ -346,6 +349,9 @@ paths = [
   "tests/api/test_read_end_to_end.py",
   "tests/operations/test_draft_bounds.py",  # `oper`, where both would land, had no room (M13-17)
   "tests/operations/test_mcp_write_tools.py",
+  # What the worker carries out for an operator (M13-21): `github`, where they would land, had no room.
+  "tests/worker/test_request_process.py",
+  "tests/worker/test_request_steps.py",
 ]
 ignore = [
   "tests/relationships/test_infer_pipeline.py",  # `ghmore` runs it (M12-65)

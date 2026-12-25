@@ -17,7 +17,7 @@ import contextlib
 import json
 import sys
 from collections.abc import Sequence
-from typing import Final
+from typing import Any, Final
 from uuid import UUID
 
 import psycopg
@@ -52,20 +52,27 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+async def queue(conn: psycopg.AsyncConnection[Any], source: sources.Source | None) -> UUID:
+    """The id of the queued job, or :class:`Refused`."""
+    if source is None:
+        raise Refused(UNKNOWN_SOURCE)
+    if not source.enabled:  # a removed source is disabled too
+        raise Refused(DISABLED_SOURCE)
+    try:
+        return await reindex_job.request(conn, source.id)
+    except IndexBusy:
+        raise Refused(REBUILDING) from None
+
+
 async def _queue(settings: Settings, name: str) -> tuple[UUID, UUID]:
     """The source's id and the id of the queued job."""
     async with await psycopg.AsyncConnection.connect(
         **connection_kwargs(settings), autocommit=True
     ) as conn:
         source = await sources.get_by_name(conn, name)
-        if source is None:
-            raise Refused(UNKNOWN_SOURCE)
-        if not source.enabled:  # a removed source is disabled too
-            raise Refused(DISABLED_SOURCE)
-        try:
-            return source.id, await reindex_job.request(conn, source.id)
-        except IndexBusy:
-            raise Refused(REBUILDING) from None
+        job_id = await queue(conn, source)
+        assert source is not None  # else it was refused
+        return source.id, job_id
 
 
 def _printable(text: str) -> str:

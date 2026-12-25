@@ -370,6 +370,13 @@ async def test_a_locked_state_needs_a_transaction_and_reads_after_the_lock(
         assert await waits == si.IdentityState(True, 1, 0)
 
 
+async def test_is_enabled_is_no_for_whoever_is_not_there(aconn: AConn) -> None:
+    await si.upsert(aconn, "on")
+    await si.upsert(aconn, "off", enabled=False)
+    found = [await si.is_enabled(aconn, name) for name in ("on", "off", "gone", "ON", "")]
+    assert found == [True, False, False, False, False]
+
+
 async def test_set_enabled_changes_the_flag_alone(aconn: AConn) -> None:
     name = fresh_name()
     assert await si.set_enabled(aconn, name, True) is False

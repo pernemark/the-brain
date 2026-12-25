@@ -11,7 +11,8 @@
 5. open the ``Database``;
 6. build the content store and the ``Env``;
 7. ``await job_handlers(env, resources)`` (``brain.worker.registry``) and check the registrations;
-8. ``await engine.serve(env, stop_event, extra=handlers)``;
+8. ``await engine.serve(env, stop_event, extra=handlers)``, and beside it one task that carries out
+   the requests of an operator (``brain.worker.request_steps``);
 9. on return or on any exception, close the one ``AsyncExitStack`` that owns the database and every
    resource the registrations put on it, in reverse order.
 
@@ -19,7 +20,10 @@ A failure in steps 2, 3, 4 or 7, or an ``InvalidRegistration`` from ``serve``, s
 before any job is leased, as :class:`StartupRefused` with a fixed code and message. The original
 exception is neither its cause nor its context: it is raised outside the ``except`` block, and only
 its type name is logged, at ``DEBUG`` (a CA bundle's path, content or ``ssl`` error text never
-leaves). This module adds no task of its own beside ``serve`` (criterion 7).
+leaves).
+
+That task is the only one beside ``serve`` (criterion 7, amended by M13-21). It uses none of the
+engine's connections, and its end never ends the worker. It ends a few seconds after the stop event.
 """
 
 from __future__ import annotations
@@ -27,8 +31,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Awaitable, Callable, Iterable
-from typing import NoReturn
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
+from typing import Any, NoReturn
 
 from brain.config import Settings
 from brain.core import connector_api, db, engine, fetch_transport, job_types
@@ -39,7 +43,7 @@ from brain.core.engine_env import Env
 from brain.core.engine_errors import PoolTooSmall
 from brain.core.job_registry import InvalidRegistration, JobHandler
 from brain.core.s3_content_store import S3ContentStore
-from brain.worker import registry
+from brain.worker import registry, request_steps
 from brain.worker.connectors import CONNECTORS
 
 logger = logging.getLogger(__name__)
@@ -47,6 +51,7 @@ logger = logging.getLogger(__name__)
 Entries = Iterable[tuple[str, connector_api.ConnectorFactory]]
 JobHandlers = Callable[[Env, contextlib.AsyncExitStack], Awaitable[tuple[JobHandler, ...]]]
 StoreFactory = Callable[[Settings, ConnectionProvider], ContentStore]
+CarryRequests = Callable[[Settings, asyncio.Event], Coroutine[Any, Any, None]]
 
 POOL_TOO_SMALL = "pool_too_small"
 FETCH_CA_FILE = "fetch_ca_file"
@@ -144,6 +149,7 @@ async def run(
     connectors: Entries = CONNECTORS,
     job_handlers: JobHandlers = registry.job_handlers,
     store_factory: StoreFactory = S3ContentStore,
+    carry_requests: CarryRequests = request_steps.run,
 ) -> None:
     """Start the engine from ``settings`` and run it until ``stop_event`` is set (see above)."""
     core_log.configure(settings)
@@ -169,9 +175,13 @@ async def run(
             },
         )
         refused = False
+        requests = asyncio.create_task(carry_requests(settings, stop_event))
         try:
             await engine.serve(env, stop_event, extra=handlers)
         except InvalidRegistration:
             refused = True
+        finally:
+            stop_event.set()  # also when the engine ended by an error
+            await asyncio.wait({requests})
         if refused:
             _refuse(JOB_REGISTRATION, InvalidRegistration.__name__)

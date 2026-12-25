@@ -141,6 +141,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     # --- identities and credentials ---------------------------------------------------------------
     "service_identities": {
         **dict.fromkeys((API, CONSOLE, METRICS), _read("name", "enabled")),
+        WORKER: _read("name", "enabled"),  # whether the one for whom it does something still may
         OPERATOR: {**_on(SELECT, INSERT), UPDATE: ("enabled",)},
     },
     "service_identity_principals": {
@@ -193,7 +194,17 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         ),
         PURGE: _on(SELECT, INSERT, UPDATE),
     },
-    "operator_requests": {},  # no process uses it yet: M13-29 gives the first rights
+    "operator_requests": {
+        # It carries them out: never who confirmed one, nor a new one.
+        WORKER: {
+            **_on(SELECT),
+            UPDATE: (
+                *("state", "started_at", "lease_until", "finished_at", "result", "failed_code"),
+            ),
+        },
+        # To empty a queue that a restore brought back.
+        OPERATOR: {**_read("state"), UPDATE: ("state", "started_at", "lease_until")},
+    },
     # --- content and what is made of it -----------------------------------------------------------
     "content_objects": {
         API: _read("content_hash", "size"),

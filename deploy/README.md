@@ -238,7 +238,9 @@ off, for example the purge during a legal hold, set `suspend: true` in your over
 `SELECT name FROM sources WHERE unconfirmed AND removed_at IS NULL;`), and confirm or remove each: an older version does not know the mark
 and switches them on without a word.
 
-**A restore of the database** has more steps than these, because what people have decided since the backup is lost with it. They are in
+## After a restore of the database
+
+It has more steps than an upgrade, because what people have decided since the backup is lost with it. They are in
 `docs/developer-commands.md`, "After a restore", in the order in which they have to be done; do not leave one out. **`pg_dump` and every SQL
 of that list (steps 2, 3, 4, 5 and 7) run with your own client, as the owner of the tables:** the image has neither, and the operator pod has
 the operator's database user, which may not do all of it. The rest is done here with:
@@ -249,8 +251,9 @@ the operator's database user, which may not do all of it. The rest is done here 
 - step 3, the migrations and the rights of the database's roles: delete the job `migrate`, then the phases `setup` and `migrate` as above, which
   apply both. `database_roles check` runs in a pod made from that job ("Commands a person runs"). **Not the phase `processes`:** it starts the
   API and the MCP server with the others;
-- step 4, **every source is switched off**, by the SQL of that step. `operator_identity disable operator-mcp`, if there is one, in the operator
-  pod;
+- step 4, **every source is switched off and every request is taken out of the queue**, by the two SQL statements of that step. Without the
+  second the console and the worker carry out by themselves what the backup still has as queued. `operator_identity disable operator-mcp`, if
+  there is one, in the operator pod;
 - step 5: first the identities, in the operator pod, before the console starts. Look with `operator_identity show` at every name in
   `BRAIN_OPERATOR_IDENTITIES`, the console's own `operator` too: an older backup brings back one that was disabled since, and with it whoever
   had its token. Disable it again; `operator-mcp` stays disabled. Then `kubectl scale -n brain deployment/console --replicas=1`, and every
@@ -594,21 +597,21 @@ is not counted by its Deployment, and keeps its pool until it has ended):
 |---|---|---|---|
 | `api` | 4 (two new, and two old ones of which one or both are ending) | 10, and 1 for each `/readyz` that runs | 44 |
 | `mcp` | 4, as `api` | 10, and 1 for each `/readyz` that runs | 44 |
-| `worker` | 1 (`Recreate`) | 10 | 10 |
+| `worker` | 1 (`Recreate`) | 10, and 4 beside its pool while it carries out a request of an operator (3 for a check or rebuild of the index, 1 that says it is still at work) | 14 |
 | `console` | 1 (`Recreate`) | 10 | 10 |
 | `metrics` | 2 (one replica and one more) | 10 | 20 |
 | `purge` | 1 | 2 | 2 |
 | `content-check` | 1 | 1 | 1 |
-| **Together** | | | **131** |
+| **Together** | | | **135** |
 
 `max_connections` of PostgreSQL is 100 by default, and 3 of those are kept for superusers: **set it to 150 or more**. Or lower
-`BRAIN_DATABASE_POOL_MAX` for both servers, in the ConfigMap `brain-api`: `"5"` brings the figure to 91, which leaves room for
+`BRAIN_DATABASE_POOL_MAX` for both servers, in the ConfigMap `brain-api`: `"5"` brings the figure to 95, which leaves room for
 the operator pod's ordinary commands but not for `rebuild_index`, and lets 2 searches run at once in each pod; `"4"` brings it
-to 83. The figure does not hold the migration (1, while the worker is stopped), the operator pod (1 or 2 for most commands, up to
+to 87. The figure does not hold the migration (1, while the worker is stopped), the operator pod (1 or 2 for most commands, up to
 10 for `rebuild_index`), your own clients, or more `/readyz` calls at once than the kubelet's one, which the ingress has to
 keep away. It is counted from the code, not measured.
 
-Without an update the base opens at most 77 (two pods of each server, one of `metrics`), which fits in the default. Over the
+Without an update the base opens at most 81 (two pods of each server, one of `metrics`), which fits in the default. Over the
 limit PostgreSQL refuses the new connection: that run, job step or readiness check gets an error until connections are free,
 and no stored content should be lost (expected from the code, not tried).
 

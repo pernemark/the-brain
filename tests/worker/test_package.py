@@ -23,6 +23,7 @@ FILES = (
     "rebuild_index.py",
     "command_output.py",
     "reindex.py",
+    "request_steps.py",
     "onboard.py",
     "console.py",
 )
@@ -123,12 +124,14 @@ def test_only_the_worker_and_evaluation_import_the_worker_or_a_connector_module(
     assert found == []
 
 
-def test_composition_runs_serve_and_starts_no_task_of_its_own() -> None:
-    """Criterion 7: no second long-running task beside ``engine.serve``."""
+def test_composition_runs_serve_and_one_task_beside_it() -> None:
+    """Criterion 7 of M04-12, amended by M13-21: the requests of an operator, and no other task."""
     source = (WORKER / "composition.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
-    calls = {ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
-    assert "engine.serve" in calls
-    assert not {"asyncio.create_task", "asyncio.gather", "asyncio.TaskGroup"} & calls
-    assert "create_task" not in source
+    calls = [ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    assert any(call.startswith("engine.serve(") for call in calls)
+    started = [call for call in calls if "create_task" in call]
+    assert started == ["asyncio.create_task(carry_requests(settings, stop_event))"]
+    assert source.count("create_task") == 1
+    assert "asyncio.gather" not in source
     assert "TaskGroup" not in source

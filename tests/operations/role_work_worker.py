@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 
+from brain.core import operator_request_loop, service_identities
 from brain.core.catalog import secret_bindings, sources
 from brain.core.connector_api import FetchedItem, ItemRef, ItemTooLarge, Source
 from brain.core.s3_content_store import S3ContentStore
@@ -26,6 +27,8 @@ from brain.testing import services
 from brain.testing.embeddings_stand_in import EmbeddingsStandIn
 from brain.testing.fake_connector import FakeBackend
 from brain.worker import composition
+from tests.core.operator_request_support import ASKER, PERSON, put
+from tests.core.operator_request_support import source as source_of_requests
 from tests.operations.onboard_support import DeskConnector
 from tests.operations.purge_support import DIMENSION, bucket_of_its_own, rows_of
 from tests.operations.role_work import Place, Work, object_store
@@ -189,6 +192,33 @@ class Running:
         async with await psycopg.AsyncConnection.connect(self.place.url, autocommit=True) as conn:
             await reindex_job.request(conn, source)
         await self.idle("reindex")
+        await self.requested(source)
+
+    async def requested(self, source: UUID) -> None:
+        """What an operator asks of the worker (M13-21): each action, and one that is refused."""
+        async with await psycopg.AsyncConnection.connect(self.place.url, autocommit=True) as conn:
+            for name in (ASKER, PERSON):
+                await service_identities.upsert(conn, name)
+            off = await source_of_requests(conn)
+            await conn.execute("UPDATE sources SET enabled = false WHERE id = %s", (off,))
+            about: dict[str, Any] = {"performer": "worker", "needs_person": False}
+            reindex = {"steps": [{"action": "reindex"}], "settings_digest": None, **about}
+            rebuild = {"action": "rebuild_index", "lock_wait_seconds": 60, "grace_seconds": 0}
+            wanted = {
+                await put(conn, "queued", source_id=source, **reindex): None,
+                await put(conn, "queued", source_id=off, **reindex): "source_off",
+                await put(conn, "queued", steps=[rebuild], **{**about, "needs_person": True}): None,
+                await put(conn, "queued", steps=[{"action": "check_index"}], **about): None,
+            }
+        async with asyncio.timeout(BOUND):
+            found: dict[int, str | None] = {}
+            while found.keys() != wanted.keys():
+                await asyncio.sleep(0.1)
+                ended = "SELECT number, failed_code FROM operator_requests WHERE number = ANY(%s) "
+                rows = await self.rows(f"{ended} AND finished_at IS NOT NULL", list(wanted))
+                found = {row[0]: row[1] for row in rows}
+        assert found == wanted
+        await self.idle()
 
     async def left(self, source: UUID, code: UUID, lost: UUID) -> None:
         """The state as it is after a run with the owner's rights."""
@@ -218,6 +248,17 @@ class Running:
 
 
 @contextmanager
+def requests_looked_for_often() -> Iterator[None]:
+    """The loop rests for half a minute when it finds none."""
+    before = operator_request_loop.EVERY_SECONDS
+    operator_request_loop.EVERY_SECONDS = 0.2  # type: ignore[misc]
+    try:
+        yield
+    finally:
+        operator_request_loop.EVERY_SECONDS = before  # type: ignore[misc]
+
+
+@contextmanager
 def parts_for_every_result() -> Iterator[None]:
     before = parts_calc.PARTS_FROM_BYTES
     parts_calc.PARTS_FROM_BYTES = 0
@@ -230,10 +271,11 @@ def parts_for_every_result() -> Iterator[None]:
 @asynccontextmanager
 async def worker_work(place: Place) -> AsyncIterator[Work]:
     """Sync, reconcile, extract, link, infer, index, code index and reindex, of a source that has a
-    secret and of one with code; the scheduler and the maintenance."""
+    secret and of one with code; the scheduler, the maintenance and an operator's requests."""
     async with contextlib.AsyncExitStack() as stack:
         _, bucket = stack.enter_context(bucket_of_its_own())
         stack.enter_context(parts_for_every_result())  # so that the worker writes parts too
+        stack.enter_context(requests_looked_for_often())
         embeddings = stack.enter_context(EmbeddingsStandIn(DIMENSION))
         stack.enter_context(restored_logging())
         directory = place.tmp / "worker"
