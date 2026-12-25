@@ -163,7 +163,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M12-77 (rule (c): what a robots.txt can cost the worker) was added flagged the same day.
 # M12-84 and M12-85 (rule (a): the decisions a restored database has lost, and who may read) likewise;
 # M12-81 (rule (a): whether a deleted item that is listed again comes back) was added flagged on 2026-12-25;
-# M12-82, M08-27 and M10-16 are not flagged.
+# M12-82, M12-83, M08-27 and M10-16 are not flagged.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).
