@@ -13,7 +13,8 @@ store is configured, and ``brain.testing.fake_git.local_mirrors`` in tests. Core
 - ``open(key)``: a :class:`~brain.core.git_reads.Mirror` (``head``, ``synced``, ``has_commit``,
   ``commit``, ``log``, ``tree``, ``changes``, ``blob``, ``read_path``), or None when there is no
   mirror.
-- ``remove(key)``: deletes the mirror and its lock, under the lock.
+- ``remove(key)``: deletes the mirror and its lock, under the lock. The files go in a thread, since
+  a large mirror takes minutes; a cancellation waits until the thread has ended.
 - ``keys()``: the keys of this source's mirrors, locks and temporaries (``Location.keys``).
 
 :func:`store_for_purge` gives core-side callers (purge, indexing) a store that can ``keys``,
@@ -25,9 +26,11 @@ a fresh fixed-text error with one log record (``git_context.guarded``).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 import os
+from collections.abc import Callable
 from pathlib import Path
 from uuid import UUID
 
@@ -37,7 +40,7 @@ from brain.core.connector_errors import InvalidValue, MirrorFailed
 from brain.core.fetch_client import Fetcher
 from brain.core.git_calls import RemoteSpec, Runner
 from brain.core.git_context import Context, checked_binary, guarded
-from brain.core.git_location import ca_bundle, remove_tree
+from brain.core.git_location import Location, ca_bundle, remove_tree
 from brain.core.git_process import ProcessRunner
 from brain.core.git_reads import Mirror
 from brain.core.git_ref_policy import check_branches, check_key
@@ -143,11 +146,33 @@ async def _keys(context: Context) -> tuple[str, ...]:
 async def _remove(context: Context, key: str) -> None:
     location = context.location
     async with location.lock(key, context.lock_timeout):
-        location.clean(key)
-        if location.exists(key):
-            remove_tree(location.mirror(key))
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(location.lock_path(key))
+        await _to_its_end(lambda: _delete(location, key))
+
+
+def _delete(location: Location, key: str) -> None:
+    location.clean(key)
+    if location.exists(key):
+        remove_tree(location.mirror(key))
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(location.lock_path(key))
+
+
+async def _to_its_end(work: Callable[[], None]) -> None:
+    """``work`` in a thread. Whoever is cancelled meanwhile, however often, goes on only when the
+    thread has ended: what the caller holds is not free while files still go."""
+    # A plain future, not a task: a loop that shuts down cancels its tasks, and this must not end.
+    running = asyncio.get_running_loop().run_in_executor(None, work)
+    cancelled: asyncio.CancelledError | None = None
+    while not running.done():
+        try:
+            await asyncio.wait({running})  # cancelling this wait leaves `running` alone
+        except asyncio.CancelledError as error:
+            cancelled = error
+    failure = running.exception()  # retrieved also when the caller gets the cancellation
+    if cancelled is not None:
+        raise cancelled
+    if failure is not None:
+        raise failure
 
 
 def no_mirrors(source_id: UUID | None = None) -> MirrorStore:
