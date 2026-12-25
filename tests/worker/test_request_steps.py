@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -466,6 +467,29 @@ async def test_a_stop_while_the_pool_closes_leaves_no_connection(
     async with asyncio.timeout(10):  # the server ends a session a moment after its client
         while await site.world.rows(open_ones) != [(0,)]:
             await asyncio.sleep(0.02)
+
+
+async def test_a_closing_that_fails_after_a_stop_is_not_logged_with_its_text(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    begun, go = asyncio.Event(), asyncio.Event()
+
+    async def fails(self: db.Database) -> None:
+        begun.set()
+        await go.wait()
+        raise RuntimeError(CANARY)
+
+    monkeypatch.setattr(db.Database, "close", fails)
+    task = asyncio.create_task(rebuild_index._close(db.Database.__new__(db.Database)))
+    await begun.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    go.set()
+    await asyncio.wait({task})
+    assert task.cancelled()
+    del task
+    gc.collect()  # what nobody looked at is logged when it is collected
+    assert CANARY not in caplog.text
 
 
 async def test_a_loop_that_does_not_end_is_left_behind(

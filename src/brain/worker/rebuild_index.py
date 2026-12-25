@@ -134,6 +134,8 @@ async def _close(database: db.Database) -> None:
         await asyncio.shield(closing)
     except asyncio.CancelledError:
         await asyncio.wait({closing})
+        if not closing.cancelled():
+            closing.exception()  # looked at, so that the event loop does not log it with its text
         raise
 
 
