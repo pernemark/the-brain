@@ -926,6 +926,36 @@ not its snapshot (made before the indexer set it) is not searched until the next
 search that Zoekt could not finish in 10 s is an error of `search_code`, never a partial answer; the combined search then gives the
 documents alone and says that something may be missing (M08-23, "Search over HTTP").
 
+**The indexer's memory, disk and time (M08-30).** It builds one shard at a time, of 50 MB of text at most. For ordinary text the
+tool needs up to about 740 MiB, also for an archive of 1 GB; the container's limit is 1024 MiB. Text with very many different
+trigrams (large amounts in Chinese characters, for instance) can need more: that archive is not taken, and an operator can raise the
+memory limit of the indexer (`mem_limit` of `zoekt-indexer` in Compose, the limit of the container `indexer` of the deployment
+`zoekt` on Kubernetes) and wait for the source's next `code_index` job. The index takes about three times the text of the files, and
+once more for the repository at work. The tool has 1800 s for one archive. Waiting requests are done one after another, so a large
+one holds up those behind it, a
+`.delete` among them: it waits up to 1800 s for each archive ahead of it. While the tool works, the indexer shows that it is alive (`/tmp/indexer-alive`) every second. A tool that
+has not ended at its 1800 s gets SIGTERM, and SIGKILL a minute later.
+
+**A tool that cannot be killed** (it waits for a volume that hangs) is waited for, and from a minute after the 1800 s the signs
+stop: the indexer is then unhealthy, and no request behind that one is done. On Kubernetes the liveness probe ends the container.
+Compose restarts nothing by itself: `docker compose ps` shows `zoekt-indexer` as `unhealthy`. Look at the volumes of the index and
+the spool; once they answer, run `docker compose restart zoekt-indexer` if the indexer has not gone on by itself. In both cases
+`docker compose logs zoekt-indexer` (the log of the container `indexer`) then tells what became of the archive: `status=killed`
+means it was dropped because the indexer was killed at it without a stop. A restart and the probe send SIGTERM first, at which the
+indexer removes its mark, and the archive is then begun again.
+
+| `index_failed <request> status=` | What happened |
+|---|---|
+| `137` | The tool was killed, mostly for memory; also a tool that did not end within a minute after its 1800 s |
+| `143` | The tool passed its 1800 s (with the image's `timeout`) |
+| `killed` | The indexer itself was killed while it worked on this archive; on Kubernetes look for restarts with `OOMKilled` |
+| `mark` | The indexer could not write `<index>/.at-work`, so the tool was not started |
+| another number | The tool's own exit code |
+| `staging`, `publish` | The script could not make the staging directory, or put the new shards in place (no shard at all included) |
+| `remove` | The script could not delete the shards for a `.delete` |
+
+The request is gone in each case; the source's next `code_index` job or purge writes it again if it is still needed.
+
 Without `BRAIN_ZOEKT_URL` the combined search still covers every item, because every file is also in the document index, and it
 does not mark its answer as incomplete. What is lost is a way to match: literal matching inside code, matching lines and their line
 anchors.
@@ -2410,11 +2440,17 @@ docker compose down -v                           # stop and delete the stack's d
   volume at `/data/spool`, each as a dot file renamed into place. `zoekt-indexer` runs `scripts/zoekt-indexer/indexer.sh /data/spool
   /data/index` in the pinned Zoekt image: every 2 s it deletes every entry that is a link, not a regular file or not a valid name,
   takes the newest request per name (on a tie a `.delete` beats a `.tar`), runs `zoekt-archive-index -incremental=false -disable_ctags
-  -name <name> -branch <snapshot> -commit <snapshot> -index /data/index/.staging <file>` (timeout 600 s, output discarded), renames
+  -parallelism 1 -shard_limit 50000000 -name <name> -branch <snapshot> -commit <snapshot> -index /data/index/.staging <file>` (timeout
+  1800 s, SIGKILL a minute later; output discarded), renames
   the new shards into `/data/index` and then deletes every other `<name>_v*` file there (M08-14); a `.delete` deletes every
   `<name>_v*` file. Then it deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
   with a validated name. When it starts, before the first pass, it removes `/data/index/.staging`, where an indexer that was killed
   at work leaves a half-made shard; it does so only when the index is a directory and no link, and exits 1 when it cannot (M12-78).
+  It touches `/tmp/indexer-alive`, which the healthcheck and the probes read, after every request and pass, and every second while the
+  tool works, up to a minute past its timeout. While the tool works `/data/index/.at-work` names its request: an indexer that starts, finds the spool in order and
+  finds there the name of an archive that still waits was killed at it, drops that one request (`status=killed`) and exits 1 if it
+  cannot remove the mark. At SIGTERM it ends the tool (with SIGKILL after five seconds), removes the mark and exits 143; the request stays. A path argument that ends
+  in `/`, `/.` or `/..` is a usage error, since a link behind such an ending would be followed (M08-30).
   Before every pass it checks the spool (a directory, not a link, writable, no sticky bit, nothing for
   others) and exits 1 otherwise. `spool-init` (one-shot, root with no capability) runs `indexer.sh --init /data/spool`: `chmod 2770`,
   then it requires owner 0, group 0, mode 2770, else exits 1, and neither the worker nor the indexer starts. The indexer runs as the
