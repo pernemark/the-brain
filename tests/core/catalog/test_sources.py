@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from brain.core.catalog import sources
+from brain.core.catalog import source_config_policy, sources
 from brain.core.catalog.errors import InvalidInput, SourceConflict
 from brain.core.catalog.source_removal import remove
 from tests.core.catalog.conftest import AConn
@@ -151,7 +151,7 @@ WIDENED_REFUSALS = [
 @pytest.mark.parametrize("config", WIDENED_REFUSALS)
 def test_widened_secret_keys_are_refused_before_any_write(config: dict[str, Any]) -> None:
     with pytest.raises(InvalidInput) as info:
-        sources._check_config(config)
+        source_config_policy.check_config(config)
     assert "sentinel" not in str(info.value)
 
 
