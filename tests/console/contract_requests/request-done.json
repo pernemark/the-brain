@@ -1,0 +1,67 @@
+{
+  "request": "GET api/requests/{number}",
+  "status": 200,
+  "body": {
+    "now": "2026-12-24T09:12:00Z",
+    "request": {
+      "number": 42,
+      "state": "done",
+      "channel": "mcp",
+      "asked_by": "operator-mcp",
+      "asked_at": "2026-12-24T09:00:00Z",
+      "expires_at": null,
+      "needs_person": true,
+      "decided_by": "operator",
+      "decided_at": "2026-12-24T09:10:00Z",
+      "started_at": "2026-12-24T09:10:00Z",
+      "finished_at": "2026-12-24T09:10:09Z",
+      "source": {
+        "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c21",
+        "name": "team-wiki",
+        "connector_type": "confluence",
+        "state": "on"
+      },
+      "actions": ["credentials", "approve", "test", "enable"],
+      "failed_code": null,
+      "steps": [
+        {"action": "credentials", "fields": ["token"]},
+        {"action": "approve", "references": ["console:token"]},
+        {"action": "test", "sample": 5, "timeout_seconds": 120},
+        {"action": "enable"}
+      ],
+      "settings_digest": "c53e8b8fb38548e3fd084be06b917de20d41e31f5c284ac509dd23296770bb45",
+      "confirmable": false,
+      "why_not": "state",
+      "credentials": [],
+      "source_detail": null,
+      "proposed": null,
+      "result": {
+        "steps": [
+          {"action": "credentials", "outcome": "done", "code": null, "report": null},
+          {"action": "approve", "outcome": "done", "code": null, "report": null},
+          {
+            "action": "test",
+            "outcome": "done",
+            "code": null,
+            "report": {
+              "passed": true,
+              "failed_call": null,
+              "failed_code": null,
+              "collections": 1,
+              "items": {"available": 40, "skipped": 2},
+              "refused": {},
+              "changes": {"added": 40},
+              "complete": true,
+              "next_checkpoint": true,
+              "sampled": 5,
+              "outcomes": {"evidence": 5},
+              "fetched_bytes": 48213
+            }
+          },
+          {"action": "enable", "outcome": "done", "code": null, "report": null}
+        ]
+      }
+    },
+    "message": "Request 42 is done."
+  }
+}
