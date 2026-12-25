@@ -260,8 +260,8 @@ async def test_a_store_that_does_not_answer(
     """No mistake of the platform. Every other error stays one, and says its class alone."""
     await torn(bench)
     before = await bench.snapshot()
-    async with site.loop(content_store_endpoint="http://127.0.0.1:1"):  # nobody listens there
-        found = await site.ended(await site.ask(step))
+    nobody = "http://127.0.0.1:1"
+    (found,) = await site.carried(await site.ask(step), content_store_endpoint=nobody)
     outcome = ("unknown", "unavailable", None)
     assert (found.failed_code, report(found)) == ("unavailable", outcome)
     assert await bench.snapshot() == before

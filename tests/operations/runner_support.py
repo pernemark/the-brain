@@ -148,7 +148,7 @@ class Site:
             yield stop
         finally:
             stop.set()
-            assert await asyncio.wait_for(task, 2 * BOUND)
+            assert await asyncio.wait_for(task, 2 * BOUND), "work was left behind at the stop"
             assert crashes == []
 
     async def gone(self) -> None:

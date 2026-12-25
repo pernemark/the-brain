@@ -611,7 +611,7 @@ async def test_a_long_deletion_costs_no_lease(
         )
         return until_then
 
-    async with site.loop():
+    async with site.loop(), removal.let_go_at_the_end():
         assert await asyncio.to_thread(removal.reached.wait, BOUND)
         assert threading.main_thread() not in removal.threads
         for _ in range(3):  # each time to the last second of the lease
@@ -641,7 +641,7 @@ async def test_a_stop_waits_for_the_deletion_of_a_mirror(
     await world.expire()
     await site.counted()
     number = await site.ask(PURGE)
-    async with site.loop() as stop:
+    async with site.loop() as stop, removal.let_go_at_the_end():
         assert await asyncio.to_thread(removal.reached.wait, BOUND)
         stop.set()
         for _ in range(50):

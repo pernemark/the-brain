@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
+from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import UUID
 
@@ -34,6 +36,14 @@ class HeldRemoval:
         if self.error is not None:
             raise self.error
         remove_tree(path)
+
+    @contextlib.asynccontextmanager
+    async def let_go_at_the_end(self) -> AsyncIterator[None]:
+        """Also when the test goes wrong: else whoever waits for the thread waits with it."""
+        try:
+            yield
+        finally:
+            self.go.set()
 
 
 def mirror_of(root: Path, source: UUID, key: str) -> Path:

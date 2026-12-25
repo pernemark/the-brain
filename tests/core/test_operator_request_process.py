@@ -128,6 +128,7 @@ async def test_the_last_request_that_was_done_before_a_time(requests_conn: AConn
     await ended("done", 40, COUNT)  # it ended before the one above, whatever its number
     await ended("failed", 20, COUNT)
     await ended("done", 10, CHECK)
+    await ended("done", 5, COUNT, CHECK)  # its first report is not all that it says
     await put(conn, "queued", steps=[COUNT], performer="runner", needs_person=False)
     assert [await last(ago) for ago in (0, 29)] == [second, second]
     assert await last(30) != second  # one that ended at that very time does not count
