@@ -231,6 +231,7 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `... unbind NAME` | `unapprove_source` | D | M13-17 |
 | `... dry-run NAME --sample --timeout` | `test_source`; `set_up_source`, step `test`; with both options | D; P | M13-29; M13-18 |
 | `... enable NAME` | `set_up_source`, step `enable` | P | M13-18 |
+| `... disable NAME` | `disable_source` | D | M13-35 |
 | `brain.operations.gaps [SOURCE] --only-gaps --timeout-seconds` | `list_gaps` | R | M13-20 |
 | `brain.operations.retire list SOURCE --after --limit` | `list_collections` | R | M13-20 |
 | `... show SOURCE COLLECTION` | `get_collection` | R | M13-20 |
@@ -433,8 +434,10 @@ In the order in which they give the owner something.
 | M13-31 | #704 | console: the page shows such settings, with the address, before it uses them (split out of M13-28) | yes | M13-28 |
 | M13-32 | #705 | console: the contract of the requests as examples and a check, for M13-19 and M13-29 | - | M13-16 |
 | M13-17 | #630 | operations: the six tools that write at once, what a client may change, the bounds of drafts, the limits, the records | yes | M13-28, M13-15, M13-20 |
+| M13-34 | #739 | operations: large bodies take turns before they are parsed, so that the page goes on beside a client that floods | yes | M13-17 |
+| M13-35 | #738 | worker: the command `onboard disable`, which switches a source off without the console | yes | M13-17 |
 | M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17, M13-21, M13-32 |
-| M13-18 | #631 | operations: a person confirms or rejects; `set_up_source` with its four steps; what the page is given. Its work file holds the contract | yes | M13-29 |
+| M13-18 | #631 | operations: a person confirms or rejects; `set_up_source` with its four steps; what the page is given. Its work file holds the contract | yes | M13-29, M13-34, M13-35 |
 | M13-19 | #632 | console: the page lists the requests and shows what one asks for, built against the exact JSON in the work file of M13-18, as M13-9 was before its API. It sends no write | yes | M13-31, M13-32 |
 | M13-30 | #668 | console: a person enters the credentials of a request and confirms or rejects it | yes | M13-19 |
 | M13-25 | #642 | operations: what else a person confirms: `edit_source`, `remove_source`, `retire_collection`, `reinstate_collection`, `change_operator`, with what the page shows for them | yes | M13-18, M13-30, M13-20 |

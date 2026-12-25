@@ -2620,6 +2620,26 @@ depends = ["M13-28", "M13-15", "M13-20"]
 security_critical = true
 title = "feat(operations): operator MCP tools that write without a confirmation"
 
+# Rule (c): the edge of the operator MCP endpoint, and how long the emergency stop at the page waits. The next
+# item of the lane after M13-17: what it repairs is on main.
+[[item]]
+key = "M13-34"
+issue = 739
+lane = "operations"
+depends = ["M13-17"]
+security_critical = true
+title = "fix(operations): large bodies to the operator MCP endpoint do not hold back the page"
+
+# Rule (a): a source that is off is hidden from every reader. The emergency stop beside the console, named by
+# work files and guides before it existed. M13-18 waits for it: its guide and the page tell a person to run it.
+[[item]]
+key = "M13-35"
+issue = 738
+lane = "worker"
+depends = ["M13-17"]
+security_critical = true
+title = "feat(worker): a command that switches a source off"
+
 # Rules (a) and (b). What needs a person is refused until M13-18. The contract is in docs/work/M13-18.md.
 [[item]]
 key = "M13-29"
@@ -2633,7 +2653,7 @@ title = "feat(operations): requests over MCP are asked for, listed, withdrawn an
 key = "M13-18"
 issue = 631
 lane = "operations"
-depends = ["M13-29"]
+depends = ["M13-29", "M13-34", "M13-35"]
 security_critical = true
 title = "feat(operations): a person confirms requests over MCP, and a source is set up with them"
 
