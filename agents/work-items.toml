@@ -1199,6 +1199,23 @@ lane = "search"
 depends = ["M08-23", "M08-26"]
 title = "test(search): what the snapshot atoms cost in Zoekt"
 
+# The largest part of a code search with a broad word. After M12-76 and M12-78, before M08-28.
+[[item]]
+key = "M08-29"
+issue = 701
+lane = "search"
+depends = ["M08-22", "M08-25", "M12-76", "M12-78"]
+title = "perf(search): step 1 asks Zoekt for no more file names than it keeps"
+
+# Rule (a): how the facts of a set are read. The rule itself does not change.
+[[item]]
+key = "M08-28"
+issue = 700
+lane = "search"
+depends = ["M08-26", "M08-29"]
+security_critical = true
+title = "perf(search): the choice of readable repositories moves fewer ids and paths through Python"
+
 # Rule (a): which repositories a search asks about. Early: before a source with very many files.
 [[item]]
 key = "M08-26"
