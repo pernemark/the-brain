@@ -17,11 +17,20 @@ MAX_BYTES: Final = 8 * 1024 * 1024
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Action:
-    """``index`` a document, ``update`` some of its fields, or ``delete`` it."""
+    """``index`` a document, ``update`` some of its fields, or ``delete`` it.
+
+    The index takes an ``index`` or a ``delete`` only when its ``version`` is higher than the
+    document's, so the late call of a holder that has lost its lock changes nothing
+    (``docs/work/M12-75.md`` decision 1). An ``update`` has none and adds one to the document's."""
 
     verb: Literal["index", "update", "delete"]
     doc_id: str
     body: dict[str, Any] | None = None
+    version: int | None = None
+
+    def __post_init__(self) -> None:
+        if (self.version is None) is not (self.verb == "update"):
+            raise ValueError("an index or a delete has a version, an update has none")
 
 
 def doc_id(asset_id: UUID, chunk: int) -> str:
@@ -34,7 +43,10 @@ def _line(value: object) -> bytes:
 
 
 def encode(index: str, action: Action) -> bytes:
-    head = _line({action.verb: {"_index": index, "_id": action.doc_id}})
+    meta: dict[str, object] = {"_index": index, "_id": action.doc_id}
+    if action.version is not None:
+        meta |= {"version": action.version, "version_type": "external"}
+    head = _line({action.verb: meta})
     if action.body is None:
         return head
     body = {"doc": action.body} if action.verb == "update" else action.body

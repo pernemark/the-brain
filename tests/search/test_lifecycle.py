@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
+from typing import Any
 from uuid import uuid4
 
 import pytest
 
 from brain.search import chunks_calc
+from brain.search.index_content import Content, asset_content
 from brain.testing.fake_embedder import FakeEmbedder
 from tests.search.support import Recording, World, bodies, lines
 
@@ -54,9 +57,37 @@ async def test_a_rewrite_leaves_no_old_chunk(world: World, monkeypatch: pytest.M
     await world.run(source)
     assert len(await world.of(asset)) == 3
     await world.add(source, "a", lines("four"), kind="changed")
-    await world.run(source)
+    transport = Recording()
+    await world.run(source, None, transport)
     assert bodies(await world.of(asset)) == ["four"]
     assert (await world.entries())[asset]["chunks"] == 1
+    assert transport.deleted() == [f"{asset}:1", f"{asset}:2"]  # by the write itself, not a sweep
+    assert not transport.swept()
+
+
+@pytest.mark.anyio
+async def test_an_item_that_goes_during_its_rewrite_leaves_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deleted after its content was read, before it is written."""
+    monkeypatch.setattr(chunks_calc, "CHUNK_CHARS", 5)
+    source = await world.source()
+    asset = await world.add(source, "a", lines("one", "two"))
+    await world.run(source)
+    await world.add(source, "a", lines("four"), kind="changed")
+
+    async def gone(*args: Any) -> Content:
+        content = await asset_content(*args)
+        await world.delete(source, "a")
+        return content
+
+    monkeypatch.setattr("brain.search.index_job.asset_content", gone)
+    transport = Recording()
+    await world.run(source, None, transport)
+    assert await world.of(asset) == []
+    assert await world.entries() == {}
+    assert transport.deleted() == [f"{asset}:0", f"{asset}:1"]  # by the write itself, not a sweep
+    assert not transport.swept()
 
 
 @pytest.mark.anyio
@@ -74,7 +105,7 @@ async def test_a_new_link_or_title_rewrites(world: World) -> None:
 
 
 @pytest.mark.anyio
-async def test_a_rerun_with_no_change_sends_two_reads(world: World) -> None:
+async def test_a_rerun_with_no_change_sends_two_reads_and_counts(world: World) -> None:
     source = await world.source()
     await world.add(source, "a")
     embedder = FakeEmbedder()
@@ -87,18 +118,22 @@ async def test_a_rerun_with_no_change_sends_two_reads(world: World) -> None:
     assert transport.requests == [
         f"GET /{world.alias}/_alias/{world.alias}",
         f"GET /{name}/_mapping",
+        *await world.counted(),
     ]
     assert (len(embedder.calls), len(world.store.gets)) == (calls, gets)
 
 
 @pytest.mark.anyio
 async def test_the_same_catalog_gives_the_same_bulk_bytes(world: World) -> None:
+    """But for the version, which each call has of its own (M12-75)."""
     source = await world.source()
     await world.add(source, "a")
     first, second = Recording(), Recording()
     await world.run(source, FakeEmbedder(8), first)
     await world.execute("DELETE FROM search_index_entries")
     await world.run(source, FakeEmbedder(8), second)
-    assert [b for b in first.bodies if b.startswith(b'{"index"')] == [
-        b for b in second.bodies if b.startswith(b'{"index"')
+    sent = [
+        [re.sub(rb'"version":\d+', b"", body) for body in bodies if body.startswith(b'{"index"')]
+        for bodies in (first.bodies, second.bodies)
     ]
+    assert sent[0] == sent[1] != []

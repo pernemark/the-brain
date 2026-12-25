@@ -39,7 +39,7 @@ WRITES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "CREATE", "DROP", "
 _WRITE = re.compile(r"\b(" + "|".join(WRITES) + r")\b", re.IGNORECASE)
 # The whole of each literal of the command that holds such a word: rights, never rows or objects.
 _RIGHTS = re.compile(
-    r"GRANT (USAGE ON SCHEMA|\{\}\{\} ON TABLE|EXECUTE ON FUNCTION) [{}.()TO ]*"
+    r"GRANT (USAGE ON (?:SCHEMA|SEQUENCE)|\{\}\{\} ON TABLE|EXECUTE ON FUNCTION) [{}.()TO ]*"
     r"|ALTER DEFAULT PRIVILEGES \{\} REVOKE ALL ON \{\} FROM \{\} CASCADE| with grant option"
 )
 
@@ -161,8 +161,22 @@ def test_the_policy_of_the_rights_reaches_no_database() -> None:
 @pytest.mark.parametrize("keyword", WRITES)
 def test_the_command_for_the_rights_changes_no_row(keyword: str) -> None:
     assert problems(f'Q = "{keyword} jobs SET state = 1"\n', RIGHTS_COMMAND)
-    granting = 'Q = "GRANT USAGE ON SCHEMA {} TO {}"\n'
-    assert problems(granting, RIGHTS_COMMAND) == []
-    assert problems(granting)
+    for on in ("SCHEMA {}", "SEQUENCE {}.{}"):
+        granting = f'Q = "GRANT USAGE ON {on} TO {{}}"\n'
+        assert problems(granting, RIGHTS_COMMAND) == []
+        assert problems(granting)
     for table in BARRED_TABLES:
-        assert problems(f'Q = "GRANT USAGE ON SCHEMA {table}"\n', RIGHTS_COMMAND)
+        for kind in ("SCHEMA", "SEQUENCE"):
+            assert problems(f'Q = "GRANT USAGE ON {kind} {table}"\n', RIGHTS_COMMAND)
+
+
+@pytest.mark.parametrize(
+    "right",
+    [
+        "UPDATE ON SEQUENCE {}.{} TO {}",  # it allows setval (M12-75)
+        "ALL ON SEQUENCE {}.{} TO {}",
+        "USAGE ON SEQUENCE {}.{} TO {} WITH GRANT OPTION",
+    ],
+)
+def test_the_command_gives_only_the_next_number_of_a_sequence(right: str) -> None:
+    assert problems(f'Q = "GRANT {right}"\n', RIGHTS_COMMAND)

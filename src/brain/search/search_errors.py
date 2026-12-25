@@ -21,6 +21,10 @@ class IndexRejected(SearchError):
     text = "the search index refused a request or gave an unusable answer"
 
 
+class IndexOvertaken(SearchError):
+    text = "a document was written by another call since; nothing is saved and the job is repeated"
+
+
 class IndexStale(SearchError):
     text = "the search index does not match this configuration and must be rebuilt"
 
