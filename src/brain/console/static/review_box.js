@@ -97,7 +97,7 @@ function targets(review) {
     }
   }
   const places = [...found.values()];
-  return places.length > 10 ? [`each of the ${places.length} addresses above`]
+  return places.length > 10 ? [`each of the ${places.length} addresses under 'Where the platform reads'`]
     : joined(places.map(placeOf));
 }
 
@@ -203,6 +203,10 @@ const USES = new Map([
     line("is-alarm", within(make("strong"), elsewhere(credential), ...targets(review), "."))]],
 ]);
 
+/** The words for one credential of a review, by its `use`; none for a use that is not known. */
+export const credentialWords = (each, review) =>
+  (isReview(review) && USES.get(each.use)?.(each, review)) || [];
+
 /** "Where the credentials go": one entry for each name in the settings. */
 export function credentialsPart(review) {
   const part = make("div", "stack-small");
@@ -210,8 +214,8 @@ export function credentialsPart(review) {
   if (review.credentials.length === 0) part.append(line("", "The settings name no credential."));
   const list = make("ul", "places");
   for (const each of review.credentials) {
-    const words = USES.get(each.use)?.(each, review) ?? [];
-    list.append(within(make("li", "place"), line("", "Credential: ", boxed(each.name)), ...words));
+    list.append(within(make("li", "place"), line("", "Credential: ", boxed(each.name)),
+      ...credentialWords(each, review)));
   }
   part.append(list);
   if (review.credentials_more > 0) {
@@ -226,9 +230,9 @@ export const needsHold = (review) =>
 
 // --- the settings --------------------------------------------------------------------------------
 
-/** All settings as JSON, whole, in a box with its own scroll bar. */
-export function settingsPart(settings) {
-  const text = settingsText(settings);
+/** All settings as JSON, whole, in a box with its own scroll bar. `written` makes the text. */
+export function settingsPart(settings, written = settingsText) {
+  const text = written(settings);
   const count = plural(text.split("\n").length, "line", "lines");
   const label = line("secondary", `As JSON, ${count}.`);
   const box = make("pre", "client-text settings-text", text);
@@ -244,9 +248,7 @@ function inexact(settings) {
   const open = [settings];
   while (open.length > 0) {
     const value = open.pop();
-    if (typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value)) {
-      return true;
-    }
+    if (typeof value === "number" && Math.abs(value) > Number.MAX_SAFE_INTEGER) return true;
     if (isRecord(value)) for (const part of Object.values(value)) open.push(part);
   }
   return false;

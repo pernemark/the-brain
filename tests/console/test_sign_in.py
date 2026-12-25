@@ -7,7 +7,7 @@ import json
 import pytest
 
 from tests.console.fake import FakeConsole
-from tests.console.operator import Operator
+from tests.console.operator import COUNT, Operator
 from tests.console.page import Page
 from tests.console.stub import TOKEN, Answer, Stub, refusal
 
@@ -225,7 +225,7 @@ def test_a_401_asks_again_over_the_view(operator: Operator, page: Page, stub: St
     operator.sign_in()
     assert not page.exists("dialog")
     # The click that was refused is not sent again.
-    assert stub.lines() == ["GET api/sources"]
+    assert sorted(stub.lines()) == [COUNT, "GET api/sources"]
     page.tick()
     page.wait("true")
     operator.flip("docs-site")

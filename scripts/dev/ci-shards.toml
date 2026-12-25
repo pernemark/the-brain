@@ -29,10 +29,13 @@
 # ghfree 460, pgfree 322 (`free`), exfree 336 (`doc`).
 # The room meant, by these medians of the file times: a shard that names directories takes new files
 # and holds at most 430 s (`oper` at most 400 s, since the next items bring tests there); one that
-# names files (`ghcyc`, `ghmore`, `office`, `purge`, `srcs`, `ghwork`, `misc`) at most 470 s; `pgfree`
-# at most 330 s (when it is over, the core's `test_git_*.py` go to a shard with services that has
-# room). The 330 s are room for new tests, not a limit of one run: there 530 s holds for every plain
-# shard, and 11 minutes for each plain job.
+# names files (`ghcyc`, `ghmore`, `office`, `purge`, `srcs`, `ghwork`, `misc`) at most 470 s; a plain
+# shard at most 530 s, and each plain job 11 minutes.
+#
+# M13-19: the tests of the console's page were 339 s in eight runs from 51781038851 to 51794353009,
+# and those of the requests came to them. So the core's Git tests (73 s) went from `pgfree` to
+# `extr` (318 s in the same runs), and two files of the page (115 s of the 563 s that `pgfree` took in
+# run 51806696498) to `page` and `conn`: M13-30 brings more.
 #
 # Shards without services (M12-83). A shard with `job = "<name>"` runs in the job `tests-<name>`,
 # which has no service containers and no stand-ins and sets no BRAIN_TEST_* variable; the job's
@@ -169,6 +172,7 @@ paths = [
   "tests/connectors/files",
   "tests/connectors/jira",
   "tests/connectors/web",
+  "tests/console/test_review_dialog.py",  # from `pgfree`, which had no room (M13-19)
 ]
 ignore = [
   # Three SMB files that `office` runs (M12-43).
@@ -250,6 +254,23 @@ paths = [
   "tests/core/test_removed_title.py",
   "tests/core/test_reconcile_unconfirmed.py",
   "tests/core/test_retired_hold.py",
+  # The core's Git tests, from `pgfree` (M13-19).
+  "tests/core/test_git_api.py",
+  "tests/core/test_git_bounds.py",
+  "tests/core/test_git_credentials.py",
+  "tests/core/test_git_errors_policy.py",
+  "tests/core/test_git_location.py",
+  "tests/core/test_git_object_policy.py",
+  "tests/core/test_git_pinned.py",
+  "tests/core/test_git_process.py",
+  "tests/core/test_git_reads.py",
+  "tests/core/test_git_records.py",
+  "tests/core/test_git_ref_policy.py",
+  "tests/core/test_git_settings.py",
+  "tests/core/test_git_source.py",
+  "tests/core/test_git_synced.py",
+  "tests/core/test_git_unrelated.py",
+  "tests/core/test_git_url_policy.py",
 ]
 ignore = [
   # `exfree` runs the Docling files (M12-83), `office` the one test of the extractor's file that
@@ -355,6 +376,7 @@ paths = [
   # What the worker carries out for an operator (M13-21): `github`, where they would land, had no room.
   "tests/worker/test_request_process.py",
   "tests/worker/test_request_steps.py",
+  "tests/console/test_review_words.py",  # from `pgfree`, which had no room (M13-19)
 ]
 ignore = [
   "tests/relationships/test_infer_pipeline.py",  # `ghmore` runs it (M12-65)
@@ -502,31 +524,18 @@ paths = [
   "tests/connectors/github/test_tree_listing.py",  # from `github`
 ]
 
-# The console's page tests, which drive a browser, and the core's Git tests. A new file of
-# tests/console lands here. It holds at most 330 s by the medians of its files: the items of M13
-# bring more tests to tests/console, and when it is over, the Git files go to a shard with services
-# that has room.
+# The console's page tests, which drive a browser. A new file of tests/console lands here. The items
+# of M13 bring more; when it is over 530 s by the medians of its files, a directory of it goes to a
+# shard with services that has room, as the core's Git tests did (M13-19).
 [[shard]]
 slug = "pgfree"
 job = "free"
 paths = [
   "tests/console",  # from `page`
-  "tests/core/test_git_api.py",  # from `extr`, as those below it but one
-  "tests/core/test_git_bounds.py",
-  "tests/core/test_git_credentials.py",
-  "tests/core/test_git_errors_policy.py",
-  "tests/core/test_git_location.py",
-  "tests/core/test_git_object_policy.py",
-  "tests/core/test_git_pinned.py",
-  "tests/core/test_git_process.py",
-  "tests/core/test_git_reads.py",
-  "tests/core/test_git_records.py",  # from `core`
-  "tests/core/test_git_ref_policy.py",
-  "tests/core/test_git_settings.py",
-  "tests/core/test_git_source.py",
-  "tests/core/test_git_synced.py",
-  "tests/core/test_git_unrelated.py",
-  "tests/core/test_git_url_policy.py",
+]
+ignore = [
+  "tests/console/test_review_dialog.py",  # `conn` runs it (M13-19)
+  "tests/console/test_review_words.py",  # `page` runs it (M13-19)
 ]
 
 # Docling without the one test that stores in the database and the bucket (`office` runs it), the

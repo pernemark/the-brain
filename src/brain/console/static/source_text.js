@@ -22,6 +22,7 @@ export const READY = new Set(["ready", "not_needed"]);
 export const credential = (state) => CREDENTIALS.get(state) ?? [text(state), "neutral"];
 /** What the operator must do about the credential, or "". */
 export const attention = (source) => ATTENTION.get(source.credential_state) ?? "";
+export const knownState = (state) => STATES.has(state);
 export const stateLabel = (state) => STATES.get(state) ?? text(state);
 
 /** The switch can be used: a source that is on can go off; one that is off or a draft can go on
