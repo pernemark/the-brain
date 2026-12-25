@@ -2,7 +2,8 @@
 criterion 6).
 
 ``python -m tests.worker.request_launcher before|after DIRECTORY``: a rebuild that comes to the
-barrier writes ``DIRECTORY/held`` and waits for good. The network guard is installed first.
+barrier writes ``DIRECTORY/held`` and waits for good. The loop has a minute at a stop, not five
+seconds, so that a slow database decides nothing. The network guard is installed first.
 Synthetic data only.
 """
 
@@ -14,7 +15,7 @@ from pathlib import Path
 from brain.config import Settings
 from brain.search.opensearch_client import OpenSearchClient
 from brain.testing import netguard
-from brain.worker import main, rebuild_index
+from brain.worker import main, rebuild_index, request_steps
 from tests.worker.request_support import Holding
 
 
@@ -25,6 +26,7 @@ def launch(where: str, directory: Path) -> int:
         return OpenSearchClient(settings, Holding(where, lambda: (directory / "held").touch()))
 
     setattr(rebuild_index, "OpenSearchClient", client)  # noqa: B010 (a name that it imports)
+    setattr(request_steps, "STOP_SECONDS", 60.0)  # noqa: B010 (it is Final)
     return main.main([])
 
 

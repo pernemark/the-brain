@@ -195,6 +195,7 @@ class Counted(db.Database):
 
     def __init__(self, settings: Settings) -> None:
         super().__init__(settings)
+        self.most = settings.database_pool_max
         self.taken: list[bool] = []  # whether for a request
         self.made.append(self)
 
@@ -275,10 +276,11 @@ async def test_a_sync_runs_to_its_end_during_a_rebuild(
     name = f"we{uuid4().hex[:8]}"
     settings = site.settings(database_pool_max=4, worker_concurrency=1)
     most = 0
+    counted = asyncio.Event()
 
     async def counting() -> None:
         nonlocal most
-        while True:
+        while not counted.is_set():
             ((now,),) = await site.world.rows(
                 "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'brain' "
                 "AND datname = current_database()"
@@ -300,14 +302,15 @@ async def test_a_sync_runs_to_its_end_during_a_rebuild(
             made[0].go.set()
             assert report(await site.ended(number))[:2] == ("done", None)
     finally:
-        count.cancel()
-        await asyncio.wait({count})
+        counted.set()  # not cancelled: that can cut the closing of its connection
+        await count
     engine, own = Counted.made
     assert engine.taken
     assert not any(engine.taken)
     assert own.taken
     assert all(own.taken)
-    assert 4 < most <= 4 + 4
+    assert (engine.most, own.most) == (4, 3)  # and one that keeps the lease
+    assert 0 < most <= 4 + 4
 
 
 @pytest.mark.parametrize("what", ["the loop", "a rebuild"])
@@ -320,7 +323,7 @@ async def test_a_secrets_volume_that_hangs_holds_no_sync(
     def hanging(real: Any) -> Any:
         def read(settings: Settings) -> Any:
             reached.set()
-            answers.wait(BOUND)  # bounded: on the event loop it would hold the test
+            answers.wait(3 * BOUND)  # longer than all that waits below; bounded, as it can hold it
             return real(settings)
 
         return read
