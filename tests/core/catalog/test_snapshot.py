@@ -45,11 +45,11 @@ class CountingConnection:
         return await self._conn.execute(query, params)
 
 
-async def test_the_snapshot_is_one_statement_and_holds_every_asset_of_the_source(
+async def test_the_snapshot_is_one_statement_and_holds_the_live_assets_of_the_source(
     aconn: AConn, source_id: UUID
 ) -> None:
     live = await add(aconn, source_id, "live")
-    gone = await add(aconn, source_id, "gone")
+    await add(aconn, source_id, "gone")
     await assets.apply_change(aconn, Change(source_id, "gone", "deleted", "k2"))
     await assets.apply_change(aconn, Change(source_id, "tomb", "deleted", "k1"))  # a tombstone
     failed = await failures.record_failed(
@@ -58,21 +58,27 @@ async def test_the_snapshot_is_one_statement_and_holds_every_asset_of_the_source
     spy = CountingConnection(aconn)
     state = await source_state(spy, source_id)  # type: ignore[arg-type]
     assert spy.statements == 1  # one statement: one snapshot
-    assert set(state) == {"live", "gone", "tomb", "bad"}
+    assert set(state) == {"live", "bad"}
     assert state["live"].id == live
     assert state["live"].live
     assert state["live"].changes == 1
     assert (state["live"].revision_status, state["live"].revision_source) == ("fetched", "r1")
     assert state["live"].last_change == "added"
-    assert state["gone"].id == gone
-    assert state["gone"].deleted_at is not None
-    assert state["gone"].changes == 2
-    assert state["gone"].last_change == "deleted"
-    assert state["tomb"].deleted_at is not None
-    assert state["tomb"].current_revision_id is None
-    assert state["tomb"].revision_status is None
     assert state["bad"].id == failed.asset_id
     assert (state["bad"].revision_status, state["bad"].last_change) == ("failed", "failed")
+
+
+async def test_the_lock_reads_a_deleted_asset_and_a_tombstone(
+    aconn: AConn, source_id: UUID
+) -> None:
+    asset_id = await add(aconn, source_id, "gone")
+    await assets.apply_change(aconn, Change(source_id, "gone", "deleted", "k2"))
+    await assets.apply_change(aconn, Change(source_id, "tomb", "deleted", "k1"))
+    gone, tomb = [await lock_asset(aconn, source_id, name) for name in ("gone", "tomb")]
+    assert gone is not None
+    assert (gone.id, gone.live, gone.changes, gone.last_change) == (asset_id, False, 2, "deleted")
+    assert tomb is not None
+    assert (tomb.live, tomb.current_revision_id, tomb.revision_status) == (False, None, None)
 
 
 async def test_the_snapshot_holds_only_the_sources_own_assets(
