@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -60,7 +61,11 @@ async def test_nothing_of_a_restored_queue_is_carried_out(requests_conn: AConn, 
 
 async def test_the_rebuilds_to_wait_for_before_an_index_is_deleted(requests_conn: AConn) -> None:
     conn = requests_conn
-    rebuild = {"performer": "worker", "steps": [{"action": "rebuild_index"}], "source_id": None}
+    rebuild: dict[str, Any] = {
+        "performer": "worker",
+        "steps": [{"action": "rebuild_index"}],
+        "source_id": None,
+    }
     made = {state: await put(conn, state, **rebuild) for state in STORED}
     lost, ended = [await put(conn, "running", **rebuild) for _ in range(2)]
     long_ago = "now() - interval '11 minutes'"
