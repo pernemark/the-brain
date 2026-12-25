@@ -16,6 +16,7 @@ from typing import Any, Final
 
 from brain.config import Settings
 from brain.core.content_ledger import ConnectionProvider
+from brain.core.secret_ahead import SecretThreads
 from brain.operations import dry_run as dry
 from brain.operations import onboard, onboard_definition
 from brain.operations.onboard_calc import CURRENT, Reference
@@ -36,6 +37,7 @@ class Context:
     settings: Settings
     connect: ConnectionProvider
     types: Collection[str]
+    secret_threads: SecretThreads = field(default_factory=SecretThreads)
 
     def __repr__(self) -> str:
         return "<Context>"
@@ -125,7 +127,12 @@ async def unbind(context: Context, name: str) -> Result:
 
 async def dry_run(context: Context, name: str, sample: int, timeout_seconds: int) -> Result:
     report = await dry.dry_run(
-        context.connect, context.settings, name, sample=sample, timeout_seconds=timeout_seconds
+        context.connect,
+        context.settings,
+        name,
+        sample=sample,
+        timeout_seconds=timeout_seconds,
+        threads=context.secret_threads,
     )
     return Result(report.as_dict(), report.passed)
 

@@ -74,9 +74,10 @@ logger = logging.getLogger(__name__)
 
 async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
     source_id = job_source(job)
-    loaded = await engine_source.load_source(env, source_id)
-    if loaded is None:
+    opened = await engine_source.for_job(env, source_id)  # before the run is opened
+    if opened is None:
         return
+    loaded, source = opened
     async with env.connect() as conn:
         kind = "incremental" if await checkpoints.peek(conn, source_id) else "backfill"
         run_id = await runs.start(
@@ -91,7 +92,7 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
     ctx = Context(
         source_id,
         engine_source.connector_for(loaded.row),
-        engine_source.source_for(loaded, env.settings),
+        source,
         env.store,
         env.clock,
         Counts(),

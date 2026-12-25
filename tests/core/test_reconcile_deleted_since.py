@@ -1,7 +1,7 @@
 """A deletion that is newer than the snapshot of a reconcile wins (``docs/work/M12-81.md``
 criterion 3).
 
-The snapshot holds no deleted item, only the number of the source's last change. So each case here
+The snapshot holds no deleted item, only the source's last change. So each case here
 is one where the item that the reconcile found listed, fetched and read is changed by another
 connection before it is written: it ends as the other one left it, and is counted
 ``skipped_concurrent``. Real PostgreSQL, the fake connector and store. Synthetic data only.
@@ -13,10 +13,11 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 
-from brain.core.catalog import checkpoints, purge, snapshot
+from brain.core.catalog import assets, checkpoints, purge, snapshot
 from brain.core.connector_api import Change, ChangeBatch, Checkpoint, DiscoveredItem, ItemRef
 from brain.core.item_reads import Read, fetch_item
 from brain.core.reconcile_write import Unit, Writer, write_unit
@@ -80,14 +81,15 @@ async def counts(rig: Rig) -> dict[str, Any]:
     return found
 
 
-async def purged(rig: Rig) -> None:
-    """The real purge of the deleted ``x``, a month later."""
+async def purged(rig: Rig, item: str = "x") -> None:
+    """The real purge of the deleted ``item``, a month later."""
     async with rig.pool.connection() as conn:
         now: datetime = await rig.one("SELECT now()")
         at = now + timedelta(days=30)
         [source] = await purge.list_sources(conn, at)
         async with conn.transaction():
-            due = await purge.due_page(conn, source.id, at, None, 10)
+            page = await purge.due_page(conn, source.id, at, None, 10)
+            due = [each for each in page if each == (await rig.asset(item))[0]]
             await purge.hold(conn, source, due, now)
             found = await purge.still_due(conn, due, at)
             assert len(found) == 1
@@ -241,6 +243,73 @@ async def test_a_writer_without_the_number_leaves_every_deleted_item(rig: Rig, k
         assert writer.counts.as_dict() == {"restored": 1, "fetched": 1}
     else:
         assert writer.counts.as_dict() == {"skipped_concurrent": 1}
+
+
+# --- a database that goes back while a reconcile runs (docs/work/M12-66.md, amendment) -----------
+
+
+async def spare(rig: Rig, *kinds: str) -> None:
+    """Changes of ``y``, which the source does not list."""
+    async with rig.pool.connection() as conn, conn.transaction():
+        await checkpoints.lock(conn, rig.source_id, rig.clock())
+        for kind in kinds:
+            path = None if kind == "deleted" else "docs/y.txt"
+            change = assets.Change(rig.source_id, "y", kind, str(uuid4()), path=path)
+            assert (await assets.apply_change(conn, change)).applied
+
+
+async def last(rig: Rig) -> tuple[int, UUID]:
+    found: tuple[int, UUID] = await rig.one(
+        "SELECT seq, id FROM asset_changes ORDER BY seq DESC LIMIT 1"
+    )
+    return found
+
+
+async def gone_back(rig: Rig) -> None:
+    """The database as a restore to before every change leaves it: the later rows are gone, and the
+    sequence gives their numbers out again."""
+    await rig.rows("DELETE FROM assets")
+    assert await rig.one("SELECT count(*) FROM asset_changes") == 0
+    await rig.rows("ALTER TABLE asset_changes ALTER COLUMN seq RESTART WITH 1")
+
+
+@pytest.mark.parametrize("taken", [False, True], ids=["free", "with another change"])
+async def test_an_item_deleted_after_the_database_went_back_stays_deleted(
+    rig: Rig, taken: bool
+) -> None:
+    """The deletion has a number below that of the snapshot. That number is free, or another change
+    has got it."""
+    await report(rig, *DELETED)
+    await spare(rig, *DELETED)
+    number, row_id = await last(rig)
+
+    async def back(rig: Rig) -> None:
+        await gone_back(rig)
+        await report(rig, *DELETED)
+        assert (await last(rig))[0] < number
+        if taken:
+            await spare(rig, *DELETED)
+            found = await last(rig)
+            assert found[0] == number
+            assert found[1] != row_id
+
+    await changed_between(rig, back)
+    assert await kinds(rig) == DELETED
+    assert not await rig.sees("x")
+
+
+async def test_a_purge_that_takes_the_last_change_of_the_snapshot_is_on_the_safe_side(
+    rig: Rig,
+) -> None:
+    """The item was deleted before and is as it was, and it counts as changed. The next reconcile
+    brings it back."""
+    await report(rig, *DELETED)
+    await spare(rig, *DELETED)
+    await changed_between(rig, lambda rig: purged(rig, "y"))
+    assert await kinds(rig) == DELETED
+    await rig.reconcile()
+    assert await kinds(rig) == [*DELETED, "restored"]
+    assert await rig.sees("x")
 
 
 async def test_an_item_whose_row_is_gone_meanwhile_is_a_new_one(rig: Rig) -> None:

@@ -4,8 +4,8 @@ permissions (criterion 9; amendments M01-9 1, M02-8 11, M02-11 10).
 Order of one run (a retried job reuses its ``sync_runs`` row, found by the job's idempotency key,
 so the per-run change keys ``reconcile:<run>:<kind>`` replay as no-ops):
 
-1. the snapshot of the source's live assets, of the number of its last change and of the age of the
-   evidence, in one ``REPEATABLE READ`` transaction (before ``discover``);
+1. the snapshot of the source's live assets, of its last change and of the age of the evidence, in
+   one ``REPEATABLE READ`` transaction (before ``discover``);
 2. ``discover``; the collections are written in a transaction that holds the checkpoint lock;
 3. the listed items, the oldest evidence first (``brain.core.reconcile_order_calc``), in slices of
    ``BRAIN_SYNC_BATCH_SIZE``: for each slice first the reads
@@ -84,9 +84,10 @@ def _slices[T](items: Sequence[T], size: int) -> list[Sequence[T]]:
 
 async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
     source_id = job_source(job)
-    loaded = await engine_source.load_source(env, source_id)
-    if loaded is None:
+    opened = await engine_source.for_job(env, source_id)  # before the run is opened
+    if opened is None:
         return
+    loaded, source = opened
     async with env.connect() as conn:
         run_id = await runs.start(
             conn,
@@ -107,7 +108,7 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
                 engine_source.connector_for(loaded.row),
                 known_binding.own_connection(env.connect),
             ),
-            engine_source.source_for(loaded, env.settings),
+            source,
             job.created_at,
         )
     except Exception as error:

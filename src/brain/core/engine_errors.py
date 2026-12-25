@@ -14,6 +14,13 @@ class SourceUnavailable(EngineError):
         super().__init__("the source is not in the catalog")
 
 
+class SourceChanging(EngineError):
+    """The source was changed twice while its credentials were read: the job is tried again."""
+
+    def __init__(self) -> None:
+        super().__init__("the source is being changed")
+
+
 class BatchTooLarge(EngineError):
     """A change batch holds more changes than ``BRAIN_SYNC_BATCH_SIZE``: the run fails closed."""
 

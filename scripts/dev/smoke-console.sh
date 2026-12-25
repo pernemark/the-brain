@@ -141,7 +141,7 @@ async def main():
     async with await psycopg.AsyncConnection.connect(**connection_kwargs(settings)) as conn:
         loaded = Loaded(await sources.get(conn, source_id), await get_binding(conn, source_id))
     try:
-        value = source_for(loaded, settings).secret("token_ref").reveal()
+        value = (await source_for(loaded, settings)).secret("token_ref").reveal()
     except SecretUnavailable:
         return "refused"
     return "match" if value == sys.stdin.read() else "other"
