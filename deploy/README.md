@@ -644,7 +644,9 @@ is not counted by its Deployment, and keeps its pool until it has ended):
 `max_connections` of PostgreSQL is 100 by default, and 3 of those are kept for superusers: **set it to 150 or more**. Or lower
 `BRAIN_DATABASE_POOL_MAX` for both servers, in the ConfigMap `brain-api`: without the request runner `"5"` brings the figure to 95, which leaves room for
 the operator pod's ordinary commands but not for `rebuild_index`, and lets 2 searches run at once in each pod; `"4"` brings it
-to 87. With the request runner it is 98 and 90, and 98 is over the default. The figure does not hold the migration (1, while the worker is stopped), the operator pod (1 or 2 for most commands, up to
+to 87. With the request runner it is 98 and 90, and 98 is over the default.
+Of 150 connections, 138 of these and 3 for superusers leave 9: enough for the operator pod's ordinary commands, not for a
+`rebuild_index` by hand while an update rolls. The figure does not hold the migration (1, while the worker is stopped), the operator pod (1 or 2 for most commands, up to
 10 for `rebuild_index`), your own clients, or more `/readyz` calls at once than the kubelet's one, which the ingress has to
 keep away. It is counted from the code, not measured.
 

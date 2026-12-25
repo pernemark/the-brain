@@ -1,6 +1,6 @@
 # The request runner: what an operator asked for over MCP, and a person confirmed on the console, and
 # that needs the rights of the purge (docs/work/M13-22.md). Off here: whoever wants it sets 1 replica
-# in the overlay (deploy/README.md, "Operator MCP server"), and never more. It deletes stored content
+# in the overlay (deploy/README.md, "The request runner"), and never more. It deletes stored content
 # for good: it stands at 0 wherever the CronJob `purge` is suspended, beside a restore, an upgrade
 # and a legal hold. It has the secrets, settings, volumes and limits of that CronJob, and no listener.
 apiVersion: apps/v1
