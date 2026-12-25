@@ -35,6 +35,7 @@ FILES: Final = (
     "static/detail_view.js",
     "static/dom.js",
     "static/field_error.js",
+    "static/filter_tabs.js",
     "static/form_credentials.js",
     "static/form_fields.js",
     "static/form_save.js",

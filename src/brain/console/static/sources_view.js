@@ -3,6 +3,7 @@
 import { listSources, readSource, task } from "./api.js";
 import { closeDialog } from "./confirm_dialog.js";
 import { link, make, setText, within } from "./dom.js";
+import { filterGroup } from "./filter_tabs.js";
 import { stamp } from "./format.js";
 import { load, refresh } from "./load.js";
 import { pillTabs } from "./motion.js";
@@ -15,20 +16,6 @@ const FILTERS = [
   ["Off", (source) => source.state === "off" || source.state === "draft"],
   ["Failing", failing],
 ];
-
-function filterGroup(changed) {
-  const group = make("fieldset", "tabs fx");
-  group.append(make("legend", "", "Show"));
-  for (const [text, matches] of FILTERS) {
-    const input = make("input");
-    input.type = "radio";
-    input.name = "filter";
-    input.checked = text === "All";
-    input.addEventListener("change", () => changed(matches));
-    group.append(within(make("label"), input, text));
-  }
-  return group;
-}
 
 export function openSources(shell) {
   const cards = new Map();
@@ -43,7 +30,7 @@ export function openSources(shell) {
   let stopTabs = () => {};
   let removedText = "";
 
-  const group = filterGroup((next) => { matches = next; applyFilter(); });
+  const group = filterGroup(FILTERS, (next) => { matches = next; applyFilter(); });
   const box = make("div", "handoff fx");
   const content = make("div", "content stack");
 
