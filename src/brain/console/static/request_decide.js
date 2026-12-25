@@ -54,9 +54,10 @@ function outcome(kind, { status, code }) {
 }
 
 /** `read(which)` reads the request and gives the answer to the view, which calls `take`, `same` or
- *  `outdate` here; `begun()` says that no reading sent until now counts; `leave()` goes to the
- *  list; `view` is the open view. */
-export function decisionPart(number, view, { read, begun, leave }) {
+ *  `outdate` here; `leave()` goes to the list; `view` is the open view. No reading that was sent
+ *  before the end of an act is used after it: load.js drops one that spans a write, and while one
+ *  is under way that this module or "Show it as it is now" sent, no act can begin. */
+export function decisionPart(number, view, { read, leave }) {
   const line = noticeLine(LONGEST, "Read again");
   const credentials = requestCredentials(() => draw(), store);
   const card = decisionCard(number, { confirm, reject });
@@ -113,7 +114,6 @@ export function decisionPart(number, view, { read, begun, leave }) {
     sending = kind;
     known.waits = true;
     after = null;
-    begun();
     closeDialog();
     line.say("");
     draw();
@@ -128,7 +128,6 @@ export function decisionPart(number, view, { read, begun, leave }) {
       known.entryOff ||= error.code === "credential_entry_off";
     } finally {
       sending = "";
-      begun();
     }
     const had = hasFocus();
     draw();

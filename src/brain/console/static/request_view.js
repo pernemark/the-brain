@@ -51,7 +51,6 @@ export function openRequest(shell, number) {
   };
   const decide = decisionPart(number, view, {
     read: async (which) => take(await read(which)),
-    begun() { newest = sent + 1; }, // a reading that was sent until now is not used
     leave: () => shell.go("#/requests"),
   });
   const whole = within(make("div", "stack"), notice.element, box, decide.element);
@@ -109,9 +108,10 @@ export function openRequest(shell, number) {
       return;
     }
     if (all) { fill(reading_); return; }
+    // After "Store" also when nothing differs: whose value is stored is said anew.
+    if (own && shownBesides(next) === shownBesides(shown)) { fill(reading_, "", true); return; }
     newest = order;
     if (!outdated && shownOf(next) !== shownOf(shown)) {
-      if (own && shownBesides(next) === shownBesides(shown)) { fill(reading_, "", true); return; }
       outdated = true;
       notice.say(CHANGED, [SHOW_NOW, showNow]);
       decide.outdate();

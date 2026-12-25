@@ -20,20 +20,25 @@ const HOLD = "To confirm, hold the button until it is full.";
 function press(className, text, run) {
   const control = make("button", className, text);
   control.type = "button";
-  let fits = null; // of the press that is under way
-  const begin = () => { fits = !isOff(control); };
-  control.addEventListener("pointerdown", begin);
+  const fits = { pointer: null, key: null }; // whether the press under way with each may count
+  control.addEventListener("pointerdown", () => { fits.pointer = !isOff(control); });
   control.addEventListener("keydown", (event) => {
     if (event.key !== " " && event.key !== "Enter") return;
     if (event.repeat) event.preventDefault();
-    else begin();
+    else fits.key = !isOff(control);
   });
-  control.addEventListener("click", () => {
-    const now = fits !== false && !isOff(control);
-    fits = null;
+  control.addEventListener("click", (event) => {
+    const by = event.detail > 0 ? "pointer" : "key"; // a screen reader's has neither before it
+    const now = fits[by] !== false && !isOff(control);
+    fits[by] = null;
     if (now) run();
   });
-  return { control, stop() { if (fits !== null) fits = false; } };
+  return {
+    control,
+    stop() {
+      for (const by of Object.keys(fits)) if (fits[by] !== null) fits[by] = false;
+    },
+  };
 }
 
 /** "Confirm" and "Reject" for the request `number`. `confirm` and `reject` run for the act of a

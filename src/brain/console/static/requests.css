@@ -31,7 +31,8 @@
 .request-fields .secret { max-width: 760px; }
 .request-fields .actions > .hint { flex: 1 1 320px; }
 .label-line.is-numbered { justify-content: flex-start; }
-.label-line.is-numbered .entered { margin-left: auto; }
+.label-line.is-numbered .entered { margin-left: auto; min-width: 5em; text-align: right; }
+.label-line.is-numbered .entered::before { content: "\200b"; } /* its line is there without a text too */
 .decide-actions { align-items: start; }
 .decide-why { flex: 1 1 320px; min-height: 44px; padding-block: 10px; }
 .request-decision .hold { min-height: 44px; padding: 10px 24px; border-radius: 99px; }
