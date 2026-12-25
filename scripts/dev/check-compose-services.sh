@@ -22,7 +22,8 @@
 #       SETGID, DAC_OVERRIDE; git-mirrors-init and source-credentials-init: CHOWN, FOWNER; everything else: none), or has a
 #       security_opt other than no-new-privileges:true;
 #     - its `networks` is anything but absent or {"default": null} (M08-12);
-#     - it has `init` or `stop_grace_period`, or is `console` and has not exactly true and 15s (M13-8);
+#     - it has `init` or `stop_grace_period`, or is `console` and has not exactly true and 15s (M13-8), or is
+#       `request-runner` and has not exactly no `init` and 30s (M13-22);
 #     - it is `operator-mcp-identity` and is not in the profile `operator-mcp` alone, or another service waits
 #       for it: `up` would then switch the operator MCP server's identity on, which only a person does (M13-23);
 #     - it has `group_add` other than exactly ["0"] on zoekt-indexer (no other service may have it);
@@ -40,6 +41,10 @@
 #   `worker` and `console` together (M13-8)
 #     - a setting that a connection test in the console shares with the worker (`shared_setting` below)
 #       is set in one of them only, or differently: the test would then not tell what a sync does;
+#   `request-runner` (M13-22), which deletes stored content for good
+#     - its environment names a variable that is not in its row of `variables`, or lacks one that is;
+#     - BRAIN_PURGE_RETENTION_SECONDS is set in it or in `console` only, or differently: a person would
+#       confirm a purge by another window than the one it uses;
 #   the configuration
 #     - a top-level key other than name, networks, secrets, services and volumes;
 #     - a top-level `networks` other than absent or exactly the default network
@@ -76,18 +81,18 @@ short_version='{"postgres":2,"chrislusf/seaweedfs":2,"quay.io/samba.org/samba-se
 # The hardened services, by name. cap_drop ALL and no-new-privileges: every service that has them in
 # compose.yaml. The image of postgres and s3 needs root or its own capabilities; opensearch-plain keeps
 # the settings the backend tests always used.
-hardened='["opensearch","brain","mcp","s3-init","migrate","worker","console","operator-identity","operator-mcp-identity","source-credentials-init","git-mirrors-init","spool-init","samba","tika","zoekt","zoekt-index","zoekt-indexer","opensearch-secure"]'
+hardened='["opensearch","brain","mcp","s3-init","migrate","worker","request-runner","console","operator-identity","operator-mcp-identity","source-credentials-init","git-mirrors-init","spool-init","samba","tika","zoekt","zoekt-index","zoekt-indexer","opensearch-secure"]'
 # Of those, the ones whose root file system is read-only (samba's, opensearch's and
 # opensearch-secure's must stay writable: they write their configuration at start-up).
-read_only='["brain","mcp","s3-init","migrate","worker","console","operator-identity","operator-mcp-identity","source-credentials-init","git-mirrors-init","spool-init","tika","zoekt","zoekt-index","zoekt-indexer"]'
+read_only='["brain","mcp","s3-init","migrate","worker","request-runner","console","operator-identity","operator-mcp-identity","source-credentials-init","git-mirrors-init","spool-init","tika","zoekt","zoekt-index","zoekt-indexer"]'
 # Capabilities a service may add; a service not listed adds none. Each is commented in compose.yaml.
 cap_allowed='{"samba":["CHOWN","FOWNER","SETUID","SETGID","DAC_OVERRIDE"],"git-mirrors-init":["CHOWN","FOWNER"],"source-credentials-init":["CHOWN","FOWNER"]}'
 
 # The mount allowlist (M08-10 decision 6): per service, its exact volumes and its permitted tmpfs
 # targets. A volume entry is [type, source, target, read-only]: a named volume by its top-level key,
 # a bind by its path relative to the repository root (binds must be read-only). Nothing else mounts
-# the spool (zoekt-spool) or writes the index (zoekt-index); only `worker`, `console` and
-# `git-mirrors-init` mount the Git mirrors (git-mirrors). The entered source credentials
+# the spool (zoekt-spool) or writes the index (zoekt-index); only `worker`, `request-runner`,
+# `console` and `git-mirrors-init` mount the Git mirrors (git-mirrors). The entered source credentials
 # (source-credentials) are read-only in `worker`; only `console` and the init mount them otherwise.
 mounts='{
   "brain":         {"volumes": [], "tmpfs": ["/tmp"]},
@@ -97,6 +102,8 @@ mounts='{
   "worker":        {"volumes": [["volume", "zoekt-spool", "/data/spool", false],
                                 ["volume", "git-mirrors", "/data/git-mirrors", false],
                                 ["volume", "source-credentials", "/data/source-credentials", true]], "tmpfs": ["/tmp"]},
+  "request-runner": {"volumes": [["volume", "zoekt-spool", "/data/spool", false],
+                                 ["volume", "git-mirrors", "/data/git-mirrors", false]], "tmpfs": ["/tmp"]},
   "console":       {"volumes": [["volume", "git-mirrors", "/data/git-mirrors", false],
                                 ["volume", "source-credentials", "/data/source-credentials", false]], "tmpfs": ["/tmp"]},
   "operator-identity": {"volumes": [], "tmpfs": ["/tmp"]},
@@ -121,8 +128,8 @@ mounts='{
 }'
 
 # The secrets allowlist (M08-17 decision 5): per service, its exact secrets as [source, target], the
-# target as Compose renders it. Only `opensearch` gets the server certificate and key; `worker` and
-# `brain` (and `mcp`, which is `brain` with another command, M12-37) get the CA certificate and the password; the CA's key is no secret of the stack at all. Only
+# target as Compose renders it. Only `opensearch` gets the server certificate and key; `worker`,
+# `request-runner` (M13-22) and `brain` (and `mcp`, which is `brain` with another command, M12-37) get the CA certificate and the password; the CA's key is no secret of the stack at all. Only
 # `console` gets the operator token (M13-8) and the token of the operator MCP server (M13-23), and nothing for the content store or the search index.
 secrets='{
   "brain":         [["postgres_password", "database_password"],
@@ -136,6 +143,9 @@ secrets='{
   "worker":        [["postgres_password", "database_password"],
                     ["s3_access_key", "content_store_access_key"], ["s3_secret_key", "content_store_secret_key"],
                     ["opensearch_password", "search_password"], ["opensearch_ca", "search_ca.pem"]],
+  "request-runner": [["postgres_password", "database_password"],
+                     ["s3_access_key", "content_store_access_key"], ["s3_secret_key", "content_store_secret_key"],
+                     ["opensearch_password", "search_password"], ["opensearch_ca", "search_ca.pem"]],
   "console":       [["postgres_password", "database_password"], ["operator_token", "/run/secrets/operator_token"],
                     ["operator_mcp_token", "/run/secrets/operator_mcp_token"]],
   "operator-identity": [["postgres_password", "database_password"]],
@@ -186,6 +196,9 @@ keys='{
               "networks","read_only","restart","secrets","security_opt","tmpfs","user"],
   "worker":  ["build","cap_drop","command","cpus","depends_on","entrypoint","environment","healthcheck","image",
               "mem_limit","networks","read_only","secrets","security_opt","tmpfs","user","volumes"],
+  "request-runner": ["build","cap_drop","command","cpus","depends_on","entrypoint","environment","healthcheck",
+                     "image","mem_limit","networks","read_only","secrets","security_opt","stop_grace_period","tmpfs",
+                     "user","volumes"],
   "console": ["build","cap_drop","command","cpus","depends_on","entrypoint","environment","healthcheck","image",
               "init","mem_limit","networks","ports","read_only","secrets","security_opt","stop_grace_period","tmpfs",
               "user","volumes"],
@@ -226,8 +239,15 @@ group_add_allowed='{"zoekt-indexer":["0"]}'
 # What only a person starts, by service: its profiles, exactly, and no service may wait for it (M13-23).
 on_request='{"operator-mcp-identity":["operator-mcp"]}'
 # How a service must end, by service (M13-8 decision 2): `init` so that a signal during the imports is not
-# lost on PID 1, and more time than the 9 seconds after which the console ends itself.
-ends='{"console":{"init":true,"stop_grace_period":"15s"}}'
+# lost on PID 1, and more time than the 9 seconds after which the console ends itself. The request runner
+# gives a deletion that it has cancelled 20 seconds (M13-22, amendment, point 4).
+ends='{"console":{"init":true,"stop_grace_period":"15s"},"request-runner":{"stop_grace_period":"30s"}}'
+# The environment of the service that deletes stored content (M13-22 decision 5): `must` are its variables,
+# and `may` those that an operator can add. No other name, whatever its value.
+variables='{"request-runner":{
+  "must":["BRAIN_CONTENT_STORE_ENDPOINT","BRAIN_DATABASE_HOST","BRAIN_GIT_MIRROR_DIR","BRAIN_SEARCH_CA_FILE",
+          "BRAIN_SEARCH_URL","BRAIN_SEARCH_USERNAME","BRAIN_ZOEKT_SPOOL_DIR","BRAIN_ZOEKT_URL"],
+  "may":["BRAIN_PURGE_RETENTION_SECONDS"]}}'
 # What `worker` and `console` must have equal (M13-8 decision 8). Settings names have no case. The last
 # three are the SMB library's own: the file share connector refuses its calls on some of their values
 # (src/brain/connectors/files/smb_env_policy.py), so a test would not tell what a sync does.
@@ -236,7 +256,7 @@ shared_setting='^(BRAIN_(SOURCE_SECRETS_DIR|LOCAL_ROOTS|EMBEDDINGS_CREDENTIAL_RE
 violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened" --argjson ro "$read_only" \
   --argjson capok "$cap_allowed" --argjson mounts "$mounts" --argjson keys "$keys" \
   --argjson secrets "$secrets" --argjson files "$secret_files" \
-  --argjson groupok "$group_add_allowed" --argjson ends "$ends" --argjson asked "$on_request" --arg shared "$shared_setting" --arg root "$root" '
+  --argjson groupok "$group_add_allowed" --argjson ends "$ends" --argjson vars "$variables" --argjson asked "$on_request" --arg shared "$shared_setting" --arg root "$root" '
   def secretish: test("PASSWORD|PASSWD|PASSPHRASE|PASS($|_)|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY"; "i");
   def file_secret($k; $v): ($k | endswith("_FILE")) and ($v | test("^/run/secrets/[^/]")) and ($v | contains("..") or test("[\\n\\r]") | not);
   # The one name of the pattern that names a directory, only with that directory and in the two services
@@ -303,6 +323,10 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
       + [ (($cfg.services.worker // {}) | shared_settings) as $w | (($cfg.services.console // {}) | shared_settings) as $c
           | ($w + $c) | keys[] | . as $k | select(($w | has($k) | not) or ($c | has($k) | not) or $w[$k] != $c[$k])
           | "worker and console: \($k) is not set equally in both" ]
+      + [ [$cfg.services["request-runner"], $cfg.services.console]
+          | map((. // {}) | (.environment // {}) | with_entries(select(.key | ascii_upcase == "BRAIN_PURGE_RETENTION_SECONDS")))
+          | select(.[0] != .[1])
+          | "request-runner and console: BRAIN_PURGE_RETENTION_SECONDS is not set equally in both" ]
       + [ $cfg.services | to_entries[] | .key as $n | .value as $s
           | ((($s.restart // "") == "no") or (($s.profiles // []) | length > 0)) as $tool
           | ($mounts[$n] // null) as $row
@@ -339,6 +363,14 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
                 then "\($n): group_add is not allowed" else empty end ]
             + [ ("init", "stop_grace_period") as $k | select($s[$k] != ($ends[$n][$k] // null))
                 | "\($n): \($k) is not what it must be" ]
+            + [ if $vars[$n] == null then empty
+                else
+                  (($s.environment // {}) | keys) as $have
+                  | ( $have[] | select(. as $k | ($vars[$n].must + $vars[$n].may) | index($k) | not)
+                      | "\($n): variable \(.) is not on its allowlist" ),
+                    ( $vars[$n].must[] | select(. as $k | $have | index($k) | not)
+                      | "\($n): variable \(.) is missing" )
+                end ]
             + [ if $asked[$n] != null and $s.profiles != $asked[$n]
                 then "\($n): profiles are not exactly \($asked[$n] | join(", "))" else empty end ]
             + [ ($s.depends_on // {}) | keys[] | select($asked[.] != null)
