@@ -24,6 +24,7 @@ digest.
 from __future__ import annotations
 
 from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -41,10 +42,14 @@ from brain.core.secret_binding_policy import (
 from brain.core.secret_names_policy import is_secret_name
 from brain.core.source_secret_names_policy import is_foreign
 
-__all__ = ["Binding", "bind", "bound_at", "get", "list_all", "unbind"]
+__all__ = ["Binding", "Bound", "bind", "bound_at", "get", "list_all", "unbind", "using"]
 
 _SELECT = "SELECT config_digest, secret_names FROM source_secret_bindings WHERE source_id = %s"
 _SELECT_ALL = "SELECT source_id, config_digest, secret_names FROM source_secret_bindings"
+_SELECT_USING = (
+    "SELECT source_id, config_digest, secret_names, bound_at FROM source_secret_bindings "
+    "WHERE secret_names && %s::text[]"
+)
 # FOR NO KEY UPDATE, as in `source_removal`: it excludes `upsert`, `lock_live`, a removal and
 # another `bind`, and does not wait for a sync, whose inserts hold only the foreign keys' FOR KEY
 # SHARE.
@@ -87,6 +92,26 @@ async def list_all(conn: psycopg.AsyncConnection[Any]) -> dict[UUID, Binding]:
         row[0]: Binding(row[0], frozenset(str(name) for name in row[2]), str(row[1]))
         for row in await cursor.fetchall()
     }
+
+
+@dataclass(frozen=True, repr=False)
+class Bound:
+    """A binding, and when the operator made it."""
+
+    binding: Binding
+    bound_at: datetime
+
+    def __repr__(self) -> str:
+        return f"<Bound {self.binding}>"
+
+
+async def using(conn: psycopg.AsyncConnection[Any], names: Collection[str]) -> list[Bound]:
+    """Every stored binding (current or not) that has one of the ``names``, in one query."""
+    cursor = await conn.execute(_SELECT_USING, (list(names),))
+    return [
+        Bound(Binding(row[0], frozenset(str(name) for name in row[2]), str(row[1])), row[3])
+        for row in await cursor.fetchall()
+    ]
 
 
 def _checked_names(names: object, source_id: UUID, settings_named: str | None) -> list[str]:

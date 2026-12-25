@@ -161,7 +161,8 @@ def _newest(found: Iterable[_Latest]) -> tuple[Run | None, datetime | None]:
     return run, None if success is None else success[1]
 
 
-def _state(enabled: bool, removed_at: datetime | None, has_run: bool) -> str:
+def state_of(enabled: bool, removed_at: datetime | None, has_run: bool) -> str:
+    """The state that the operator sees, from the row and whether it has a run."""
     if removed_at is not None:
         return REMOVED
     if enabled:
@@ -248,7 +249,7 @@ async def overview(
                 connector_type=connector_type,
                 schedule=schedule,
                 reconcile_schedule=reconcile,
-                state=_state(enabled, removed_at, sync is not None or check is not None),
+                state=state_of(enabled, removed_at, sync is not None or check is not None),
                 removed_at=removed_at,
                 last_sync=sync,
                 last_reconcile=check,
@@ -283,7 +284,7 @@ async def states(
     only when asked for. One statement, which reads no settings."""
     cursor = await conn.execute(_STATES, {"removed": include_removed, "id": source_id})
     return [
-        SourceState(row[0], row[1], _state(row[2], row[3], row[4]))
+        SourceState(row[0], row[1], state_of(row[2], row[3], row[4]))
         for row in await cursor.fetchall()
     ]
 
