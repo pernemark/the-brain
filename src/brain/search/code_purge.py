@@ -6,8 +6,10 @@ with one that lost a file. All is read and written under the source's code lock:
 reads the catalog and spools under it, so none spools from a catalog read before the purge.
 
 An enabled source with a stale repository gets one run of the code index job's own function, after
-that lock is released. For a disabled source every stale repository is asked to be removed, and the
-job builds it again once the source is enabled. A removed source loses all it has.
+that lock is released. The run is told which repositories are stale: the indexer can take the older
+request before the job looks, while Zoekt still names the newer snapshot. For a disabled source
+every stale repository is asked to be removed, and the job builds it again once the source is
+enabled. A removed source loses all it has.
 
 Nothing here decides access or reads a file's content.
 """
@@ -89,5 +91,5 @@ async def purge_code(
                 await _remove(conn, spool, source_id, key)
             return found
     if stale:
-        await index_code(env, client, source_id)
+        await index_code(env, client, source_id, stale=frozenset(stale))
     return found

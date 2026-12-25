@@ -102,6 +102,21 @@ anything. Never edit an applied file; add a new migration. A file must not conta
 table while it runs: `asset_revisions` and the extraction tables (0024), `content_objects` (0026: 1.5 s for 1,000,000 rows, in a
 test with the data in memory; not tried on a larger installation). Upgrade with the worker stopped.
 `/readyz` includes a `database` check (a fresh connection and `SELECT 1`, 3 s timeout) and is 503 while PostgreSQL is down.
+**After a restart of PostgreSQL** requests are answered again within about two seconds after the server is healthy, without a
+restart of anything else (M12-86; this is for a server that refused connections meanwhile, with the default time-out of 3
+seconds. When it did not answer at all, a machine that restarts or a cut path, an attempt itself takes up to
+`BRAIN_DATABASE_CONNECT_TIMEOUT`, so it can be up to about five seconds): a pooled connection is looked at when it is taken,
+and one that has ended is replaced before it is used; and the pool gives up an attempt to connect after 5 seconds, so that
+the next request begins at once. The API, the MCP server, the operator listener, the console and the worker take their
+connections this way. While the server is away the log has `error connecting in 'pool-1'`, about once a second while somebody
+asks. What can still fail, as a 503 for a request and one attempt for a job: a statement or transaction that is under way
+when its session ends; a connection that ends between the look and the statement, so also a request made in the moment in
+which the sessions are being ended; and every request while the server is down, which fails after
+`BRAIN_DATABASE_CONNECT_TIMEOUT`, the first ones after a stop too, and so can one that was begun shortly before the server
+was healthy. With `BRAIN_DATABASE_CONNECT_TIMEOUT` below the pause of 2 seconds a request can end before the next attempt. A
+request that waits at the moment in which an attempt is given up starts none of its own: if no other comes, it fails, and the
+next one is answered. A server that vanished without a goodbye (a cut network, a lost machine) is not seen by this look. No
+statement, read or job is repeated.
 
 Check `/readyz` against the Compose stack (the `brain` container needs the image from `docker compose build`; run migrations
 first only if you want tables, `/readyz` needs none):
@@ -215,14 +230,14 @@ of its steps and lets the second work at that moment.
 | The same, the first switch of all, while another rebuild cleans up | That rebuild can delete the index that it made live. There was none before, and the rebuild builds one | Accepted, `docs/work/M12-76.md`, second amendment of 2026-12-25 |
 | Rebuild lock, a rebuild in its grace | The deletes of the indexes it replaced, whose names never come back | `test_a_rebuild_in_its_grace_deletes_only_what_it_replaced` |
 | Code lock, and in its transaction the source's row (`code_manifest.hold_source`): `code_index_job`, `code_purge` | The next holder's request in the spool can go, until the next job or purge | Accepted (1), `test_a_late_removal_takes_a_request_until_the_next_job` |
-| The same | An older archive, put in place before the next holder had deleted the drafts. No search gives it, but it can stay, with text that was purged meanwhile, until the first code index job or purge run after the indexer has taken it | Issue #641. The drafts: `test_the_draft_of_an_older_archive_is_deleted`, `test_the_draft_with_purged_files_is_deleted`, `test_an_archive_put_in_place_while_the_purge_looks_goes_with_the_next` |
+| The same | An older archive, put in place before the next holder had deleted the drafts. The next code index job and the next purge of the source put a new archive, or a request to delete, in its place. One that the indexer turns into a shard before their first look, and that Zoekt does not list yet, stays until the next of them; no search gives it | Issue #641, `test_the_next_job_replaces_an_older_request`, `test_the_purge_replaces_an_older_archive`, `test_the_job_of_the_purge_knows_what_the_purge_saw`, `test_an_older_request_the_indexer_takes_during_the_run`; the seconds are accepted, `docs/work/M12-78.md` decision 6. The drafts: `test_the_draft_of_an_older_archive_is_deleted`, `test_the_draft_with_purged_files_is_deleted`, `test_an_archive_put_in_place_while_the_next_holder_looks` |
 | Checkpoint row, a sync's batch | Blobs that nothing names; the purge takes them after 24 hours | `test_the_late_blob_of_a_batch_changes_nothing_and_goes_with_the_purge` |
 | The same | A mirror that a purge removed is back, until the next purge | Accepted (2), `test_a_late_sync_brings_a_mirror_back_until_the_next_purge` |
 | The same | A mirror's head is moved. The next sync does not report what changed up to it: until the next reconcile a deleted file stays visible, and an edited one is found with its older text | Accepted (5), `docs/work/M05-4.md` |
 | Checkpoint row: the purge's mirrors, and a sync's batch that then fails | The mirror of a repository that is there is gone, until the next sync. Until the code index job after it the repository can be missing from the code search, and a file deleted at the source before that sync stays visible until the next reconcile | Accepted (3), `test_a_late_removal_takes_a_mirror_until_the_next_sync` |
 | Checkpoint row, a failed sync or reconcile | `error` evidence, on a new connection: the item is hidden until its next permission read | Accepted (4) |
 
-"Accepted (n)" is point n of the amendment in `docs/work/M12-63.md`. The tests are the three files `test_lost_locks.py` in `tests/core/`, `tests/operations/` and `tests/search/`, for the console
+"Accepted (n)" is point n of the amendment in `docs/work/M12-63.md`. The tests are the three files `test_lost_locks.py` in `tests/core/`, `tests/operations/` and `tests/search/`, and `tests/search/test_code_spool_older.py`, for the console
 `tests/operations/test_console_store_under_way.py`, and for the document index `test_late_writes.py`, `test_late_leftovers.py` and
 `test_late_refresh.py`, and for the index as a whole `test_late_lifecycle.py`, in `tests/search/`.
 
@@ -328,6 +343,16 @@ leased, as `StartupRefused` with a fixed message and no chained exception (the o
 | 1 | any other error | `worker_crashed` (`error_type`: the exception's type name only) |
 | 2 | a start-up refusal | `worker_startup_refused` (`code`: `pool_too_small`, `fetch_ca_file`, `connector_registration` or `job_registration`) |
 | 2 | invalid settings (stderr names the keys and fixed messages, never a value) or any argument (a usage line on stderr) | none |
+
+**A stop while PostgreSQL does not answer,** though its host still confirms what is sent (a paused container, a disk that hangs). The worker
+asks for work once a second, and no statement of its queue has a time limit. So a stop that comes later than about a second after the freeze
+ends only when PostgreSQL goes on, and then within a second. Compose kills the worker 10 seconds after the first signal, Kubernetes after 10
+minutes (`deploy/base/worker.yaml`); a second signal ends it after about 14 seconds, with exit code 1. A kill needs no repair by hand:
+
+- A job that was at work stays `running` until its lease ends, a minute after the last heartbeat, and is then run again. It has used one of its
+  attempts.
+- The locks and the open transaction of the killed worker go as soon as PostgreSQL goes on.
+- What an operator asked for is not carried out a second time; it has to be asked for again.
 
 **What an operator asked for** (M13-21; nobody can ask for it before M13-33). Beside its jobs the worker looks every 30 seconds for a queued
 request to reindex a source, or to check or rebuild the index. Its records:
@@ -1992,9 +2017,16 @@ uv run python -m brain.operations.purge [--json]
 - **When a removal has to be certain, run it again.** A run that lost its own database session has a failed step (`record`, `mirrors`
   or another) and ends with 1. A run can also end with 0, and without a failed step, although a sync or a code index job of the source
   lost its session meanwhile: a mirror or a blob of what the run removed can be back, or a shard can still be there, though no search
-  gives it, or an archive in the spool of the code index can still hold it. The next run removes a mirror or a shard (what is still in
-  the spool only once the indexer has taken it: run it again after that), the first run more than 24 hours later a blob ("Locks that
-  guard a write outside PostgreSQL").
+  gives it. An archive that such a job left in the spool of the code index is replaced by the run itself (M12-78). One that the
+  indexer has just turned into a shard, before Zoekt lists it, the run does not see, and that job can have been lost long before
+  the purge. What makes a removal certain, in this order: a run; then the indexer has worked and its spool is empty (`docker
+  compose exec zoekt-indexer ls -A /data/spool` lists nothing; on Kubernetes `ls -A /data/spool/requests` in the container
+  `indexer` of the deployment `zoekt`); then a minute passes, so that Zoekt has seen what is there; and only then a further run
+  ends with 0 and shows `repositories` 0 and `waiting` 0. The look into the spool after that run instead of before it proves
+  nothing, and neither do two zeros of a run whose code step was busy or failed, or that has no `BRAIN_ZOEKT_URL` or no spool: it
+  did not look. Each further run removes a mirror or a shard that came back, and the first one more than 24 hours later a blob
+  ("Locks that guard a write outside PostgreSQL"). For a disabled source no code index job runs, so only a purge puts a left-over
+  shard right.
 - **Output.** `name: count` lines on stdout (`due name: count` with `--dry-run`), or one JSON object with `--json`. `waiting` counts
   the repositories that Zoekt still serves until its indexer has worked; the next run should show 0. Each step that did not finish has
   a line `busy: STEP source ID (CLASS)` or `failed: ...`, and the run goes on with the rest. Logs go to stderr. Neither holds a name,
@@ -2315,7 +2347,9 @@ docker compose down -v                           # stop and delete the stack's d
   -name <name> -branch <snapshot> -commit <snapshot> -index /data/index/.staging <file>` (timeout 600 s, output discarded), renames
   the new shards into `/data/index` and then deletes every other `<name>_v*` file there (M08-14); a `.delete` deletes every
   `<name>_v*` file. Then it deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
-  with a validated name. Before every pass it checks the spool (a directory, not a link, writable, no sticky bit, nothing for
+  with a validated name. When it starts, before the first pass, it removes `/data/index/.staging`, where an indexer that was killed
+  at work leaves a half-made shard; it does so only when the index is a directory and no link, and exits 1 when it cannot (M12-78).
+  Before every pass it checks the spool (a directory, not a link, writable, no sticky bit, nothing for
   others) and exits 1 otherwise. `spool-init` (one-shot, root with no capability) runs `indexer.sh --init /data/spool`: `chmod 2770`,
   then it requires owner 0, group 0, mode 2770, else exits 1, and neither the worker nor the indexer starts. The indexer runs as the
   image's user plus group 0 (`group_add`), so it reads and deletes the worker's group-0 files. Only `spool-init`, `worker` and
