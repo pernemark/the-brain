@@ -176,6 +176,11 @@ async def test_the_served_snapshot_is_searched_exactly_when_it_is_readable(
 # --- the manifests are read in pieces ------------------------------------------------------------
 
 
+async def kept(conn: Any, *sources: UUID) -> list[manifest.SnapshotKey]:
+    """Every snapshot of the sources: none here has as many files as the bound."""
+    return list(await manifest.first_files(conn, {str(source) for source in sources}, 9))
+
+
 async def test_the_manifests_are_read_in_pieces(
     code: CodeWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -211,8 +216,8 @@ async def test_the_manifests_are_read_in_pieces(
     for size in (1, 2, 3, 9, 10, 500):
         monkeypatch.setattr(manifest, "MAX_SNAPSHOTS", size)
         async with code.connect() as conn:
-            found = await manifest.complete(conn, {str(first), str(second)})
-            assert await manifest.complete(conn, {str(other)}) != {}
-            assert await manifest.complete(conn, set()) == {}
+            found = await manifest.complete(conn, await kept(conn, first, second))
+            assert await manifest.complete(conn, await kept(conn, other)) != {}
+            assert await manifest.complete(conn, []) == {}
         assert set(found) == keys, size
         assert {len(held) for key, held in found.items() if key.repo_key == "r1"} == {2}, size

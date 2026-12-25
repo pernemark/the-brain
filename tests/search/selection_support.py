@@ -105,8 +105,12 @@ def kind(text: str) -> str | None:
 
 @dataclass(frozen=True)
 class Sent:
-    kind: str | None
+    query: bytes
     params: Any
+
+    @property
+    def kind(self) -> str | None:
+        return kind(self.query.decode())
 
     @property
     def assets(self) -> list[UUID]:
@@ -138,7 +142,7 @@ class Watched:
 
         class Cursor(psycopg.AsyncCursor[Any]):
             async def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
-                one = Sent(kind(query.decode() if isinstance(query, bytes) else str(query)), params)
+                one = Sent(query if isinstance(query, bytes) else str(query).encode(), params)
                 act = watched.before.pop(len(watched.selection), None) if one.kind else None
                 if act is not None:
                     await act()

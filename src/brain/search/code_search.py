@@ -3,10 +3,12 @@
 Zoekt offers, the catalog decides. Zoekt knows no permissions, and what it reads decides its time,
 its budget of candidates and its errors. So it is asked, for the list of what it serves too, only
 about repositories the caller may read in full: every file of a snapshot is looked up in its
-manifest, and one that ``whole_sets`` does not find visible keeps the snapshot out. This selection
-comes first and from the catalog alone, and its statements are sent also when the sources hold
-nothing, so no failure tells of a repository the caller may not read (``docs/work/M08-24.md``). It
-only chooses whom Zoekt is asked about.
+manifest, and one that ``whole_sets`` does not find visible keeps the snapshot out. One file of a
+snapshot is asked about first: when that one is hidden, no other is read (``docs/work/M08-26.md``).
+This selection comes first and from the catalog alone, and its statements are sent also when the
+sources hold nothing, so no failure tells of a repository the caller may not read
+(``docs/work/M08-24.md``). It only chooses whom Zoekt is asked about. Its time tells how many hidden
+repositories there are, and whether the hidden file of one is its first by path.
 
 Zoekt first answers with names only. Its candidates are mapped by the manifest of the same snapshot
 and pass ``verify_hits`` at the revision archived, so a file changed since then is never shown, and
@@ -21,7 +23,7 @@ Nothing here logs. Errors are ``ValueError`` for a bad limit, the fixed-text err
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -62,6 +64,9 @@ Held = Mapping[str, frozenset[str]]
 MAX_LIMIT: Final = 50
 # Candidates verified at once, at most ``hit_verification.MAX_HITS``.
 PIECE: Final = 100
+# A snapshot of at most this many files is read in full at once: a further set costs about as much
+# as that many files (M08-26 decision 3). It changes no answer.
+SMALL: Final = 20
 _LIMIT_TEXT: Final = "limit must be an integer from 1 to 50"
 
 
@@ -118,6 +123,13 @@ class _Caller:
             clock=self.clock,
         )
 
+    async def whole(self, sets: Sequence[Sequence[UUID]]) -> frozenset[int]:
+        """The indexes of the sets that the caller may see in full. It chooses, and verifies no
+        hit (``set_visibility``)."""
+        return await whole_sets(
+            self.conn, self.subject, self.scope, sets, freshness=self.freshness, clock=self.clock
+        )
+
 
 async def _readable(caller: _Caller, sources: frozenset[str]) -> list[tuple[str, SnapshotKey]]:
     """The snapshots of the repositories of ``sources`` that the caller may read in full, each with
@@ -127,17 +139,19 @@ async def _readable(caller: _Caller, sources: frozenset[str]) -> list[tuple[str,
     archived: an older revision is visible exactly when its asset is. A manifest that lost a row
     does not name every file of the shard, so nobody may read that shard.
 
-    Both reads are made whatever there is, and a failure of one is raised, never taken as nothing
-    readable (M08-24 decision 5)."""
-    manifests = await manifest.complete(caller.conn, sources)
-    whole = await whole_sets(
-        caller.conn,
-        caller.subject,
-        caller.scope,
-        list(manifests.values()),
-        freshness=caller.freshness,
-        clock=caller.clock,
-    )
+    **One file first** (M08-26 decision 1). A snapshot of more than :data:`SMALL` files whose first
+    one the caller may not see is left out there. That can only take one away: any other is decided
+    by the full read alone, over every file, the first included.
+
+    The four statements are sent whatever there is, and a failure of one is raised, never taken as
+    not visible (M08-26 decisions 4 and 5)."""
+    firsts = await manifest.first_files(caller.conn, sources, SMALL)
+    # Both snapshots of a repository mostly have the same first file: it is asked about once.
+    asked = list(dict.fromkeys(asset for asset in firsts.values() if asset is not None))
+    seen = {asked[index] for index in await caller.whole([[asset] for asset in asked])}
+    left = [key for key, asset in firsts.items() if asset is None or asset in seen]
+    manifests = await manifest.complete(caller.conn, left)
+    whole = await caller.whole(list(manifests.values()))
     return [
         (query.repository_name(key.source_id, key.repo_key), key)
         for index, key in enumerate(manifests)
