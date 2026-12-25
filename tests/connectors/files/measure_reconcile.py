@@ -114,7 +114,11 @@ async def _rig(url: str, area: smb_support.Area, pool: Any, monkeypatch: pytest.
         fetcher=fetcher,
         known=support.new_view(row.id),
     )
-    monkeypatch.setattr(engine_source, "source_for", lambda loaded, settings: source)
+
+    async def prepared(*_: object) -> Source:
+        return source
+
+    monkeypatch.setattr(engine_source, "source_for", prepared)
     settings = Settings.model_validate({"database_pool_max": 4})
     store, clock = FakeContentStore(pool.connection), StepClock()
     env = Env(settings, pool.connection, store, clock)

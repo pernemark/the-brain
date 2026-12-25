@@ -6,7 +6,8 @@ reader for the source's effective secret names (``docs/work/M12-7.md``: those re
 ``*_ref`` keys, and bound by the operator to the current configuration, less the platform's own and
 another source's entered credentials (``docs/work/M13-2.md``);
 the source row and its binding are read in one ``REPEATABLE READ`` transaction at job start, and
-references that are not effective are logged once, by count), the configured item limit, never
+references that are not effective are logged once, by count; the values are read ahead and fixed for
+the job, :func:`settled_source`), the configured item limit, never
 the default one (``docs/work/M02-5.md``, amendments M02-8 2 and 13), and the source's
 :class:`~brain.core.fetch_client.Fetcher` (``docs/work/M04-1.md`` 2): built for the row's id by
 :data:`fetcher_factory`, with the real resolver and transport. The real fetcher holds no pooled
@@ -21,7 +22,7 @@ whatever its connector type, carries the operator's local roots (``BRAIN_LOCAL_R
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -31,13 +32,14 @@ from brain.core.catalog import sources
 from brain.core.catalog.secret_bindings import get as get_binding
 from brain.core.connector_source import referenced_secrets
 from brain.core.engine_env import Env
-from brain.core.engine_errors import SourceUnavailable
+from brain.core.engine_errors import SourceChanging, SourceUnavailable
 from brain.core.fetch_client import Fetcher
 from brain.core.fetch_resolver import SystemResolver
 from brain.core.fetch_settings import for_source
 from brain.core.fetch_transport import HttpTransport
 from brain.core.git_mirror import MirrorStore, real_mirrors
 from brain.core.local_roots import allowed_local_roots
+from brain.core.secret_ahead import SecretThreads, read_ahead
 from brain.core.secret_binding_policy import (
     Binding,
     binding_state,
@@ -94,21 +96,22 @@ fetcher_factory: Callable[[config.Settings, UUID], Fetcher] = real_fetcher
 mirrors_factory: Callable[[config.Settings, UUID, Fetcher], MirrorStore] = real_mirrors
 
 
-def bound_names(loaded: Loaded, settings: config.Settings) -> frozenset[str]:
-    """The source's effective secret names; logs once, by count, the references that are not."""
+def _names(loaded: Loaded, settings: config.Settings) -> tuple[frozenset[str], str, frozenset[str]]:
+    """The names the source references, the digest of its settings, and its effective names."""
     row = loaded.row
     referenced = referenced_secrets(row.config)
     digest = config_digest(row.connector_type, row.config)
-    effective = effective_names(
-        referenced,
-        loaded.binding,
-        digest,
-        settings.embeddings_credential_ref,
-    )
+    named = settings.embeddings_credential_ref
+    return referenced, digest, effective_names(referenced, loaded.binding, digest, named)
+
+
+def bound_names(loaded: Loaded, settings: config.Settings) -> frozenset[str]:
+    """The source's effective secret names; logs once, by count, the references that are not."""
+    referenced, digest, effective = _names(loaded, settings)
     state = binding_state(referenced, loaded.binding, digest, effective)
     if state is not None:
         fields = {
-            "source_id": str(row.id),
+            "source_id": str(loaded.row.id),
             "unbound": len(referenced - effective),
             "binding": state,
         }
@@ -116,18 +119,58 @@ def bound_names(loaded: Loaded, settings: config.Settings) -> frozenset[str]:
     return effective
 
 
-def source_for(loaded: Loaded, settings: config.Settings) -> connector_api.Source:
+async def source_for(
+    loaded: Loaded, settings: config.Settings, threads: SecretThreads | None = None
+) -> connector_api.Source:
+    """The ``Source`` of ``loaded``, its credentials read ahead (``secret_ahead.read_ahead``); hold
+    no database connection meanwhile. A job goes through :func:`settled_source`. Whatever builds
+    more than one passes its ``threads``: a new pair is for a single use."""
     row = loaded.row
+    reader = file_secret_reader(settings, source_id=row.id, bound=bound_names(loaded, settings))
+    secrets = await read_ahead(reader, row.id, threads or SecretThreads())
     fetcher = fetcher_factory(settings, row.id)
     return connector_api.Source(
         row.id,
         row.connector_type,
         row.config,
-        file_secret_reader(settings, source_id=row.id, bound=bound_names(loaded, settings)),
+        secrets,
         connector_api.SourceLimits(max_item_bytes=settings.max_item_bytes),
         fetcher,
         mirrors_factory(settings, row.id, fetcher),
         local_roots=allowed_local_roots(settings.local_roots, row.id),
+    )
+
+
+async def settled_source(
+    load: Callable[[], Awaitable[Loaded | None]], settings: config.Settings, threads: SecretThreads
+) -> tuple[Loaded, connector_api.Source] | None:
+    """What ``load`` gives and its ``Source``, with credentials that belong to these very settings
+    (``docs/work/M12-66.md`` decision 5); None when ``load`` gives None.
+
+    A credential typed for a new address must never go to the old one. It is stored after the edit,
+    so the settings are loaded again after the files were read: if they are the same (``updated_at``
+    included, so a change that was taken back counts), no such credential can be among the values.
+    If they differ, all of it is done again from the new ones, once, and then it is
+    :class:`SourceChanging`. A source without an effective name reads no file and is loaded once."""
+    loaded = await load()
+    for _ in range(2):
+        if loaded is None:
+            return None
+        source = await source_for(loaded, settings, threads)
+        if not _names(loaded, settings)[2]:
+            return loaded, source
+        read_for, loaded = loaded, await load()
+        if loaded == read_for:
+            return read_for, source
+    if loaded is None:
+        return None
+    raise SourceChanging()
+
+
+async def for_job(env: Env, source_id: UUID) -> tuple[Loaded, connector_api.Source] | None:
+    """What a job works with, fixed from here to its end. Called before the job opens its run."""
+    return await settled_source(
+        lambda: load_source(env, source_id), env.settings, env.secret_threads
     )
 
 
