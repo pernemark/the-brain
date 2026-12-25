@@ -3,7 +3,13 @@
 #
 # Idempotent: a secret file that already exists is kept, so running it again never rotates a
 # password under a running stack. To rotate, delete the file (or the whole directory) and run it
-# again. Files are mode 0600 and the directory 0700. Nothing secret is printed.
+# again; not operator_mcp_token (below), and a service that runs keeps what it had until it is started again. Files are mode 0600 and the directory 0700. Nothing secret is printed.
+#
+# One file stays empty: operator_mcp_token (M13-23). Without a token the operator MCP server refuses every
+# request, and only a person switches it on, by writing one into that file. This script never writes into it.
+# DO NOT ROTATE IT BY DELETING IT: a console that runs keeps the deleted file, and the old token works, until
+# `docker compose restart console`. Write a new token into the file, or empty it, in place
+# (docs/developer-commands.md, "Operator MCP server").
 #
 # For the stack's OpenSearch (M08-17) it makes, with openssl, a password, a synthetic CA certificate
 # and a server certificate with its key. These four files are 0444: the OpenSearch image runs as its
@@ -22,7 +28,7 @@ umask 077
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 dir="${BRAIN_SECRETS_OUT:-$root/secrets}"
-names=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password operator_token
+names=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password operator_token operator_mcp_token
   opensearch_password opensearch_ca.pem opensearch_server.pem opensearch_server_key.pem)
 certificate_days=365
 renew_seconds=$((30 * 24 * 3600))
@@ -90,6 +96,16 @@ ensure_secret() {
   local path="$dir/$1"
   if [ ! -s "$path" ]; then
     random_secret | install_file "$1"
+  fi
+  chmod 0600 "$path"
+}
+
+# Create "<name>" empty unless it exists, and never write into one that does, also when it appears just now:
+# with `noclobber` the shell makes the file itself or fails. Always leave it mode 0600.
+ensure_empty() {
+  local path="$dir/$1"
+  if [ ! -e "$path" ]; then
+    (set -o noclobber && : >"$path")
   fi
   chmod 0600 "$path"
 }
@@ -174,6 +190,9 @@ ensure_secret s3_secret_key
 ensure_secret smb_password
 # What signs the operator in to the console (M13-8). After a new one: docker compose restart console.
 ensure_secret operator_token
+# What an MCP client signs in with at the operator MCP server (M13-23): empty, so nobody can, until a person
+# writes a token into it (docs/developer-commands.md, "Operator MCP server").
+ensure_empty operator_mcp_token
 
 # The S3 store reads its identities from one JSON file. It is derived from the two key files, so
 # the three always agree; rewritten on every run (same content when the keys are unchanged).
@@ -191,3 +210,9 @@ chmod 0444 "$dir/opensearch_password"
 ensure_certificates
 
 echo "dev secrets ready in ${dir#"$root"/} (mode 0600, the opensearch_* files 0444, directory 0700)"
+if [ -s "$dir/operator_mcp_token" ]; then
+  echo "operator_mcp_token has content: a token for the operator MCP server"
+else
+  # What a running console holds is not known here: its mount is still the file that was there at its start.
+  echo "operator_mcp_token is empty: no token for the operator MCP server. If it was deleted or replaced while the console ran, the old token still works until: docker compose restart console"
+fi

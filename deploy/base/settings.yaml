@@ -80,7 +80,9 @@ metadata:
 data:
   BRAIN_DATABASE_USER: brain_console_user
   BRAIN_OPERATOR_HTTP_HOST: 0.0.0.0
-  BRAIN_OPERATOR_IDENTITIES: '["operator"]'
+  # `operator-mcp` is the operator MCP server's. The name alone opens nothing: that server is off until a
+  # person makes its Secret and its identity (deploy/README.md, "The operator MCP server").
+  BRAIN_OPERATOR_IDENTITIES: '["operator","operator-mcp"]'
   BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
   BRAIN_SOURCE_SECRETS_DIR: /data/source-credentials/entered
 ---
