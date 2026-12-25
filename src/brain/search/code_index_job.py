@@ -109,7 +109,7 @@ class _Repository:
         if "delete" in self.pending:
             await self._leave_removal()
             return
-        unserved = await self._look()
+        seen = self._seen()
         files = await manifest.live_files(self.conn, self.source_id, self.key)
         settings = self.env.settings
         max_bytes = min(items.MAX_INDEXED_FILE_BYTES, settings.max_item_bytes)
@@ -118,45 +118,62 @@ class _Repository:
             await self._remove()
             return
         # The archive of an unchanged repository is not made: that would read every blob.
-        paused = self.newest is not None and self.newest.pauses(unserved)
+        paused = self.newest is not None and self.newest.pauses(seen.unserved)
         if not self.force and await self.is_unchanged(mirror, files, max_bytes, paused=paused):
+            await self._note(seen)
             return
         with self.spool.draft(self.name) as draft:
             held = await write_archive(mirror, files, draft.file, max_bytes)
             if held and (self.force or not await self.is_done(held)):
                 await draft.sync()
                 snapshot = items.snapshot_id(held)
+                key = (self.source_id, self.key, snapshot)
+                # Another snapshot than the newest begins anew, also one used before.
+                same = self.newest is not None and self.newest.snapshot == snapshot
                 async with self.conn.transaction():
                     if await manifest.hold_source(self.conn, self.source_id):
-                        # Another snapshot than the newest begins anew, also one used before.
-                        same = self.newest is not None and self.newest.snapshot == snapshot
-                        seen = Seen(unserved if same else 0, bool(self.pending))
-                        key = (self.source_id, self.key, snapshot)
-                        await code_index_state.begin(self.conn, *key, len(held), seen)
+                        # What was seen is kept only with the archive that follows from it: a job
+                        # that fails before it is tried again, and must not count twice.
+                        await self._record(seen)
+                        begun = Seen(seen.unserved if same else 0, seen.waited)
+                        await code_index_state.begin(self.conn, *key, len(held), begun)
                         await manifest.write(self.conn, *key, held)
                         draft.publish(f"{snapshot}.tar")
+                self._warn(seen)
+            elif held:
+                await self._note(seen)
         if not held:
             await self._remove()
 
-    async def _look(self) -> int:
-        """Record what the spool and Zoekt show of the newest manifest, and give its ``unserved``.
-        The spool was read before Zoekt, so a request still at work was seen as waiting."""
-        if self.newest is None:
-            return 0
-        unserved, waits = self.newest.seen.unserved, bool(self.pending)
-        if self.newest.snapshot in self.served:
-            unserved = 0
-        elif not waits:
-            unserved += 1
-            fields = {"source_id": str(self.source_id), "repo_key": self.key, "unserved": unserved}
-            logger.warning(
-                "code index: an archive was taken and is not served", extra={"fields": fields}
-            )
-        seen = Seen(unserved, waits)
-        if seen != self.newest.seen:
+    def _seen(self) -> Seen:
+        """What the spool and Zoekt show of the newest manifest. The spool was read before Zoekt, so
+        a request still at work was seen as waiting."""
+        waits = bool(self.pending)
+        if self.newest is None or self.newest.snapshot in self.served:
+            return Seen(0, waits)
+        return Seen(self.newest.seen.unserved + (not waits), waits)
+
+    async def _record(self, seen: Seen) -> None:
+        """In the caller's transaction."""
+        if self.newest is not None and seen != self.newest.seen:
             key = (self.source_id, self.key, self.newest.snapshot)
             await code_index_state.record(self.conn, *key, seen)
-        return unserved
+
+    def _warn(self, seen: Seen) -> None:
+        if self.newest is None or seen.unserved <= self.newest.seen.unserved:
+            return
+        where = {"source_id": str(self.source_id), "repo_key": self.key}
+        fields = {**where, "unserved": seen.unserved}
+        logger.warning(
+            "code index: an archive was taken and is not served", extra={"fields": fields}
+        )
+
+    async def _note(self, seen: Seen) -> None:
+        """Keep what was seen when no archive is given; no request when it is known already."""
+        if self.newest is not None and seen != self.newest.seen:
+            async with self.conn.transaction():
+                await self._record(seen)
+        self._warn(seen)
 
     async def _leave_removal(self) -> None:
         """A request to remove the repository waits, and stays: it alone, without a manifest, so

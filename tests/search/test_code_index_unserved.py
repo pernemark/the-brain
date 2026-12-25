@@ -13,6 +13,7 @@ import pytest
 
 from brain.core.git_mirror import Mirror
 from brain.search import code_index_job
+from brain.search.search_errors import SpoolFailed
 from brain.search.zoekt_client import ZoektClient
 from tests.search import code_support as c
 from tests.search import query_support as q
@@ -213,6 +214,29 @@ async def test_changed_files_are_archived_at_once(code: CodeWorld) -> None:
     assert newer != snapshot
     assert code.requests(source) == [f"r1.{newer}.tar"]
     assert await noted(code, source) == (0, False)
+
+
+async def test_a_job_that_is_tried_again_counts_once(
+    code: CodeWorld, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The first try fails before it gives the archive. Mutation: the count is kept without it, so
+    the second try pauses a repository that got no archive."""
+    source, snapshot, _ = await indexed(code)
+    with monkeypatch.context() as patch:
+
+        async def full(*args: Any) -> None:
+            raise SpoolFailed
+
+        patch.setattr(code_index_job, "write_archive", full)
+        for _ in range(2):
+            with pytest.raises(SpoolFailed):
+                await run(code, source)
+    assert await noted(code, source) == (0, False)
+    assert warned(caplog) == []
+    await run(code, source)
+    assert code.requests(source) == [f"r1.{snapshot}.tar"]
+    assert await noted(code, source) == (1, False)
+    assert warned(caplog) == fields(source, 1)
 
 
 async def test_a_reindex_does_not_wait(code: CodeWorld) -> None:

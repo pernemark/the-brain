@@ -79,7 +79,6 @@ async def begin(
 
 
 async def record(conn: Conn, source_id: UUID, repo_key: str, snapshot: str, seen: Seen) -> None:
-    """In a transaction of its own: what is known of the manifest of ``snapshot``."""
+    """In the caller's transaction: what is known of the manifest of ``snapshot``."""
     key = (source_id, repo_key, snapshot)
-    async with conn.transaction():
-        await conn.execute(_SET.encode(), (seen.unserved, seen.waited, *key))
+    await conn.execute(_SET.encode(), (seen.unserved, seen.waited, *key))
