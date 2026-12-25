@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import itertools
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -147,14 +146,6 @@ class Rig:
                 await asyncio.wait_for(task, BOUND)
             finally:
                 task.cancel()
-
-    async def pass_time(self, until_: float, pauses: tuple[float, ...]) -> None:
-        """Go on to ``until_``, in the steps in which the loop is known to sleep."""
-        for pause in itertools.cycle(pauses):
-            if self.time.now >= until_:
-                return
-            await self.time.asleep(pause)
-            self.time.go_on(pause)
 
     async def idle(self) -> None:
         """Until it rests, because there is no request or after an error."""
