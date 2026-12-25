@@ -44,6 +44,7 @@ from brain.search import zoekt_query_policy as query
 from brain.search.code_manifest import SnapshotKey
 from brain.search.code_rank_calc import rank_key
 from brain.search.code_results import CodeHit, CodeLines, CodeResults
+from brain.search.code_sets_calc import sets_of
 from brain.search.zoekt_answer_calc import FileMatch
 from brain.search.zoekt_client import ZoektClient
 
@@ -64,8 +65,9 @@ Held = Mapping[str, frozenset[str]]
 MAX_LIMIT: Final = 50
 # Candidates verified at once, at most ``hit_verification.MAX_HITS``.
 PIECE: Final = 100
-# A snapshot of at most this many files is read in full at once: a further set costs about as much
-# as that many files (M08-26 decision 3). It changes no answer.
+# A snapshot of at most this many files is read in full at once, and two that share at most this
+# many are not split: a further set costs about as much as so many files (M08-26 decision 3). It
+# changes no answer.
 SMALL: Final = 20
 _LIMIT_TEXT: Final = "limit must be an integer from 1 to 50"
 
@@ -151,11 +153,11 @@ async def _readable(caller: _Caller, sources: frozenset[str]) -> list[tuple[str,
     seen = {asked[index] for index in await caller.whole([[asset] for asset in asked])}
     left = [key for key, asset in firsts.items() if asset is None or asset in seen]
     manifests = await manifest.complete(caller.conn, left)
-    whole = await caller.whole(list(manifests.values()))
+    # What both snapshots of a repository hold is asked about once (M08-26 decision 2).
+    sets = sets_of(manifests, lambda key: (key.source_id, key.repo_key), SMALL)
     return [
         (query.repository_name(key.source_id, key.repo_key), key)
-        for index, key in enumerate(manifests)
-        if index in whole
+        for key in sets.whole(await caller.whole(sets.asked))
     ]
 
 

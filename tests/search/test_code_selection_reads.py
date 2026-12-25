@@ -63,16 +63,17 @@ def ids(value: object) -> set[UUID]:
 
 
 async def test_a_hidden_repository_is_read_by_one_file(code: CodeWorld) -> None:
-    """Alone in its source, and beside a readable one."""
+    """Alone in its source, and beside a readable one. Nothing of a source that is not asked about
+    is read."""
     alone, both = await code.source(), await code.source()
-    await repository(code, both, 3, FILES)
+    mine = await repository(code, both, 3, FILES)
     for source, readable in ((alone, set[str]()), (both, {"r3"})):
         hidden = await repository(code, source, 1, FILES, range(FILES + 1))
         watched = watch(code)
         tapped = serving(source, 1, 3)
         await code.find("needle", source, transport=tapped)
-        ids_sent = {asset for one in watched.sent for asset in ids(one.params)}
-        assert ids_sent & set(hidden.assets.values()) == {hidden.first}
+        ids_sent = {asset for one in watched.sent for asset in ids(one.params)} - {source}
+        assert ids_sent == {hidden.first} | (set(mine.assets.values()) if readable else set())
         read = {repo for one in watched.sent for _, repo in one.repositories}
         assert read == readable
         assert asked(tapped) == [c.repository_name(source, 3)] * len(readable)
@@ -106,6 +107,21 @@ async def test_the_first_file_of_a_small_repository_is_not_asked_about(
     assert manifests.repositories == (set() if more else {(source, "r1")})
     assert set(last.assets) == (set() if more else set(made.assets.values()))
     assert tapped.exchanges == []
+
+
+async def test_a_snapshot_without_any_row_is_left_out_at_once(code: CodeWorld) -> None:
+    """Of two readable snapshots of which the older lost every row, the newer alone is read."""
+    source = await code.source()
+    made = await repository(code, source, 1, FILES)
+    await code.execute("DELETE FROM code_index_files WHERE snapshot = %s", OLD)
+    watched = watch(code)
+    tapped = serving(source, 1)
+    await code.find("needle", source, transport=tapped)
+    _, first, manifests, last = (one for one in watched.sent if one.kind is not None)
+    assert first.assets == [made.first]
+    assert manifests.params == ([source], ["r1"], [NEW])
+    assert len(last.assets) == FILES
+    assert asked(tapped) == [c.repository_name(source, 1)]
 
 
 async def test_what_both_snapshots_hold_is_asked_about_once(code: CodeWorld) -> None:
