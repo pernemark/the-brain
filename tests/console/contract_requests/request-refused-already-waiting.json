@@ -1,0 +1,13 @@
+{
+  "request": "POST api/requests",
+  "status": 409,
+  "body": {
+    "error": {
+      "code": "already_waiting",
+      "field": null,
+      "message": "Another request for this source is not finished yet.",
+      "number": 42,
+      "retry_after": null
+    }
+  }
+}

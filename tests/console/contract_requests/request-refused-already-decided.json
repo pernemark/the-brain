@@ -1,0 +1,11 @@
+{
+  "request": "POST api/requests/{number}/confirm",
+  "status": 409,
+  "body": {
+    "error": {
+      "code": "already_decided",
+      "field": null,
+      "message": "This request does not wait any more."
+    }
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "request": "GET api/requests/{number}",
+  "status": 200,
+  "body": {
+    "now": "2026-12-24T09:05:00Z",
+    "request": {
+      "number": 42,
+      "state": "waiting",
+      "channel": "mcp",
+      "asked_by": "operator-mcp",
+      "asked_at": "2026-12-24T09:00:00Z",
+      "expires_at": "2026-12-25T09:00:00Z",
+      "needs_person": true,
+      "decided_by": null,
+      "decided_at": null,
+      "started_at": null,
+      "finished_at": null,
+      "source": {
+        "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c21",
+        "name": "team-wiki",
+        "connector_type": "confluence",
+        "state": "draft"
+      },
+      "actions": ["credentials", "approve", "test", "enable"],
+      "failed_code": null,
+      "steps": [
+        {"action": "credentials", "fields": ["token"]},
+        {"action": "approve", "references": ["console:token"]},
+        {"action": "test", "sample": 5, "timeout_seconds": 120},
+        {"action": "enable"}
+      ],
+      "settings_digest": "c53e8b8fb38548e3fd084be06b917de20d41e31f5c284ac509dd23296770bb45",
+      "confirmable": true,
+      "why_not": null,
+      "credentials": [
+        {
+          "name": "console:token",
+          "field": "token",
+          "stored": false,
+          "stored_at": null,
+          "settings_since": "unknown",
+          "asked": true
+        }
+      ],
+      "source_detail": {
+        "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c21",
+        "name": "team-wiki",
+        "connector_type": "confluence",
+        "state": "draft",
+        "removed_at": null,
+        "schedule": "0 * * * *",
+        "reconcile_schedule": "0 2 * * *",
+        "next_sync_at": null,
+        "next_reconcile_at": null,
+        "credential_state": "missing",
+        "last_sync": null,
+        "last_reconcile": null,
+        "last_sync_success_at": null,
+        "last_reconcile_success_at": null,
+        "settings_digest": "c53e8b8fb38548e3fd084be06b917de20d41e31f5c284ac509dd23296770bb45",
+        "unconfirmed": true,
+        "settings": {
+          "base_url": "https://wiki.example.org",
+          "token_ref": "console:token",
+          "spaces": [{"key": "ENG"}]
+        },
+        "review": {
+          "addresses": [
+            {
+              "use": "read",
+              "understood": true,
+              "scheme": "https",
+              "host": "wiki.example.org",
+              "port": 443,
+              "subdomains": false,
+              "path": null,
+              "written": "https://wiki.example.org",
+              "written_cut": false,
+              "where": "settings.base_url",
+              "count": 1
+            }
+          ],
+          "more": 0,
+          "access": [],
+          "credentials": [{"name": "console:token", "use": "own", "used_by": [], "more": 0}],
+          "credentials_more": 0
+        },
+        "references": [{"name": "console:token", "stored": false}],
+        "credentials_left": false,
+        "runs": [],
+        "runs_limit": 50
+      },
+      "proposed": null,
+      "result": null
+    },
+    "message": "Request 42 waits for a person, who finds it under Requests in the console."
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "request": "POST api/requests/{number}/reject",
+  "status": 200,
+  "body": {
+    "now": "2026-12-24T09:10:00Z",
+    "request": {
+      "number": 42,
+      "state": "rejected",
+      "channel": "mcp",
+      "asked_by": "operator-mcp",
+      "asked_at": "2026-12-24T09:00:00Z",
+      "expires_at": null,
+      "needs_person": true,
+      "decided_by": "operator",
+      "decided_at": "2026-12-24T09:10:00Z",
+      "started_at": null,
+      "finished_at": null,
+      "source": {
+        "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c21",
+        "name": "team-wiki",
+        "connector_type": "confluence",
+        "state": "draft"
+      },
+      "actions": ["credentials", "approve", "test", "enable"],
+      "failed_code": null
+    },
+    "message": "A person rejected request 42. Nothing was done."
+  }
+}

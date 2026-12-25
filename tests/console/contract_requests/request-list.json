@@ -1,0 +1,53 @@
+{
+  "request": "GET api/requests",
+  "status": 200,
+  "body": {
+    "now": "2026-12-24T09:05:00Z",
+    "requests": [
+      {
+        "number": 42,
+        "state": "waiting",
+        "channel": "mcp",
+        "asked_by": "operator-mcp",
+        "asked_at": "2026-12-24T09:00:00Z",
+        "expires_at": "2026-12-25T09:00:00Z",
+        "needs_person": true,
+        "decided_by": null,
+        "decided_at": null,
+        "started_at": null,
+        "finished_at": null,
+        "source": {
+          "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c21",
+          "name": "team-wiki",
+          "connector_type": "confluence",
+          "state": "draft"
+        },
+        "actions": ["credentials", "approve", "test", "enable"],
+        "failed_code": null
+      },
+      {
+        "number": 41,
+        "state": "failed",
+        "channel": "mcp",
+        "asked_by": "operator-mcp",
+        "asked_at": "2026-12-24T08:30:00Z",
+        "expires_at": null,
+        "needs_person": false,
+        "decided_by": null,
+        "decided_at": null,
+        "started_at": "2026-12-24T08:30:01Z",
+        "finished_at": "2026-12-24T08:30:04Z",
+        "source": {
+          "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c11",
+          "name": "team-share",
+          "connector_type": "files",
+          "state": "on"
+        },
+        "actions": ["test"],
+        "failed_code": "test_failed"
+      }
+    ],
+    "next": null,
+    "waiting": 1
+  }
+}
