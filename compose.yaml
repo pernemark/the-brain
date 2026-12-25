@@ -62,6 +62,11 @@
 # read-only in `worker`. No other service mounts it, `brain` and the indexer least of all, and no other
 # service gets the secret `operator_token`, which signs the operator in. `down -v` deletes the entered
 # credentials, and a lock-out of the operator with them (docs/developer-commands.md, "Dev stack").
+# M13-23: `console` also serves the operator MCP server, at http://127.0.0.1:8081/mcp. It is off until a
+# person does two things: put a token into secrets/operator_mcp_token, which make-dev-secrets.sh makes empty,
+# and make its identity with the one-shot `operator-mcp-identity` (profile `operator-mcp`, not started by
+# `up`). Nothing else does either of them. Only `console` gets the secret `operator_mcp_token`. Switching it
+# on and off, and what a client gets: docs/developer-commands.md, "Operator MCP server".
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
 # agents' stacks: the memory limits of the long-running services of the default stack add up to
 # 8064 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
@@ -286,6 +291,9 @@ services:
   #   or an unusable volume does not show there: each request answers for it.
   # - A Compose secret is a mount of one file. A new secrets/operator_token is seen after
   #   `docker compose restart console`, and deleting the file locks nobody out of a running container.
+  # - /mcp (M13-23) has a token and an identity of its own. An empty secrets/operator_mcp_token is no token:
+  #   everything there is refused. What is written into the file in place is seen at the next request.
+  #   The name `operator-mcp` is listed from the start; without the identity and the token it opens nothing.
   console:
     build:
       context: .
@@ -306,7 +314,7 @@ services:
       - "127.0.0.1:8081:8081"
     environment:
       BRAIN_OPERATOR_HTTP_HOST: 0.0.0.0
-      BRAIN_OPERATOR_IDENTITIES: '["operator"]'
+      BRAIN_OPERATOR_IDENTITIES: '["operator","operator-mcp"]'
       BRAIN_DATABASE_HOST: postgres
       BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
       BRAIN_SOURCE_SECRETS_DIR: /data/source-credentials
@@ -314,6 +322,7 @@ services:
       - source: postgres_password
         target: database_password
       - operator_token
+      - operator_mcp_token
     volumes:
       - git-mirrors:/data/git-mirrors
       - source-credentials:/data/source-credentials
@@ -379,7 +388,41 @@ services:
     cpus: 1
     environment:
       BRAIN_DATABASE_HOST: postgres
-      BRAIN_OPERATOR_IDENTITIES: '["operator"]'
+      BRAIN_OPERATOR_IDENTITIES: '["operator","operator-mcp"]'
+    secrets:
+      - source: postgres_password
+        target: database_password
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # One-shot (M13-23), only when a person asks for it: it makes the service identity `operator-mcp`, enabled
+  # and empty, that the operator MCP server's token signs in as. Repeating it is no error.
+  #   BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity
+  # Made as `operator-identity`, but in a profile of its own, so `up` never starts it and no service waits for
+  # it, and without a shell around the command, so a refusal keeps its exit code 3, a disabled identity
+  # included: who locked it out meant it, and `enable` is the way back (docs/developer-commands.md).
+  operator-mcp-identity:
+    profiles: [operator-mcp]
+    build:
+      context: .
+    image: brain:dev
+    user: "${BRAIN_UID:-10001}:0"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: [python, -m, brain.operations.operator_identity, add, operator-mcp]
+    restart: "no"
+    mem_limit: 256m
+    cpus: 1
+    environment:
+      BRAIN_DATABASE_HOST: postgres
+      BRAIN_OPERATOR_IDENTITIES: '["operator","operator-mcp"]'
     secrets:
       - source: postgres_password
         target: database_password
@@ -878,6 +921,8 @@ secrets:
     file: ./secrets/opensearch_server_key.pem
   operator_token:
     file: ./secrets/operator_token
+  operator_mcp_token:
+    file: ./secrets/operator_mcp_token
 
 volumes:
   postgres-data:

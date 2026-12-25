@@ -85,6 +85,10 @@ NO_ROOM: dict[str, tuple[str, dict[str, Any], dict[str, Page]]] = {
     "held already": ("/kept", {}, {}),
     "read already": ("/gone", {}, {"/gone": status(404)}),
     "read already and held": ("/", {}, {}),
+    "its own address": ("/x/%2e%2e/ol", {}, {}),  # M12-59 decision 2
+    "refused": ("https://10.0.0.5/to", {}, {}),  # M12-48
+    "refused by its scheme": ("http://site.test/to", {}, {}),
+    "too large": ("/to", {"max_item_bytes": 2000}, {"/to": text("x" * 2001)}),
 }
 
 

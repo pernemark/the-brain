@@ -29,7 +29,10 @@ ALLOWED_TABLES = {"gap_reads.py": frozenset({"assets", "asset_revisions"})}
 # statements and no other write.
 RIGHTS_TABLE = "database_grants_policy.py"
 RIGHTS_RULES = "database_access_policy.py"
-_GRANTS = "brain.operations.database_grants_policy."
+_GRANTS = (
+    "brain.operations.database_grants_policy.",
+    "brain.operations.database_rights_policy.",
+)
 RIGHTS_COMMAND = "database_roles.py"
 # M13-15 decision 7: the table of the operator's tools names commands (`onboard update`), and the
 # texts of the tools say what they do. Exempt from the words, by exact name, and not from the
@@ -78,7 +81,7 @@ def database_imports(source: str) -> list[str]:
             names.extend(f"{node.module}.{alias.name}" for alias in node.names)
     allowed = ("collections.", "dataclasses.", "enum.", "types.", "typing.", "__future__.")
     types = {f"mcp.types.{name}" for name in ("Tool", "ToolAnnotations")}  # plain models
-    left = [name for name in names if not name.startswith((*allowed, _GRANTS))]
+    left = [name for name in names if not name.startswith((*allowed, *_GRANTS))]
     return [name for name in left if name not in types]
 
 

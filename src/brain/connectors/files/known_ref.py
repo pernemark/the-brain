@@ -6,10 +6,12 @@ deleted; an unknown id, a malformed one and a view that cannot answer (``KnownIt
 or any other ``ConnectorError``) give neither, so the caller refuses (fail closed). The path is a
 claim from the view, never trusted alone: every caller then reads the file only if it still has
 the ref's file id at that path (the backend's file-id check).
+:func:`resolve_all` is the same for the refs of one ``permissions_of`` call.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from brain.connectors.files import scan_calc
@@ -31,6 +33,28 @@ async def _lookup(source: Source, external_id: str) -> KnownItem | None:
         found = (await source.known.lookup([external_id])).get(external_id)
     except (ConnectorError, InvalidValue):
         found = None
+    return found
+
+
+async def resolve_all(source: Source, refs: Sequence[ItemRef]) -> list[ItemRef | None]:
+    """For each of ``refs`` the ref with a path, or ``None`` where :func:`resolve` gives none; all
+    refs without a path in one lookup. A view that cannot answer raises: that says nothing about
+    any of them (``docs/work/M12-73.md``, amendment of 2026-12-25)."""
+    wanted = [
+        ref.external_id
+        for ref in refs
+        if ref.path is None and scan_calc.file_id_of(ref.external_id) is not None
+    ]
+    known = await source.known.lookup(wanted) if wanted else {}
+    found: list[ItemRef | None] = []
+    for ref in refs:
+        item = known.get(ref.external_id)
+        if ref.path is not None:
+            found.append(ref)
+        elif item is None or item.deleted:
+            found.append(None)
+        else:
+            found.append(ItemRef(ref.external_id, item.path))
     return found
 
 

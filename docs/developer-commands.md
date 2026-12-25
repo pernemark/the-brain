@@ -530,42 +530,47 @@ the error names the variable.
 `uv run pytest -s tests/connectors/files/test_cost.py` prints the requests (SMB) or system calls (local) per file and the wall
 time of a pass over 200 files, on both backends.
 
-**What a reconcile costs** (M12-52, M12-71; measured on the Samba stand-in on one shared, loaded machine; not measured on a
-real server). A reconcile reads every file in `discover`, then makes one `permissions` call for each file, on a connection of
-its own. With `D` directories from the share root to the file's own (both counted), that is about `13 D + 49` requests a file,
-12 for each directory of a group of at most 250 entries, and the listings of the directories. Before M12-71 `discover` checked
-the directories again for every file, and it was `23 D + 49`. Elapsed time follows the round trip to the server.
+**What a reconcile costs** (M12-52, M12-71, M12-73; measured on the Samba stand-in on one shared, loaded machine; not measured
+on a real server). A reconcile reads every file in `discover`, then asks for the rights of up to 250 known files that need no
+content in one call, `permissions_of`, on one connection. With `D` directories from the share root to the file's own (both
+counted), that is about 39 requests a file (30 to read it, 9 for its rights), 28 for each different directory of a group (12 and
+16), 10 for each connection and the listings of the directories. So the cost follows how many files share a directory more than
+`D`. A file that is new, changed, moved or refused is asked for alone, as before: `13 D + 9` requests and 10 for its connection.
+Before M12-73 that was every file (`13 D + 49` in all), before M12-71 it was `23 D + 49`. Elapsed time follows the round trip to
+the server.
 
-| `D` | requests a file | before M12-71 | of them `permissions` |
-|---|---|---|---|
-| 2 | 82 | 101 | 45 |
-| 5 | 123 | 171 | 84 |
-| 7 | 166 | 232 | 110 |
+| `D` | files | requests a file | before M12-73 | before M12-71 | of them for the rights | before M12-73 |
+|---|---|---|---|---|---|---|
+| 2 | 200 | 46 | 82 | 101 | 9 | 45 |
+| 5 | 200 | 50 | 123 | 171 | 11 | 84 |
+| 7 | 200 | 71 | 166 | 232 | 14 | 110 |
+| 7 | 1,000 | 46 | | | 10 | |
 
-Files a day's window (24 h, the default) covers, one reconcile after another, extrapolated from the elapsed time of 200 files
-of 9 bytes **as measured under load** (the fastest run is the better guess). Against the load the file counts are too low (a
-quiet machine covers more). Against real files they are too high: the content has to be read as well. Against a larger share
-they are too high too: before M12-71, measured under load and not again since, a series of 1,000 files covered fewer files a
-day than one of 200 at the same `D`: 18 % fewer at `D` = 2 and 42 % at `D` = 7 without delay, 8 % at `D` = 7 with 5 ms (at
-`D` = 5 the runs differed too much to say).
+The requests are counted, none is computed; the formula rounds them. Files a day's window (24 h, the default) covers, one
+reconcile after another, **computed** from the elapsed time of 200 files of 9 bytes (1,000 in the last row) **as measured under
+load**. Against the load the file counts are too low (a quiet machine covers more). Against real files they are too high: the
+content has to be read as well.
 
-| added to each answer | `D` | runs | median run | fastest run | load, 4 cores |
-|---|---|---|---|---|---|
-| nothing (same host) | 2 | 3 | 798,000 | 886,000 | 6 to 8 |
-| nothing | 5 | 3 | (563,000) | (726,000) | 18 to 20 |
-| nothing | 7 | 3 | 371,000 | 374,000 | 10 to 11 |
-| 5 ms | 2 | 1 | 145,000 (the one run) | | 9 to 11 |
-| 5 ms | 5 | 3 | 94,000 | 100,000 | 5 to 12 |
-| 5 ms | 7 | 1 | 68,000 (the one run) | | 9 to 10 |
+| added to each answer | `D` | runs | median run | fastest run | before M12-73, median | load after and before, 4 cores |
+|---|---|---|---|---|---|---|
+| nothing (same host) | 2 | 3 | (1,411,000) | (1,635,000) | 486,000 | 16 to 17, 12 to 15 |
+| nothing | 5 | 3 | (1,321,000) | (1,992,000) | 309,000 | 11, 17 to 18 |
+| nothing | 7 | 3 | 1,081,000 | 1,224,000 | 426,000 | 11 to 12, 8 to 9 |
+| 5 ms | 2 | 1 | 230,000 (the one run) | | 125,000 | 16 to 17, 12 to 13 |
+| 5 ms | 5 | 1 | 233,000 (the one run) | | 89,000 | 8 to 11, 10 to 17 |
+| 5 ms | 7 | 1 | 167,000 (the one run) | | 64,000 | 7 to 12, 9 |
+| 5 ms, 1,000 files | 7 | 1 | 242,000 (the one run) | | | 9 to 18 |
 
 In brackets: the slowest and fastest run of that series differ by more than a factor of 1.5, so its elapsed time does not
-decide. Evidence older than the window hides an item, so each reconcile, and the pause before the next, must fit in the window:
-**a share of 100,000 files does not fit in half the window at 5 ms a request** in any series measured (`D` = 2, 5 and 7).
+decide. Evidence older than the window hides an item, so each reconcile, and the pause before the next, must fit in the window.
+Computed from the runs with 5 ms, a share of 100,000 files takes 10.4 hours at `D` = 2 (19.3 before M12-73), 10.3 at 5 (26.9) and
+14.3 at 7 (37.3), or 9.9 at 7 by the run of 1,000 files, which has more files in each directory. So **it fits in half the window
+at 5 ms a request, except where the directories are deep and hold few files**.
 
-The content (one run each, 200 files of 1 MiB, `D` = 5): 124 requests a file, since the 64 MiB of a group's files end it
-earlier. Without delay the requests on the files took 42 ms a file instead of 26, with 5 ms 269 instead of 273: on the same
+The content (before M12-73; one run each, 200 files of 1 MiB, `D` = 5): 124 requests a file, since the 64 MiB of a group's
+files end it earlier. Without delay the requests on the files took 42 ms a file instead of 26, with 5 ms 269 instead of 273: on the same
 host reading costs little beside the requests. This does not cover larger files: one read asks for at most 1 MiB, so each
-further MiB is one more request beside `13 D + 49`, and more where the server allows only smaller reads. A real network adds
+further MiB is one more request, and more where the server allows only smaller reads. A real network adds
 the time to carry the bytes, which was not measured.
 
 ```bash
@@ -883,6 +888,33 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 | `blob_missing` | The stored source blob is gone. Restore it in the object store (if its row is gone too, "Checking the bucket", `python -m brain.core.content_check`, gives it back), or let the connector fetch a new revision |
 | `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
 | `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup, or the object alone and then `python -m brain.core.content_check`, "Checking the bucket"): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled. A result whose object is gone while its row stays is found by the check too, which deletes the row so that it is made again |
+
+## Parts of large extraction results (M07-13)
+
+A stored extraction result over 1 MiB gets a second stored form: **parts**, from which the text at a page, slide, sheet range or
+section, or a piece of the whole, is read without loading and decoding the result (table `extraction_parts`, migration `0028`;
+`brain.extraction.parts_excerpt.parts_excerpt_for`). Nothing in the API reads them yet (M10-15). The result itself is unchanged and
+the other jobs read it as before.
+
+- **The store holds large texts a second time:** the parts are about as large as the result they are made from, or smaller.
+- **The `extract` job makes them**, after its extraction, for every result over 1 MiB and up to 24 MiB that a fetched revision of a
+  live asset of the source uses, older revisions too, and that has no complete set. No adapter runs and nothing is extracted
+  again. **The first runs of each source after the upgrade make the sets of everything it already holds.** A run begins no further
+  result after 10 minutes, so it can hold up the source's new text (the jobs that follow it) by about that long each time until
+  all sets are made.
+- **A result over 24 MiB** gets no parts and stays unreadable by `GET /read`; each run logs
+  `extraction_results_too_large_for_parts` (`source_id`, `results`).
+- **`extraction_parts_not_made`** (`extraction_id`, `reason`): no set could be made of that record; the job goes on with the others.
+  `result_missing`, `result_damaged` and `result_not_decodable` mean what the parts of `result_unreadable` in "Link parsing set
+  aside" below say for a result that is gone, does not match its hash or does not decode. Every run tries again.
+- **To have a set made again**, delete the rows of the record; the next `extract` job of the source writes them:
+  `DELETE FROM extraction_parts WHERE extraction_id = '<extraction_id>';`
+- **Purge.** The rows go with their record. The parts of a purged item whose sets were made less than a day earlier stay in the
+  bucket until the first purge a day after they were made (no read gives their text: the rows are gone).
+- **Memory.** Making the parts decodes the whole result, up to 33 times its stored size: up to about 800 MiB for one near 24 MiB
+  (measured with 200,000 elements in 24 MiB: the process's peak went from 83 MiB to 264 MiB; costlier shapes exist). Two job
+  handlers that each decode such a result need up to 1,584 MiB, more than the worker's 1536 MiB: a worker with such documents runs
+  one handler (`BRAIN_WORKER_CONCURRENCY` 1, the default) or gets more memory.
 
 ## Link parsing set aside (M09-14)
 
@@ -1301,7 +1333,9 @@ uv run python -m brain.operations.operator_identity enable operator
 
 The console's process ("Operator console" above) serves a second MCP server at `POST /mcp` on the operator listener, for a client that
 helps an operator. It is not the server of "MCP server": that one reads content for callers, this one shows the platform's sources and
-numbers. For now its tools only read.
+numbers. For now its tools only read. **It is off until a person gives it a token and makes its identity.** In the Compose stack: "On, off
+and a new token in the Compose stack" below. In a cluster: [deploy/README.md](../deploy/README.md), "The operator MCP server". For a
+process that you start yourself:
 
 ```bash
 export BRAIN_OPERATOR_IDENTITIES='["operator", "operator-mcp"]'                     # the second name is this server's
@@ -1337,14 +1371,22 @@ uv run python -m brain.worker.console                                           
   `operator_unreadable`: the file `operator_token` is there and cannot be read, so the two cannot be compared.
 - Everything else about the file is as in "Operator token": 32 to 4096 characters, read on every request, one warning for each state. Without
   the file the console works and `/mcp` is `401`.
-- **Refusals.** `401`: no token, a wrong one, no usable file. `403`: `operator-mcp` is not in `BRAIN_OPERATOR_IDENTITIES`, or any `Origin` header
+- **Refusals.** `401`: no token, a wrong one, no usable file (none, empty, too short, the same as the console's), or, where the file is mounted
+  alone, one that was replaced without a restart. **Under a flood of requests also the right token**, because the file could not be read within
+  4 seconds (`reason` `slow` in the log): try again. `403`: `operator-mcp` is not in `BRAIN_OPERATOR_IDENTITIES`, or any `Origin` header
   is sent (no browser is a client); at a tool call also when the identity does not exist or is disabled. `404`: the process is
-  `python -m brain.operations`, which has no such endpoint. `405`: another method than `POST`. `413`: a body over 320 KiB. `503`: the body did
+  `python -m brain.operations`, which has no such endpoint, or a proxy before it that does not pass `/mcp` on. `405`: another method than `POST`. `413`: a body over 320 KiB. `503`: the body did
   not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`, or 16 requests with the token are under way (from before the body to the end of the answer).
 - **Errors of a tool:** `unknown_tool`, `invalid` with the name of the argument, the console API's own `not_found`, `rate_limited <seconds>` and
   `unavailable`. The limits are 120 calls a minute and 4 at once for all clients together. None of the limits counts the console's page or its API, so a person can
   switch a source off while a client uses all of its own. The page also needs database connections: four calls can each hold one until
   `BRAIN_OPERATOR_TIMEOUT_SECONDS`, so keep `BRAIN_DATABASE_POOL_MAX` over 4 (default 10).
+- **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
+  console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
+  page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the
+  console and the operator MCP server").
+- In the older protocol version (`2025-11-25`) a call whose client has gone ends at its time limit, not at once.
+- **No name is checked.** The server does not look at the `Host` header; the token protects it. A proxy is the place to refuse a name.
 - **Locking the client out:** `uv run python -m brain.operations.operator_identity disable operator-mcp` refuses every tool call from the next
   one on; emptying the file refuses everything. The console's identity is another one.
 - **Logs.** One record for each call, `tool call`, with the tool, the outcome and `channel` `mcp`; no argument, name or setting. A refused token or
@@ -1353,7 +1395,72 @@ uv run python -m brain.worker.console                                           
   without a line, or a line for one that is gone, fails `tests/operations/test_operator_parity.py`. The line names the tool that does it or the
   item that will bring it; the reasons why something is not done over MCP are a closed list (`docs/work/M13-plan.md`).
 
+### On, off and a new token in the Compose stack (M13-23)
+
+`up` starts the stack with this server off: `secrets/operator_mcp_token` is there and empty, and the identity `operator-mcp` does not exist.
+`up`, `make-dev-secrets.sh` and an upgrade leave it so, and never touch a token or an identity that you made. The stack has to be up for the
+commands of the identity; on one that is not, they end with an error and change nothing.
+
+1. **On.** Write a token of its own into the file, never the console's, and make the identity. Neither needs a restart:
+
+   ```bash
+   openssl rand -hex 32 >secrets/operator_mcp_token
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity show operator-mcp
+   ```
+
+   The last line has to say `state: enabled`, `principals: 0`, `sources: 0` and `listed: true`.
+2. **The client.** Its address is `http://127.0.0.1:8081/mcp` and its one header `Authorization: Bearer <the content of secrets/operator_mcp_token>`,
+   as in "Connecting" above. Keep the token in a file that only the client's user can read, or in the client's own store for secrets: not on a
+   command line, where every process of the machine sees it, and not in a file that is shared or committed. The first call is `list_sources`.
+3. **When it is refused.** `401`: the token, "Refusals" above has each reason. `403`: the identity (`show` above), or the client sends an
+   `Origin` header. `404`: another process answers there.
+4. **A new token.** Write it in place, then give it to the client. The one before it is refused at once:
+
+   ```bash
+   openssl rand -hex 32 >secrets/operator_mcp_token
+   ```
+
+   Compose mounts the file itself. After an editor, `mv`, `rm` with `make-dev-secrets.sh`, or anything else that puts another file in its place,
+   the console keeps the old file, and **the old token works, whatever the new file says and also after an `up`,** until a restart, which ends the page's connections and every call under way, a connection test included:
+
+   ```bash
+   docker compose restart console
+   ```
+
+   When both files held the same token, replace both ("Rotate the token" under "Dev stack" for the console's).
+5. **Off, at once,** from the client's next call on:
+
+   ```bash
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity disable operator-mcp
+   ```
+
+   For good: empty the file as well, in place. Everything is `401` then, `initialize` too:
+
+   ```bash
+   truncate -s 0 secrets/operator_mcp_token
+   ```
+
+   **Only if the console still has this file.** When it was replaced or deleted at any time since the console started, or you do not know, the
+   old token still works after this: also run the restart under 4.
+
+   The console and its token go on working in each case. An identity that was disabled stays so, also after an `up`, and the first command under
+   "On" refuses it with exit 3: somebody locked it out. The way back is a command of its own. **If the token
+   leaked, write a new one first,** as under 4: `enable` lets in whoever has the one in the file.
+
+   ```bash
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity enable operator-mcp
+   ```
+
+   **A lock-out lasts as long as the database volume,** as for the console ("Dev stack"): after `down -v` the token is still in the file, and the
+   one-shot makes an enabled identity again. If the token leaked, replace it first.
+6. **What the client sees** goes to the provider of its model: "What leaves" and "Secrets" above.
+
+`scripts/dev/smoke-operator-mcp.sh` runs these commands on the running stack, with synthetic data, and leaves the server off as it was. It
+refuses, and changes nothing, when somebody has switched it on.
+
 Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp.py` needs PostgreSQL.
+`uv run pytest tests/operations/test_manifests_operator_mcp.py` needs nothing; it holds the commands above to those of the script.
 
 ## Console API (M13-5, M13-6)
 
@@ -1491,7 +1598,7 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
   1 anything else, with fixed text on stderr.
 
-### Exclude rules of a web source (M12-47, M12-55)
+### Exclude rules of a web source (M12-47, M12-55, M12-59)
 
 `exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and
 `subdomains`. A page that a rule covers is not part of the source, whatever `include`, a link or a sitemap says.
@@ -1502,8 +1609,11 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   `//private/a`, `/private%2Fa`, `/private%5Ca`, `/private%252Fa`, `/PRIVATE/a`, `/private;v=1/a` and `/;x/private/a`, not `/private` or
   `/privateer/a`. On a server that keeps upper and lower case apart this shuts out more than the rule says; the pass counts such a page as
   `excluded`. An `include` rule compares plain text, with case.
-- **End a prefix with `/`** when it names a directory. Without it the last name is the beginning of a name, and one that goes on with a
-  separate accent is covered in its plain spelling only: `/prive` covers `/prive%CC%81/a`, not `//prive%CC%81/a`.
+- **End a prefix with `/`** when it names one directory. A prefix without a slash at its end covers every name that begins so, whatever
+  accents its last letter has besides: `/prive` covers `/privet/a`, `/priv%C3%A9/a` and `//prive%CC%81/a`, and
+  `/priv%C3%A9` covers an `é` with a dot below too, not `/prive/a`. A Korean syllable at the end covers those that add a final consonant,
+  and a vowel sign of some Indic scripts those that Unicode writes as two signs, of which it is the first
+  (`/%E0%A6%95%E0%A7%87` covers `/%E0%A6%95%E0%A7%8B/a`).
 - **An unclear path is covered by every exclude rule whose scheme, host and port fit, whatever its prefix,** and by an `include` rule only
   when its prefix is `/`: servers take it for different pages. Unclear are an encoded `..` or one with a `;` (`/x/..%2Fprivate/a`,
   `/x/..;/private/a`), a slash or backslash that is encoded behind a `;` (`/;%2Fx/a`), and more than three levels of encoding.
@@ -1511,11 +1621,17 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   `/docs/a`.
 - **Not covered,** because only the server knows: a rewrite or an alias, `index.html` for `/`, a page that takes its path from the query,
   trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8, letters in an old
-  one-byte encoding (`/priv%E9/a` for `/privé/`), the Turkish dotted and dotless i, control characters (`/private%09/a`), and the
-  `/(S(x))/` that ASP.NET puts before a path. To be sure, name what belongs to the source with `include`, or shut the area out at the server.
+  one-byte encoding (`/priv%E9/a` for `/privé/`), the Turkish dotted and dotless i, control characters (`/private%09/a`), the
+  `/(S(x))/` that ASP.NET puts before a path, and, for a prefix without a slash at its end, a Greek letter with an iota subscript that
+  carries a further accent. Nor, on a server that ignores letter case, the capital of a Greek letter with both a circumflex and an iota
+  subscript (`U+1FB7`, `U+1FC7`, `U+1FF7`) in a whole name: `/%E1%BE%B7/` does not cover `//%E1%BE%BC%CD%82/a`.
+  To be sure, name what belongs to the source with `include`, or shut the area out at the server.
 - **A redirect to an excluded address is still followed:** the pass requests the address (each time it reads the page that redirects, and
   again after a 429, a 503 or a timeout) and drops the answer. The page is not stored, named or shown. An exclude rule says what is part of
   the source, not what may be requested: do not rely on it for an address where a request does something.
+- **A page that redirects to another spelling of its own address** stays a page when only its escapes, the default port or a dropped query
+  parameter differ. When the address in the redirect has an escaped `.` or `..` segment (`/docs//%2e%2e/private/a`), the answer can come
+  from elsewhere: the page counts as `redirected` and is not part of the source, with or without an exclude rule.
 - **Pages that are indexed already** stay visible until the next reconcile that ends, or until the permission freshness window ends. A
   sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
 - **A rule that covers a seed, or an address of `sitemaps`,** contradicts the settings: from then on every sync and reconcile fails
@@ -1526,7 +1642,12 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   or `sitemaps` address is another spelling of an excluded path (`/Docs/` excluded, `/docs/` the seed) fails from then on; one whose other
   pages are loses them with the next reconcile that ends. **A source without any exclude rule can be hit too:** an unclear address below an
   `include` prefix other than `/`, also one derived from the seeds, is out of scope now, so such a page leaves the source and such a seed
-  makes it fail. Any exclude rule whose scheme, host and port fit shuts out an unclear seed too, whatever its prefix, and the source fails. Run the dry run of a web source after the upgrade, and after a change of its rules.
+  makes it fail. Any exclude rule whose scheme, host and port fit shuts out an unclear seed too, whatever its prefix, and the source fails.
+- **Upgrade past M12-59:** a prefix without a slash at its end excludes more. Up to then `/prive` did not cover `/priv%C3%A9/a` or
+  `//prive%CC%81/a`; a stored source with such a rule loses such pages with the next reconcile that ends, and fails if one is its seed or in
+  `sitemaps`. A prefix that ends at an escaped `..` (`/x/%252e%252e`) no longer covers `/x/..foo`. A page that redirects to itself through
+  an escaped dot segment goes with the next sync or reconcile that reads it, in any source.
+- **Run the dry run** of a web source after the upgrade, and after a change of its rules.
 
 ### A web source over its limits (M12-53)
 
@@ -1544,10 +1665,11 @@ same.
 - **At most `max_pages` such pages are asked in one run,** and a tenth of that more for pages that are hidden. First those that readers can
   see, then hidden ones in random order. The rest stays hidden. The worker then logs the warning `web known pages left unasked` with the
   source id and the number (`count`). The remedy is a higher `max_pages`, or a narrower scope.
-- **The cost** is one request for each page asked, with the crawl delay between two, and up to four for one that fails. A reconcile can take
-  twice as long as the pass alone. So can a dry run: raise `--timeout` (default 120 seconds). With 10,000 pages in the pass and 10,000 more
-  asked, a crawl delay over four seconds makes a reconcile longer than a day, the freshness window, and pages are hidden meanwhile: narrow
-  the scope, or split the source.
+- **The cost** is one request for each page asked, with the crawl delay between two, and up to four for one that fails. A page that is over
+  the item limit, or that redirects to a refused address, can be asked a second time, with attempts of its own. A reconcile can take twice as
+  long as the pass alone. So can a dry run: raise `--timeout` (default 120 seconds). With 10,000 pages in the pass and 10,000 more asked, a
+  crawl delay over four seconds makes a reconcile longer than a day, the freshness window, and pages are hidden meanwhile: narrow the scope,
+  or split the source.
 - **A page that lost its last link** goes with the first complete pass. On a site that no pass sees whole it stays while it answers 200:
   nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
 - **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the
@@ -1710,7 +1832,8 @@ uv run python -m brain.operations.purge [--json]
 `python -m brain.core.content_check` (M12-32) compares the bucket with the ledger `content_objects`. An object without a row
 (a `put` that crashed between the object and its row, or an object restored from a backup) is **adopted**: it gets a row, so that a
 purge can find it. A row whose object is gone is deleted when it is at least 24 hours old, so that the next `extract` job makes a
-lost extraction result again. The check itself deletes no object.
+lost extraction result again. A part of a large result ("Parts of large extraction results") that is gone counts as a lost result
+(`lost_results`), and the next `extract` job makes it again. The check itself deletes no object.
 
 **The purge deletes, for good, every adopted object that nothing in this database refers to**, 24 hours after the check at the
 earliest.
@@ -1824,7 +1947,8 @@ docker compose down -v                           # stop and delete the stack's d
 
 - `make-dev-secrets.sh` creates `secrets/postgres_password`, `s3_access_key`, `s3_secret_key`, `s3_config.json` and
   `smb_password` (the one login account of the Samba stand-in; 32 random alphanumeric characters; mode 0600, directory 0700), `operator_token`
-  (what signs you in to the console; the same form and mode) and the four `opensearch_*` files (mode 0444; see "The search index" below), and keeps any file that already exists. Delete a file to rotate it. It prints nothing
+  (what signs you in to the console; the same form and mode), `operator_mcp_token` (mode 0600 and **empty**: the operator MCP server is off until
+  you write a token into it, "Operator MCP server"; the script never writes into it, and says in one line whether it has content; do not rotate this one by deleting it) and the four `opensearch_*` files (mode 0444; see "The search index" below), and keeps any file that already exists. Delete a file to rotate it. It prints nothing
   secret. Compose mounts these as `secrets:` files under `/run/secrets` (`brain` sees `postgres_password` as
   `database_password`). It never writes through a symlink: if `secrets/` or one of these files is a symlink (or not a
   regular file) it exits non-zero naming the path, before writing anything, and leaves the link alone; new files are written
@@ -1844,7 +1968,8 @@ docker compose down -v                           # stop and delete the stack's d
 - **The console in the stack** (M13-8). `console` is `python -m brain.worker.console` ("Operator console" above) from the same image,
   user and hardening as `worker`, published on `127.0.0.1:8081` only. Inside the stack it listens on every interface, so the other
   containers reach it too, and need the token. **In a checkout from before M13-8, run `scripts/dev/make-dev-secrets.sh` again** before the
-  next `up`: it adds `secrets/operator_token` and keeps the others. Without that file `up` fails with "bind source path does not exist".
+  next `up`: it adds `secrets/operator_token` and keeps the others. Without that file `up` fails with "bind source path does not exist". The same
+  holds for a checkout from before M13-23 and `secrets/operator_mcp_token`, which it makes empty.
   - **Two one-shots.** `operator-identity` runs `operator_identity add operator`, so a fresh stack has its operator. It exits 3, and the console does
     not start, when the enabled identity holds principals or sources. An identity that is disabled counts as disabled, whatever it holds: the
     console starts and answers 403. `source-credentials-init` gives the volume below to `${BRAIN_UID}:0` with
@@ -1884,7 +2009,10 @@ docker compose down -v                           # stop and delete the stack's d
     `BRAIN_SOURCE_SECRETS_DIR`, `BRAIN_LOCAL_ROOTS`, `BRAIN_EMBEDDINGS_CREDENTIAL_REF`, `BRAIN_MAX_ITEM_BYTES`, every `BRAIN_GIT_*` and every `BRAIN_FETCH_*`,
     and the SMB library's `LM_COMPAT_LEVEL`, `NTLM_ALLOW_WEAK_KEYS` and `PYSPNEGO_LOG_CFG`.
     `check-compose-services.sh` fails otherwise.
-  - `scripts/dev/smoke-console.sh` checks all of this on the running stack. It makes a new operator token and restarts services.
+  - **The operator MCP server** is `/mcp` of the same address, off until you switch it on ("Operator MCP server"). `operator-mcp-identity`, in the
+    profile `operator-mcp`, makes its identity when you run it; `up` never does.
+  - `scripts/dev/smoke-console.sh` checks all of this on the running stack. It makes a new operator token and restarts services. It runs
+    `smoke-operator-mcp.sh` too, so it refuses, before it changes anything, when you have switched the operator MCP server on.
 - **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker` and `console` (M13-8: a connection test of a GitHub source uses the mirrors and their locks) only, at `/data/git-mirrors`, and
   `BRAIN_GIT_MIRROR_DIR=/data/git-mirrors` points the mirror store there (the GitHub connector and the code index job use it). The
   one-shot `git-mirrors-init` (the worker's image, root with only `CHOWN` and `FOWNER`) gives the mount point to
@@ -1986,6 +2114,7 @@ scripts/dev/check-build-context.sh                                       # the b
 scripts/dev/smoke-zoekt-indexer.sh                                       # the running stack: a synthetic request indexed, found, removed
 scripts/dev/smoke-git-mirrors.sh                                         # the running stack: the mirror volume, a synthetic sync, the init's refusals
 scripts/dev/smoke-console.sh                                             # the running stack: the console, its volume and mounts, lock-out, rotation, stops, leaks
+scripts/dev/smoke-operator-mcp.sh                                        # the running stack: the operator MCP server off, on and off again (smoke-console.sh runs it)
 scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
 scripts/dev/smoke-console-browser.sh                                     # the running stack in Chrome: a source added, synced and removed in the console (below)
 ```
@@ -2029,13 +2158,13 @@ HTTP request) and `ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963` 
 tags, this tag is one build's timestamp and commit and does not move). Docker Hub is anonymous and rate-limited per address: a `429` on a pull means wait, not that the image is gone.
 
 **Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 512 MiB (and so has `mcp`, profile `mcp`, which is not in the sum below), `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
-`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 1536 MiB (it parses Office files in a child process that may use up to 768 MiB; the other 768 MiB covers one answer being decoded at a time, as with the default `BRAIN_WORKER_CONCURRENCY` of 1, so raise the limit with it, M07-5), `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 8064 MiB (the one-shots: `s3-init` 128 MiB, `migrate` and `operator-identity` 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
+`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 1536 MiB (it parses Office files in a child process that may use up to 768 MiB; the other 768 MiB covers one answer being decoded at a time, as with the default `BRAIN_WORKER_CONCURRENCY` of 1, so raise the limit with it, M07-5), `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 8064 MiB (the one-shots: `s3-init` 128 MiB, `migrate`, `operator-identity` and `operator-mcp-identity`, which only a person starts, 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
 `docker stats --no-stream` after a run shows the peak against each limit. `check-compose-services.sh` (needs `jq`; `test-check-compose-services.sh` runs it on synthetic JSON without Docker) fails, naming the service and the rule
 and never a value, when any service has an image without an exact version tag or digest (`latest`, `main`, `3` and `3.2` are floating; `postgres`, `chrislusf/seaweedfs` and `quay.io/samba.org/samba-server` are exact at two numbers,
 listed in the script), a published port not on `127.0.0.1`, `privileged`, `volumes_from`, `devices`, a `host`, `service:` or `container:` value of `pid`, `ipc`, `network_mode`, `userns_mode`, `uts` or `cgroup`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
 `/run/secrets` is allowed, and `BRAIN_SOURCE_SECRETS_DIR` with exactly `/data/source-credentials`), a `-full` image tag (Tika's OCR and GIS extras), a capability added outside the list in the script (only `samba` adds `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`, and `git-mirrors-init` and `source-credentials-init` add `CHOWN` and `FOWNER`), or, for the
 hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, or a writable root file system (the services that are read-only in `compose.yaml`); or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit.
-It also holds **allowlists** (M08-10 decision 6, M08-17 decision 5), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`; `init` and `stop_grace_period` only on `console`, which must have exactly `true` and `15s`. The settings a connection test shares with the worker must be equal in `worker` and `console` ("The console in the stack"). A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). Each service's secrets must be exactly its row of the secrets table (source and target; no `mode`, `uid` or `gid`), so the server key of `opensearch` and the operator token of `console` cannot reach another service. The mount table, the key sets and the secrets table name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every top-level secret is in the table of secret files and exactly `{name: <project>_<key>, file: secrets/<its file>}`. **A new service, mount, secret or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
+It also holds **allowlists** (M08-10 decision 6, M08-17 decision 5), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`; `init` and `stop_grace_period` only on `console`, which must have exactly `true` and `15s`. The settings a connection test shares with the worker must be equal in `worker` and `console` ("The console in the stack"). A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). Each service's secrets must be exactly its row of the secrets table (source and target; no `mode`, `uid` or `gid`), so the server key of `opensearch` and the two operator tokens of `console` cannot reach another service. `operator-mcp-identity` must be in the profile `operator-mcp` alone, and no service may wait for it: only a person starts it. The mount table, the key sets and the secrets table name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every top-level secret is in the table of secret files and exactly `{name: <project>_<key>, file: secrets/<its file>}`. **A new service, mount, secret or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
 
 **Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika`, `zoekt`, `zoekt-indexer` and `opensearch-secure` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
 fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600), the Zoekt index directory and the indexer's spool (mode 0700), and prints the `BRAIN_TEST_*` variables below. `zoekt` and
