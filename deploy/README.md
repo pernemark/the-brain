@@ -457,9 +457,10 @@ bounds it ("A proxy in front of the console and the operator MCP server").
 
 **It can slow the page down.** One call of a tool works at a time, with a pause after it, and `disable_source` is not among them, so the page
 goes on beside a client that calls in a loop. But the body of every request is parsed before any limit sees it: a client that sends large ones
-on many connections without a pause can make a person wait several seconds, also for switching a source off. Who cannot wait locks the
-client out first ("Off, at once" above) and takes the token away as well: it is looked at before a body is read. Then the page is free, and the
-source is switched off there.
+on many connections without a pause can make a person wait several seconds, also for switching a source off. **If it takes long
+or ends with an error, look whether the source is off. If it is not, take the token away ("Off, at once" above: the Secret deleted and the
+console restarted) and switch it off again:** the token is looked at before a body is read. Disabling the identity refuses the client's calls,
+but does not free the page from large bodies. There is no command that switches a source off.
 `list_gaps` waits only for another `list_gaps`.
 
 **A client that leaves.** Its statement in PostgreSQL is cancelled, and its places (of the 16, of the 4 calls at once, the one of the
