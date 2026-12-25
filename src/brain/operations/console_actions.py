@@ -2,7 +2,8 @@
 
 :class:`Ask` is one request that passed the check and whose body was parsed. :class:`Actions` has
 its transaction, the comparison of the digest under the row lock, the answer and the log records;
-the requests themselves are in ``console_writes``, ``console_credentials`` and ``console_dry_run``.
+the requests themselves are in ``console_writes``, ``console_sync``, ``console_credentials`` and
+``console_dry_run``.
 
 An operation gives an :data:`Answer` or raises ``onboard_source.Refused``. The route turns that
 into the answer and logs it, once.

@@ -35,6 +35,7 @@ from brain.operations.console_actions import Answer, Ask
 from brain.operations.console_credentials import ConsoleCredentials
 from brain.operations.console_dry_run import ConsoleTest
 from brain.operations.console_routes import SOURCE_REST, SOURCES, ConsoleReads, source_id_of
+from brain.operations.console_sync import ConsoleSync
 from brain.operations.console_writes import ConsoleWrites
 from brain.operations.onboard_source import NOT_FOUND, Refused
 from brain.operations.read_snapshot import Connection
@@ -118,7 +119,7 @@ class ConsoleWriteRoutes:
             rules.TEST: ConsoleTest(*parts).test,
             rules.ENABLE: writes.enable,
             rules.DISABLE: writes.disable,
-            rules.SYNC: writes.sync,
+            rules.SYNC: ConsoleSync(*parts).sync,
             rules.REMOVE: writes.remove,
         }
 
