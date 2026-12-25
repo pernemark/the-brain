@@ -2326,7 +2326,7 @@ Tika's version and text extraction, no `/pipes`, no fetch header, the heap limit
 
 ## Backend test shards in CI (M01-10)
 
-CI runs the backend tests as parallel shard jobs (`tests-<slug>`), each with its own service containers, two jobs without services (`tests-<job>`, M12-83) for the tests that need none, and a final job named `ci` that is green only when every one of them, `static` and
+CI runs the backend tests as parallel shard jobs (`tests-<slug>`), each with its own service containers, three jobs without services (`tests-<job>`, M12-83) for the tests that need none, and a final job named `ci` that is green only when every one of them, `static` and
 `compose-smoke` succeeded. The shards are written in one place, `scripts/dev/ci-shards.toml`, whose header says how to add a test directory and how to rebalance. Locally:
 
 ```bash

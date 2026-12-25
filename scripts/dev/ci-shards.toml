@@ -12,7 +12,7 @@
 # `slug` is at most 6 characters (it names the stand-in project, `ci<run id>-<slug>`).
 #
 # How the map is judged (M12-82): by medians, never by one job. A runner is up to twice as slow as
-# another and a run has seventeen test jobs, so one of them nearly always meets a slow one: a single
+# another and a run has eighteen test jobs, so one of them nearly always meets a slow one: a single
 # job over 12 minutes is no finding. Fetch the JUnit files of eight runs or more, one directory per
 # run, and judge them:
 #   gh run download <run id> --pattern 'junit-*' --dir <tmp>/<run id>
@@ -25,34 +25,38 @@
 # Seconds of test time per shard under this map (M12-83), the sum over the shard's files of each
 # file's median in 22 runs of `ci` from 51723219839 to 51746871830: ghcyc 459, ghmore 461,
 # github 397, conn 370, search 394, srcs 450, extr 389, core 359, office 444, page 340, oper 356,
-# purge 453, rest 362, ghwork 452, misc 437; in the plain jobs memmix 314, memurl 310, pgfree 322
-# (`mem`), ghfree 460, exfree 336 (`free`). Side by side they take longer than alone: in the first run
-# (51751013570), three processes in `free`, the adapter runtime took 290 s against 125, `exfree` 753
-# s and the job 12.8 minutes.
-# The room meant: a shard that names directories takes new files and holds at most 430 s (`oper` at
-# most 400 s, since the next items bring tests there); one that names files (`ghcyc`, `ghmore`,
-# `office`, `purge`, `srcs`, `ghwork`, `misc`) at most 470 s; `pgfree` at most 330 s.
+# purge 453, rest 362, ghwork 452, misc 437; in the plain jobs memmix 314, memurl 310 (`mem`),
+# ghfree 460, pgfree 322 (`free`), exfree 336 (`doc`).
+# The room meant, by these medians of the file times: a shard that names directories takes new files
+# and holds at most 430 s (`oper` at most 400 s, since the next items bring tests there); one that
+# names files (`ghcyc`, `ghmore`, `office`, `purge`, `srcs`, `ghwork`, `misc`) at most 470 s; `pgfree`
+# at most 330 s (when it is over, the core's `test_git_*.py` go to a shard with services that has
+# room). The 330 s are room for new tests, not a limit of one run: there 530 s holds for every plain
+# shard, and 11 minutes for each plain job.
 #
 # Shards without services (M12-83). A shard with `job = "<name>"` runs in the job `tests-<name>`,
 # which has no service containers and no stand-ins and sets no BRAIN_TEST_* variable; the job's
-# shards run side by side, each a pytest process of its own (`ci_shards.py run`). Three at most
-# in a job: the runner has four processors. What may go there: a file that needs no service, checked
+# shards run side by side, each a pytest process of its own (`ci_shards.py run`). TWO at most in a
+# job: the runner's four processors are two cores, and with three processes a job was over its limits
+# both times (run 51751013570: the adapter runtime 290 s against 125, the job 12.8 minutes; run
+# 51753679530: the memory shards 624 and 562 s beside Chrome, against 369 and 330 s without it). And
+# a file whose tests have a limit on time gets no neighbour process: `exfree` is alone in `doc`, since
+# `test_docling_extractor.py` has a case with a wall limit of 60 s that took 60.1 s beside one
+# neighbour. (`test_adapter_runtime.py`, which limits processor time, is in a shard with services.)
+# What may go there: a file that needs no service, checked
 # by running it with `CI=true` and no variable. NEVER there: a leak suite (`check` refuses a
 # directory `leak`), and a file that reads the BRAIN_TEST_* variable of a service for anything but a
 # skip (`services.get`): without the service it would do less, and neither skip nor turn red.
-# Nor a file whose tests have a limit on time or processor time that a shared processor could reach,
-# beside two neighbours: the runner's four processors are two cores (`test_adapter_runtime.py` is in a
-# shard with services for this).
 # (BRAIN_TEST_CHROME is the path of a program, not of a service.) A skipped test in such a job makes
 # it red and is named: there nothing else would run it. Move a test that needs a service to a shard
 # with services. A test file of its own for the memory tests stays so: no other file joins its
 # process.
 #
-# Seventeen test jobs (fifteen shards with services, two without) start with `static` and
-# `compose-smoke`: 19 of the 20 jobs of the account. The next lever, not done: 137 tests make a code
-# search world and wait for the Zoekt indexer, which looks into its directory only every 2 s; a
-# stand-in that looks more often would save some hundred seconds and change no test. After it, or
-# with it, one more shard with services is possible. Or make the slowest files cheaper
+# Eighteen test jobs (fifteen shards with services, three without) start with `static` and
+# `compose-smoke`: 20 jobs at once, which is all that the account has. The last job is spent. The next lever,
+# not done: 137 tests make a code search world and wait for the Zoekt indexer, which looks into its
+# directory only every 2 s; a stand-in that looks more often would save some hundred seconds and
+# change no test. Or make the slowest files cheaper
 # (connectors/github/test_shared_evidence.py, extraction/test_docling_extractor.py,
 # extraction/test_adapter_runtime.py, operations/test_purge_races.py).
 # One start of OpenSearch failed once (run 51673882928, `tests-conn`: "Could not find or load main
@@ -68,8 +72,8 @@
 # One slow file is split by test in two halves of about equal time (M12-82): the two cases of the
 # view of many pages run alone in `memurl`, every other test of the file, and any new one, in
 # `memmix`. They measure memory, so no test of another file joins their process; beside each other,
-# in the job `mem` (as `pgfree`), they do not disturb, since each counts the memory of its own
-# process. They use no service (M12-83).
+# in the job `mem`, they do not disturb each other's counts, since each counts the memory of its own
+# process (their times they do share). They use no service (M12-83).
 [[shard]]
 slug = "memmix"
 job = "mem"
@@ -458,9 +462,8 @@ paths = [
   "tests/core/test_operator_requests_table.py",
 ]
 
-# The shards below use no service (M12-83). `ghfree` and `exfree` run in the job `free`, `pgfree`
-# in the job `mem` beside the memory tests (amendment of 2026-12-25: three CPU-bound processes in
-# `free` were too many); see the header for what may go there.
+# The shards below use no service (M12-83). `ghfree` and `pgfree` run side by side in the job
+# `free`, `exfree` alone in the job `doc`; see the header for what may go there.
 
 # Eleven files of the GitHub connector, against fakes. A new file of the connector lands in `github`.
 [[shard]]
@@ -481,11 +484,12 @@ paths = [
 ]
 
 # The console's page tests, which drive a browser, and the core's Git tests. A new file of
-# tests/console lands here. It holds at most 330 s: the items of M13 bring more tests to
-# tests/console, and when it is full the Git files go to a shard with room.
+# tests/console lands here. It holds at most 330 s by the medians of its files: the items of M13
+# bring more tests to tests/console, and when it is over, the Git files go to a shard with services
+# that has room.
 [[shard]]
 slug = "pgfree"
-job = "mem"
+job = "free"
 paths = [
   "tests/console",  # from `page`
   "tests/core/test_git_api.py",  # from `extr`, as those below it but one
@@ -511,7 +515,7 @@ paths = [
 # here.
 [[shard]]
 slug = "exfree"
-job = "free"
+job = "doc"
 paths = [
   "tests/extraction/test_docling_cells.py",
   "tests/extraction/test_docling_extractor.py",

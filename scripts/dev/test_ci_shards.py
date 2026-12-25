@@ -572,6 +572,12 @@ def test_run_refuses_a_job_that_no_shard_has(
     assert not (tmp_path / "junit").exists()
 
 
+def test_no_job_without_services_runs_more_than_two_shards_side_by_side() -> None:
+    jobs = [s["job"] for s in ci_shards.load_map(ci_shards.DEFAULT_MAP) if "job" in s]
+    assert jobs
+    assert {job: jobs.count(job) for job in jobs if jobs.count(job) > 2} == {}
+
+
 # The workflow, read as text without its comment lines.
 def workflow_jobs() -> tuple[str, dict[str, str]]:
     """What stands before `jobs:`, and the text of each job."""
