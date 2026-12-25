@@ -149,6 +149,14 @@ async def get_by_name(conn: psycopg.AsyncConnection[Any], name: str) -> Source |
     return None if row is None else _source(row)
 
 
+async def id_by_name(conn: psycopg.AsyncConnection[Any], name: str) -> UUID | None:
+    """The id alone, of a removed source too: a source whose settings cannot be read is found by
+    its name like any other (``docs/work/M13-35.md`` decision 2)."""
+    cursor = await conn.execute("SELECT id FROM sources WHERE name = %s", (name,))
+    row = await cursor.fetchone()
+    return None if row is None else row[0]
+
+
 async def lock_live(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> Source:
     """The source, its row locked (``FOR NO KEY UPDATE``) until the caller's transaction ends.
 

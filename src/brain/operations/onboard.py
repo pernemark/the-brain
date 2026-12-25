@@ -1,5 +1,6 @@
-"""Source onboarding over a connection: check, add, change, show, bind, unbind, enable, disable
-(``docs/work/M12-8.md`` decisions 4, 7, 8 and 11). The dry run is ``brain.operations.dry_run``.
+"""Source onboarding over a connection: check, add, change, show, bind, enable
+(``docs/work/M12-8.md`` decisions 4, 7, 8 and 11). What takes away again, ``unbind`` and
+``disable``, is ``brain.operations.onboard_stop``; the dry run is ``brain.operations.dry_run``.
 
 The operator's command (``brain.operations.onboard_commands``) and the console's write API (M13-6)
 call these functions. Each takes a connection and does its work in one transaction, or in a
@@ -24,15 +25,18 @@ and :func:`enable` are told whether a person acts, without a default, so that no
 
 **Enabling is gated.** A source is enabled only while every secret its configuration references is
 effective, by the engine's own rule. A platform secret never is.
+
+**Not a command.** Run as one, it says so and ends with 2: with Python's own 0 it would look as if a
+source had been switched off (``docs/work/M13-35.md`` decision 9).
 """
 
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
-from uuid import UUID
 
 from brain.config import Settings
 from brain.core.catalog import secret_bindings, sources
@@ -47,9 +51,7 @@ from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import (
     INVALID,
     NAME_TAKEN,
-    NOT_FOUND,
     NOT_READY,
-    REMOVED,
     Conn,
     Ref,
     Refused,
@@ -62,6 +64,9 @@ from brain.operations.onboard_source import (
 
 logger = logging.getLogger("brain.operations.onboard")
 
+_NO_COMMAND: Final = (
+    "This module is not a command, and nothing was done. Use: python -m brain.worker.onboard"
+)
 _ADD_LOCK: Final = b"SELECT pg_advisory_xact_lock(%s)"
 
 
@@ -91,7 +96,7 @@ class Shown:
         return f"<Shown {self.row.id}>"
 
 
-def _audit(message: str, row: Source | SourceState, **fields: int) -> None:
+def audit(message: str, row: Source | SourceState, **fields: int) -> None:
     """One record per write: the id, the type and counts, never a name or a digest."""
     held = {"source_id": str(row.id), "connector_type": row.connector_type, **fields}
     logger.info(message, extra={"fields": held})
@@ -174,7 +179,7 @@ async def add(
         stored = await _write(conn, definition, None, person=person)
         shown = await _shown(conn, stored, settings, warnings)
     if recorded:
-        _audit("source added", shown.row)
+        audit("source added", shown.row)
     return shown
 
 
@@ -202,7 +207,7 @@ async def update(
         stored = await confirmed(conn, stored, person=person)
         shown = await _shown(conn, stored, settings, warnings)
     if recorded:
-        _audit("source updated", shown.row)
+        audit("source updated", shown.row)
     return shown
 
 
@@ -237,18 +242,8 @@ async def bind(
                 conn, row.id, names, expected_config_digest=expected_digest, settings_named=named
             )
             await confirmed(conn, row, person=person)
-    _audit("source bound", row, bound=len(bound.names))
+    audit("source bound", row, bound=len(bound.names))
     return len(bound.names)
-
-
-async def unbind(conn: Conn, ref: Ref) -> bool:
-    """Remove the source's binding; True when there was one."""
-    async with conn.transaction():
-        row = await locked(conn, ref)
-        existed = await secret_bindings.unbind(conn, row.id)
-    if existed:
-        _audit("source unbound", row)
-    return existed
 
 
 async def enable(
@@ -278,21 +273,10 @@ async def enable(
                 unconfirmed=False,  # the row is there, and keeps its mark
             )
         stored = await confirmed(conn, stored, person=person)
-    _audit("source enabled", stored)
+    audit("source enabled", stored)
     return Shown(stored, shown.plan)
 
 
-async def disable(conn: Conn, source_id: UUID) -> bool:
-    """Switch the source off; True when it was on. The emergency stop reads no settings, so a row
-    that the catalog would refuse, or whose settings cannot be read at all, is switched off too
-    (M13-6 decision 17, M13-7 decision 12)."""
-    async with conn.transaction():
-        row = await sources.lock_state(conn, source_id)
-        if row is None:
-            raise Refused(NOT_FOUND, "unknown source")
-        if row.removed_at is not None:
-            raise Refused(REMOVED, "the source was removed", source_id=row.id)
-        was_on = await sources.disable(conn, row.id)
-    if was_on:
-        _audit("source disabled", row)
-    return was_on
+if __name__ == "__main__":
+    print(_NO_COMMAND, file=sys.stderr)
+    raise SystemExit(2)

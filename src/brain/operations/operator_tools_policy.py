@@ -187,6 +187,9 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     "brain.worker.onboard enable": _STEP,
     "brain.worker.onboard enable NAME": _planned("M13-18", "set_up_source", "source"),
     "brain.worker.onboard enable --digest": _planned("M13-18", "set_up_source", "expected_digest"),
+    "brain.worker.onboard disable": _by("disable_source"),
+    "brain.worker.onboard disable NAME": _by("disable_source", "source"),
+    "brain.operations.onboard": _NO_ACTION,  # it does nothing, says so and ends with 2 (M13-35)
     "brain.operations.gaps": _by("list_gaps"),
     "brain.operations.gaps SOURCE": _by("list_gaps", "source"),
     "brain.operations.gaps --only-gaps": _by("list_gaps", "only_gaps"),

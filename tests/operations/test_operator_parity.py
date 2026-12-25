@@ -43,6 +43,7 @@ from brain.operations.operator_tools_policy import (
     served_tools,
 )
 from brain.testing.fake_identity import FakeAuthenticator
+from tests.operations import parity_support
 from tests.operations.parity_support import actions, commands, problems, routes, runnable
 
 ROOT = Path(brain.__file__).parent
@@ -105,6 +106,20 @@ def test_every_command_action_and_route_has_a_line_and_the_other_way(
     found: frozenset[str],
 ) -> None:
     assert differ(found) == []
+
+
+def test_the_emergency_stop_has_its_lines(
+    found: frozenset[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``docs/work/M13-35.md`` criterion 7: each of the three lines and the name are needed."""
+    stop, module = "brain.worker.onboard disable", "brain.operations.onboard"
+    assert LINES[stop].uses == (Use("disable_source"),)
+    assert LINES[f"{stop} NAME"].uses == (Use("disable_source", ("source",)),)
+    for name in (stop, f"{stop} NAME", module):
+        without = {key: line for key, line in LINES.items() if key != name}
+        assert differ(found, lines=without) == [f"{name}: not in the table"]
+    monkeypatch.setattr(parity_support, "NO_ACTION", parity_support.NO_ACTION - {module})
+    assert differ(found) == [f"{module}: not on the list of what is no action"]
 
 
 def test_the_finder_finds_what_there_is(found: frozenset[str]) -> None:

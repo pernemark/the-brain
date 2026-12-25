@@ -369,6 +369,7 @@ Every entry point of the image:
 | `python -m brain.operations.request_runner` | deployment `request-runner`, off until you switch it on ("The request runner") |
 | `python -m brain.operations.operator_identity` | operator pod |
 | `python -m brain.worker.onboard` | operator pod |
+| `python -m brain.operations.onboard` | no command; it ends with 2 and names `python -m brain.worker.onboard` |
 | `python -m brain.operations.retire` | operator pod |
 | `python -m brain.operations.gaps` | operator pod |
 | `python -m brain.worker.reindex` | operator pod |
@@ -468,8 +469,18 @@ goes on beside a client that calls in a loop. But the body of every request is p
 on many connections without a pause can make a person wait several seconds, also for switching a source off. **If it takes long
 or ends with an error, look whether the source is off. If it is not, take the token away ("Off, at once" above: the Secret deleted and the
 console restarted) and switch it off again:** the token is looked at before a body is read. Disabling the identity refuses the client's calls,
-but does not free the page from large bodies. There is no command that switches a source off.
+but does not free the page from large bodies.
 `list_gaps` waits only for another `list_gaps`.
+
+**A command switches a source off without the console:** `python -m brain.worker.onboard disable NAME`, in the operator pod ("Commands a
+person runs"). It needs the database alone and asks nothing back, so take it when the page does not answer. **The source is off when the
+command has ended with exit code 0, and only then:** 3 is a name that no source has, or a removed source; 2 is a line that it does not
+understand (quote a name with blanks, and put `--` before one that begins with `-`); 1 is anything else. After 1 run it again: that does no harm, and `changed` says
+whether the source was still on. The command waits as long as somebody holds the source, for example a console that stands still in the
+middle of a write. When it has waited for 10 seconds it says so: restart the console (the last line of step 1), which frees the source, and
+the command goes on by itself. **When the page stood still, restart the console in any case and run the command once more:** when it goes on,
+the console can still carry out a "Switch on" that somebody had clicked before. `python -m brain.operations.onboard` is not a command: it
+does nothing, says so and ends with 2.
 
 **A client that leaves.** Its statement in PostgreSQL is cancelled, and its places (of the 16, of the 4 calls at once, the one of the
 long `list_gaps`) and its database connection are free when the statement has ended there, usually at once. When the server does not

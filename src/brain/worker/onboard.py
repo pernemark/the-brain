@@ -10,6 +10,10 @@ password is the operator: it has no login and serves no port.
 Results and refusals go to stdout, log records to stderr. Exit codes: 0 success; 2 usage;
 3 refused; 4 a dry run with a failure or a time-out; 1 anything else, with fixed text on stderr.
 A usage error never repeats what was typed.
+
+``disable`` is the emergency stop (``docs/work/M13-35.md``): it needs the database alone, and 0
+means that "off" is committed. It waits without a limit for whoever holds the source's row, and
+says once on stderr that it still waits.
 """
 
 from __future__ import annotations
@@ -42,6 +46,11 @@ from brain.worker.connectors import CONNECTORS
 
 OK, FAILED, USAGE, REFUSED, NOT_PASSED = 0, 1, 2, 3, 4
 FAILED_TEXT = "onboard: the command failed"
+WAITING_SECONDS = 10.0
+WAITING_TEXT = (
+    "onboard: still waiting, the source is not switched off yet. "
+    "If it stays so, restart the console."
+)
 
 logger = logging.getLogger("brain.operations.onboard")
 
@@ -58,6 +67,7 @@ COMMANDS: dict[str, Callable[[Context, argparse.Namespace], Awaitable[Result]]] 
         context, args.name, args.sample, args.timeout, args.digest
     ),
     "enable": lambda context, args: onboard_commands.enable(context, args.name, args.digest),
+    "disable": lambda context, args: onboard_commands.disable(context, args.name),
 }
 HELPS = {
     "check": "validate a definition file, writing nothing",
@@ -68,6 +78,7 @@ HELPS = {
     "unbind": "take every secret away from the source's connector",
     "dry-run": "run the connector once, storing nothing, and print counts",
     "enable": "switch a source on",
+    "disable": "switch a source off, the emergency stop",
 }
 
 
@@ -77,7 +88,8 @@ class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         del message
         self.print_usage(sys.stderr)
-        self.exit(USAGE, f"{self.prog}: invalid arguments; see --help\n")
+        more = "; see --help" if self.add_help else ""
+        self.exit(USAGE, f"{self.prog}: invalid arguments{more}\n")
 
 
 def _bounded(high: int) -> Callable[[str], int]:
@@ -93,13 +105,17 @@ def _bounded(high: int) -> Callable[[str], int]:
 def parser() -> argparse.ArgumentParser:
     top = _Parser(
         prog="python -m brain.worker.onboard",
-        description="Add a source: check, add, show, bind, dry-run, enable. "
+        description="Add a source: check, add, show, bind, dry-run, enable. Stop one: disable. "
         "Settings come from BRAIN_* variables and must be the worker's.",
         allow_abbrev=False,
     )
     sub = top.add_subparsers(dest="command", required=True, parser_class=_Parser)
     for name, text in HELPS.items():
-        command = sub.add_parser(name, help=text, description=text, allow_abbrev=False)
+        # `disable --help` would end with 0 for a source of that name, which stays on.
+        helps = name != "disable"
+        command = sub.add_parser(
+            name, help=text, description=text, allow_abbrev=False, add_help=helps
+        )
         if name not in ("check", "add"):
             command.add_argument("name", metavar="NAME", help="exact source name")
         if name in ("check", "add", "update"):
@@ -144,7 +160,15 @@ def _context(settings: Settings) -> Context:
 
 
 async def _execute(args: argparse.Namespace, settings: Settings) -> Result:
-    return await COMMANDS[args.command](_context(settings), args)
+    if args.command != "disable":
+        return await COMMANDS[args.command](_context(settings), args)
+    waiting = asyncio.get_running_loop().call_later(
+        WAITING_SECONDS, lambda: print(WAITING_TEXT, file=sys.stderr, flush=True)
+    )
+    try:
+        return await COMMANDS[args.command](_context(settings), args)
+    finally:
+        waiting.cancel()
 
 
 def _run(args: argparse.Namespace, connectors: Entries, out: TextIO) -> int:
