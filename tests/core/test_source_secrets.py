@@ -40,6 +40,12 @@ OLD = "synthetic-old-value"
 NEW = "synthetic-new-value-longer"
 
 
+def said_by_the_writer(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """The records of the module under test: ``caplog`` holds those of every logger, and another's
+    can arrive at any time in a process that ran other tests before."""
+    return [r for r in caplog.records if r.name == "brain.core.source_secrets"]
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return two_directories(tmp_path)
@@ -393,13 +399,13 @@ def test_the_first_step_writes_and_syncs_and_puts_nothing_in_place(
     monkeypatch.setattr(os, "fsync", fsync)
     with caplog.at_level(logging.DEBUG):
         written = store(settings, SOURCE_A, "token", Secret(NEW), False)
-        assert caplog.records == []  # nothing is stored yet
+        assert said_by_the_writer(caplog) == []  # nothing is stored yet
         assert len(synced) == 1
         assert temporaries(settings) == [written.temporary]
         assert repr(written) == "<Written>"
         assert value_of(settings, SOURCE_A, "token") == OLD
         assert put_in_place(settings, written) is True
-    assert [record.getMessage() for record in caplog.records] == ["source credential stored"]
+    assert [r.getMessage() for r in said_by_the_writer(caplog)] == ["source credential stored"]
     assert value_of(settings, SOURCE_A, "token") == NEW
     assert temporaries(settings) == []
 
@@ -432,7 +438,7 @@ def test_the_second_step_asks_directly_before_the_rename(
     with caplog.at_level(logging.DEBUG):
         assert put_in_place(settings, written, still(False)) is False
     assert calls[-1] == "asked"
-    assert caplog.records == []
+    assert said_by_the_writer(caplog) == []
     assert temporaries(settings) == [written.temporary]
     assert value_of(settings, SOURCE_A, "token") == OLD
     assert put_in_place(settings, written, still(True)) is True
@@ -566,7 +572,7 @@ def test_a_removal_is_logged_although_the_last_flush_fails(
     fail("fsync")(monkeypatch)
     with caplog.at_level(logging.DEBUG), pytest.raises(SourceSecretsUnavailable):
         delete_all(settings, SOURCE_A)
-    (record,) = caplog.records
+    (record,) = said_by_the_writer(caplog)
     assert record.getMessage() == "source credentials removed"
     counts = {"source_id": str(SOURCE_A), "removed": 1, "left": 0}
     assert record.__dict__["fields"] == counts
@@ -635,7 +641,10 @@ def test_each_store_and_each_delete_is_logged_once_with_a_count(
         stored_fields(settings, SOURCE_A)
         held(settings, [SOURCE_A])
         delete_all(settings, SOURCE_A)
-    said = [(record.getMessage(), getattr(record, "fields", None)) for record in caplog.records]
+    said = [
+        (record.getMessage(), getattr(record, "fields", None))
+        for record in said_by_the_writer(caplog)
+    ]
     source = {"source_id": str(SOURCE_A)}
     assert said == [
         ("source credential stored", {**source, "stored": 1}),
