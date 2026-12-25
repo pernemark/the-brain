@@ -1387,6 +1387,17 @@ uv run python -m brain.worker.console                                          #
   the process has ended. So after `console_stopped` with a task still running, after a kill, or after a lost connection: store the
   source's credential again before you approve its settings or switch it on.
 
+- **Settings that nobody has confirmed.** A source that a client added over MCP says "Added over MCP. Nobody has confirmed its settings
+  yet." in the list and in its own view. The first time that you switch it on, test it, save it or approve its credential, a dialog comes
+  before anything is sent. It shows from where the platform will read, who can see the content, where each credential would go and which
+  other sources use it, and all settings. When you go on, you confirm them. After that the dialog does not come again, unless the
+  request was refused or did not arrive: then nothing is confirmed yet.
+  - **What the client wrote is in boxes.** A character that hides or reorders text is shown there as its escape, such as `\u202e`.
+  - **A credential that would go to another address** than the one it is approved for, or may do so, needs a button that is held.
+  - **No button to go on:** the page says what it cannot show (an address that cannot be read, more entries than are shown, or
+    something that this version of the page does not know). Change the settings in the form, or remove the source.
+  - **"Cancel" changes nothing.** A test counts as going on: it confirms the settings too.
+
 ### The operator identity
 
 ```bash
@@ -1433,7 +1444,8 @@ uv run python -m brain.worker.console                                           
 | `list_stalls` | `source` (its id), `after` (a revision id), `limit` (1 to 500, default 100) | `GET /api/stalls`: the revisions set aside ("Extraction stalls") |
 | `check_source` | `name`, `connector_type`, `settings`; `schedule`, `reconcile_schedule` | `POST /api/sources/check`: what `add_source` would refuse, and what a person would have to look at. Stores nothing |
 
-These five change something, at once and without a person. Each is the console's own request ("Console writes") and gives its answer:
+These five change something, at once and without a person. Each is the console's own request ("Console writes") and gives its answer, but for
+`disable_source`, which answers with the source's `id`, `name` and `state` alone, also when its settings cannot be read:
 
 | Tool | Arguments | Does |
 |---|---|---|
@@ -1450,6 +1462,8 @@ These five change something, at once and without a person. Each is the console's
   "Console writes". **Its name is taken for good,** also when you remove it, as every name is: a client can use names up that you wanted.
 - **Two bounds hold for what a client adds and changes,** in the database, so a restart does not reset them; the console has neither.
   - `too_large`: its settings are over 64 KiB, as PostgreSQL writes them out. Add or change such a source in the console.
+    **Settings over 128 KiB as compact JSON are refused before anything looks at them,** so a client cannot change the schedules of such a
+    source either; the console can.
   - `too_many_drafts`: 20 sources are `unconfirmed`. Look at them in the console, and confirm or remove them; each makes a place. When a
     client fills the places again with sources that you do not want, lock it out (below) and look at what it was told.
 - **Connecting.** Streamable HTTP, `POST` only, JSON answers, no session: the protocol version `2026-07-28` and the older ones with a
@@ -1494,6 +1508,10 @@ These five change something, at once and without a person. Each is the console's
   switch a source off while a client uses all of its own. The page also needs database connections: four calls and two `disable_source` can
   each hold one until `BRAIN_OPERATOR_TIMEOUT_SECONDS`, and one of them, a `list_gaps` with a larger `timeout_seconds`, for up to 120 seconds,
   so keep `BRAIN_DATABASE_POOL_MAX` over 6 (default 10).
+- **One call works at a time,** in the order in which they came, and the next begins after a pause as long as the last one took, of at most a
+  second. So a client that calls without end leaves the console to the person at the page. A call whose turn has not come within
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` gets `rate_limited 1`, and nothing was done. `disable_source`, the list of the tools and the page have no
+  turn. A `list_gaps` with a larger `timeout_seconds` keeps its turn for as long as it reads, and the other tools wait or are told to come again.
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
   console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
   page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the
@@ -1675,7 +1693,10 @@ The console process ("Operator console", above) serves these routes: `create_ope
   `review`: from where the platform will read, who will see it, and which other sources use the same credentials. An edit, a stored
   credential, an approval, a test and a switch-on by a person confirm the settings with the digest that was sent; switching off, a sync and
   a removal do not. A schedule is nothing that is confirmed: a client can change that of every source.
-  **The page does not show the mark or `review` before M13-31.**
+  For a source with the mark these five requests also need
+  `"unconfirmed_shown": true`: who sends them has shown a person, for exactly this digest, that nobody has confirmed the settings. Without
+  the key, or with false, the answer is 409 `changed`. So a page that was open over an update cannot confirm what it did not show. For
+  every other source the key means nothing.
 - **After a 503 the outcome can be unknown.** Send the request again: a write that did happen is then refused as `changed` or
   `name_taken`, or repeating it is no error. `disable` and `DELETE` commit before their answer is read, so they hold although the
   answer is a 503. So does `unapprove`.

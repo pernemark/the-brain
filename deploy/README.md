@@ -440,7 +440,7 @@ and no manifest does either. The commands of the identity run in the operator po
 
 **What a client may change.** What nobody has confirmed yet, a client may change; what a person has confirmed, only a person changes. So it can
 add sources, which stay off and are read by nobody until a person has confirmed their settings, and change those; it can switch every source off,
-sync one that is on, take an approval away, and change the schedules of every source. It cannot enter or approve a credential, test the
+sync one that is on, take an approval away, and change the schedules of every source whose settings are not over 128 KiB. It cannot enter or approve a credential, test the
 connection, switch a source on, or remove one. The limits, and what to do when a client meets the bound of 20 sources that nobody has
 confirmed: `docs/developer-commands.md`, "Operator MCP server".
 
@@ -448,6 +448,9 @@ confirmed: `docs/developer-commands.md`, "Operator MCP server".
 answers holds its places without a limit of time. That blocks `/mcp` for every client, not the console. `disable` refuses the next call and
 frees no place that is held; the restart above does. A proxy in front
 bounds it ("A proxy in front of the console and the operator MCP server").
+
+**It does not hold back the page.** One call of a tool works at a time, with a pause after it, and `disable_source` is not among them.
+A long `list_gaps` lets the other tools wait or answers them `rate_limited 1`.
 
 **A client that leaves.** Its statement in PostgreSQL is cancelled, and its places (of the 16, of the 4 calls at once, the one of the
 long `list_gaps`) and its database connection are free when the statement has ended there, usually at once. When the server does not

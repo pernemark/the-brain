@@ -5,14 +5,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
-from brain.operations import mcp_limits
+from brain.operations import mcp_limits, mcp_turns
 from tests.mcp.support import MODERN, Told
 from tests.operations.console_write_support import Bench
 from tests.operations.mcp_support import Server, identities, serving
@@ -77,10 +77,13 @@ class Doors:
 
 
 @asynccontextmanager
-async def doors(bench: Bench, *, limits: bool = False, **changes: Any) -> AsyncIterator[Doors]:
+async def doors(
+    bench: Bench, *, limits: bool = False, turns: bool = True, **changes: Any
+) -> AsyncIterator[Doors]:
     """The app of ``bench`` with the MCP server, started. Without the ``limits`` in time, which a
     test of something else would meet on a fast machine alone. With them what was counted stays
-    counted to the end of the test, however slow the machine is."""
+    counted to the end of the test, however slow the machine is. Without ``turns`` two calls work
+    at once, as those of two processes do while a new version of the console starts."""
     await identities(bench.conn)
     waits = {"operator_timeout_seconds": 120}  # the most: a test holds what a request waits for
     used = {**bench.changes, **waits, "connector_types": [bench.type], **changes}
@@ -90,5 +93,7 @@ async def doors(bench: Bench, *, limits: bool = False, **changes: Any) -> AsyncI
                 patched.setattr(mcp_limits, name, 10_000)
         for name in ("MINUTE", "HOUR"):
             patched.setattr(mcp_limits, name, 1e6)
+        if not turns:
+            patched.setattr(mcp_turns.Turns, "turn", lambda _: nullcontext())
         async with serving(bench.url, **used) as server:
             yield Doors(replace(bench, console=server.console), server)

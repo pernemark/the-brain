@@ -15,7 +15,7 @@ from brain.operations import draft_bounds, onboard
 from brain.operations.console_settings_policy import stored_settings
 from brain.operations.draft_bounds import MAX_DRAFTS, MAX_SETTINGS_BYTES
 from tests.operations.console_support import add
-from tests.operations.console_write_support import UNKNOWN, Bench
+from tests.operations.console_write_support import UNKNOWN, Bench, shown
 from tests.operations.draft_support import (
     KINDS,
     fill_up,
@@ -59,7 +59,7 @@ async def test_64_kib_go_in_and_one_byte_more_does_not(bench: Bench, kind: str) 
         assert await both.refused("check_source", **bench.definition("small", more)) == "too_large"
         assert not (await both.edit(small, config)).error
         # The console has the bound of a request alone.
-        await both.bench.edited(await both.bench.detail(small), more)
+        await both.bench.edited(await both.bench.detail(small), more, unconfirmed_shown=True)
         await both.bench.add("page", more)
 
 
@@ -162,7 +162,8 @@ async def test_the_twentieth_draft_goes_in_and_no_more(bench: Bench) -> None:
         await both.bench.ok("DELETE", f"/{found[0]}")
         await both.add("more")
         assert await both.refused("add_source", **bench.definition("again")) == "too_many_drafts"
-        await both.bench.post(await both.bench.detail({"id": str(found[1])}), "enable")
+        seen_by_the_page = shown(await both.bench.detail({"id": str(found[1])}))
+        await both.bench.ok("POST", f"/{found[1]}/enable", seen_by_the_page)
         assert not await marked(bench.conn, found[1])
         await both.add("again")
         assert await both.refused("add_source", **bench.definition("x")) == "too_many_drafts"
@@ -173,7 +174,7 @@ async def test_the_twentieth_draft_goes_in_and_no_more(bench: Bench) -> None:
 async def test_two_at_once_for_the_last_place(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async with doors(bench) as both:
+    async with doors(bench, turns=False) as both:
         await drafts(bench, MAX_DRAFTS - 1)
         held = Held(monkeypatch, draft_bounds, "room_for_one")
         first = asyncio.create_task(both.call("add_source", **bench.definition("first")))
@@ -215,6 +216,9 @@ async def test_the_console_answers_with_all_bounds_used_up(bench: Bench, kind: s
             assert not told.error, told.text
             assert len(told.text.encode()) < 2_500_000
             shown = json.loads(told.text)["source"]
+            if tool == "disable_source":  # nothing of the settings
+                assert shown == {"id": source, "name": long_name(0), "state": "draft"}
+                continue
             assert (shown["name"], shown["settings"]) == (long_name(0), config)
             used = {each["name"]: each["use"] for each in shown["review"]["credentials"]}
             assert len(used) == (64 if kind == "names" else 1)
@@ -243,7 +247,8 @@ async def test_the_settings_that_are_read_are_the_drafts(bench: Bench) -> None:
         readings.clear()
         await both.ok("list_sources")
         assert sum(size for _, size in readings.seen) == 1_310_720
-        for tool in ("get_source", "disable_source"):
+        read = {(source["name"], MAX_SETTINGS_BYTES)}
+        for tool, wanted in (("get_source", read), ("disable_source", set())):
             readings.clear()
             await both.one(tool, source)
-            assert set(readings.seen) == {(source["name"], MAX_SETTINGS_BYTES)}
+            assert set(readings.seen) == wanted, tool

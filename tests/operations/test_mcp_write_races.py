@@ -94,7 +94,9 @@ async def test_after_an_act_the_settings_are_a_persons_for_good(bench: Bench, na
     async with doors(bench) as both:
         source = await draft(both.bench, act)
         assert await edit(both, source) == ""  # the control: until then they are not
-        source = await both.bench.edited(await both.bench.detail(source), source["settings"])
+        source = await both.bench.edited(
+            await both.bench.detail(source), source["settings"], unconfirmed_shown=True
+        )
         source = await draft_again(both, source)
         status, body = await do(both.bench, act, source)
         assert status == 200, body
@@ -160,7 +162,7 @@ async def test_nobody_waits_for_the_review_of_a_check(
 ) -> None:
     """Amendment 7, point 6: it comes behind the rollback of the trial write, and is about the
     settings that were asked for, whatever becomes of the source meanwhile."""
-    async with doors(bench) as both:
+    async with doors(bench, turns=False) as both:
         config = {"token_ref": "placed", "url": A}
         source = await both.bench.add("wiki", config)
         source = await both.bench.approve(source, "placed")

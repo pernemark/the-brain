@@ -14,6 +14,7 @@ const ATTENTION = new Map([
   ["outdated", "Settings changed: approve again"],
   ["unapproved", "Approve the credential"],
 ]);
+export const UNCONFIRMED = "Added over MCP. Nobody has confirmed its settings yet.";
 const STATES = new Map([["on", "On"], ["off", "Off"], ["draft", "Draft"], ["removed", "Removed"]]);
 export const READY = new Set(["ready", "not_needed"]);
 

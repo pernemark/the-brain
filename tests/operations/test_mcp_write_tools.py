@@ -68,10 +68,15 @@ async def test_each_tool_gives_what_the_console_gives(bench: Bench, kind: str) -
         assert told == {**asked, "now": told["now"]}
         assert told["queued"] is True
         assert (await both.one("sync_source", tool))["queued"] is False
-        for name in ("disable_source", "disable_source", "unapprove_source", "unapprove_source"):
-            told = await both.one(name, tool)
-            action = name.removesuffix("_source")
-            asked = await both.bench.ok("POST", f"/{page['id']}/{action}", {})
+        for _ in range(2):  # the one tool that answers less than the page gets (amendment 8)
+            told = await both.one("disable_source", tool)
+            asked = await both.bench.ok("POST", f"/{page['id']}/disable", {})
+            state = asked["source"]["state"]
+            assert told["source"] == {"id": tool["id"], "name": "tool", "state": state}
+            assert (set(told), state) == ({"now", "source"}, "draft")
+        for _ in range(2):
+            told = await both.one("unapprove_source", tool)
+            asked = await both.bench.ok("POST", f"/{page['id']}/unapprove", {})
             assert alike(told) == alike(asked)
             assert (told["source"]["state"], told["source"]["unconfirmed"]) == ("draft", True)
         shown = await both.ok("get_source", source=tool["id"])
@@ -195,7 +200,7 @@ async def test_the_settings_change_only_while_nobody_has_confirmed_them(
                 assert await both.row(source) == before
         assert await marked(bench.conn, UUID(source["id"])) is unconfirmed
         for wanted in OTHERS[:2] if unconfirmed else OTHERS:  # the control: the console's door
-            source = await both.bench.edited(source, wanted)
+            source = await both.bench.edited(source, wanted, unconfirmed_shown=True)
             assert json.dumps(source["settings"], sort_keys=True) == json.dumps(
                 wanted, sort_keys=True
             )
@@ -227,7 +232,8 @@ async def test_the_way_round_is_closed(bench: Bench) -> None:
         source = await both.bench.ready(on=True)
         other = {**ENTERED, "url": "https://b.invalid"}
         assert code(await both.edit(source, other)) == "needs_person"
-        source = (await both.one("disable_source", source))["source"]
+        await both.one("disable_source", source)
+        source = await both.bench.detail(source)
         assert code(await both.edit(source, other)) == "needs_person"
         source = (await both.one("unapprove_source", source))["source"]
         before = await both.row(source)

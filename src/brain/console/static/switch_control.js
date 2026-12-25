@@ -1,9 +1,11 @@
 // The on/off switch of one source. It moves on the click, does nothing while it waits for the
-// answer, and then shows the state the server answered.
+// answer, and then shows the state the server answered. Settings that nobody has confirmed are
+// shown before the source goes on with them.
 
 import { Dropped, Failure, readSource, switchSource, task, validId, writeMark } from "./api.js";
 import { identify, isWaiting, make, setText, setWaiting, within } from "./dom.js";
 import { inSentence } from "./format.js";
+import { ACTS, confirmation } from "./review_dialog.js";
 import { READY, stateLabel, switchable, switched } from "./source_text.js";
 import { say, warn } from "./toasts.js";
 
@@ -22,8 +24,8 @@ export async function readAgain(id, answered) {
 }
 
 /** `nameId` labels the switch and `reasonId` says why it is disabled; `answered(source, now)` gets
- *  the server's answer. */
-export function sourceSwitch(nameId, reasonId, answered) {
+ *  the server's answer. `whole(source)` gives the source with its settings. */
+export function sourceSwitch(nameId, reasonId, answered, whole) {
   const input = make("input", "switch fx");
   input.type = "checkbox";
   input.setAttribute("role", "switch");
@@ -48,8 +50,16 @@ export function sourceSwitch(nameId, reasonId, answered) {
       const name = inSentence(source.name);
       setText(label, on ? "On" : "Off");
       setWaiting(input, true);
+      const shown = source;
+      const confirmed = on
+        ? await confirmation(shown, ACTS.enable, async () => whole(shown)) : null;
+      if (on && confirmed === null) {
+        setWaiting(input, false);
+        show();
+        return;
+      }
       // The outcome is told even when the operator has gone to another view of this session.
-      const answer = await switchSource(task(), source.id, on, source.settings_digest);
+      const answer = await switchSource(task(), shown.id, on, confirmed);
       setWaiting(input, false);
       answered(answer.source, answer.now);
       say(switched(name, answer.source, answer.now));

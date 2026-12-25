@@ -7,9 +7,10 @@ import { button, identify, isWaiting, link, make, setText, setWaiting, within } 
 import { ago, inSentence } from "./format.js";
 import { load, refresh } from "./load.js";
 import { holdToConfirm } from "./motion.js";
+import { ACTS, confirmation } from "./review_dialog.js";
 import { runsTable } from "./runs_table.js";
 import { showBadge } from "./source_card.js";
-import { attention, detailLine, reconcileLine, syncLine } from "./source_text.js";
+import { UNCONFIRMED, attention, detailLine, reconcileLine, syncLine } from "./source_text.js";
 import { readAgain, sourceSwitch } from "./switch_control.js";
 import { reportBox } from "./test_report.js";
 import { say, warn } from "./toasts.js";
@@ -31,8 +32,10 @@ function statusCard(view, id, heading, answered) {
   const badge = make("span");
   const success = make("span", "secondary");
   const needed = make("p", "note-line");
+  const unconfirmed = make("p", "unconfirmed", UNCONFIRMED);
   const report = reportBox();
-  const toggle = sourceSwitch(heading, identify(needed), answered);
+  // This view shows one answer with its settings: the dialog shows, and the request has, just that.
+  const toggle = sourceSwitch(heading, identify(needed), answered, (shown) => shown);
   let source = null;
 
   const syncButton = button("primary", "Sync now", async () => {
@@ -53,20 +56,26 @@ function statusCard(view, id, heading, answered) {
   const testButton = button("secondary", "Test connection", async () => {
     if (isWaiting(testButton)) return;
     setWaiting(testButton, true);
+    let again = false;
     try {
+      const shown = source;
+      const confirmed = await confirmation(shown, ACTS.test, async () => shown);
+      if (confirmed === null) return;
+      again = confirmed.unconfirmed_shown; // the mark is gone, and a report does not say so
       report.running();
-      report.show(await testSource(task(view), id, source.settings_digest));
+      report.show(await testSource(task(view), id, confirmed));
     } catch (error) {
       report.clear();
       told(error);
-      if (error.code === "changed") readAgain(id, answered);
+      again ||= error.code === "changed";
     } finally {
       setWaiting(testButton, false);
+      if (again) readAgain(id, answered);
     }
   });
 
   const element = within(make("section", "card status-card"),
-    within(make("div", "status-text"), sync, reconcile,
+    within(make("div", "status-text"), unconfirmed, sync, reconcile,
       within(make("p", "status-credential"), badge, success), needed),
     toggle.element,
     within(make("div", "actions"), syncButton, testButton,
@@ -77,6 +86,7 @@ function statusCard(view, id, heading, answered) {
     /** `fresh` is false for the answer to a switch: "Sync queued" stays until the next refresh. */
     update(next, now, fresh) {
       source = next;
+      unconfirmed.hidden = !source.unconfirmed;
       const last = syncLine(source, now);
       const error = last.bad && source.last_sync.error_class
         ? `: ${inSentence(source.last_sync.error_class)}` : "";

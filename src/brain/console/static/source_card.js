@@ -2,7 +2,7 @@
 
 import { validId } from "./api.js";
 import { identify, link, make, setText, within } from "./dom.js";
-import { credential, listLine, noteLine, syncLine } from "./source_text.js";
+import { UNCONFIRMED, credential, listLine, noteLine, syncLine } from "./source_text.js";
 import { sourceSwitch } from "./switch_control.js";
 
 const TONES = new Map([["ok", "badge is-ok"], ["neutral", "badge is-neutral"],
@@ -14,15 +14,17 @@ export function showBadge(badge, state) {
   badge.className = TONES.get(tone);
 }
 
-export function sourceCard(answered) {
+/** `whole(source)` gives the source with its settings, for the switch. */
+export function sourceCard(answered, whole) {
   const name = make("a", "source-name");
   const line = make("p", "secondary");
+  const unconfirmed = make("p", "unconfirmed", UNCONFIRMED);
   const badge = make("span");
   const sync = make("p", "sync-line");
   const note = make("p", "note-line");
-  const toggle = sourceSwitch(identify(name), identify(note), answered);
+  const toggle = sourceSwitch(identify(name), identify(note), answered, whole);
   const element = within(make("li", "card source-card"),
-    within(make("div", "source-title"), within(make("h2"), name), line),
+    within(make("div", "source-title"), within(make("h2"), name), line, unconfirmed),
     within(make("div", "source-credential"), badge),
     within(make("div", "source-sync"), sync, note),
     toggle.element);
@@ -34,6 +36,7 @@ export function sourceCard(answered) {
       setText(name, source.name);
       if (validId(source.id)) name.href = `#/sources/${source.id}`;
       setText(line, listLine(source));
+      unconfirmed.hidden = !source.unconfirmed;
       showBadge(badge, source.credential_state);
       const last = syncLine(source, now);
       setText(sync, last.text);

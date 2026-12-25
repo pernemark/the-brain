@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -143,9 +144,13 @@ def _source(given: Mapping[str, Any]) -> str:
 
 def _body(given: Mapping[str, Any], *fields: str) -> bytes:
     """The body of a console action: each of ``fields``, null for one that was left out. A number
-    that JSON does not have is written as Python does, and the route refuses it."""
+    that JSON does not have is written as Python does, and the route refuses it. In UTF-8, or the
+    bound of a request would come before that of the settings; what has none goes as an escape."""
+    values = {each: given.get(each) for each in fields}
     try:
-        return json.dumps({each: given.get(each) for each in fields}).encode("ascii")
+        with suppress(UnicodeEncodeError):
+            return json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return json.dumps(values).encode("ascii")
     except (ValueError, RecursionError):  # over the limits of Python, whose text holds the value
         pass
     raise invalid("settings")

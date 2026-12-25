@@ -6,14 +6,21 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
 
 from brain.core.catalog import source_overview
-from brain.operations import console_checks, console_reads, console_writes, mcp_limits, mcp_server
+from brain.operations import (
+    console_actions,
+    console_checks,
+    console_writes,
+    credential_uses,
+    mcp_limits,
+    mcp_server,
+)
 from brain.operations.console_body_policy import MAX_WALKED_BYTES
 from brain.operations.mcp_limits import RateLimited
 from brain.operations.mcp_turns import LONGEST_PAUSE, Turns
@@ -252,9 +259,12 @@ async def test_the_stop_reads_and_works_out_nothing_of_the_settings(
         async def never(*_: Any, **__: Any) -> None:
             raise AssertionError("the settings were looked at")
 
-        for module in (source_overview, console_reads):
-            monkeypatch.setattr(module, "overview", never)
-        monkeypatch.setattr(console_writes, "states", source_overview.states)
+        for module, name in (
+            (source_overview, "overview"),
+            (credential_uses, "review"),
+            (console_actions, "detail_answer"),
+        ):
+            monkeypatch.setattr(module, name, never)
         for _ in range(2):  # off already is no error
             found = await both.one("disable_source", source)
             assert found["source"] == {"id": source["id"], "name": "wiki", "state": "draft"}
@@ -276,13 +286,18 @@ async def test_the_state_after_a_stop_is_that_of_the_page(bench: Bench) -> None:
 # --- settings that are not walked -----------------------------------------------------------------
 
 
-def of_size(size: int, char: str) -> dict[str, str]:
+def of_size(size: int, char: str) -> dict[str, list[str]]:
     """Settings that are ``size`` bytes of compact JSON in UTF-8."""
-    width = len(char.encode())
-    left = size - len('{"a":""}')
-    config = {"a": char * (left // width) + "x" * (left % width)}
-    assert len(json.dumps(config, ensure_ascii=False, separators=(",", ":")).encode()) == size
+    text = char * (999 // len(char.encode()))  # and its quotes and a comma: 1,002 at most
+    texts = [text] * (size // 1_002 - 1)
+    left = size - json_size({"a": [*texts, ""]})
+    config = {"a": [*texts, "x" * left]}
+    assert (json_size(config), left < 9_000) == (size, True)
     return config
+
+
+def json_size(value: object) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
 
 
 @pytest.mark.parametrize("char", ["x", "\u7ef4"], ids=["ASCII", "outside ASCII"])
@@ -291,7 +306,7 @@ async def test_over_128_kib_the_settings_are_not_walked(
 ) -> None:
     walked = []
     for module in (console_checks, console_writes):
-        real = module.check_shape  # type: ignore[attr-defined]
+        real = module.check_shape
 
         def noted(definition: Any, real: Any = real) -> None:
             walked.append(definition.name)
@@ -301,7 +316,7 @@ async def test_over_128_kib_the_settings_are_not_walked(
     async with doors(bench) as both:
         source = await both.add("small", {"a": 1})
         most, more = (of_size(MAX_WALKED_BYTES + extra, char) for extra in (0, 1))
-        calls = {
+        calls: dict[str, Callable[[dict[str, list[str]]], dict[str, Any]]] = {
             "add_source": lambda config: bench.definition("new", config),
             "check_source": lambda config: bench.definition("small", config),
             "edit_source": lambda config: {

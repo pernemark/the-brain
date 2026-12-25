@@ -1,6 +1,7 @@
 // The list of sources, with its filter and the removed ones at the end.
 
-import { listSources } from "./api.js";
+import { listSources, readSource, task } from "./api.js";
+import { closeDialog } from "./confirm_dialog.js";
 import { link, make, setText, within } from "./dom.js";
 import { stamp } from "./format.js";
 import { load, refresh } from "./load.js";
@@ -52,7 +53,7 @@ export function openSources(shell) {
     now: "",
     blocked: () => false,
     refresh: () => refresh(view, listSources, show),
-    expire() {},
+    expire() { closeDialog(); },
     close() { view.closed = true; stopTabs(); },
   };
 
@@ -92,7 +93,8 @@ export function openSources(shell) {
     }
     kept.forEach((source, place) => {
       if (!cards.has(source.id)) {
-        const card = sourceCard((next, now) => { card.update(next, now); applyFilter(); });
+        const card = sourceCard((next, now) => { card.update(next, now); applyFilter(); },
+          async ({ id }) => (await readSource(task(view), id)).source);
         cards.set(source.id, card);
       }
       const card = cards.get(source.id);
