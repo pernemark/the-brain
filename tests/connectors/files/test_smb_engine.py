@@ -136,8 +136,8 @@ async def test_a_scheduled_sync_and_reconcile_over_smb(
         await world.step("sync")
         after = await world.state()
         assert (after[ids["a.txt"]].path, after[ids["a.txt"]].last_change) == ("a2.txt", "renamed")
-        assert not after[ids["gone.txt"]].live
-        assert after[ids["gone.txt"]].last_change == "deleted"
+        assert ids["gone.txt"] not in after
+        assert await world.deleted(ids["gone.txt"])
         assert after[ids["narrow.txt"]].last_change == "changed"
         for name in ("d/b.txt", "keep.txt"):
             assert after[ids[name]].changes == state[ids[name]].changes

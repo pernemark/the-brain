@@ -1,8 +1,10 @@
 """One item's writes in a reconcile write transaction (M02-11 10 b to f; the case table g).
  ``write_unit`` runs in a transaction that already holds the source's ``sync_checkpoints`` lock.
 It re-reads the item's asset by ``(source_id, external_id)`` with ``FOR UPDATE`` (never by the
-snapshot's id) and compares it with the snapshot (``snapshot.changed``). Each item is written at
-most once per attempt, in its own savepoint, so reconcile never compares an item against its own
+snapshot's id) and compares it with the snapshot (``snapshot.changed``). The snapshot holds no
+deleted item: one that was deleted then and has not changed since (``snapshot.deleted_before``) is
+unchanged, and its locked state takes the place of the missing one. Each item is written at most
+once per attempt, in its own savepoint, so reconcile never compares an item against its own
 earlier write.
 
 * Changed since the snapshot: no change, revision, content reference or coverage row; counted
@@ -87,6 +89,8 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
             conn, w.source_id, unit.external_id, listed.collection_id, lock=True
         )
     current = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
+    if unit.old is None and await snapshot.deleted_before(conn, current, w.seen_to):
+        unit.old = current
     stale = snapshot.changed(unit.old, current)
     if (hold is not None or unit.held) and (stale or not unit.delete):
         await _retired(w, conn, current, hide=hold != retired_reads.HELD)
