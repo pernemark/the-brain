@@ -1480,6 +1480,14 @@ depends = ["M10-14", "M07-13"]
 security_critical = true
 title = "feat(api): read a page or a range of a large document in parts"
 
+# At once: a fault on main. It decides no access, so it is not flagged; its work file asks for a Security review.
+[[item]]
+key = "M10-16"
+issue = 685
+lane = "mcp"
+depends = ["M10-7"]
+title = "fix(mcp): a client that leaves keeps its place until its call has ended"
+
 # ---- M11 -------------------------------------------------------------------------------
 
 [[item]]
