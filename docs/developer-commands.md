@@ -780,18 +780,36 @@ everything again. A disabled source is compared after it is enabled again. If yo
 older release and then forward again, run `rebuild_index rebuild`: the older worker writes without a version and leaves the mark of an
 entry that was compared, so what it left wrong is not compared again.
 
-**Before a restore, stop the worker, and start it when the database is complete.** Look that no `operations.purge`, `rebuild_index` or
-`content_check` runs either. A reconcile that began before the restore goes on afterwards with what it had read. It knows deleted items by
-the number of their last change, and the restored database counts from an older number: an item that is created and deleted
-after the restore can then become visible again until the next reconcile. A failover to a replica that lagged behind has the same
-effect; restart the worker after it.
+**After a restore.** An older database brings back what was taken away since: rights that were withdrawn, items that were deleted, retired
+collections, removed sources and disabled identities. So nothing answers from it before it was looked through and read again. The steps,
+in this order:
 
-**After a restore.** Run `rebuild_index rebuild` whenever the database was restored from a backup, or failed over to a replica that
-lagged behind, before you trust a search. Its
-sequence and its entries are then behind the index. A write over a newer document fails with `IndexOvertaken`; but where the entry
+1. **Before the restore, stop everything that uses the database:** the API, the MCP server, the console, the worker and the schedules. Wait
+   until the worker's process has **ended:** at the first signal it lets its running jobs finish. A reconcile that goes on over a restore
+   can make an item visible again that is created and deleted afterwards. No purge, `content_check` or `rebuild_index` runs either.
+2. **Restore** the database and the directory of entered credentials together ("Entered source credentials"). If the bucket was
+   restored too, or is newer or older than the database: `python -m brain.core.content_check --dry-run` ("Checking the bucket"). If the
+   backup is from an older release, `python -m brain.core.migrate upgrade` follows.
+3. **Identities, before the console starts:** `operator_identity show` for each that is listed. Disable again each one that was disabled
+   since, and in any case `operator-mcp`.
+4. **Start the console.** Switch off or remove again each source that was, and retire again each collection that was (`retire list`).
+   When all is right, enable `operator-mcp`.
+5. **`rebuild_index rebuild`,** with the worker still stopped (below).
+6. **Start the worker,** and let one reconcile that began after the restore end well for every source that is switched on. It follows
+   the source's reconcile schedule; the console shows when the last one ended.
+7. **Only then start the API and the MCP server,** and the schedules.
+
+**After a failover to a replica that lagged behind** the database is older in the same way, only nobody chose the moment. Close the API
+and the MCP server and end the worker at once (a second signal or a kill, since a clean stop would let a running reconcile finish). Then
+steps 3 to 7.
+
+**Why the index is built again.** The sequence and the entries of the restored database are behind the index. A write over a newer
+document fails with `IndexOvertaken`; but where the entry
 equals the older catalog nothing is written, no error comes, and the newer document stays, with text that the restored catalog does not
 have. `check` can say `ok` then. Do not restore the index from a snapshot of its own: withdrawn text would be back in it while the
-entries say that all is right. Build it again with `rebuild`; a new index has no versions to be behind of.
+entries say that all is right. Build it again with `rebuild`; a new index has no versions to be behind of. The code index needs no
+command: what Zoekt serves counts only for the snapshot that the database names, and the next `code_index` job of each source, which
+follows its sync, replaces what differs.
 
 ### Reindexing one source (M12-4)
 
