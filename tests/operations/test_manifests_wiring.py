@@ -84,6 +84,7 @@ def test_every_process_with_a_database_verifies_its_server(name: str) -> None:
         assert "database_ca.pem" in secret_sources(pod_spec(obj))["brain-ca"], component
         checked.add(component)
     assert {"api", "worker", "console", "metrics", "migrate", "purge", "operator"} <= checked
+    assert "request-runner" in checked
 
 
 def _blocks(first_line: str) -> str:
