@@ -75,15 +75,19 @@ def test_the_bounds_of_the_worker() -> None:
         "purge_record",
     ):
         assert on(Role.WORKER, table) == set()
-    # Whether the one who asked for something, or confirmed it, may still act (M13-21).
-    assert TABLES["service_identities"][Role.WORKER] == {SELECT: ("name", "enabled")}
-    # It says how a request goes on and never that somebody has confirmed it.
-    changes = TABLES["operator_requests"][Role.WORKER]
-    assert on(Role.WORKER, "operator_requests") == {SELECT, UPDATE}
-    assert not {"decided_by", "decided_at", "*"} & set(changes[UPDATE])
     assert on(Role.WORKER, "source_secret_bindings") == {SELECT}
     assert TABLES["sources"][Role.WORKER] == {SELECT: EVERY, UPDATE: ("updated_at",)}  # a lock
     assert TABLES["collections"][Role.WORKER][UPDATE] == ("name",)
+
+
+@pytest.mark.parametrize("role", [Role.WORKER, Role.PURGE])
+def test_the_bounds_of_who_carries_requests_out(role: Role) -> None:
+    # Whether the one who asked for something, or confirmed it, may still act (M13-21).
+    assert TABLES["service_identities"][role] == {SELECT: ("name", "enabled")}
+    # It says how a request goes on and never that somebody has confirmed it.
+    changes = TABLES["operator_requests"][role]
+    assert on(role, "operator_requests") == {SELECT, UPDATE}
+    assert not {"decided_by", "decided_at", "*"} & set(changes[UPDATE])
 
 
 def test_what_one_role_alone_may_write() -> None:

@@ -91,6 +91,21 @@ async def get(conn: psycopg.AsyncConnection[Any], number: int) -> Request | None
     return None if row is None else Request(*row)
 
 
+async def last_done(
+    conn: psycopg.AsyncConnection[Any], action: str, before: datetime
+) -> Request | None:
+    """The last request with this one action that was done before a time; None when there is none.
+    One that failed does not count."""
+    cursor = await conn.execute(
+        f"SELECT {COLUMNS} FROM operator_requests WHERE state = 'done' AND finished_at < %s "
+        "AND jsonb_array_length(steps) = 1 AND steps -> 0 ->> 'action' = %s "
+        "ORDER BY finished_at DESC, number DESC LIMIT 1",
+        (before, action),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else Request(*row)
+
+
 async def list_requests(
     conn: psycopg.AsyncConnection[Any],
     states: Collection[str] | None,

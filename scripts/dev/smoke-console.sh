@@ -6,6 +6,7 @@
 # NEW operator token (rotation), and leaves the stack up. Set BRAIN_UID as for `docker compose up`.
 # Near its end it runs smoke-operator-mcp.sh (M13-23). That one refuses when somebody has switched the
 # operator MCP server on, so this script asks it first and then ends before it changes anything.
+# After it comes smoke-request-runner.sh (M13-22), which refuses when a request stands in the queue.
 #   scripts/dev/smoke-console.sh
 # Everything is SYNTHETIC: a source at a reserved host name that is never switched on, a random
 # credential, a repository of brain.testing.fake_git. No secret is printed or passed as an argument.
@@ -210,7 +211,7 @@ holders() { # holders <jq condition on a mount> [jq arguments...]
 found="$(holders '.Name == $v' --arg v "$credentials")"
 [ "$found" = "console true,source-credentials-init true,worker false" ] || die "source-credentials is mounted by: $found"
 found="$(holders '.Name == $v' --arg v "${project}_git-mirrors")"
-[ "$found" = "console true,git-mirrors-init true,worker true" ] || die "git-mirrors is mounted by: $found"
+[ "$found" = "console true,git-mirrors-init true,request-runner true,worker true" ] || die "git-mirrors is mounted by: $found"
 # A mount of a directory above the token file would show it too.
 found="$(holders '.Type == "bind" and (.Source == $f or (.Source as $s | $f | startswith(($s | rtrimstr("/")) + "/")))' --arg f "$root/$token_file")"
 case "$found" in
@@ -220,7 +221,7 @@ esac
 running="$(jq -r '[.[] | select(.State.Running) | .Config.Labels["com.docker.compose.service"]] | map(select(endswith("-init"))) | length' \
   <(jq '[.[] | select(.Config.Labels["com.docker.compose.service"])]' "$work/inspect.json"))"
 [ "$running" = 0 ] || die "an init is still running"
-pass "source-credentials: console, worker (read-only) and the stopped init; operator_token: console; git-mirrors: worker, console and the stopped init"
+pass "source-credentials: console, worker (read-only) and the stopped init; operator_token: console; git-mirrors: worker, console, request-runner and the stopped init"
 
 # --- criterion 6: the mirrors, shared through their locks -----------------------------------------
 
@@ -411,6 +412,10 @@ pass "removing the source deletes its credential file"
 # --- the operator MCP server (M13-23), before the search for leaks --------------------------------
 
 scripts/dev/smoke-operator-mcp.sh || die "smoke-operator-mcp.sh failed"
+
+# --- the request runner (M13-22), before the search for leaks ---------------------------------------
+
+scripts/dev/smoke-request-runner.sh || die "smoke-request-runner.sh failed"
 
 # The tokens before and after the rotation, and the credential; the logs of removed containers too.
 for secret in "$work/old.token" "$token_file" "$work/value"; do
