@@ -65,7 +65,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         CONSOLE: _on(SELECT, INSERT, UPDATE),
         METRICS: _read("id", "connector_type", "enabled", "removed_at"),
         OPERATOR: _on(SELECT, INSERT, UPDATE),
-        PURGE: {**_on(SELECT), **_LOCK},
+        PURGE: _on(SELECT),
     },
     "collections": {
         API: _read("id", "source_id", "retired_at"),

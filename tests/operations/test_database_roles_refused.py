@@ -158,6 +158,7 @@ BOUNDS: dict[Role, list[str]] = {
         "INSERT INTO permission_evidence DEFAULT VALUES",
         "UPDATE sources SET removed_at = now()",
         "UPDATE sources SET enabled = true",
+        "SELECT 1 FROM sources FOR KEY SHARE",
         "UPDATE collections SET retired_at = NULL",
         "UPDATE assets SET source_id = source_id",
         "DELETE FROM sources",
