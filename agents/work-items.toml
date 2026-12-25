@@ -1214,7 +1214,15 @@ key = "M08-30"
 issue = 733
 lane = "worker"
 depends = ["M12-78"]
-title = "fix(search): the Zoekt indexer keeps within its memory, whatever the size of an archive"
+title = "fix(search): the Zoekt indexer takes large archives, and a bad one stops no other"
+
+# The largest part of a code search with a broad word. After M12-76 and M12-78, before M08-28.
+[[item]]
+key = "M08-29"
+issue = 701
+lane = "search"
+depends = ["M08-22", "M08-25", "M12-76", "M12-78"]
+title = "perf(search): step 1 asks Zoekt for no more file names than it keeps"
 
 # Rule (a), as M12-50: unfiltered counts for operators, and when a purged text leaves the index. In the lane
 # after M08-29 and before M08-28.
@@ -1226,14 +1234,6 @@ depends = ["M08-30"]
 security_critical = true
 shared = ["migrations/"]
 title = "feat(search): a repository that the code index does not serve is recorded and shown"
-
-# The largest part of a code search with a broad word. After M12-76 and M12-78, before M08-28.
-[[item]]
-key = "M08-29"
-issue = 701
-lane = "search"
-depends = ["M08-22", "M08-25", "M12-76", "M12-78"]
-title = "perf(search): step 1 asks Zoekt for no more file names than it keeps"
 
 # Rule (a): how the facts of a set are read. The rule itself does not change.
 [[item]]
