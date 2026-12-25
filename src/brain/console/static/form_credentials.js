@@ -24,12 +24,14 @@ export class FormCredentials {
   #fields = new Map();
 
   /** `second` and `third` are the form's cards; `entry` says whether the deployment takes
-   *  credentials here; `changed` runs when the operator types in a field. */
-  constructor(second, third, entry, changed) {
+   *  credentials here; `changed` runs when the operator types in a field; `numbered` says that a
+   *  client may have chosen the names, for as long as the form is not filled anew. */
+  constructor(second, third, entry, changed, numbered) {
     this.second = second;
     this.third = third;
     this.entry = entry;
     this.changed = changed;
+    this.numbered = numbered;
   }
 
   fields() {
@@ -64,8 +66,9 @@ export class FormCredentials {
     }
     const before = this.#fields;
     this.#fields = new Map(wanted.map((name) => [name, before.get(name)
-      ?? new CredentialField(name, stored.has(nameOf(name)), this.changed)]));
+      ?? new CredentialField(name, stored.has(nameOf(name)), this.changed, this.numbered)]));
     this.fields().forEach((field, place) => {
+      if (this.numbered) field.number(place + 1, wanted.length);
       const there = this.second.set.children[place];
       if (there !== field.element) this.second.set.insertBefore(field.element, there ?? null);
     });

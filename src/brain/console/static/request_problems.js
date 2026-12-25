@@ -2,6 +2,7 @@
 // decision 7). With one of these a request counts as not understood: a person must not confirm it
 // here (M13-30).
 
+import { validField, validId } from "./api.js";
 import { person, unknown } from "./client_text.js";
 import { make, within } from "./dom.js";
 import { ACTIONS, entryOf, strangeKeys } from "./request_actions.js";
@@ -11,6 +12,7 @@ import { knownState } from "./source_text.js";
 
 const CHANNELS = new Map([["mcp", "over MCP"], ["console", "in the console"]]);
 const UNREADABLE = "The server's answer about the credentials could not be read.";
+const TOGETHER = ["credentials", "approve", "test", "enable"];
 const line = (text) => make("p", "", text);
 
 /** Who asked, over which channel. */
@@ -28,6 +30,13 @@ function ofSteps(steps) {
     else if (entryOf(step) === undefined) found.push(unknown("form of a step", boxed(step)));
     else for (const key of strangeKeys(step)) found.push(unknown("part of a step", boxed(key)));
   }
+  // The actions that go together have one order, each once; every other one stands alone.
+  const places = steps.map((step) => TOGETHER.indexOf(step?.action));
+  if (steps.length > 1 && places.some((place, at) => place < 0 || place <= (places[at - 1] ?? -1))
+      && steps.every((step) => ACTIONS.has(step?.action))) {
+    found.push(line("The request names steps twice, or steps that do not go together in this "
+      + "order."));
+  }
   return found;
 }
 
@@ -42,9 +51,14 @@ function ofResult(result) {
   return found;
 }
 
-/** The credentials say the same as `review`: the same names, and which ones are of the console. */
+const once = (values) => new Set(values).size === values.length;
+
+/** The credentials say the same as `review`: the same names, each once, and which ones are of the
+ *  console. */
 const fits = ({ credentials, source_detail: { review } }) => Array.isArray(review.credentials)
   && review.credentials.length === credentials.length
+  && once(credentials.map((each) => each.name))
+  && once(credentials.map((each) => each.field).filter((field) => field !== null))
   && credentials.every((each, at) => each.name === review.credentials[at]?.name
     && (each.field !== null) === (review.credentials[at].use === "own")
     && (each.field !== null) === (each.stored !== null));
@@ -97,14 +111,23 @@ function ofSource(request) {
   const found = request.credentials.filter((each) => !SINCE.has(each.settings_since))
     .map((each) => unknown("approval of a credential", boxed(each.settings_since)));
   if (!knownState(source.state)) found.push(unknown("state of a source", boxed(source.state)));
+  // What a credential is stored under: with another form nothing could be sent.
+  if (!validId(source.id)) found.push(unknown("id of a source", boxed(source.id)));
+  for (const { asked: wanted, field } of request.credentials) {
+    if (wanted && !validField(field)) found.push(unknown("name of a credential", boxed(field)));
+  }
   return [...found, ...(fits(request) ? ofNames(request) : [line(UNREADABLE)]),
     ...ofReview(detail)];
 }
 
-/** Whether the server says two things about whether this can be confirmed. */
-function unclear({ state, source, steps, confirmable, why_not: why, asker_off: off }) {
+/** Whether the server says two things about whether this can be confirmed. It can only be when the
+ *  source has the settings that the request is about: then both have the same digest, or none. */
+function unclear(request) {
+  const { state, source, steps, confirmable, why_not: why, asker_off: off } = request;
   if (confirmable !== (why === null)) return true;
   if (state !== "waiting") return confirmable;
+  const digest = request.source_detail?.settings_digest ?? null;
+  if (confirmable && (digest !== request.settings_digest || digest === "")) return true;
   return off !== (why === "asker_off") || (confirmable && (source === null
     ? steps.some((step) => entryOf(step)?.source) : source.state === "removed"));
 }

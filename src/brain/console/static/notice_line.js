@@ -5,10 +5,12 @@
 import { button, make, setText, within } from "./dom.js";
 
 /** `longest` and `label` are the text and the button to keep the place for.
- *  `{element, button, say(text, action)}`; `action` is `[text, run]` for a button, or none. */
+ *  `{element, text, button, say(text, action)}`; `action` is `[text, run]` for a button, or none.
+ *  `text` can have the focus, for when what had it is gone. */
 export function noticeLine(longest = null, label = "") {
   const text = make("p", "notice-text");
   text.setAttribute("role", "status");
+  text.tabIndex = -1;
   let run = () => {};
   const go = button("secondary", label, () => run());
   go.hidden = true;
@@ -22,6 +24,7 @@ export function noticeLine(longest = null, label = "") {
   }
   return {
     element,
+    text,
     button: go,
     say(words, action = null) {
       setText(text, words);

@@ -2,8 +2,11 @@
 
 import { identify, make, setText, within } from "./dom.js";
 import { FieldError } from "./field_error.js";
+import { nameOf } from "./references.js";
+import { boxed } from "./review_box.js";
 
 const ALOUD = "A screen reader may read this value aloud.";
+const CHOSEN = "Whoever wrote the settings chose this name. Never enter the token of this console.";
 
 function labelOf(field) {
   if (field === "token") return "Access token";
@@ -13,11 +16,14 @@ function labelOf(field) {
 }
 
 export class CredentialField {
-  /** `field` is the checked name after `console:`; `changed` is called when the text changes. */
-  constructor(field, stored, changed) {
+  /** `field` is the checked name after `console:`; `changed` is called when the text changes. With
+   *  `numbered` a client may have chosen the name: then the label is a number (`number`), and the
+   *  name stands in a box of its own, so that it asks for nothing in the page's words. */
+  constructor(field, stored, changed, numbered = false) {
     this.field = field;
     this.element = make("div", "field");
-    const label = make("label", "", labelOf(field));
+    const label = make("label", "", numbered ? "" : labelOf(field));
+    this.label = label;
     const input = make("textarea", "secret");
     input.setAttribute("autocomplete", "off");
     input.setAttribute("spellcheck", "false");
@@ -37,10 +43,24 @@ export class CredentialField {
     this.entered = make("span", "entered");
     this.hint = make("p", "hint");
     const aloud = make("p", "hint", ALOUD);
-    this.error = new FieldError(input, `${identify(this.hint)} ${identify(aloud)}`);
-    within(this.element, within(make("div", "label-line"), label, this.entered), input, this.hint,
-      aloud, this.error.element);
+    const hints = [this.hint, aloud];
+    const line = within(make("div", "label-line"), label);
+    const name = [];
+    if (numbered) {
+      line.append(boxed(nameOf(field)));
+      line.classList.add("is-numbered");
+      name.push(make("p", "hint", CHOSEN));
+      hints.unshift(...name);
+    }
+    this.error = new FieldError(input, hints.map(identify).join(" "));
+    within(this.element, within(line, this.entered), ...name, input, this.hint, aloud,
+      this.error.element);
     this.setStored(stored);
+  }
+
+  /** The label of a numbered field: "Credential 1 of 2". */
+  number(place, count) {
+    setText(this.label, `Credential ${place} of ${count}`);
   }
 
   #mark() {

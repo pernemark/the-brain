@@ -16,7 +16,7 @@ from tests.console.stub import Stub
 from tests.console.test_look import COLOURS, low_contrast
 
 CONTROLS = (
-    "[...document.querySelectorAll('a, button, input, summary, [tabindex=\"0\"]')]"
+    "[...document.querySelectorAll('a, button, input, textarea, summary, [tabindex=\"0\"]')]"
     ".filter(e => e.checkVisibility({ visibilityProperty: true })"
     " && !(e.type === 'radio' && !e.checked))"
 )
@@ -112,8 +112,9 @@ def test_the_keyboard_alone(reader: Reader, page: Page, fake: RequestConsole) ->
     page.wait("document.title === 'Request 43 · The Brain'")
     reader.settled()
     seen = tab_through(page)
-    assert seen[-2].startswith("{")  # the settings, then the link to the source
-    assert seen[-1] == "Open the source"
+    # The settings, the link to the source, then what a person enters and decides.
+    assert seen[-5].startswith("{")
+    assert seen[-4:] == ["Open the source", "", "Store", "Reject request 43"]
     # The settings to their end by the keyboard.
     page.focus(".settings-text")
     page.key("End")
@@ -144,7 +145,8 @@ def test_what_a_screen_reader_has(reader: Reader, page: Page, fake: RequestConso
     assert regions == ["All settings, 4 lines"]
     headings = [node["name"] for node in page.tree() if node["role"] == "heading"]
     actions = ["Enter credentials", "Approve credentials", "Test the connection", "Switch on"]
-    assert sorted(headings) == sorted(["Request 42", *WHOLE, *actions])
+    last = ["Enter the credentials", "Your decision"]
+    assert sorted(headings) == sorted(["Request 42", *WHOLE, *actions, *last])
 
 
 SPOKEN = """

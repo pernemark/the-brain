@@ -1,6 +1,7 @@
 """What the page does not know (criterion 8): shown, marked, and the request is not understood.
 
-``request_problems.js`` gives the paragraphs. M13-30 offers no confirmation when there is one.
+``request_problems.js`` gives the paragraphs. The page offers no confirmation when there is one
+(``decide_page/test_offer.py``).
 """
 
 from __future__ import annotations
@@ -54,13 +55,16 @@ STEPS: list[tuple[Any, str]] = [
 
 def check_step(step: Any, words: str, reader: Reader, page: Page, fake: RequestConsole) -> None:
     fake.outside = True
-    fake.ask(steps=[APPROVE, step])
+    # Beside a step that may stand there: another order is a problem of its own.
+    first = isinstance(step, dict) and step.get("action") in ("approve", "credentials")
+    fake.ask(steps=[step, TEST] if first else [APPROVE, step])
     text = marked(reader, page)
     assert text.startswith(f"{UNKNOWN}{words}")
     assert text.endswith(f"{SERVER}{CANNOT}")
     # It is among the steps too, whole, with everything that it holds.
     shown = page.texts("ol.steps > li")
     assert len(shown) == 2
+    shown = shown[::-1] if first else shown
     if "part of a step" not in words:
         written = json.dumps(step, separators=(",", ":"), ensure_ascii=False).replace(ODD, SHOWN)
         assert shown[1].endswith(f"As it was asked: {written}")
@@ -109,8 +113,11 @@ VALUES: list[tuple[dict[str, Any], str]] = [
     ),
     (
         {"source_detail": None, "credentials": []},
-        "The server gave no settings for a request that waits.",
+        f"{UNCLEAR}The server gave no settings for a request that waits.",
     ),
+    # Two digests while it can be confirmed: none is that of the settings the request is about.
+    ({"settings_digest": "1" * 64}, UNCLEAR),
+    ({"settings_digest": None}, UNCLEAR),
     ({"credentials": []}, "The server's answer about the credentials could not be read."),
 ]
 
@@ -215,6 +222,68 @@ def test_names_of_the_steps_and_of_the_settings(
     held.steps = [CREDENTIALS, {"action": "purge"}]
     held.shown = {"credentials": [{**one, "asked": False}]}
     assert marked(reader, page, 45) == f"{UNKNOWN}action: purge{SERVER}{CANNOT}"
+
+
+ORDER = "The request names steps twice, or steps that do not go together in this order."
+
+
+def test_the_order_of_the_steps(reader: Reader, page: Page, fake: RequestConsole) -> None:
+    """The contract has one order for the four that go together, each once."""
+    fake.outside = True
+    for number, steps in enumerate(
+        ([APPROVE, CREDENTIALS], [TEST, TEST], [ENABLE, TEST], [CREDENTIALS, ENABLE, APPROVE]), 42
+    ):
+        fake.ask(steps=steps)
+        assert marked(reader, page, number) == ORDER + CANNOT
+    fake.outside = False
+    for steps in ([CREDENTIALS, APPROVE, TEST, ENABLE], [CREDENTIALS, ENABLE], [TEST], [ENABLE]):
+        assert page.js(PROBLEMS, fake.ask(steps=steps).number) == 0
+
+
+def test_one_credential_twice(reader: Reader, page: Page, fake: RequestConsole) -> None:
+    """In the credentials, in the review, and in a step."""
+    fake.outside = True
+    unread = f"The server's answer about the credentials could not be read.{CANNOT}"
+    held, row = fake.ask(), fake.row("issue-tracker")
+    (one,) = held.detail()["credentials"]
+    (own,) = row.review()["credentials"]
+    other = {**own, "name": "console:other"}
+    for credentials, uses in (
+        ([one, {**one, "stored": True}], [own, own]),  # by the name
+        ([one, {**one, "name": "console:other"}], [own, other]),  # by the field
+        ([one], [own, {**own, "use": "own"}]),  # in the review alone
+    ):
+        held.shown = {"credentials": credentials}
+        row.shown = {}
+        reviewed(row, credentials=uses, valid=False)
+        assert marked(reader, page) == unread
+    row.shown = held.shown = {}
+    assert page.js(PROBLEMS, 42) == 0
+    placed, source = ask_draft(fake)  # a file of the deployment: it has a name and no field
+    assert page.js(PROBLEMS, placed.number) == 0
+    placed.shown = {"credentials": placed.detail()["credentials"] * 2}
+    reviewed(source, credentials=source.review()["credentials"] * 2, valid=False)
+    assert marked(reader, page, placed.number) == unread
+    for step in ({**CREDENTIALS, "fields": ["token"] * 2},
+                 {**APPROVE, "references": ["console:token"] * 2}):  # fmt: skip
+        fake.ask(steps=[step])
+        text = marked(reader, page, fake.asked[-1].number)
+        assert text.startswith(f"{UNKNOWN}form of a step: ")
+
+
+def test_what_a_credential_is_stored_under(
+    reader: Reader, page: Page, fake: RequestConsole
+) -> None:
+    """An id or a name with which nothing could be sent."""
+    fake.outside = True
+    held, row = fake.ask(), fake.row("issue-tracker")
+    row.id = "../../add"
+    assert marked(reader, page) == f"{UNKNOWN}id of a source: ../../add{SERVER}{CANNOT}"
+    row.id = "0b8f7c52-2f8e-4b0e-9a3d-5f1f7f0a1c42"
+    held.steps = [{"action": "credentials", "fields": ["a/b"]}]
+    row.settings["token_ref"] = "console:a/b"
+    held.digest = row.digest
+    assert marked(reader, page).startswith(f"{UNKNOWN}name of a credential: a/b{SERVER}")
 
 
 def test_an_entry_of_the_review(reader: Reader, page: Page, fake: RequestConsole) -> None:

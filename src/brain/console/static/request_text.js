@@ -79,6 +79,9 @@ export const SINCE = new Map([
     + "it is not known for which address it was entered." }],
 ]);
 
+/** What is said in place of it for one that the open view has stored itself. */
+export const STORED_NOW = "Stored just now, for these settings.";
+
 const by = (name) => ({ person: name });
 
 function expired(request) {
