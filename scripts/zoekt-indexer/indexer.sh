@@ -6,6 +6,12 @@
 #   indexer.sh [--once] SPOOL INDEX   # index requests from SPOOL into INDEX; every 2 s, or one pass
 #   indexer.sh --init SPOOL           # the `spool-init` service: chmod 2770, then require 0 0 2770
 #
+# SPOOL and INDEX do not end in `/`, `/.` or `/..`: behind such an ending a link is followed.
+#
+# One archive cannot stop the others (M08-30): while the tool works, `<index>/.at-work` names the
+# request. An indexer that starts and finds it naming an archive that still waits was killed at that
+# archive, and drops it. SIGTERM is an ordinary stop: the tool is ended, the mark removed, exit 143.
+#
 # The worker writes `<name>.<snapshot>.tar` (an archive to index) and `<name>.delete` (remove that
 # repository's shards), each as a dot file renamed into place. Everything in the spool is untrusted
 # input: a name reaches a command only after it passed the whole-name check below, and only as one
@@ -23,10 +29,18 @@ export LC_ALL=C
 NAME_RE='brain-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-r[0-9]{1,20}'
 # The healthcheck file (compose.yaml); the script tests point it into their temporary directory.
 ALIVE="${ZOEKT_INDEXER_ALIVE:-/tmp/indexer-alive}"
+# The tool's time in seconds for one archive (M08-30 decision 2). ZOEKT_INDEXER_TIMEOUT is for the
+# script tests alone, as ZOEKT_INDEXER_ALIVE: no setting of a deployment.
+LIMIT="${ZOEKT_INDEXER_TIMEOUT:-1800}"
 
 usage() {
   echo "usage: indexer.sh [--once] SPOOL INDEX | indexer.sh --init SPOOL" >&2
   exit 2
+}
+
+# path_ok <path>: a path argument. `LINK/` and `LINK/.` pass `[ -L ]`, so no such ending is taken.
+path_ok() {
+  case "$1" in "" | -* | */ | */. | */..) return 1 ;; esac
 }
 
 say() { printf 'zoekt-indexer: %s\n' "$1"; }
@@ -37,7 +51,7 @@ drop() { rm -rf -- "$1"; }
 # spool-init: the spool is a directory owned by 0:0 with mode 2770, or this fails closed.
 init_spool() {
   spool="$1"
-  case "$spool" in "" | -*) usage ;; esac
+  path_ok "$spool" || usage
   if [ -L "$spool" ] || [ ! -d "$spool" ]; then
     echo "zoekt-indexer: the spool is not a directory" >&2
     exit 1
@@ -120,6 +134,75 @@ clear_staging() {
   fi
 }
 
+# Only a regular file is read as the mark: it is as untrusted as the spool. Whatever it is, it is
+# then removed, and its text is logged only as the name of an archive that waits.
+recover() {
+  marked=""
+  if [ -f "$MARK" ] && [ ! -L "$MARK" ]; then marked="$(head -c 200 -- "$MARK" 2>/dev/null)"; fi
+  case "$marked" in
+    *.tar)
+      if valid_request "$marked" && [ -f "$SPOOL/$marked" ] && [ ! -L "$SPOOL/$marked" ]; then
+        drop "$SPOOL/$marked"
+        say "index_failed $marked status=killed"
+      fi
+      ;;
+  esac
+  if ! rm -rf -- "$MARK" >/dev/null 2>&1; then
+    echo "zoekt-indexer: could not remove the mark" >&2
+    exit 1
+  fi
+}
+
+# write_mark <valid request name>: a new file renamed into place. Whatever stands at the mark goes
+# first, since mv would move the file into a directory of that name.
+write_mark() {
+  {
+    rm -rf -- "$MARK.tmp" && printf '%s\n' "$1" >"$MARK.tmp" && rm -rf -- "$MARK" && mv -f -- "$MARK.tmp" "$MARK"
+  } >/dev/null 2>&1
+}
+
+# SIGTERM: end the tool, then the mark. The request stays for the next start. A tool that has not
+# ended after five turns gets SIGKILL, so that the stop stays within Compose's 10 s. $! is the tool:
+# the image's `timeout` becomes the program it runs.
+stop() {
+  if [ "$working" = true ]; then
+    # $! is set as the tool starts, so a signal at any point after that finds it.
+    kill "${!:-}" 2>/dev/null
+    turns=0
+    while kill -0 "${!:-}" 2>/dev/null && [ "$turns" -lt 5 ]; do
+      sleep 1
+      turns=$((turns + 1))
+    done
+    kill -KILL "${!:-}" 2>/dev/null
+  fi
+  rm -rf -- "$MARK" >/dev/null 2>&1
+  exit 143
+}
+
+# run_tool <name> <snapshot> <archive>: the tool in the background, and the sign of life while it
+# runs. This loop is the script itself: a script that hangs gives none, and a tool that has ended
+# ends it. A tool that ignores the SIGTERM of its time-out is killed a minute later. One that cannot
+# be killed (a volume that hangs) is waited for, but a minute after that time, counted in turns of
+# this loop, no sign is given any more, so that the probe finds the indexer dead. Returns the tool's status (M08-30 decision 3).
+run_tool() {
+  # The branch is the snapshot too, so that a search can name the snapshot (M08-5): shards of an
+  # older one, left by an interrupted replacement, are then never read. One shard at a time, of
+  # 50 MB at most, bounds the memory (M08-30 decision 1).
+  working=true
+  timeout -k 60 "$LIMIT" zoekt-archive-index -incremental=false -disable_ctags -parallelism 1 -shard_limit 50000000 \
+    -name "$1" -branch "$2" -commit "$2" -index "$STAGING" "$3" >/dev/null 2>&1 &
+  turns=0
+  while kill -0 "$!" 2>/dev/null; do
+    [ "$turns" -ge $((LIMIT + 60)) ] || touch "$ALIVE"
+    turns=$((turns + 1))
+    sleep 1
+  done
+  wait "$!"
+  ran=$?
+  working=false
+  return "$ran"
+}
+
 # remove_others <name> <kept>: delete every file <name>_v* of the index (shards, also behind a gap in
 # their numbers, .meta and .tmp) but those named in <kept>, which is a blank-separated list.
 remove_others() {
@@ -180,15 +263,19 @@ process() {
         say "index_failed $req status=staging"
         return
       fi
-      # The branch is the snapshot too, so that a search can name the snapshot (M08-5): shards of an
-      # older one, left by an interrupted replacement, are then never read.
-      timeout 600 zoekt-archive-index -incremental=false -disable_ctags -name "$base" -branch "$snapshot" \
-        -commit "$snapshot" -index "$STAGING" "$path" >/dev/null 2>&1
+      if ! write_mark "$req"; then
+        rm -rf -- "$STAGING"
+        drop "$path"
+        say "index_failed $req status=mark"
+        return
+      fi
+      run_tool "$base" "$snapshot" "$path"
       status=$?
       if [ "$status" -eq 0 ] && ! publish "$base"; then status=publish; fi
       rm -rf -- "$STAGING"
       # Only now: whoever waits for the request to go finds the shards in place.
       drop "$path"
+      rm -rf -- "$MARK" >/dev/null 2>&1
       if [ "$status" = 0 ]; then
         say "indexed $req"
       else
@@ -244,6 +331,7 @@ one_pass() {
     IFS="$old_ifs"
     set +f
     process "$best"
+    touch "$ALIVE"
     set -f
     IFS='
 '
@@ -266,15 +354,25 @@ esac
 [ "$#" -eq 2 ] || usage
 SPOOL="$1"
 INDEX="$2"
-case "$SPOOL" in "" | -*) usage ;; esac
-case "$INDEX" in "" | -*) usage ;; esac
+path_ok "$SPOOL" || usage
+path_ok "$INDEX" || usage
+MARK="$INDEX/.at-work"
+working=false
 
-clear_staging
-while :; do
+require_spool() {
   if ! spool_ok; then
     echo "zoekt-indexer: the spool check failed" >&2
     exit 1
   fi
+}
+
+clear_staging
+# Before the mark: behind a linked spool nothing is dropped, and the mark stays.
+require_spool
+recover
+trap stop TERM
+while :; do
+  require_spool
   one_pass
   touch "$ALIVE"
   [ "$once" = true ] && exit 0

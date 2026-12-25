@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -10,11 +12,13 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from brain.core.catalog import source_config_policy, sources
-from brain.core.catalog.errors import InvalidInput, SourceConflict
+from brain.core.catalog.errors import InvalidInput, SourceConflict, SourceRemoved
 from brain.core.catalog.source_removal import remove
 from tests.core.catalog.conftest import AConn
 
 pytestmark = pytest.mark.anyio
+
+SRC = Path(sources.__file__).parents[3]
 
 
 async def count(conn: AConn, query: str, *params: Any) -> int:
@@ -249,3 +253,74 @@ async def test_disable_leaves_a_removed_source_as_it_is(aconn: AConn) -> None:
     gone = await sources.get(aconn, source.id)
     assert await sources.disable(aconn, source.id) is False
     assert await sources.get(aconn, source.id) == gone
+
+
+# --- the mark of settings that nobody has confirmed (docs/work/M13-17.md decision 4) -------------
+
+
+async def whole(conn: AConn, name: str) -> list[tuple[Any, ...]]:
+    cursor = await conn.execute(
+        "SELECT s::text, unconfirmed FROM sources AS s WHERE name = %s", (name,)
+    )
+    return [tuple(row) for row in await cursor.fetchall()]
+
+
+@pytest.mark.parametrize("unconfirmed", [True, False])
+async def test_a_new_source_has_the_mark_that_is_given(aconn: AConn, unconfirmed: bool) -> None:
+    name = f"s-{uuid4()}"
+    async with aconn.transaction(force_rollback=True):  # no other test finds a marked source
+        made = await sources.upsert(
+            aconn, name=name, connector_type="fake", unconfirmed=unconfirmed
+        )
+        assert made.unconfirmed is unconfirmed
+        for given in {unconfirmed, False}:  # a row that is there keeps its mark, whatever is given
+            found = await sources.upsert(
+                aconn, name=name, connector_type="fake", config={"a": 1}, unconfirmed=given
+            )
+            assert (found.unconfirmed, found.config) == (unconfirmed, {"a": 1})
+
+
+async def test_settings_of_no_person_never_go_over_confirmed_ones(aconn: AConn) -> None:
+    name = f"s-{uuid4()}"
+    made = await sources.upsert(aconn, name=name, connector_type="fake", config={"a": 1})
+    before = await whole(aconn, name)
+    with pytest.raises(SourceConflict, match="a person has confirmed"):
+        await sources.upsert(
+            aconn, name=name, connector_type="fake", config={"a": 2}, unconfirmed=True
+        )
+    assert await whole(aconn, name) == before
+    async with aconn.transaction():
+        await remove(aconn, made.id)
+    before = await whole(aconn, name)
+    for given in (True, False):
+        with pytest.raises(SourceRemoved):
+            await sources.upsert(aconn, name=name, connector_type="fake", unconfirmed=given)
+    assert await whole(aconn, name) == before
+
+
+def test_every_caller_says_whether_a_person_adds_the_source() -> None:
+    """The keyword has a default for the many tests; a caller that forgets it would let a client's
+    settings through as confirmed."""
+    without, named = [], 0
+    for path in sorted(SRC.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        others = {  # by another name a call would not be found below
+            f"{path.relative_to(SRC)}: {each.name} as {each.asname}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom | ast.Import)
+            for each in node.names
+            if (each.name == "upsert" and getattr(node, "module", "").endswith("sources"))
+            or (each.name.split(".")[-1] == "sources" and each.asname not in (None, "sources"))
+        }
+        assert not others
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not ast.unparse(node.func).endswith(
+                "sources.upsert"
+            ):
+                continue
+            if "unconfirmed" in {each.arg for each in node.keywords}:
+                named += 1
+            else:
+                without.append(f"{path.relative_to(SRC)}:{node.lineno}")
+    assert without == []
+    assert named >= 2

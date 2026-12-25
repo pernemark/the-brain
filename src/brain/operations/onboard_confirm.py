@@ -47,11 +47,15 @@ def seen(row: Source, expected_digest: str | None) -> None:
 
 async def to_look_at(conn: Conn, row: Source) -> dict[str, Any] | None:
     """What ``show`` adds for a source that nobody has confirmed: its settings and the ``review``
-    that the console gives, both as the console shows them; None for every other source."""
+    that the console gives, both as the console shows them, and the schedules, which a client can
+    write too; None for every other source. The digest of ``show`` stands for the settings alone: a
+    schedule is nothing that is confirmed (``docs/work/M13-25.md`` decision 2)."""
     if not row.unconfirmed:
         return None
     return {
         "unconfirmed": True,
+        "schedule": row.schedule,
+        "reconcile_schedule": row.reconcile_schedule,
         "settings": shown_settings(row.config, row.id),
         "review": await credential_uses.review(conn, row.id, row.connector_type, row.config),
     }

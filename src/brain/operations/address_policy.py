@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import json
 import re
+import stringprep
 from dataclasses import dataclass
 from encodings import idna
 from typing import Any, Final
+from unicodedata import ucd_3_2_0
 
 from brain.core import text_policy
 from brain.core.connector_api import FetchRefused
@@ -81,6 +83,13 @@ def shown_text(value: object) -> str:
     return "" if value is None else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def _length(label: str) -> int:
+    """Of the label after nameprep, by its steps that change the text. What it does after them looks
+    at each character of the result in Python, and one character can have become 18."""
+    kept = (stringprep.map_table_b2(char) for char in label if not stringprep.in_table_b1(char))
+    return len(ucd_3_2_0.normalize("NFKC", "".join(kept)))
+
+
 def web_host(host: str) -> str:
     """As the web connector turns a host into ASCII: IDNA 2003, and one trailing dot goes.
 
@@ -92,7 +101,7 @@ def web_host(host: str) -> str:
         return host
     try:
         for label in idna.dots.split(host):
-            if not label.isascii() and len(idna.nameprep(label)) > _MAX_LABEL:
+            if not label.isascii() and _length(label) > _MAX_LABEL:
                 raise FetchRefused("host")
         return host.encode("idna").decode("ascii").removesuffix(".")
     except UnicodeError:

@@ -231,6 +231,7 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `... unbind NAME` | `unapprove_source` | D | M13-17 |
 | `... dry-run NAME --sample --timeout` | `test_source`; `set_up_source`, step `test`; with both options | D; P | M13-29; M13-18 |
 | `... enable NAME` | `set_up_source`, step `enable` | P | M13-18 |
+| `... disable NAME` | `disable_source` | D | M13-35 |
 | `brain.operations.gaps [SOURCE] --only-gaps --timeout-seconds` | `list_gaps` | R | M13-20 |
 | `brain.operations.retire list SOURCE --after --limit` | `list_collections` | R | M13-20 |
 | `... show SOURCE COLLECTION` | `get_collection` | R | M13-20 |
@@ -357,6 +358,8 @@ Added 2026-12-24, after two reviews had each found a list without a bound. **Eve
 | In the answer | Number | Bytes | Where |
 |---|---|---|---|
 | settings of a draft | 20 drafts | 64 KiB each, as the database writes them | M13-17, decision 6 |
+| the answer of `disable_source` | 1 | id, name of 2,048, state; no settings | M13-17, amendment 8 |
+| settings of an ask, before anything goes through them | 1 | 128 KiB as compact JSON | M13-17, amendment 8 |
 | settings that a person wrote | not the client's | a request of 256 KiB each in the console, a file of 64 KiB for the command | M13-6 |
 | the list of sources | the sources; a client adds 20 | name 2,048, two schedules of 256 characters; no settings | M13-28, decision 6 |
 | `references`, and the names of `check` | in the settings | together less than the settings, and about 30 bytes for each | M13-5 |
@@ -433,8 +436,10 @@ In the order in which they give the owner something.
 | M13-31 | #704 | console: the page shows such settings, with the address, before it uses them (split out of M13-28) | yes | M13-28 |
 | M13-32 | #705 | console: the contract of the requests as examples and a check, for M13-19 and M13-29 | - | M13-16 |
 | M13-17 | #630 | operations: the six tools that write at once, what a client may change, the bounds of drafts, the limits, the records | yes | M13-28, M13-15, M13-20 |
+| M13-34 | #739 | operations: large bodies take turns before they are parsed, so that the page goes on beside a client that floods | yes | M13-17 |
+| M13-35 | #738 | worker: the command `onboard disable`, which switches a source off without the console | yes | M13-17 |
 | M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17, M13-21, M13-32 |
-| M13-18 | #631 | operations: a person confirms or rejects; `set_up_source` with its four steps; what the page is given. Its work file holds the contract | yes | M13-29 |
+| M13-18 | #631 | operations: a person confirms or rejects; `set_up_source` with its four steps; what the page is given. Its work file holds the contract | yes | M13-29, M13-34, M13-35 |
 | M13-19 | #632 | console: the page lists the requests and shows what one asks for, built against the exact JSON in the work file of M13-18, as M13-9 was before its API. It sends no write | yes | M13-31, M13-32 |
 | M13-30 | #668 | console: a person enters the credentials of a request and confirms or rejects it | yes | M13-19 |
 | M13-25 | #642 | operations: what else a person confirms: `edit_source`, `remove_source`, `retire_collection`, `reinstate_collection`, `change_operator`, with what the page shows for them | yes | M13-18, M13-30, M13-20 |
@@ -459,9 +464,9 @@ What the owner has after which item:
 
 M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, each into two pull requests that can be read whole: M13-28 is the first part of M13-17 and M13-29 the first of M13-18. The page was split the same day with its work file: M13-19 shows and sends nothing but `GET`, M13-30 decides.
 
-- **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-29, M13-18, M13-25, M13-33; M12-84 shares this lane and can go between any two of them, M12-85 goes after M13-25. Beside them:
+- **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-34, M13-29, M13-18, M13-25, M13-33; M12-84 shares this lane and can go between any two of them after M13-34, M12-85 goes after M13-25. Beside them:
   - lane `console`: M13-32 now, M13-31 after M13-28, M13-19 after both, M13-30;
-  - lane `worker`: M13-21 now; lane `infra`: M13-22 after it, and after M12-83, which holds this lane first.
+  - lane `worker`: M13-21, and M13-35 before M13-18; lane `infra`: M13-22 after it, and after M12-83, which holds this lane first.
   - M13-24 at the end.
 - **What was moved for that:** the page's part of M13-28 is M13-31. M13-21 and M13-22 carry out what nobody can ask for yet, so they wait for no page and no tool; the tools stand together in M13-33. The contract's examples and check are M13-32, which M13-19 and M13-29 would both have written.
 - M13-17 can be built after M13-28 and merges only after M13-31: a test of it in Chrome is red until then. Otherwise a client's draft could be switched on by a page that does not say whose settings they are.

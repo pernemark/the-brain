@@ -115,8 +115,54 @@ which the sessions are being ended; and every request while the server is down, 
 `BRAIN_DATABASE_CONNECT_TIMEOUT`, the first ones after a stop too, and so can one that was begun shortly before the server
 was healthy. With `BRAIN_DATABASE_CONNECT_TIMEOUT` below the pause of 2 seconds a request can end before the next attempt. A
 request that waits at the moment in which an attempt is given up starts none of its own: if no other comes, it fails, and the
-next one is answered. A server that vanished without a goodbye (a cut network, a lost machine) is not seen by this look. No
-statement, read or job is repeated.
+next one is answered. A server that vanished without a goodbye (a cut network, a lost machine) is not seen by
+this look: such a connection ends within about a minute (next paragraph), and the statement that waits on it fails then. The
+look sees one that has ended like this while nobody used it. No statement and no read is repeated. The queue tries a job
+again after an attempt that failed, as after every failed attempt, as long as it has attempts left.
+
+**When the other end is gone without a goodbye** (M12-57): a cut network, a lost machine, a firewall that forgets a
+connection. The operating systems ask after two hours. The platform sets shorter times for every connection that it opens to
+PostgreSQL, the readiness check and the commands included, in `brain.core.db`; they are constants, not settings.
+
+| End | Set | Gives up |
+|---|---|---|
+| The platform's | `keepalives_idle=30`, `keepalives_interval=10`, `keepalives_count=3`, `tcp_user_timeout=60000` | after about a minute |
+| PostgreSQL's, asked for by each session through `options` | `tcp_keepalives_idle=30`, `tcp_keepalives_interval=10`, `tcp_keepalives_count=15`, `tcp_user_timeout=180000` | after about three minutes; then its transaction is rolled back and its locks are free |
+
+- The server gives up clearly later than the platform, so that in a cut which both see a lock is free only after the client of
+  its holder has given up. The holder learns of it when it uses the connection again ("Locks that guard a write outside
+  PostgreSQL"). When the path is back before the three minutes are over, the server's next probe ends the session, up to ten
+  seconds later.
+- **What follows** is an outage like any other: the statement fails, the pool replaces the connection, the job is tried again
+  or its lease ends. What waits for a lock of the lost session goes on when the server has given that session up: the next sync
+  of the same source, for example, which holds one of the worker's places for syncs until then.
+- **The price:** an end that takes no data for that time is given up too, although it still answers.
+- **Not covered:** a PostgreSQL that stands still while the kernel of its machine answers (a paused container, a frozen
+  process); and a session that is still at work on a statement when its client goes: the server looks at the connection when
+  that has ended. A connection over a Unix socket has none of this.
+- **A heartbeat** whose answer was lost keeps the row of its job until the server has given that session up. The worker's
+  runner that wants to record the end of this job waits for it, up to about three minutes.
+- **`PGOPTIONS`** of a deployment stays in force, and where it names one of the four values, its own wins. One that sets the
+  server's values below the platform's minute turns the order round: a lock is then free while its holder still believes in it.
+- **A pooler** between the platform and PostgreSQL is not supported: session locks need one session for each connection, and a
+  pooler can refuse `options`.
+
+A lock can be held by a session that nobody needs any more all the same, for a deployment's own values or in the three minutes.
+This shows the sessions that others wait for, and what waits:
+
+```sql
+SELECT DISTINCT holder.pid, holder.usename, holder.client_addr, holder.state,
+       date_trunc('second', now() - holder.state_change) AS since, left(waiter.query, 60) AS waits
+FROM pg_stat_activity AS waiter
+CROSS JOIN unnest(pg_blocking_pids(waiter.pid)) AS blocking (pid)
+JOIN pg_stat_activity AS holder ON holder.pid = blocking.pid
+WHERE holder.wait_event_type IS DISTINCT FROM 'Lock' ORDER BY since DESC;
+```
+
+`idle in transaction` alone is no sign of it: a sync is in that state while it asks its source. The session is one that nobody
+needs when no process of the platform runs at `client_addr` any more, or the one that runs there has been started since. Then
+`SELECT pg_terminate_backend(<pid>);` ends it, its transaction is rolled back and its locks are free at once. It takes the
+role of that session, a superuser or a member of `pg_signal_backend`. For a process that still lives this is an outage.
 
 Check `/readyz` against the Compose stack (the `brain` container needs the image from `docker compose build`; run migrations
 first only if you want tables, `/readyz` needs none):
@@ -926,6 +972,36 @@ not its snapshot (made before the indexer set it) is not searched until the next
 search that Zoekt could not finish in 10 s is an error of `search_code`, never a partial answer; the combined search then gives the
 documents alone and says that something may be missing (M08-23, "Search over HTTP").
 
+**The indexer's memory, disk and time (M08-30).** It builds one shard at a time, of 50 MB of text at most. For ordinary text the
+tool needs up to about 740 MiB, also for an archive of 1 GB; the container's limit is 1024 MiB. Text with very many different
+trigrams (large amounts in Chinese characters, for instance) can need more: that archive is not taken, and an operator can raise the
+memory limit of the indexer (`mem_limit` of `zoekt-indexer` in Compose, the limit of the container `indexer` of the deployment
+`zoekt` on Kubernetes) and wait for the source's next `code_index` job. The index takes about three times the text of the files, and
+once more for the repository at work. The tool has 1800 s for one archive. Waiting requests are done one after another, so a large
+one holds up those behind it, a
+`.delete` among them: it waits up to 1800 s for each archive ahead of it. While the tool works, the indexer shows that it is alive (`/tmp/indexer-alive`) every second. A tool that
+has not ended at its 1800 s gets SIGTERM, and SIGKILL a minute later.
+
+**A tool that cannot be killed** (it waits for a volume that hangs) is waited for, and from a minute after the 1800 s the signs
+stop: the indexer is then unhealthy, and no request behind that one is done. On Kubernetes the liveness probe ends the container.
+Compose restarts nothing by itself: `docker compose ps` shows `zoekt-indexer` as `unhealthy`. Look at the volumes of the index and
+the spool; once they answer, run `docker compose restart zoekt-indexer` if the indexer has not gone on by itself. In both cases
+`docker compose logs zoekt-indexer` (the log of the container `indexer`) then tells what became of the archive: `status=killed`
+means it was dropped because the indexer was killed at it without a stop. A restart and the probe send SIGTERM first, at which the
+indexer removes its mark, and the archive is then begun again.
+
+| `index_failed <request> status=` | What happened |
+|---|---|
+| `137` | The tool was killed, mostly for memory; also a tool that did not end within a minute after its 1800 s |
+| `143` | The tool passed its 1800 s (with the image's `timeout`) |
+| `killed` | The indexer itself was killed while it worked on this archive; on Kubernetes look for restarts with `OOMKilled` |
+| `mark` | The indexer could not write `<index>/.at-work`, so the tool was not started |
+| another number | The tool's own exit code |
+| `staging`, `publish` | The script could not make the staging directory, or put the new shards in place (no shard at all included) |
+| `remove` | The script could not delete the shards for a `.delete` |
+
+The request is gone in each case; the source's next `code_index` job or purge writes it again if it is still needed.
+
 Without `BRAIN_ZOEKT_URL` the combined search still covers every item, because every file is also in the document index, and it
 does not mark its answer as incomplete. What is lost is a way to match: literal matching inside code, matching lines and their line
 anchors.
@@ -1455,11 +1531,12 @@ uv run python -m brain.operations.operator_identity enable operator
 - Exit codes: 0 success, 2 usage, 3 refused (`not_listed`, `unknown`, `disabled`, `not_empty`), 1 anything else. `--json` prints one
   object. An unknown name is always refused, so a mistyped `disable` never looks like success.
 
-## Operator MCP server (M13-15)
+## Operator MCP server (M13-15, M13-17)
 
 The console's process ("Operator console" above) serves a second MCP server at `POST /mcp` on the operator listener, for a client that
 helps an operator. It is not the server of "MCP server": that one reads content for callers, this one shows the platform's sources and
-numbers. For now its tools only read. **It is off until a person gives it a token and makes its identity.** In the Compose stack: "On, off
+numbers, and changes some of it. **What nobody has confirmed yet, a client may change; what a person has confirmed, only a person
+changes.** **It is off until a person gives it a token and makes its identity.** In the Compose stack: "On, off
 and a new token in the Compose stack" below. In a cluster: [deploy/README.md](../deploy/README.md), "The operator MCP server". For a
 process that you start yourself:
 
@@ -1481,7 +1558,30 @@ uv run python -m brain.worker.console                                           
 | `get_operator` | `name` (required) | `GET /api/operator`: a service identity's state, how many principals and sources it holds, and whether it is listed |
 | `check_database_roles` | `prefix` (default `brain`) | `GET /api/database-roles`: what `database_roles check` finds; `apply` stays a command |
 | `list_stalls` | `source` (its id), `after` (a revision id), `limit` (1 to 500, default 100) | `GET /api/stalls`: the revisions set aside ("Extraction stalls") |
+| `check_source` | `name`, `connector_type`, `settings`; `schedule`, `reconcile_schedule` | `POST /api/sources/check`: what `add_source` would refuse, and what a person would have to look at. Stores nothing |
 
+These five change something, at once and without a person. Each is the console's own request ("Console writes") and gives its answer, but for
+`disable_source`, which answers with the source's `id`, `name` and `state` alone, also when its settings cannot be read:
+
+| Tool | Arguments | Does |
+|---|---|---|
+| `add_source` | as `check_source` | adds a source, switched off and `unconfirmed`. Its name has to show all of itself: no control or format character, nothing that shows nothing, only single blanks between words, Unicode NFC; else it is `invalid`, and for `check_source` too when no source has the name |
+| `edit_source` | `source`, `expected_digest`, `settings`, `schedule`, `reconcile_schedule`, all required, the schedules may be null | replaces the settings of a source that is `unconfirmed`, and the schedules of every source |
+| `disable_source` | `source` | switches a source off, whoever has confirmed it |
+| `sync_source` | `source` | queues a sync of a source that is on |
+| `unapprove_source` | `source` | takes the approval of its credentials away |
+
+- **What a client cannot do:** enter or approve a credential, test the connection, switch a source on, remove one. These requests are
+  `403` with its token. Nor can it change settings that a person has confirmed, also not after it has switched the source off or taken its
+  approval away: `needs_person`. A person changes them in the console.
+- **A source that a client added** is read by nobody until a person has confirmed its settings: "Settings that no person has confirmed" under
+  "Console writes". **Its name is taken for good,** also when you remove it, as every name is: a client can use names up that you wanted.
+- **Two bounds hold for what a client adds and changes,** in the database, so a restart does not reset them; the console has neither.
+  - `too_large`: its settings are over 64 KiB, as PostgreSQL writes them out. Add or change such a source in the console.
+    **Settings over 128 KiB as compact JSON are refused before anything looks at them,** so a client cannot change the schedules of such a
+    source either; the console can.
+  - `too_many_drafts`: 20 sources are `unconfirmed`. Look at them in the console, and confirm or remove them; each makes a place. When a
+    client fills the places again with sources that you do not want, lock it out (below) and look at what it was told.
 - **Connecting.** Streamable HTTP, `POST` only, JSON answers, no session: the protocol version `2026-07-28` and the older ones with a
   handshake (`2025-11-25`). The address is the console's, and the client sends one header:
 
@@ -1516,10 +1616,25 @@ uv run python -m brain.worker.console                                           
   `python -m brain.operations`, which has no such endpoint, or a proxy before it that does not pass `/mcp` on. `405`: another method than `POST`. `413`: a body over 320 KiB. `503`: the body did
   not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`, or 16 requests with the token are under way (from before the body to the end of the answer).
 - **Errors of a tool:** `unknown_tool`, `invalid` with the name of the argument, the console API's own `not_found`, `invalid`, `busy` and
-  `old_server` (as JSON, "Console API"), `rate_limited <seconds>` and `unavailable`. The limits are 120 calls a minute and 4 at once for all clients together. None of the limits counts the console's page or its API, so a person can
-  switch a source off while a client uses all of its own. The page also needs database connections: four calls can each hold one until
-  `BRAIN_OPERATOR_TIMEOUT_SECONDS`, and one of them, a `list_gaps` with a larger `timeout_seconds`, for up to 120 seconds, so keep
-  `BRAIN_DATABASE_POOL_MAX` over 4 (default 10).
+  `old_server` (as JSON, "Console API"; a tool that changes something has those of "Console writes" and the three above),
+  `rate_limited <seconds>` and `unavailable`. After `unavailable` from a tool that changes something nobody knows whether it was done.
+- **Limits,** for all clients together, counted in the console's process and begun anew with it: 120 calls a minute and 4 at once; of these 10 a
+  minute that change something, and 30 added sources an hour. **`disable_source` is held back by none of them.** It has places of its own: one
+  call for each source, two at once over all, and ten that wait. None of the limits counts the console's page or its API, so a person can
+  switch a source off while a client uses all of its own. The page also needs database connections: the call that works and two `disable_source` can
+  each hold one until `BRAIN_OPERATOR_TIMEOUT_SECONDS`, and a `list_gaps` beside them with a larger `timeout_seconds` for up to 120 seconds,
+  so keep `BRAIN_DATABASE_POOL_MAX` over 4 (default 10).
+- **One call works at a time,** in the order in which they came, and the next begins after a pause as long as the last one took, of at most a
+  second. So a client that calls the tools in a loop leaves most of the time to the person at the page. A call whose turn has not come within
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS` gets `rate_limited 1`, and nothing was done. `disable_source`, the list of the tools and the page have no
+  turn. `list_gaps` has one of its own beside that of the others, since it can read for up to 120 seconds: a second one waits for the first.
+  A call that waits keeps its place among the 4 at once, so four `list_gaps` refuse the other tools but `disable_source` meanwhile.
+  **What this does not hold back:** the body of every request, up to 320 KiB, is parsed before any limit sees the call, one that is refused
+  too. A client that sends large bodies on many connections without a pause can make a person wait several seconds for the page, also for
+  switching a source off. **If it takes long or ends with an error, look whether the
+  source is off. If it is not, empty the token file ("Off, at once" below) and switch it off again:** the token is looked at before a body is
+  read, so the page is free after a second or two. Disabling the identity refuses the client's calls, but does not free the page from large
+  bodies. There is no command that switches a source off.
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
   console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
   page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the
@@ -1528,15 +1643,25 @@ uv run python -m brain.worker.console                                           
   long `list_gaps`) and its database connection are free when the statement has ended there, usually at once. When the server does not
   answer the cancel request, the connection is closed after a few seconds. **Such a lost statement can go on until its time limit**, whatever closed the
   connection, a restart of PostgreSQL too. So it holds one of the 4 for that limit and 1 second more: 11 seconds by default, 121 for the longest
-  `list_gaps`. Four of them hold back every tool for that time (`rate_limited 1`). The console page goes on working.
+  `list_gaps`. Four of them hold back every tool but `disable_source` for that time (`rate_limited 1`); a lost `disable_source` takes one of its
+  own two places. The console page goes on working.
+- **A client that leaves while it changes something.** Cancelled before the commit, nothing is written; during the commit the change is there as a
+  whole or not at all. The server cannot say which, and never repeats it by itself; the call keeps its place in the limits in time. The record
+  `tool call` says `cancelled`. The console's record beside it is `console write` when the change is there. `console write not stored` with
+  `CancelledError`, or no such record, says nothing of it: look with `list_sources`, or in the console.
 - **A long `list_gaps` is one for both doors,** a lost one too: while a client has one, a person who asks the console's API for one gets `busy`.
+  A second one of a client waits for the turn of the first ("One call works at a time"), and gets `busy` when that one was lost or the page has one.
 - **A stop while PostgreSQL does not answer:** a call over `/mcp` that is under way can hold the end of the console for its whole 9 seconds. It then ends with
-  exit code 1 and `console_crashed` with `StopTimeout` in the log. The tools only read, so nothing is half done.
+  exit code 1 and `console_crashed` with `StopTimeout` in the log. A change that is cut there is stored as a whole or not at all, and nobody
+  knows which: look with `list_sources` or in the console.
 - In the older protocol version (`2025-11-25`) a call whose client has gone ends at its time limit, not at once.
 - **No name is checked.** The server does not look at the `Host` header; the token protects it. A proxy is the place to refuse a name.
 - **Locking the client out:** `uv run python -m brain.operations.operator_identity disable operator-mcp` refuses every tool call from the next
-  one on; emptying the file refuses everything. The console's identity is another one.
-- **Logs.** One record for each call, `tool call`, with the tool, the outcome and `channel` `mcp`; no argument, name or setting. A refused token or
+  one on; emptying the file refuses everything. A change that was let in before can still be stored for as long as
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS`. The console's identity is another one.
+- **Logs.** One record for each call, `tool call`, with the tool, the outcome, `channel` `mcp` and the id of the source when it is about one; no
+  argument, name or setting. The console's records of a change (`console write`, `console write refused`, `console write not stored`) say with
+  `channel` whether it came from the page (`console`) or from a client (`mcp`). A refused token or
   identity is `operator refused` with `door` `mcp` or `console`. **A proxy before it must not log bodies.**
 - **For a developer: every command, option, route and action has a line** in `src/brain/operations/operator_tools_policy.py`. A new one
   without a line, or a line for one that is gone, fails `tests/operations/test_operator_parity.py`. The line names the tool that does it or the
@@ -1593,7 +1718,11 @@ commands of the identity; on one that is not, they end with an error and change 
 
    The console and its token go on working in each case. An identity that was disabled stays so, also after an `up`, and the first command under
    "On" refuses it with exit 3: somebody locked it out. The way back is a command of its own. **If the token
-   leaked, write a new one first,** as under 4: `enable` lets in whoever has the one in the file.
+   leaked, write a new one first,** as under 4: `enable` lets in whoever has the one in the file. **And look through what he can have changed,**
+   in the console: the sources that nobody has confirmed, those that were switched off or lost their approval, and the schedules of all. The
+   server cannot tell what he did from what your own client did; the records with `channel` `mcp` have the time and the source. **Look only
+   `BRAIN_OPERATOR_TIMEOUT_SECONDS` (10 s by default) after the `disable`, or after a restart of the console:** a change that was let in
+   before it and waits for a lock is still stored.
 
    ```bash
    BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity enable operator-mcp
@@ -1606,7 +1735,7 @@ commands of the identity; on one that is not, they end with an error and change 
 `scripts/dev/smoke-operator-mcp.sh` runs these commands on the running stack, with synthetic data, and leaves the server off as it was. It
 refuses, and changes nothing, when somebody has switched it on.
 
-Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp.py` needs PostgreSQL.
+Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_draft_bounds.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp.py` needs PostgreSQL.
 `uv run pytest tests/operations/test_manifests_operator_mcp.py` needs nothing; it holds the commands above to those of the script.
 
 ## Console API (M13-5, M13-6)
@@ -1677,6 +1806,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `PUT /api/sources/{id}` | Replaces the settings and both schedules; the switch stays |
 | `PUT /api/sources/{id}/credentials/{field}` | Stores a credential that the settings name as `console:<field>` |
 | `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
+| `POST /api/sources/{id}/unapprove` | Takes that approval away, whatever the settings are now; the stored values stay; repeating is no error. The page has no button for it |
 | `POST /api/sources/{id}/test` | One dry run of the settings with the given `expected_digest`, else 409 `changed`; at most 135 seconds; one at a time in the process, another one is 503 |
 | `POST /api/sources/{id}/enable` | Switches on the settings with the given `expected_digest`, else 409 `changed`; repeating is no error |
 | `POST /api/sources/{id}/disable` | Switches off, whatever the settings are now; repeating is no error |
@@ -1686,13 +1816,14 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **Settings that no person has confirmed** (`unconfirmed`, M13-28) are those that a client wrote over MCP. The answers for one source have
   `review`: from where the platform will read, who will see it, and which other sources use the same credentials. An edit, a stored
   credential, an approval, a test and a switch-on by a person confirm the settings with the digest that was sent; switching off, a sync and
-  a removal do not. **No source has the mark before M13-17.** For a source with the mark these five requests also need
+  a removal do not. A schedule is nothing that is confirmed: a client can change that of every source.
+  For a source with the mark these five requests also need
   `"unconfirmed_shown": true`: who sends them has shown a person, for exactly this digest, that nobody has confirmed the settings. Without
   the key, or with false, the answer is 409 `changed`. So a page that was open over an update cannot confirm what it did not show. For
   every other source the key means nothing.
 - **After a 503 the outcome can be unknown.** Send the request again: a write that did happen is then refused as `changed` or
   `name_taken`, or repeating it is no error. `disable` and `DELETE` commit before their answer is read, so they hold although the
-  answer is a 503.
+  answer is a 503. So does `unapprove`.
 - **Time.** The body, the transactions of a request together, and each use of the credential directory have a limit of their own:
   `BRAIN_OPERATOR_TIMEOUT_SECONDS` for the first two, 5 seconds for the last. With the defaults the slowest write takes up to 40 seconds.
   The page waits 60 seconds for a write, 30 for a read and 150 for the connection test, so keep that setting at 15 or below.
@@ -1765,12 +1896,13 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **`bind`** takes the digest that `add`, `update` or `show` printed, so it binds only what you reviewed. A platform secret (the database
   password, a content store key, the embeddings credential and so on) is refused by name, in a definition too.
 - **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
-- **Settings that nobody has confirmed** (M13-28): those that a client wrote over MCP; no source has them before M13-17. For such a source
-  `show` also prints `unconfirmed: true`, the settings as one line of JSON, and `review`, one line of JSON for each entry: `addresses` (from
+- **Settings that nobody has confirmed** (M13-28): those that a client wrote over MCP. For such a source
+  `show` also prints `unconfirmed: true`, the settings and each of the two schedules as one line of JSON, and `review`, one line of JSON for each entry: `addresses` (from
   where the platform will read; `understood: false` comes first), `access` (who will see the content) and `credentials` (where each secret
   would go, and which other sources use it; `new` and `changed` need a closer look). Read them, then give the digest that `show` printed:
   `dry-run team-wiki --digest D`, `enable team-wiki --digest D`. Without `--digest` both are refused, and with another digest than that of
-  the settings of now too. The first command that goes through confirms the settings. For every other source `--digest` is optional.
+  the settings of now too. The first command that goes through confirms the settings. **The digest is of the settings alone:** a client can change
+  the schedules at any time, so look at them as well, but nothing holds them. For every other source `--digest` is optional.
 - **When a changed credential is used** (M12-66). A job reads the credentials of its source once, before it begins, and keeps them to its
   end. So does a dry run or a connection test.
   - A file that you replace is used by the next job. The settings are looked at again after the files were read, so a job never sends a
@@ -2197,6 +2329,8 @@ and every source is off until a person has looked at it. Whoever stops halfway h
 5. **Put right what `diff` shows.** Without the first file go by your own records, and **what you do not know stays off.**
    - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
      could use at once, and those that read content. No command lists them (`SELECT * FROM service_identities;` and the two other tables).
+     Look with `operator_identity show` at each name in `BRAIN_OPERATOR_IDENTITIES`: an older backup brings back one that was disabled since.
+     `operator-mcp` stays disabled in any case, and comes last.
      `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take those away again,
      and to switch such an identity on after that, there is only SQL.
    - **Then start the console.** For every source, in this order:
@@ -2410,11 +2544,17 @@ docker compose down -v                           # stop and delete the stack's d
   volume at `/data/spool`, each as a dot file renamed into place. `zoekt-indexer` runs `scripts/zoekt-indexer/indexer.sh /data/spool
   /data/index` in the pinned Zoekt image: every 2 s it deletes every entry that is a link, not a regular file or not a valid name,
   takes the newest request per name (on a tie a `.delete` beats a `.tar`), runs `zoekt-archive-index -incremental=false -disable_ctags
-  -name <name> -branch <snapshot> -commit <snapshot> -index /data/index/.staging <file>` (timeout 600 s, output discarded), renames
+  -parallelism 1 -shard_limit 50000000 -name <name> -branch <snapshot> -commit <snapshot> -index /data/index/.staging <file>` (timeout
+  1800 s, SIGKILL a minute later; output discarded), renames
   the new shards into `/data/index` and then deletes every other `<name>_v*` file there (M08-14); a `.delete` deletes every
   `<name>_v*` file. Then it deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
   with a validated name. When it starts, before the first pass, it removes `/data/index/.staging`, where an indexer that was killed
   at work leaves a half-made shard; it does so only when the index is a directory and no link, and exits 1 when it cannot (M12-78).
+  It touches `/tmp/indexer-alive`, which the healthcheck and the probes read, after every request and pass, and every second while the
+  tool works, up to a minute past its timeout. While the tool works `/data/index/.at-work` names its request: an indexer that starts, finds the spool in order and
+  finds there the name of an archive that still waits was killed at it, drops that one request (`status=killed`) and exits 1 if it
+  cannot remove the mark. At SIGTERM it ends the tool (with SIGKILL after five seconds), removes the mark and exits 143; the request stays. A path argument that ends
+  in `/`, `/.` or `/..` is a usage error, since a link behind such an ending would be followed (M08-30).
   Before every pass it checks the spool (a directory, not a link, writable, no sticky bit, nothing for
   others) and exits 1 otherwise. `spool-init` (one-shot, root with no capability) runs `indexer.sh --init /data/spool`: `chmod 2770`,
   then it requires owner 0, group 0, mode 2770, else exits 1, and neither the worker nor the indexer starts. The indexer runs as the
