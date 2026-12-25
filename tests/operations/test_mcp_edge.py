@@ -112,6 +112,24 @@ async def test_the_first_check_that_fails_answers(db_url: str) -> None:
         assert server.connections.borrows == 0
 
 
+async def test_a_foreign_host_opens_nothing_and_closes_nothing(
+    db_url: str, aconn: AConn, mode: str
+) -> None:
+    """The token and the refusal of any ``Origin`` protect."""
+    await identities(aconn)
+    foreign = ("Host", "synthetic-rebound.example")
+    body = json.dumps(message("tools/call", CALL, mode)).encode()
+    whole: list[Message] = [{"type": "http.request", "body": body}]
+    async with serving(db_url) as server:
+        plain = [*protocol_headers("tools/call", "list_sources", mode), foreign]
+        assert (await asked(server.app, "POST", plain, whole))[0] == 401
+        for own in ([], server.bearer()):
+            headers = [*plain, *own, ("Origin", "http://synthetic-rebound.example")]
+            assert (await asked(server.app, "POST", headers, whole))[0] == 403
+        assert (server.asked, server.connections.borrows) == ([], 0)
+        assert (await asked(server.app, "POST", [*plain, *server.bearer()], whole))[0] == 200
+
+
 @pytest.mark.parametrize("length", ["true", "false", None])
 async def test_the_bound_counts_the_bytes_and_not_the_header(
     db_url: str, length: str | None, mode: str
@@ -426,8 +444,8 @@ async def test_no_log_record_holds_what_a_client_sent_or_got(
         own = [("Authorization", f"Bearer {tokens[1]}"), ("User-Agent", f"{CANARY}agent")]
         caplog.clear()
 
-        async def call(name: str, arguments: Any) -> httpx.Response:
-            headers = [*protocol_headers("tools/call", name, mode), *own]
+        async def call(name: str, arguments: Any, *more: tuple[str, str]) -> httpx.Response:
+            headers = [*protocol_headers("tools/call", name, mode), *own, *more]
             body = message("tools/call", {"name": name, "arguments": arguments}, mode)
             return await http.post("/mcp", json=body, headers=headers)
 
@@ -445,6 +463,9 @@ async def test_no_log_record_holds_what_a_client_sent_or_got(
             headers = [("Authorization", f"Bearer {token}"), *protocol_headers("tools/list")]
             answer = await http.post("/mcp", content=CANARY.encode(), headers=headers)
             assert (answer.status_code, CANARY in answer.text) == (401, False)
+        assert "error" not in (await call("list_sources", {}, ("Host", f"{CANARY}host"))).json()
+        origin = ("Origin", f"http://{CANARY}origin")
+        assert (await call("list_sources", {}, origin)).status_code == 403
         method = protocol_headers(f"{CANARY}method", mode=mode)
         for body in (f'{{"{CANARY}broken', json.dumps([f"{CANARY}batch"])):
             answer = await http.post("/mcp", content=body.encode(), headers=[*method, *own])
