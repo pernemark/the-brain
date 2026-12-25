@@ -2305,7 +2305,7 @@ title = "ci: the images are downloaded first, with a bounded number of tries"
 key = "M12-90"
 issue = 720
 lane = "connector/web"
-depends = ["M12-77"]
+depends = ["M12-77", "M13-28"]
 security_critical = true
 title = "fix(connector/web): a long host name in a link does not hold up the worker"
 
