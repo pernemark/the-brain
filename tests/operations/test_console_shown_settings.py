@@ -274,6 +274,7 @@ async def test_without_exactly_a_digest_nothing_is_done(
         {"expected_digest": None},
         {"expected_digest": 7},
         {"expected_digest": [source["settings_digest"]]},
+        *({**seen(source), "unconfirmed_shown": wrong} for wrong in (None, 0, 1, "true", [])),
     ):
         assert await bench.refused("POST", path, body) == (422, "invalid", None), body
     for text in ("", source["settings_digest"].upper(), source["settings_digest"] + " "):

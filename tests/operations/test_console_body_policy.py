@@ -33,6 +33,8 @@ GOOD: dict[str, dict[str, Any]] = {
     rules.DISABLE: {},
     rules.SYNC: {},
 }
+# The five requests by which the mark of settings that nobody has confirmed goes (M13-31).
+SHOWS = (rules.EDIT, rules.CREDENTIAL, rules.APPROVE, rules.TEST, rules.ENABLE)
 
 
 def refused(action: str, raw: bytes) -> Refused:
@@ -46,6 +48,8 @@ def refused(action: str, raw: bytes) -> Refused:
 @pytest.mark.parametrize("action", GOOD)
 def test_the_contracts_body_is_accepted(action: str) -> None:
     found = rules.parse(action, json.dumps(GOOD[action]).encode())
+    if action in SHOWS:
+        assert found.pop(rules.SHOWN) is False  # left out, as by an older page
     if action == rules.CREDENTIAL:
         value = found.pop("value")
         assert type(value) is Secret
@@ -53,6 +57,19 @@ def test_the_contracts_body_is_accepted(action: str) -> None:
         assert found == {"expected_digest": "d"}
     else:
         assert found == GOOD[action]
+
+
+@pytest.mark.parametrize("action", [*GOOD, rules.CHECK, rules.REMOVE])
+def test_whether_it_was_shown_is_true_false_or_left_out(action: str) -> None:
+    good = GOOD.get(action, GOOD[rules.ADD] if action == rules.CHECK else {})
+    for value in (True, False):
+        raw = json.dumps({**good, rules.SHOWN: value}).encode()
+        if action in SHOWS:
+            assert rules.parse(action, raw)[rules.SHOWN] is value
+        else:
+            assert refused(action, raw).field is None
+    for wrong in (None, 0, 1, "true", [], {}):
+        assert refused(action, json.dumps({**good, rules.SHOWN: wrong}).encode()).field is None
 
 
 @pytest.mark.parametrize("action", GOOD)
