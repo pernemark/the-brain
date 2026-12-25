@@ -159,14 +159,26 @@ def test_the_costly_shapes_at_the_bound(name: str) -> None:
 # --- the cost (criterion 2) ---
 
 
+def seconds(call: Callable[[], object]) -> float:
+    """The CPU seconds of this thread."""
+    before = time.thread_time()
+    call()
+    return time.thread_time() - before
+
+
 def cost(call: Callable[[], object], repeats: int = 7) -> float:
-    """The median of the CPU seconds of this thread."""
-    found = []
-    for _ in range(repeats):
-        before = time.thread_time()
-        call()
-        found.append(time.thread_time() - before)
-    return statistics.median(found)
+    return statistics.median(seconds(call) for _ in range(repeats))
+
+
+def in_turns(
+    one: Callable[[], object], other: Callable[[], object], turns: int = 7
+) -> tuple[float, float]:
+    """The cost of ``one``, and how often that of ``other`` goes into it: the median of the pairs.
+
+    For a limit near the real ratio. A shared machine is slow for several calls on end, and that can
+    be all those of one side when one side is measured after the other."""
+    pairs = [(seconds(one), seconds(other)) for _ in range(turns)]
+    return statistics.median(a for a, _ in pairs), statistics.median(a / b for a, b in pairs)
 
 
 def prepared(patterns: Iterable[str]) -> Patterns:
@@ -179,9 +191,12 @@ def test_one_address_costs_the_same_whatever_the_rules_are() -> None:
     dearest = cost(lambda: best(LAST_OF_THE_TABLE, LONG), 3)
     for name, shape in SHAPES.items():
         whole, half = prepared(filled(shape)), prepared(filled(shape, BOUND // 2))
-        at_bound = cost(lambda whole=whole: whole.longest(LONG))  # type: ignore[misc]
+        at_bound, growth = in_turns(
+            lambda whole=whole: whole.longest(LONG),  # type: ignore[misc]
+            lambda half=half: half.longest(LONG),  # type: ignore[misc]
+        )
         assert at_bound <= dearest / 5, name
-        assert at_bound <= 3 * cost(lambda half=half: half.longest(LONG)), name  # type: ignore[misc]
+        assert growth <= 3, name
 
 
 def _nested(number: int) -> str:
