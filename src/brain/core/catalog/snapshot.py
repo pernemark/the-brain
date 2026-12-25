@@ -56,6 +56,8 @@ from uuid import UUID
 
 import psycopg
 
+from brain.core.catalog import pieces
+
 _STATE = (
     "SELECT a.id, a.external_id, a.deleted_at, a.current_revision_id, a.path, "
     "(SELECT count(*) FROM asset_changes c WHERE c.asset_id = a.id), "
@@ -106,11 +108,12 @@ class AssetState:
 
 
 def _state(row: tuple[Any, ...]) -> AssetState:
+    # The driver's UUIDs are exactly ``UUID`` and are used as they are (M12-70).
     return AssetState(
-        UUID(str(row[0])),
+        row[0],
         row[1],
         row[2],
-        None if row[3] is None else UUID(str(row[3])),
+        row[3],
         int(row[5]),
         row[6],
         row[7],
@@ -118,8 +121,13 @@ def _state(row: tuple[Any, ...]) -> AssetState:
         row[4],
         row[9],
         row[10],
-        None if row[11] is None else UUID(str(row[11])),
+        row[11],
     )
+
+
+def _by_external_id(row: tuple[Any, ...]) -> tuple[str, AssetState]:
+    state = _state(row)
+    return state.external_id, state
 
 
 async def key_logged(
@@ -138,11 +146,11 @@ async def key_logged(
 async def source_state(
     conn: psycopg.AsyncConnection[Any], source_id: UUID
 ) -> dict[str, AssetState]:
-    """Every live asset of the source by external id, read in one statement."""
+    """Every live asset of the source by external id, read in one statement and built in pieces."""
     cursor = await conn.execute(
         _STATE + " WHERE a.source_id = %s AND a.deleted_at IS NULL", (source_id,)
     )
-    return {state.external_id: state for state in map(_state, await cursor.fetchall())}
+    return await pieces.mapped(cursor, _by_external_id)
 
 
 async def seen_to(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> SeenTo:

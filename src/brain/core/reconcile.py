@@ -57,6 +57,7 @@ Like the sync, it never touches its own ``jobs`` row (see ``brain.core.ingest``)
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Sequence
 from datetime import datetime
@@ -69,7 +70,7 @@ from brain.core.engine_env import Env, job_source
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 from brain.core.known_binding import BoundConnector
-from brain.core.reconcile_order_calc import in_order
+from brain.core.reconcile_order_calc import in_order, listed_names, unlisted
 from brain.core.reconcile_read import Reader, refused_unit
 from brain.core.reconcile_write import Unit, Writer, write_unit
 
@@ -160,7 +161,9 @@ async def _run(
     discovery = checked.discovery
     await _collections(env, w, discovery)
     size = env.settings.sync_batch_size
-    order = in_order(discovery.items, before, read_before, job_created_at)
+    # A long listing is ordered, and compared with the snapshot, off the event loop (M12-70): the
+    # functions are pure and nothing else changes what they are given.
+    order = await asyncio.to_thread(in_order, discovery.items, before, read_before, job_created_at)
     reader = Reader(env, w, totals, connector, source, before, order.covered_from)
     for start in range(0, len(order.items), size):
         units = await reader.read(order.items[start : start + size], start)
@@ -177,9 +180,8 @@ async def _run(
             len(checked.refused_items) + len(checked.refused_collections),
             checked.refused_fields(),
         )
-    names = {item.ref.external_id for item in order.items}
-    names.update(entry.external_id for entry in refused if entry.external_id is not None)
-    missing = sorted(ext for ext in before if ext not in names)
+    names = await asyncio.to_thread(listed_names, order.items, refused)
+    missing = await asyncio.to_thread(unlisted, before, names)
     for gone in _slices(missing, size):
         await _write(env, w, totals, [Unit(ext, before[ext], delete=True) for ext in gone])
     if (failure := reader.failure) is not None:  # after every write that needs no read
