@@ -142,8 +142,9 @@ async def test_the_sdks_client_operates(
                 )
             )["source"]
             assert (edited["settings"], edited["unconfirmed"]) == ({"n": 1}, True)
-            for tool in ("disable_source", "unapprove_source"):
-                assert json.loads(await call(tool, source=drafted["id"]))["source"] == edited
+            short = {key: edited[key] for key in ("id", "name", "state")}
+            for tool, wanted in (("disable_source", short), ("unapprove_source", edited)):
+                assert json.loads(await call(tool, source=drafted["id"]))["source"] == wanted
             refused = await mcp.call_tool("sync_source", {"source": drafted["id"]})
             (content,) = refused.content
             assert content.type == "text"
