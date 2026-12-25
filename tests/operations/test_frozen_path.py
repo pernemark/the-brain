@@ -70,17 +70,20 @@ async def behind(url: str, base: Path) -> AsyncIterator[Behind]:
 
 
 async def _one(
-    url: str, base: Path, method: str, path: str, freeze_at: bytes
+    alone: asyncio.Lock, url: str, base: Path, method: str, path: str, freeze_at: bytes
 ) -> tuple[int, bool, int, int]:
     """The status during the freeze, whether it came in time, the connections still out, and the
-    status of the same request once the path is back."""
+    status of the same request once the path is back. The two requests that have to succeed run
+    ``alone``: all cases at once can need more than their second on a busy machine."""
     async with behind(url, base) as app:
-        assert (await app.ask(method, path)).status_code == 200
+        async with alone:
+            assert (await app.ask(method, path)).status_code == 200
         app.proxy.freeze_at(freeze_at)
         status, seconds = await timed(app.proxy, app.ask(method, path), LIMIT)
         held = app.factory.open
         app.proxy.thaw()
-        return status, seconds < LIMIT, held, (await app.ask(method, path)).status_code
+        async with alone:
+            return status, seconds < LIMIT, held, (await app.ask(method, path)).status_code
 
 
 async def test_a_scrape_a_read_and_a_write_end_within_their_budget(
@@ -101,8 +104,9 @@ async def test_a_scrape_a_read_and_a_write_end_within_their_budget(
         "the roles": ("GET", ROUTES["check_database_roles"], b"pg_roles"),
         "stalls": ("GET", ROUTES["list_stalls"], b"extraction_stalls"),
     }
+    alone = asyncio.Lock()
     found = await asyncio.gather(
-        *(_one(db_url, tmp_path / str(n), *case) for n, case in enumerate(cases.values()))
+        *(_one(alone, db_url, tmp_path / str(n), *case) for n, case in enumerate(cases.values()))
     )
     assert dict(zip(cases, found, strict=True)) == dict.fromkeys(cases, (503, True, 0, 200))
 
