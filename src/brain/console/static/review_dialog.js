@@ -1,9 +1,10 @@
 // The dialog before a person's act on settings that nobody has confirmed (`docs/work/M13-28.md`
 // decision 5). Nothing of the act is sent before the person has gone on in it.
 
+import { scheduleParts } from "./client_text.js";
 import { closeDialog, showDialog } from "./confirm_dialog.js";
 import { button, identify, make, within } from "./dom.js";
-import { schedule, typeLabel } from "./format.js";
+import { typeLabel } from "./format.js";
 import { holdToConfirm } from "./motion.js";
 import { accessPart, boxed, credentialsPart, needsHold, placesPart, problemsOf, settingsPart }
   from "./review_box.js";
@@ -16,19 +17,13 @@ export const ACTS = Object.freeze({
   enable: "switch on", test: "test", save: "save", approve: "save, and approve the credential",
 });
 
-function when(expression) {
-  if (expression === null || expression === undefined) return ["no schedule"];
-  const words = schedule(expression);
-  return [boxed(expression), words.startsWith("cron ") ? "" : ` ${words}`];
-}
-
 function facts(source) {
   const list = make("dl", "facts");
   for (const [name, value] of [
     ["Name", [boxed(source.name)]],
     ["Type", [typeLabel(source.connector_type)]],
-    ["Sync schedule", when(source.schedule)],
-    ["Reconcile schedule", when(source.reconcile_schedule)],
+    ["Sync schedule", scheduleParts(source.schedule)],
+    ["Reconcile schedule", scheduleParts(source.reconcile_schedule)],
   ]) within(list, make("dt", "", name), within(make("dd"), ...value));
   return list;
 }
