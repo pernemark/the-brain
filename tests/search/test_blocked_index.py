@@ -2,7 +2,8 @@
 on indexes of the test's own, never on the cluster. Synthetic data only.
 
 OpenSearch takes this block off again by itself while its disk has room, at a time of its own. So
-each attempt looks afterwards whether the block is still there, and is made again if not.
+each attempt looks afterwards whether the block is still there, and is made again if not. An attempt
+that then went through can have replaced the index or deleted another, so each one prepares anew.
 """
 
 from __future__ import annotations
@@ -31,19 +32,26 @@ Step = Callable[[], Awaitable[object]]
 
 async def set_block(world: World, index: str, on: bool) -> None:
     answer = await world.call("PUT", f"/{index}/_settings", {BLOCK: True if on else None})
-    assert answer.status_code == 200, answer.text
+    # An attempt that the block did not stop can have deleted the index: nothing to take off then.
+    assert answer.status_code == 200 or (not on and answer.status_code == 404), answer.text
 
 
 async def is_blocked(world: World, index: str) -> bool:
+    """Whether the block is still on ``index``; an index that is gone has none."""
     answer = await world.call("GET", f"/{index}/_settings?flat_settings=true")
+    if answer.status_code == 404:
+        return False
     assert answer.status_code == 200, answer.text
     return bool(answer.json()[index]["settings"].get(BLOCK) == "true")
 
 
-async def while_blocked(world: World, index: str, prepare: Step, attempt: Step) -> object:
-    """The class of the error that ends ``attempt`` while ``index`` is blocked."""
+async def while_blocked(
+    world: World, prepare: Callable[[], Awaitable[str]], attempt: Step
+) -> tuple[str, object]:
+    """The index that was blocked, which ``prepare`` names, and the class of the error that ended
+    ``attempt`` meanwhile."""
     for _ in range(3):
-        await prepare()
+        index = await prepare()
         await set_block(world, index, True)
         ended: object = None
         try:
@@ -55,7 +63,7 @@ async def while_blocked(world: World, index: str, prepare: Step, attempt: Step) 
         finally:
             await set_block(world, index, False)
         if held:
-            return ended
+            return index, ended
     pytest.fail("the node took the block off during every attempt")
 
 
@@ -73,7 +81,7 @@ async def test_a_job_is_blocked_and_then_does_its_work(world: World, what: str) 
     await world.run(source)
     made: list[tuple[UUID, str]] = []
 
-    async def prepare() -> None:
+    async def prepare() -> str:
         name = uuid4().hex
         asset = await world.add(source, name, lines("other words"))
         if what != "write":
@@ -83,9 +91,9 @@ async def test_a_job_is_blocked_and_then_does_its_work(world: World, what: str) 
         if what == "removal":
             await world.delete(source, name)
         made.append((asset, name))
+        return await world.index()
 
-    index = await world.index()
-    ended = await while_blocked(world, index, prepare, lambda: world.run(source))
+    _, ended = await while_blocked(world, prepare, lambda: world.run(source))
     assert ended is IndexBlocked
 
     await world.run(source)
@@ -108,15 +116,11 @@ async def filled(world: World) -> UUID:
     return source
 
 
-async def nothing() -> None:
-    pass
-
-
 async def test_a_switch_is_blocked_and_the_next_rebuild_does_it(world: World) -> None:
     await filled(world)
-    old, documents = await world.index(), await world.documents()
+    documents = await world.documents()
 
-    ended = await while_blocked(world, old, nothing, lambda: r.rebuild(world))
+    old, ended = await while_blocked(world, world.index, lambda: r.rebuild(world))
 
     assert ended is IndexBlocked
     assert await world.indexes() == [old]
@@ -132,9 +136,10 @@ async def test_the_deletion_beside_a_blocked_live_index(world: World) -> None:
     left = f"{mapping.index_name(world.alias, None)}-g20000101000000000000"
     deleted: list[int] = []
 
-    async def leave() -> None:
+    async def leave() -> str:
         if left not in await world.indexes():
             await q.create(world, left)
+        return live
 
     async def purge() -> None:
         client = OpenSearchClient(world.settings)
@@ -144,7 +149,7 @@ async def test_the_deletion_beside_a_blocked_live_index(world: World) -> None:
         finally:
             await client.aclose()
 
-    assert await while_blocked(world, live, leave, purge) is IndexBlocked
+    assert await while_blocked(world, leave, purge) == (live, IndexBlocked)
     assert await world.indexes() == sorted([left, live])
     await purge()
     assert deleted[-1] == 1
