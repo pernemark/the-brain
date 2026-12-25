@@ -21,7 +21,7 @@ from brain.extraction import parts_calc, parts_job, parts_store
 from brain.extraction.anchors import PageAnchor
 from brain.extraction.document import Document, Element
 from brain.extraction.document_codec import encode
-from brain.extraction.excerpt_calc import Excerpt
+from brain.extraction.excerpt_calc import Excerpt, NoExcerpt
 from brain.extraction.result import ExtractionResult
 from tests.core.conftest import S3Env, s3_env
 from tests.extraction.job_support import PLAIN, Adapter, CountingStore, World, selection
@@ -219,6 +219,26 @@ async def test_ten_minutes_are_the_time_of_a_run(
     each[0] = 599.0 / 4
     await make(real, source)
     assert await done() == 3  # 599 had passed when the second was begun
+
+
+async def test_a_deleted_item_gets_none(real: World, small: None) -> None:
+    source = await real.source()
+    made = await stored(real, pages("alpha"), source=source)
+    await real.execute("UPDATE assets SET deleted_at = now() WHERE id = %s", made.asset)
+    await make(real, source)
+    assert await held(real, made) == []  # its text is not copied again
+
+
+async def test_a_text_part_of_another_length_than_the_size_is_lost(
+    real: World, small: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await real.source()
+    made = await stored(real, pages("x" * 30), source=source)
+    await make(real, source)
+    # The size changed without a new format: the offsets of the parts no longer hold.
+    for size in (6, 10):
+        monkeypatch.setattr(parts_calc, "TEXT_PART_CHARS", size)
+        assert await read(real, made.record) == NoExcerpt("result_lost")
 
 
 # --- cut short and at once ------------------------------------------------------------------------
