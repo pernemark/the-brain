@@ -230,21 +230,26 @@ jobs:
         if: always()
         run: docker compose --profile tools down -v
 
-  # The shard matrix, read from the one shard map (scripts/dev/ci-shards.toml). Plain Python, no
-  # dependencies.
+  # The two shard matrices, read from the one shard map (scripts/dev/ci-shards.toml): the shards
+  # with services, and the jobs without (M12-83). Plain Python, no dependencies.
   plan:
     name: plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      plain: ${{ steps.matrix.outputs.plain }}
     steps:
       - uses: actions/checkout@v4
-      - name: Shard matrix from scripts/dev/ci-shards.toml
+      - name: Shard matrices from scripts/dev/ci-shards.toml
         id: matrix
         run: |
           set -euo pipefail
-          echo "matrix=$(python3 scripts/dev/ci_shards.py matrix)" >>"$GITHUB_OUTPUT"
+          # Not inside `echo`: an error of the script would be lost there and the step stay green.
+          matrix="$(python3 scripts/dev/ci_shards.py matrix)"
+          plain="$(python3 scripts/dev/ci_shards.py plain)"
+          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
+          echo "plain=$plain" >>"$GITHUB_OUTPUT"
 
   # Lint, types, the agent framework tests, the dependency audit and the shard coverage check. No
   # service containers.
@@ -280,7 +285,7 @@ jobs:
       - name: Dependency audit
         run: uv run python scripts/dev/audit.py
 
-  # One job per shard of the matrix, each on its own runner with its own service containers and
+  # One job per shard with services, each on its own runner with its own service containers and
   # stand-ins. The job names are `tests-<slug>`; none is named `ci`.
   tests:
     name: ${{ matrix.name }}
@@ -381,13 +386,46 @@ jobs:
         if: always() && steps.checkout.outcome == 'success'
         run: scripts/dev/test-services.sh down "ci${GITHUB_RUN_ID}-${{ matrix.slug }}"
 
+  # The jobs without service containers and stand-ins (M12-83): one for each `job` name of the
+  # map. `ci_shards.py run` starts the job's shards side by side, each a pytest process of its own,
+  # waits for every one and ends red when one did or a test was skipped. No BRAIN_TEST_* variable is
+  # set here: a test that needs a service fails (`CI=true`) and belongs in a shard with services.
+  # The job names are `tests-<job>`; none is named `ci`.
+  plain:
+    name: ${{ matrix.name }}
+    needs: plan
+    runs-on: ubuntu-latest
+    # As the shards with services: far over what a job takes. One shard that hangs does not hide
+    # the output of the others, which is printed as each ends.
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.plain) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: python -m pip install "uv==0.11.32"
+      - name: Sync locked dependencies
+        run: uv sync --locked
+      - name: Pytest, the shards of the job side by side
+        run: uv run python scripts/dev/ci_shards.py run ${{ matrix.job }} --junit-dir "$RUNNER_TEMP/junit"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-${{ matrix.job }}
+          path: ${{ runner.temp }}/junit/junit-*.xml
+          retention-days: 14
+
   # The gate: the one check named `ci` that branch protection and the merge gate read. It runs even
   # when a needed job failed, was cancelled or was skipped, and is green only if every one of them
   # succeeded (a skipped `ci` would pass for a required check).
   ci:
     name: ci
     if: always()
-    needs: [plan, static, tests, compose-smoke]
+    needs: [plan, static, tests, plain, compose-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -397,4 +435,4 @@ jobs:
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$NEEDS" | jq -e 'length == 4 and all(.[]; .result == "success")' >/dev/null
+          echo "$NEEDS" | jq -e 'length == 5 and all(.[]; .result == "success")' >/dev/null
