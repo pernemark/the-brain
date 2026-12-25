@@ -113,7 +113,8 @@ async def test_each_fact_is_what_it_is_as_text(aconn: AConn) -> None:
         *(0, source, "fake", True, False, True, "known", [TEAM], True, 1),
         *(EPOCH_SECOND, EPOCH_SECOND),
     )
-    assert found["a microsecond"].latest == EPOCH_SECOND + Decimal("0.000001")
+    a_microsecond = EPOCH_SECOND + Decimal("0.000001")
+    assert found["a microsecond"][-2:] == (a_microsecond, a_microsecond)
     assert found["infinity"].earliest == Decimal("Infinity")
     assert found["minus infinity"].latest == Decimal("-Infinity")
     assert found["principals outside ASCII"].principals == list(ODD)
