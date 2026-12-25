@@ -788,12 +788,13 @@ everything again. A disabled source is compared after it is enabled again. If yo
 older release and then forward again, run `rebuild_index rebuild`: the older worker writes without a version and leaves the mark of an
 entry that was compared, so what it left wrong is not compared again.
 
-**After a restore.** Run `rebuild_index rebuild` whenever the database was restored from a backup, or failed over to a replica that
-lagged behind, before you trust a search. Its
-sequence and its entries are then behind the index. A write over a newer document fails with `IndexOvertaken`; but where the entry
+**After a restore of the database** the index is always built again ("After a restore", step 6). The sequence and the entries of the
+older database are behind the index. A write over a newer document fails with `IndexOvertaken`; but where the entry
 equals the older catalog nothing is written, no error comes, and the newer document stays, with text that the restored catalog does not
 have. `check` can say `ok` then. Do not restore the index from a snapshot of its own: withdrawn text would be back in it while the
-entries say that all is right. Build it again with `rebuild`; a new index has no versions to be behind of.
+entries say that all is right. Build it again with `rebuild`; a new index has no versions to be behind of. The code index needs no
+command: what Zoekt serves counts only for the snapshot that the database names, and the next `code_index` job of each source, which
+follows its sync, replaces what differs.
 
 ### Reindexing one source (M12-4)
 
@@ -1932,6 +1933,83 @@ uv run python -m brain.core.content_check [--json]
 - **Exit codes.** 0 done; 1 the store or the database failed, or (`content_check: LimitReached`) the bucket or the ledger changed
   during the run so that more would be deleted or adopted than the counting pass allows: what was done until then stays, and a new
   run starts over; 2 usage or settings; 3 refused.
+
+## After a restore
+
+For a database restored from a backup, and for a failover to a replica that lagged behind. **Everything that people decided since then is
+lost:** settings of sources and what they exclude, sources switched off or removed, approvals taken back, retired collections, service
+identities switched off or cut. Nothing reports that, and a reconcile does not mend it: it reads by the old settings. So readers stay out
+and every source is off until a person has looked at it. Whoever stops halfway has shown nothing.
+
+1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the schedules; no purge, `content_check`
+   or `rebuild_index`. Before a restore wait until the process of every worker has **ended**: a reconcile that goes on over it can show
+   a deleted item again. After a failover end them at once (a second signal, or a kill).
+2. **If the old database still answers, keep what people decided,** to compare with. The file holds addresses, names
+   and principals and should hold no credential; keep it as safely as a backup. `$DATABASE` is the address of the database, for example
+   `postgresql://OWNER@HOST/brain`. This and all SQL below run as the **owner of the tables**: the roles of the processes may not read it
+   all.
+
+   ```bash
+   umask 077; set -o pipefail
+   pg_dump --data-only -t sources -t source_secret_bindings -t collections -t service_identities \
+     -t service_identity_principals -t service_identity_sources "$DATABASE" \
+     | grep -Ev '^\\(un)?restrict ' | sort > decisions-before.txt
+   ```
+
+   Go on only when it ended without an error and the file is not empty: step 3 can overwrite the database that it came from.
+3. **Restore the database and the directory of entered credentials together** ("Entered source credentials"). Then, after a failover too:
+   - `python -m brain.core.migrate upgrade`, then, if you use the roles, `python -m brain.operations.database_roles apply` and
+     `check` ("Database roles"). A copy of the whole server (a volume, a base backup, a replica) also has the logins and passwords of its
+     day, and perhaps its `pg_hba.conf`: set the passwords again and look at the logins.
+   - If the bucket is older or newer than the database: `python -m brain.core.content_check --dry-run` ("Checking the bucket").
+   - The command of step 2 again, into `decisions-after.txt`; `diff` shows what was lost. The names of the columns are in the `COPY` lines
+     of the file. A source that differs in `updated_at` alone needs nothing.
+4. **Switch every source off,** before any process starts: `UPDATE sources SET enabled = false, updated_at = now();`. No reader
+   sees an item of a source that is off, and the worker does not read it. The same for `operator-mcp`, if there is one:
+   `operator_identity disable operator-mcp`.
+5. **Put right what `diff` shows.** Without the first file go by your own records, and **what you do not know stays off.**
+   - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
+     could use at once, and those that read content. No command lists them (`SELECT * FROM service_identities;` and the two other tables).
+     `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take those away again,
+     and to switch such an identity on after that, there is only SQL.
+   - **Then start the console.** For every source, in this order:
+     - whether it was removed: remove it again, and nothing else is to be done for it;
+     - the settings: scope, exclude rules, what counts as public, addresses. **No connection test and no `dry-run` before they are right:**
+       both send the credential, also for a source that is off;
+     - the credential: put it in again if you changed the settings, or have no file to compare with. That holds for one that was entered
+       in the console and for a file in `BRAIN_SECRETS_DIR`: the older one would go to the newer address;
+     - the approval: `onboard unbind` if it was taken back, or approve again if you changed the settings;
+     - the retired collections: `retire retire`;
+     - when all of it is right, switch the source on.
+   - `operator-mcp` last.
+6. **`rebuild_index rebuild`,** with the worker still stopped ("Rebuilding the document index").
+7. **Note the time (`SELECT now();`), then start the worker.** A source is ready when **both** hold:
+   - a reconcile of it began after that time and succeeded (its runs in the console);
+   - this, with the time that you noted, does not name it any more:
+
+   ```sql
+   SELECT s.name, count(*) FROM sources s JOIN assets a ON a.source_id = s.id
+     JOIN permission_evidence e ON e.id = a.current_evidence_id LEFT JOIN collections c ON c.id = a.collection_id
+     WHERE s.enabled AND a.deleted_at IS NULL AND c.retired_at IS NULL AND e.status = 'known' AND e.read_at < 'TIME'
+     GROUP BY s.name;
+   ```
+
+   The first alone is not enough: a reconcile out of the backup that is taken up again looks like a new one, and at a rate limit it ends
+   well without reading everything again. The SQL counts the items that would be shown by rights that were read before. The SQL alone
+   is not enough either: a source without such an item in the backup is never named, and what is new comes with its first reconcile.
+
+   **Switch off again every source that does not get ready.** One without a `reconcile_schedule` never does unless you give it one. When
+   all are ready, look at `retire list` again: a collection that was first seen and retired since the backup is back only now, and
+   `retire retire` takes it. If one that you know was retired is not there, a pass can have missed it: keep its source off.
+8. **Start the API and the MCP server,** and the schedules.
+
+**Later:** a source that you switch on, or a collection that you reinstate, is shown by the rights of the backup until its next reconcile
+has ended. So do it as in step 7, `retire list` included, with the API and the MCP server stopped. They can run when the permission
+freshness window (`BRAIN_PERMISSION_FRESHNESS_SECONDS`, a day by default, or that of its type) has passed since the backup and no
+collection of the source was retired since.
+
+**Not about access:** what was purged since is back, and its retention begins anew. Sources added since are gone, but not their entered
+credentials: replace those at their source. Commands in place of `pg_dump` and SQL are planned as M12-84 and M12-85.
 
 ## Finding gaps
 
