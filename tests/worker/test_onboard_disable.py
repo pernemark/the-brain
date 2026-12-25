@@ -487,6 +487,14 @@ def test_one_that_ends_sooner_does_not_say_that_it_waits(station: Station) -> No
     assert (code, out.count("changed: true"), WAITING in err) == (0, 1, False)
 
 
+def test_no_other_command_says_that_a_source_is_not_off_yet(station: Station) -> None:
+    """A dry run may take minutes and stops nothing. Without any wait ``disable`` does say it."""
+    station.add()
+    for command, said in (("show", 0), ("disable", 1)):
+        found = station.run(*PATIENT, "0", command, "wiki")
+        assert (found.returncode, found.stderr.count(WAITING)) == (0, said), command
+
+
 def test_an_interrupt_while_it_waits(station: Station) -> None:
     source_id = station.add()
     rows = station.rows()
