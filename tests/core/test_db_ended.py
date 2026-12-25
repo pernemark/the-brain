@@ -20,6 +20,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 from psycopg_pool import PoolTimeout
+from psycopg_pool.base import AttemptWithBackoff
 
 from brain.config import Settings
 from brain.core import db
@@ -93,7 +94,9 @@ def observe(url: str, query: str, *params: object) -> Any:
 
 
 def end_sessions(url: str) -> int:
-    """End every session of the platform on this database."""
+    """End every session of the platform on this database; how many there were. That can be more
+    than the pool has: the tests share the database, and a session that its client closed a moment
+    ago can still be there. So a caller asks for at least its own, and waits for their sockets."""
     return int(
         observe(
             url,
@@ -140,7 +143,7 @@ async def whole(used: Database, size: int) -> None:
 async def ended_pool(used: Database, url: str, size: int) -> list[Conn]:
     """All ``size`` connections of the pool used, then ended, and the sockets show it."""
     conns = await all_at_once(used, size)
-    assert end_sessions(url) == size
+    assert end_sessions(url) >= size
     await seen(conns)
     return conns
 
@@ -184,7 +187,7 @@ async def test_a_server_that_is_down_is_a_pool_timeout(
     async with database(migrated_database_url, tmp_path, 10, timeout=1.0) as used:
         conns = await all_at_once(used, 10)
         with refuse_new_connections(used):
-            assert end_sessions(migrated_database_url) == 10
+            assert end_sessions(migrated_database_url) >= 10
             await seen(conns)
             if not ended:  # they are met and thrown away by a first block
                 with pytest.raises(PoolTimeout):
@@ -230,7 +233,7 @@ async def test_all_tries_have_one_time_out_together(
             started = time.monotonic()
             waiter = asyncio.create_task(block(used))
             await until(lambda: asked)
-            assert end_sessions(migrated_database_url) == 1
+            assert end_sessions(migrated_database_url) >= 1
             await seen(held_by)
             await asyncio.sleep(held)  # the time that the time-out goes on in
             leave.set()
@@ -252,7 +255,7 @@ async def test_a_session_ended_inside_a_block_is_its_error_and_the_next_block_su
         async def run() -> None:
             async with used.connection() as conn:
                 await conn.execute("SELECT 1")
-                assert end_sessions(migrated_database_url) == 1
+                assert end_sessions(migrated_database_url) >= 1
                 await seen([conn])
                 await conn.execute("SELECT 1")
 
@@ -333,7 +336,7 @@ async def test_half_a_goodbye_is_enough(migrated_database_url: str, tmp_path: Pa
     async with behind(NoEnd, migrated_database_url, tmp_path) as (_, used):
         (old,) = await all_at_once(used, 1)
         pid = old.info.backend_pid
-        assert end_sessions(migrated_database_url) == 1
+        assert end_sessions(migrated_database_url) >= 1
         await seen([old], MESSAGE)
         assert not shows(old, END)
         assert await block(used) != pid
@@ -386,6 +389,90 @@ async def test_when_every_look_finds_something_the_block_runs_after_max_size(
             assert conn not in looked
         assert len(looked) == 3
         assert all(thrown.closed for thrown in looked)
+
+
+async def test_a_connection_closed_in_the_pool_is_not_handed_out(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    async with database(migrated_database_url, tmp_path, 1) as used:
+        (old,) = await all_at_once(used, 1)
+        await old.close()
+        await block(used)
+        await whole(used, 1)
+
+
+# --- criterion 9: the pause between two attempts to connect ----------------------------------
+
+
+class Attempts:
+    """Counts the pool's attempts to connect, and how many run at the same time."""
+
+    def __init__(self, used: Database) -> None:
+        self.started = self.running = self.most_at_once = 0
+        counts = self
+
+        class Counted(psycopg.AsyncConnection[Any]):
+            @classmethod
+            async def connect(cls, *args: Any, **kwargs: Any) -> Any:
+                counts.started += 1
+                counts.running += 1
+                counts.most_at_once = max(counts.most_at_once, counts.running)
+                try:
+                    return await super().connect(*args, **kwargs)
+                finally:
+                    counts.running -= 1
+
+        used._pool.connection_class = Counted
+
+
+def test_one_connection_is_tried_four_times_and_then_given_up() -> None:
+    """With the pool's constant, by psycopg's own rule for the pauses, on a clock of the test."""
+    attempt = AttemptWithBackoff(timeout=db.RECONNECT_SECONDS)
+    now, tried = 0.0, 1
+    while not attempt.time_to_give_up(now):
+        attempt.update_delay(now)
+        now += attempt.delay
+        tried += 1
+    assert tried == 4
+
+
+async def test_the_pool_has_the_pause_of_the_database(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    async with database(migrated_database_url, tmp_path, 1) as used:
+        assert used._pool.reconnect_timeout == db.RECONNECT_SECONDS == 5.0
+
+
+async def test_places_are_given_up_and_one_attempt_at_a_time_begins_again(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    async with database(migrated_database_url, tmp_path, 10, timeout=5.0) as used:
+        assert isinstance(used._pool.kwargs, dict)
+        port = used._pool.kwargs["port"]
+        conns = await all_at_once(used, 10)
+        attempts = Attempts(used)
+        with refuse_new_connections(used):
+            assert end_sessions(migrated_database_url) >= 10
+            await seen(conns)
+            with pytest.raises(PoolTimeout):
+                await block(used)
+            await until(lambda: used._pool.get_stats()["pool_size"] == 0)
+            assert attempts.started >= 10
+
+            attempts.most_at_once = 0
+            failed = await asyncio.gather(*(block(used) for _ in range(20)), return_exceptions=True)
+            assert all(isinstance(error, PoolTimeout) for error in failed), failed
+            assert attempts.most_at_once == 1
+
+            await until(lambda: used._pool.get_stats()["pool_size"] == 0)
+            tried = attempts.started
+            await asyncio.sleep(2.5)  # longer than any pause; a slow machine tries no more
+            assert attempts.started == tried  # nobody asks, nothing is tried
+            # No attempt is under way and no place is held: none that was refused can still
+            # give up its place after the next block has begun to wait.
+            assert (attempts.running, used._pool.get_stats()["pool_size"]) == (0, 0)
+            used._pool.kwargs["port"] = port
+            await block(used)
 
 
 # --- criterion 6: a cancellation at each step -----------------------------------------------

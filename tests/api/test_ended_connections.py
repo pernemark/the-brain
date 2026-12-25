@@ -43,7 +43,9 @@ async def _end_every_session(reads: Reads, url: str) -> None:
             "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity"
             " WHERE datname = current_database() AND application_name = 'brain'"
         )
-        assert await cursor.fetchone() == (POOL,)
+        counted = await cursor.fetchone()  # can count one its client has just closed
+        assert counted is not None
+        assert counted[0] >= POOL
     waiting = select.poll()
     for found in sockets:
         waiting.register(found, select.POLLRDHUP)

@@ -36,6 +36,10 @@ DATABASE_SECRET = "database_password"
 CHECK_TIMEOUT_SECONDS = 3.0
 RETURN_TIMEOUT_SECONDS = 5.0
 """How long ``close`` waits for connections on their way back: what the pool gives its workers."""
+RECONNECT_SECONDS = 5.0
+"""How long the pool goes on replacing one connection. Its pauses double, and while every place is
+taken by such attempts a request starts none of its own. After this the place is given up, and the
+next request begins at once, so the pause while somebody asks stays about two seconds (M12-86)."""
 
 
 class DatabaseUnavailable(Exception):
@@ -74,6 +78,7 @@ class Database:
             min_size=settings.database_pool_min,
             max_size=settings.database_pool_max,
             timeout=settings.database_connect_timeout,
+            reconnect_timeout=RECONNECT_SECONDS,
             open=False,
         )
         self._returning: set[asyncio.Task[None]] = set()
