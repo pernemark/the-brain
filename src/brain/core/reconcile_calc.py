@@ -75,6 +75,12 @@ def unconfirmed(state: AssetState | None, item: DiscoveredItem) -> bool:
     return state.revision_status == "fetched" and state.coverage in (STALE, COVERAGE_FAILED)
 
 
+def needs_fetch(state: AssetState | None, item: DiscoveredItem) -> bool:
+    """Whether the item is fetched. Its permissions are then read by themselves, after its content
+    (``docs/work/M12-72.md`` decision 7)."""
+    return unconfirmed(state, item) or (item.status == "available" and needs_ingest(state, item))
+
+
 def kind_for(state: AssetState | None) -> str:
     """``added`` creates or restores; ``changed`` updates a live asset."""
     return ADDED if state is None or not state.live else CHANGED
