@@ -5,6 +5,10 @@ Usage (from the repository root):
   uv run python scripts/dev/ci_shards.py check [--map PATH]
       collect the tests of every shard and of the whole suite and fail unless each test is in
       exactly one shard, no shard is empty and no shard holds a test the whole suite lacks.
+  uv run python scripts/dev/ci_shards.py times DIRECTORY
+      judge the map by the JUnit files of several runs, unpacked as
+      DIRECTORY/<run>/junit-<slug>.xml: per shard the median, lowest and highest sum of its test
+      times, and the median of each slow file.
   scripts/dev/ci-shards.toml is the map; its header says how to add a directory and rebalance.
 """
 
@@ -13,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import statistics
 import subprocess
 import sys
 import tomllib
@@ -27,6 +32,11 @@ SLUG = re.compile(r"^[a-z0-9]{1,6}$")
 PATH = re.compile(r"^tests(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*(::[A-Za-z_][A-Za-z0-9_]*)*$")
 
 PYTEST: list[str] = ["uv", "run", "pytest"]
+# 530 seconds of tests are a median job of 11 minutes (M12-82): a shard whose median is over it, by
+# MIN_RUNS runs or more, is a reason to change the map. One slow job is not.
+LIMIT_S = 530
+MIN_RUNS = 8
+SLOW_FILE_S = 60
 
 Collector = Callable[[Sequence[str]], list[str]]
 
@@ -126,11 +136,84 @@ def problems(shards: list[dict[str, str]], collect: Collector, limit: int = 10) 
     return found
 
 
+def test_file(classname: str) -> str:
+    """The test file of a JUnit `classname`: a dotted module, with the class for a test in one."""
+    parts = classname.split(".")
+    last = max((i for i, part in enumerate(parts) if part.startswith("test_")), default=None)
+    if last is None:
+        raise ValueError(f"no test module in {classname!r}")
+    return "/".join(parts[: last + 1]) + ".py"
+
+
+def read_times(directory: Path) -> dict[str, dict[str, dict[str, float]]]:
+    """Test seconds by shard, run and file, from `<directory>/<run>/junit-<slug>.xml`; ValueError
+    if there is no such file or one cannot be read."""
+    # Imported here, not at the head: the job `plan` runs `matrix` with a python3 without packages.
+    from defusedxml import ElementTree
+
+    out: dict[str, dict[str, dict[str, float]]] = {}
+    for path in sorted(directory.glob("*/junit-*.xml")):
+        slug, run = path.stem.removeprefix("junit-"), path.parent.name
+        files = out.setdefault(slug, {}).setdefault(run, {})
+        try:
+            for case in ElementTree.parse(path).iter("testcase"):
+                name = test_file(case.attrib["classname"])
+                files[name] = files.get(name, 0.0) + float(case.attrib["time"])
+        # SyntaxError: not XML. ValueError: entities refused by defusedxml, or a bad value.
+        except (OSError, SyntaxError, ValueError, KeyError) as exc:
+            reason = " ".join(f"{type(exc).__name__}: {exc}".split())
+            raise ValueError(f"cannot read {path}: {reason}") from exc
+    if not out:
+        raise ValueError(f"no <run>/junit-<slug>.xml under {directory}")
+    return out
+
+
+def report(times: dict[str, dict[str, dict[str, float]]]) -> list[str]:
+    """One line per shard, then one per file of it whose median is over SLOW_FILE_S. A file's median
+    is over the runs of the shard that hold it."""
+    lines: list[str] = []
+    all_runs = {run for runs in times.values() for run in runs}
+    if len(all_runs) < MIN_RUNS:
+        few = f"only {len(all_runs)} run(s): fewer than {MIN_RUNS}, too few to judge the map"
+        lines.append(few)
+    for slug, runs in sorted(times.items()):
+        sums = [sum(files.values()) for files in runs.values()]
+        median = statistics.median(sums)
+        line = (
+            f"{slug}: runs {len(sums)}, median {median:.1f} s, lowest {min(sums):.1f} s, "
+            f"highest {max(sums):.1f} s"
+        )
+        if median > LIMIT_S:
+            line += f"  OVER {LIMIT_S} s"
+        if len(sums) < MIN_RUNS:
+            line += f"  (fewer than {MIN_RUNS} runs)"
+        lines.append(line)
+        per_file: dict[str, list[float]] = {}
+        for files in runs.values():
+            for name, seconds in files.items():
+                per_file.setdefault(name, []).append(seconds)
+        slow = {name: statistics.median(values) for name, values in per_file.items()}
+        for name, seconds in sorted(slow.items(), key=lambda item: (-item[1], item[0])):
+            if seconds > SLOW_FILE_S:
+                lines.append(f"  {name}: median {seconds:.1f} s")
+    return lines
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0] if __doc__ else None)
-    parser.add_argument("command", choices=("matrix", "check"))
+    parser.add_argument("command", choices=("matrix", "check", "times"))
+    parser.add_argument("directory", type=Path, nargs="?", help="the JUnit files, for `times`")
     parser.add_argument("--map", type=Path, default=DEFAULT_MAP)
     args = parser.parse_args(argv)
+    if (args.directory is None) == (args.command == "times"):
+        parser.error("`times`, and only it, takes a directory")
+    if args.command == "times":
+        try:
+            print("\n".join(report(read_times(args.directory))))
+        except ValueError as exc:
+            print(f"ci-shards: {exc}", file=sys.stderr)
+            return 1
+        return 0
     try:
         shards = load_map(args.map)
     except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:

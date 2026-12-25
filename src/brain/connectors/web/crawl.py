@@ -7,8 +7,9 @@ frontier's admission never meets an unknown origin. ``Pass.step`` pops one URL, 
 ``page_read.read_page`` (one request at a time, in pop order: decision 1), classifies it, follows
 the links of an HTML item without ``nofollow`` and reports the outcome; ``None`` once the frontier
 is empty. A redirect makes the requested URL an alias and offers the final URL, which is read when
-it is popped. Duplicate content is decided by first observation in the pass (decision 5), and the
-links of equal content are followed once.
+it is popped; one to a spelling of the page's own address offers nothing. Duplicate content is
+decided by first observation in the pass (decision 5), and the links of equal content are followed
+once.
 
 A source at the bound takes in no new page (``room``; M12-68): the outcome of one that is left out
 is ``silent``, and all else about the pass is as without the bound. So what a step follows and
@@ -208,6 +209,9 @@ class Pass:
         return outcome
 
     async def _redirected(self, url: WebUrl, final: WebUrl | None) -> None:
+        if final is not None and final.text == url.text:  # it has nothing to offer (M12-59)
+            await self.room.moved(url.text, None, waits=False)
+            return
         reason = "out_of_scope" if final is None else await self._offer(final, 0, requested=url)
         if reason in _SCOPE_REASONS:
             self._counts["redirect_out_of_scope"] += 1

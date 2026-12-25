@@ -8,40 +8,54 @@
 # characters only. A shard may take most of a directory and leave a file to another shard with
 # `ignore` (a file) or `deselect` (a test, `file::test`); what is left out then needs a shard of its
 # own, or the check fails.
-# Rebalance: `slug` is at most 6 characters (it names the stand-in project, `ci<run id>-<slug>`);
-# download the JUnit artifacts `junit-<slug>` of a run (each job uploads one) or run
-# `uv run pytest --durations=0` and move whole files between shards so that no shard job takes more
-# than 12 minutes (`timeout-minutes` in .github/workflows/ci.yml is 25). A shard job adds about 100
-# to 170 s of set-up to its test time, and runners vary by up to a factor of two.
-# Seconds of test time per shard under this map (M12-65): the sum, over the shard's files, of each
-# file's median in six runs after #652 on 2026-12-24 (51668841595, 51669339763, 51670493771,
-# 51671921645, 51673154725 and 51673314652). The fullest shards: `ghcyc` (about 525), `github` and
-# `search` (520); `extr`, `oper`, `rest` and `core` hold 475 to 495, the others 400 to 460, `memmix`
-# about 375 and `memurl` 565. A job adds about 130 s of set-up, and one job took up to 1.4 times the
-# median of its shard on a slow runner. Single parts that cannot be split: the other tests of
-# connectors/web/test_pass_memory.py (440 to 690 s) and its mixed worst case (270 to 475 s),
-# connectors/github/test_shared_evidence.py (245 to 290), extraction/test_docling_extractor.py (140
-# to 175) and extraction/test_adapter_runtime.py (135 to 175).
+# `slug` is at most 6 characters (it names the stand-in project, `ci<run id>-<slug>`).
+#
+# How the map is judged (M12-82): by medians, never by one job. A runner is up to twice as slow as
+# another and a run has seventeen shards, so one of them nearly always meets a slow one: a single
+# job over 12 minutes is no finding. Fetch the JUnit files of eight runs or more, one directory per
+# run, and judge them:
+#   gh run download <run id> --pattern 'junit-*' --dir <tmp>/<run id>
+#   mv <tmp>/<run id>/*/junit-*.xml <tmp>/<run id>/
+#   uv run python scripts/dev/ci_shards.py times <tmp>
+# It prints each shard's median, lowest and highest sum of test seconds and marks a median over
+# 530 s (a median job of 11 minutes): with eight runs or more, that is a reason to move whole files
+# between shards. A job adds about 130 s of set-up to its test time.
+#
+# Seconds of test time per shard under this map (M12-82), the sum over the shard's files of each
+# file's median in 23 runs of `ci` after #661
+# (51683475404 to 51714329939): memmix 375, memurl 341, ghcyc 461, ghmore 461,
+# github 399, conn 406, search 418, srcs 456, extr 403, core 411, office 454, page 416, oper 404,
+# purge 462, rest 398, ghwork 448, misc 461.
+# The room meant: a shard that names directories takes new files and held at most 430 s; one that
+# names files (`ghcyc`, `ghmore`, `office`, `purge`, `srcs`, `ghwork`, `misc`) at most 470 s; the two
+# memory shards at most 430 s. Seventeen shards are the most one run can start at once (20 jobs for
+# the account): when the map is full again, make the slowest files cheaper
+# (connectors/github/test_shared_evidence.py, extraction/test_docling_extractor.py,
+# extraction/test_adapter_runtime.py, operations/test_purge_races.py).
+# One start of OpenSearch failed once (run 51673882928, `tests-conn`: "Could not find or load main
+# class Cannot" after a warning that `java.io.tmpdir` does not exist). The cause is not known; the
+# job was started again. If it comes again, it is an item of its own.
+#
 # Tests that must not share one pytest process: tests/api before tests/search/leak turns three
 # cases of leak/test_matrix.py red, so tests/search/leak stays out of the shard with tests/api.
 #
 # Run one shard locally with the BRAIN_TEST_* services up (docs/developer-commands.md):
 #   uv run pytest <paths> <--ignore=...>
 
-# One slow file is split by test: the mixed worst case (about 270 to 475 s) runs alone. It and
-# `memurl` measure memory, so no other test joins them.
+# One slow file is split by test in two halves of about equal time (M12-82): the two cases of the
+# view of many pages run alone in `memurl`, every other test of the file, and any new one, in
+# `memmix`. They measure memory, so no test of another file joins them.
 [[shard]]
 slug = "memmix"
-paths = ["tests/connectors/web/test_pass_memory.py::test_the_mixed_worst_case"]
+paths = ["tests/connectors/web/test_pass_memory.py"]
+deselect = ["tests/connectors/web/test_pass_memory.py::test_a_view_of_many_pages"]
 
-# The other tests of that file (about 440 to 690 s).
 [[shard]]
 slug = "memurl"
-paths = ["tests/connectors/web/test_pass_memory.py"]
-deselect = ["tests/connectors/web/test_pass_memory.py::test_the_mixed_worst_case"]
+paths = ["tests/connectors/web/test_pass_memory.py::test_a_view_of_many_pages"]
 
-# Seven of GitHub's cycle test files, test_denied_repository.py, another file of GitHub and a search
-# file that is not a cycle test, listed one by one (about 525 s).
+# Seven of GitHub's cycle test files, test_denied_repository.py and a search file that is not a
+# cycle test, listed one by one.
 [[shard]]
 slug = "ghcyc"
 paths = [
@@ -53,12 +67,11 @@ paths = [
   "tests/connectors/github/test_denied_cycles.py",
   "tests/connectors/github/test_inventory_cycles.py",
   "tests/connectors/github/test_denied_repository.py",
-  "tests/connectors/github/test_rate_limited.py",
   "tests/search/test_code_index_repair.py",
 ]
 
-# Two slow GitHub files, two others of GitHub, one of relationships and two search files, listed one
-# by one (about 455 s).
+# Two slow GitHub files, two others of GitHub, one of relationships, two search files and one of
+# Jira, listed one by one.
 [[shard]]
 slug = "ghmore"
 paths = [
@@ -70,10 +83,12 @@ paths = [
   # Moved by the runs of `main` after #652 (M12-65, amendment point 6).
   "tests/search/test_code_search_hidden_content.py",
   "tests/search/test_combined_evidence.py",
+  # From `oper` (M12-82): that shard takes new files and needed the room.
+  "tests/connectors/jira/test_engine.py",
 ]
 
-# The rest of the GitHub connector and most of the worker, whose tests start real processes (about
-# 520 s). A new file of the connector or the worker lands here.
+# The rest of the GitHub connector and most of the worker, whose tests start real processes. A new
+# file of the connector or the worker lands here.
 [[shard]]
 slug = "github"
 paths = [
@@ -95,10 +110,14 @@ ignore = [
   "tests/connectors/github/test_kept_evidence.py",
   "tests/connectors/github/test_rate_limited.py",
   "tests/connectors/github/test_kept_inventory.py",
+  # Three files that `ghwork` runs (M12-82).
+  "tests/connectors/github/test_rate_budget.py",
+  "tests/connectors/github/test_engine.py",
+  "tests/connectors/github/test_request_costs.py",
 ]
 
-# The other connectors without the web memory tests, five SMB files and four other files that `page`,
-# `oper` or `purge` run (about 400 s).
+# The other connectors without the web memory tests and the files that other shards run. A new file
+# of these connectors lands here.
 [[shard]]
 slug = "conn"
 paths = [
@@ -115,18 +134,20 @@ ignore = [
   "tests/connectors/web/test_pass_memory.py",
   # An SMB file that `srcs` runs (M08-8).
   "tests/connectors/files/test_smb_group_races.py",
-  # Two files that `page` runs and one that `purge` runs (M12-65).
+  # One file that `purge` runs (M12-65) and two that `misc` runs (M12-82).
   "tests/connectors/files/test_smb_changes.py",
   "tests/connectors/jira/test_kit.py",
   "tests/connectors/web/test_scheduled_sync.py",
-  # Three files that `oper` runs (M12-65).
+  # One file each that `ghmore` and `purge` run and one that `misc` runs (M12-82).
   "tests/connectors/jira/test_engine.py",
   "tests/connectors/files/test_smb_limits.py",
   "tests/connectors/files/test_cost.py",
+  # An SMB file that `misc` runs (M12-82).
+  "tests/connectors/files/test_smb_read_races.py",
 ]
 
-# Search, without what `rest`, `ghcyc`, `ghmore`, `extr`, `office`, `core` and `srcs` run. A new
-# file lands here (about 520 s).
+# Search, without what `rest`, `ghcyc`, `ghmore`, `extr`, `office`, `srcs`, `ghwork` and `misc` run.
+# A new file lands here.
 [[shard]]
 slug = "search"
 paths = ["tests/search"]
@@ -141,10 +162,13 @@ ignore = [
   "tests/search/sources",
   "tests/search/test_opensearch_roles.py",
   "tests/search/test_combined_without_code.py",
+  # Two files that `misc` runs (M12-82).
+  "tests/search/test_code_search_selection.py",
+  "tests/search/test_late_writes.py",
 ]
 
 # The search over every source type (M08-8), an SMB file of `conn`, the MCP server (M10-7), the leak
-# suite of the read API (M10-6) and the check of the database roles (M12-36), about 445 s. The rigs
+# suite of the read API (M10-6) and the check of the database roles (M12-36). The rigs
 # of the first replace process-wide seams: only files that register no fake under a real connector
 # type may join it. The leak suite registers none. It imports the world of tests/search/leak but not
 # its tests, and sets the level of every logger itself, so the order against tests/api or
@@ -160,9 +184,9 @@ paths = [
 ]
 ignore = ["tests/mcp/leak"]  # `page` runs it (M10-8)
 
-# Extraction without the files of `office`, the core's Git tests and six other of its files, and
-# three search files (about 495 s). Both lists name files of tests/core one by one: a new file there
-# lands in `core`, and a new extraction file here.
+# Extraction without the files of `office`, the core's Git tests and four other of its files, and
+# two search files. The lists name files of tests/core one by one: a new file there lands in `core`,
+# and a new extraction file here.
 [[shard]]
 slug = "extr"
 paths = [
@@ -183,9 +207,6 @@ paths = [
   "tests/core/test_git_unrelated.py",
   "tests/core/test_git_url_policy.py",
   "tests/core/test_coverage_property.py",
-  "tests/core/test_job_query_plans.py",
-  "tests/core/test_reconcile_limited.py",
-  "tests/search/test_code_index_groups.py",
   "tests/search/test_code_search.py",
   "tests/core/test_removed_title.py",
   "tests/core/test_reconcile_unconfirmed.py",
@@ -202,16 +223,11 @@ ignore = [
   "tests/extraction/test_adapter_runtime.py",
 ]
 
-# The rest of the core, a file of the database roles, one of the gap report and a search file (about
-# 475 s). A new file of the core lands here.
+# The rest of the core. A new file of the core lands here.
 [[shard]]
 slug = "core"
 paths = [
   "tests/core",
-  "tests/operations/test_role_minimum.py",
-  "tests/operations/test_gap_permissions.py",
-  # Moved by the runs of `main` after #652 (M12-65, amendment point 6).
-  "tests/search/test_combined_without_code.py",
 ]
 ignore = [
   "tests/core/test_git_api.py",
@@ -240,10 +256,13 @@ ignore = [
   "tests/core/test_removed_title.py",
   "tests/core/test_reconcile_unconfirmed.py",
   "tests/core/test_retired_hold.py",
+  # Three files that `misc` runs (M12-82).
+  "tests/core/test_db_give_back.py",
+  "tests/core/test_ingest_limited.py",
+  "tests/core/test_content_delete_requests.py",
 ]
 
-# The Docling files, the adapter runtime, three SMB files, two search files and a worker file that
-# starts real processes, listed one by one (about 460 s).
+# The Docling files, the adapter runtime, three SMB files and a search file, listed one by one.
 [[shard]]
 slug = "office"
 paths = [
@@ -258,35 +277,30 @@ paths = [
   "tests/extraction/test_adapter_runtime.py",
   "tests/connectors/files/test_smb_group_same.py",
   # Moved by the runs of `main` after #652 (M12-65, amendment point 6).
-  "tests/worker/test_console_end.py",
   "tests/search/test_combined_search.py",
 ]
 
-# The console page tests, which drive a browser, relationships but one file, the leak suite of the
-# MCP server (M10-8, about 2 minutes) and two files of `conn`, about 450 s.
+# The console page tests, which drive a browser, relationships but one file and the leak suite of
+# the MCP server (M10-8) but one file. A new file of these lands here.
 [[shard]]
 slug = "page"
 paths = [
   "tests/relationships",
   "tests/console",
   "tests/mcp/leak",
-  # Two files of `conn` (M12-65).
-  "tests/connectors/files/test_smb_changes.py",
-  "tests/connectors/jira/test_kit.py",
 ]
-ignore = ["tests/relationships/test_infer_pipeline.py"]  # `ghmore` runs it (M12-65)
+ignore = [
+  "tests/relationships/test_infer_pipeline.py",  # `ghmore` runs it (M12-65)
+  "tests/mcp/leak/test_same_rules.py",  # `misc` runs it (M12-82)
+]
 
 # The operator operations without the purge files, two files of the database roles and one of the gap
-# report, and three files of `conn` (about 490 s). A new file of operations lands here.
+# report. A new file of operations lands here.
 [[shard]]
 slug = "oper"
 paths = [
   "tests/operations",
   "tests/api/test_read_end_to_end.py",
-  # Three files of `conn` (M12-65).
-  "tests/connectors/jira/test_engine.py",
-  "tests/connectors/files/test_smb_limits.py",
-  "tests/connectors/files/test_cost.py",
 ]
 ignore = [
   "tests/operations/test_database_roles_check.py",
@@ -301,9 +315,9 @@ ignore = [
   "tests/operations/test_purge_stopped.py",
 ]
 
-# The purge of operations and of the core's content, the bucket check and a file of `conn` (about
-# 460 s): a shard of its own (M12-65 decision 3). A new purge file lands in `oper` or `core` until it
-# is named here.
+# The purge of operations and of the core's content, the bucket check and two files of `conn`: a
+# shard of its own (M12-65 decision 3). A new purge file lands in `oper` or `core` until it is named
+# here.
 [[shard]]
 slug = "purge"
 paths = [
@@ -321,9 +335,11 @@ paths = [
   "tests/core/test_content_purge.py",
   # Moved by the runs of `main` after #652 (M12-65, amendment point 6).
   "tests/connectors/web/test_scheduled_sync.py",
+  # From `oper` (M12-82): that shard takes new files and needed the room.
+  "tests/connectors/files/test_cost.py",
 ]
 
-# Everything else and one search file (about 485 s). tests/search/leak must not join tests/api in one
+# Everything else and one search file. tests/search/leak must not join tests/api in one
 # pytest process.
 [[shard]]
 slug = "rest"
@@ -340,4 +356,44 @@ paths = [
 ignore = [
   "tests/api/leak",
   "tests/api/test_read_end_to_end.py",
+  "tests/references/test_linear.py",  # `misc` runs it (M12-82)
+]
+
+# The two shards below name every file (M12-82): nothing lands in them unless it is named. They took
+# whole files from the shards that do take new files, so that those have room again.
+
+# Three files of the GitHub connector and one of its cycle shard, the console's end that starts real
+# processes, a code index file and two files of the core.
+[[shard]]
+slug = "ghwork"
+paths = [
+  "tests/connectors/github/test_rate_budget.py",  # from `github`
+  "tests/connectors/github/test_engine.py",  # from `github`
+  "tests/connectors/github/test_request_costs.py",  # from `github`
+  "tests/connectors/github/test_rate_limited.py",  # from `ghcyc`
+  "tests/worker/test_console_end.py",  # from `office`
+  "tests/search/test_code_index_groups.py",  # from `extr`
+  "tests/core/test_job_query_plans.py",  # from `extr`
+  "tests/core/test_reconcile_limited.py",  # from `extr`
+]
+
+# Single files of the core, the database roles, the gap report, search, the connectors, references
+# and the MCP leak suite.
+[[shard]]
+slug = "misc"
+paths = [
+  "tests/core/test_db_give_back.py",  # from `core`, as the five below it
+  "tests/core/test_ingest_limited.py",
+  "tests/core/test_content_delete_requests.py",
+  "tests/operations/test_gap_permissions.py",
+  "tests/operations/test_role_minimum.py",
+  "tests/search/test_combined_without_code.py",
+  "tests/search/test_code_search_selection.py",  # from `search`, as the one below it
+  "tests/search/test_late_writes.py",
+  "tests/mcp/leak/test_same_rules.py",  # from `page`, as the two below it
+  "tests/connectors/files/test_smb_changes.py",
+  "tests/connectors/jira/test_kit.py",
+  "tests/connectors/files/test_smb_read_races.py",  # from `conn`
+  "tests/connectors/files/test_smb_limits.py",  # from `oper`
+  "tests/references/test_linear.py",  # from `rest`
 ]

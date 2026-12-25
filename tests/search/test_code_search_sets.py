@@ -109,7 +109,7 @@ class Reads:
             text = sql.decode() if isinstance(sql, bytes) else str(sql)
             if "code_index_files" in text and "array_agg" in text:
                 self.whole += 1
-            elif "code_index_files" in text:
+            elif "code_index_files" in text and "LATERAL" not in text:  # not the first files
                 self.paths.append(len(params[3]))
                 self.rows.append(cursor.rowcount)
             return cursor
