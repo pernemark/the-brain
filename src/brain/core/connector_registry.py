@@ -34,6 +34,7 @@ a ``BaseException`` that is not an ``Exception`` is decided by
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import TypeVar, cast
 
 from brain.core import connector_evidence_check, connector_rebuild, guard_exceptions
@@ -123,7 +124,8 @@ def checked_namespaces(namespaces: object) -> frozenset[str]:
 
 
 class CheckedConnector:
-    """A registered connector, with every result checked against the contract."""
+    """A registered connector, with every result checked against the contract. It is given copies of
+    the refs: one that it alters is not the ref the engine goes on with."""
 
     def __init__(self, inner: Connector, connector_type: str, namespaces: frozenset[str]) -> None:
         declared_type, declared = _declared(inner)
@@ -205,9 +207,10 @@ class CheckedConnector:
 
     async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
         self._check_source(source)
+        given, most = replace(item_ref), source.limits.max_item_bytes
         # A connector may raise ItemTooLarge before reading it all; the core raises its own.
         result = await self._guard(
-            lambda: self._inner.fetch(source, item_ref), ItemTooLarge(TOO_LARGE)
+            lambda: self._inner.fetch(source, given), ItemTooLarge(TOO_LARGE)
         )
         if type(result) is not FetchedItem:
             raise ContractViolation("fetch returned something other than a FetchedItem")
@@ -215,14 +218,15 @@ class CheckedConnector:
         item = connector_rebuild.fetched(result)
         if item.ref.external_id != item_ref.external_id:
             raise ContractViolation("fetch returned another item")
-        if len(item.content) > source.limits.max_item_bytes:
+        if len(item.content) > most:
             raise ItemTooLarge(TOO_LARGE)
         return item
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         self._check_source(source)
+        given = replace(item_ref)
         result = await self._guard(
-            lambda: self._inner.permissions(source, item_ref), _too_large_outside()
+            lambda: self._inner.permissions(source, given), _too_large_outside()
         )
         if type(result) is not PermissionEvidence:
             raise ContractViolation("permissions returned something other than evidence")
@@ -238,10 +242,11 @@ class CheckedConnector:
         call, ids = self._group, tuple(ref.external_id for ref in refs)
         if call is None or not 1 <= len(ids) <= MAX_EVIDENCE_GROUP or len(set(ids)) < len(ids):
             raise ValueError("permissions_of is asked only by its rules")
-        result = await self._guard(lambda: call(source, refs), _too_large_outside())
+        given, source_id = tuple(replace(ref) for ref in refs), source.id
+        result = await self._guard(lambda: call(source, given), _too_large_outside())
         if type(result) is not EvidenceBatch:
             raise ContractViolation("permissions_of returned something other than a batch")
-        return await connector_evidence_check.checked(result, ids, self._namespaces, source.id)
+        return await connector_evidence_check.checked(result, ids, self._namespaces, source_id)
 
 
 class Registry:

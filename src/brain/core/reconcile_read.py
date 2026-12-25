@@ -105,6 +105,7 @@ class Reader:
     async def _read(self, item: DiscoveredItem) -> Unit:
         ext = item.ref.external_id
         old = self.before.get(ext)
+        ingest, recheck = needs_ingest(old, item), unconfirmed(old, item)
         fetch = None
         if needs_fetch(old, item):
             fetch = await fetch_item(
@@ -113,29 +114,30 @@ class Reader:
             if fetch.status == GONE:  # treated like a missing item (no read, no evidence)
                 return Unit(ext, old, item, fetch, delete=True)
         read = await read_permissions(self.connector, self.source, item.ref, self.env.clock)
-        return Unit(ext, old, item, fetch, read, needs_ingest(old, item), unconfirmed(old, item))
+        return Unit(ext, old, item, fetch, read, ingest, recheck)
 
     async def _together(self, part: Sequence[DiscoveredItem], start: int) -> list[Unit]:
         """The units of items that are not fetched. One without a read was not reached."""
         held = await self._holds(part)
+        ids = [item.ref.external_id for item in part]  # what is asked for, fixed before the call
         refs = tuple(item.ref for item, hold in zip(part, held, strict=True) if not hold)
         ask = read_group if len(refs) > 1 else read_each
         reads = await ask(self.connector, self.source, refs, self.env.clock)
         self.limit = reads.limit
         units: list[Unit] = []
-        for place, (item, hold) in enumerate(zip(part, held, strict=True), start):
-            read = reads.found.get(item.ref.external_id)
+        for place, (ext, item, hold) in enumerate(zip(ids, part, held, strict=True), start):
+            read = reads.found.get(ext)
             if hold:
                 units.append(self._held(item))
             elif read is not None:
-                units.append(self._unit(item, read))
-            else:
-                assert self.limit is not None  # else an older grant would pass for a new one
+                units.append(self._unit(ext, item, read))
+            elif self.limit is not None:
                 self._missed(place)
+            else:  # never: an older grant would pass for a new one
+                raise RuntimeError("an item of a group has neither a read nor a limit")
         return units
 
-    def _unit(self, item: DiscoveredItem, read: Read) -> Unit:
-        ext = item.ref.external_id
+    def _unit(self, ext: str, item: DiscoveredItem, read: Read) -> Unit:
         old = self.before.get(ext)
         return Unit(ext, old, item, None, read, needs_ingest(old, item))
 

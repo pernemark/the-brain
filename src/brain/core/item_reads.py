@@ -26,6 +26,7 @@ No database connection is held here (``put`` opens its own for the ledger row).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -48,6 +49,8 @@ from brain.core.connector_api import (
 from brain.core.connector_evidence_check import CheckedEvidence
 from brain.core.content_store import ContentIntegrityError, ContentStore
 from brain.core.job_types import read_clock
+
+logger = logging.getLogger(__name__)
 
 FETCHED = "fetched"
 DENIED = "denied"
@@ -189,9 +192,9 @@ async def read_each(
 ) -> Reads:
     """``read_permissions`` of one item after the other, up to a rate limit."""
     found: dict[str, Read] = {}
-    for ref in refs:
+    for ext, ref in [(ref.external_id, ref) for ref in refs]:  # the ids before any call
         try:
-            found[ref.external_id] = await read_permissions(connector, source, ref, clock)
+            found[ext] = await read_permissions(connector, source, ref, clock)
         except RateLimited as error:
             return Reads(found, error)
     return Reads(found)
@@ -205,13 +208,18 @@ async def read_group(
 ) -> Reads:
     """The permissions of ``refs`` in one call; item by item when that call fails."""
     checked: CheckedEvidence | None = None
+    failed = ""
     try:
         checked = await connector.permissions_of(source, refs)
     except RateLimited as error:
         return Reads({}, error)
-    except Exception:
-        pass  # read below, outside this block: the error is no context of what follows
+    except Exception as error:
+        failed = type(error).__name__  # read below, outside this block: it is no context there
     if checked is None:  # nothing of the call counts
+        logger.warning(
+            "a call for several items failed; each is asked for by itself",
+            extra={"fields": {"source_id": str(source.id), "count": len(refs), "error": failed}},
+        )
         return await read_each(connector, source, refs, clock)
     now = read_clock(clock)
     answers = checked.answers.items()
