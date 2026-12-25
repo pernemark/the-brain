@@ -1,6 +1,7 @@
 """M07-13 criterion 9: the ``extract`` job as ``worker``, the purge and the bucket check as
 ``purge`` work with their rights on ``extraction_parts``, and without any one of them they do not;
-``api`` is refused the table. Real PostgreSQL, the fake store. All content is synthetic."""
+``api`` may read its columns and change nothing (M10-15). Real PostgreSQL, the fake
+store. All content is synthetic."""
 
 from __future__ import annotations
 
@@ -139,15 +140,26 @@ async def test_a_record_takes_its_rows_without_a_right_of_the_purge(
     assert await place.owner.rows("SELECT 1 FROM extraction_parts") == []
 
 
-@pytest.mark.parametrize("statement", ["SELECT", "INSERT", "UPDATE", "DELETE"])
-async def test_the_api_is_refused_the_table(roles: tuple[RoleSet, str], statement: str) -> None:
+@pytest.mark.parametrize("statement", ["INSERT", "UPDATE", "DELETE", "a later column"])
+async def test_the_api_reads_the_columns_there_are_and_changes_nothing(
+    roles: tuple[RoleSet, str], statement: str
+) -> None:
+    """M10-15 decision 7: the reader's columns, by name. That each is needed is held by
+    ``test_role_minimum.py``."""
     made, url = roles
     query = {
-        "SELECT": "SELECT extraction_id FROM extraction_parts",
+        "a later column": "SELECT later FROM extraction_parts",
         "INSERT": "INSERT INTO extraction_parts SELECT * FROM extraction_parts",
         "UPDATE": "UPDATE extraction_parts SET position = 1",
         "DELETE": "DELETE FROM extraction_parts",
     }[statement]
-    async with await psycopg.AsyncConnection.connect(made.url(url, Role.API)) as conn:
+    with psycopg.connect(url, autocommit=True) as owner:
+        owner.execute("ALTER TABLE extraction_parts ADD COLUMN later text")
+    async with await psycopg.AsyncConnection.connect(
+        made.url(url, Role.API), autocommit=True
+    ) as conn:
+        await conn.execute(
+            "SELECT extraction_id, kind, position, format, part_hash FROM extraction_parts"
+        )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             await conn.execute(query.encode())
