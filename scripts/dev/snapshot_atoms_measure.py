@@ -20,19 +20,44 @@ For M08-29, what step 1 asks each group for, over the same corpus::
 (the four cells that choose the margin, at 3,000) or ``search`` (``search_code``). ``before`` asks
 each group once for the whole budget, as M08-22 built it; a number is the margin of M08-29.
 ``count`` prints the dearest case of each margin, without a service.
+
+For M08-28, the form in which paths are checked and ids travel in the selection of the repositories.
+``POSTGRES`` is the server's container, for its CPU; ``before`` is the text form and the check of
+every path, as M08-26 built them, ``after`` is the code as it stands::
+
+    ... snapshot_atoms_measure.py profile DIR POSTGRES
+    ... snapshot_atoms_measure.py selection OUT DIR SECONDS POSTGRES [CALLER...]
+    ... snapshot_atoms_measure.py search OUT DIR SECONDS POSTGRES SIZE=CONTAINER...
+    ... snapshot_atoms_measure.py documents DIR URL ALIAS
+    ... snapshot_atoms_measure.py combined OUT DIR SECONDS POSTGRES 3000=CONTAINER URL ALIAS
+    ... snapshot_atoms_measure.py memory DIR VARIANT CALLER
+    ... snapshot_atoms_measure.py table OUT
+
+``selection`` needs no Zoekt and takes the 3,000 repositories; its callers are alice, who may read
+all, carol, who may read a tenth, and bob, who may read nothing. ``corpus.json`` may name a database
+of its own for a size, under ``databases``. ``documents`` writes one document for each file into a
+plain OpenSearch at ``URL``, as the index job does, for ``combined``, the search over both.
+``memory`` prints the peak of one selection over the idle process; each run needs a new process.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import cProfile
+import io
 import json
+import math
 import os
+import pstats
 import random
+import statistics
 import subprocess
 import sys
 import time
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections import defaultdict
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -43,10 +68,18 @@ from tests.search.code_corpus import BROAD, WORD
 from tests.search.support import Connections
 
 from brain.config import Settings
+from brain.permissions.hit_verification import Hit
+from brain.permissions.index_terms import terms_for_assets
+from brain.search import code_items_policy as items
 from brain.search import code_manifest as manifest
 from brain.search import code_search, zoekt_client
+from brain.search import index_mapping_policy as mapping
 from brain.search import zoekt_answer_calc as answers
 from brain.search import zoekt_query_policy as query
+from brain.search.bulk_calc import Action, doc_id
+from brain.search.chunks_calc import title_of
+from brain.search.combined_search import search as combined_search
+from brain.search.opensearch_client import OpenSearchClient
 from brain.search.search_errors import CodeIndexUnavailable
 from brain.search.zoekt_client import NAMES_GROUP, ZoektClient
 
@@ -75,15 +108,15 @@ def use(text: str) -> None:
     query.names_query = without_atoms if text == "without" else _WITH
 
 
-class Zoekt:
-    """One web server: its address and the CPU its cgroup has used."""
+def docker(*words: str) -> str:
+    return subprocess.check_output(["docker", *words], text=True).strip()
+
+
+class Container:
+    """The CPU that the cgroup of a container has used."""
 
     def __init__(self, container: str) -> None:
-        def docker(*words: str) -> str:
-            return subprocess.check_output(["docker", *words], text=True).strip()
-
         found = docker("inspect", "-f", "{{.Id}}", container)
-        self.url = "http://" + docker("port", container, "6070").splitlines()[0]
         v1 = Path(f"/sys/fs/cgroup/cpuacct/docker/{found}/cpuacct.usage")
         self.usage = v1 if v1.exists() else Path(f"/sys/fs/cgroup/docker/{found}/cpu.stat")
 
@@ -103,6 +136,14 @@ class Zoekt:
             if now - before < 0.006:
                 return now
             before = now
+
+
+class Zoekt(Container):
+    """One web server and its address."""
+
+    def __init__(self, container: str) -> None:
+        super().__init__(container)
+        self.url = "http://" + docker("port", container, "6070").splitlines()[0]
 
 
 class Spread:
@@ -171,9 +212,10 @@ class Corpus:
         found = await self.client.candidates(word, self.asked)
         return sorted(f"{one.repository} {one.version} {one.name}" for one in found)
 
-    async def search(self, word: str) -> list[str]:
+    async def search(self, word: str, form: Callable[[Any], Any] = lambda conn: conn) -> list[str]:
         subject = q.alice()
-        async with self.connect() as conn:
+        async with self.connect() as made:
+            conn = form(made)
             found = await code_search.search_code(
                 conn,
                 subject,
@@ -378,7 +420,8 @@ async def opened(directory: Path, servers: Mapping[str, str]) -> dict[str, Corpu
     corpora: dict[str, Corpus] = {}
     for size, container in servers.items():
         source = UUID(made["sources"][size])
-        corpora[size] = Corpus(made["database"], source, Zoekt(container))
+        database = made.get("databases", {}).get(size, made["database"])
+        corpora[size] = Corpus(database, source, Zoekt(container))
         await corpora[size].load(int(size))
     return corpora
 
@@ -404,8 +447,329 @@ async def run(directory: Path, seconds: float, servers: dict[str, str]) -> None:
         await corpus.client.aclose()
 
 
+# --- M08-28: the form of the ids and the check of the paths --------------------------------------
+
+_NAME_OF = items.name_of
+VARIANTS = ("before", "after")
+SEARCHERS = {"alice": q.alice(), "carol": q.person("github:user/carol"), "bob": q.bob()}
+MEANS = ("wall", "python", "postgres", "load")
+Run = Callable[[], Awaitable[tuple[dict[str, Any], Any]]]
+
+
+def every_path_checked(escaped: str) -> str | None:
+    """``name_of`` as it was before M08-28."""
+    path = items._unescape(escaped)
+    if path is None or items.escape(path) != escaped:
+        return None
+    return items.archive_name(path)
+
+
+class AsText:
+    """A connection on which every parameter and result travels as text, as before M08-28."""
+
+    def __init__(self, conn: Any) -> None:
+        self.conn = conn
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.conn, name)
+
+    async def execute(self, sql: Any, params: Any = None, **options: Any) -> Any:
+        options.pop("binary", None)
+        return await self.conn.execute(sql.replace(b"%b", b"%s"), params, **options)
+
+
+@contextlib.contextmanager
+def built(variant: str) -> Iterator[Callable[[Any], Any]]:
+    """The code of ``variant``, and what a connection passes through."""
+    if variant == "after":
+        yield lambda conn: conn
+        return
+    vars(items)["name_of"] = every_path_checked
+    try:
+        yield AsText
+    finally:
+        vars(items)["name_of"] = _NAME_OF
+
+
+async def select(conn: Any, source: UUID, who: str) -> list[tuple[str, manifest.SnapshotKey]]:
+    subject = SEARCHERS[who]
+    caller = code_search._Caller(
+        conn, subject, q.scope(subject, source), q.DAY, None, lambda: datetime.now(UTC)
+    )
+    found = await code_search._readable(caller, frozenset({str(source)}))
+    return sorted(found, key=lambda one: (one[0], one[1].snapshot))
+
+
+async def measured(
+    meters: Mapping[str, Container], act: Callable[[], Awaitable[Any]]
+) -> tuple[dict[str, Any], Any]:
+    """The seconds of ``act``, the CPU of this process around it, and that of each container from
+    rest to rest."""
+    used = {name: await meter.rest() for name, meter in meters.items()}
+    load, cut, found = os.getloadavg()[0], False, None
+    started, python = time.monotonic(), time.process_time()
+    try:
+        found = await act()
+    except CodeIndexUnavailable:
+        cut = True
+    wall, python = time.monotonic() - started, time.process_time() - python
+    used = {name: await meter.rest() - used[name] for name, meter in meters.items()}
+    return {"wall": wall, "python": python, **used, "load": load, "cut": cut}, found
+
+
+async def alternated(
+    out: Path, seconds: float, cells: Mapping[tuple[str, str, str], Callable[[str], Run]]
+) -> None:
+    """Rounds of every cell (size, operation, word or caller), the two variants one after the
+    other in turns, until there are :data:`ROUNDS` in ``out`` or the time is over. The first round
+    is not kept."""
+    end = time.monotonic() + seconds
+    kept = out.read_text().splitlines() if out.exists() else []
+    done, longest = len({json.loads(line)["round"] for line in kept}), 0.0
+    for number in range(done - 1, ROUNDS):
+        if time.monotonic() + longest > end:
+            break
+        started, records = time.monotonic(), []
+        order = list(cells)
+        random.Random(number).shuffle(order)
+        for place, key in enumerate(order):
+            given = []
+            for variant in VARIANTS if (number + place) % 2 else VARIANTS[::-1]:
+                with built(variant):
+                    record, found = await cells[key](variant)()
+                given.append(found)
+                cell = dict(zip(("size", "operation", "word"), key, strict=True))
+                records.append({"round": number, **cell, "variant": variant} | record)
+            records[-1]["same"] = records[-2]["same"] = given[0] == given[1]
+        if number >= done:
+            with out.open("a") as written:
+                written.writelines(json.dumps(record) + "\n" for record in records)
+            print(f"round {number + 1}: {time.monotonic() - started:.0f} s", flush=True)
+        longest = max(longest, time.monotonic() - started)
+
+
+def on(variant: str) -> Callable[[Any], Any]:
+    return AsText if variant == "before" else lambda conn: conn
+
+
+async def selections(out: Path, directory: Path, seconds: float, *rest: str) -> None:
+    made = json.loads((directory / "corpus.json").read_text())
+    source, meters = UUID(made["sources"]["3000"]), {"postgres": Container(rest[0])}
+    async with Connections(made["database"])() as conn:
+
+        def cell(who: str) -> Callable[[str], Run]:
+            async def run(variant: str) -> tuple[dict[str, Any], Any]:
+                record, found = await measured(
+                    meters, lambda: select(on(variant)(conn), source, who)
+                )
+                return record | {"files": len(found)}, found
+
+            return lambda variant: lambda: run(variant)
+
+        callers = rest[1:] or ("alice",)
+        await alternated(out, seconds, {("3000", "selection", who): cell(who) for who in callers})
+
+
+async def searches(out: Path, directory: Path, seconds: float, *rest: str) -> None:
+    corpora = await opened(directory, dict(one.split("=", 1) for one in rest[1:]))
+
+    def cell(corpus: Corpus, word: str) -> Callable[[str], Run]:
+        meters = {"postgres": Container(rest[0]), "zoekt": corpus.zoekt}
+
+        async def run(variant: str) -> tuple[dict[str, Any], Any]:
+            spread = Spread()
+            with spread.on():
+                record, found = await measured(meters, lambda: corpus.search(word, on(variant)))
+            return record | {"files": len(found or ()), "parts": spread.parts}, found
+
+        return lambda variant: lambda: run(variant)
+
+    cells = {
+        (size, "search_code", word): cell(corpus, text)
+        for size, corpus in corpora.items()
+        for word, text in WORDS.items()
+    }
+    await alternated(out, seconds, cells)
+    for corpus in corpora.values():
+        await corpus.client.aclose()
+
+
+def document(asset: UUID, revision: UUID, path: str) -> dict[str, Any]:
+    """The fields that the index job writes for a file of ``one_word_repositories``."""
+    title = title_of(None, path)
+    kind, *numbers = title.removesuffix(".txt").split("-")
+    return {
+        "asset_id": str(asset),
+        "revision_id": str(revision),
+        "chunk": 0,
+        "anchors": ["lines=1"],
+        "starts": [0],
+        "title": title,
+        "path": path,
+        "headings": [],
+        "body": " ".join((BROAD if kind == "broad" else WORD, *numbers)),
+    }
+
+
+async def documents(directory: Path, url: str, alias: str) -> None:
+    """One document for each file of the 3,000 repositories."""
+    made = json.loads((directory / "corpus.json").read_text())
+    client = OpenSearchClient(Settings(search_url=url))
+    index = mapping.generation_name(alias, None, datetime.now(UTC), "a1b2c3")
+    await client.create_index(index, mapping.index_body(None, 0), exists_ok=False)
+    async with Connections(made["database"])() as conn:
+        cursor = await conn.execute(
+            b"SELECT id, current_revision_id, path FROM assets WHERE source_id = %s ORDER BY path",
+            (UUID(made["sources"]["3000"]),),
+        )
+        rows = await cursor.fetchall()
+        for first in range(0, len(rows), 500):
+            piece = rows[first : first + 500]
+            terms = await terms_for_assets(conn, [row[0] for row in piece], freshness=q.DAY)
+            bodies = ((row[0], document(*row) | terms[row[0]].fields()) for row in piece)
+            actions = [Action("index", doc_id(asset, 0), body, 1) for asset, body in bodies]
+            await client.bulk(index, actions)
+    await client.refresh(index)
+    async with httpx.AsyncClient(base_url=url, trust_env=False) as plain:
+        change = {"actions": [{"add": {"index": index, "alias": alias}}]}
+        (await plain.post("/_aliases", json=change)).raise_for_status()
+    print(index, await client.count(index))
+    await client.aclose()
+
+
+async def combined(out: Path, directory: Path, seconds: float, *rest: str) -> None:
+    postgres, server, url, alias = rest
+    ((size, corpus),) = (await opened(directory, dict([server.split("=", 1)]))).items()
+    client, subject = OpenSearchClient(Settings(search_url=url)), q.alice()
+    meters = {"postgres": Container(postgres), "zoekt": corpus.zoekt}
+
+    def cell(word: str) -> Callable[[str], Run]:
+        async def find(variant: str) -> list[str]:
+            async with corpus.connect() as conn:
+                found = await combined_search(
+                    on(variant)(conn),
+                    subject,
+                    q.scope(subject, corpus.source),
+                    word,
+                    limit=50,
+                    freshness=q.DAY,
+                    documents=client,
+                    alias=alias,
+                    embedder=None,
+                    code=corpus.client,
+                )
+            assert not found.partial
+            return [str(hit.facts.asset.id) for hit in found.hits]
+
+        async def run(variant: str) -> tuple[dict[str, Any], Any]:
+            record, found = await measured(meters, lambda: find(variant))
+            return record | {"files": len(found or ())}, found
+
+        return lambda variant: lambda: run(variant)
+
+    cells = {(size, "combined", word): cell(text) for word, text in WORDS.items()}
+    await alternated(out, seconds, cells)
+    await client.aclose()
+    await corpus.client.aclose()
+
+
+async def profile(directory: Path, postgres: str) -> None:
+    """The selection, the rows of the candidates and their verification, by function: seconds of
+    CPU of this process."""
+    made = json.loads((directory / "corpus.json").read_text())
+    source, meter, subject = UUID(made["sources"]["3000"]), Container(postgres), q.alice()
+    async with Connections(made["database"])() as conn:
+        found = await select(conn, source, "alice")
+        named = [(key, f"file-{key.repo_key[1:]}.txt") for _, key in found]
+        rows = await manifest.rows(conn, named)
+        hits = [Hit(row.asset_id, row.archived, None) for row in rows.values()]
+        caller = code_search._Caller(
+            conn, subject, q.scope(subject, source), q.DAY, None, lambda: datetime.now(UTC)
+        )
+
+        async def verified() -> int:
+            size = code_search.PIECE
+            pieces = [hits[one : one + size] for one in range(0, len(hits), size)]
+            return sum([len((await caller.verified(piece)).hits) for piece in pieces])
+
+        parts: dict[str, Callable[[], Awaitable[Any]]] = {
+            "the selection": lambda: select(conn, source, "alice"),
+            "rows of the candidates": lambda: manifest.rows(conn, named),
+            "verification": verified,
+        }
+        for part, act in parts.items():
+            records = [(await measured({"postgres": meter}, act))[0] for _ in range(10)]
+            told = (f"{key} {statistics.median(one[key] for one in records):.3f}" for key in MEANS)
+            print(f"\n== {part}, median of 10: {', '.join(told)}")
+            seen, text = cProfile.Profile(time.process_time), io.StringIO()
+            seen.enable()
+            await act()
+            seen.disable()
+            pstats.Stats(seen, stream=text).sort_stats("tottime").print_stats(14)
+            print("\n".join(line for line in text.getvalue().splitlines()[2:] if line.strip()))
+
+
+async def memory(directory: Path, variant: str, who: str) -> None:
+    """The highest resident size during one selection, over that before it. A selection over nothing
+    comes first, so that what the first statement loads is not counted."""
+    made = json.loads((directory / "corpus.json").read_text())
+
+    def resident(name: str) -> int:
+        lines = Path("/proc/self/status").read_text().splitlines()
+        return next(int(line.split()[1]) for line in lines if line.startswith(name))
+
+    async with Connections(made["database"])() as conn:
+        with built(variant) as form:
+            await select(form(conn), UUID(int=0), who)
+            idle = resident("VmRSS")
+            Path("/proc/self/clear_refs").write_text("5")  # the peak begins anew
+            found = await select(form(conn), UUID(made["sources"]["3000"]), who)
+    print(f"{variant} {who} {len(found)} snapshots: {(resident('VmHWM') - idle) / 1024:.1f} MiB")
+
+
+def table(out: Path) -> None:
+    """By cell and variant: median and p95 (nearest rank) of the seconds, median CPU, the load, the
+    runs cut off, and the rounds in which both variants found the same."""
+
+    def middle(values: Sequence[float]) -> str:
+        return f"{statistics.median(values):.3f}"
+
+    cells: dict[tuple[str, ...], list[dict[str, Any]]] = defaultdict(list)
+    for line in out.read_text().splitlines():
+        one = json.loads(line)
+        cells[one["size"], one["operation"], one["word"], one["variant"]].append(one)
+    for key, runs in sorted(cells.items()):
+        walls = sorted(run["wall"] for run in runs)
+        used = [name for name in ("python", "postgres", "zoekt") if name in runs[0]]
+        cpu = ", ".join(f"{name} {middle([run[name] for run in runs])}" for name in used)
+        loads = [run["load"] for run in runs]
+        print(
+            f"{' '.join(key)} (n={len(runs)}): {middle(walls)}/"
+            f"{walls[math.ceil(0.95 * len(walls)) - 1]:.3f}; {cpu}; "
+            f"load {min(loads):.0f}-{max(loads):.0f}; found {sorted({r['files'] for r in runs})}; "
+            f"cut {sum(run['cut'] for run in runs)}; same {sum(r['same'] for r in runs)}"
+        )
+        if "parts" in runs[0]:
+            names = dict.fromkeys(name for run in runs for name in run["parts"])
+            parts = (f"{n} {middle([r['parts'].get(n, 0.0) for r in runs])}" for n in names)
+            other = middle([run["wall"] - sum(run["parts"].values()) for run in runs])
+            print(f"    {', '.join(parts)}, the rest {other}")
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "count":
+    kinds = {"selection": selections, "search": searches, "combined": combined}
+    if sys.argv[1] in kinds:
+        out, directory, seconds, *others = sys.argv[2:]
+        asyncio.run(kinds[sys.argv[1]](Path(out), Path(directory), float(seconds), *others))
+    elif sys.argv[1] == "profile":
+        asyncio.run(profile(Path(sys.argv[2]), sys.argv[3]))
+    elif sys.argv[1] == "documents":
+        asyncio.run(documents(Path(sys.argv[2]), *sys.argv[3:]))
+    elif sys.argv[1] == "memory":
+        asyncio.run(memory(Path(sys.argv[2]), *sys.argv[3:]))
+    elif sys.argv[1] == "table":
+        table(Path(sys.argv[2]))
+    elif sys.argv[1] == "count":
         for margin in (2, 3):
             case = dearest(margin)
             print(margin, case, names_that_come(*case, margin))
