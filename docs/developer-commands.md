@@ -329,6 +329,22 @@ leased, as `StartupRefused` with a fixed message and no chained exception (the o
 | 2 | a start-up refusal | `worker_startup_refused` (`code`: `pool_too_small`, `fetch_ca_file`, `connector_registration` or `job_registration`) |
 | 2 | invalid settings (stderr names the keys and fixed messages, never a value) or any argument (a usage line on stderr) | none |
 
+**What an operator asked for** (M13-21; nobody can ask for it before M13-33). Beside its jobs the worker looks every 30 seconds for a queued
+request to reindex a source, or to check or rebuild the index. Its records:
+
+- `operator request`, with `event` `started`, `ended` or `lost`, the number, the actions, the source id and the code; never a source's name.
+- `operator request loop`, a warning with the `step` (`take`, `look`, `extend`, `work` or `end`) and the `error_type`. With `take` it comes every
+  30 seconds while the database is away, or after an upgrade until `database_roles apply` has run. Nothing is carried out meanwhile, and the
+  jobs go on. `extend` is the look at who acts and the lease, each minute; after 5 minutes without an answer the work ends with `unavailable`.
+- `worker_requests_crashed`: the loop ended by a mistake in it. The worker goes on with its jobs, and carries out no request until it is started
+  again.
+
+**To stop one that is at work,** disable the identity that confirmed it, or that asked for it if nobody had to confirm it
+(`python -m brain.operations.operator_identity disable NAME`), and leave it disabled until the request has ended. Whatever is carried out in
+that name ends within about two minutes, with `not_allowed`; when the worker cannot look whether NAME may still act, after 5 minutes at the
+latest, with `unavailable`. Disabling only the client that asked does not stop what a person has confirmed.
+A `reindex` is done once its job is queued; the job goes on. Until that job has ended, another request to reindex the same source is `busy`.
+
 **Runners and the pool (M12-51).** The worker runs `BRAIN_WORKER_CONCURRENCY` handlers (1 by default) that take every kind, and
 always one more that takes `sync` jobs only, so that a long reconcile or extraction does not hold up the syncs of the other
 sources. Each needs two pool connections: `BRAIN_WORKER_CONCURRENCY + 1` must be at most `BRAIN_DATABASE_POOL_MAX // 2`, else
@@ -757,7 +773,12 @@ Cost: every chunk is embedded again, and index jobs do nothing while the rebuild
 `index_deferred`; the catch-up does their work). A rebuild that fails before the alias switch leaves the alias and its index
 as they were. If the switch happened and the command then failed (its answer was lost, or a later step did), the alias names
 the new index, the command exits 1 and the old index stays; run `check`. A stopped or failed rebuild can leave an unused index
-that the next `rebuild` deletes. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
+that the next `rebuild` deletes. **After a rebuild that was stopped** (the process ended, or a request of it that ended with `stopped`, `not_allowed` or `unavailable`)
+search goes on with one index. Before the switch that is the old one, and `check` says `pending` for the items that the rebuild had come to:
+a change of theirs is not found until the next index job of their source, which writes their documents again. After the switch it is the new one, and
+`check` says `pending` only when something changed during the rebuild, which the next index job of that source brings in. So run
+`check`, and unless it says `ok`, start the rebuild again or reindex each source. When the switch was just being made, it can still arrive
+after that `check`: "The switch can also arrive" below holds for it, and another rebuild puts everything right. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
 running index jobs; `--grace-seconds` (0 to 3600, default four times `BRAIN_SEARCH_TIMEOUT_SECONDS`) keeps the replaced
 index for the searches in flight.
 
@@ -786,6 +807,18 @@ worker() { curl --fail-with-body -sS -K <(printf 'user = "%s:%s"\n' brain-worker
 worker "$node/$alias-m*/_alias?pretty"      # every index with its aliases, in one answer
 worker -X DELETE "$node/<full name>"        # never a pattern
 ```
+
+**The worker must have no rebuild to carry out either** (M13-21). Confirm no `rebuild_index` until the index is deleted. Then ask, as the
+owner of the tables, until this gives no row:
+
+```sql
+SELECT number, state, finished_at, lease_until FROM operator_requests WHERE steps @> '[{"action": "rebuild_index"}]' AND (
+  state = 'queued' AND coalesce(decided_at, asked_at) > now() - interval '24 hours'
+  OR coalesce(finished_at, lease_until) > now() - interval '10 minutes');
+```
+
+One that has just ended or was lost is on the list for ten minutes more: the switch that it sent can still arrive. One that was queued for
+24 hours is not on it, since nobody carries it out any more.
 
 Only an index that stands there with `"aliases" : { }` is unused; one with the alias is live. When none has the alias, stop, and run
 `rebuild` once there is space. Ask once more directly before you delete. OpenSearch lifts the block by itself once there is space; then
@@ -2029,7 +2062,15 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      of the file. A source that differs in `updated_at` alone needs nothing.
 4. **Switch every source off,** before any process starts: `UPDATE sources SET enabled = false, updated_at = now();`. No reader
    sees an item of a source that is off, and the worker does not read it. The same for `operator-mcp`, if there is one:
-   `operator_identity disable operator-mcp`.
+   `operator_identity disable operator-mcp`. **And take every request out of the queue** that a client or a person had asked for: the
+   console and the worker carry out by themselves what the backup still has as queued, in the first 24 hours after it.
+
+   ```sql
+   UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
+   ```
+
+   They are shown as `lost` then, and nobody takes them; who still wants one asks for it again. (A whole dump restores the requests. One
+   of the data alone, into a schema that is there, is refused by their table, unless the triggers are off.)
 5. **Put right what `diff` shows.** Without the first file go by your own records, and **what you do not know stays off.**
    - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
      could use at once, and those that read content. No command lists them (`SELECT * FROM service_identities;` and the two other tables).
@@ -2044,7 +2085,7 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      - the approval: `onboard unbind` if it was taken back, or approve again if you changed the settings;
      - the retired collections: `retire retire`;
      - when all of it is right, switch the source on.
-   - `operator-mcp` last.
+   - `operator-mcp` last: first reject in the console every request that waits for a person there, and only then `operator_identity enable operator-mcp`.
 6. **`rebuild_index rebuild`,** with the worker still stopped ("Rebuilding the document index").
 7. **Note the time (`SELECT now();`), then start the worker.** A source is ready when **both** hold:
    - a reconcile of it began after that time and succeeded (its runs in the console);

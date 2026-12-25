@@ -234,6 +234,19 @@ and wait for it to end, above all before a restore. Start the schedules again wi
 `suspend: false`. **So an upgrade switches both schedules on, also one that you had suspended by hand before.** To keep one
 off, for example the purge during a legal hold, set `suspend: true` in your overlay, not only with `patch`.
 
+## After a restore of the database
+
+The steps are those of `docs/developer-commands.md`, "After a restore". Here "stop everything" means the replicas of `api`, `mcp`,
+`console` and `worker` at 0, their pods gone, and both schedules suspended. Before the console and the worker start again, switch
+every source off **and take every request out of the queue**, else they carry out by themselves what the backup still has as queued.
+As the owner of the tables:
+
+```sql
+UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
+```
+
+A request that was taken out is shown as `lost`, and nobody carries it out. Who still wants it asks for it again.
+
 ## Commands a person runs
 
 In the operator pod, which has the operator's database user, the store user that reads and the search user that writes. It
@@ -560,21 +573,21 @@ is not counted by its Deployment, and keeps its pool until it has ended):
 |---|---|---|---|
 | `api` | 4 (two new, and two old ones of which one or both are ending) | 10, and 1 for each `/readyz` that runs | 44 |
 | `mcp` | 4, as `api` | 10, and 1 for each `/readyz` that runs | 44 |
-| `worker` | 1 (`Recreate`) | 10 | 10 |
+| `worker` | 1 (`Recreate`) | 10, and 4 beside its pool while it carries out a request of an operator (3 for a check or rebuild of the index, 1 that says it is still at work) | 14 |
 | `console` | 1 (`Recreate`) | 10 | 10 |
 | `metrics` | 2 (one replica and one more) | 10 | 20 |
 | `purge` | 1 | 2 | 2 |
 | `content-check` | 1 | 1 | 1 |
-| **Together** | | | **131** |
+| **Together** | | | **135** |
 
 `max_connections` of PostgreSQL is 100 by default, and 3 of those are kept for superusers: **set it to 150 or more**. Or lower
-`BRAIN_DATABASE_POOL_MAX` for both servers, in the ConfigMap `brain-api`: `"5"` brings the figure to 91, which leaves room for
+`BRAIN_DATABASE_POOL_MAX` for both servers, in the ConfigMap `brain-api`: `"5"` brings the figure to 95, which leaves room for
 the operator pod's ordinary commands but not for `rebuild_index`, and lets 2 searches run at once in each pod; `"4"` brings it
-to 83. The figure does not hold the migration (1, while the worker is stopped), the operator pod (1 or 2 for most commands, up to
+to 87. The figure does not hold the migration (1, while the worker is stopped), the operator pod (1 or 2 for most commands, up to
 10 for `rebuild_index`), your own clients, or more `/readyz` calls at once than the kubelet's one, which the ingress has to
 keep away. It is counted from the code, not measured.
 
-Without an update the base opens at most 77 (two pods of each server, one of `metrics`), which fits in the default. Over the
+Without an update the base opens at most 81 (two pods of each server, one of `metrics`), which fits in the default. Over the
 limit PostgreSQL refuses the new connection: that run, job step or readiness check gets an error until connections are free,
 and nothing is lost.
 
