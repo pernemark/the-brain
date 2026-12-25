@@ -335,7 +335,13 @@ async def test_a_text_that_only_holds_the_name_does_not_count(bench: Bench) -> N
     assert (await look(bench, await draft(bench, wiki())))["use"] == "first"
 
 
-FILTER = "strpos(w.written, to_jsonb(n.name)::text) > 0"
+PLAIN = (
+    "WITH found AS (SELECT s.id, t.value #>> '{}' AS name FROM sources AS s CROSS JOIN LATERAL "
+    "jsonb_path_query(s.config, 'strict $.** ? (@.type() == \"string\")') AS t (value) "
+    "WHERE s.id <> %s) "
+    "SELECT name, array_agg(DISTINCT id) FROM found WHERE name = ANY (%s) GROUP BY name"
+)
+"""What the lookup has to find, said in the plainest way: every text of the settings, compared."""
 HARD = [
     *("placed", "a.b-c_d", 'q"uote', "back\\slash", "tail\\", '"', "50%", "%", "_", "a b"),
     *(
@@ -367,23 +373,32 @@ def settings_with(some: random.Random, names: list[str], depth: int = 0) -> Any:
     }
 
 
-async def test_the_filter_before_the_path_leaves_nothing_out(
-    bench: Bench, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_the_lookup_finds_what_the_plain_comparison_finds(bench: Bench) -> None:
+    """Over made-up settings, for all names together, for each alone, and for some that no settings
+    have."""
     some = random.Random(17)
     for number in range(300):
-        config = {"x": settings_with(some, HARD)}
-        await add(bench.conn, f"made-{number}", config=config)
+        await add(bench.conn, f"made-{number}", config={"x": settings_with(some, HARD)})
     source_id = await draft(bench, {})
-    with_filter = {}
     for names in (HARD, *([name] for name in HARD), ["absent"], ["absent", *HARD[3:5]]):
-        with_filter[tuple(names)] = await credential_uses.other_users(bench.conn, source_id, names)
-    assert credential_uses._USERS.count(FILTER) == 1
-    monkeypatch.setattr(credential_uses, "_USERS", credential_uses._USERS.replace(FILTER, "true"))
-    for names, found in with_filter.items():
-        assert await credential_uses.other_users(bench.conn, source_id, names) == found
-    assert set(with_filter[tuple(HARD)]) == set(HARD)  # the control: each is a value somewhere
-    assert with_filter[("absent",)] == {}
+        found = await credential_uses.other_users(bench.conn, source_id, names)
+        plain = {name: set(ids) for name, ids in await bench.rows(PLAIN, source_id, names)}
+        assert plain.keys() == set(names) - {"absent"}  # the control: each is a value somewhere
+        assert found.keys() == plain.keys()
+        for name, uses in found.items():
+            assert uses.count == len(plain[name])
+            assert {each.id for each in uses.users} <= plain[name]
+
+
+async def test_a_source_gives_each_of_the_names_that_it_holds(bench: Bench) -> None:
+    names = [f"key_{place}" for place in range(64)]
+    two = await add(bench.conn, "two", config={"x": [names[7], names[1]]})
+    every = await add(bench.conn, "every", config={"x": names})
+    source_id = await draft(bench, {})
+    found = await credential_uses.other_users(bench.conn, source_id, names)
+    assert {name: {each.id for each in uses.users} for name, uses in found.items()} == {
+        name: {two, every} if name in (names[1], names[7]) else {every} for name in names
+    }
 
 
 async def test_the_path_runs_for_no_row_without_a_name_and_for_no_removed_draft(
