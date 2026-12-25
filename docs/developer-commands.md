@@ -1934,8 +1934,8 @@ identities switched off or cut. Nothing reports that, and a reconcile does not m
 and every source is off until a person has looked at it. Whoever stops halfway has shown nothing.
 
 1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the schedules; no purge, `content_check`
-   or `rebuild_index`. Before a restore wait until the worker's process has **ended**: a reconcile that goes on over it can show a deleted
-   item again. After a failover end it at once (a second signal, or a kill).
+   or `rebuild_index`. Before a restore wait until the process of every worker has **ended**: a reconcile that goes on over it can show
+   a deleted item again. After a failover end them at once (a second signal, or a kill).
 2. **If the old database still answers, keep what people decided,** to compare with. The file holds addresses, names
    and principals and should hold no credential; keep it as safely as a backup. `$DATABASE` is the address of the database, for example
    `postgresql://OWNER@HOST/brain`. This and all SQL below run as the **owner of the tables**: the roles of the processes may not read it
@@ -1954,7 +1954,8 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      `check` ("Database roles"). A copy of the whole server (a volume, a base backup, a replica) also has the logins and passwords of its
      day, and perhaps its `pg_hba.conf`: set the passwords again and look at the logins.
    - If the bucket is older or newer than the database: `python -m brain.core.content_check --dry-run` ("Checking the bucket").
-   - The command of step 2 again, into `decisions-after.txt`; `diff` shows what was lost.
+   - The command of step 2 again, into `decisions-after.txt`; `diff` shows what was lost. The names of the columns are in the `COPY` lines
+     of the file. A source that differs in `updated_at` alone needs nothing.
 4. **Switch every source off,** before any process starts: `UPDATE sources SET enabled = false, updated_at = now();`. No reader
    sees an item of a source that is off, and the worker does not read it. The same for `operator-mcp`, if there is one:
    `operator_identity disable operator-mcp`.
@@ -1974,8 +1975,8 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      - when all of it is right, switch the source on.
    - `operator-mcp` last.
 6. **`rebuild_index rebuild`,** with the worker still stopped ("Rebuilding the document index").
-7. **Note the time (`SELECT now();`), then start the worker.** A source is ready when its latest reconcile succeeded and was not
-   `partial` ("Finding gaps"), and when this, with the time that you noted, does not name it any more:
+7. **Note the time (`SELECT now();`), then start the worker.** Each source's next reconcile reads the rights of all its items. A source is
+   ready when this, with the time that you noted, does not name it any more:
 
    ```sql
    SELECT s.name, count(*) FROM sources s JOIN assets a ON a.source_id = s.id
@@ -1984,8 +1985,9 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      GROUP BY s.name;
    ```
 
-   It counts the items that are still shown by rights that were read before. That a run began and ended well is not enough: a reconcile
-   out of the backup that is taken up again looks like a new one, and at a rate limit it ends well without reading everything again.
+   It counts the items that would be shown by rights that were read before, those that are gone at the source included. The console and
+   "Finding gaps" cannot tell you this: a reconcile out of the backup that is taken up again looks like a new one, and at a rate limit
+   it ends well without reading everything again; and `partial` is that of the latest pass, which can be a sync.
 
    **Switch off again every source that does not get ready,** or wait with step 8 until the freshness window has passed since the backup
    (below). One without a `reconcile_schedule` never gets there unless you give it one. Then look at `retire list` again: a collection
