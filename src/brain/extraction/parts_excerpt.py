@@ -9,8 +9,9 @@ for gives no text. Nothing here logs.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
+from itertools import chain
 from typing import Any
 
 import psycopg
@@ -21,7 +22,7 @@ from brain.extraction.anchors import Anchor
 from brain.extraction.document import LAYOUT_ANCHORS, PartFailure
 from brain.extraction.excerpt_calc import Excerpt, NoExcerpt, check_range
 from brain.extraction.parts_calc import ELEMENTS, FAILURES, KINDS, TEXT, Head
-from brain.extraction.parts_place_calc import Place, failure_of, slices_of
+from brain.extraction.parts_place_calc import Place, Slice, failure_of, slices_of
 from brain.extraction.records import Blobs, RevisionExtraction
 from brain.extraction.slices import OffLoop, off_loop
 from brain.extraction.text_calc import JOIN, split_text
@@ -102,13 +103,41 @@ class _Set:
             self._text = position, text
         return self._text[1]
 
-    async def assemble(self, place: Place) -> str:
+    async def work[Given, Made](self, function: Callable[[Given], Made], value: Given) -> Made:
+        """Parsing, slicing and cutting run here, off the event loop."""
+        made: Made = await self._work(function, value)
+        return made
+
+    async def assemble(self, place: Place) -> bytearray:
+        """The text of the place that its piece is cut from, the slices of one text part at a
+        time, so that no more than one part is in memory."""
         made = bytearray()  # the text so far, without a string for each slice
-        most = parts_calc.MAX_PIECE_PARTS
-        for position, low, high in slices_of(place, parts_calc.TEXT_PART_CHARS, most):
-            text = JOIN if position is None else await self.text(position)
-            made += text[low:high].encode("utf-8")
-        return made.decode("utf-8")
+        slices = slices_of(place, parts_calc.TEXT_PART_CHARS, parts_calc.MAX_PIECE_PARTS)
+        take = partial(_take, made, slices, None, "")
+        while (wanted := await self.work(take, None)) is not None:
+            position = wanted[0]
+            assert position is not None
+            take = partial(_take, made, slices, position, await self.text(position))
+            take = partial(take, first=wanted)
+        return made
+
+
+def _take(
+    made: bytearray,
+    slices: Iterator[Slice],
+    at: int | None,
+    text: str,
+    _: None,
+    *,
+    first: Slice | None = None,
+) -> Slice | None:
+    """Add to ``made`` the slices of the text part ``at``, whose characters are ``text``, and the
+    blank lines between them; give the first slice of another part, or ``None`` at the end."""
+    for position, low, high in chain(() if first is None else (first,), slices):
+        if position is not None and position != at:
+            return position, low, high
+        made += (JOIN if position is None else text)[low:high].encode("utf-8")
+    return None
 
 
 def _cut(window: str, start: int, limit: int, short: bool) -> tuple[str, int | None]:
@@ -122,6 +151,18 @@ def _cut(window: str, start: int, limit: int, short: bool) -> tuple[str, int | N
         piece = next(split_text(window, limit))
     more = short or len(window) > len(piece)
     return piece, start + len(piece) if more else None
+
+
+def _cut_made(made: bytearray, start: int, limit: int, short: bool) -> tuple[str, int | None]:
+    return _cut(made.decode("utf-8"), start, limit, short)
+
+
+def _cut_held(held: list[str], start: int, limit: int) -> tuple[str, int | None]:
+    return _cut("".join(held)[: limit + 1], start, limit, False)
+
+
+def _part_of(text: str, low: int, high: int) -> str:
+    return text[low:high]
 
 
 def _failures(layout: str, body: bytes) -> list[PartFailure]:
@@ -138,18 +179,17 @@ async def _whole(found: _Set, start: int, limit: int, most_failures: int) -> Exc
         return NoExcerpt("nothing_there")
     held: list[str] = []
     for position in range(first, min(parts, (start + limit) // size + 1)):
-        text = await found.text(position)
-        if position == first:
-            text = text[start - first * size :]
-            if start and not text:
-                return NoExcerpt("nothing_there")
-        held.append(text[: limit + 1])
+        low = start - first * size if position == first else 0
+        taken = partial(_part_of, low=low, high=low + limit + 1)
+        held.append(await found.work(taken, await found.text(position)))
+        if position == first and start and not held[0]:
+            return NoExcerpt("nothing_there")
     failures: list[PartFailure] = []
     for position in range(found.count(FAILURES)):
         if len(failures) >= most_failures:
             break
         failures += await found.part(FAILURES, position, _failures)
-    piece, after = _cut("".join(held)[: limit + 1], start, limit, False)
+    piece, after = await found.work(partial(_cut_held, start=start, limit=limit), held)
     return Excerpt(piece, None, tuple(failures[:most_failures]), after)
 
 
@@ -171,8 +211,9 @@ async def _at(
         await found.text(0)  # nothing is said of a set of which no part was read
     if place.nothing():
         return NoExcerpt("nothing_there")
-    window = await found.assemble(place)
-    piece, after = _cut(window, start, limit, place.short)
+    made = await found.assemble(place)
+    cut = partial(_cut_made, start=start, limit=limit, short=place.short)
+    piece, after = await found.work(cut, made)
     return Excerpt(piece, place.covered(), tuple(place.failures), after)
 
 
@@ -200,7 +241,7 @@ async def parts_excerpt_for(
     The one difference from ``excerpt_at``: a piece of a place whose elements lie in more than
     ``MAX_PIECE_PARTS`` text parts ends before the next of them, shorter than ``limit``.
 
-    ``work`` parses each part, off the event loop."""
+    ``work`` parses each part, takes the slices and cuts the piece, all off the event loop."""
     check_range(start, limit)
     if type(max_failures) is not int or max_failures < 0:
         raise ValueError("max_failures must be an integer from 0")
