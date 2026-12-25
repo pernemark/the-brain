@@ -236,6 +236,58 @@ def test_after_a_failure_it_comes_again_only_for_other_settings(
     assert not row.unconfirmed
 
 
+@pytest.mark.parametrize("end", ["\n", "\r", "\r\n", " "], ids=["lf", "cr", "crlf", "blank"])
+def test_the_form_asks_about_its_own_source_and_not_one_with_a_similar_name(
+    end: str, operator: Operator, page: Page, fake: FakeConsole, row: Row
+) -> None:
+    """A field of one line drops the line break of the name."""
+    draft(fake).name = "team-wiki"
+    row.name = f"team-wiki{end}"
+    operator.edit(row)
+    page.fill("Access token", "s3cret")
+    operator.press_main()
+    opened(page)
+    assert operator.writes()[-1].json["name"] == row.name
+    shown = "team-wiki" + "".join(f"\\u{ord(each):04x}" for each in end)
+    assert shown in page.texts(f"{DIALOG} .client-text")
+    assert "team-wiki" not in page.texts(f"{DIALOG} .client-text")
+
+
+@pytest.mark.parametrize("cron", [" 0 * * * *", "0 * * * *\n", "0  *\t* * * "])
+def test_a_schedule_that_was_not_touched_stays_as_it_is(
+    cron: str, operator: Operator, page: Page, fake: FakeConsole
+) -> None:
+    row = draft(fake, {"seeds": [{"url": "https://docs.example.org/"}]}, connector_type="web")
+    row.schedule = row.reconcile_schedule = cron
+    operator.edit(row)
+    operator.press_main()
+    opened(page)
+    assert operator.writes()[-1].json["schedule"] == cron
+    assert operator.writes()[-1].json["reconcile_schedule"] == cron
+    go_on(page)
+    page.wait_text("Test passed")
+    assert operator.write_lines() == [CHECK, TEST]
+    assert operator.writes()[-1].json == confirming(row.digest)
+
+
+def test_a_save_that_sends_nothing_confirms_nothing(
+    operator: Operator, page: Page, fake: FakeConsole
+) -> None:
+    row = draft(fake)
+    operator.edit(row)
+    page.fill("Sync schedule", CRON)
+    page.fill("Sync schedule", row.schedule or "")
+    assert operator.main_button() == "Save and approve credential"
+    press(operator)
+    assert not page.exists("dialog")
+    assert operator.writes() == []
+    assert row.unconfirmed
+    assert operator.main_button() == "Test connection"
+    operator.press_main()
+    opened(page)
+    assert operator.write_lines() == [CHECK]
+
+
 def test_settings_that_the_server_refuses_are_shown_at_their_field(
     operator: Operator, page: Page, stub: Stub, row: Row
 ) -> None:

@@ -59,6 +59,10 @@ export async function shownFirst(which, form, values, act) {
   return true;
 }
 
+/** Whether saving `values` sends anything at all. */
+export const writes = (form, values, fields) => form.saved !== fingerprint(values)
+  || fields.some((each) => each.filled) || NEEDS_APPROVAL.has(form.credentialState);
+
 /** Save `values` and the entered credentials, then approve `names`. `fields` are the credential
  *  fields; `created` runs once the source exists. `at(field)` says which credential is in hand. */
 export async function saveAndApprove(which, form, values, names, fields, { created, at }) {

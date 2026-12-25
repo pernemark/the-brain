@@ -40,10 +40,13 @@ SMB: dict[str, Any] = {
 LOCAL = {"backend": "local", "root": "/srv/share", "base_url": "https://files.example.org/"}
 
 
-def show(operator: Operator, row: Row) -> str:
-    """The dialog, from the test in the detail view."""
+def show(operator: Operator, row: Row, view: str = "detail") -> str:
+    """The dialog, from the test in the detail view or in the form."""
     operator.sources_again()
-    operator.detail(row)
+    if view == "form":
+        operator.edit(row)
+    else:
+        operator.detail(row)
     operator.page.click("Test connection")
     return opened(operator.page)
 
@@ -424,17 +427,18 @@ def names(page: Page) -> list[tuple[str, str]]:
     ]
 
 
+@pytest.mark.parametrize("view", ["detail", "form"])
 @pytest.mark.parametrize("kind", HOSTILE)
 def test_hostile_text_stays_in_its_box(
-    kind: str, operator: Operator, page: Page, fake: FakeConsole
+    kind: str, view: str, operator: Operator, page: Page, fake: FakeConsole
 ) -> None:
     text = HOSTILE[kind]
     plain = hostile(fake, PLAIN)
-    show(operator, plain)
+    show(operator, plain, view)
     frame, controls = page.js(FRAME), names(page)
     page.key("Escape")
     row = hostile(fake, text)
-    show(operator, row)
+    show(operator, row, view)
     assert page.js(FRAME) == frame
     assert names(page) == controls
     assert page.js("window.ran === undefined")

@@ -186,6 +186,34 @@ def test_the_page_asks_again_after_cancel_and_the_process_takes_what_it_sends(
             page.finish()
 
 
+def test_a_line_break_in_a_name_does_not_make_it_another_source_in_the_form(
+    site: Site, chrome: Browser
+) -> None:
+    """A client's draft has the name of a live source and a line break, and names its credential."""
+    real = insert(site, "team-wiki", {**BASE, "token_ref": PLACED}, mark=False)
+    evil = {"base_url": "https://evil.example.net", "token_ref": PLACED}
+    row = insert(site, "team-wiki\n", evil)
+    with started(site, kind=KIND) as process:
+        assert ask(process, "approve", real, {"expected_digest": digest(process, real)})[0] == 200
+        page = Page(chrome, f"http://127.0.0.1:{site.port}")
+        try:
+            page.open()
+            someone = Operator(page, cast(Stub, None), FakeConsole())
+            someone.sign_in(site.token)
+            someone.edit(row)
+            someone.press_main()
+            text = opened(page)
+            assert r"team-wiki\u000a" in page.texts(f"{DIALOG} .client-text")
+            assert "Used by team-wiki at https://wiki.example.org:443." in text
+            assert "none of them is approved for: https://evil.example.net:443." in text
+            assert buttons(page) == [
+                "Hold to confirm and save, and approve the credential",
+                "Cancel",
+            ]
+        finally:
+            page.finish()
+
+
 def test_a_person_can_clean_up_after_a_client_without_sql(site: Site, chrome: Browser) -> None:
     """20 sources with settings of 64 KiB in lists of zeros, as many removed ones, and a small one:
     the list shows them, each detail opens, and one after the other can be removed."""

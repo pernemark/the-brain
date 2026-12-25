@@ -6,7 +6,7 @@ import { closeDialog } from "./confirm_dialog.js";
 import { isWaiting, make, setText, setWaiting } from "./dom.js";
 import { ENTRY_OFF, FormCredentials } from "./form_credentials.js";
 import { approveCard, credentialCard, sourceCard } from "./form_fields.js";
-import { adopt, fingerprint, pinned, saveAndApprove, shownFirst } from "./form_save.js";
+import { adopt, fingerprint, pinned, saveAndApprove, shownFirst, writes } from "./form_save.js";
 import { inSentence, settingsText, typeLabel } from "./format.js";
 import { lossy, readObject } from "./json_scan.js";
 import { load } from "./load.js";
@@ -26,6 +26,7 @@ export function openForm(shell, id) {
   const content = make("div", "content stack");
   const form = { id: null, name: "", digest: "", saved: null, state: "draft", now: "",
     credentialState: "", nextSync: null, stored: new Set(), type: "", unconfirmed: false, shown: null };
+  const filled = {}; // each schedule as the server has it, and as its field shows it
   let proposed = "";
   let step = SAVE;
   let stale = false; // the settings changed elsewhere: only "Load the current settings" goes on
@@ -69,8 +70,9 @@ export function openForm(shell, id) {
   /** The checked values of the form, or null after showing what is wrong at its field. */
   function checked() {
     const refuse = (name, text) => { first.fields[name].error.show(text); return null; };
-    const name = inputOf("name").value;
-    if (name.trim() === "") return refuse("name", "Enter a name.");
+    // A field of one line drops a line break: the name of a source that exists is the server's.
+    const name = form.id === null ? inputOf("name").value : form.name;
+    if (form.id === null && name.trim() === "") return refuse("name", "Enter a name.");
     if (form.type === "") return refuse("connector_type", "Choose a type.");
     if (unsafe) return refuse("settings", LOSSY);
     const { value, problem } = parsed();
@@ -79,7 +81,8 @@ export function openForm(shell, id) {
     if (found.problem !== null) return refuse("settings", found.problem);
     if (!credentials.entry && found.fields.length > 0) return refuse("settings", ENTRY_OFF);
     if (!credentials.check()) return null;
-    const cron = (each) => inputOf(each).value.trim() || null;
+    const cron = (each) => (inputOf(each).value === filled[each]?.shown ? filled[each].value
+      : inputOf(each).value.trim() || null);
     return { names: found.names, values: { name, connector_type: form.type, settings: value,
       schedule: cron("schedule"), reconcile_schedule: cron("reconcile_schedule") } };
   }
@@ -125,7 +128,8 @@ export function openForm(shell, id) {
     if (ready === null) return;
     await run(async (which, at) => {
       const act = ready.names.length === 0 ? ACTS.save : ACTS.approve;
-      if (!(await shownFirst(which, form, ready.values, act))) return;
+      if (writes(form, ready.values, credentials.fields())
+        && !(await shownFirst(which, form, ready.values, act))) return;
       await saveAndApprove(which, form, ready.values, ready.names, credentials.fields(),
         { created: becomeEdit, at });
       if (!READY.has(form.credentialState)) {
@@ -257,8 +261,10 @@ export function openForm(shell, id) {
     inputOf("name").value = source.name;
     inputOf("connector_type").value = typeLabel(source.connector_type);
     for (const name of ["name", "connector_type"]) inputOf(name).readOnly = true;
-    inputOf("schedule").value = source.schedule ?? "";
-    inputOf("reconcile_schedule").value = source.reconcile_schedule ?? "";
+    for (const name of ["schedule", "reconcile_schedule"]) {
+      inputOf(name).value = source[name] ?? "";
+      filled[name] = { value: source[name], shown: inputOf(name).value };
+    }
     inputOf("settings").value = settingsText(settings);
     setText(first.typeHint, hint(form.type));
     first.typeHint.hidden = first.typeHint.textContent === "";
