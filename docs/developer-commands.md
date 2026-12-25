@@ -2553,6 +2553,8 @@ the machine through `--remote-debugging-pipe` with the standard library only, ag
 ```bash
 uv run pytest tests/console                  # about 4 minutes; skipped without Chrome locally, failed in CI
 BRAIN_TEST_CHROME=/path/to/chrome uv run pytest tests/console   # a Chrome or Chromium that is not on PATH
+# "never true: ... #main > *" with an empty page: Chrome drops what it loads (net::ERR_NETWORK_CHANGED) when a
+# Docker network or container comes or goes on the same machine. Run it again without that beside it.
 uv run python -m tests.console.serve         # open the page against the stub: prints its address and a synthetic token
 ```
 

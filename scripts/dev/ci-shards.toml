@@ -34,7 +34,8 @@
 #
 # M13-19: the tests of the console's page were 339 s in eight runs from 51781038851 to 51794353009,
 # and those of the requests came to them. So the core's Git tests (73 s) went from `pgfree` to
-# `extr` (318 s in the same runs).
+# `extr` (318 s in the same runs), and two files of the page (115 s of the 563 s that `pgfree` took in
+# run 51806696498) to `page` and `rest`: M13-30 brings more.
 #
 # Shards without services (M12-83). A shard with `job = "<name>"` runs in the job `tests-<name>`,
 # which has no service containers and no stand-ins and sets no BRAIN_TEST_* variable; the job's
@@ -369,6 +370,7 @@ paths = [
   # What the worker carries out for an operator (M13-21): `github`, where they would land, had no room.
   "tests/worker/test_request_process.py",
   "tests/worker/test_request_steps.py",
+  "tests/console/test_review_words.py",  # from `pgfree`, which had no room (M13-19)
 ]
 ignore = [
   "tests/relationships/test_infer_pipeline.py",  # `ghmore` runs it (M12-65)
@@ -435,6 +437,7 @@ paths = [
   "tests/test_audit_allowlist.py",
   "tests/test_package.py",
   "tests/search/test_combined_usable.py",
+  "tests/console/test_review_dialog.py",  # from `pgfree`, which had no room (M13-19)
 ]
 ignore = [
   "tests/api/leak",
@@ -516,6 +519,10 @@ slug = "pgfree"
 job = "free"
 paths = [
   "tests/console",  # from `page`
+]
+ignore = [
+  "tests/console/test_review_dialog.py",  # `rest` runs it (M13-19)
+  "tests/console/test_review_words.py",  # `page` runs it (M13-19)
 ]
 
 # Docling without the one test that stores in the database and the bucket (`office` runs it), the
