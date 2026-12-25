@@ -42,11 +42,7 @@ async def read(
 ) -> FoundExcerpt | NoExcerpt:
     async with world.connect() as conn:
         return await excerpt_for(
-            conn,
-            world.store,
-            revision,
-            anchor,
-            **{"limit": 100_000, "max_failures": 100, **options},
+            conn, world.store, revision, anchor, **{"limit": 100_000, **options}
         )
 
 

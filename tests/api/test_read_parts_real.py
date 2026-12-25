@@ -41,7 +41,6 @@ from tests.api.parts_support import (
     parts,
     recorded,
     result_hash,
-    result_size,
     text_of,
 )
 from tests.core.conftest import S3Env
@@ -210,8 +209,7 @@ async def test_the_dearest_places(
         assert (body["results"][0]["content"], body["next"]) == (want.text, want.next)
         return time.perf_counter() - begun[0]
 
-    size, load = result_size(document) / MIB, os.getloadavg()[0]
-    print(f"\n{size:.1f} MiB, {len(own['elements'])} parts, load {load:.1f}")
+    print(f"\n{len(own['elements'])} parts, load {os.getloadavg()[0]:.1f}")
     for at_once in (1, 2):
         times = []
         for _ in range(3):

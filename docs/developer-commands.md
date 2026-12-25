@@ -1081,7 +1081,7 @@ An item that does not exist, that the caller may not see, or that cannot be cite
   100,000 characters). Measured in the built image (384 MiB, one CPU, over HTTP, machine load 27, three times each; the environment
   of the image as it is, without a fixed mmap threshold), read from parts: a PDF of 1,000 pages 34 pieces and at most 2.4 s (8.2 s
   when each piece decoded the whole), a Word file of 500 pages 15 pieces and at most 1.1 s, a workbook of 100,000 cells 12 pieces
-  and BOOK100 s, one of 200,000 cells with every second row empty 12 pieces and BOOK200 s. A document without parts is decoded
+  and at most 0.7 s, one of 200,000 cells with every second row empty 12 pieces and at most 0.9 s. A document without parts is decoded
   whole for each piece: the dearest one of 2 MiB takes about 0.6 s of CPU a piece.
 - **Bound.** At most two reads per process hold a connection and load content. A further one waits, without a connection, for at
   most a quarter of `BRAIN_API_RUN_TIMEOUT_SECONDS` and is then the fixed `503`, with `SlotsBusy` in the log. One text or

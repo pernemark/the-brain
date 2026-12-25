@@ -76,7 +76,7 @@ async def excerpt_for(
     *,
     start: int = 0,
     limit: int,
-    max_failures: int,
+    max_failures: int = 100,
     older: bool = False,
     max_bytes: int | None = None,
     work: OffLoop = off_loop,
