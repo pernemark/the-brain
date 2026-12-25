@@ -1386,8 +1386,8 @@ commands of the identity; on one that is not, they end with an error and change 
    openssl rand -hex 32 >secrets/operator_mcp_token
    ```
 
-   Compose mounts the file itself. After an editor, `mv` or anything else that puts another file in its place, the console keeps the old file, and
-   **the old token works** until a restart, which ends the page's connections and every call under way, a connection test included:
+   Compose mounts the file itself. After an editor, `mv`, `rm` with `make-dev-secrets.sh`, or anything else that puts another file in its place,
+   the console keeps the old file, and **the old token works, whatever the new file says and also after an `up`,** until a restart, which ends the page's connections and every call under way, a connection test included:
 
    ```bash
    docker compose restart console
@@ -1406,8 +1406,12 @@ commands of the identity; on one that is not, they end with an error and change 
    truncate -s 0 secrets/operator_mcp_token
    ```
 
+   **Only if the console still has this file.** When it was replaced or deleted at any time since the console started, or you do not know, the
+   old token still works after this: also run the restart under 4.
+
    The console and its token go on working in each case. An identity that was disabled stays so, also after an `up`, and the first command under
-   "On" refuses it with exit 3: somebody locked it out. The way back is a command of its own:
+   "On" refuses it with exit 3: somebody locked it out. The way back is a command of its own. **If the token
+   leaked, write a new one first,** as under 4: `enable` lets in whoever has the one in the file.
 
    ```bash
    BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity enable operator-mcp
@@ -1852,7 +1856,7 @@ docker compose down -v                           # stop and delete the stack's d
 - `make-dev-secrets.sh` creates `secrets/postgres_password`, `s3_access_key`, `s3_secret_key`, `s3_config.json` and
   `smb_password` (the one login account of the Samba stand-in; 32 random alphanumeric characters; mode 0600, directory 0700), `operator_token`
   (what signs you in to the console; the same form and mode), `operator_mcp_token` (mode 0600 and **empty**: the operator MCP server is off until
-  you write a token into it, "Operator MCP server"; the script never writes into it, and says in one line whether there is a token) and the four `opensearch_*` files (mode 0444; see "The search index" below), and keeps any file that already exists. Delete a file to rotate it. It prints nothing
+  you write a token into it, "Operator MCP server"; the script never writes into it, and says in one line whether it has content; do not rotate this one by deleting it) and the four `opensearch_*` files (mode 0444; see "The search index" below), and keeps any file that already exists. Delete a file to rotate it. It prints nothing
   secret. Compose mounts these as `secrets:` files under `/run/secrets` (`brain` sees `postgres_password` as
   `database_password`). It never writes through a symlink: if `secrets/` or one of these files is a symlink (or not a
   regular file) it exits non-zero naming the path, before writing anything, and leaves the link alone; new files are written
@@ -1916,7 +1920,7 @@ docker compose down -v                           # stop and delete the stack's d
   - **The operator MCP server** is `/mcp` of the same address, off until you switch it on ("Operator MCP server"). `operator-mcp-identity`, in the
     profile `operator-mcp`, makes its identity when you run it; `up` never does.
   - `scripts/dev/smoke-console.sh` checks all of this on the running stack. It makes a new operator token and restarts services. It runs
-    `smoke-operator-mcp.sh` too, so it ends with an error when you have switched the operator MCP server on.
+    `smoke-operator-mcp.sh` too, so it refuses, before it changes anything, when you have switched the operator MCP server on.
 - **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker` and `console` (M13-8: a connection test of a GitHub source uses the mirrors and their locks) only, at `/data/git-mirrors`, and
   `BRAIN_GIT_MIRROR_DIR=/data/git-mirrors` points the mirror store there (the GitHub connector and the code index job use it). The
   one-shot `git-mirrors-init` (the worker's image, root with only `CHOWN` and `FOWNER`) gives the mount point to

@@ -355,17 +355,21 @@ mv -f "$token_file.new" "$token_file"
 cp "$token_file" "$work/fourth.token"
 header "$token_file" fourth
 refused fourth
+mcp 200 third call # the console still has the file that is gone: what the guide warns of
+quietly scripts/dev/make-dev-secrets.sh || die "make-dev-secrets.sh fails"
+mcp 200 third call
 quietly restart || die "the console does not start again"
 healthy
 refused third
 serves fourth
 replaced=false
-pass "a file put in its place is seen after a restart of the console"
+pass "a file put in its place is seen after a restart of the console, and until then the old token works"
 
+since="$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" # a restart keeps the log: a record of an earlier run is no answer
 cat "$console_token" >"$token_file"
 refused console fourth
 console_works
-docker compose logs --no-color --no-log-prefix console 2>&1 </dev/null | grep -F '"same_as_operator"' | grep -cF '"operator_mcp_token"' >/dev/null ||
+docker compose logs --no-color --no-log-prefix --since "$since" console 2>&1 </dev/null | grep -F '"same_as_operator"' | grep -cF '"operator_mcp_token"' >/dev/null ||
   die "the log does not say that both files hold the same token"
 pass "the console's token in both files: /mcp is 401 with it, and the console works"
 # From here to the end the server has a token, so what empties the file is what takes back.

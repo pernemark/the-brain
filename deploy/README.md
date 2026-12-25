@@ -342,11 +342,12 @@ The console's process serves a second MCP server at `/mcp`, for a client that he
 an upgrade,** until a person does two things: makes the Secret `brain-operator-mcp-token`, and makes the identity `operator-mcp`. No job
 and no manifest does either. The commands of the identity run in the operator pod ("Commands a person runs").
 
-1. **On.** Write a token of its own into a file, never the console's; the file keeps it off the command line. Then the identity:
+1. **On.** Write a token of its own into a file, never the console's; the file keeps it off the command line. Any
+   path outside a repository will do. Then the identity:
 
    ```bash
-   (umask 077 && openssl rand -hex 32 >operator_mcp_token)
-   kubectl create secret generic -n brain brain-operator-mcp-token --from-file=operator_mcp_token
+   (umask 077 && openssl rand -hex 32 >"$HOME/operator_mcp_token")
+   kubectl create secret generic -n brain brain-operator-mcp-token --from-file=operator_mcp_token="$HOME/operator_mcp_token"
    kubectl exec -n brain operator -- python -m brain.operations.operator_identity add operator-mcp
    kubectl exec -n brain operator -- python -m brain.operations.operator_identity show operator-mcp
    ```
@@ -371,25 +372,26 @@ and no manifest does either. The commands of the identity run in the operator po
 4. **A new token.** The one before it works until the kubelet has renewed the volume; the restart above ends that at once:
 
    ```bash
-   (umask 077 && openssl rand -hex 32 >operator_mcp_token)
-   kubectl create secret generic -n brain brain-operator-mcp-token --from-file=operator_mcp_token --dry-run=client -o yaml | kubectl replace -n brain -f -
+   (umask 077 && openssl rand -hex 32 >"$HOME/operator_mcp_token")
+   kubectl create secret generic -n brain brain-operator-mcp-token --from-file=operator_mcp_token="$HOME/operator_mcp_token" --dry-run=client -o yaml | kubectl replace -n brain -f -
    ```
 
-   When both Secrets held the same token, replace both: the console's has been in a client's hands.
+   Give it to the client and delete the file. When both Secrets held the same token, replace both: the console's has been in a client's hands.
 5. **Off, at once,** from the client's next call on:
 
    ```bash
    kubectl exec -n brain operator -- python -m brain.operations.operator_identity disable operator-mcp
    ```
 
-   For good: delete the Secret as well, and restart the console with the line under 1, so that nothing keeps the old value. These two also do it
-   without an operator pod:
+   **No operator pod runs** (it ends itself after 8 hours), or it is off for good: delete the Secret, and restart the console with the
+   last line of step 1. Until that restart the old token can go on working:
 
    ```bash
    kubectl delete secret -n brain brain-operator-mcp-token
    ```
 
-   The console and its token go on working. A disabled identity stays so; `add` refuses it with exit 3, and the way back is:
+   The console and its token go on working. A disabled identity stays so; `add` refuses it with exit 3, and the way back is the line below. **If
+   the token leaked, make a new one first,** as under 4 and with the restart: `enable` lets in whoever has the present one.
 
    ```bash
    kubectl exec -n brain operator -- python -m brain.operations.operator_identity enable operator-mcp
@@ -465,7 +467,9 @@ Service `console`, port 8081, which only the namespace of the ingress reaches. A
 - take a body of up to 320 KiB and have all of it before the pod gets the request; wait for an answer longer than the longest tool call, which
   can take 120 seconds;
 - **hold fewer than 16 requests for `/mcp` at once, and only a few for each client.** That is what keeps one client from taking every place
-  ("The operator MCP server"). A time limit for sending does less: it counts between two writes, so a client that reads very slowly passes it;
+  ("The operator MCP server"). A time limit for sending does less: it counts between two writes, so a client that reads very slowly passes it.
+  Such a limit counts before the token is checked: whoever reaches the proxy can take all of these places with slow requests, without a
+  token and from a few addresses, and so block `/mcp`, not the page;
 - add no `Origin` header and answer no preflight request (`OPTIONS`) of a browser itself. No page of another address is a client.
 
 **Who does not want the operator MCP server leaves `/mcp` out of the proxy.** A proxy that passes on everything to publish the page publishes
@@ -523,7 +527,7 @@ http {
         server_name brain-operator-mcp.example.org;
         limit_conn one_client 5;
         limit_conn all_clients 12;     # fewer than the server's 16
-        location = /mcp { proxy_pass http://brain_console; }
+        location = /mcp { proxy_pass http://brain_console/mcp; }    # this path, not the client's spelling of it
         location /      { return 404; }
     }
 }

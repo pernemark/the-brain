@@ -233,21 +233,24 @@ run "$out" >/dev/null || fail "run after deleting operator_token failed"
 # The operator MCP server's token (M13-23): the script makes the file empty and never fills it, so the
 # server stays off until a person writes a token. One that is there stays byte for byte.
 mcp="$out/operator_mcp_token"
-off="the operator MCP server is off"
-on="the operator MCP server has a token"
+off="operator_mcp_token is empty: no token for the operator MCP server."
+on="operator_mcp_token has content: a token for the operator MCP server"
+restart="the old token still works until: docker compose restart console"
 [ -f "$mcp" ] && [ ! -s "$mcp" ] || fail "operator_mcp_token is not an empty file after two runs"
 said="$(run "$out" 2>&1)" || fail "the run with an empty operator_mcp_token failed"
-[ "$(grep -c "operator MCP server" <<<"$said")" -eq 1 ] && grep -qF -- "$off" <<<"$said" || fail "the script does not say in one line that the server is off"
+[ "$(grep -c "operator MCP server" <<<"$said")" -eq 1 ] && grep -qF -- "$off" <<<"$said" || fail "the script does not say in one line that there is no token"
 printf 'synthetic-mcp-canary\n\n  x' >"$mcp" # not a form that anything else would leave alone by accident
 cp "$mcp" "$work/mcp.before"
 chmod 0644 "$mcp"
 said="$(run "$out" 2>&1)" || fail "the run with a filled operator_mcp_token failed"
 cmp -s "$mcp" "$work/mcp.before" || fail "a filled operator_mcp_token was changed"
 [ "$(mode "$mcp")" = 600 ] || fail "a filled operator_mcp_token is $(mode "$mcp"), want 600"
-[ "$(grep -c "operator MCP server" <<<"$said")" -eq 1 ] && grep -qF -- "$on" <<<"$said" || fail "the script does not say in one line that the server has a token"
+[ "$(grep -c "operator MCP server" <<<"$said")" -eq 1 ] && grep -qF -- "$on" <<<"$said" || fail "the script does not say in one line that there is a token"
 [[ "$said" != *canary* ]] || fail "the script prints what operator_mcp_token holds"
 rm "$mcp"
-run "$out" >/dev/null || fail "run after deleting operator_mcp_token failed"
+said="$(run "$out" 2>&1)" || fail "run after deleting operator_mcp_token failed"
+grep -F -- "$off" <<<"$said" | grep -qF -- "$restart" || fail "after a deleted token the script does not say that a running console still takes it"
+if grep -qiE "MCP server is off|is refused" <<<"$said"; then fail "the script says more than it knows of a running console"; fi
 [ -f "$mcp" ] && [ ! -s "$mcp" ] && [ "$(mode "$mcp")" = 600 ] || fail "a deleted operator_mcp_token is not empty and 0600 again"
 
 # No value of a file is in what the script prints, on a first run and on a later one.

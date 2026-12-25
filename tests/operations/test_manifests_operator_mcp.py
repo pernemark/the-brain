@@ -60,6 +60,10 @@ def _blocks(section: str, language: str) -> list[str]:
 
 
 def _commands(section: str) -> list[str]:
+    """Every command of a guide. A block that is not marked ``bash`` would hide its commands."""
+    marks = [line.strip() for line in section.splitlines() if re.match(r"\s*(```|~~~)", line)]
+    assert set(marks[::2]) == {"```bash"}, marks
+    assert set(marks[1::2]) == {"```"}, marks
     return [line for block in _blocks(section, "bash") for line in _lines(block)]
 
 
@@ -165,7 +169,13 @@ def test_the_console_has_the_port_and_the_memory_it_had(name: str) -> None:
 def test_the_guide_for_compose_is_what_the_smoke_script_runs() -> None:
     guide = _commands(_compose_guide())
     _, rest = SMOKE.split("# --- the commands of the guide ---", 1)
-    part, _ = rest.split("# --- end of the commands of the guide ---", 1)
+    part, script = rest.split("# --- end of the commands of the guide ---", 1)
+    # Each function that holds a command is called, not only written down.
+    functions = re.findall(r"(?m)^(\w+)\(\) \{", part)
+    assert len(functions) == 7
+    before = r"(?:^|\bquietly|\bif|\$\(|&&|\|\||;)"
+    called = [each for each in functions if re.search(rf"(?m){before}\s*{each}\b", script)]
+    assert called == functions
     run = [
         line for line in _lines(part)[1:] if not re.match(r"#|\w+\(\) \{|\}$", line)
     ]  # the first line is what is left of the heading
@@ -195,7 +205,7 @@ def test_the_guide_for_a_cluster_fits_the_objects() -> None:
     mounted = json.dumps(pod_spec(console))
     done = []
     for line in _commands(_cluster_guide()):
-        if line == f"(umask 077 && openssl rand -hex 32 >{KEY})":
+        if line == f'(umask 077 && openssl rand -hex 32 >"$HOME/{KEY}")':
             done.append("token")
             continue
         words = _kubectl(line)
@@ -213,7 +223,7 @@ def test_the_guide_for_a_cluster_fits_the_objects() -> None:
             assert SECRET in words, line
             assert f'"{SECRET}"' in mounted
             if words[1] == "create":
-                assert f"--from-file={KEY}" in words  # the file's name is the key
+                assert f"--from-file={KEY}=$HOME/{KEY}" in words
                 assert "--from-literal" not in line
             done.append(f"{words[1]} secret")
     assert done == [
@@ -278,6 +288,8 @@ def test_the_example_of_the_proxy_holds_the_numbers_of_the_server() -> None:
         for name, block in (("page", page), ("mcp", mcp))
     }
     assert passed == {"page": ["= /", "/static/", "/api/"], "mcp": ["= /mcp"]}
+    # With a path of its own nginx does not pass on what the client wrote, such as /api/x/../../mcp.
+    assert "location = /mcp { proxy_pass http://brain_console/mcp; }" in mcp
     for block in (page, mcp):
         assert re.search(r"location /\s+\{ return 404; \}", block)
     assert _value(mcp, "limit_conn one_client", "") < _value(mcp, "limit_conn all_clients", "")

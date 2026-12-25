@@ -3,10 +3,13 @@
 #
 # Idempotent: a secret file that already exists is kept, so running it again never rotates a
 # password under a running stack. To rotate, delete the file (or the whole directory) and run it
-# again. Files are mode 0600 and the directory 0700. Nothing secret is printed.
+# again; not operator_mcp_token (below), and a service that runs keeps what it had until it is started again. Files are mode 0600 and the directory 0700. Nothing secret is printed.
 #
 # One file stays empty: operator_mcp_token (M13-23). Without a token the operator MCP server refuses every
 # request, and only a person switches it on, by writing one into that file. This script never writes into it.
+# DO NOT ROTATE IT BY DELETING IT: a console that runs keeps the deleted file, and the old token works, until
+# `docker compose restart console`. Write a new token into the file, or empty it, in place
+# (docs/developer-commands.md, "Operator MCP server").
 #
 # For the stack's OpenSearch (M08-17) it makes, with openssl, a password, a synthetic CA certificate
 # and a server certificate with its key. These four files are 0444: the OpenSearch image runs as its
@@ -208,7 +211,8 @@ ensure_certificates
 
 echo "dev secrets ready in ${dir#"$root"/} (mode 0600, the opensearch_* files 0444, directory 0700)"
 if [ -s "$dir/operator_mcp_token" ]; then
-  echo "the operator MCP server has a token (operator_mcp_token)"
+  echo "operator_mcp_token has content: a token for the operator MCP server"
 else
-  echo "the operator MCP server is off: operator_mcp_token is empty"
+  # What a running console holds is not known here: its mount is still the file that was there at its start.
+  echo "operator_mcp_token is empty: no token for the operator MCP server. If it was deleted or replaced while the console ran, the old token still works until: docker compose restart console"
 fi
