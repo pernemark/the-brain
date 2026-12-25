@@ -43,12 +43,19 @@ good_template='
 }
 '
 # `mcp` is `brain` with another command and port, in a profile of its own (M12-37), and
-# `operator-mcp-identity` is `operator-identity` with another command, in one too (M13-23).
+# `operator-mcp-identity` is `operator-identity` with another command, in one too (M13-23). `request-runner`
+# is `worker` without the entered credentials, with variables and a stop of its own (M13-22).
 good="$(printf '%s' "$good_template" | jq -c --arg root "$root" '
   walk(if type == "string" then sub("^@ROOT@"; $root) else . end)
   | .services.mcp = (.services.brain + {"profiles": ["mcp"], "command": ["python", "-m", "brain.mcp"]})
   | .services.mcp.ports[0].published = "8001"
-  | .services["operator-mcp-identity"] = (.services["operator-identity"] + {"profiles": ["operator-mcp"]})')"
+  | .services["operator-mcp-identity"] = (.services["operator-identity"] + {"profiles": ["operator-mcp"]})
+  | .services["request-runner"] = (.services.worker + {"stop_grace_period": "30s",
+      "environment": {"BRAIN_DATABASE_HOST": "postgres", "BRAIN_CONTENT_STORE_ENDPOINT": "http://s3:8333",
+        "BRAIN_GIT_MIRROR_DIR": "/data/git-mirrors", "BRAIN_ZOEKT_URL": "http://zoekt:6070",
+        "BRAIN_ZOEKT_SPOOL_DIR": "/data/spool", "BRAIN_SEARCH_URL": "https://opensearch:9200",
+        "BRAIN_SEARCH_USERNAME": "admin", "BRAIN_SEARCH_CA_FILE": "/run/secrets/search_ca.pem"}})
+  | .services["request-runner"].volumes |= map(select(.source != "source-credentials"))')"
 
 expect() { # expect pass|fail <description> <json> [text the message must contain]
   local want="$1" what="$2" json="$3" got=pass msg
@@ -389,6 +396,42 @@ expect fail "no services key" '{}'
 expect fail "empty input" ''
 expect fail "not JSON" 'not json'
 expect fail "two documents" "$good $good"
+
+# The request runner, which deletes stored content for good (M13-22): exactly its secrets, mounts and
+# variables, one more and one less of each, no port and its own time to stop.
+runner() { mutate ".services[\"request-runner\"] |= ($1)"; }
+for name in postgres_password s3_access_key s3_secret_key opensearch_password opensearch_ca; do
+  expect fail "the runner without $name" "$(runner "del(.secrets[] | select(.source == \"$name\"))")" "request-runner: secret $name is missing"
+done
+for name in operator_token operator_mcp_token smb_password; do
+  expect fail "the runner with $name" "$(runner ".secrets += [{\"source\": \"$name\", \"target\": \"/run/secrets/$name\"}]")" "request-runner: secret $name is not on its allowlist"
+done
+for name in zoekt-spool git-mirrors; do
+  expect fail "the runner without $name" "$(runner "del(.volumes[] | select(.source == \"$name\"))")" "request-runner: mount at"
+done
+expect fail "the runner with the entered credentials" "$(runner '.volumes += [{"type":"volume","source":"source-credentials","target":"/data/source-credentials","read_only":true,"volume":{}}]')" "request-runner: mount at /data/source-credentials is not on its allowlist"
+for name in BRAIN_CONTENT_STORE_ENDPOINT BRAIN_DATABASE_HOST BRAIN_GIT_MIRROR_DIR BRAIN_SEARCH_CA_FILE BRAIN_SEARCH_URL BRAIN_SEARCH_USERNAME BRAIN_ZOEKT_SPOOL_DIR BRAIN_ZOEKT_URL; do
+  expect fail "the runner without $name" "$(runner "del(.environment[\"$name\"])")" "request-runner: variable $name is missing"
+done
+expect fail "the runner without an environment" "$(runner 'del(.environment)')" "request-runner: variable BRAIN_DATABASE_HOST is missing"
+for name in BRAIN_LOG_LEVEL BRAIN_TIKA_ENDPOINT brain_database_host; do
+  expect fail "the runner with $name" "$(runner ".environment[\"$name\"] = \"1\"")" "request-runner: variable $name is not on its allowlist"
+done
+expect fail "the runner with a port" "$(runner '.ports = [{"mode":"ingress","host_ip":"127.0.0.1","target":8000,"published":"8002","protocol":"tcp"}]')" "request-runner: key ports is not in its key set"
+expect fail "the runner without a stop time" "$(runner 'del(.stop_grace_period)')" "request-runner: stop_grace_period is not what it must be"
+expect fail "the runner with the console's stop time" "$(runner '.stop_grace_period = "15s"')" "request-runner: stop_grace_period is not what it must be"
+expect fail "the runner with init" "$(runner '.init = true')" "request-runner: init is not what it must be"
+expect fail "the runner without a healthcheck" "$(runner 'del(.healthcheck)')" "request-runner: no healthcheck"
+expect fail "the runner without a memory limit" "$(runner 'del(.mem_limit)')" "request-runner: no memory limit"
+expect fail "the runner with a writable root" "$(runner '.read_only = false')" "request-runner: root file system is not read-only"
+expect fail "the runner without cap_drop" "$(runner 'del(.cap_drop)')" "request-runner: cap_drop does not include ALL"
+# The retention window that a person sees on the console is the one that the runner deletes by.
+retention='BRAIN_PURGE_RETENTION_SECONDS'
+expect pass "one retention window in both" "$(mutate ".services[\"request-runner\", \"console\"].environment.$retention = \"2592000\"")"
+for only in request-runner console; do
+  expect fail "a retention window in the $only only" "$(mutate ".services[\"$only\"].environment.$retention = \"2592000\"")" "request-runner and console: $retention is not set equally in both"
+done
+expect fail "two retention windows" "$(mutate ".services[\"request-runner\"].environment.$retention = \"2592000\" | .services.console.environment.$retention = \"86400\"")" "request-runner and console: $retention is not set equally in both"
 
 # The mount table and the key sets name the same services (M08-12). The tables are in the check
 # itself, so a copy of it with one extra row runs on the passing stack at the copy's own root.

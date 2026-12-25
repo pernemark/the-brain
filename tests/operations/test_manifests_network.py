@@ -41,6 +41,7 @@ OUTGOING: dict[str, set[tuple[str, int]]] = {
     "migrate": {DATABASE},
     "prepare-store": {STORE},
     "purge": {DATABASE, STORE, SEARCH},
+    "request-runner": {DATABASE, STORE, SEARCH},
     "content-check": {DATABASE, STORE},
     "operator": {DATABASE, STORE, SEARCH, EMBEDDINGS, SOURCES},
     "tika": set(),
@@ -52,6 +53,7 @@ BETWEEN = {
     ("mcp", "zoekt", 6070),
     ("worker", "zoekt", 6070),
     ("purge", "zoekt", 6070),  # the purge asks Zoekt what it still serves
+    ("request-runner", "zoekt", 6070),  # as the purge
     ("worker", "tika", 9998),
 }
 INTO = {

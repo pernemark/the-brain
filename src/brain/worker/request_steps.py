@@ -6,38 +6,31 @@ commands of the same names.
 at them again and writes how they end. Nothing here uses the engine's pool: each transaction has a
 connection of its own, and a check or a rebuild a pool of its own for as long as it works, which is
 built when it begins. So a deployment that cannot build one still starts, and a sync never waits
-for a rebuild's connection. Whatever reads a secret file is built in a thread of its own, one at a
-time (``brain.core.single_thread``), so a secrets volume that hangs holds this loop and not the
-worker; the loop's own limits end the wait.
-
-The worker does not know which names may operate the platform. It looks that the one in whose name
-something is done is an enabled identity.
+for a rebuild's connection. The connection, the thread that reads secret files and the end of the
+loop are those of every such process (``brain.core.operator_request_process``).
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
 from typing import Any, Final
 from uuid import UUID
 
 import psycopg
 
 from brain.config import Settings
-from brain.core import service_identities
+from brain.core import operator_request_process
 from brain.core.catalog import sources
-from brain.core.db import connection_kwargs
 from brain.core.engine_reasons import reason_of
 from brain.core.job_types import DEAD, SUCCEEDED
-from brain.core.operator_request_loop import CarryOut, RequestLoop
+from brain.core.operator_request_loop import CarryOut
 from brain.core.operator_request_policy import WORKER
+from brain.core.operator_request_process import Own, connected
 from brain.core.operator_request_steps_policy import DONE, FAILED, Report, Steps
 from brain.core.operator_requests import Request
-from brain.core.single_thread import SingleThread
 from brain.search import reindex_job
 from brain.search.search_errors import IndexBusy, RebuildBusy
 from brain.worker import rebuild_index, reindex
@@ -59,26 +52,6 @@ _REFUSED: Final[Mapping[str, str]] = {
 
 Outcome = tuple[str | None, Report | None]
 """The code of a step that failed, None for one that is done, and its report."""
-
-
-@dataclass(frozen=True)
-class Own:
-    """What the actions have: the settings, and the one thread that reads secret files."""
-
-    settings: Settings
-    files: SingleThread = field(default_factory=lambda: SingleThread("operator-request-secrets"))
-
-
-@contextlib.asynccontextmanager
-async def connected(own: Own) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
-    """A connection that is closed afterwards, and with it whatever lock its session has."""
-    settings = await own.files.run(lambda: connection_kwargs(own.settings))
-    conn = await psycopg.AsyncConnection.connect(**settings, autocommit=True)
-    try:
-        async with conn:
-            yield conn
-    finally:
-        await conn.close()  # also when a cancellation cut the end of the block above
 
 
 async def _reindexing(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> bool:
@@ -163,11 +136,9 @@ def carrying_out(own: Own) -> CarryOut:
     return carry_out
 
 
-def _loop_ended(task: asyncio.Task[None]) -> None:
-    """The loop ends by itself only at a stop; an error of it is a mistake in it."""
-    if not task.cancelled() and (error := task.exception()) is not None:
-        fields = {"error_type": reason_of(error)}
-        logger.error("worker_requests_crashed", extra={"fields": fields})
+def _crashed(error: BaseException) -> None:
+    fields = {"error_type": reason_of(error)}
+    logger.error("worker_requests_crashed", extra={"fields": fields})
 
 
 async def run(
@@ -175,19 +146,12 @@ async def run(
 ) -> None:
     """Carry out what is asked of the worker until ``stop`` is set, which cancels it. It has
     :data:`STOP_SECONDS` then. An error of the loop does not come out. Tests give ``carry_out``."""
-
     own = Own(settings)
-    loop = RequestLoop(
+    await operator_request_process.run(
+        own,
         WORKER,
-        connect=lambda: connected(own),
+        stop,
         carry_out=carry_out or carrying_out(own),
-        may_act=service_identities.is_enabled,
-        stop=stop,
+        stop_seconds=STOP_SECONDS,
+        crashed=_crashed,
     )
-    task = asyncio.create_task(loop.run())
-    task.add_done_callback(_loop_ended)
-    try:
-        await stop.wait()
-        await asyncio.wait({task}, timeout=STOP_SECONDS)
-    finally:
-        task.cancel()

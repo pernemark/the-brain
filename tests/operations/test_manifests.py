@@ -36,6 +36,7 @@ OBJECTS = {
     "s3-init": ("prepare-store", "ensure-bucket"),
     "migrate": ("migrate", "upgrade"),
     "worker": ("worker", "worker"),
+    "request-runner": ("request-runner", "request-runner"),
     "console": ("console", "console"),
     "tika": ("tika", "tika"),
     "zoekt": ("zoekt", "webserver"),
@@ -65,7 +66,7 @@ DIFFERENCES = {
     ("zoekt-indexer", "command"): "the spool is the subdirectory that the init container makes",
     **{
         (service, "cpu"): "a Python process: a request is enough, and an operator can set a limit"
-        for service in ("brain", "mcp", "s3-init", "migrate", "worker", "console")
+        for service in ("brain", "mcp", "s3-init", "migrate", "worker", "console", "request-runner")
     },
 }
 
@@ -151,6 +152,10 @@ def test_the_probes_of_the_api_and_the_grace_periods() -> None:
     )
     assert console["shareProcessNamespace"] is True  # in place of Compose's `init`
     assert pod_spec(pods(objects)["worker"])["terminationGracePeriodSeconds"] == 600
+    runner = pod_spec(pods(objects)["request-runner"])
+    assert runner["terminationGracePeriodSeconds"] == _seconds(
+        COMPOSE["request-runner"]["stop_grace_period"]
+    )
     by_name = {(each["kind"], each["metadata"]["name"]): each for each in objects}
     for name in ("worker", "console"):
         deployment = by_name["Deployment", name]["spec"]
@@ -241,7 +246,7 @@ def _restricted(obj: dict[str, Any]) -> None:
 def test_every_pod_is_restricted(name: str) -> None:
     objects = build(DEPLOY / name) + build(DEPLOY / "tools")
     found = [each for each in objects if each["kind"] in POD_KINDS]
-    assert len(found) == 12
+    assert len(found) == 13
     for each in found:
         _restricted(each)
 
@@ -274,8 +279,10 @@ def test_each_object_has_the_phase_that_the_installation_selects() -> None:
         for obj in overlay(name):
             phase = obj["metadata"]["labels"]["brain.example/phase"]
             assert phase in phases, obj["metadata"]["name"]
+            # The request runner stops and starts with the schedules: it does what they do.
+            of_schedules = obj["metadata"]["name"] == "request-runner"
             expected = {
-                "Deployment": {"processes"},
+                "Deployment": {"schedules" if of_schedules else "processes"},
                 "Job": {"migrate", "store"},
                 "CronJob": {"schedules"},
             }.get(obj["kind"], {"setup"})

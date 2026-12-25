@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from brain.config import Settings
-from brain.core import operator_request_loop
+from brain.core import operator_request_loop, operator_request_process
 from brain.search.opensearch_client import OpenSearchClient
 from brain.testing import netguard
 from brain.worker import main, rebuild_index, request_steps
@@ -35,7 +35,7 @@ def launch(where: str, directory: Path) -> int:
         return time.monotonic() + (86_400 if (directory / "later").exists() else 0)
 
     loop = functools.partial(operator_request_loop.RequestLoop, clock=clock)
-    setattr(request_steps, "RequestLoop", loop)  # noqa: B010
+    setattr(operator_request_process, "RequestLoop", loop)  # noqa: B010
     setattr(operator_request_loop, "EXTEND_SECONDS", 0.2)  # noqa: B010
     setattr(operator_request_loop, "RETRY_SECONDS", 0.2)  # noqa: B010
     setattr(request_steps, "STOP_SECONDS", 60.0)  # noqa: B010 (it is Final)
