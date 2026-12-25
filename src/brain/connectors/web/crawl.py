@@ -7,8 +7,10 @@ frontier's admission never meets an unknown origin. ``Pass.step`` pops one URL, 
 ``page_read.read_page`` (one request at a time, in pop order: decision 1), classifies it, follows
 the links of an HTML item without ``nofollow`` and reports the outcome; ``None`` once the frontier
 is empty. A redirect makes the requested URL an alias and offers the final URL, which is read when
-it is popped. Duplicate content is decided by first observation in the pass (decision 5), and the
-links of equal content are followed once.
+it is popped; one to a spelling of the page's own address offers nothing, and neither does one whose
+target was refused or too large, which is counted beside ``redirected`` (M12-48). Duplicate content
+is decided by first observation in the pass (decision 5), and the links of equal content are
+followed once.
 
 A source at the bound takes in no new page (``room``; M12-68): the outcome of one that is left out
 is ``silent``, and all else about the pass is as without the bound. So what a step follows and
@@ -178,7 +180,7 @@ class Pass:
         self.position += 1
         read = await self._read(url)
         if read.kind == "redirected":
-            await self._redirected(url, read.final)
+            await self._redirected(url, read)
         revision = page_read.revision_of(read)
         followed = revision is None or self._index.seen(revision)
         first = revision is not None and self._index.observe(url, revision)
@@ -189,9 +191,10 @@ class Pass:
                 await self._links(url, depth, read.facts.base, read.facts.links)
             if read.facts.links_truncated:
                 self._counts["links_truncated"] += 1
-        reason = REASON_OF[outcome.kind]
-        if reason is not None:
-            self._counts[reason] += 1
+        for kind in (outcome.kind, read.behind):
+            reason = None if kind is None else REASON_OF[kind]
+            if reason is not None:
+                self._counts[reason] += 1
         return outcome
 
     def _outcome(
@@ -207,7 +210,12 @@ class Pass:
             return PageOutcome(url, depth, outcome.kind, outcome.observed_at, silent=True)
         return outcome
 
-    async def _redirected(self, url: WebUrl, final: WebUrl | None) -> None:
+    async def _redirected(self, url: WebUrl, read: PageRead) -> None:
+        final = read.final
+        own = final is not None and final.text == url.text
+        if own or read.behind is not None:  # it has nothing to offer (M12-59, M12-48)
+            await self.room.moved(url.text, None, waits=False)
+            return
         reason = "out_of_scope" if final is None else await self._offer(final, 0, requested=url)
         if reason in _SCOPE_REASONS:
             self._counts["redirect_out_of_scope"] += 1

@@ -2,11 +2,12 @@
 
 ``CrawlReport.counts`` merges the frontier's refusals, the sitemap reader's counts and the driver's
 page reasons (``page_policy.PAGE_REASONS``). ``complete`` is false when the frontier or the sitemap
-read was incomplete, or when a page was too large, refused or failed, a host was given up, a page's
-links were truncated or a URL was refused for the pass's URL budget. ``transient`` is true when a
-page fetch failed, a host was given up or a robots.txt was unreachable: such a pass observed no
-deletion (decision 7). ``not complete`` is the ``partial`` flag of the connector's
-``Discovery`` and ``ChangeBatch`` values, which gives callers ``scope_incomplete`` (M04-22).
+read was incomplete, or when a page or the target of its redirect was too large or refused, a page
+failed, a host was given up, a page's links were truncated or a URL was refused for the pass's URL
+budget. ``transient`` is true when a page fetch failed, a host was given up or a robots.txt was
+unreachable: such a pass observed no deletion (decision 7). ``not complete`` is the ``partial`` flag
+of the connector's ``Discovery`` and ``ChangeBatch`` values, which gives callers
+``scope_incomplete`` (M04-22).
 """
 
 from __future__ import annotations

@@ -18,8 +18,9 @@ true and one line in the log. Files that have their lines already keep them, and
 for. Without a result it stays the error, so that a failure never looks like "nothing found". This
 tells nothing of hidden content: Zoekt is asked only about repositories the caller may read in full,
 so without one nothing fails and no time runs out (``code_search``). **Limit:** choosing them takes
-from the caller's time, and with very many hidden files uses it up, which a caller with a readable
-repository can see (``docs/work/M08-7.md`` criterion 11, amended).
+from the caller's time and can use it up, which a caller with a readable repository can see. That
+time depends on the number of repositories, on the files of small ones, on whether the first file by
+path of one is hidden, and on his own files (``docs/work/M08-7.md`` criterion 11, amended).
 
 Every other failure fails the whole search. Errors are ``ValueError`` for a bad limit, the
 fixed-text errors of ``search_errors``, and what the reads of the catalog raise. The one log line

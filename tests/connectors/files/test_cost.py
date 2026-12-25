@@ -23,6 +23,8 @@ included; here 5), so a full re-listing for each file turns the test red:
   and size, and its content (24), and its own open in the listing (6); the listings; and each
   directory of a group once more and confirmed, as for the walk (without its descriptor, so
   ``12 G``);
+- ``permissions_of`` (``docs/work/M12-73.md``), per file: the file's part of ``access`` (9); each
+  directory of the group with its facts and once more (``16 G``); one connection and one login;
 - each call opens its own connection and checks the root: at most ``ROOT_COST`` requests a page.
 
 The whole tree is one group of the walk, of ``discover`` and of the sweep (227 visits, 200 known
@@ -35,13 +37,22 @@ trusted to a coarse timestamp) is set to 0, so the pass measured is one over an 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from smbprotocol.session import Session
 
-from brain.connectors.files import FileShareConnector, local_backend, smb_backend, sweep
+from brain.connectors.files import (
+    FileShareConnector,
+    local_backend,
+    smb_backend,
+    smb_transport,
+    sweep,
+)
+from brain.connectors.files.smb_paths import READ
+from brain.connectors.files.smb_wire import FILE_DIRECTORY_FILE
 from brain.core.connector_api import ItemRef, Source
 from tests.connectors.files import smb_support, support
 from tests.connectors.files.recorder import OsRecorder
@@ -63,6 +74,11 @@ GROUP = 16 * (1 + DIRECTORIES)  # every directory of the tree and the share root
 def _no_margin(monkeypatch: pytest.MonkeyPatch) -> None:
     for module in (local_backend, smb_backend):
         monkeypatch.setattr(module, "CLOCK_MARGIN_NS", 0)
+
+
+@pytest.fixture
+def area() -> Iterator[smb_support.Area]:
+    yield from smb_support.area_fixture()
 
 
 def _tree(root: Path) -> None:
@@ -142,6 +158,76 @@ async def test_smb_requests_of_a_reconcile_listing(monkeypatch: pytest.MonkeyPat
         assert asked <= (
             FILES * (READ_FILE + OPEN_IN_LISTING) + DIRECTORIES * LISTING + GROUP + ROOT_COST
         )
+
+
+async def test_smb_requests_of_a_group_of_files(
+    area: smb_support.Area, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``docs/work/M12-73.md`` criterion 1. Every answer the connection gave counts, those of its
+    opening and release too; a second call without the paths takes one lookup."""
+    answers: list[None] = []
+    receive = smb_transport.GuardedConnection.receive
+    logins: list[None] = []
+    connect = Session.connect
+
+    def received(*args: Any, **kwargs: Any) -> Any:
+        answers.append(None)
+        return receive(*args, **kwargs)
+
+    def logged_in(*args: Any, **kwargs: Any) -> Any:
+        logins.append(None)
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(smb_transport.GuardedConnection, "receive", received)
+    monkeypatch.setattr(Session, "connect", logged_in)
+    connects = smb_support.Connects(monkeypatch)
+    _tree(area.root)
+    src = smb_support.smb_source(area.stand, area.name)
+    first, _, _ = await support.full_pass(src, guard=False)
+    view = support.view_of(src)
+    lookup, lookups = view.lookup, list[int]()
+
+    async def counted(external_ids: Any) -> Any:
+        lookups.append(len(external_ids))
+        return await lookup(external_ids)
+
+    monkeypatch.setattr(view, "lookup", counted)
+    for with_path in (True, False):
+        refs = tuple(ItemRef(c.external_id, c.path if with_path else None) for c in first)
+        answers.clear()
+        logins.clear()
+        connects.calls.clear()
+        started = time.perf_counter()
+        batch = await FileShareConnector().permissions_of(src, refs)
+        seconds, asked = time.perf_counter() - started, len(answers)
+        print(f"\ncost smb: permissions_of {asked / FILES:.1f} per file; {seconds:.2f} s")
+        assert len(batch.answers) == FILES
+        assert all(answer.evidence is not None for answer in batch.answers)
+        assert asked <= 9 * FILES + GROUP + 10
+        assert (len(connects.calls), len(logins)) == (1, 1)
+        assert lookups == ([] if with_path else [FILES])
+
+
+async def test_a_reconcile_listing_reads_every_known_file_once(
+    area: smb_support.Area,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unchanged ones too (``docs/work/M12-73.md`` decision 8: their times prove nothing)."""
+    writer = HostWriter(area.root)
+    writer.directory("d")
+    names = ("a", "d/b", "d/c")
+    for name in names:
+        writer.file(name, b"synthetic")
+    support.settle()
+    src = smb_support.smb_source(area.stand, area.name)
+    await support.full_pass(src, guard=False)
+    assert len(support.view_of(src).items()) == len(names)
+    wires = smb_support.count_wires(monkeypatch)
+    result = await support.discover(src, guard=False)
+    assert len(result.items) == len(names)
+    creates = [args for kind, args in wires.log() if kind == "create" and args[1] == READ]
+    opened = [str(path) for path, _, options in creates if not options & FILE_DIRECTORY_FILE]
+    assert sorted(opened) == sorted(f"{area.name}/{n}".replace("/", "\\") for n in names)
 
 
 async def test_local_system_calls(

@@ -1,4 +1,5 @@
-"""M12-55 criteria 1, 8 and 9: spellings of an excluded path, through the engine.
+"""M12-55 criteria 1, 8 and 9: spellings of an excluded path, through the engine; and M12-59
+criterion 1.
 
 The real worker, PostgreSQL and object store against ``StaticServer``. The standard-library server
 answers ``//shut/a`` with the page of ``/shut/a``, and counts it as such, as many servers do; the
@@ -53,6 +54,24 @@ async def test_an_excluded_spelling_is_neither_asked_for_nor_stored(tmp_path: Pa
             assert stored == {"/", "/open", "/based"}
             assert not set(asked(r)) & AT_THE_SERVER
             assert "/open" in asked(r)
+
+
+async def test_a_decomposed_name_is_shut_out_behind_one_slash_and_two(tmp_path: Path) -> None:
+    """M12-59 criterion 1: ``/prive`` is the start of the name of this directory, whose accent is a
+    letter of its own. The server gives both addresses the same page."""
+    pages = {f"/prive%CC%81/{name}": body_of(f"shut {name}") for name in "ab"}
+    pages |= {"/": html("/open", title="Home"), "/open": body_of("open")}
+    with registered_web():
+        async with rig(tmp_path, pages=pages) as r, worker(r.settings):
+            await reconfigure(r, exclude=[{"path_prefix": "/prive"}])
+            links = [f"{r.server.base}{path}" for path in ("/prive%CC%81/a", "//prive%CC%81/b")]
+            r.server.put("/", html("/open", *links, title="Home"))
+            await r.sync_once()
+            await r.reconcile_once()
+            stored = {path.removeprefix(r.server.base) for path in await r.assets()}
+            assert stored == {"/", "/open"} == await shown_paths(r)
+            assert "/open" in asked(r)
+            assert not [path for path in asked(r) if "prive" in path]
 
 
 async def test_pages_indexed_under_a_spelling_go_with_the_reconcile(tmp_path: Path) -> None:

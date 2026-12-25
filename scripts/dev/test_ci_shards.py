@@ -7,6 +7,7 @@ by name in the `static` job). Synthetic trees only.
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -214,3 +215,166 @@ def test_only_a_newer_run_of_the_same_pull_request_cancels_a_run() -> None:
         # Only pull requests cancel.
         "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
     ]
+
+
+# `times` (M12-82 decision 3), on files made here.
+def junit(root: Path, run: str, slug: str, *cases: tuple[str, str, float]) -> None:
+    (root / run).mkdir(parents=True, exist_ok=True)
+    body = "".join(
+        f'<testcase classname="{cls}" name="{name}" time="{t}" />' for cls, name, t in cases
+    )
+    (root / run / f"junit-{slug}.xml").write_text(
+        f'<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite>{body}</testsuite>'
+        "</testsuites>",
+        encoding="utf-8",
+    )
+
+
+def times(root: Path, capsys: pytest.CaptureFixture[str]) -> tuple[int, list[str], str]:
+    code = ci_shards.main(["times", str(root)])
+    out = capsys.readouterr()
+    return code, out.out.splitlines(), out.err
+
+
+def test_times_takes_the_median_of_an_odd_and_an_even_number_of_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for run, seconds in enumerate((10, 20, 90)):
+        junit(tmp_path, f"r{run}", "odd", ("tests.a.test_x", "t", seconds))
+    for run, seconds in enumerate((10, 20, 30, 100)):
+        junit(tmp_path, f"r{run}", "even", ("tests.b.test_y", "t", seconds))
+    code, out, _ = times(tmp_path, capsys)
+    assert code == 0
+    assert "odd: runs 3, median 20.0 s, lowest 10.0 s, highest 90.0 s  (fewer than 8 runs)" in out
+    assert "even: runs 4, median 25.0 s, lowest 10.0 s, highest 100.0 s  (fewer than 8 runs)" in out
+
+
+def test_times_sums_the_tests_of_a_shard_and_names_its_slow_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for run in range(8):
+        junit(
+            tmp_path,
+            str(run),
+            "a",
+            ("tests.a.test_slow", "t[1]", 40),
+            ("tests.a.test_slow.TestIt", "t[2]", 25 + run),
+            ("tests.a.test_edge", "t", 60),
+            ("tests.test_top", "t", 1),
+        )
+    code, out, _ = times(tmp_path, capsys)
+    assert code == 0
+    assert out == [
+        "a: runs 8, median 129.5 s, lowest 126.0 s, highest 133.0 s",
+        "  tests/a/test_slow.py: median 68.5 s",
+    ]
+
+
+def test_times_counts_a_shard_only_in_the_runs_that_have_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for run in range(9):
+        junit(tmp_path, str(run), "all", ("tests.a.test_x", "t", 70))
+        if run:
+            junit(tmp_path, str(run), "new", ("tests.b.test_y", "t", 100 + run))
+    junit(tmp_path, "0", "once", ("tests.c.test_z", "t", 5))
+    code, out, _ = times(tmp_path, capsys)
+    assert code == 0
+    assert "new: runs 8, median 104.5 s, lowest 101.0 s, highest 108.0 s" in out
+    assert "  tests/b/test_y.py: median 104.5 s" in out
+    assert "once: runs 1, median 5.0 s, lowest 5.0 s, highest 5.0 s  (fewer than 8 runs)" in out
+
+
+def test_times_counts_each_test_of_a_shared_file_in_its_own_shard(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = "tests.connectors.web.test_pass_memory"
+    for run in range(8):
+        junit(tmp_path, str(run), "memmix", (module, "test_the_mixed_worst_case", 150))
+        junit(tmp_path, str(run), "memurl", (module, "test_a_view_of_many_pages[a]", 300))
+    code, out, _ = times(tmp_path, capsys)
+    assert code == 0
+    assert out == [
+        "memmix: runs 8, median 150.0 s, lowest 150.0 s, highest 150.0 s",
+        "  tests/connectors/web/test_pass_memory.py: median 150.0 s",
+        "memurl: runs 8, median 300.0 s, lowest 300.0 s, highest 300.0 s",
+        "  tests/connectors/web/test_pass_memory.py: median 300.0 s",
+    ]
+
+
+def test_times_marks_a_median_over_530_seconds_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for run in range(8):
+        junit(tmp_path, str(run), "at", ("tests.a.test_x", "t", 530))
+        junit(tmp_path, str(run), "over", ("tests.b.test_y", "t", 530.5))
+    code, out, _ = times(tmp_path, capsys)
+    assert code == 0
+    shard_lines = [line for line in out if not line.startswith("  ")]
+    assert shard_lines == [
+        "at: runs 8, median 530.0 s, lowest 530.0 s, highest 530.0 s",
+        "over: runs 8, median 530.5 s, lowest 530.5 s, highest 530.5 s  OVER 530 s",
+    ]
+
+
+def test_times_says_when_there_are_seven_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for run in range(7):
+        junit(tmp_path, str(run), "a", ("tests.a.test_x", "t", 1))
+    code, out, _ = times(tmp_path, capsys)
+    assert code == 0
+    assert out == [
+        "only 7 run(s): fewer than 8, too few to judge the map",
+        "a: runs 7, median 1.0 s, lowest 1.0 s, highest 1.0 s  (fewer than 8 runs)",
+    ]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "no xml at all",
+        '<?xml version="1.0"?><!DOCTYPE t [<!ENTITY a "b">]><testsuites>&a;</testsuites>',
+        '<testsuites><testcase classname="tests.a.test_x" name="t" /></testsuites>',
+        '<testsuites><testcase classname="other.module" name="t" time="1" /></testsuites>',
+    ],
+    ids=["no file", "not xml", "entities", "no time", "no test module"],
+)
+def test_times_refuses_what_it_cannot_read_with_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None
+) -> None:
+    if content is not None:
+        (tmp_path / "1").mkdir()
+        (tmp_path / "1" / "junit-a.xml").write_text(content, encoding="utf-8")
+    code, out, err = times(tmp_path, capsys)
+    assert code == 1
+    assert out == []
+    assert len(err.splitlines()) == 1
+    assert err.startswith("ci-shards: ")
+
+
+def test_matrix_needs_no_installed_package() -> None:
+    # The job `plan` runs it with a plain python3: -S leaves out every installed package.
+    script = Path(ci_shards.__file__)
+    proc = subprocess.run(
+        [sys.executable, "-S", str(script), "matrix"], capture_output=True, text=True, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_the_stand_ins_are_removed_only_after_a_checkout() -> None:
+    job = CI.read_text(encoding="utf-8").split("\n  tests:\n", 1)[1].split("\n  ci:\n", 1)[0]
+    steps = [step.splitlines() for step in job.split("\n    steps:\n", 1)[1].split("\n      - ")]
+
+    def value(step: list[str], key: str) -> list[str]:
+        lines = [line.strip().removeprefix("- ") for line in step]
+        return [line.split(": ", 1)[1] for line in lines if line.startswith(f"{key}: ")]
+
+    checkout = [s for s in steps if value(s, "uses") == ["actions/checkout@v4"]]
+    remove = [s for s in steps if value(s, "name") == ["Remove the stand-ins"]]
+    assert len(checkout) == 1
+    assert len(remove) == 1
+    ids = value(checkout[0], "id")
+    assert len(ids) == 1
+    assert value(remove[0], "if") == [f"always() && steps.{ids[0]}.outcome == 'success'"]

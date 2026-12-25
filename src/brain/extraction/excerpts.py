@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, Final, Literal
+from typing import Any, Final
 from uuid import UUID
 
 import psycopg
@@ -18,6 +18,8 @@ import psycopg
 from brain.extraction.anchors import Anchor, LineAnchor
 from brain.extraction.document_policy import essence_of
 from brain.extraction.excerpt_calc import Excerpt, check_range, excerpt_at, piece_of
+from brain.extraction.excerpt_calc import NoExcerpt as NoExcerpt
+from brain.extraction.excerpt_calc import NoExcerptReason as NoExcerptReason
 from brain.extraction.extraction_store import blob_size
 from brain.extraction.line_cut_calc import lines_at
 from brain.extraction.markdown_extractor import MarkdownExtractor
@@ -34,16 +36,6 @@ from brain.extraction.slices import OffLoop, off_loop
 from brain.extraction.text_decode_policy import decode_text
 from brain.extraction.text_extractors import CodeExtractor, TextExtractor
 
-NoExcerptReason = Literal[
-    "not_extracted",
-    "extraction_failed",
-    "no_extractor",
-    "result_lost",
-    "source_lost",
-    "not_text",
-    "too_large",
-    "nothing_there",
-]
 # Their text is given as it is, not as blocks.
 _WHOLE: Final = (
     TextExtractor.media_types | CodeExtractor.media_types | MarkdownExtractor.media_types
@@ -60,16 +52,6 @@ class FoundExcerpt:
 
     def __repr__(self) -> str:
         return f"FoundExcerpt(extraction_id={self.extraction_id})"
-
-
-@dataclass(frozen=True, slots=True)
-class NoExcerpt:
-    """Why there is none. ``not_extracted`` also answers for a revision that is not one of those
-    asked for (the current one of a live asset, or with ``older`` any fetched one). ``failure`` is
-    the recorded reason of ``extraction_failed`` alone."""
-
-    reason: NoExcerptReason
-    failure: str | None = None
 
 
 def _stored_excerpt(

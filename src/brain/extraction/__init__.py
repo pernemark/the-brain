@@ -44,14 +44,14 @@ from brain.extraction.errors import (
     InvalidLimits,
     InvalidRequest,
 )
-from brain.extraction.excerpt_calc import Excerpt, excerpt_at, stands_at
-from brain.extraction.excerpts import (
-    FoundExcerpt,
+from brain.extraction.excerpt_calc import (
+    Excerpt,
     NoExcerpt,
     NoExcerptReason,
-    excerpt_for,
-    text_for,
+    excerpt_at,
+    stands_at,
 )
+from brain.extraction.excerpts import FoundExcerpt, excerpt_for, text_for
 from brain.extraction.extractor import (
     ExtractionRequest,
     Extractor,

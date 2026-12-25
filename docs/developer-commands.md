@@ -527,42 +527,47 @@ the error names the variable.
 `uv run pytest -s tests/connectors/files/test_cost.py` prints the requests (SMB) or system calls (local) per file and the wall
 time of a pass over 200 files, on both backends.
 
-**What a reconcile costs** (M12-52, M12-71; measured on the Samba stand-in on one shared, loaded machine; not measured on a
-real server). A reconcile reads every file in `discover`, then makes one `permissions` call for each file, on a connection of
-its own. With `D` directories from the share root to the file's own (both counted), that is about `13 D + 49` requests a file,
-12 for each directory of a group of at most 250 entries, and the listings of the directories. Before M12-71 `discover` checked
-the directories again for every file, and it was `23 D + 49`. Elapsed time follows the round trip to the server.
+**What a reconcile costs** (M12-52, M12-71, M12-73; measured on the Samba stand-in on one shared, loaded machine; not measured
+on a real server). A reconcile reads every file in `discover`, then asks for the rights of up to 250 known files that need no
+content in one call, `permissions_of`, on one connection. With `D` directories from the share root to the file's own (both
+counted), that is about 39 requests a file (30 to read it, 9 for its rights), 28 for each different directory of a group (12 and
+16), 10 for each connection and the listings of the directories. So the cost follows how many files share a directory more than
+`D`. A file that is new, changed, moved or refused is asked for alone, as before: `13 D + 9` requests and 10 for its connection.
+Before M12-73 that was every file (`13 D + 49` in all), before M12-71 it was `23 D + 49`. Elapsed time follows the round trip to
+the server.
 
-| `D` | requests a file | before M12-71 | of them `permissions` |
-|---|---|---|---|
-| 2 | 82 | 101 | 45 |
-| 5 | 123 | 171 | 84 |
-| 7 | 166 | 232 | 110 |
+| `D` | files | requests a file | before M12-73 | before M12-71 | of them for the rights | before M12-73 |
+|---|---|---|---|---|---|---|
+| 2 | 200 | 46 | 82 | 101 | 9 | 45 |
+| 5 | 200 | 50 | 123 | 171 | 11 | 84 |
+| 7 | 200 | 71 | 166 | 232 | 14 | 110 |
+| 7 | 1,000 | 46 | | | 10 | |
 
-Files a day's window (24 h, the default) covers, one reconcile after another, extrapolated from the elapsed time of 200 files
-of 9 bytes **as measured under load** (the fastest run is the better guess). Against the load the file counts are too low (a
-quiet machine covers more). Against real files they are too high: the content has to be read as well. Against a larger share
-they are too high too: before M12-71, measured under load and not again since, a series of 1,000 files covered fewer files a
-day than one of 200 at the same `D`: 18 % fewer at `D` = 2 and 42 % at `D` = 7 without delay, 8 % at `D` = 7 with 5 ms (at
-`D` = 5 the runs differed too much to say).
+The requests are counted, none is computed; the formula rounds them. Files a day's window (24 h, the default) covers, one
+reconcile after another, **computed** from the elapsed time of 200 files of 9 bytes (1,000 in the last row) **as measured under
+load**. Against the load the file counts are too low (a quiet machine covers more). Against real files they are too high: the
+content has to be read as well.
 
-| added to each answer | `D` | runs | median run | fastest run | load, 4 cores |
-|---|---|---|---|---|---|
-| nothing (same host) | 2 | 3 | 798,000 | 886,000 | 6 to 8 |
-| nothing | 5 | 3 | (563,000) | (726,000) | 18 to 20 |
-| nothing | 7 | 3 | 371,000 | 374,000 | 10 to 11 |
-| 5 ms | 2 | 1 | 145,000 (the one run) | | 9 to 11 |
-| 5 ms | 5 | 3 | 94,000 | 100,000 | 5 to 12 |
-| 5 ms | 7 | 1 | 68,000 (the one run) | | 9 to 10 |
+| added to each answer | `D` | runs | median run | fastest run | before M12-73, median | load after and before, 4 cores |
+|---|---|---|---|---|---|---|
+| nothing (same host) | 2 | 3 | (1,411,000) | (1,635,000) | 486,000 | 16 to 17, 12 to 15 |
+| nothing | 5 | 3 | (1,321,000) | (1,992,000) | 309,000 | 11, 17 to 18 |
+| nothing | 7 | 3 | 1,081,000 | 1,224,000 | 426,000 | 11 to 12, 8 to 9 |
+| 5 ms | 2 | 1 | 230,000 (the one run) | | 125,000 | 16 to 17, 12 to 13 |
+| 5 ms | 5 | 1 | 233,000 (the one run) | | 89,000 | 8 to 11, 10 to 17 |
+| 5 ms | 7 | 1 | 167,000 (the one run) | | 64,000 | 7 to 12, 9 |
+| 5 ms, 1,000 files | 7 | 1 | 242,000 (the one run) | | | 9 to 18 |
 
 In brackets: the slowest and fastest run of that series differ by more than a factor of 1.5, so its elapsed time does not
-decide. Evidence older than the window hides an item, so each reconcile, and the pause before the next, must fit in the window:
-**a share of 100,000 files does not fit in half the window at 5 ms a request** in any series measured (`D` = 2, 5 and 7).
+decide. Evidence older than the window hides an item, so each reconcile, and the pause before the next, must fit in the window.
+Computed from the runs with 5 ms, a share of 100,000 files takes 10.4 hours at `D` = 2 (19.3 before M12-73), 10.3 at 5 (26.9) and
+14.3 at 7 (37.3), or 9.9 at 7 by the run of 1,000 files, which has more files in each directory. So **it fits in half the window
+at 5 ms a request, except where the directories are deep and hold few files**.
 
-The content (one run each, 200 files of 1 MiB, `D` = 5): 124 requests a file, since the 64 MiB of a group's files end it
-earlier. Without delay the requests on the files took 42 ms a file instead of 26, with 5 ms 269 instead of 273: on the same
+The content (before M12-73; one run each, 200 files of 1 MiB, `D` = 5): 124 requests a file, since the 64 MiB of a group's
+files end it earlier. Without delay the requests on the files took 42 ms a file instead of 26, with 5 ms 269 instead of 273: on the same
 host reading costs little beside the requests. This does not cover larger files: one read asks for at most 1 MiB, so each
-further MiB is one more request beside `13 D + 49`, and more where the server allows only smaller reads. A real network adds
+further MiB is one more request, and more where the server allows only smaller reads. A real network adds
 the time to carry the bytes, which was not measured.
 
 ```bash
@@ -881,6 +886,33 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 | `blob_missing` | The stored source blob is gone. Restore it in the object store (if its row is gone too, "Checking the bucket", `python -m brain.core.content_check`, gives it back), or let the connector fetch a new revision |
 | `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
 | `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup, or the object alone and then `python -m brain.core.content_check`, "Checking the bucket"): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled. A result whose object is gone while its row stays is found by the check too, which deletes the row so that it is made again |
+
+## Parts of large extraction results (M07-13)
+
+A stored extraction result over 1 MiB gets a second stored form: **parts**, from which the text at a page, slide, sheet range or
+section, or a piece of the whole, is read without loading and decoding the result (table `extraction_parts`, migration `0028`;
+`brain.extraction.parts_excerpt.parts_excerpt_for`). Nothing in the API reads them yet (M10-15). The result itself is unchanged and
+the other jobs read it as before.
+
+- **The store holds large texts a second time:** the parts are about as large as the result they are made from, or smaller.
+- **The `extract` job makes them**, after its extraction, for every result over 1 MiB and up to 24 MiB that a fetched revision of a
+  live asset of the source uses, older revisions too, and that has no complete set. No adapter runs and nothing is extracted
+  again. **The first runs of each source after the upgrade make the sets of everything it already holds.** A run begins no further
+  result after 10 minutes, so it can hold up the source's new text (the jobs that follow it) by about that long each time until
+  all sets are made.
+- **A result over 24 MiB** gets no parts and stays unreadable by `GET /read`; each run logs
+  `extraction_results_too_large_for_parts` (`source_id`, `results`).
+- **`extraction_parts_not_made`** (`extraction_id`, `reason`): no set could be made of that record; the job goes on with the others.
+  `result_missing`, `result_damaged` and `result_not_decodable` mean what the parts of `result_unreadable` in "Link parsing set
+  aside" below say for a result that is gone, does not match its hash or does not decode. Every run tries again.
+- **To have a set made again**, delete the rows of the record; the next `extract` job of the source writes them:
+  `DELETE FROM extraction_parts WHERE extraction_id = '<extraction_id>';`
+- **Purge.** The rows go with their record. The parts of a purged item whose sets were made less than a day earlier stay in the
+  bucket until the first purge a day after they were made (no read gives their text: the rows are gone).
+- **Memory.** Making the parts decodes the whole result, up to 33 times its stored size: up to about 800 MiB for one near 24 MiB
+  (measured with 200,000 elements in 24 MiB: the process's peak went from 83 MiB to 264 MiB; costlier shapes exist). Two job
+  handlers that each decode such a result need up to 1,584 MiB, more than the worker's 1536 MiB: a worker with such documents runs
+  one handler (`BRAIN_WORKER_CONCURRENCY` 1, the default) or gets more memory.
 
 ## Link parsing set aside (M09-14)
 
@@ -1604,7 +1636,7 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
   1 anything else, with fixed text on stderr.
 
-### Exclude rules of a web source (M12-47, M12-55)
+### Exclude rules of a web source (M12-47, M12-55, M12-59)
 
 `exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and
 `subdomains`. A page that a rule covers is not part of the source, whatever `include`, a link or a sitemap says.
@@ -1615,8 +1647,11 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   `//private/a`, `/private%2Fa`, `/private%5Ca`, `/private%252Fa`, `/PRIVATE/a`, `/private;v=1/a` and `/;x/private/a`, not `/private` or
   `/privateer/a`. On a server that keeps upper and lower case apart this shuts out more than the rule says; the pass counts such a page as
   `excluded`. An `include` rule compares plain text, with case.
-- **End a prefix with `/`** when it names a directory. Without it the last name is the beginning of a name, and one that goes on with a
-  separate accent is covered in its plain spelling only: `/prive` covers `/prive%CC%81/a`, not `//prive%CC%81/a`.
+- **End a prefix with `/`** when it names one directory. A prefix without a slash at its end covers every name that begins so, whatever
+  accents its last letter has besides: `/prive` covers `/privet/a`, `/priv%C3%A9/a` and `//prive%CC%81/a`, and
+  `/priv%C3%A9` covers an `é` with a dot below too, not `/prive/a`. A Korean syllable at the end covers those that add a final consonant,
+  and a vowel sign of some Indic scripts those that Unicode writes as two signs, of which it is the first
+  (`/%E0%A6%95%E0%A7%87` covers `/%E0%A6%95%E0%A7%8B/a`).
 - **An unclear path is covered by every exclude rule whose scheme, host and port fit, whatever its prefix,** and by an `include` rule only
   when its prefix is `/`: servers take it for different pages. Unclear are an encoded `..` or one with a `;` (`/x/..%2Fprivate/a`,
   `/x/..;/private/a`), a slash or backslash that is encoded behind a `;` (`/;%2Fx/a`), and more than three levels of encoding.
@@ -1624,11 +1659,17 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   `/docs/a`.
 - **Not covered,** because only the server knows: a rewrite or an alias, `index.html` for `/`, a page that takes its path from the query,
   trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8, letters in an old
-  one-byte encoding (`/priv%E9/a` for `/privé/`), the Turkish dotted and dotless i, control characters (`/private%09/a`), and the
-  `/(S(x))/` that ASP.NET puts before a path. To be sure, name what belongs to the source with `include`, or shut the area out at the server.
+  one-byte encoding (`/priv%E9/a` for `/privé/`), the Turkish dotted and dotless i, control characters (`/private%09/a`), the
+  `/(S(x))/` that ASP.NET puts before a path, and, for a prefix without a slash at its end, a Greek letter with an iota subscript that
+  carries a further accent. Nor, on a server that ignores letter case, the capital of a Greek letter with both a circumflex and an iota
+  subscript (`U+1FB7`, `U+1FC7`, `U+1FF7`) in a whole name: `/%E1%BE%B7/` does not cover `//%E1%BE%BC%CD%82/a`.
+  To be sure, name what belongs to the source with `include`, or shut the area out at the server.
 - **A redirect to an excluded address is still followed:** the pass requests the address (each time it reads the page that redirects, and
   again after a 429, a 503 or a timeout) and drops the answer. The page is not stored, named or shown. An exclude rule says what is part of
   the source, not what may be requested: do not rely on it for an address where a request does something.
+- **A page that redirects to another spelling of its own address** stays a page when only its escapes, the default port or a dropped query
+  parameter differ. When the address in the redirect has an escaped `.` or `..` segment (`/docs//%2e%2e/private/a`), the answer can come
+  from elsewhere: the page counts as `redirected` and is not part of the source, with or without an exclude rule.
 - **Pages that are indexed already** stay visible until the next reconcile that ends, or until the permission freshness window ends. A
   sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
 - **A rule that covers a seed, or an address of `sitemaps`,** contradicts the settings: from then on every sync and reconcile fails
@@ -1639,7 +1680,12 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   or `sitemaps` address is another spelling of an excluded path (`/Docs/` excluded, `/docs/` the seed) fails from then on; one whose other
   pages are loses them with the next reconcile that ends. **A source without any exclude rule can be hit too:** an unclear address below an
   `include` prefix other than `/`, also one derived from the seeds, is out of scope now, so such a page leaves the source and such a seed
-  makes it fail. Any exclude rule whose scheme, host and port fit shuts out an unclear seed too, whatever its prefix, and the source fails. Run the dry run of a web source after the upgrade, and after a change of its rules.
+  makes it fail. Any exclude rule whose scheme, host and port fit shuts out an unclear seed too, whatever its prefix, and the source fails.
+- **Upgrade past M12-59:** a prefix without a slash at its end excludes more. Up to then `/prive` did not cover `/priv%C3%A9/a` or
+  `//prive%CC%81/a`; a stored source with such a rule loses such pages with the next reconcile that ends, and fails if one is its seed or in
+  `sitemaps`. A prefix that ends at an escaped `..` (`/x/%252e%252e`) no longer covers `/x/..foo`. A page that redirects to itself through
+  an escaped dot segment goes with the next sync or reconcile that reads it, in any source.
+- **Run the dry run** of a web source after the upgrade, and after a change of its rules.
 
 ### A web source over its limits (M12-53)
 
@@ -1657,10 +1703,11 @@ same.
 - **At most `max_pages` such pages are asked in one run,** and a tenth of that more for pages that are hidden. First those that readers can
   see, then hidden ones in random order. The rest stays hidden. The worker then logs the warning `web known pages left unasked` with the
   source id and the number (`count`). The remedy is a higher `max_pages`, or a narrower scope.
-- **The cost** is one request for each page asked, with the crawl delay between two, and up to four for one that fails. A reconcile can take
-  twice as long as the pass alone. So can a dry run: raise `--timeout` (default 120 seconds). With 10,000 pages in the pass and 10,000 more
-  asked, a crawl delay over four seconds makes a reconcile longer than a day, the freshness window, and pages are hidden meanwhile: narrow
-  the scope, or split the source.
+- **The cost** is one request for each page asked, with the crawl delay between two, and up to four for one that fails. A page that is over
+  the item limit, or that redirects to a refused address, can be asked a second time, with attempts of its own. A reconcile can take twice as
+  long as the pass alone. So can a dry run: raise `--timeout` (default 120 seconds). With 10,000 pages in the pass and 10,000 more asked, a
+  crawl delay over four seconds makes a reconcile longer than a day, the freshness window, and pages are hidden meanwhile: narrow the scope,
+  or split the source.
 - **A page that lost its last link** goes with the first complete pass. On a site that no pass sees whole it stays while it answers 200:
   nobody can tell it from a page that was not reached. To remove it, take it down at the server or exclude it.
 - **A passing failure in the pass itself** (429, 5xx, no answer, or the robots.txt of a page's host that cannot be read) still ends the
@@ -1821,7 +1868,8 @@ uv run python -m brain.operations.purge [--json]
 `python -m brain.core.content_check` (M12-32) compares the bucket with the ledger `content_objects`. An object without a row
 (a `put` that crashed between the object and its row, or an object restored from a backup) is **adopted**: it gets a row, so that a
 purge can find it. A row whose object is gone is deleted when it is at least 24 hours old, so that the next `extract` job makes a
-lost extraction result again. The check itself deletes no object.
+lost extraction result again. A part of a large result ("Parts of large extraction results") that is gone counts as a lost result
+(`lost_results`), and the next `extract` job makes it again. The check itself deletes no object.
 
 **The purge deletes, for good, every adopted object that nothing in this database refers to**, 24 hours after the check at the
 earliest.

@@ -385,6 +385,18 @@ Measured on 2026-12-24 with answers of the largest size built in memory, encoded
 
 **For the work file of M13-25** (added 2026-12-25): it takes over this measurement, on the real console process and against the 384 MiB, with the largest answers that exist by then, four at once. It also gives the sentence that the page shows for `changes_more` over 0, with its test; until then such a request counts as not understood (M13-19, decision 7; M13-30, decision 1).
 
+**Answers that nobody reads** (added 2026-12-25, from the reviews of PR #671). The edge of `/mcp` holds 16 requests at once, from the token check to the end of their answers, while only four calls and two `disable_source` run. So the table's one body for a call is up to 16 at once, 5 MiB together, and besides the calls that run up to 16 finished answers can wait for a client that does not read them: 16 times 2.9 MB, about 45 MB. With the 115 MiB above that is about 165 of the 270 MiB. M13-17, M13-29 and M13-25 measure this case too.
+
+**Also for the work file of M13-25:** it decides whether an answer gets a time limit for its sending. Until then a client that has the token and does not read holds its places, which blocks `/mcp` and not the console (`docs/work/M13-23.md`, amendment). A real MCP client, a cluster and a proxy in front have not been tried.
+
+**For the work file of M13-22** (added 2026-12-25): beside `compose.yaml` it changes the closed tables in `scripts/dev/check-compose-services.sh` with their test, and `tests/operations/test_manifests*.py`; it authorises them.
+
+**For the work files of M13-21, M13-22 and M13-25** (added 2026-12-25, with M13-20, PR #679): each authorises `src/brain/operations/database_grants_tables_policy.py`, for the rights alone that it names column by column, `scripts/dev/ci-shards.toml`, and `tests/operations/test_operations_sql.py`, where every new file of tool texts goes into `TEXTS`. What a tool runs in the database goes through `OperatorReads`; M13-20 is to say there what a client that leaves holds and what a lost statement counts for. A lost statement of another tool never holds back `disable_source` (M13-17).
+
+**For every item of M13 that brings tests** (added 2026-12-25; M13-28, M13-17, M13-29 and M13-18 come first): the shard `oper` will have less than a minute left once M13-20 and M07-13 have merged. Such an item moves a whole test file to a shard that names its files.
+
+**A restored queue, for the work files of M13-22 and M13-25** (added 2026-12-25, from the Security review of PR #688): a backup can hold a request that a person confirmed and that was not carried out yet. Within its 24 hours it runs when its performer starts, against a database and a bucket that are no longer those the person looked at. `purge`, `repair_content_store` with its `--allow` options and `remove` cannot be taken back. Each of the two work files decides how a restored queue is emptied before its performer starts, with a test, and what the guides say.
+
 ## Items
 
 In the order in which they give the owner something.
@@ -398,7 +410,7 @@ In the order in which they give the owner something.
 | M13-16 | #629 | core: the table of requests and its states, and the mark `unconfirmed` | yes | M12-36 |
 | M13-26 | #647 | operations: the console's own `enable` and `test` take `expected_digest` (merged) | yes | M12-62, M13-12 |
 | M13-28 | #662 | operations: what a person is shown before settings that nobody has confirmed are used: the mark goes, `review`, the page's dialog, `--digest`, the route `check`; the console's answers read one source's settings alone | yes | M13-16, M13-26 |
-| M13-17 | #630 | operations: the six tools that write at once, what a client may change, the bounds of drafts, the limits, the records | yes | M13-28, M13-15 |
+| M13-17 | #630 | operations: the six tools that write at once, what a client may change, the bounds of drafts, the limits, the records | yes | M13-28, M13-15, M13-20 |
 | M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17 |
 | M13-18 | #631 | operations: a person confirms or rejects; `set_up_source` with its four steps; what the page is given. Its work file holds the contract | yes | M13-29 |
 | M13-19 | #632 | console: the page lists the requests and shows what one asks for, built against the exact JSON in the work file of M13-18, as M13-9 was before its API. It sends no write | yes | M13-28 |

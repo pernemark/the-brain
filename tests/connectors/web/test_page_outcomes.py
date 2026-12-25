@@ -23,7 +23,7 @@ from brain.connectors.web.page_policy import (
 from brain.connectors.web.politeness_calc import MAX_ATTEMPTS
 from brain.core import connector_api
 
-from .crawl_support import ROBOTS_OPEN, SITE, Page, html, redirect, status, text, web
+from .crawl_support import ROBOTS_OPEN, SHUT, SITE, Page, html, redirect, status, text, web
 from .site_support import START
 
 pytestmark = pytest.mark.anyio
@@ -189,9 +189,21 @@ async def test_too_large_at_the_bound_is_an_item() -> None:
 
 
 async def test_refused() -> None:
-    outcome, counts = await first(redirect("http://site.test/plain"))
+    page = f"{SHUT}/page"
+    w = web({page: html()}, {"seeds": [{"url": page}], "include": [{"host": "shut.test"}]})
+    crawl = w.crawl()
+    await crawl.start()
+    outcome = await crawl.step()
+    assert outcome is not None
     assert outcome.kind == "refused"
-    assert counts == {"fetch_refused": 1}
+    assert crawl.report().counts == {"fetch_refused": 1}
+
+
+async def test_a_redirect_to_a_refused_address_is_a_redirect() -> None:
+    """M12-48; ``test_refused_redirect`` has every reason."""
+    outcome, counts = await first(redirect("http://site.test/plain"))
+    assert outcome.kind == "redirected"
+    assert counts == {"redirected": 1, "fetch_refused": 1}
 
 
 @pytest.mark.parametrize("code", [500, 502, 418, 304, 400])

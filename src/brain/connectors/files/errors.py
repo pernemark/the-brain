@@ -41,6 +41,8 @@ class EnvironmentRefused(RootUnavailable):
 
 
 class ListingFailed(ConnectorError):
+    """Also when the confirmation of a group of ``permissions_of`` fails (``groups.run``)."""
+
     def __init__(self) -> None:
         super().__init__("the file share could not be listed")
 
