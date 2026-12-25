@@ -16,7 +16,6 @@ import asyncio
 import functools
 import os
 import random
-import signal
 import sys
 import tempfile
 import time
@@ -168,8 +167,7 @@ async def measured(url: str, directory: Path, items: int, synced: int) -> None:
             during = f"during the rebuild, after {sync_ended:.0f} s" if sync_ended else "too late"
             print(f"sync of {synced} items: {await state_of(url, job)}, {during}")
             print(f"peak of the worker's process: {peak:.0f} MiB; load {load} to {os.getloadavg()}")
-            worker.process.send_signal(signal.SIGTERM)
-            await asyncio.to_thread(worker.wait)
+            worker.process.kill()  # a job of the synced items may still take minutes
     await world.drop_indexes()
 
 
