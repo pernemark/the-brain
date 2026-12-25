@@ -2241,6 +2241,23 @@ depends = ["M12-57"]
 security_critical = true
 title = "fix(core): a sync and an index job of one source do not deadlock"
 
+# From the ruling on a note of the PR #742 Security review. Not flagged: it decides no access. It changes four modules
+# of the lane `search` (the work file authorises them), so not beside an item that has one of them open.
+[[item]]
+key = "M12-92"
+issue = 745
+lane = "extraction"
+title = "fix(extraction): a lost extraction result is noticed when it is indexed, and made again"
+
+# As M12-22, rule (a): a new fetch can delete an item or replace its evidence. After M12-91, which changes the snapshot.
+[[item]]
+key = "M12-93"
+issue = 746
+lane = "core"
+depends = ["M12-91"]
+security_critical = true
+title = "fix(core): reconcile fetches an item again whose stored content is lost"
+
 # Low priority.
 [[item]]
 key = "M12-60"
