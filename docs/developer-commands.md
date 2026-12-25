@@ -755,8 +755,10 @@ Cost: every chunk is embedded again, and index jobs do nothing while the rebuild
 as they were. If the switch happened and the command then failed (its answer was lost, or a later step did), the alias names
 the new index, the command exits 1 and the old index stays; run `check`. A stopped or failed rebuild can leave an unused index
 that the next `rebuild` deletes. **After a rebuild that was stopped** (the process ended, or a request of it that ended with `stopped`)
-search goes on with one index, the old one or the new one, but `check` says `pending`: what changes meanwhile is not found until the
-next index job of each source, which writes every document again. So start the rebuild again, or reindex each source. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
+search goes on with one index. Before the switch that is the old one, and `check` says `pending` for the items that the rebuild had come to:
+a change of theirs is not found until the next index job of their source, which writes their documents again. After the switch it is the new one, and
+`check` says `pending` only when something changed during the rebuild, which the next index job of that source brings in. So run
+`check`, and unless it says `ok`, start the rebuild again or reindex each source. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
 running index jobs; `--grace-seconds` (0 to 3600, default four times `BRAIN_SEARCH_TIMEOUT_SECONDS`) keeps the replaced
 index for the searches in flight.
 
