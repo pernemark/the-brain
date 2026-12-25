@@ -71,7 +71,8 @@ platform would read, who would see the content, and who else uses the credential
 
 It does not see whether the connector accepts the settings: only the connection test in the \
 operator console shows that. Nor does it say that you may change a source that is there: when a \
-person has confirmed its settings, `edit_source` answers `needs_person`. {_NEW_NAME}
+person has confirmed its settings, `edit_source` answers `needs_person`. Settings over 128 KiB \
+are always `too_large`, also those of a source that is there. {_NEW_NAME}
 
 {_NO_SECRET}
 
@@ -100,8 +101,9 @@ operator console)."""
 _EDIT_SOURCE: Final = f"""\
 Replace the settings and both schedules of a source. {_AT_ONCE} {_RULE} So other settings go \
 through only while the source is `unconfirmed`; else the answer is `needs_person`, also when it is \
-off or its approval was taken away. The schedules alone can always be changed: give `settings` \
-exactly as `get_source` shows them. A schedule that you give as null is taken away.
+off or its approval was taken away. The schedules alone can be changed whoever has \
+confirmed the settings, unless these are over 128 KiB: give `settings` exactly as `get_source` \
+shows them. A schedule that you give as null is taken away.
 
 `expected_digest` is the `settings_digest` of the settings that you looked at. After `changed` \
 somebody else was faster: read the source again.
@@ -124,7 +126,8 @@ A source that is off stays off, and that is no error.
 
 {_LOOK_FIRST} None of the limits of the other tools holds it back.
 
-{_WHOLE}
+Answers `now` and `source` with `id`, `name` and `state` alone, also for a source whose settings \
+cannot be read: `get_source` has the rest.
 
 {DATA}
 

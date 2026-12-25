@@ -151,6 +151,8 @@ class ConsoleWriteRoutes:
             if target is NOWHERE:
                 raise Refused(NOT_FOUND, NOT_FOUND)
             ask.body = await self._body(request, target.action)
+            if not ask.person and rules.too_large_to_walk(ask.body):
+                raise Refused(rules.TOO_LARGE, rules.TOO_LARGE)
         except Refused as error:
             refused = error
         else:

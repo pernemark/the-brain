@@ -13,7 +13,8 @@ log record, with the name of a tool of ours, the outcome, the id of the one sour
 and a class name at most.
 
 After a write without an answer (``unavailable``, or a client that left) nobody knows what became of
-it, so it is not repeated here and its places stay taken (``mcp_limits``).
+it, so it is not repeated here and its places stay taken (``mcp_limits``). One request of the
+routes works at a time, so that the page's own go on beside them (``mcp_turns``).
 
 Only modules named ``mcp_*`` of this package import the SDK, and ``brain.operations.app`` imports
 this one only when the server is served: ``python -m brain.operations`` never loads the SDK.
@@ -46,6 +47,7 @@ from brain.operations.mcp_answer_calc import Refused, id_of
 from brain.operations.mcp_args_policy import AppCall, app_call
 from brain.operations.mcp_edge import MAX_BODY_BYTES, Edge
 from brain.operations.mcp_limits import Limits, RateLimited
+from brain.operations.mcp_turns import Turns
 from brain.operations.mcp_write_texts import ADD_SOURCE, DISABLE_SOURCE
 from brain.operations.operator_access import MCP, UNAVAILABLE
 from brain.operations.operator_read import STOPS, OperatorReads
@@ -98,6 +100,7 @@ class _Tools:
     def __init__(self, app: ASGIApp, reads: OperatorReads) -> None:
         self._app = app
         self._limits = Limits(reads.lost[MCP].count, reads.lost[STOPS].count)
+        self._turns = Turns(reads.timeout)
 
     async def listed(
         self, ctx: ServerRequestContext[Any], params: PaginatedRequestParams | None
@@ -136,12 +139,13 @@ class _Tools:
                 raise Refused("unknown_tool")
             made = app_call(params.name, params.arguments)
             about.append(made.source)
-            if KINDS[params.name] == READ:  # every other kind counts, one that is new too
-                return await self._ask(scope, made)
-            adds = params.name == ADD_SOURCE
-            with self._limits.write(adds=adds) as written:
-                text, outcome = await self._ask(scope, made)
-                written.nothing = outcome in ("error", "refused")
+            async with self._turns.turn():
+                if KINDS[params.name] == READ:  # every other kind counts, one that is new too
+                    return await self._ask(scope, made)
+                adds = params.name == ADD_SOURCE
+                with self._limits.write(adds=adds) as written:
+                    text, outcome = await self._ask(scope, made)
+                    written.nothing = outcome in ("error", "refused")
             if adds and outcome == "ok":
                 about.append(id_of(text))
             return text, outcome

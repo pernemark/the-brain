@@ -54,6 +54,9 @@ NEEDS_PERSON: Final = "needs_person"
 TOO_MANY_DRAFTS: Final = "too_many_drafts"
 
 MAX_BYTES: Final = 256 * 1024
+MAX_WALKED_BYTES: Final = 128 * 1024
+"""Of settings that come from a client, before anything goes through them in Python. PostgreSQL's
+text of the same settings, which has the bound of a draft, is never shorter than half of these."""
 MAX_CREDENTIAL_BYTES: Final = 512 * 1024  # 64 KiB of text, each byte escaped as six at most
 
 NO_ENTRY: Final = "This deployment has no directory for credentials entered here."
@@ -154,6 +157,18 @@ def parse(action: str, raw: bytes) -> dict[str, Any]:
     if VALUE in found:
         found[VALUE] = Secret(found[VALUE])
     return found
+
+
+def too_large_to_walk(body: Mapping[str, Any]) -> bool:
+    """Whether the settings of a parsed body are larger than :data:`MAX_WALKED_BYTES`, as compact
+    JSON in UTF-8, by the encoder in C."""
+    if _SETTINGS not in body:
+        return False
+    try:
+        text = json.dumps(body[_SETTINGS], ensure_ascii=False, separators=(",", ":"))
+    except RecursionError:
+        return False  # nested too deeply: the check of the shape says so at once
+    return len(text.encode("utf-8", "surrogatepass")) > MAX_WALKED_BYTES
 
 
 def _field(refused: Refused) -> str | None:

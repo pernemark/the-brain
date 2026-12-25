@@ -27,6 +27,7 @@ from brain.config import Settings
 from brain.core.catalog import secret_bindings, source_removal
 from brain.core.catalog.errors import InvalidInput
 from brain.core.catalog.source_overview import REMOVED as IS_REMOVED
+from brain.core.catalog.source_overview import SourceState, states
 from brain.core.catalog.sources import Source
 from brain.core.connector_source import referenced_secrets
 from brain.core.secret_binding_policy import binding_state, config_digest, effective_names
@@ -41,6 +42,7 @@ from brain.operations.console_answer_calc import (
     Directory,
     SourceFacts,
     credential_state,
+    stopped_answer,
 )
 from brain.operations.console_body_policy import REFERENCES
 from brain.operations.console_edit_policy import settings_to_write
@@ -208,11 +210,19 @@ class ConsoleWrites(Actions):
         return await self.detail(done.now, done.facts)
 
     async def disable(self, ask: Ask) -> Answer:
+        """Switch the source off. A client is told so and no more: what it could make the console
+        work out for the whole answer, again and again, would hold back a person's own stop."""
+        stopped: list[SourceState] = []
+
         async def action(conn: Connection) -> Done:
             ask.audited = await onboard.disable(conn, ask.id)
+            if not ask.person:
+                stopped.extend(await states(conn, source_id=ask.id))
             return Done(ask.audited, self.clock())
 
-        await self.write(ask, action)
+        done = await self.write(ask, action)
+        if not ask.person:
+            return OK, stopped_answer(done.now, stopped[0])
         ask.budget = self.reads.budget()
         return await self.detail(*await self.facts(ask))
 
