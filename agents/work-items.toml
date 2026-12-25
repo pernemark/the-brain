@@ -2488,6 +2488,24 @@ depends = ["M13-16", "M13-26"]
 security_critical = true
 title = "feat(operations): a person is shown settings nobody has confirmed before they are used"
 
+# Rules (a) and (b). The page's part of M13-28, split out on 2026-12-25. M13-17 can be built beside it, and a test
+# there is red until this has merged (docs/work/M13-17.md, amendment under "Acceptance criteria").
+[[item]]
+key = "M13-31"
+issue = 704
+lane = "console"
+depends = ["M13-28"]
+security_critical = true
+title = "feat(console): the page shows settings that nobody has confirmed before it uses them"
+
+# Tests alone, in new files: M13-19 and M13-29 would both have written them. Not flagged.
+[[item]]
+key = "M13-32"
+issue = 705
+lane = "console"
+depends = ["M13-16"]
+title = "test(console): the contract of the operator requests as examples and a check"
+
 [[item]]
 key = "M13-17"
 issue = 630
@@ -2501,7 +2519,7 @@ title = "feat(operations): operator MCP tools that write without a confirmation"
 key = "M13-29"
 issue = 663
 lane = "operations"
-depends = ["M13-17"]
+depends = ["M13-17", "M13-21", "M13-32"]
 security_critical = true
 title = "feat(operations): requests over MCP are asked for, listed, withdrawn and carried out"
 
@@ -2518,7 +2536,7 @@ title = "feat(operations): a person confirms requests over MCP, and a source is 
 key = "M13-19"
 issue = 632
 lane = "console"
-depends = ["M13-28"]
+depends = ["M13-31", "M13-32"]
 security_critical = true
 title = "feat(console): the page lists the requests and shows what one asks for"
 
@@ -2539,31 +2557,42 @@ depends = ["M13-18", "M13-20", "M13-30"]
 security_critical = true
 title = "feat(operations): edit, remove, retire and operator identities as requests over MCP"
 
-# It gives the worker rights on the table of confirmations, and does an action that needs one.
+# It gives the worker rights on the table of confirmations, and does an action that needs one. It brings the
+# loop that all three processes use, so M13-29 and M13-22 wait for it. Nobody can ask for its actions before M13-33.
 [[item]]
 key = "M13-21"
 issue = 634
 lane = "worker"
-depends = ["M12-76", "M13-18", "M13-30"]
+depends = ["M13-16"]
 security_critical = true
-shared = ["src/brain/worker/registry.py"]
-title = "feat(worker): reindex, index check and index rebuild as operator requests"
+title = "feat(worker): the worker carries out operator requests: reindex, index check and rebuild"
 
+# In `infra`, so that it is built beside the lane `operations`; its modules and deploy/ are authorised.
 [[item]]
 key = "M13-22"
 issue = 635
-lane = "operations"
-depends = ["M13-18", "M13-30"]
+lane = "infra"
+depends = ["M13-21"]
 security_critical = true
 shared = ["compose.yaml"]
-title = "feat(operations): a request runner for the purge and the bucket, with its deployment"
+title = "feat(operations): a runner that carries out requests for the purge and the bucket"
 
-# Rule (d). It takes the word `planned` out of the parity table of M13-15.
+# Rule (a). The tools for what M13-21 and M13-22 carry out. M12-76: the fault of a lost lock during a rebuild.
+[[item]]
+key = "M13-33"
+issue = 706
+lane = "operations"
+depends = ["M12-76", "M13-21", "M13-22", "M13-25"]
+security_critical = true
+title = "feat(operations): the index, the purge and the bucket over MCP"
+
+# Rule (d). It takes the word `planned` out of the parity table of M13-15. migrations/: the search path of the two
+# trigger functions of 0029 (docs/work/M13-plan.md).
 [[item]]
 key = "M13-24"
 issue = 637
 lane = "infra"
-depends = ["M13-21", "M13-22", "M13-23", "M13-25", "M13-30"]
+depends = ["M13-21", "M13-22", "M13-23", "M13-25", "M13-30", "M13-33"]
 security_critical = true
-shared = [".github/workflows/ci.yml"]
+shared = [".github/workflows/ci.yml", "migrations/"]
 title = "test: the operator MCP server end to end, with hostile text, and parity without a gap"
