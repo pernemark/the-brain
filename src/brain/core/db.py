@@ -15,16 +15,22 @@ was idle, at a restart for one, would fail at its first statement. So its socket
 it is taken, and one on which anything waits is thrown away and the next taken (M12-86). Nothing is
 read and the server is not asked. In an idle session the server sends something when it ends it, or
 to a session that listens for notifications, which no session of the platform does.
+
+Both ends of every connection notice that the other is gone (M12-57): the client after about a
+minute, the server after about three, so that a lock goes only when the client of its holder has
+given up. That client learns of it when it uses the connection again: until then it can still write
+outside PostgreSQL (M12-63).
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import select
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Final
 
 import psycopg
 from psycopg.pq import TransactionStatus
@@ -40,6 +46,23 @@ RECONNECT_SECONDS = 5.0
 """How long the pool goes on replacing one connection. Its pauses double, and while every place is
 taken by such attempts a request starts none of its own. After this the place is given up, and the
 next request begins at once, so the pause while somebody asks stays about two seconds (M12-86)."""
+CLIENT_NOTICES: Final = {
+    "keepalives": 1,
+    "keepalives_idle": 30,
+    "keepalives_interval": 10,
+    "keepalives_count": 3,
+    "tcp_user_timeout": 60_000,
+}
+"""When the platform's end gives a connection up, for libpq: seconds, and milliseconds for the last.
+Linux goes by the last, also for a connection that is idle; the count is for systems without it."""
+SERVER_NOTICES: Final = {
+    "tcp_keepalives_idle": 30,
+    "tcp_keepalives_interval": 10,
+    "tcp_keepalives_count": 15,
+    "tcp_user_timeout": 180_000,
+}
+"""When PostgreSQL's end does, asked for by each session. Clearly later than the client in a cut
+that both see. It probes as early, since it counts from what it received last, not from the cut."""
 
 
 class DatabaseUnavailable(Exception):
@@ -56,7 +79,16 @@ def connection_kwargs(settings: Settings) -> dict[str, Any]:
         "password": read_secret(DATABASE_SECRET, settings).get_secret_value(),
         "connect_timeout": max(1, round(settings.database_connect_timeout)),
         "application_name": "brain",
+        "options": _server_options(),
+        **CLIENT_NOTICES,
     }
+
+
+def _server_options() -> str:
+    """The server's values. ``options`` as an argument replaces ``PGOPTIONS``, so what a deployment
+    gives there is put after them, where it wins."""
+    ours = " ".join(f"-c {name}={value}" for name, value in SERVER_NOTICES.items())
+    return f"{ours} {os.environ.get('PGOPTIONS', '')}"
 
 
 def _ended(conn: psycopg.AsyncConnection[Any]) -> bool:
@@ -108,6 +140,10 @@ class Database:
 
         The connection is chosen here and never again: a session that ends inside the block is the
         block's error, and whoever holds a session lock is never moved to another session.
+
+        A cancellation during the commit, or right after it while the connection goes back, comes
+        out as ``CancelledError`` although the block may be committed. So no caller may read it as
+        "nothing was written": repeat only what may be repeated, undo nothing that a commit names.
         """
         conn = await self._take()
         try:
@@ -136,8 +172,13 @@ class Database:
         """Wait until ``conn`` is back. A cancellation ends the wait, not the giving back."""
         task = asyncio.create_task(self._put_back(conn))
         self._returning.add(task)
-        task.add_done_callback(self._returning.discard)
+        task.add_done_callback(self._returned)
         await asyncio.shield(task)
+
+    def _returned(self, task: asyncio.Task[None]) -> None:
+        self._returning.discard(task)
+        if not task.cancelled():
+            task.exception()  # looked at: after a cancellation nobody else does, and it is logged
 
     async def _put_back(self, conn: psycopg.AsyncConnection[Any]) -> None:
         try:
