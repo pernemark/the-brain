@@ -174,6 +174,56 @@ def test_changed_compares_id_deletion_revision_and_change_count() -> None:
     )
 
 
+async def test_a_change_between_the_two_reads_of_a_snapshot_counts_as_after_it(
+    aconn: AConn, source_id: UUID, connect: Callable[[], Awaitable[AConn]]
+) -> None:
+    """Without a transaction around them the two reads see two states. The item was deleted before
+    both and is again after both, so only the number can tell, and only if it was read first."""
+    await add(aconn, source_id, "doc")
+    await assets.apply_change(aconn, Change(source_id, "doc", "deleted", "k2"))
+    writer = await connect()
+
+    class Between(CountingConnection):
+        async def execute(self, query: Any, params: Any = None) -> Any:
+            if self.statements == 1:
+                await add(writer, source_id, "doc", "k3")
+                await assets.apply_change(writer, Change(source_id, "doc", "deleted", "k4"))
+            return await super().execute(query, params)
+
+    spy = Between(aconn)
+    seen_to, state = await snapshot.take(spy, source_id)  # type: ignore[arg-type]
+    assert (spy.statements, state) == (2, {})
+    async with aconn.transaction():
+        now = await lock_asset(aconn, source_id, "doc")
+        assert now is not None
+        assert (now.live, now.changes) == (False, 4)
+        assert not await snapshot.deleted_before(aconn, now, seen_to)
+
+
+async def test_deleted_before_asks_for_a_deleted_asset_whose_last_change_the_snapshot_saw(
+    aconn: AConn, source_id: UUID
+) -> None:
+    async def before(item: str, number: int | None) -> bool:
+        return await snapshot.deleted_before(
+            aconn, await lock_asset(aconn, source_id, item), number
+        )
+
+    assert await snapshot.seen_to(aconn, source_id) == 0
+    await add(aconn, source_id, "live")
+    await add(aconn, source_id, "gone")
+    earlier = await snapshot.seen_to(aconn, source_id)
+    await assets.apply_change(aconn, Change(source_id, "gone", "deleted", "k2"))
+    number = await snapshot.seen_to(aconn, source_id)
+    assert number > earlier > 0
+    await add(aconn, (await assets_source(aconn)).id, "theirs")
+    assert await snapshot.seen_to(aconn, source_id) == number  # another source's do not count
+    assert await before("gone", number)
+    assert not await before("gone", number - 1)
+    assert not await before("gone", None)
+    assert not await before("live", number)
+    assert not await before("nothing", number)
+
+
 async def test_a_rename_changes_only_the_change_count(aconn: AConn, source_id: UUID) -> None:
     """A sync that writes a row without moving ``deleted_at`` or the current revision (a rename,
     or a delete then a restore with no revision) is seen by the count alone."""

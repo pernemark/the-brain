@@ -21,7 +21,8 @@ from brain.core.reconcile_calc import kind_for, run_key
 
 @dataclass
 class Unit:
-    """One item of a write transaction, with what reconcile read for it before the lock."""
+    """One item of a write transaction, with what reconcile read for it before the lock. ``old`` is
+    None for an item that the snapshot does not hold as live."""
 
     external_id: str
     old: AssetState | None
@@ -37,6 +38,9 @@ class Unit:
 
 @dataclass
 class Writer:
+    """``seen_to`` is the snapshot's number (``snapshot.take``); without it every deleted item
+    counts as changed since the snapshot."""
+
     env: Env
     source_id: UUID
     run_id: UUID
@@ -45,6 +49,7 @@ class Writer:
     counts: Counts = field(default_factory=Counts)
     identified: str | None = None
     meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt
+    seen_to: int | None = None
 
 
 def change_of(w: Writer, unit: Unit) -> assets.Change:

@@ -1534,6 +1534,99 @@ def check_source_overview(root: Path) -> list[Violation]:
     return found
 
 
+# M12-81 decision 5: a reconcile knows a deleted item by the number of its last change
+# (``catalog.snapshot``), so whoever writes the change log, or ``deleted_at`` of an asset, holds the
+# source's checkpoint lock. These are the functions that write it and the modules that use them,
+# each looked at for that. A new user needs the lock, and then a line here.
+CHANGE_LOG_WRITERS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "apply_change": (
+        "brain.core.catalog.assets",
+        ("brain.core.ingest_item", "brain.core.ingest_writes", "brain.core.reconcile_write"),
+    ),
+    "record_failed": ("brain.core.catalog.failures", ("brain.core.item_writes",)),
+    "record_failure": (
+        "brain.core.item_writes",
+        ("brain.core.ingest_item", "brain.core.reconcile_write"),
+    ),
+    "purge_items": ("brain.core.catalog.purge", ("brain.operations.purge_run",)),
+}
+CHANGE_LOG_FREE = "brain.testing"
+CHANGE_LOG_TABLE_MODULES = frozenset(
+    {"brain.core.catalog.assets", "brain.core.catalog.failures", "brain.core.catalog.purge"}
+)
+DELETED_AT_MODULES = frozenset({"brain.core.catalog.assets", "brain.core.catalog.purge"})
+
+
+def _writes_table(text: str, table: str) -> bool:
+    """Whether a folded text has a statement that writes the table, with or without its schema,
+    quotes or ``ONLY``."""
+    return bool(
+        re.search(
+            r"\b(?:insert\s+into|update|delete\s+from|merge\s+into|copy|truncate(?:\s+table)?|"
+            r'alter\s+table)\s+(?:only\s+)?(?:"?\w+"?\s*\.\s*)?"?' + table + r"\b",
+            LOCKING.sub(" ", text),
+        )
+    )
+
+
+def check_change_log_writers(root: Path) -> list[Violation]:
+    """Each function of ``CHANGE_LOG_WRITERS`` is reached only by its own module, by the modules
+    named there and by ``brain.testing``, in every form that ``source-overview`` knows: nobody else
+    imports it (a ``*`` import of its module too), has it as an attribute, a name or a string, and
+    none of the others has a dynamic import without a literal name. A text, folded as
+    ``collection-states`` does, that writes rows of ``asset_changes`` is only in ``assets``,
+    ``failures`` and ``purge`` of the catalog; one that writes ``assets`` and names ``deleted_at``
+    only in ``assets`` and ``purge``."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if under(module, CHANGE_LOG_FREE):
+            continue
+        barred = {
+            name: home
+            for name, (home, users) in CHANGE_LOG_WRITERS.items()
+            if module != home and module not in users
+        }
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "change-log-writers", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif not barred.keys().isdisjoint(ref.name.split(".")) or ref.name in {
+                f"{home}.*" for home in barred.values()
+            }:
+                add(ref.line, f"imports {ref.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in barred:
+                add(node.lineno, f"attribute {node.attr}")
+            elif isinstance(node, ast.Name) and node.id in barred:
+                add(node.lineno, f"name {node.id}")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and re.fullmatch(r"[\w.]+", node.value)
+                and not barred.keys().isdisjoint(node.value.split("."))
+            ):
+                add(node.lineno, "a string naming a function that writes the change log")
+        try:
+            folded = texts(path.read_bytes()).folded
+        except Unreadable as exc:
+            add(exc.line, "cannot be read as Python reads it")
+            continue
+        for line, text in folded:
+            if module not in CHANGE_LOG_TABLE_MODULES and _writes_table(text, "asset_changes"):
+                add(line, "a statement that writes asset_changes")
+            if (
+                module not in DELETED_AT_MODULES
+                and "deleted_at" in text
+                and _writes_table(text, "assets")
+            ):
+                add(line, "a statement that writes deleted_at of assets")
+    return found
+
+
 def check_file_secret_reader(root: Path) -> list[Violation]:
     """The core's file readers are named (imported, called, passed or spelled in a string) only
     in the modules allowed for each."""
@@ -2959,6 +3052,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "operator-token": check_operator_token,
     "operator-door": check_operator_door,
     "source-overview": check_source_overview,
+    "change-log-writers": check_change_log_writers,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
     "packages": check_packages,
@@ -3541,6 +3635,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "core/other.py": "from brain.core.secret_refs import file_secret_reader\n",
             "worker/s.py": "from brain.core.source_secrets import store\n",
             "api/ov.py": "from brain.core.catalog.source_overview import overview\n",
+            "core/cl.py": "from brain.core.catalog.assets import apply_change\n",
             "api/dr.py": "from brain.operations import database_roles\n",
             "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
             "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
@@ -4991,6 +5086,141 @@ def test_the_unreadable_count_is_allowed_in_its_module_the_gap_counts_and_testin
         "operations/gaps.py": "from brain.core.catalog import evidence, gap_counts\n",
     }
     assert check_source_overview(build_tree(tmp_path, files)) == []
+
+
+# --- M12-81 criterion 5: who writes the change log ---------------------------------------------
+
+CHANGE_LOG_BAD = {
+    "from": "from {home} import {name}\n",
+    "from as": "from {home} import {name} as f\n",
+    "star": "from {home} import *\n",
+    "attribute": "from {package} import {module} as m\nx = m.{name}\n",
+    "dotted": "import {home}\nx = {home}.{name}\n",
+    "name": "async def f(conn: object) -> None:\n    await {name}(conn)\n",
+    "string": "from {package} import {module}\nx = getattr({module}, '{name}')\n",
+    "dotted string": "x = '{home}.{name}'\n",
+    "re-exported": "from brain.core.engine import {name}\n",
+    "relative": "from ..core import {name}\n",
+    "in a function": "def f() -> None:\n    from {home} import {name}\n",
+}
+CHANGE_LOG_FORMS = {
+    f"{name}: {form}": source.format(
+        name=name, home=home, package=home.rpartition(".")[0], module=home.rpartition(".")[2]
+    )
+    for name, (home, _) in CHANGE_LOG_WRITERS.items()
+    for form, source in CHANGE_LOG_BAD.items()
+}
+CHANGE_LOG_STATEMENTS = {
+    "insert": "x = 'INSERT INTO asset_changes (asset_id, kind) VALUES (%s, %s)'\n",
+    "insert, folded": "x = 'INSERT INTO ' + 'asset_changes (asset_id) ' + 'VALUES (%s)'\n",
+    "insert, f-string": "x = f'INSERT INTO {\"asset_changes\"} ({c}) VALUES (%s)'\n",
+    "insert, bytes": "x = b'insert into public.asset_changes (asset_id) VALUES (%s)'\n",
+    "insert after a read": "x = 'WITH a AS (TABLE b) INSERT INTO\\n \"asset_changes\" SELECT 1'\n",
+    "update": "x = 'UPDATE asset_changes SET change_key = %s'\n",
+    "update only": "x = 'UPDATE ONLY asset_changes SET kind = %s'\n",
+    "delete": "x = 'DELETE FROM asset_changes WHERE asset_id = %s'\n",
+    "truncate": "x = 'TRUNCATE TABLE asset_changes'\n",
+}
+DELETED_AT_STATEMENTS = {
+    "update": "x = 'UPDATE assets SET deleted_at = now() WHERE id = %s'\n",
+    "update, one of several": "x = 'UPDATE assets SET path = %s, ' + 'deleted_at = NULL'\n",
+    "update, schema and alias": 'x = \'UPDATE "public"."assets" a SET deleted_at = %s\'\n',
+    "insert": "x = f'INSERT INTO assets ({columns}, deleted_at) VALUES (%s)'\n",
+    "merge": "x = 'MERGE INTO assets a USING s ON b WHEN MATCHED THEN UPDATE SET deleted_at = 1'\n",
+}
+OTHER_MODULES = ["core/other.py", "core/catalog/other.py", "operations/other.py", "worker/other.py"]
+
+
+def change_log_violations(tmp_path: Path, files: dict[str, str]) -> set[str]:
+    found = check_change_log_writers(build_tree(tmp_path, files))
+    assert {v.rule for v in found} <= {"change-log-writers"}
+    return {v.path.removeprefix("brain/") for v in found}
+
+
+@pytest.mark.parametrize("source", CHANGE_LOG_FORMS.values(), ids=CHANGE_LOG_FORMS.keys())
+@pytest.mark.parametrize("module", [*OTHER_MODULES, "connectors/other.py", "permissions/other.py"])
+def test_the_change_log_rule_fails_on_another_user_of_a_writer(
+    tmp_path: Path, module: str, source: str
+) -> None:
+    assert change_log_violations(tmp_path, {module: source}) == {module}
+
+
+@pytest.mark.parametrize("module", ["core/other.py", "core/ingest_item.py", "operations/other.py"])
+def test_the_change_log_rule_fails_on_a_dynamic_import_without_a_literal_name(
+    tmp_path: Path, module: str
+) -> None:
+    source = "import importlib\n\nm = importlib.import_module(name)\n"
+    assert change_log_violations(tmp_path, {module: source}) == {module}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [*CHANGE_LOG_STATEMENTS.values(), *DELETED_AT_STATEMENTS.values()],
+    ids=[
+        *(f"asset_changes: {name}" for name in CHANGE_LOG_STATEMENTS),
+        *(f"deleted_at: {name}" for name in DELETED_AT_STATEMENTS),
+    ],
+)
+@pytest.mark.parametrize("module", OTHER_MODULES)
+def test_the_change_log_rule_fails_on_a_statement_in_another_module(
+    tmp_path: Path, module: str, source: str
+) -> None:
+    assert change_log_violations(tmp_path, {module: source}) == {module}
+
+
+def test_the_change_log_rule_gives_each_module_its_own_part_only(tmp_path: Path) -> None:
+    files = {
+        "core/item_writes.py": "from brain.core.catalog.assets import apply_change\n",
+        "core/ingest_writes.py": "from brain.core.item_writes import record_failure\n",
+        "core/reconcile_write.py": "from brain.core.catalog import failures as f\n"
+        "x = f.record_failed\n",
+        "core/ingest_item.py": "from brain.core.catalog.purge import purge_items\n",
+        "operations/purge_run.py": "from brain.core.catalog.assets import apply_change\n",
+        "core/catalog/assets.py": "from .failures import record_failed\n",
+        "core/catalog/failures.py": DELETED_AT_STATEMENTS["update"],
+        "testing_x/a.py": CHANGE_LOG_STATEMENTS["insert"],
+    }
+    assert change_log_violations(tmp_path, files) == set(files)
+
+
+def test_the_change_log_rule_allows_the_writers_their_users_testing_and_reads(
+    tmp_path: Path,
+) -> None:
+    log = "".join(CHANGE_LOG_STATEMENTS.values())
+    mark = "".join(DELETED_AT_STATEMENTS.values())
+    files = {
+        "core/catalog/assets.py": "async def apply_change() -> None: ...\n" + log + mark,
+        "core/catalog/purge.py": "async def purge_items() -> None: ...\n" + log + mark,
+        "core/catalog/failures.py": "async def record_failed() -> None: ...\n" + log,
+        "testing/rows.py": "".join(CHANGE_LOG_FORMS.values()) + log + mark,
+        "core/catalog/reads.py": "x = 'SELECT max(seq) FROM asset_changes WHERE asset_id = %s'\n"
+        "y = 'SELECT 1 FROM assets WHERE deleted_at IS NULL FOR NO KEY UPDATE'\n"
+        "z = 'SELECT 1 FROM asset_changes c JOIN assets a ON true FOR UPDATE OF a'\n",
+        "core/catalog/other.py": "x = 'UPDATE assets SET current_evidence_id = %s WHERE id = %s'\n"
+        "y = 'INSERT INTO assets_x SELECT 1 FROM assets WHERE deleted_at IS NULL'\n"
+        "z = 'INSERT INTO asset_changes_x SELECT 1 FROM asset_changes'\n",
+        "core/note.py": '"""``assets.apply_change`` writes the log."""\n',
+    }
+    for name, (home, users) in CHANGE_LOG_WRITERS.items():
+        for user in users:
+            path = user.removeprefix("brain.").replace(".", "/") + ".py"
+            files[path] = files.get(path, "") + f"from {home} import {name}\nx = {name}\n"
+    assert change_log_violations(tmp_path, files) == set()
+
+
+@pytest.mark.parametrize("name", CHANGE_LOG_WRITERS)
+def test_the_modules_of_the_change_log_rule_are_those_of_the_tree(name: str) -> None:
+    """A module that no longer uses a function loses its place in the rule."""
+    home, users = CHANGE_LOG_WRITERS[name]
+    using = set()
+    for path, _, tree in modules(SRC_ROOT):
+        if any(
+            (isinstance(node, ast.Attribute) and node.attr == name)
+            or (isinstance(node, ast.Name) and node.id == name)
+            for node in ast.walk(tree)
+        ):
+            using.add(module_name(SRC_ROOT, path))
+    assert {m for m in using if not under(m, CHANGE_LOG_FREE)} - {home} == set(users)
 
 
 # --- M13-3 criterion 9: only the composition root reaches the operator token authenticator ------

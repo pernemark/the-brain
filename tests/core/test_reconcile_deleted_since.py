@@ -16,9 +16,11 @@ from typing import Any
 
 import pytest
 
-from brain.core.catalog import checkpoints, purge
-from brain.core.connector_api import Change, ChangeBatch, Checkpoint
-from brain.testing.fake_connector import revision_of
+from brain.core.catalog import checkpoints, purge, snapshot
+from brain.core.connector_api import Change, ChangeBatch, Checkpoint, DiscoveredItem, ItemRef
+from brain.core.item_reads import Read, fetch_item
+from brain.core.reconcile_write import Unit, Writer, write_unit
+from brain.testing.fake_connector import make_source, revision_of
 from tests.core.engine_support import Pause, Rig, make_rig, reconcile_between
 from tests.core.text_support import Scripted
 
@@ -39,8 +41,8 @@ async def rig(engine_url: str) -> AsyncIterator[Rig]:
 
 
 async def report(rig: Rig, *kinds: str) -> None:
-    """One sync whose batch has these changes of ``x``, ``added`` or ``deleted``. The source lists ``x`` all the time: a
-    listing and the events of a source need not agree."""
+    """One sync whose batch has these changes of ``x``, ``added`` or ``deleted``. The source lists
+    ``x`` all the time: a listing and the events of a source need not agree."""
     number = int(await rig.one("SELECT coalesce(max(seq), 0) FROM asset_changes"))
     revision = revision_of(CONTENT)
     changes = [
@@ -212,6 +214,33 @@ async def test_a_change_under_way_at_the_snapshot_is_newer_than_it(
     assert await kinds(rig) == [*DELETED, "restored", "deleted"]
     assert not await rig.sees("x")
     assert (await counts(rig))["skipped_concurrent"] == 1
+
+
+@pytest.mark.parametrize("known", [False, True])
+async def test_a_writer_without_the_number_leaves_every_deleted_item(rig: Rig, known: bool) -> None:
+    """The same write with the number restores the item, so it is the number that decides."""
+    await report(rig, *DELETED)
+    await report(rig, "deleted")
+    run_id = await rig.one("SELECT id FROM sync_runs ORDER BY started_at DESC LIMIT 1")
+    writer = Writer(rig.env, rig.source_id, run_id, 1)
+    assert writer.seen_to is None
+    ref = ItemRef("x", "docs/x.txt", revision_of(CONTENT))
+    source = make_source(rig.connector_type, source_id=rig.source_id)
+    fetch = await fetch_item(rig.connector, source, ref, rig.env.store, writer.meter)
+    now = rig.clock()
+    read = Read("known", now, (rig.principal("g"),), now)
+    unit = Unit("x", None, DiscoveredItem(ref, None, "available"), fetch, read, ingest=True)
+    async with rig.pool.connection() as conn:
+        if known:
+            writer.seen_to = await snapshot.seen_to(conn, rig.source_id)
+        async with conn.transaction():
+            await checkpoints.lock(conn, rig.source_id, now)
+            await write_unit(writer, conn, unit)
+    assert await rig.sees("x") is known
+    if known:
+        assert writer.counts.as_dict() == {"restored": 1, "fetched": 1}
+    else:
+        assert writer.counts.as_dict() == {"skipped_concurrent": 1}
 
 
 async def test_an_item_whose_row_is_gone_meanwhile_is_a_new_one(rig: Rig) -> None:
