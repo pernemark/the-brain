@@ -29,9 +29,9 @@ from brain.core.git_mirror import Mirror, open_for_read
 from brain.core.job_registry import AFTER_RUN
 from brain.core.job_types import Job
 from brain.core.pipeline_trigger import trigger_payload
+from brain.search import code_index_state, index_ledger, index_locks
 from brain.search import code_items_policy as items
 from brain.search import code_manifest as manifest
-from brain.search import index_ledger, index_locks
 from brain.search import zoekt_query_policy as query
 from brain.search.code_archive import holds_exactly, write_archive
 from brain.search.code_items_policy import CodeFile
@@ -160,7 +160,7 @@ async def index_code(
             pending = spool.pending(source_id)
             keys = pending.keys() | await manifest.repositories(conn, source_id)
             names = {key: query.repository_name(source_id, key) for key in keys}
-            newest = await manifest.newest(conn, source_id)
+            newest = await code_index_state.newest(conn, source_id)
             # Every answer of Zoekt is read before anything is spooled or removed.
             held = await client.shards(names.values())
             asked = {names[key]: newest[key][0] for key in newest.keys() & names.keys()}
