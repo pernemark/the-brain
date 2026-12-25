@@ -1,6 +1,7 @@
 # The shard map for the backend tests in CI (M01-10). The `ci` workflow runs one `tests-<slug>` job
-# per [[shard]] below, each `uv run pytest <paths> <--ignore=...>` with its own service containers,
-# and `scripts/dev/ci_shards.py check` (the `static` job) fails unless every collected test id of the
+# per [[shard]] below, each `uv run pytest <paths> <--ignore=...>` with its own service containers
+# (a shard with `job = "<name>"` runs in a job without any, see below), and
+# `scripts/dev/ci_shards.py check` (the `static` job) fails unless every collected test id of the
 # whole suite is in exactly one shard and no shard is empty.
 #
 # Add a test directory or file: put it in a shard's `paths` (a new top-level entry under tests/ is in
@@ -11,7 +12,7 @@
 # `slug` is at most 6 characters (it names the stand-in project, `ci<run id>-<slug>`).
 #
 # How the map is judged (M12-82): by medians, never by one job. A runner is up to twice as slow as
-# another and a run has seventeen shards, so one of them nearly always meets a slow one: a single
+# another and a run has seventeen test jobs, so one of them nearly always meets a slow one: a single
 # job over 12 minutes is no finding. Fetch the JUnit files of eight runs or more, one directory per
 # run, and judge them:
 #   gh run download <run id> --pattern 'junit-*' --dir <tmp>/<run id>
@@ -21,15 +22,32 @@
 # 530 s (a median job of 11 minutes): with eight runs or more, that is a reason to move whole files
 # between shards. A job adds about 130 s of set-up to its test time.
 #
-# Seconds of test time per shard under this map (M12-82), the sum over the shard's files of each
-# file's median in 23 runs of `ci` after #661
-# (51683475404 to 51714329939): memmix 375, memurl 341, ghcyc 461, ghmore 461,
-# github 399, conn 406, search 418, srcs 456, extr 403, core 411, office 454, page 416, oper 404,
-# purge 462, rest 398, ghwork 448, misc 461.
-# The room meant: a shard that names directories takes new files and held at most 430 s; one that
-# names files (`ghcyc`, `ghmore`, `office`, `purge`, `srcs`, `ghwork`, `misc`) at most 470 s; the two
-# memory shards at most 430 s. Seventeen shards are the most one run can start at once (20 jobs for
-# the account): when the map is full again, make the slowest files cheaper
+# Seconds of test time per shard under this map (M12-83), the sum over the shard's files of each
+# file's median in 22 runs of `ci` from 51723219839 to 51746871830: ghcyc 459, ghmore 461,
+# github 272, conn 370, search 394, srcs 450, extr 389, core 359, office 444, page 340, oper 356,
+# purge 453, rest 362, ghwork 452, misc 437; in the plain jobs memmix 314, memurl 310, ghfree 460,
+# pgfree 322, exfree 461 (side by side they take longer than alone, see the pull request of M12-83).
+# The room meant: a shard that names directories takes new files and holds at most 430 s (`oper` at
+# most 400 s, since the next items bring tests there); one that names files (`ghcyc`, `ghmore`,
+# `office`, `purge`, `srcs`, `ghwork`, `misc`) at most 470 s; `pgfree` at most 330 s.
+#
+# Shards without services (M12-83). A shard with `job = "<name>"` runs in the job `tests-<name>`,
+# which has no service containers and no stand-ins and sets no BRAIN_TEST_* variable; the job's
+# shards run side by side, each a pytest process of its own (`ci_shards.py run`). Three at most
+# in a job: the runner has four processors. What may go there: a file that needs no service, checked
+# by running it with `CI=true` and no variable. NEVER there: a leak suite (`check` refuses a
+# directory `leak`), and a file that reads the BRAIN_TEST_* variable of a service for anything but a
+# skip (`services.get`): without the service it would do less, and neither skip nor turn red.
+# (BRAIN_TEST_CHROME is the path of a program, not of a service.) A skipped test in such a job makes
+# it red and is named: there nothing else would run it. Move a test that needs a service to a shard
+# with services. A test file of its own for the memory tests stays so: no other file joins its
+# process.
+#
+# Seventeen test jobs (fifteen shards with services, two without) start with `static` and
+# `compose-smoke`: 19 of the 20 jobs of the account. The next lever, not done: 137 tests make a code
+# search world and wait for the Zoekt indexer, which looks into its directory only every 2 s; a
+# stand-in that looks more often would save some hundred seconds and change no test. After it, or
+# with it, one more shard with services is possible. Or make the slowest files cheaper
 # (connectors/github/test_shared_evidence.py, extraction/test_docling_extractor.py,
 # extraction/test_adapter_runtime.py, operations/test_purge_races.py).
 # One start of OpenSearch failed once (run 51673882928, `tests-conn`: "Could not find or load main
@@ -87,7 +105,6 @@ paths = [
   # From `extr`, `core` and `conn` (M12-83): the same.
   "tests/search/test_opensearch_roles.py",
   "tests/core/test_reconcile_groups.py",
-  "tests/core/test_reconcile_groups_same.py",
 ]
 
 # The rest of the GitHub connector and most of the worker, whose tests start real processes. A new
@@ -97,6 +114,8 @@ slug = "github"
 paths = [
   "tests/connectors/github",
   "tests/worker",
+  # From `core` (M12-83): that shard takes new files and this one has the room.
+  "tests/core/test_reconcile_groups_same.py",
 ]
 ignore = [
   "tests/worker/test_console_end.py",
@@ -263,7 +282,7 @@ ignore = [
   "tests/core/test_removed_title.py",
   "tests/core/test_reconcile_unconfirmed.py",
   "tests/core/test_retired_hold.py",
-  # Two files that `ghmore` runs (M12-83).
+  # A file that `ghmore` runs and one that `github` runs (M12-83).
   "tests/core/test_reconcile_groups.py",
   "tests/core/test_reconcile_groups_same.py",
   # Three files that `misc` runs (M12-82).
