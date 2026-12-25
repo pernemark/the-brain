@@ -320,10 +320,58 @@ async def test_the_look_leaves_no_question_behind(how: str) -> None:
     assert asked[0].cancelled()
 
 
-async def test_a_look_that_fails_decides_nothing_and_whoever_asks_gets_the_error() -> None:
-    async def fails() -> Message:
-        raise ValueError("synthetic")
+async def fails() -> Message:
+    raise ValueError("synthetic")
 
+
+async def test_a_look_that_fails_decides_nothing() -> None:
+    """The request gets its answer; the error is that of whoever asks the client next."""
+    sent: list[Message] = []
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        await send(START)
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    await serve_in_turn(Line(FOR_EVER).turn(), app, {}, fails, send)
+    assert sent == [START]
     async with still_there(fails) as receive:
         with pytest.raises(ValueError, match="synthetic"):
             await receive()
+
+
+async def test_what_was_read_before_an_error_is_handed_on() -> None:
+    left = [MORE]
+
+    async def receive() -> Message:
+        return left.pop() if left else await fails()
+
+    async with still_there(receive) as after:
+        assert await after() == MORE
+        with pytest.raises(ValueError, match="synthetic"):
+            await after()
+
+
+async def cancelled() -> Message:
+    raise asyncio.CancelledError
+
+
+@pytest.mark.parametrize("receive", [nothing, cancelled])
+async def test_a_look_that_is_cancelled_ends_the_request(receive: Receive) -> None:
+    asked: list[int] = []
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        asked.append(1)
+
+    async def send(_: Message) -> None: ...
+
+    line = Line(FOR_EVER)
+    task = asyncio.create_task(serve_in_turn(line.turn(), app, {}, receive, send))
+    for _ in range(LOOK_ROUNDS // 2):  # at the look, or before it has begun
+        await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.wait([task])
+    assert (task.cancelled(), asked) == (True, [])
+    async with line.turn():  # and the turn is over
+        pass
