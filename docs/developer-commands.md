@@ -1961,13 +1961,13 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take those away again,
      and to switch such an identity on after that, there is only SQL.
    - **Then start the console.** For every source, in this order:
+     - whether it was removed: remove it again, and nothing else is to be done for it;
      - the settings: scope, exclude rules, what counts as public, addresses. **No connection test and no `dry-run` before they are right:**
        both send the credential, also for a source that is off;
      - the credential: put it in again if you changed the settings, or have no file to compare with. That holds for one that was entered
        in the console and for a file in `BRAIN_SECRETS_DIR`: the older one would go to the newer address;
      - the approval: `onboard unbind` if it was taken back, or approve again if you changed the settings;
      - the retired collections: `retire retire`;
-     - whether it was removed: remove it again;
      - when all of it is right, switch the source on.
    - `operator-mcp` last.
 6. **`rebuild_index rebuild`,** with the worker still stopped ("Rebuilding the document index").
