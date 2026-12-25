@@ -355,6 +355,9 @@ def test_what_the_page_cannot_show_has_no_button(
     assert words in page.text(f"{DIALOG} .review-actions")
     assert CANNOT in text
     assert buttons(page) == ["Cancel"]
+    (cancel,) = (n for n in page.tree() if n["role"] == "button" and n["name"] == "Cancel")
+    assert words.split(":")[0] in cancel["description"]
+    assert CANNOT in cancel["description"]
     assert '"key": "ENG"' in text  # the settings are there all the same
     page.click("Cancel", "button")
     # The switch of the list ends at the same place.

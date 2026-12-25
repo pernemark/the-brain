@@ -1356,7 +1356,8 @@ uv run python -m brain.worker.console                                          #
 - **Settings that nobody has confirmed.** A source that a client added over MCP says "Added over MCP. Nobody has confirmed its settings
   yet." in the list and in its own view. The first time that you switch it on, test it, save it or approve its credential, a dialog comes
   before anything is sent. It shows from where the platform will read, who can see the content, where each credential would go and which
-  other sources use it, and all settings. When you go on, you confirm them, and the dialog does not come again.
+  other sources use it, and all settings. When you go on, you confirm them. After that the dialog does not come again, unless the
+  request was refused or did not arrive: then nothing is confirmed yet.
   - **What the client wrote is in boxes.** A character that hides or reorders text is shown there as its escape, such as `\u202e`.
   - **A credential that would go to another address** than the one it is approved for, or may do so, needs a button that is held.
   - **No button to go on:** the page says what it cannot show (an address that cannot be read, more entries than are shown, or

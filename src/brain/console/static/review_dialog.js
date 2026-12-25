@@ -48,8 +48,9 @@ function decision(actions, cancel, act, held, goOn) {
   const text = make("p", "is-alarm", `${ELSEWHERE} Hold the button to go on.`);
   within(actions, text, control, cancel);
   return holdToConfirm(control, goOn, () => {
-    actions.replaceChildren(make("p", "is-alarm", `${ELSEWHERE} Do you want to go on?`), cancel,
-      button("danger", "Go on", goOn));
+    const asked = make("p", "is-alarm", `${ELSEWHERE} Do you want to go on?`);
+    actions.replaceChildren(asked, cancel, button("danger", "Go on", goOn));
+    cancel.setAttribute("aria-describedby", identify(asked));
     cancel.focus();
   });
 }
@@ -83,9 +84,10 @@ export function askSettings(source, act) {
     const cancel = button("secondary", "Cancel", closeDialog);
     const problems = problemsOf(type, settings, review);
     if (problems.length > 0) {
-      within(actions, within(make("div", "is-alarm stack-small"), ...problems,
-        make("p", "", "So these settings cannot be confirmed here. Change them in the form.")),
-      cancel);
+      const reasons = within(make("div", "is-alarm stack-small"), ...problems,
+        make("p", "", "So these settings cannot be confirmed here. Change them in the form."));
+      within(actions, reasons, cancel);
+      cancel.setAttribute("aria-describedby", identify(reasons));
     } else {
       hold = decision(actions, cancel, act, needsHold(review), () => {
         agreed = true;

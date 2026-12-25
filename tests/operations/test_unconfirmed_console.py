@@ -362,7 +362,8 @@ async def test_a_switch_that_is_on_already_confirms_too(bench: Bench) -> None:
 async def test_an_act_of_no_person_leaves_the_mark(
     bench: Bench, name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The act is done; ``Ask`` alone says that no person acts, as M13-17 will for its door."""
+    """The act is done without a word about the dialog, which is a person's; ``Ask`` alone says
+    that no person acts, as M13-17 will for its door."""
 
     def nobody(*args: Any, person: bool) -> Ask:
         assert person is True  # what every request of the console says today
@@ -371,7 +372,9 @@ async def test_an_act_of_no_person_leaves_the_mark(
     act = ACTS[name]
     source = await draft(bench, act)
     monkeypatch.setattr(console_write_routes, "Ask", nobody)
-    status, body = await do(bench, act, source)
+    asked = {key: value for key, value in act.body(source).items() if key != SHOWN}
+    response = await bench.send(act.method, f"/{source['id']}{act.path}", asked)
+    status, body = response.status_code, response.json()
     assert status == 200, body
     assert await marked(bench.conn, UUID(source["id"]))
     if name != "test":

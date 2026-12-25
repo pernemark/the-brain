@@ -64,6 +64,12 @@ def move(row: Row, host: str = "elsewhere.example.org") -> None:
     row.approve()
 
 
+def described(page: Page) -> str:
+    """What a screen reader says of "Cancel" beside its name."""
+    (found,) = (n for n in page.tree() if n["role"] == "button" and n["name"] == "Cancel")
+    return str(found["description"])
+
+
 def switch(page: Page, view: str) -> tuple[bool, str]:
     where = ".t-flip" if view == "list" else ".status-card"
     page.wait("document.querySelector($0).getAttribute('aria-busy') !== 'true'", f"{where} .switch")
@@ -387,6 +393,7 @@ def test_a_click_that_no_hold_can_precede_asks_once_more(
         assert buttons(page) == ["Cancel", "Go on"]
         assert "Do you want to go on?" in page.text(f"{DIALOG} .review-actions")
         assert page.js("document.activeElement.textContent") == "Cancel"
+        assert described(page).endswith("Do you want to go on?")
         if answer == "Escape":
             page.key("Escape")
         else:
