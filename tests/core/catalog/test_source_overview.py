@@ -396,7 +396,7 @@ def test_the_sql_names_no_count_and_no_other_table() -> None:
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs
     )
-    assert text.count("FROM sync_runs") == 3
+    assert text.count("FROM sync_runs") == 4
     assert text.count("counts->>'error_class'") == 2
     assert "counts" not in text.replace("counts->>'error_class'", "")
     for table in ("asset", "evidence", "coverage", "checkpoint", "jobs", "collections"):
@@ -430,3 +430,32 @@ async def test_a_removal_between_two_queries_does_not_change_the_answer(
         assert removed == [True]
         monkeypatch.undo()
         assert await overview(reader, settings_named=None) == []
+
+
+# --- states (docs/work/M13-20.md decision 7) ------------------------------------------------------
+
+
+async def test_the_states_are_those_of_the_overview_without_the_settings(aconn: AConn) -> None:
+    """Of an unreadable source too, in the same order; and one source by its id."""
+    names = ("Draft", "on", "\u00c5land", "off", "gone", "unreadable")
+    ids = {name: (await add(aconn, name, enabled=name == "on")).id for name in names}
+    for name in ("off", "gone"):
+        await seed(aconn, ids[name], [run("incremental", "succeeded", 1, 2)])
+    await remove(aconn, ids["gone"])
+    await aconn.execute(
+        "UPDATE sources SET config = ('{\"n\": ' || repeat('7', 5000) || '}')::jsonb "
+        "WHERE name = 'unreadable'"
+    )
+    for include_removed in (False, True):
+        whole = await overview(aconn, settings_named=None, include_removed=include_removed)
+        found = await source_overview.states(aconn, include_removed=include_removed)
+        assert [astuple(each) for each in found] == [(e.id, e.name, e.state) for e in whole]
+        for name, source_id in ids.items():
+            one = await source_overview.states(
+                aconn, source_id=source_id, include_removed=include_removed
+            )
+            assert one == [each for each in found if each.name == name]
+    assert {each.state for each in found} == {"draft", "on", "off", "removed"}
+    assert await source_overview.states(aconn, source_id=uuid4(), include_removed=True) == []
+    assert repr(found[0]) == f"<SourceState {found[0].id}>"
+    assert "config" not in source_overview._STATES

@@ -25,7 +25,10 @@ from tests.mcp.support import LEGACY, MODERN, MODES, message, protocol_headers
 from tests.worker.console_process import API, REPO, ConsoleProcess, Site, started, until
 
 UNAUTHORIZED = {"detail": "invalid_credentials"}
-TOOLS = ["list_sources", "get_source", "get_metrics"]
+TOOLS = [
+    *("list_sources", "get_source", "get_metrics", "list_gaps", "list_collections"),
+    *("get_collection", "get_operator", "check_database_roles", "list_stalls"),
+]
 
 
 @pytest.fixture
@@ -79,7 +82,7 @@ async def test_the_sdks_client_operates(
             assert "Never put a password" in (mcp.instructions or "")
             assert [tool.name for tool in (await mcp.list_tools()).tools] == TOOLS
 
-            async def call(name: str, **arguments: Any) -> str:
+            async def call(name: str, /, **arguments: Any) -> str:
                 result = await mcp.call_tool(name, arguments)
                 (content,) = result.content
                 assert content.type == "text"
@@ -97,6 +100,24 @@ async def test_the_sdks_client_operates(
                 shown = json.loads(await call("get_source", source=each["id"]))
                 assert shown["source"] == direct["source"]
             assert (await call("get_metrics", names=["brain_sources"])).startswith("# HELP brain_s")
+            page = json.loads(await call("list_gaps", only_gaps=True, timeout_seconds=60, limit=2))
+            assert [each["name"] for each in page["sources"]] == names[:2]
+            page = json.loads(await call("list_gaps", after=page["next"]))
+            assert [each["name"] for each in page["sources"]] == names[2:]
+            source = listed[0]["id"]
+            empty: dict[str, Any] = {"collections": [], "next": None}
+            assert json.loads(await call("list_collections", source=source)) == empty
+            assert json.loads(await call("list_stalls")) == {"stalls": [], "next": None}
+            assert json.loads(await call("get_operator", name="operator-mcp"))["listed"] is True
+            missing = json.loads(await call("check_database_roles", prefix="nobody"))
+            assert missing["total"] == len(missing["differences"]) == 6
+            wrong = await mcp.call_tool(
+                "get_collection", {"source": source, "collection": "canary/\n\u00e9"}
+            )
+            assert wrong.is_error
+            (content,) = wrong.content
+            assert content.type == "text"
+            assert json.loads(content.text)["error"]["field"] == "collection"
         process.stop(signal.SIGTERM)
         assert process.ended()[0] == 0
 

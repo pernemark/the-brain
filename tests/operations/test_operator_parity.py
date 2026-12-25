@@ -140,15 +140,63 @@ def test_no_tool_has_the_name_of_one_of_the_reading_server() -> None:
     assert len({tool_texts.NAME, mcp_texts.NAME}) == 2
 
 
+SERVED = {
+    *("list_sources", "get_source", "get_metrics", "list_gaps", "list_collections"),
+    *("get_collection", "get_operator", "check_database_roles", "list_stalls"),
+}
+
+
 def test_what_is_served_now() -> None:
-    assert served_tools() == {"list_sources", "get_source", "get_metrics"} == set(TOOLS)
+    assert served_tools() == SERVED == set(TOOLS)
     assert served_routes() == {
         "operator app: GET /api/sources",
         "operator app: GET /api/sources/{source_id:operator_rest}",
         "operator app: GET /metrics",
+        "operator app: GET /api/gaps",
+        "operator app: GET /api/collections",
+        "operator app: GET /api/collection",
+        "operator app: GET /api/operator",
+        "operator app: GET /api/database-roles",
+        "operator app: GET /api/stalls",
     }
     assert {KINDS[name] for name in served_tools()} == {READ}
     assert set(KINDS.values()) == {READ, DIRECT, PERSON}
+
+
+FACTS = {
+    "brain.operations.gaps SOURCE": ("list_gaps", "source"),
+    "brain.operations.gaps --only-gaps": ("list_gaps", "only_gaps"),
+    "brain.operations.gaps --timeout-seconds": ("list_gaps", "timeout_seconds"),
+    "brain.operations.retire list SOURCE": ("list_collections", "source"),
+    "brain.operations.retire list --after": ("list_collections", "after"),
+    "brain.operations.retire list --limit": ("list_collections", "limit"),
+    "brain.operations.retire show SOURCE": ("get_collection", "source"),
+    "brain.operations.retire show COLLECTION": ("get_collection", "collection"),
+    "brain.operations.operator_identity show NAME": ("get_operator", "name"),
+    "brain.operations.database_roles check --prefix": ("check_database_roles", "prefix"),
+}
+
+
+def test_the_facts_are_served_and_their_changes_are_not_yet(found: frozenset[str]) -> None:
+    """``docs/work/M13-20.md`` criterion 11: a line for each option, and it names its argument."""
+    commands = {name.rpartition(" ")[0] for name in FACTS}
+    of_them = {
+        name for name in found if name in commands or name.rpartition(" ")[0] in commands
+    } - {name for name in found if name.startswith("brain.operations.database_roles apply")}
+    assert of_them == commands | set(FACTS)
+    for name in of_them:
+        assert LINES[name].exception is None
+        assert {use.planned for use in LINES[name].uses} == {""}
+    for name, (tool, argument) in FACTS.items():
+        assert [(use.tool, set(use.arguments)) for use in LINES[name].uses] == [(tool, {argument})]
+    changes = [
+        *(f"brain.operations.retire {each}" for each in ("retire", "reinstate")),
+        *(f"brain.operations.operator_identity {each}" for each in ("add", "enable", "disable")),
+    ]
+    for name in changes:
+        for line in (each for each in found if each.startswith(name)):
+            assert {use.planned for use in LINES[line].uses} == {"M13-25"}, line
+    assert LINES["brain.operations.database_roles apply"].exception == 3
 
 
 ASKED_FOR = {ACTION + name for name in ("test", "approve", "enable", "credential", "remove")}
@@ -383,7 +431,7 @@ def test_a_tool_without_a_kind_is_red_and_is_not_served(
     fewer = {name: kind for name, kind in KINDS.items() if name != "get_metrics"}
     assert differ(found, kinds=fewer) == ["get_metrics: without a kind"]
     monkeypatch.setattr(table, "KINDS", fewer)
-    assert served_tools() == {"list_sources", "get_source"}
+    assert served_tools() == SERVED - {"get_metrics"}
     assert ROUTE + "GET /metrics" not in served_routes()
 
 

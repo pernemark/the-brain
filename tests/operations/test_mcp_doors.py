@@ -31,6 +31,7 @@ from brain.testing.fake_identity import FakeAuthenticator
 from tests.mcp.support import MODES, Headers, no_store, protocol_headers
 from tests.operations.console_support import LIST, UNKNOWN, add, directories
 from tests.operations.console_write_support import Bench
+from tests.operations.fact_support import ROUTES
 from tests.operations.mcp_support import CLIENT, Server, identities, serving
 from tests.operations.support import (
     FORBIDDEN_BODY,
@@ -216,6 +217,9 @@ async def test_through_this_door_only_what_a_tool_is_for(
         ids = (source["id"], draft["id"])
         for path in (LIST, *(f"{LIST}/{each}" for each in ids), "/metrics"):
             assert (await through("GET", path))[0] == 200, path
+        needs = {ROUTES[each] for each in ("list_collections", "get_collection", "get_operator")}
+        for path in ROUTES.values():  # 422 is the route's own: the door let it through
+            assert (await through("GET", path))[0] == (422 if path in needs else 200), path
 
         before, borrowed = await bench.everything(), server.connections.borrows
         files = bench.files()
@@ -228,7 +232,9 @@ async def test_through_this_door_only_what_a_tool_is_for(
             shown = path.replace("{source_id:operator_rest}", ids[0])
             shown = shown.replace("{name:operator_rest}", "console.js")
             for method in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"):
-                allowed = method == "GET" and shown.startswith((LIST, "/metrics"))
+                allowed = method == "GET" and (
+                    shown.startswith((LIST, "/metrics")) or shown in ROUTES.values()
+                )
                 if not allowed:
                     refused.append((method, shown))
         assert len(refused) > 60

@@ -43,19 +43,28 @@ HIGHER_LAYERS = (
 )
 EVIDENCE_TABLE = "permission_evidence"
 EVIDENCE_WRITE_PATH = ("core", "catalog", "evidence.py")
-# M12-36: the rights of the database roles name every table of the schema. This file alone may hold
-# the names that `evidence`, `coverage-counts`, `secret-bindings-write` and `collection-states` (b)
-# keep out of `brain.operations`, each as one bare name, so never in a query. The rule
-# `database-grants` keeps the names in it.
-GRANTS_POLICY = ("operations", "database_grants_policy.py")
+# M12-36: the rights of the database roles name every table of the schema. These two files (M13-20:
+# the rows of the tables, and the rest) alone may hold the names that `evidence`, `coverage-counts`,
+# `secret-bindings-write` and `collection-states` (b) keep out of `brain.operations`, each as one
+# bare name, so never in a query. The rule `database-grants` keeps the names in them.
+GRANTS_TABLES = ("operations", "database_grants_tables_policy.py")
+GRANTS_POLICY = (GRANTS_TABLES, ("operations", "database_grants_policy.py"))
 GRANTS_IMPORTS = ("__future__", "collections.abc", "dataclasses", "enum", "typing")
+GRANTS_TABLES_MODULE = "brain.operations.database_grants_tables_policy"
 GRANTS_MODULES = (
     "database_grants_policy",
-    "database_rights_policy",
+    "database_grants_tables_policy",
     "database_access_policy",
     "database_acl_catalogs",
     "database_role_reads",
     "database_roles",
+)
+# M13-20 decision 7: the console awaits the check that the command runs, and one module takes it
+# over: these names, imported from their module. Neither what gives rights nor the blocking check.
+ROLE_CHECK_MODULE = "brain.operations.role_check_read"
+ROLE_CHECK_NAMES = tuple(
+    f"brain.operations.database_roles.{name}"
+    for name in ("role_differences", "OldServer", "PREFIX", "printable")
 )
 # A table, a column, or a function with its argument types in brackets.
 BARE_NAME = re.compile(r"[a-z_]+(?:\([a-z_, \[\]]*\))?")
@@ -516,15 +525,16 @@ def more_than_a_name(folded: list[tuple[int, str]], word: str) -> list[int]:
 
 
 def grants_queries(path: Path, shown: str, rule: str, word: str) -> list[Violation]:
-    """What of ``rule`` the file ``GRANTS_POLICY`` is not free of: ``word`` in a longer text."""
+    """What of ``rule`` a file of ``GRANTS_POLICY`` is not free of: ``word`` in a longer text."""
     lines = more_than_a_name(texts(path.read_bytes()).folded, word)
     return [Violation(shown, line, rule, f"{word} in more than a bare name") for line in lines]
 
 
 def check_database_grants(root: Path) -> list[Violation]:
-    """The modules of the database roles (M12-36): the policy, which may name every table, imports
-    nothing that reaches a database, and the six are imported by each other alone, so nobody takes
-    a name from the policy's table to build a query."""
+    """The modules of the database roles (M12-36): the two files of the policy, which may name every
+    table, import nothing that reaches a database, but the one the rows of the other, and the six
+    are imported by each other alone, so nobody takes a name from the rows to build a query. One
+    module more may import the four names of the check (M13-20)."""
     found: list[Violation] = []
     theirs = tuple(f"brain.operations.{name}" for name in GRANTS_MODULES)
     for path, shown, tree in modules(root):
@@ -533,13 +543,19 @@ def check_database_grants(root: Path) -> list[Violation]:
             found.append(Violation(shown, line, "database-grants", detail))
 
         refs = list(imports_of(tree, package_of(root, path)))
-        if path.relative_to(root).parts == GRANTS_POLICY:
+        rel = path.relative_to(root).parts
+        if rel in GRANTS_POLICY:
+            rows = () if rel == GRANTS_TABLES else (GRANTS_TABLES_MODULE,)
+            modules_of_it = (*GRANTS_IMPORTS, *rows)
             for ref in refs:
-                if ref.name is None or not any(under(ref.name, each) for each in GRANTS_IMPORTS):
+                if ref.name is None or not any(under(ref.name, each) for each in modules_of_it):
                     add(ref.line, f"imports {ref.name}")
         if module_name(root, path) in theirs:
             continue
+        allowed = ROLE_CHECK_NAMES if module_name(root, path) == ROLE_CHECK_MODULE else ()
         for ref in refs:
+            if ref.name in allowed:
+                continue
             if ref.name is not None and any(under(ref.name, each) for each in theirs):
                 add(ref.line, f"imports {ref.name}")
         for node in ast.walk(tree):
@@ -560,7 +576,7 @@ def check_evidence_table(root: Path) -> list[Violation]:
         rel = path.relative_to(root).parts
         if rel[0] == "permissions" or rel == EVIDENCE_WRITE_PATH:
             continue
-        if rel == GRANTS_POLICY:
+        if rel in GRANTS_POLICY:
             shown = str(path.relative_to(root.parent))
             found += grants_queries(path, shown, "evidence", EVIDENCE_TABLE)
             continue
@@ -1070,7 +1086,7 @@ def check_coverage_counts(root: Path) -> list[Violation]:
     for path, shown, tree in modules(root):
         if path.relative_to(root).parts[0] in COUNTS_ALLOWED:
             continue
-        names_only = path.relative_to(root).parts == GRANTS_POLICY
+        names_only = path.relative_to(root).parts in GRANTS_POLICY
 
         def add(line: int, detail: str, shown: str = shown) -> None:
             found.append(Violation(shown, line, "coverage-counts", detail))
@@ -1340,7 +1356,7 @@ def check_secret_bindings(root: Path) -> list[Violation]:
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         rel = path.relative_to(root).parts
-        if rel == GRANTS_POLICY:
+        if rel in GRANTS_POLICY:
             found.extend(grants_queries(path, shown, "secret-bindings-write", BINDINGS_TABLE))
         elif rel != BINDINGS_PATH:
             for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -1475,14 +1491,19 @@ def check_operator_token(root: Path) -> list[Violation]:
 
 
 # M13-4 decision 9: only the operator's path sees every source or removes one. M12-3 decision 4:
-# only it reads the unfiltered counts and reasons of a source.
+# only it reads the unfiltered counts and reasons of a source. M13-20 decision 1: and the name of
+# any source, and the extraction stalls of all.
 SOURCE_OVERVIEW_MODULES = (
     "brain.core.catalog.gap_counts",
+    "brain.core.catalog.source_names",
     "brain.core.catalog.source_overview",
     "brain.core.catalog.source_removal",
+    "brain.core.catalog.stall_list",
 )
 SOURCE_OVERVIEW_USERS = ("brain.operations", "brain.testing")
-SOURCE_OVERVIEW_NAMES = frozenset({"gap_counts", "source_overview", "source_removal"})
+SOURCE_OVERVIEW_NAMES = frozenset(
+    {"gap_counts", "source_names", "source_overview", "source_removal", "stall_list"}
+)
 # M12-50 decision 3: one function of the evidence module gives an unfiltered count. Only
 # ``gap_counts`` calls it, so ``brain.operations`` is not among its users.
 UNREADABLE_COUNT = "count_unreadable"
@@ -1491,8 +1512,8 @@ UNREADABLE_COUNT_USERS = ("brain.core.catalog.gap_counts", "brain.testing")
 
 
 def check_source_overview(root: Path) -> list[Violation]:
-    """``source_overview``, ``source_removal`` and ``gap_counts`` are reached only by
-    ``brain.operations``, ``brain.testing`` and, each, itself: nobody else imports one or a name in
+    """The modules of :data:`SOURCE_OVERVIEW_MODULES` are reached only by ``brain.operations``,
+    ``brain.testing`` and, each, itself: nobody else imports one or a name in
     it, reaches it through ``brain.core.catalog`` (a ``*`` import, the attribute or a string naming
     it), or has a dynamic import without a literal name. In the same forms,
     ``evidence.count_unreadable`` is reached only by ``gap_counts`` and ``brain.testing``."""
@@ -2375,7 +2396,7 @@ def rule_b(rel: Path, module: Module) -> list[StateViolation]:
     if not raw_ok:
         lines = module.raw.split("\n")
         found += [StateViolation("b", path, n) for n, text in enumerate(lines, 1) if COLUMN in text]
-    if rel.parts == GRANTS_POLICY:
+    if rel.parts in GRANTS_POLICY:
         found += [StateViolation("b", path, n) for n in more_than_a_name(module.folded, COLUMN)]
     elif not constants_ok:
         found += [
@@ -4879,6 +4900,8 @@ SOURCE_OVERVIEW_BAD = {
         ("source_overview", "overview", "SourceOverview"),
         ("source_removal", "remove", "remove, _LOCK"),
         ("gap_counts", "read", "SourceGaps"),
+        ("source_names", "name_of", "exists"),
+        ("stall_list", "stalls", "Stall"),
     )
     for form, source in SOURCE_SECRETS_BAD.items()
 }
@@ -4914,6 +4937,8 @@ def test_source_overview_rule_fails_on_a_connector_and_a_sibling(tmp_path: Path)
         "core/catalog/source_overview2.py": "from .source_overview import overview\n",
         "core/catalog/assets.py": "from .gap_counts import read\n",
         "core/catalog/gap_counts.py": "from .source_overview import overview\n",
+        "core/catalog/source_names.py": "from .source_overview import states\n",
+        "core/catalog/stall_list.py": "from .source_names import name_of\n",
         "operations_x/a.py": "from brain.core.catalog.source_removal import remove\n",
     }
     shown = {v.path for v in check_source_overview(build_tree(tmp_path, files))}
@@ -4926,6 +4951,8 @@ def test_source_overview_rule_allows_the_modules_the_operator_and_testing(tmp_pa
         "from brain.core.catalog.gap_counts import SourceGaps, read\n"
         "from brain.core.catalog.source_overview import overview, recent_runs\n"
         "from brain.core.catalog.source_removal import remove\n"
+        "from brain.core.catalog import source_names, stall_list\n"
+        "from brain.core.catalog.stall_list import stalls\n"
         "x = source_removal.remove\n"
         "y = gap_counts.read\n"
     )
@@ -7038,7 +7065,7 @@ def test_database_rule_reads_make_conninfo_where_it_may_be_used(tmp_path: Path) 
 
 # --- M12-36: the names in the rights of the database roles -------------------------------------
 
-GRANTS = "operations/database_grants_policy.py"
+GRANTS = tuple("/".join(each) for each in GRANTS_POLICY)
 GRANTED_NAMES = {
     "permission_evidence": "evidence",
     "coverage_items": "coverage-counts",
@@ -7062,21 +7089,23 @@ def rules_of(root: Path) -> set[str]:
 
 
 def test_the_rights_of_the_database_roles_are_where_the_exemption_is() -> None:
-    assert SRC_ROOT.joinpath(*GRANTS_POLICY).is_file()
+    assert all(SRC_ROOT.joinpath(*each).is_file() for each in GRANTS_POLICY)
     for name in GRANTS_MODULES:
         assert (SRC_ROOT / "operations" / f"{name}.py").is_file()
 
 
 @pytest.mark.parametrize("name", GRANTED_NAMES)
-def test_the_rights_hold_a_bare_name(tmp_path: Path, name: str) -> None:
+@pytest.mark.parametrize("rights", GRANTS)
+def test_the_rights_hold_a_bare_name(tmp_path: Path, rights: str, name: str) -> None:
     source = f'TABLES = {{"{name}": ("{name}",), "{name}_refuse(text[])": ()}}\n'
-    assert rules_of(build_tree(tmp_path, {GRANTS: source})) == set()
+    assert rules_of(build_tree(tmp_path, {rights: source})) == set()
 
 
 @pytest.mark.parametrize("use", GRANTS_USES)
 @pytest.mark.parametrize("name", GRANTED_NAMES)
-def test_the_rights_hold_no_query(tmp_path: Path, name: str, use: str) -> None:
-    root = build_tree(tmp_path, {GRANTS: GRANTS_USES[use].format(name=name)})
+@pytest.mark.parametrize("rights", GRANTS)
+def test_the_rights_hold_no_query(tmp_path: Path, rights: str, name: str, use: str) -> None:
+    root = build_tree(tmp_path, {rights: GRANTS_USES[use].format(name=name)})
     assert rules_of(root) == {GRANTED_NAMES[name]}
 
 
@@ -7087,6 +7116,7 @@ def test_the_rights_hold_no_query(tmp_path: Path, name: str, use: str) -> None:
         "operations/database_access_policy.py",
         "operations/database_roles.py",
         "operations/sub/database_grants_policy.py",
+        "operations/sub/database_grants_tables_policy.py",
         "search/database_grants_policy.py",
         "database_grants_policy.py",
     ],
@@ -7107,8 +7137,9 @@ def test_no_other_file_holds_the_names(tmp_path: Path, name: str, rel: str) -> N
         "import importlib\nm = importlib.import_module(name)\n",
     ],
 )
-def test_the_rights_reach_no_counts(tmp_path: Path, source: str) -> None:
-    root = build_tree(tmp_path, {GRANTS: source})
+@pytest.mark.parametrize("rights", GRANTS)
+def test_the_rights_reach_no_counts(tmp_path: Path, rights: str, source: str) -> None:
+    root = build_tree(tmp_path, {rights: source})
     assert "coverage-counts" in {violation.rule for violation in check_coverage_counts(root)}
 
 
@@ -7128,10 +7159,25 @@ def test_the_rights_reach_no_counts(tmp_path: Path, source: str) -> None:
         ("m = __import__(name)\n", False),
     ],
 )
-def test_the_rights_import_five_modules(tmp_path: Path, source: str, allowed: bool) -> None:
-    found = check_database_grants(build_tree(tmp_path, {GRANTS: source}))
+@pytest.mark.parametrize("rights", GRANTS)
+def test_the_rights_import_five_modules(
+    tmp_path: Path, rights: str, source: str, allowed: bool
+) -> None:
+    found = check_database_grants(build_tree(tmp_path, {rights: source}))
     assert (found == []) == allowed
     assert {violation.rule for violation in found} <= {"database-grants"}
+
+
+def test_the_rest_of_the_rights_imports_the_rows_and_not_the_other_way(tmp_path: Path) -> None:
+    tables, rest = GRANTS
+    rows = "from brain.operations.database_grants_tables_policy import TABLES\n"
+    others = "from brain.operations.database_grants_policy import NAMES\n"
+    allowed = [(rest, rows)]
+    for number, (path, source) in enumerate([*allowed, (tables, others), (tables, rows)]):
+        base = tmp_path / str(number)
+        base.mkdir()
+        found = check_database_grants(build_tree(base, {path: source}))
+        assert (found == []) == ((path, source) in allowed), (path, source)
 
 
 GRANTS_REACHED = {
@@ -7147,14 +7193,66 @@ GRANTS_REACHED = {
 
 @pytest.mark.parametrize("form", GRANTS_REACHED)
 @pytest.mark.parametrize("name", GRANTS_MODULES)
-@pytest.mark.parametrize("rel", ["operations/gaps.py", "api/app.py", "worker/main.py"])
+@pytest.mark.parametrize(
+    "rel", ["operations/gaps.py", "operations/fact_routes.py", "api/app.py", "worker/main.py"]
+)
 def test_nobody_else_reaches_the_rights(tmp_path: Path, rel: str, name: str, form: str) -> None:
     source = GRANTS_REACHED[form].format(name=name)
     found = check_database_grants(build_tree(tmp_path, {rel: source}))
     assert {violation.rule for violation in found} == {"database-grants"}
 
 
+ROLE_CHECK = "operations/role_check_read.py"
+ROLE_CHECK_REFUSED = {
+    "apply": "from brain.operations.database_roles import apply\n",
+    "execute": "from brain.operations.database_roles import execute\n",
+    "the blocking check": "from brain.operations.database_roles import check\n",
+    "one beside the four": "from .database_roles import PREFIX, apply as printable\n",
+    "everything": "from brain.operations.database_roles import *\n",
+    "the privileges": "from brain.operations.database_grants_policy import TABLES\n",
+    "the reads": "from brain.operations.database_role_reads import blocking\n",
+    "through the module": "import brain.operations\nx = brain.operations.database_roles.apply\n",
+    "a name of the check, by string": 'x = "brain.operations.database_roles"\n',
+}
+
+
+def test_one_module_takes_over_the_check_of_the_roles(tmp_path: Path) -> None:
+    names = ", ".join(name.rpartition(".")[2] for name in ROLE_CHECK_NAMES)
+    source = f"from brain.operations.database_roles import {names}\n"
+    allowed = build_tree(tmp_path, {ROLE_CHECK: source + "x = printable(PREFIX)\n"})
+    assert check_database_grants(allowed) == []
+
+
+@pytest.mark.parametrize("source", ROLE_CHECK_REFUSED.values(), ids=ROLE_CHECK_REFUSED)
+def test_it_takes_over_nothing_else(tmp_path: Path, source: str) -> None:
+    assert check_database_grants(build_tree(tmp_path, {ROLE_CHECK: source}))
+
+
+@pytest.mark.parametrize("form", GRANTS_REACHED)
+@pytest.mark.parametrize("name", GRANTS_MODULES)
+def test_it_reaches_no_module_of_the_roles(tmp_path: Path, name: str, form: str) -> None:
+    source = GRANTS_REACHED[form].format(name=name)
+    assert check_database_grants(build_tree(tmp_path, {ROLE_CHECK: source}))
+
+
+@pytest.mark.parametrize("name", [name.rpartition(".")[2] for name in ROLE_CHECK_NAMES])
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "operations/fact_routes.py",
+        "operations/sub/role_check_read.py",
+        "operations/role_check_read2.py",
+        "operations/mcp_server.py",
+        "worker/role_check_read.py",
+        "api/app.py",
+    ],
+)
+def test_no_other_module_takes_over_the_check(tmp_path: Path, rel: str, name: str) -> None:
+    source = f"from brain.operations.database_roles import {name}\n"
+    assert check_database_grants(build_tree(tmp_path, {rel: source}))
+
+
 def test_the_modules_of_the_rights_use_each_other(tmp_path: Path) -> None:
     source = "from brain.operations import database_grants_policy\nfrom . import database_roles\n"
-    files = {f"operations/{name}.py": source for name in GRANTS_MODULES[1:]}
+    files = {f"operations/{name}.py": source for name in GRANTS_MODULES[2:]}
     assert check_database_grants(build_tree(tmp_path, files)) == []

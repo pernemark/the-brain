@@ -19,8 +19,7 @@ from pathlib import Path
 import psycopg
 from psycopg import sql
 
-from brain.operations.database_grants_policy import Role
-from brain.operations.database_rights_policy import Right, rights
+from brain.operations.database_grants_policy import Right, Role, rights
 from tests.operations.database_role_support import granted_database, role_set
 from tests.operations.role_work import Place, Work, denials
 from tests.operations.role_works import WORKS

@@ -12,9 +12,11 @@ import psycopg
 
 from brain.core.connector_api import Source
 from brain.operations.database_grants_policy import Role
-from tests.operations.console_write_support import ENTERED, make_bench
+from tests.operations.console_support import add
+from tests.operations.console_write_support import ENTERED, Bench, make_bench
+from tests.operations.fact_support import ROUTES, Catalog
 from tests.operations.role_work import Place, Work, scraped, seed_metrics
-from tests.operations.support import CountingConnections, Harness
+from tests.operations.support import OPERATOR, CountingConnections, Harness, operator
 from tests.search.support import World
 
 
@@ -27,10 +29,42 @@ async def _ask_what_is_known(source: Source) -> None:
     assert set(await source.known.lookup(["known"])) == {"known"}
 
 
+async def facts(bench: Bench) -> None:
+    """The six reads of M13-20, with a row for each to find, in a source of their own."""
+    source = await add(bench.conn, f"facts-{uuid4().hex}")
+    made = Catalog(bench.conn)
+    collection = await made.collection(source, "A")
+    await made.item(source, collection)
+    stalled = await made.stall(await made.item(source, collection, outcome="failed"))
+    await operator(bench.conn)
+    asked = {
+        "list_gaps": f"source={source}",
+        "list_collections": f"source={source}",
+        "get_collection": f"source={source}&collection=A",
+        "get_operator": f"name={OPERATOR}",
+        "check_database_roles": "",
+        "list_stalls": f"source={source}",
+    }
+    assert set(asked) == set(ROUTES)
+    found = {}
+    for tool, query in asked.items():
+        answer = await bench.console.get(f"{ROUTES[tool]}?{query}")
+        assert answer.status_code == 200, (tool, answer.text)
+        found[tool] = answer.json()
+    (one,) = found["list_gaps"]["sources"]
+    (held,) = (each for each in one["collections"] if each["external_id"] == "A")
+    assert {gap["kind"] for gap in held["gaps"]} == {"extraction_failed"}
+    assert found["get_collection"]["id"] == str(collection)
+    assert [each["external_id"] for each in found["list_collections"]["collections"]] == ["A"]
+    assert found["get_operator"]["state"] == "enabled"
+    assert [each["revision_id"] for each in found["list_stalls"]["stalls"]] == [str(stalled)]
+
+
 @asynccontextmanager
 async def console_work(place: Place) -> AsyncIterator[Work]:
-    """Sign in, read, add, store and approve a credential, test, switch on, sync, edit, switch off
-    and remove; a refused request; and the metrics, which this process serves too."""
+    """Sign in, ask the operator's facts, add, read, store and approve a credential, test, switch
+    on, sync, edit, switch off and remove; a refused request; and the metrics, which this process
+    serves too. The facts come early: a right that they alone need is refused soon."""
     async with await psycopg.AsyncConnection.connect(place.url, autocommit=True) as conn:
         base = place.tmp / f"console-{uuid4().hex[:8]}"
         base.mkdir()
@@ -45,6 +79,7 @@ async def console_work(place: Place) -> AsyncIterator[Work]:
         world = World(place.url)
 
         async def work() -> None:
+            await facts(bench)
             source = await bench.add(f"wiki-{uuid4().hex}", ENTERED)
             await bench.ok("GET", "")
             source = await bench.approve(await bench.store(source))

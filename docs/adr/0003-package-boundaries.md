@@ -124,8 +124,6 @@ The rights of the database roles (`docs/work/M12-36.md`, amendment of 2026-12-24
 
 `database-grants`: that file imports nothing but `__future__`, `collections.abc`, `dataclasses`, `enum` and `typing`, so it can name a table and read none. Under `src/brain`, the five modules `database_grants_policy`, `database_access_policy`, `database_acl_catalogs`, `database_role_reads` and `database_roles` of `brain.operations` are imported by each other only, in any form, so no other module takes a name from the list to build a query. The rule reads the text of the code: it catches mistakes, not a hostile author.
 
-2026-12-24 (M07-13): there are six such modules. `database_rights_policy` (one right of a role and every right of a role, moved out of the policy) is the sixth, under `database-grants` like the other five; it names no table, so the exemption for the names of tables stays with `database_grants_policy.py` alone.
-
 ### 2026-12-24 (M10-7)
 
 The MCP server (`docs/work/M10-7.md`) is a facade over `brain.api` in a process of its own. `mcp-sdk`: only `brain.mcp` imports the MCP SDK (`mcp`, `mcp_types`). `mcp-client`: `brain.mcp` opens no connection. It asks the read API inside its own process, so it imports no HTTP client and no other network module (the list of the `network` rule, `httpx2`, `httpcore2` and the test clients of Starlette and FastAPI) and uses none of the network calls of that rule; of the SDK it imports only `mcp.server` and `mcp.types`, because `mcp` itself has the client at its top level; only `mcp/__main__.py` imports `uvicorn`. The rule reads the text of the code: it does not catch a client that another library opens inside itself.
@@ -141,3 +139,11 @@ The operator MCP server (`docs/work/M13-15.md` decision 10) is a facade over the
 `operator-token` also covers `operator_mcp_token`, the file of the second authenticator of `brain.core.operator_token`: only `brain.worker` reaches it, and the names of both files are strings of `PLATFORM_SECRET_NAMES` and of that module alone.
 
 `operator-door`: a request to the operator app has a door, which decides whose token it takes. It is a key of the ASGI scope that `brain.core.asgi_call` writes into a request made inside the process. Only that module and `brain.operations` name the key `OPERATOR_DOOR`: no other module imports it, reaches it as an attribute, a name or a string, writes the key itself, or gives a call the keyword `door`. The rule reads the text of the code: it catches mistakes, not a hostile author.
+
+### 2026-12-25 (M13-20)
+
+The operator's facts over the console and its MCP server (`docs/work/M13-20.md` decisions 1 and 7).
+
+`database-grants`: the rows of the tables are in a file of their own, `operations/database_grants_tables_policy.py`, which imports nothing of the platform. It is the sixth module of the rule: `database_grants_policy` alone imports it. What the amendment of M12-36 allows the one file holds for the pair: both may hold the names that `evidence`, `coverage-counts`, `secret-bindings-write` and `collection-states` keep out of `brain.operations`, each as one bare name and never in a longer text. One module outside the six, `operations/role_check_read.py`, takes over the check for the console. It may import exactly four names from `database_roles`: `role_differences`, `OldServer`, `PREFIX` and `printable`. What gives rights (`apply`, `execute`), the blocking `check` and the other five modules stay out of its reach, and every other module, the routes included, reaches none of it.
+
+`source-overview` gets two modules, as it got `gap_counts`: `brain.core.catalog.source_names` (the name of a source by its id, and whether a name exists) and `brain.core.catalog.stall_list` (the extraction stalls of every source). Both answer whatever the caller may see, so only `brain.operations` and `brain.testing` reach them, and none of the five modules imports another.

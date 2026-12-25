@@ -14,7 +14,7 @@ from typing import Any
 
 import psycopg
 
-from brain.core.catalog import sources
+from brain.core.catalog import source_names
 from brain.operations.retire_calc import Row, iso_utc
 from brain.permissions import collection_states
 from brain.permissions.collection_states import MAX_LIMIT, CollectionState
@@ -53,7 +53,7 @@ def _state_fields(state: CollectionState) -> dict[str, str | None]:
 
 async def _known_source(conn: Conn, source_name: str) -> None:
     # A source with no collection is known too, which the collection reads cannot tell.
-    if await sources.get_by_name(conn, source_name) is None:
+    if not await source_names.exists(conn, source_name):
         raise Refused(UNKNOWN_SOURCE)
 
 
