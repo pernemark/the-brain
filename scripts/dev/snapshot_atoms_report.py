@@ -16,6 +16,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+TEXTS = ("with", "without")
+
 
 def p95(values: list[float]) -> float:
     return sorted(values)[math.ceil(0.95 * len(values)) - 1]
@@ -48,6 +50,14 @@ def report(path: Path) -> None:
             seen = [one["same"][what] for one in same[key] if what in one["same"]]
             print(f"{' '.join(key)} {what}: {sum(seen)} of {len(seen)}")
         print(f"{' '.join(key)} files matched: {sorted({one['files'] for one in same[key]})}")
+    print(
+        "\nwithout to with, wall time, by round: median ratio and rounds that were quicker without"
+    )
+    for key in sorted({key[:3] for key in cells}):
+        before, after = ({run["round"]: run["wall"] for run in cells[*key, t]} for t in TEXTS)
+        ratios = [after[number] / before[number] for number in before]
+        quicker = sum(ratio < 1 for ratio in ratios)
+        print(f"{' '.join(key)}: {statistics.median(ratios):.2f}, {quicker} of {len(ratios)}")
     print("\nparts of search_code, median seconds (runs that were not cut off)")
     for key in sorted(cells):
         runs = [run for run in cells[key] if key[2] == "search_code" and not run["cut"]]

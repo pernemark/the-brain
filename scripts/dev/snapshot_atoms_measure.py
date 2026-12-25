@@ -89,7 +89,8 @@ class Zoekt:
 
 
 class Spread:
-    """The seconds of the parts of one ``search_code``, by wrapping the functions it calls."""
+    """The seconds of the parts of one ``search_code``, by wrapping the functions it calls. Who
+    renames or moves one of them in the search changes :meth:`on`."""
 
     def __init__(self) -> None:
         self.parts: dict[str, float] = {}
