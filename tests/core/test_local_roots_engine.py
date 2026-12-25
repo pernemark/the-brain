@@ -87,7 +87,7 @@ async def test_source_for_carries_the_settings_roots(engine_url: str, connector_
             )
         loaded = await engine_source.load_source(rig.env, row.id)
         assert loaded is not None
-        source = engine_source.source_for(loaded, rig.settings)
+        source = await engine_source.source_for(loaded, rig.settings)
         view = source.local_roots
         assert type(view) is LocalRoots
         assert view.source_id == row.id
@@ -102,7 +102,7 @@ async def test_source_for_without_the_setting_allows_nothing(engine_url: str) ->
     async with make_rig(engine_url) as rig:
         loaded = await engine_source.load_source(rig.env, rig.source_id)
         assert loaded is not None
-        view = engine_source.source_for(loaded, rig.settings).local_roots
+        view = (await engine_source.source_for(loaded, rig.settings)).local_roots
         assert not view.allows(ALLOWED)
         assert view.source_id == rig.source_id
 

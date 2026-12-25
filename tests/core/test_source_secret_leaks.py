@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import secrets
@@ -14,10 +15,11 @@ from typing import Any
 import pytest
 
 from brain.config import Settings
+from brain.core import secret_ahead
 from brain.core.catalog.errors import InvalidInput
 from brain.core.connector_api import SecretUnavailable
 from brain.core.log import JsonFormatter
-from brain.core.secret_refs import MAX_SECRET_BYTES, Secret, settings_secret
+from brain.core.secret_refs import MAX_SECRET_BYTES, Secret, SecretReader, settings_secret
 from brain.core.source_secret_names_policy import source_secret_name
 from brain.core.source_secrets import (
     SourceSecretsUnavailable,
@@ -160,6 +162,85 @@ def test_a_refused_name_is_not_repeated(
     assert_silent(lambda: settings_secret(settings, foreign), caplog)
     with pytest.raises(SecretUnavailable):
         reader.read(foreign)
+
+
+async def ahead(settings: Settings, *names: str) -> SecretReader:
+    """What the engine gives a source of these names (M12-66)."""
+    reader = reader_of(settings, SOURCE_A, *names)
+    return await secret_ahead.read_ahead(reader, SOURCE_A, secret_ahead.SecretThreads())
+
+
+def in_frames(error: BaseException) -> str:
+    """The locals of every frame of the error below the test itself, as a debugger shows them."""
+    frames = [frame for frame, _ in traceback.walk_tb(error.__traceback__)]
+    return " ".join(repr(f.f_locals) for f in frames if f.f_code.co_filename != __file__)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fault", ["not utf-8", "missing", "time-out"])
+async def test_a_read_ahead_that_fails_half_way_says_nothing(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    fault: str,
+) -> None:
+    """One name is read, the other is not. The event loop logs every callback, with its arguments:
+    the answer of the thread is one."""
+    assert settings.source_secrets_dir is not None
+    second = source_secret_name(SOURCE_A, f"{FIELD}_two")
+    store(settings, SOURCE_A, FIELD, Secret(VALUE))
+    if fault == "not utf-8":
+        (settings.source_secrets_dir / second).write_bytes(VALUE.encode() + b"\xff")
+    if fault == "time-out":
+        monkeypatch.setattr(secret_ahead, "read_seconds", 0.0)
+    loop = asyncio.get_running_loop()
+    loop.slow_callback_duration = 0.0
+    caplog.set_level(logging.DEBUG)
+    loop.set_debug(True)
+    try:
+        reader = await ahead(settings, NAME, second)
+    finally:
+        loop.set_debug(False)
+    said = [JsonFormatter().format(record) + repr(vars(record)) for record in caplog.records]
+    assert any("Executing" in text for text in said)  # the control: they were logged
+    # The log cuts a long name in its middle, so no canary is whole there: not its start either.
+    assert not any(second[:8] in text for text in said)
+    assert_silent(lambda: reader.read(second), caplog)
+    assert_silent(lambda: reader._read(second), caplog)
+    if fault == "time-out":
+        assert_silent(lambda: reader.read(NAME), caplog)
+    else:
+        assert reader.read(NAME).reveal() == VALUE
+    with pytest.raises(SecretUnavailable) as info:
+        reader.read(second)
+    assert VALUE not in in_frames(info.value)
+    kept = [repr(cell.cell_contents) for cell in reader._read.__closure__ or ()]
+    assert not any(VALUE in text for text in [*kept, repr(reader), repr(reader._read)])
+    for text in said:
+        assert not any(canary in text for canary in CANARIES)
+
+
+@pytest.mark.anyio
+async def test_a_reader_from_memory_refuses_as_the_other_does(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An empty file, and a name of another source that got through the binding."""
+    assert settings.source_secrets_dir is not None
+    foreign = source_secret_name(SOURCE_B, FIELD)
+    (settings.source_secrets_dir / NAME).write_text("\n")
+    direct, kept = (
+        reader_of(settings, SOURCE_A, NAME, foreign),
+        await ahead(settings, NAME, foreign),
+    )
+    for name in (NAME, foreign, "other", "not a name"):
+        texts = []
+        for reader in (direct, kept, kept.scoped(frozenset({NAME, foreign}))):
+            assert_silent(lambda name=name, reader=reader: reader.read(name), caplog)  # type: ignore[misc]
+            with pytest.raises(SecretUnavailable) as info:
+                reader.read(name)
+            texts.append(str(info.value))
+        assert len(set(texts)) == 1
+    assert_silent(lambda: kept._read(foreign), caplog)
 
 
 def test_a_success_logs_no_canary(settings: Settings, caplog: pytest.LogCaptureFixture) -> None:

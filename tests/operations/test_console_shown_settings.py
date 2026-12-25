@@ -14,6 +14,7 @@ from uuid import UUID
 import pytest
 
 from brain.core import secret_refs
+from brain.core.secret_ahead import SecretThreads
 from brain.operations import console_reads, dry_run, onboard_source
 from tests.operations.console_support import ActiveConnections, Before, BlockedListing
 from tests.operations.console_write_support import VALUE, Bench, posted, seen
@@ -198,9 +199,16 @@ async def test_an_edit_before_the_row_is_loaded_stops_the_test(
 async def test_an_edit_after_the_row_is_loaded_does_not_reach_the_connector(
     bench: Bench, credential: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Mutation: compared with another reading of the row, this is `changed`."""
+    """Mutation: compared with another reading of the row, this is `changed`. With a credential it
+    is, since M12-66: its file is read after the row, so the row is compared again after the
+    file."""
     source = await make(bench, credential)
     at_the_load(monkeypatch, lambda: elsewhere(bench, source), "after")
+    if credential:
+        response = await bench.send("POST", f"/{source['id']}/test", seen(source))
+        assert response.json()["error"]["code"] == "changed"
+        assert addresses(bench) == []
+        return
     report = (await bench.post(source, "test"))["report"]
     assert report["passed"] is True
     assert addresses(bench) == [A]
@@ -228,7 +236,7 @@ async def test_the_row_is_loaded_once_and_the_digest_goes_with_the_test(
         loads.append(args[1])
         return await real_load(*args)
 
-    given: list[object] = []
+    given: list[dict[str, Any]] = []
 
     async def noted(*args: Any, **kwargs: Any) -> Any:
         given.append(kwargs)
@@ -238,7 +246,9 @@ async def test_the_row_is_loaded_once_and_the_digest_goes_with_the_test(
     monkeypatch.setattr("brain.operations.console_dry_run.dry_run", noted)
     await bench.post(source, "test")
     assert loads == [UUID(source["id"])]
-    assert given == [seen(source)]
+    [arguments] = given
+    assert isinstance(arguments.pop("threads"), SecretThreads)  # M12-66
+    assert arguments == seen(source)
 
 
 # --- criterion 3: the body ------------------------------------------------------------------------

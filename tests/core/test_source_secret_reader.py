@@ -89,6 +89,34 @@ def test_neither_file_function_reads_the_other_kind_of_name(
             read_source_secret_file(settings, SOURCE_A, name)
 
 
+@pytest.mark.parametrize("target", [OWN, "ui.x"])
+def test_a_link_to_a_file_with_a_reserved_name_is_refused(
+    settings: Settings, tmp_path: Path, target: str
+) -> None:
+    """Also one through a directory inside, and one that leads there by another link. A link to any
+    other file is read, as Kubernetes makes them (criterion 8 of M12-66)."""
+    secrets = tmp_path / "secrets"
+    (secrets / "..data").mkdir()
+    for place in (secrets, secrets / "..data"):
+        (place / target).write_text("synthetic-reserved")
+        (place / "plain").write_text("synthetic-plain")
+    for name, leads_to in {
+        "direct": target,
+        "inside": f"..data/{target}",
+        "twice": "direct",
+        "fine": "..data/plain",
+    }.items():
+        (secrets / name).symlink_to(leads_to)
+    reader = reader_of(settings, SOURCE_A, "direct", "inside", "twice", "fine")
+    for name in ("direct", "inside", "twice"):
+        with pytest.raises(ValueError, match="resolves to a reserved name"):
+            read_secret_file(secrets, name)
+        with pytest.raises(SecretUnavailable) as info:
+            reader.read(name)
+        assert str(info.value) == UNREADABLE
+    assert reader.read("fine").reveal() == "synthetic-plain"
+
+
 @pytest.mark.parametrize("name", [OWN, "ui.x"])
 def test_a_platform_setting_never_reads_a_reserved_name(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, name: str
