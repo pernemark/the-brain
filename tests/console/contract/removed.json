@@ -29,12 +29,41 @@
         ]
       },
       "settings_digest": "69a5f1b60032b1d0f9aab65432ad1e2a69e8d823f75dbc30c1d1be679db72af8",
+      "unconfirmed": false,
       "references": [
         {
           "name": "console:token",
           "stored": false
         }
       ],
+      "review": {
+        "addresses": [
+          {
+            "use": "read",
+            "understood": true,
+            "scheme": "https",
+            "host": "wiki.example.org",
+            "port": 443,
+            "subdomains": false,
+            "path": null,
+            "written": "https://wiki.example.org",
+            "written_cut": false,
+            "where": "settings.base_url",
+            "count": 1
+          }
+        ],
+        "more": 0,
+        "access": [],
+        "credentials": [
+          {
+            "name": "console:token",
+            "use": "own",
+            "used_by": [],
+            "more": 0
+          }
+        ],
+        "credentials_more": 0
+      },
       "credentials_left": false,
       "runs": [],
       "runs_limit": 50

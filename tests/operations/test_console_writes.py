@@ -301,6 +301,7 @@ async def test_an_approval_waits_for_a_command_and_not_for_a_sync(bench: Bench) 
                 ["placed"],
                 expected_digest=config_digest(bench.type, held),
                 settings=bench.settings,
+                person=True,
             )
             waiting = asyncio.create_task(bench.approve(source))
             await waits_for_a_lock(bench)

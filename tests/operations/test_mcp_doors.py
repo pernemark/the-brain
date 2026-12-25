@@ -172,6 +172,7 @@ async def test_nothing_that_a_client_sends_is_the_key(db_url: str, aconn: AConn)
 
 ACTIONS = {
     rules.ADD: ("POST", ""),
+    rules.CHECK: ("POST", "/check"),
     rules.EDIT: ("PUT", "/{id}"),
     rules.CREDENTIAL: ("PUT", "/{id}/credentials/token"),
     rules.APPROVE: ("POST", "/{id}/approve"),

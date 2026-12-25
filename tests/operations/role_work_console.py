@@ -12,11 +12,12 @@ import psycopg
 
 from brain.core.connector_api import Source
 from brain.operations.database_grants_policy import Role
-from tests.operations.console_support import add
+from tests.operations.console_support import add, approve
 from tests.operations.console_write_support import ENTERED, Bench, make_bench
 from tests.operations.fact_support import ROUTES, Catalog
 from tests.operations.role_work import Place, Work, scraped, seed_metrics
 from tests.operations.support import OPERATOR, CountingConnections, Harness, operator
+from tests.operations.unconfirmed_support import insert
 from tests.search.support import World
 
 
@@ -60,9 +61,33 @@ async def facts(bench: Bench) -> None:
     assert [each["revision_id"] for each in found["list_stalls"]["stalls"]] == [str(stalled)]
 
 
+async def unconfirmed(bench: Bench) -> None:
+    """A source that a client added (M13-28): looked at, confirmed by a test and by an edit, each
+    from a mark of its own; beside it one that uses the same mounted credential."""
+    config = {"token_ref": "placed"}
+    other = await add(bench.conn, f"other-{uuid4().hex}", config=config)
+    await approve(bench.conn, other, "placed")
+    for act in ("test", "edit"):
+        name = f"client-{uuid4().hex}"
+        await insert(bench.conn, name, bench.type, config)
+        checked = await bench.ok("POST", "/check", bench.definition(name, config))
+        assert checked["exists"] is True
+        listed = (await bench.ok("GET", ""))["sources"]
+        (source,) = (each for each in listed if each["name"] == name)
+        detail = await bench.detail(source)
+        assert detail["unconfirmed"] is True
+        assert str(other) in str(detail["review"]["credentials"])
+        if act == "test":
+            await bench.post(detail, "test")
+        else:
+            await bench.edited(detail, {**config, "page": "2"})
+        assert (await bench.detail(source))["unconfirmed"] is False
+
+
 @asynccontextmanager
 async def console_work(place: Place) -> AsyncIterator[Work]:
-    """Sign in, ask the operator's facts, add, read, store and approve a credential, test, switch
+    """Sign in, ask the operator's facts, look at a source that a client added, add,
+    read, store and approve a credential, test, switch
     on, sync, edit, switch off and remove; a refused request; and the metrics, which this process
     serves too. The facts come early: a right that they alone need is refused soon."""
     async with await psycopg.AsyncConnection.connect(place.url, autocommit=True) as conn:
@@ -80,6 +105,7 @@ async def console_work(place: Place) -> AsyncIterator[Work]:
 
         async def work() -> None:
             await facts(bench)
+            await unconfirmed(bench)
             source = await bench.add(f"wiki-{uuid4().hex}", ENTERED)
             await bench.ok("GET", "")
             source = await bench.approve(await bench.store(source))

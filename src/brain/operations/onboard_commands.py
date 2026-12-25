@@ -18,7 +18,7 @@ from brain.config import Settings
 from brain.core.content_ledger import ConnectionProvider
 from brain.core.secret_ahead import SecretThreads
 from brain.operations import dry_run as dry
-from brain.operations import onboard, onboard_definition
+from brain.operations import onboard, onboard_confirm, onboard_definition
 from brain.operations.onboard_calc import CURRENT, Reference
 
 Fields = dict[str, Any]
@@ -103,19 +103,22 @@ async def update(context: Context, name: str, path: Path) -> Result:
     definition = onboard_definition.read(path)
     async with context.connect() as conn:
         return _written(
-            await onboard.update(conn, name, definition, context.settings, context.types)
+            await onboard.update(
+                conn, name, definition, context.settings, context.types, person=True
+            )
         )
 
 
 async def show(context: Context, name: str) -> Result:
     async with context.connect() as conn:
-        return Result(_shown(await onboard.show(conn, name, context.settings)))
+        shown = await onboard.show(conn, name, context.settings)
+    return Result({**_shown(shown), **(shown.look or {})})
 
 
 async def bind(context: Context, name: str, digest: str, names: Sequence[str]) -> Result:
     async with context.connect() as conn:
         count = await onboard.bind(
-            conn, name, names, expected_digest=digest, settings=context.settings
+            conn, name, names, expected_digest=digest, settings=context.settings, person=True
         )
     return Result({"name": name, "bound": sorted(names), "count": count})
 
@@ -125,19 +128,32 @@ async def unbind(context: Context, name: str) -> Result:
         return Result({"name": name, "existed": await onboard.unbind(conn, name)})
 
 
-async def dry_run(context: Context, name: str, sample: int, timeout_seconds: int) -> Result:
+async def dry_run(
+    context: Context, name: str, sample: int, timeout_seconds: int, digest: str | None = None
+) -> Result:
+    """``digest`` is that of ``show``. What is compared again when the row is loaded is the digest
+    of the console, of the very row that had this one: the two never agree."""
+    expected = None
+    if digest is not None:
+        async with context.connect() as conn:
+            expected = await onboard_confirm.reviewed(
+                conn, name, expected_digest=digest, person=True
+            )
     report = await dry.dry_run(
         context.connect,
         context.settings,
         name,
         sample=sample,
         timeout_seconds=timeout_seconds,
+        expected_digest=expected,
         threads=context.secret_threads,
     )
     return Result(report.as_dict(), report.passed)
 
 
-async def enable(context: Context, name: str) -> Result:
+async def enable(context: Context, name: str, digest: str | None) -> Result:
     async with context.connect() as conn:
-        shown = await onboard.enable(conn, name, context.settings)
+        shown = await onboard.enable(
+            conn, name, context.settings, person=True, expected_digest=digest
+        )
     return Result({"source_id": str(shown.row.id), "name": name, "enabled": shown.row.enabled})

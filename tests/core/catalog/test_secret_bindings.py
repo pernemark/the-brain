@@ -14,7 +14,7 @@ import pytest
 
 from brain.core.catalog import sources
 from brain.core.catalog.errors import InvalidInput
-from brain.core.catalog.secret_bindings import Binding, bind, get, unbind
+from brain.core.catalog.secret_bindings import Binding, Bound, bind, get, unbind, using
 from brain.core.secret_binding_policy import config_digest
 from brain.core.source_secret_names_policy import source_secret_name
 from tests.core.catalog.removal_support import add_asset
@@ -110,6 +110,27 @@ async def test_a_rebind_replaces_the_list(aconn: AConn) -> None:
     found = await get(aconn, row.id)
     assert found is not None
     assert found.names == {"b_token"}  # the dropped name is gone
+
+
+async def test_the_bindings_that_have_one_of_the_names(aconn: AConn) -> None:
+    """Current or not, with the time, and none that has none of the names."""
+    names = [f"n{uuid4().hex}" for _ in range(3)]
+    rows = []
+    for held in (names[:2], names[1:], ["a_token"]):
+        row = await new_source(aconn, {"refs": [{"a_ref": name} for name in held]})
+        await bind(aconn, row.id, held, expected_config_digest=digest_of(row), settings_named=None)
+        rows.append(row)
+    await sources.upsert(aconn, name=rows[1].name, connector_type="fake", config={})
+    wanted = {}
+    for row, held in ((rows[0], names[:2]), (rows[1], names[1:])):
+        kept = await stored(aconn, row.id)
+        assert kept is not None
+        wanted[row.id] = Bound(Binding(row.id, frozenset(held), digest_of(row)), kept[2])
+    found = await using(aconn, [names[1], "nobody"])
+    assert {each.binding.source_id: each for each in found} == wanted
+    assert [each.binding.source_id for each in await using(aconn, [names[0]])] == [rows[0].id]
+    assert await using(aconn, []) == await using(aconn, ["nobody"]) == []
+    assert names[0] not in repr(found)
 
 
 async def test_unbind_removes_the_row(aconn: AConn) -> None:

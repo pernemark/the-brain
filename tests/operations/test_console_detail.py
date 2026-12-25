@@ -69,7 +69,26 @@ async def test_the_whole_answer(db_url: str, aconn: AConn, tmp_path: Path) -> No
             "last_reconcile_success_at": None,
             "settings": {**config, "token_ref": "console:token"},
             "settings_digest": settings_digest("web", config, "0 * * * *", None),
+            "unconfirmed": False,
             "references": [{"name": "console:token", "stored": True}],
+            "review": {
+                "addresses": [
+                    {
+                        "use": "read",
+                        "understood": False,
+                        **dict.fromkeys(("scheme", "host", "port", "path")),
+                        "subdomains": False,
+                        "written": "",
+                        "written_cut": False,
+                        "where": "settings.seeds",
+                        "count": 1,
+                    }
+                ],
+                "more": 0,
+                "access": [{"code": "all_public", "where": None}],
+                "credentials": [{"name": "console:token", "use": "own", "used_by": [], "more": 0}],
+                "credentials_more": 0,
+            },
             "credentials_left": False,
             "runs": [shown],
             "runs_limit": 50,

@@ -3,7 +3,8 @@
 A file cannot be rolled back, so the order is everything. Each of the two transactions confirms the
 operator, locks the source's row, compares the digest and tests that the settings name the field.
 
-1. **An approval for other settings is removed, and that commits first.** A source approved for
+1. **An approval for other settings is removed, and that commits first.** With it goes the mark of
+   settings that nobody has confirmed (``docs/work/M13-28.md`` decision 1). A source approved for
    address A was changed to B, B's credential is stored, somebody puts A back: the old approval
    would fit again and the next job would send B's credential to A.
 2. The directory is listed, bounded and with no connection held. When that does not work, nothing
@@ -128,6 +129,7 @@ class ConsoleCredentials(Actions):
             row, _ = await self._named(conn, ask)
             if not self.directory.configured:
                 raise Refused(ENTRY_OFF, NO_ENTRY)
+            await self.confirmed(conn, row, ask)
             if not await self._approved_for_others(conn, row):
                 return False
             return await secret_bindings.unbind(conn, row.id)

@@ -41,11 +41,11 @@ class Race:
     def update(self, config: dict[str, Any]) -> Write:
         definition = Definition("wiki", self.desk.type, config)
         return lambda conn: onboard.update(
-            conn, "wiki", definition, self.settings, [self.desk.type]
+            conn, "wiki", definition, self.settings, [self.desk.type], person=True
         )
 
     def enable(self) -> Write:
-        return lambda conn: onboard.enable(conn, "wiki", self.settings)
+        return lambda conn: onboard.enable(conn, "wiki", self.settings, person=True)
 
     def unbind(self) -> Write:
         return lambda conn: onboard.unbind(conn, "wiki")

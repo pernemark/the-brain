@@ -39,6 +39,7 @@ from brain.operations.dry_run_calc import (
     call_code,
     item_code,
 )
+from brain.operations.onboard_confirm import seen
 from brain.operations.onboard_source import INVALID, Ref, Refused, live, load
 
 DEFAULT_SAMPLE: Final = 5
@@ -134,10 +135,11 @@ async def dry_run(
     source and for a type this process has not registered. ``connect`` gives a connection that is
     in no transaction.
 
-    With ``expected_digest`` (the console), a row with other settings is :class:`Refused`
-    (``changed``) before a connector is built or a secret is read. What was compared is what is
-    used. The row is loaded and compared again once its credentials were read, as for a job; a later
-    change does not reach this run. One that is changed at both looks is ``changed`` as well.
+    With ``expected_digest`` (the console's, with the schedules in it), a row with other settings
+    is :class:`Refused` (``changed``) before a connector is built or a secret is read. Without it,
+    settings that no person has confirmed are refused (``unconfirmed``). What was compared is what
+    is used. The row is loaded and compared again once its credentials were read, as for a job; a
+    later change does not reach this run. One that is changed at both looks is ``changed`` as well.
 
     ``threads`` read the credentials (``secret_ahead``). Whoever runs more than one dry run passes
     its own pair, so that a volume that hangs holds no more than that."""
@@ -149,7 +151,10 @@ async def dry_run(
             loaded = await load(conn, ref)
         row = live(loaded.row)
         if expected_digest is not None and expected_digest != source_digest(row):
-            raise Refused(CHANGED, CHANGED, source_id=row.id)
+            text = "the settings were changed since they were read"
+            raise Refused(CHANGED, text, source_id=row.id)
+        if expected_digest is None:
+            seen(row, None)
         if row.connector_type not in registered_types():
             raise Refused(
                 INVALID,

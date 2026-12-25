@@ -19,6 +19,9 @@ read and what is written:
 
 All of it needs READ COMMITTED, the default: what is read after a lock is then the newest state.
 
+**A person confirms** (``brain.operations.onboard_confirm``). A change, :func:`bind` and
+:func:`enable` are told whether a person acts, without a default, so that no caller forgets it.
+
 **Enabling is gated.** A source is enabled only while every secret its configuration references is
 effective, by the engine's own rule. A platform secret never is.
 """
@@ -26,9 +29,9 @@ effective, by the engine's own rule. A platform secret never is.
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Any, Final
 from uuid import UUID
 
 from brain.config import Settings
@@ -39,6 +42,7 @@ from brain.operations import onboard_calc
 from brain.operations.credential_name_policy import credential_refusal
 from brain.operations.onboard_calc import CURRENT, Plan, Reference
 from brain.operations.onboard_checks import validate
+from brain.operations.onboard_confirm import confirmed, seen, to_look_at
 from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import (
     INVALID,
@@ -52,8 +56,8 @@ from brain.operations.onboard_source import (
     catalog_refusals,
     find,
     live,
-    load,
     locked,
+    snapshot,
 )
 
 logger = logging.getLogger("brain.operations.onboard")
@@ -75,11 +79,13 @@ class Checked:
 
 @dataclass(frozen=True, repr=False)
 class Shown:
-    """A source row and its plan, read in one transaction."""
+    """A source row and its plan, read in one transaction. ``look``: what a person has to look at
+    (:func:`show`, while nobody has confirmed the settings)."""
 
     row: Source
     plan: Plan
     warnings: tuple[str, ...] = field(default=())
+    look: Mapping[str, Any] | None = None
 
     def __repr__(self) -> str:
         return f"<Shown {self.row.id}>"
@@ -143,10 +149,16 @@ async def check(
 
 
 async def add(
-    conn: Conn, definition: Definition, settings: Settings, types: Collection[str]
+    conn: Conn,
+    definition: Definition,
+    settings: Settings,
+    types: Collection[str],
+    *,
+    recorded: bool = True,
 ) -> Shown:
     """Store a new source, disabled. The name of an existing source, a removed one too, is
-    refused, and that source keeps its settings."""
+    refused, and that source keeps its settings. Not ``recorded``, here and for a change: the caller
+    only looks what this gives, and rolls it back."""
     warnings = validate(definition, settings, types)
     async with conn.transaction():
         await conn.execute(_ADD_LOCK, (onboard_calc.add_lock_key(definition.name),))
@@ -157,15 +169,24 @@ async def add(
                 text = "a removed source holds this name"
             raise Refused(NAME_TAKEN, text, field="name", source_id=held.id)
         shown = await _shown(conn, await _write(conn, definition, None), settings, warnings)
-    _audit("source added", shown.row)
+    if recorded:
+        _audit("source added", shown.row)
     return shown
 
 
 async def update(
-    conn: Conn, ref: Ref, definition: Definition, settings: Settings, types: Collection[str]
+    conn: Conn,
+    ref: Ref,
+    definition: Definition,
+    settings: Settings,
+    types: Collection[str],
+    *,
+    person: bool,
+    recorded: bool = True,
 ) -> Shown:
     """Replace the configuration and the schedules of a source of the same name and type. A source
-    that is enabled stays enabled; a changed configuration voids its binding."""
+    that is enabled stays enabled; a changed configuration voids its binding. A person confirms the
+    settings that this writes."""
     warnings = validate(definition, settings, types)
     async with conn.transaction():
         row = await locked(conn, ref)
@@ -173,19 +194,29 @@ async def update(
             raise Refused(
                 INVALID, "`name` is not the name of this source", field="name", source_id=row.id
             )
-        shown = await _shown(conn, await _write(conn, definition, row), settings, warnings)
-    _audit("source updated", shown.row)
+        stored = await _write(conn, definition, row)
+        stored = await confirmed(conn, stored, person=person)
+        shown = await _shown(conn, stored, settings, warnings)
+    if recorded:
+        _audit("source updated", shown.row)
     return shown
 
 
 async def show(conn: Conn, ref: Ref, settings: Settings) -> Shown:
     """The source, a removed one too, and its plan, from one snapshot of its own."""
-    loaded = await load(conn, ref)
-    return Shown(loaded.row, _plan(loaded.row, loaded.binding, settings))
+    async with snapshot(conn, ref) as loaded:
+        look = await to_look_at(conn, loaded.row)
+    return Shown(loaded.row, _plan(loaded.row, loaded.binding, settings), look=look)
 
 
 async def bind(
-    conn: Conn, ref: Ref, names: Sequence[str], *, expected_digest: str, settings: Settings
+    conn: Conn,
+    ref: Ref,
+    names: Sequence[str],
+    *,
+    expected_digest: str,
+    settings: Settings,
+    person: bool,
 ) -> int:
     """Bind exactly ``names`` for the configuration with the digest the operator reviewed; the
     number of names. Refused here for a platform secret, with its own text; the catalog refuses it
@@ -197,9 +228,11 @@ async def bind(
         if text is not None:
             raise Refused(INVALID, text, source_id=row.id)
     with catalog_refusals(row.id):
-        bound = await secret_bindings.bind(
-            conn, row.id, names, expected_config_digest=expected_digest, settings_named=named
-        )
+        async with conn.transaction():  # it takes the row lock and compares the digest under it
+            bound = await secret_bindings.bind(
+                conn, row.id, names, expected_config_digest=expected_digest, settings_named=named
+            )
+            await confirmed(conn, row, person=person)
     _audit("source bound", row, bound=len(bound.names))
     return len(bound.names)
 
@@ -214,10 +247,14 @@ async def unbind(conn: Conn, ref: Ref) -> bool:
     return existed
 
 
-async def enable(conn: Conn, ref: Ref, settings: Settings) -> Shown:
-    """Enable the source, only while its binding is current and covers every reference."""
+async def enable(
+    conn: Conn, ref: Ref, settings: Settings, *, person: bool, expected_digest: str | None = None
+) -> Shown:
+    """Enable the source, only while its binding is current and covers every reference.
+    ``expected_digest`` is that of ``show``, required while the settings are not confirmed."""
     async with conn.transaction():
         row = await locked(conn, ref)
+        seen(row, expected_digest)
         shown = await _shown(conn, row, settings)
         if shown.plan.state != CURRENT:
             raise Refused(
@@ -235,6 +272,7 @@ async def enable(conn: Conn, ref: Ref, settings: Settings) -> Shown:
                 reconcile_schedule=row.reconcile_schedule,
                 enabled=True,
             )
+        stored = await confirmed(conn, stored, person=person)
     _audit("source enabled", stored)
     return Shown(stored, shown.plan)
 

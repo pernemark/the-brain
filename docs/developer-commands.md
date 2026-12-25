@@ -1530,8 +1530,8 @@ The console process ("Operator console", above) serves these routes: `create_ope
 
 | Route | Answer |
 |---|---|
-| `GET /api/sources` | Every source, removed ones too, with its state, next runs, credential state and latest runs |
-| `GET /api/sources/{id}` | One source with its settings, references and newest 50 runs; 404 for any other value |
+| `GET /api/sources` | Every source, removed ones too, with its state, next runs, credential state and latest runs. The settings of a removed source are not read: `settings_digest` is null and `credential_state` is `outdated` |
+| `GET /api/sources/{id}` | One source with its settings, references, what to look at in them (`review`) and newest 50 runs; 404 for any other value |
 | `GET /api/gaps` | The object of `gaps --json` in pages, each source with its `id`. Query: `source` (an id), `only_gaps` (`true` or `false`), `after`, `limit` (1 to 500 collections, default 100), `timeout_seconds` (1 to 120) |
 | `GET /api/collections` | The object of `retire list --json`. Query: `source` (required), `after` (an external id), `limit` (1 to 1000, default 100) |
 | `GET /api/collection` | The object of `retire show --json`. Query: `source` and `collection` (an external id), both required |
@@ -1588,6 +1588,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | Request | What it does |
 |---|---|
 | `POST /api/sources` | Adds a source, switched off |
+| `POST /api/sources/check` | The body of `POST /api/sources`: refuses what adding would refuse and says what a person would have to look at (`review`); for the name of a live source of the same type it checks a change of that one. Stores nothing |
 | `PUT /api/sources/{id}` | Replaces the settings and both schedules; the switch stays |
 | `PUT /api/sources/{id}/credentials/{field}` | Stores a credential that the settings name as `console:<field>` |
 | `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
@@ -1597,6 +1598,10 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
 | `DELETE /api/sources/{id}` | Removes the source for good, then its credential files |
 
+- **Settings that no person has confirmed** (`unconfirmed`, M13-28) are those that a client wrote over MCP. The answers for one source have
+  `review`: from where the platform will read, who will see it, and which other sources use the same credentials. An edit, a stored
+  credential, an approval, a test and a switch-on by a person confirm the settings with the digest that was sent; switching off, a sync and
+  a removal do not. **No source has the mark before M13-17, and the page does not show it or `review` before M13-31.**
 - **After a 503 the outcome can be unknown.** Send the request again: a write that did happen is then refused as `changed` or
   `name_taken`, or repeating it is no error. `disable` and `DELETE` commit before their answer is read, so they hold although the
   answer is a 503.
@@ -1672,6 +1677,12 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **`bind`** takes the digest that `add`, `update` or `show` printed, so it binds only what you reviewed. A platform secret (the database
   password, a content store key, the embeddings credential and so on) is refused by name, in a definition too.
 - **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
+- **Settings that nobody has confirmed** (M13-28): those that a client wrote over MCP; no source has them before M13-17. For such a source
+  `show` also prints `unconfirmed: true`, the settings as one line of JSON, and `review`, one line of JSON for each entry: `addresses` (from
+  where the platform will read; `understood: false` comes first), `access` (who will see the content) and `credentials` (where each secret
+  would go, and which other sources use it; `new` and `changed` need a closer look). Read them, then give the digest that `show` printed:
+  `dry-run team-wiki --digest D`, `enable team-wiki --digest D`. Without `--digest` both are refused, and with another digest than that of
+  the settings of now too. The first command that goes through confirms the settings. For every other source `--digest` is optional.
 - **When a changed credential is used** (M12-66). A job reads the credentials of its source once, before it begins, and keeps them to its
   end. So does a dry run or a connection test.
   - A file that you replace is used by the next job. The settings are looked at again after the files were read, so a job never sends a

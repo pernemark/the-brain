@@ -1,0 +1,22 @@
+{
+  "request": "POST api/sources/check",
+  "status": 200,
+  "body": {
+    "now": "2026-12-22T14:39:00Z",
+    "exists": false,
+    "references": [],
+    "warnings": [],
+    "review": {
+      "addresses": [],
+      "more": 0,
+      "access": [
+        {
+          "code": "unknown_type",
+          "where": null
+        }
+      ],
+      "credentials": [],
+      "credentials_more": 0
+    }
+  }
+}

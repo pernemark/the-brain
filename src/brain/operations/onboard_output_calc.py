@@ -3,15 +3,21 @@
 
 One line per scalar and per entry of a list; a table is ``key=value`` pairs on one line. Every
 text is escaped (``retire_calc.escape``), so a name cannot start a line or move the cursor.
+
+What a client wrote and no person has confirmed is not in that form, since a text could imitate
+another key there: the settings are one line of ASCII JSON, and so is each entry of ``review``
+(``docs/work/M13-28.md`` decision 2).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
-from brain.operations.retire_calc import escape
+from brain.operations.retire_calc import as_json, escape
 
 NOTHING = "-"
+SETTINGS = "settings"
+REVIEW = "review"
 
 
 def _shown(value: object) -> str:
@@ -26,10 +32,27 @@ def _shown(value: object) -> str:
     return escape(str(value))
 
 
+def _review_lines(review: Mapping[str, object]) -> list[str]:
+    """A line for each entry, and one for each number of entries that were left out."""
+    found: list[str] = []
+    for key, value in review.items():
+        shown = [_shown(value)]
+        if isinstance(value, list):
+            shown = [as_json(entry) for entry in value] or [NOTHING]
+        found.extend(f"{REVIEW} {key}: {each}" for each in shown)
+    return found
+
+
 def text_lines(fields: Mapping[str, object]) -> list[str]:
     """The lines of one result, in the order of its fields."""
     found: list[str] = []
     for key, value in fields.items():
+        if key == REVIEW and isinstance(value, Mapping):
+            found.extend(_review_lines(value))
+            continue
+        if key == SETTINGS and isinstance(value, Mapping):
+            found.append(f"{key}: {as_json(value)}")
+            continue
         entries = value if isinstance(value, list) and value else [value]
         found.extend(f"{key}: {_shown(entry)}" for entry in entries)
     return found

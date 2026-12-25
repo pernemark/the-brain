@@ -1,0 +1,81 @@
+{
+  "request": "POST api/sources/check",
+  "status": 200,
+  "body": {
+    "now": "2026-12-22T14:39:00Z",
+    "exists": false,
+    "references": [
+      "github_token"
+    ],
+    "warnings": [],
+    "review": {
+      "addresses": [
+        {
+          "use": "read",
+          "understood": true,
+          "scheme": "https",
+          "host": "api.github.com",
+          "port": 443,
+          "subdomains": false,
+          "path": null,
+          "written": "https://api.github.com",
+          "written_cut": false,
+          "where": "settings.api_url",
+          "count": 1
+        },
+        {
+          "use": "read",
+          "understood": true,
+          "scheme": "https",
+          "host": "github.com",
+          "port": 443,
+          "subdomains": false,
+          "path": null,
+          "written": "https://api.github.com",
+          "written_cut": false,
+          "where": "settings.api_url",
+          "count": 1
+        }
+      ],
+      "more": 0,
+      "access": [
+        {
+          "code": "anonymous_public",
+          "where": "settings.anonymous_public"
+        }
+      ],
+      "credentials": [
+        {
+          "name": "github_token",
+          "use": "known",
+          "used_by": [
+            {
+              "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c14",
+              "name": "platform-repos",
+              "name_cut": false,
+              "state": "on",
+              "current": true,
+              "addresses": [
+                {
+                  "scheme": "https",
+                  "host": "api.github.com",
+                  "port": 443,
+                  "subdomains": false
+                },
+                {
+                  "scheme": "https",
+                  "host": "github.com",
+                  "port": 443,
+                  "subdomains": false
+                }
+              ],
+              "addresses_more": 0
+            }
+          ],
+          "more": 0
+        }
+      ],
+      "credentials_more": 0
+    }
+  }
+}
