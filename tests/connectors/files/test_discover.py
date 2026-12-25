@@ -5,12 +5,16 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from brain.connectors.files import groups
+from brain.connectors.files.backend import Entry, FileRead
 from brain.connectors.files.errors import ListingFailed
+from brain.connectors.files.local_backend import LocalBackend
 from brain.core.connector_api import ItemDenied, ItemRef
 from tests.connectors.files import support
 from tests.connectors.files.recorder import OsRecorder
@@ -137,3 +141,49 @@ async def test_fetch_of_a_discovered_item(root: Path) -> None:
     (item,) = (await support.discover(src)).items
     fetched = await support.fetch(src, ItemRef(item.ref.external_id, item.ref.path))
     assert fetched.source_revision == item.ref.source_revision
+
+
+@pytest.mark.parametrize("group", [250, 1], ids=["one group", "a group each"])
+async def test_an_id_met_twice_is_listed_once(
+    root: Path, monkeypatch: pytest.MonkeyPatch, group: int
+) -> None:
+    """Which entry wins, in the order of the walk (``docs/work/M12-73.md``, amendment of
+    2026-12-24): the first one, but one that is available before one that is skipped. The ids that
+    the names give are those of a server on which two volumes use the same numbers."""
+    monkeypatch.setattr(groups, "SIZE", group)
+    numbers = {
+        "a-first": 11,
+        "b-first": 12,
+        "c-skipped": 13,
+        "d-skipped": 14,
+        "x/a-second": 11,
+        "x/b-skipped": 12,
+        "x/c-available": 13,
+        "x/d-skipped": 14,
+    }
+    for name in numbers:
+        path = write(root, name, name.encode())
+        if name.endswith("-skipped"):
+            os.link(path, root.parent / name.replace("/", "-"))  # a hard link
+    listing, reading = LocalBackend.list_directory, LocalBackend.read_file
+
+    async def list_directory(share: LocalBackend, path: tuple[str, ...]) -> tuple[Entry, ...]:
+        found = await listing(share, path)
+        return tuple(
+            replace(e, file_id=numbers.get("/".join((*path, e.name)), e.file_id)) for e in found
+        )
+
+    async def read_file(share: LocalBackend, path: Any, number: int, limit: int) -> FileRead:
+        real = os.lstat(root.joinpath(*path)).st_ino
+        found = await reading(share, path, real, limit)
+        return replace(found, entry=replace(found.entry, file_id=number))
+
+    monkeypatch.setattr(LocalBackend, "list_directory", list_directory)
+    monkeypatch.setattr(LocalBackend, "read_file", read_file)
+    result = await support.discover(support.source(root), guard=False)
+    assert [(i.ref.external_id, i.ref.path, i.status) for i in result.items] == [
+        ("fid:11", "a-first", "available"),
+        ("fid:12", "b-first", "available"),
+        ("fid:13", "x/c-available", "available"),
+        ("fid:14", "d-skipped", "skipped"),
+    ]
