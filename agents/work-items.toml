@@ -2475,7 +2475,7 @@ title = "feat(operations): a person is shown settings nobody has confirmed befor
 key = "M13-17"
 issue = 630
 lane = "operations"
-depends = ["M13-28", "M13-15"]
+depends = ["M13-28", "M13-15", "M13-20"]
 security_critical = true
 title = "feat(operations): operator MCP tools that write without a confirmation"
 
