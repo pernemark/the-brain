@@ -1225,7 +1225,7 @@ depends = ["M08-22", "M08-25", "M12-76", "M12-78"]
 title = "perf(search): step 1 asks Zoekt for no more file names than it keeps"
 
 # Rule (a), as M12-50: unfiltered counts for operators, and when a purged text leaves the index. In the lane
-# after M08-29 and before M08-28.
+# after M08-29 and M08-28.
 [[item]]
 key = "M08-31"
 issue = 734
@@ -2231,6 +2231,32 @@ lane = "core"
 depends = ["M12-56", "M12-62", "M12-63", "M12-64", "M12-75", "M12-76", "M12-78", "M12-86"]
 security_critical = true
 title = "fix(core): the platform and the server notice a dead database connection within minutes"
+
+# Rule (a): the lock under which permission evidence is written. First in the lane after M12-57.
+[[item]]
+key = "M12-91"
+issue = 743
+lane = "core"
+depends = ["M12-57"]
+security_critical = true
+title = "fix(core): a sync and an index job of one source do not deadlock"
+
+# From the ruling on a note of the PR #742 Security review. Not flagged: it decides no access. It changes four modules
+# of the lane `search` (the work file authorises them), so not beside an item that has one of them open.
+[[item]]
+key = "M12-92"
+issue = 745
+lane = "extraction"
+title = "fix(extraction): a lost extraction result is noticed when it is indexed, and made again"
+
+# As M12-22, rule (a): a new fetch can delete an item or replace its evidence. After M12-91, which changes the snapshot.
+[[item]]
+key = "M12-93"
+issue = 746
+lane = "core"
+depends = ["M12-91"]
+security_critical = true
+title = "fix(core): reconcile fetches an item again whose stored content is lost"
 
 # Low priority.
 [[item]]
