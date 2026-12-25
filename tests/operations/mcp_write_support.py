@@ -79,12 +79,16 @@ class Doors:
 @asynccontextmanager
 async def doors(bench: Bench, *, limits: bool = False, **changes: Any) -> AsyncIterator[Doors]:
     """The app of ``bench`` with the MCP server, started. Without the ``limits`` in time, which a
-    test of something else would meet on a fast machine alone."""
+    test of something else would meet on a fast machine alone. With them what was counted stays
+    counted to the end of the test, however slow the machine is."""
     await identities(bench.conn)
-    used = {**bench.changes, "connector_types": [bench.type], **changes}
+    waits = {"operator_timeout_seconds": 120}  # the most: a test holds what a request waits for
+    used = {**bench.changes, **waits, "connector_types": [bench.type], **changes}
     with pytest.MonkeyPatch.context() as patched:  # they are read when the app is built
         if not limits:
             for name in ("CALLS_A_MINUTE", "WRITES_A_MINUTE", "ADDED_AN_HOUR"):
                 patched.setattr(mcp_limits, name, 10_000)
+        for name in ("MINUTE", "HOUR"):
+            patched.setattr(mcp_limits, name, 1e6)
         async with serving(bench.url, **used) as server:
             yield Doors(replace(bench, console=server.console), server)

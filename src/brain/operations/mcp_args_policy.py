@@ -133,15 +133,10 @@ def _written(field: str, value: object) -> str:
     return text
 
 
-def _id(value: object) -> str:
-    """``value`` when it is an id in the form that the API gives out, else empty."""
-    return value if isinstance(value, str) and _UUID.fullmatch(value) is not None else ""
-
-
 def _source(given: Mapping[str, Any]) -> str:
-    """The id that goes into a path."""
-    source = _id(given["source"])
-    if not source:
+    """The id that goes into a path, in the form that the API gives out."""
+    source = given["source"]
+    if not isinstance(source, str) or _UUID.fullmatch(source) is None:
         raise invalid("source")
     return source
 
@@ -185,8 +180,8 @@ def app_call(name: str, arguments: Mapping[str, Any] | None) -> AppCall:
         return AppCall(f"{_SOURCES}/{source}", _whole, source=source)
     if name in _FACTS:
         query = tuple((field, _written(field, value)) for field, value in given.items())
-        # What else `source` may be is the route's to say.
-        return AppCall(_FACTS[name], _whole, query, source=_id(given.get("source")))
+        # No id for the record: nothing of these queries is in a log (M13-20, decision 10).
+        return AppCall(_FACTS[name], _whole, query)
     if name == EDIT_SOURCE or name in _NEW or name in _ON_ONE:
         return _write(name, given)
     if name == GET_METRICS:

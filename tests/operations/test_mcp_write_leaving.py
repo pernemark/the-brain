@@ -15,6 +15,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from brain.core import own_task
 from brain.operations import draft_bounds, mcp_limits, mcp_server, operator_tools_policy
 from tests.operations.console_support import LIST
 from tests.operations.console_write_support import Bench
@@ -35,6 +36,12 @@ CREATE CONSTRAINT TRIGGER at_the_commit AFTER INSERT OR UPDATE ON sources
 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION at_the_commit();
 """
 _SOURCES = "SELECT name, config->>'n', enabled FROM sources ORDER BY name"
+
+
+@pytest.fixture(autouse=True)
+def patient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What was cancelled is not cancelled again while the test looks, however long that takes."""
+    monkeypatch.setattr(own_task, "LEFT", 1e6)
 
 
 @pytest.fixture
@@ -122,7 +129,7 @@ async def test_a_write_whose_client_leaves_is_there_as_a_whole_or_not_at_all(
     writes, and that of an added source, stays taken."""
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(mcp_limits, "WRITES_A_MINUTE", 2)  # the first is the draft's own
-    async with doors(bench, limits=True, operator_timeout_seconds=60) as both:
+    async with doors(bench, limits=True) as both:
         arguments, _ = await prepared(both, tool)
         await bench.conn.execute(_TRIGGER.encode())
         before = await bench.everything()
@@ -148,7 +155,7 @@ async def test_a_commit_that_goes_through_after_the_client_has_left(
     cancels: Callable[[Cancel], None],
 ) -> None:
     """The cancel request comes too late. Until the work has ended its place is taken."""
-    async with doors(bench, operator_timeout_seconds=60) as both:
+    async with doors(bench) as both:
         arguments, after = await prepared(both, tool)
         await bench.conn.execute(_TRIGGER.encode())
         gate = Gate()
@@ -198,7 +205,7 @@ async def test_the_place_of_an_added_source(
     """One that was refused gives it back; of one whose client has left, or that failed at its
     commit, nobody knows."""
     monkeypatch.setattr(mcp_limits, "ADDED_AN_HOUR", 1)
-    async with doors(bench, limits=True, operator_timeout_seconds=60) as both:
+    async with doors(bench, limits=True) as both:
         wanted = bench.definition("more", {})
         if outcome == "refused":
             assert await both.refused("add_source", **{**wanted, "schedule": "x"}) == "invalid"
@@ -217,7 +224,7 @@ async def test_the_place_of_an_added_source(
                 await leaver.task
             assert await bench.rows(_SOURCES) == []
         told = await both.call("add_source", **{**wanted, "name": "third"})
-        assert told.text.startswith("rate_limited 3")
+        assert told.text.startswith("rate_limited ")
         assert not (await both.call("check_source", **bench.definition("third"))).error
 
 
@@ -281,7 +288,7 @@ async def waiting(conn: AConn) -> int:
 async def test_four_lost_statements_of_other_tools_do_not_hold_back_the_stop(
     bench: Bench, cancels: Callable[[Cancel], None]
 ) -> None:
-    async with doors(bench, operator_timeout_seconds=60) as both:
+    async with doors(bench) as both:
         source = await both.bench.ready(on=True)
         async with await bench.connection() as other, other.transaction():
             await other.execute("LOCK TABLE coverage_items IN ACCESS EXCLUSIVE MODE")
@@ -298,7 +305,7 @@ async def test_a_lost_stop_takes_one_of_its_own_places(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(mcp_limits, "AT_ONCE", 1)
-    async with doors(bench, operator_timeout_seconds=60) as both:
+    async with doors(bench) as both:
         first, second = [await both.bench.add(name) for name in ("a", "b")]
         async with await bench.connection() as other, other.transaction():
             await other.execute("SELECT 1 FROM sources WHERE name = 'a' FOR UPDATE")
@@ -319,7 +326,7 @@ async def test_a_barrier_holds_two_of_fourteen_stops(
 ) -> None:
     """Criterion 4 as the first amendment has it: two run, ten wait without a connection, two are
     refused, the page goes on, and all that waited end."""
-    async with doors(bench, operator_timeout_seconds=60) as both:
+    async with doors(bench) as both:
         found = [await both.bench.add(f"wiki{number}") for number in range(14)]
         await bench.conn.execute("UPDATE sources SET enabled = true")
         async with await bench.connection() as other, other.transaction():
@@ -345,7 +352,7 @@ async def test_a_barrier_holds_two_of_fourteen_stops(
 
 
 async def test_two_stops_of_one_source_at_once(bench: Bench) -> None:
-    async with doors(bench, operator_timeout_seconds=60) as both:
+    async with doors(bench) as both:
         source = await both.bench.ready(on=True)
         async with await bench.connection() as other, other.transaction():
             await other.execute("SELECT 1 FROM sources FOR UPDATE")

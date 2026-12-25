@@ -164,8 +164,9 @@ async def test_the_console_answers_with_all_bounds_used_up(bench: Bench, kind: s
     """With the default time limit. How long it takes is measured in the pull request."""
     config = await largest(bench.conn, kind)
     found = await fill_up(bench, config)
-    async with doors(bench) as both:
-        assert both.bench.settings.operator_timeout_seconds == 10
+    default = bench.settings.operator_timeout_seconds
+    assert default == 10
+    async with doors(bench, operator_timeout_seconds=default) as both:
         listed = (await both.bench.ok("GET", ""))["sources"]
         assert sum(each["unconfirmed"] and each["state"] != "removed" for each in listed) == 20
         assert not (await both.call("list_sources")).error

@@ -86,7 +86,13 @@ async def unconfirmed(bench: Bench) -> None:
 
 
 async def client(bench: Bench, role: CountingConnections) -> None:
-    """Each tool of the operator MCP server that writes (M13-17), and its two bounds."""
+    """Each tool of the operator MCP server that writes (M13-17), and its two bounds. Work that a
+    refused right has ended leaves its source behind: the owner of the tables removes those first,
+    or the 21st repetition would find no place."""
+    await bench.conn.execute(
+        "UPDATE sources SET enabled = false, removed_at = now() "
+        "WHERE unconfirmed AND removed_at IS NULL"
+    )
     async with doors(bench, connections=role) as both:
         config = {**ENTERED, "x": 1}
         name = f"tool-{uuid4().hex}"
