@@ -17,6 +17,7 @@ import psycopg
 import pytest
 
 from brain.config import Settings
+from brain.core import db
 from brain.core.operator_request_policy import ACTIONS, WORKER
 from brain.search import index_job, index_locks, index_rebuild, reindex_job
 from brain.search.opensearch_client import OpenSearchClient
@@ -272,6 +273,14 @@ async def test_a_cancelled_rebuild_leaves_nothing_that_refuses_the_next(
         """The first rebuild is held, and no other."""
         return OpenSearchClient(settings, None if held.is_set() else Holding(where, held.set))
 
+    pools: list[db.Database] = []  # kept, so that no connection ends by being collected
+
+    class Kept(db.Database):
+        def __init__(self, settings: Settings) -> None:
+            super().__init__(settings)
+            pools.append(self)
+
+    monkeypatch.setattr(db, "Database", Kept)
     monkeypatch.setattr(rebuild_index, "OpenSearchClient", client)
     monkeypatch.setattr("brain.core.operator_request_loop.EXTEND_SECONDS", 0.05)
     monkeypatch.setattr("brain.core.operator_request_loop.EVERY_SECONDS", 0.05)

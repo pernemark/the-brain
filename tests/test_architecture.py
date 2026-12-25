@@ -5560,10 +5560,13 @@ def test_the_restored_requests_rule(tmp_path: Path, source: str) -> None:
         "worker/x.py": source,
         "core/operator_requests.py": "async def take() -> None: ...\n",
     }
-    found = check_restored_requests(build_tree(tmp_path / "without", files))
+    without, with_it = tmp_path / "without", tmp_path / "with"
+    without.mkdir()
+    with_it.mkdir()
+    found = check_restored_requests(build_tree(without, files))
     assert {(v.path, v.rule) for v in found} == {("brain/worker/x.py", "restored-requests")}
     files["core/operator_requests.py"] += "async def abandon_queued() -> int: ...\n"
-    assert check_restored_requests(build_tree(tmp_path / "with", files)) == []
+    assert check_restored_requests(build_tree(with_it, files)) == []
 
 
 def test_the_restored_requests_rule_leaves_others_alone(tmp_path: Path) -> None:
