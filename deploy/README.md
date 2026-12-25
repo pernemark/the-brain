@@ -455,7 +455,10 @@ answers holds its places without a limit of time. That blocks `/mcp` for every c
 frees no place that is held; the restart above does. A proxy in front
 bounds it ("A proxy in front of the console and the operator MCP server").
 
-**It does not hold back the page.** One call of a tool works at a time, with a pause after it, and `disable_source` is not among them.
+**It can slow the page down.** One call of a tool works at a time, with a pause after it, and `disable_source` is not among them, so the page
+goes on beside a client that calls in a loop. But the body of every request is parsed before any limit sees it: a client that sends large ones
+on many connections without a pause can make a person wait several seconds, also for switching a source off. Then switch it off in the operator
+pod with `python -m brain.worker.onboard disable NAME`, which does not wait for the console, or lock the client out as above.
 `list_gaps` waits only for another `list_gaps`.
 
 **A client that leaves.** Its statement in PostgreSQL is cancelled, and its places (of the 16, of the 4 calls at once, the one of the

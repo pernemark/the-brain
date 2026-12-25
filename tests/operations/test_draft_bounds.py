@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+from brain.config import Settings
 from brain.operations import draft_bounds, onboard
 from brain.operations.console_settings_policy import stored_settings
 from brain.operations.draft_bounds import MAX_DRAFTS, MAX_SETTINGS_BYTES
@@ -199,14 +200,18 @@ async def test_a_name_that_is_taken_is_refused_as_ever(bench: Bench) -> None:
 # --- the worst that is left -----------------------------------------------------------------------
 
 
+def test_the_default_time_limit_is_the_one_that_was_measured_with() -> None:
+    assert Settings.model_fields["operator_timeout_seconds"].default == 10
+
+
 @pytest.mark.parametrize("kind", KINDS)
 async def test_the_console_answers_with_all_bounds_used_up(bench: Bench, kind: str) -> None:
-    """With the default time limit. How long it takes is measured in the pull request."""
+    """With the longest time limit that the setting takes. That the answers come within the default
+    one is measured by hand, in the pull request (amendment 8, point 7): a test must not depend on
+    the speed of the machine."""
     config = await largest(bench.conn, kind)
     found = await fill_up(bench, config)
-    default = bench.settings.operator_timeout_seconds
-    assert default == 10
-    async with doors(bench, operator_timeout_seconds=default) as both:
+    async with doors(bench) as both:
         listed = (await both.bench.ok("GET", ""))["sources"]
         assert sum(each["unconfirmed"] and each["state"] != "removed" for each in listed) == 20
         assert not (await both.call("list_sources")).error

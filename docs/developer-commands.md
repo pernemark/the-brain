@@ -1519,10 +1519,13 @@ These five change something, at once and without a person. Each is the console's
   each hold one until `BRAIN_OPERATOR_TIMEOUT_SECONDS`, and a `list_gaps` beside them with a larger `timeout_seconds` for up to 120 seconds,
   so keep `BRAIN_DATABASE_POOL_MAX` over 4 (default 10).
 - **One call works at a time,** in the order in which they came, and the next begins after a pause as long as the last one took, of at most a
-  second. So a client that calls without end leaves the console to the person at the page. A call whose turn has not come within
+  second. So a client that calls the tools in a loop leaves most of the time to the person at the page. A call whose turn has not come within
   `BRAIN_OPERATOR_TIMEOUT_SECONDS` gets `rate_limited 1`, and nothing was done. `disable_source`, the list of the tools and the page have no
   turn. `list_gaps` has one of its own beside that of the others, since it can read for up to 120 seconds: a second one waits for the first.
   A call that waits keeps its place among the 4 at once, so four `list_gaps` refuse the other tools but `disable_source` meanwhile.
+  **What this does not hold back:** the body of every request, up to 320 KiB, is parsed before any limit sees the call, one that is refused
+  too. A client that sends large bodies on many connections without a pause can make a person wait several seconds for the page, also for
+  switching a source off. `python -m brain.worker.onboard disable NAME` ("Source onboarding") runs in a process of its own and does not wait for the console.
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
   console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
   page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the
