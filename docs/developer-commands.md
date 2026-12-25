@@ -1316,8 +1316,8 @@ uv run python -m brain.worker.console                                          #
   the imports ends the process with the signal's own status, but only when it is not PID 1: as PID 1 the signal is lost and the
   process goes on. So a container needs an init (`init: true` in Compose).
 - **Stop time over 10 seconds, then a kill.** A request has 5 seconds to finish at a stop, and the process ends itself after at most 9. A
-  secret that a connector reads from a hung volume during a connection test, or a reader of the log that hangs, blocks the signals
-  too; only SIGKILL ends that.
+  reader of the log that hangs blocks the signals too; only SIGKILL ends that. A secrets volume that hangs during a connection test does
+  not ("When a changed credential is used", below).
 - **A store that hangs at a stop.** The last record, `console_stopped`, has the number of tasks still running (`tasks`): two for each store. The source's row stays
   locked until the process is gone, so on a local file system no file can appear after a later removal or change. Two rests stay:
   a database connection that is lost while the process lives on, and **a network file system**, where the rename can still arrive after
@@ -1588,11 +1588,12 @@ The console process ("Operator console", above) serves these routes: `create_ope
   its credential hangs: the credential typed for the old address could then be stored for the new one, and the next sync sends it there.
   On a dead path to the database a store can wait for minutes before it learns that its session is gone; restarting the console ends it.
 - **A changed source and its credential.** Storing a credential removes an approval that is for other settings, also when the store
-  then fails: approve again. A running job, or a test, that started before the change keeps the old address and reads the file when
-  it needs it, so it can send the new credential to the old address. If you do not trust the old address, wait until the run has ended.
+  then fails: approve again. A running job, or a test, that started before the change keeps the old address with the old credential.
+  A credential that is stored after the change is never sent to the old address ("When a changed credential is used", below).
 - A credential that the settings no longer name stays on disk, unreadable, until the source is removed.
-- **A test can stop the console** when a secrets volume hangs while the connector reads its secret, since that read is on the event
-  loop. The credential directory is listed first, with a time limit, so this is rare. Restart the console.
+- **A test while a secrets volume hangs** says `credential_entry_off` when the credential directory cannot be listed, and otherwise
+  fails with `secret-unavailable` after 5 seconds. A source that is changed while the test reads its credential is 409 `changed`. The
+  console goes on working.
 - **A test of a dead file share** ends in time, but its thread stays until the share answers or the process ends.
 - **A key path of the settings** (`config.sites[0].token_ref`) has at most 512 characters, by the command below too. A stored source with a
   longer one keeps working and must be shortened at its next edit.
@@ -1642,6 +1643,20 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **`bind`** takes the digest that `add`, `update` or `show` printed, so it binds only what you reviewed. A platform secret (the database
   password, a content store key, the embeddings credential and so on) is refused by name, in a definition too.
 - **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
+- **When a changed credential is used** (M12-66). A job reads the credentials of its source once, before it begins, and keeps them to its
+  end. So does a dry run or a connection test.
+  - A file that you replace is used by the next job. The settings are looked at again after the files were read, so a job never sends a
+    credential to an address that was changed before the credential was stored. When the source is changed twice in those moments, the job
+    ends with `SourceChanging` and is tried again, and a dry run is refused.
+  - **To take a credential away from a job that runs, change it at the source itself** (revoke the token there). Unbinding, switching off
+    or removing the source, or deleting the file, reaches the next job only.
+  - **A volume that hangs** costs a job at most 5 seconds for each look: the job goes on without the credentials of that directory, so it
+    fails with `SecretUnavailable` when its connector asks for one, and is tried again. The log has `source secrets not read` with the
+    source id, the number of names (`unread`) and the kind of error. Sources without a credential go on working, and so do the
+    heartbeats, the stop of the worker and the console. A dead `BRAIN_SOURCE_SECRETS_DIR` does not touch credentials in
+    `BRAIN_SECRETS_DIR`; a dead `BRAIN_SECRETS_DIR` ends both kinds, since the two directories are compared at each read. When the volume
+    answers again, the next job works; nothing has to be restarted.
+  - **A link in `BRAIN_SECRETS_DIR`** to a file whose name starts with `ui.` is refused.
 - **`dry-run`** works on a disabled source too. It calls `discover`, reads one page of changes from the beginning, and reads the evidence and
   content of the first `--sample` items (default 5, at most 20) within `--timeout` seconds (default 120, at most 900). It stores nothing in
   the database, the content store or the index, and prints counts and fixed codes only, never a title, path or error text. It passes when
@@ -1874,8 +1889,8 @@ uv run python -m brain.operations.purge [--json]
   what was purged stays purged, and the old row stays.
 - **What stays.**
   - The external id of a deleted or retired item, which can hold a path, with its collection: this is how the item is recognised
-    when it returns. So the row of every item that a source ever deleted stays on the disk, for good. The name of a removed source
-    stays taken, and its sync runs stay.
+    when it returns. So the row of every item that a source ever deleted stays on the disk, for good, or until the source is removed:
+    the purge takes the rows of a removed source. The name of a removed source stays taken, and its sync runs stay.
   - Live items that their source denies, or that nobody may see, with their titles, paths and copies. They stay invisible.
   - The history of a live repository in its mirror, deleted files included, as at the source.
   - The mirror of a retired repository that its source still lists: the next sync clones it again, and the next purge removes it again.

@@ -155,3 +155,13 @@ The operator's facts over the console and its MCP server (`docs/work/M13-20.md` 
 `database-grants`: the rows of the tables are in a file of their own, `operations/database_grants_tables_policy.py`, which imports nothing of the platform. It is the sixth module of the rule: `database_grants_policy` alone imports it. What the amendment of M12-36 allows the one file holds for the pair: both may hold the names that `evidence`, `coverage-counts`, `secret-bindings-write` and `collection-states` keep out of `brain.operations`, each as one bare name and never in a longer text. One module outside the six, `operations/role_check_read.py`, takes over the check for the console. It may import exactly four names from `database_roles`: `role_differences`, `OldServer`, `PREFIX` and `printable`. What gives rights (`apply`, `execute`), the blocking `check` and the other five modules stay out of its reach, and every other module, the routes included, reaches none of it.
 
 `source-overview` gets two modules, as it got `gap_counts`: `brain.core.catalog.source_names` (the name of a source by its id, and whether a name exists) and `brain.core.catalog.stall_list` (the extraction stalls of every source). Both answer whatever the caller may see, so only `brain.operations` and `brain.testing` reach them, and none of the five modules imports another.
+
+### 2026-12-25 (M12-66)
+
+What `change-log-writers` sees more (`docs/work/M12-66.md`, amendment after M12-81, point 2). The amendment of M12-81 above holds, with these additions:
+
+- Outside `assets`, `failures` and `purge` of the catalog no text is exactly `asset_changes`, with or without its schema and quotes, also when it is folded from pieces. `brain.operations.database_grants_tables_policy`, the table of the roles, is named in the rule and may have it. A statement that reads the table is allowed as before.
+- `_apply`, `_lock` and `_log` of `brain.core.catalog.assets` are reached by nobody else: neither imported, nor as an attribute of anything but `self` or `cls` in a module that has `assets`, nor by a string there, nor by a dotted string that names them. `_lock` can insert an item that is deleted, without a change row.
+- A text is matched with and without its SQL comments, and every table of a `TRUNCATE` counts.
+
+The rule refuses a statement that writes `assets` and **names** `deleted_at` anywhere, not only one that writes that column. It still does not see a name that is put together at run time, the table `assets` from a constant or an `sql.Identifier` beside `deleted_at`, and a change of the sequence of `asset_changes`.
