@@ -909,6 +909,23 @@ not its snapshot (made before the indexer set it) is not searched until the next
 search that Zoekt could not finish in 10 s is an error of `search_code`, never a partial answer; the combined search then gives the
 documents alone and says that something may be missing (M08-23, "Search over HTTP").
 
+**The indexer's memory, disk and time (M08-30).** It builds one shard at a time, of 50 MB of text at most. For ordinary text the
+tool needs up to about 740 MiB, also for an archive of 1 GB; the container's limit is 1024 MiB. Text with very many different
+trigrams (large amounts in Chinese characters, for instance) can need more: that archive is not taken, and an operator can raise the
+memory limit of the indexer (`mem_limit` of `zoekt-indexer` in Compose, the limit of the container `indexer` of the deployment
+`zoekt` on Kubernetes) and wait for the source's next `code_index` job. The index takes about three times the text of the files, and
+once more for the repository at work. The tool has 1800 s for one archive. Waiting requests are done one after another, so a large
+one holds up those behind it. While the tool works, the indexer shows that it is alive (`/tmp/indexer-alive`) every second.
+
+| `index_failed <request> status=` | What happened |
+|---|---|
+| `137` | The tool was killed, mostly for memory |
+| `143` | The tool passed its 1800 s (with the image's `timeout`) |
+| `killed` | The indexer itself was killed while it worked on this archive; on Kubernetes look for restarts with `OOMKilled` |
+| `mark` | The indexer could not write `<index>/.at-work`, so the tool was not started |
+
+The request is gone in each case, and the source's next `code_index` job gives the archive again.
+
 Without `BRAIN_ZOEKT_URL` the combined search still covers every item, because every file is also in the document index, and it
 does not mark its answer as incomplete. What is lost is a way to match: literal matching inside code, matching lines and their line
 anchors.
@@ -2316,11 +2333,17 @@ docker compose down -v                           # stop and delete the stack's d
   volume at `/data/spool`, each as a dot file renamed into place. `zoekt-indexer` runs `scripts/zoekt-indexer/indexer.sh /data/spool
   /data/index` in the pinned Zoekt image: every 2 s it deletes every entry that is a link, not a regular file or not a valid name,
   takes the newest request per name (on a tie a `.delete` beats a `.tar`), runs `zoekt-archive-index -incremental=false -disable_ctags
-  -name <name> -branch <snapshot> -commit <snapshot> -index /data/index/.staging <file>` (timeout 600 s, output discarded), renames
+  -parallelism 1 -shard_limit 50000000 -name <name> -branch <snapshot> -commit <snapshot> -index /data/index/.staging <file>` (timeout
+  1800 s, output discarded), renames
   the new shards into `/data/index` and then deletes every other `<name>_v*` file there (M08-14); a `.delete` deletes every
   `<name>_v*` file. Then it deletes the request. It logs only `indexed`, `index_failed`, `removed` and `discarded`
   with a validated name. When it starts, before the first pass, it removes `/data/index/.staging`, where an indexer that was killed
   at work leaves a half-made shard; it does so only when the index is a directory and no link, and exits 1 when it cannot (M12-78).
+  It touches `/tmp/indexer-alive`, which the healthcheck and the probes read, after every request and pass, and every second while the
+  tool works. While the tool works `/data/index/.at-work` names its request: an indexer that starts, finds the spool in order and
+  finds there the name of an archive that still waits was killed at it, drops that one request (`status=killed`) and exits 1 if it
+  cannot remove the mark. At SIGTERM it ends the tool, removes the mark and exits 143; the request stays. A path argument that ends
+  in `/`, `/.` or `/..` is a usage error, since a link behind such an ending would be followed (M08-30).
   Before every pass it checks the spool (a directory, not a link, writable, no sticky bit, nothing for
   others) and exits 1 otherwise. `spool-init` (one-shot, root with no capability) runs `indexer.sh --init /data/spool`: `chmod 2770`,
   then it requires owner 0, group 0, mode 2770, else exits 1, and neither the worker nor the indexer starts. The indexer runs as the
