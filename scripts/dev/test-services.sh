@@ -32,12 +32,17 @@ usage() {
 
 valid_suffix() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,19}$ ]]; }
 
-# The project's own compose command; profile `test` holds opensearch-secure.
+# The options of the project's own compose command, set in `options`; profile `test` holds
+# opensearch-secure.
+compose_options() { # compose_options <project> <directory>
+  options=(--project-directory "$root" -p "$1" --profile test -f "$root/compose.yaml" -f "$2/override.yaml")
+}
+
 compose() { # compose <project> <directory> <arguments>
-  local project="$1" dir="$2"
+  local options
+  compose_options "$1" "$2"
   shift 2
-  docker compose --project-directory "$root" -p "$project" --profile test \
-    -f "$root/compose.yaml" -f "$dir/override.yaml" "$@"
+  docker compose "${options[@]}" "$@"
 }
 
 # Remove a directory only if it is one this script made: a real directory, not a link, owned by the
@@ -221,8 +226,11 @@ YAML
   chmod 0600 "$dir/override.yaml"
 
   echo "test-services: starting $project" >&2
-  compose "$project" "$dir" up -d --wait --wait-timeout 300 \
-    samba tika zoekt zoekt-indexer opensearch-secure >&2
+  local services=(samba tika zoekt zoekt-indexer opensearch-secure) options
+  # The images first, with three tries (M12-88); the start below has one.
+  compose_options "$project" "$dir"
+  "$root/scripts/dev/pull-images.sh" "${options[@]}" "${services[@]}"
+  compose "$project" "$dir" up -d --wait --wait-timeout 300 "${services[@]}" >&2
 
   port() { # port <service> <container port>: the host port Docker chose, on 127.0.0.1
     local mapped
