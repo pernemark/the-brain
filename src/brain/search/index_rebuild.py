@@ -105,12 +105,18 @@ async def delete_unnamed(
     return len(unnamed)
 
 
-async def _discard(client: OpenSearchClient, alias: str, new: str) -> None:
+async def _discard(client: OpenSearchClient, alias: str, new: str, asked: list[str] | None) -> None:
     """Delete the index of a failed rebuild, unless the alias names it. An index left behind is
-    deleted by the next rebuild."""
+    deleted by the next rebuild.
+
+    ``asked`` is what the alias named when a switch was sent that got no answer. That one can still
+    arrive: the index goes only while the alias is where it was, and stays if there was none."""
     try:
-        if new not in await client.alias_targets(alias):
-            await client.delete_index(new)
+        if asked is None:
+            if new not in await client.alias_targets(alias):
+                await client.delete_index(new)
+        elif asked:
+            await client.delete_beside(new, alias, asked)
     except SearchError as error:
         fields = {"error_type": type(error).__name__, "step": "discard"}
         logger.error("index_rebuild_failed", extra={"fields": fields})
@@ -145,19 +151,19 @@ async def _build_and_switch(
     new = index_job.new_generation(env, space)
     body = mapping.index_body(space, env.settings.search_index_replicas)
     await client.create_index(new, body, exists_ok=False)
-    asked = False
+    asked: list[str] | None = None
     try:
         sources = await _build(env, conn, embedder, client, new)
+        # Again: an index job that lost the lock can have made a first index and alias meanwhile.
         named = await client.alias_targets(alias)
         await _prove_lock(conn)
-        asked = True
+        asked = named
         await client.switch_alias(new, alias, named)
         if await client.alias_targets(alias) != [new]:
             raise IndexRejected
     except Exception as error:
-        # Without an answer to the switch it can still be carried out: the index stays.
-        if not (asked and isinstance(error, IndexUnavailable)):
-            await _discard(client, alias, new)
+        unanswered = isinstance(error, IndexUnavailable)
+        await _discard(client, alias, new, asked if unanswered else None)
         raise
     switched_at = env.clock()
     logger.info("index_rebuild_switched", extra={"fields": {"index": new, "replaced": old}})

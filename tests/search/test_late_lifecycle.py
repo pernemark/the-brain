@@ -8,7 +8,7 @@ and then the first goes on. Real PostgreSQL and OpenSearch, synthetic data.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, Final
 from uuid import UUID
 
@@ -30,6 +30,7 @@ from tests.search.support import World, lines
 pytestmark = pytest.mark.anyio
 
 Wanted = Callable[[httpx.Request], bool]
+Step = Callable[[], Awaitable[None]]
 GRACE: Final = 60
 
 
@@ -250,14 +251,23 @@ async def test_a_search_finds_its_documents_while_leftovers_are_deleted(world: W
     await world.refresh()
     for number in range(5):
         await leave(world, number)
-    cleaning = asyncio.create_task(purge(world, r.Hooked(nothing)))
     totals: list[int] = []
-    while not cleaning.done():
+
+    async def look() -> None:
         answer = await world.call("POST", f"/{world.alias}/_search", {"query": {"match_all": {}}})
         totals.append(answer.json()["hits"]["total"]["value"] if answer.is_success else 0)
         totals.append(await found(world, source))
+
+    async def before(request: httpx.Request) -> None:
+        if deletes(request):
+            await look()
+
+    cleaning = asyncio.create_task(purge(world, r.Hooked(before)))
+    while not cleaning.done():  # beside the deletions too, as often as it comes
+        await look()
     assert await cleaning == 5
-    assert len(totals) > 4
+    await look()
+    assert len(totals) >= 12  # two before each deletion and two after the last
     assert set(totals) == {1}
 
 
@@ -418,23 +428,199 @@ async def test_a_late_first_switch_leaves_the_alias_to_a_first_job(world: World)
     assert await found(world, source) == 1
 
 
-async def test_an_unknown_answer_to_the_switch_deletes_nothing(world: World) -> None:
-    """The request can still be carried out: the next rebuild cleans up."""
+async def test_a_rebuild_takes_the_alias_from_a_late_first_job(world: World) -> None:
+    """The rebuild has the lock. An index job that lost it makes an index and gives it the alias
+    while the rebuild fills its own. Mutation: the switch takes the alias from the indexes that had
+    it when the rebuild began."""
     source = await filled(world)
+    named: list[str] = []
+    held = late.Held(lambda request: request.method == "PUT")
+    async with late.lost(world, locks.CREATE_LOCK, world.run(source, None, held), held.gate) as job:
+
+        async def before(request: httpx.Request) -> None:
+            if late.is_bulk(request) and not job.done():
+                held.gate.release()
+                await asyncio.wait({job})
+                named.append(await world.index())
+
+        report = await r.rebuild(world, None, r.Hooked(before))
+    # It learns of the loss when it gives the create lock back, and has no connection after that.
+    assert late.ended_as(job) == "OperationalError"
+    assert len(named) == 1
+    assert named != [report.index]
+    assert await write_marks(world) == {report.index: True}
+    assert await found(world, source) == 1
+    assert (await r.check(world)).state == "ok"
+
+
+# --- a switch without an answer (amendment 3 of 2026-12-25) ---------------------------------------
+
+
+class Unanswered(r.Hooked):
+    """The real transport, but the switch gets no answer, and is carried out when the test says so.
+    ``meanwhile`` runs when it is sent, ``deleting`` before the deletion of the new index."""
+
+    def __init__(self, meanwhile: Step, deleting: Step) -> None:
+        self.sent_switch: httpx.Request | None = None
+
+        async def before(request: httpx.Request) -> None:
+            if sets_alias(request) and self.sent_switch is None:
+                self.sent_switch = request
+                await meanwhile()
+                raise httpx.ReadTimeout("synthetic")
+            if deletes(request) and self.sent_switch is not None:
+                await deleting()
+
+        super().__init__(before)
+
+    async def arrive(self) -> int:
+        """The switch is carried out now, or refused; its status."""
+        assert self.sent_switch is not None
+        async with httpx.AsyncHTTPTransport() as real:
+            answer = await real.handle_async_request(self.sent_switch)
+            await answer.aread()
+        return answer.status_code
+
+
+async def no_step() -> None:
+    pass
+
+
+async def cut_short(world: World, monkeypatch: pytest.MonkeyPatch) -> tuple[UUID, str, Step]:
+    """A source with a text of three chunks, its index, and the step that withdraws two of them."""
+    monkeypatch.setattr(chunks_calc, "CHUNK_CHARS", 10)
+    source = await filled(world)
+    cut = await world.add(source, "cut", lines("shared", "withdrawn", "withdrawn"))
     await world.run(source)
-    old = await world.index()
 
-    async def unknown(request: httpx.Request) -> httpx.Response | None:
-        return httpx.Response(503) if sets_alias(request) else None
+    async def withdraw() -> None:
+        await late.set_text(world, cut, "shared")
 
-    transport = r.Hooked(unknown)
+    return source, await world.index(), withdraw
+
+
+async def whole(world: World, source: UUID) -> None:
+    bodies = {d["body"].strip() for d in (await world.documents()).values()}
+    assert bodies == {"needle", "words", "shared"}
+    assert await found(world, source, "withdrawn") == 0
+    assert await found(world, source, "shared") == 1
+    assert (await r.check(world)).state == "ok"
+
+
+async def test_a_switch_that_arrives_after_its_index_is_gone_is_refused(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mutation: the index of a switch without an answer is left there."""
+    source, old, withdraw = await cut_short(world, monkeypatch)
+    transport = Unanswered(withdraw, no_step)
+    with pytest.raises(IndexUnavailable):
+        await r.rebuild(world, None, transport)
+    assert await transport.arrive() == 404
+    assert await write_marks(world) == {old: True}
+    assert await world.indexes() == [old]
+    await whole(world, source)
+
+
+async def test_a_switch_that_arrives_before_the_deletion_keeps_its_index(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mutation: a plain ``DELETE`` in place of the request that names the old index."""
+    source, old, withdraw = await cut_short(world, monkeypatch)
+    live: list[str] = []
+
+    async def arrives() -> None:
+        assert await transport.arrive() == 200
+        live.append(await world.index())
+
+    transport = Unanswered(withdraw, arrives)
+    with pytest.raises(IndexUnavailable):
+        await r.rebuild(world, None, transport)
+    (new,) = live
+    assert await write_marks(world) == {new: True}
+    assert await world.indexes() == sorted([old, new])
+    await whole(world, source)
+
+
+@pytest.mark.parametrize("then", ["index job", "rebuild"])
+async def test_a_switch_and_a_deletion_without_an_answer(
+    world: World, monkeypatch: pytest.MonkeyPatch, then: str
+) -> None:
+    """What is left, and accepted: the index stays, and the switch arrives after the catch-up."""
+    source, old, withdraw = await cut_short(world, monkeypatch)
+
+    async def no_answer() -> None:
+        raise httpx.ReadTimeout("synthetic")
+
+    transport = Unanswered(withdraw, no_answer)
+    with pytest.raises(IndexUnavailable):
+        await r.rebuild(world, None, transport)
+    assert await world.index() == old
+    await whole(world, source)
+    assert await transport.arrive() == 200
+    assert await world.index() != old
+    assert await found(world, source, "withdrawn") == 1
+    if then == "rebuild":
+        await r.rebuild(world)
+    else:
+        await world.run(source)
+    await whole(world, source)
+
+
+async def test_a_first_switch_without_an_answer_leaves_its_index(world: World) -> None:
+    """The alias named nothing. The catch-up makes a first index, and the switch comes too late."""
+    source = await filled(world)
+    transport = Unanswered(no_step, no_step)
     with pytest.raises(IndexUnavailable):
         await r.rebuild(world, None, transport)
     assert not any(request.startswith("DELETE") for request in transport.requests)
-    assert await world.index() == old
     assert len(await world.indexes()) == 2
+    first = await world.index()
+    assert await transport.arrive() == 500
+    assert await write_marks(world) == {first: True}
+    assert await found(world, source) == 1
     report: RebuildReport = await r.rebuild(world)
     assert await world.indexes() == [report.index]
+
+
+# --- a full disk (amendment 3) --------------------------------------------------------------------
+
+
+async def block(world: World, index: str, on: bool | None) -> None:
+    """What OpenSearch does to an index when its disk is nearly full."""
+    settings = {"index.blocks.read_only_allow_delete": on}
+    assert (await world.call("PUT", f"/{index}/_settings", settings)).status_code == 200
+
+
+async def test_a_blocked_live_index_keeps_its_leftover(world: World) -> None:
+    source = await filled(world)
+    await world.run(source)
+    live, right = await world.index(), await world.documents()
+    leftover = await leave(world)
+    await block(world, live, True)
+    with pytest.raises(IndexRejected):
+        await purge(world, r.Hooked(nothing))
+    assert await write_marks(world) == {live: True}
+    assert await world.indexes() == [leftover, live]
+    assert await world.documents() == right
+    assert await found(world, source) == 1
+    await block(world, live, None)
+    assert await purge(world, r.Hooked(nothing)) == 1
+    assert await world.indexes() == [live]
+
+
+async def test_a_switch_without_an_answer_beside_a_blocked_index(world: World) -> None:
+    source = await filled(world)
+    await world.run(source)
+    live = await world.index()
+
+    async def blocked() -> None:
+        await block(world, live, True)
+
+    with pytest.raises(IndexUnavailable):
+        await r.rebuild(world, None, Unanswered(blocked, no_step))
+    assert await world.index() == live
+    assert len(await world.indexes()) == 2
+    assert await found(world, source) == 1
 
 
 # --- what a late switch leaves in the new index (criterion 4) ------------------------------------

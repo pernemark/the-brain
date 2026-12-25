@@ -180,7 +180,8 @@ class OpenSearchClient:
 
     async def put_alias(self, index: str, alias: str) -> None:
         """Give ``index`` the alias, as the one index to write to. ``IndexRejected`` when another
-        index has it already: only one can be that, and the alias stays there."""
+        index has it with that mark: only one can be that, and the alias stays there. Beside an
+        index without the mark, which only an older version gives the alias, it is carried out."""
         await self._change_alias([_given(index, alias)])
 
     async def alias_targets(self, alias: str) -> list[str]:
