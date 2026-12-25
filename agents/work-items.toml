@@ -1847,6 +1847,15 @@ lane = "infra"
 depends = ["M13-13", "M12-34"]
 title = "test: the console smoke's tracker writes each log line in one piece"
 
+# At once. The next change of the shard map after M12-65.
+[[item]]
+key = "M12-82"
+issue = 674
+lane = "infra"
+depends = ["M12-65"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: the test shards keep room for new tests and slow runners"
+
 # From the Agent review of PR #507: the gate and the scheduler look at the first key only. Low priority.
 [[item]]
 key = "M12-35"
@@ -2178,6 +2187,16 @@ depends = ["M12-53", "M12-77"]
 security_critical = true
 title = "fix(connector/web): a source that makes new addresses for ever stops growing"
 
+# Rule (a): whether a deleted item that is listed again comes back. After M12-72, before M13-16, M12-66 and M12-70,
+# and before the first web source whose content the operator does not control.
+[[item]]
+key = "M12-81"
+issue = 673
+lane = "core"
+depends = ["M12-72"]
+security_critical = true
+title = "fix(core): a reconcile does not hold the deleted items of its source"
+
 # Rule (b): when and where a source's credentials are read.
 [[item]]
 key = "M12-66"
@@ -2214,12 +2233,12 @@ lane = "search"
 depends = ["M12-63"]
 title = "fix(search): an older archive left in the spool is replaced by the next job and purge"
 
-# Low priority. From the measurements of M12-69.
+# Low priority, after M12-66. From the measurements of M12-69; M12-81 changes the same read.
 [[item]]
 key = "M12-70"
 issue = 612
 lane = "core"
-depends = ["M12-69"]
+depends = ["M12-69", "M12-81"]
 title = "perf(core): a reconcile reads the state of a large source in pieces"
 
 # Low priority.
