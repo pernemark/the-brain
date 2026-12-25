@@ -106,6 +106,16 @@ async def test_an_archive_that_is_not_served(desk: Desk) -> None:
     assert await desk.missing(source) == {}
 
 
+async def test_an_archive_that_waits_after_one_that_was_not_served(desk: Desk) -> None:
+    source = await desk.repository()
+    await archived(desk, source)
+    for _ in range(2):  # the first gives the archive again, the second finds it waiting
+        await run_job(desk.code, source)
+        assert await desk.missing(source) == {"not_served": 3}
+    noted = await desk.code.rows("SELECT unserved, waited FROM code_index_snapshots")
+    assert noted == [(1, True)]
+
+
 async def test_an_archive_that_waited(desk: Desk) -> None:
     source = await desk.repository()
     await run_job(desk.code, source)
@@ -197,7 +207,17 @@ async def test_only_files_are_counted(desk: Desk) -> None:
 
     await desk.code.add(source, 2, b"y.txt", b"loose\n")
     assert await desk.missing(source) == {"no_archive": 1}
+    stranger = await desk.code.source()
+    await desk.code.add(stranger, 2, b"z.txt", b"loose as well\n")
     assert await desk.missing(source, None) == {"no_archive": 1}
+
+    changed = "UPDATE asset_revisions SET crawl_status = %s, content_hash = %s, reason = %s"
+    before = await desk.code.rows("SELECT id, content_hash FROM asset_revisions")
+    await desk.code.execute(changed, "failed", None, "FetchBroke")
+    assert await desk.missing(source) == {}
+    for revision, content in before:
+        await desk.code.execute(f"{changed} WHERE id = %s", "fetched", content, None, revision)
+    assert await desk.missing(source) == {"no_archive": 1}
 
     await desk.code.execute("UPDATE sources SET connector_type = 'web' WHERE id = %s", source)
     assert await desk.missing(source) == {}

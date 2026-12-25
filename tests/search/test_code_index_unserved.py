@@ -9,6 +9,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
 
 from brain.core.git_mirror import Mirror
@@ -155,6 +156,32 @@ async def test_an_archive_that_waits_is_noted_and_not_counted(
 
     take(code, source)
     await run(code, source, serving(source, {"r1": [str(newer)]}))
+    assert await noted(code, source) == (0, False)
+    assert warned(caplog) == []
+
+
+async def test_a_request_that_the_indexer_ends_while_the_job_looks(code: CodeWorld) -> None:
+    """Zoekt answers without it, and then it is gone from the spool: it was at work, not lost.
+    Mutation: Zoekt is read before the spool."""
+    source, snapshot, _ = await indexed(code)
+    await run(code, source)
+    assert await noted(code, source) == (1, False)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        take(code, source)
+        return httpx.Response(200, json=c.listing({}))
+
+    await run(code, source, q.Tapped(handle))
+    assert await noted(code, source) == (1, True)
+    assert await code.newest(source, 1) == snapshot
+
+
+async def test_a_shard_beside_an_older_one_is_served(
+    code: CodeWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    source, snapshot, held = await indexed(code)
+    await run(code, source, serving(source, {"r1": [snapshot, OLD]}, held))
+    assert code.requests(source) == [f"r1.{snapshot}.tar"]  # the older one has to go
     assert await noted(code, source) == (0, False)
     assert warned(caplog) == []
 
