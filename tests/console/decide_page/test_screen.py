@@ -268,6 +268,10 @@ def test_a_reading_from_before_the_act_is_not_used(
     after = stub.hold("GET", ONE)
     {"store": person.store, "confirm": person.confirm, "reject": person.reject}[act]()
     write.wait_arrived()
+    stub.forget()
+    page.tick()  # and no other one begins while it is sent
+    page.quiet()
+    assert stub.lines() == []
 
     def nothing_can_be_used() -> None:
         page.quiet()
@@ -290,7 +294,7 @@ def test_a_reading_from_before_the_act_is_not_used(
                  "reject": "Request 42 is rejected."}[act])  # fmt: skip
     person.pass_()
     assert person.offered() == (ALL if act == "store" else GONE)
-    assert len(person.sent()) == 1
+    assert person.sent() == []  # it was sent once, before
 
 
 def test_nothing_can_be_done_while_the_view_is_shown_as_it_is_now(

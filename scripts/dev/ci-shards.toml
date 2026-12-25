@@ -37,6 +37,11 @@
 # `extr` (318 s in the same runs), and two files of the page (115 s of the 563 s that `pgfree` took in
 # run 51806696498) to `page` and `conn`: M13-30 brings more.
 #
+# M13-30: by the file medians of nine runs from 51815285674 to 51823612840 this map had extr 453,
+# pgfree 469, exfree 330, page 377 and rest 381. The tests that decide a request (about 220 s) go to
+# `exfree`, which has the most room (one process, which takes no neighbour), but for one file in
+# `page`; and one file of the core goes from `extr`, which was over its 430 s, to `rest`.
+#
 # Shards without services (M12-83). A shard with `job = "<name>"` runs in the job `tests-<name>`,
 # which has no service containers and no stand-ins and sets no BRAIN_TEST_* variable; the job's
 # shards run side by side, each a pytest process of its own (`ci_shards.py run`). TWO at most in a
@@ -251,7 +256,6 @@ paths = [
   "tests/extraction",
   "tests/core/test_coverage_property.py",
   "tests/search/test_code_search.py",
-  "tests/core/test_removed_title.py",
   "tests/core/test_reconcile_unconfirmed.py",
   "tests/core/test_retired_hold.py",
   # The core's Git tests, from `pgfree` (M13-19).
@@ -375,6 +379,7 @@ paths = [
   "tests/worker/test_request_process.py",
   "tests/worker/test_request_steps.py",
   "tests/console/test_review_words.py",  # from `pgfree`, which had no room (M13-19)
+  "tests/console/decide_page/test_decide_hostile.py",  # `exfree` runs the others (M13-30)
 ]
 ignore = [
   "tests/relationships/test_infer_pipeline.py",  # `ghmore` runs it (M12-65)
@@ -446,6 +451,7 @@ paths = [
   "tests/test_package.py",
   "tests/search/test_combined_usable.py",
   "tests/operations/test_runner_purge.py",  # from `oper` (M13-22), which had no room
+  "tests/core/test_removed_title.py",  # from `extr` (M13-30), which was over its room
 ]
 ignore = [
   "tests/api/leak",
@@ -531,11 +537,12 @@ paths = [
 ignore = [
   "tests/console/test_review_dialog.py",  # `conn` runs it (M13-19)
   "tests/console/test_review_words.py",  # `page` runs it (M13-19)
+  "tests/console/decide_page",  # `exfree` runs it but for one file (M13-30)
 ]
 
 # Docling without the one test that stores in the database and the bucket (`office` runs it), the
-# references and the architecture tests. A new file of tests/references lands
-# here.
+# references, the architecture tests, and the page where a request is decided (M13-30). A new file of
+# tests/references or of tests/console/decide_page lands here.
 [[shard]]
 slug = "exfree"
 job = "doc"
@@ -547,7 +554,9 @@ paths = [
   "tests/extraction/test_docling_wire.py",
   "tests/references",
   "tests/test_architecture.py",
+  "tests/console/decide_page",
 ]
+ignore = ["tests/console/decide_page/test_decide_hostile.py"]  # `page` runs it
 deselect = [
   "tests/extraction/test_docling_extractor.py::test_the_extract_job_stores_what_the_adapter_gives",
 ]

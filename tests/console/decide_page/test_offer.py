@@ -12,6 +12,7 @@ import pytest
 from tests.console.decide_page.decider import (
     CHANGED,
     FIELDS,
+    LINE,
     MISSING,
     UNSENT,
     Decider,
@@ -288,7 +289,9 @@ def test_the_sentence_in_the_page_and_reject_with_each(
                     + ("What you typed was cleared." if case == "typed" else ""))  # fmt: skip
         assert person.sent() == [("POST reject", {})]
         assert asked.state == "rejected"
-        assert "Rejected by operator." in person.section("State")
+        text = person.section("State")
+        assert "Rejected by operator." in text
+        assert "A credential that was entered for it stays stored" in text
         assert person.offered() == {"reject": None, "confirm": None, "fields": None, "why": None}
 
 
@@ -307,14 +310,22 @@ def test_a_request_with_no_credential_to_enter_has_no_fields(
     assert not page.exists(FIELDS)
 
 
+@pytest.mark.parametrize("act", ["confirm", "reject", "store"])
 def test_a_refusal_of_the_identity_takes_everything_away(
-    person: Decider, stub: Stub, fake: RequestConsole
+    act: str, person: Decider, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:
     asked = ready(fake)
     person.shows(asked)
-    stub.once("POST", ".*/confirm", refusal(403, "forbidden", "The server's words."))
-    person.confirm()
-    person.says(NOBODY)
+    stub.once("PUT" if act == "store" else "POST", ".*",
+              refusal(403, "forbidden", "The server's words."))  # fmt: skip
+    if act == "store":
+        person.type("s3cret")
+        person.store()
+        person.says(f"{NOBODY} This value was not stored.")
+    else:
+        {"confirm": person.confirm, "reject": person.reject}[act]()
+        person.says(NOBODY)
+    assert page.js("document.activeElement === document.querySelector($0)", LINE)
     person.pass_()
     nothing = {"reject": None, "confirm": None, "fields": None, "why": NOBODY}
     assert person.offered() == nothing

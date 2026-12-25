@@ -259,6 +259,11 @@ def test_one_credential_twice(reader: Reader, page: Page, fake: RequestConsole) 
         assert marked(reader, page) == unread
     row.shown = held.shown = {}
     assert page.js(PROBLEMS, 42) == 0
+    placed, source = ask_draft(fake)  # a file of the deployment: it has a name and no field
+    assert page.js(PROBLEMS, placed.number) == 0
+    placed.shown = {"credentials": placed.detail()["credentials"] * 2}
+    reviewed(source, credentials=source.review()["credentials"] * 2, valid=False)
+    assert marked(reader, page, placed.number) == unread
     for step in ({**CREDENTIALS, "fields": ["token"] * 2},
                  {**APPROVE, "references": ["console:token"] * 2}):  # fmt: skip
         fake.ask(steps=[step])
