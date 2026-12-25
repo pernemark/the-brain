@@ -236,7 +236,7 @@ The owner widened the agent scope to M01 to M12 on 2026-12-21 (`[scope] mileston
 | M12-63 | #590 | `core` | - | yes | what a lock holder still writes after its database session has ended: a list with a test or an accepted risk for each (before M12-57; added 2026-12-24 from the PR #587 reviews; `docs/work/M12-63.md`; **Implemented**, see below) |
 | M12-64 | #592 | `core` | M12-56 | - | a connection given back during a cancellation is not lost to the pool (early; added 2026-12-24 from the PR #581 Agent review; `docs/work/M12-64.md`; **Implemented**, see below) |
 | M12-65 | #595 | `infra` | M12-58, M10-8 | - | the test shards are balanced again (split out of M12-58 on 2026-12-24, PR #593; `docs/work/M12-65.md`; **Implemented**, see below) |
-| M12-82 | #674 | `infra` | M12-65 | - | the test shards keep room for new tests and slow runners (at once; takes `ci.yml`; added 2026-12-25; `docs/work/M12-82.md`) |
+| M12-82 | #674 | `infra` | M12-65 | - | the test shards keep room for new tests and slow runners (at once; takes `ci.yml`; added 2026-12-25; `docs/work/M12-82.md`; **Implemented**, see below) |
 | M12-66 | #598 | `core` | M12-62 | yes | a secrets volume that hangs does not stop the process (added 2026-12-24 from the PR #418 Security review; `docs/work/M12-66.md`) |
 | M12-67 | #599 | `references` | M12-42 | - | unquoted links and numeric character references in links (low priority; added 2026-12-24 from the PR #313 reviews; `docs/work/M12-67.md`; **Implemented**, see below) |
 | M12-68 | #601 | `connector/web` | M12-53, M12-77 | yes | a web source that makes new addresses for ever stops growing (after M12-77, and before the first web source whose content the operator does not control; added 2026-12-24 from the PR #591 Security review; `docs/work/M12-68.md`; **Implemented**, see below) |
@@ -281,7 +281,7 @@ The owner asked on 2026-12-22 for a user interface to add sources, check the las
 | M13-16 | #629 | `core` | M12-36 | yes | operator requests that wait for a person: the table and its states, and the mark of a source that no person has confirmed (work file written 2026-12-24) |
 | M13-26 | #647 | `operations` | M12-62, M13-12 | yes | the console's own switch and test act only on the settings the page has: a gap between two operators (work file written 2026-12-24; **Implemented**, see below) |
 | M13-28 | #662 | `operations` | M13-16, M13-26 | yes | the console and the commands show settings that no person has confirmed before they use them; an answer for one source reads that source's settings alone (split out of M13-17; work file written 2026-12-24) |
-| M13-17 | #630 | `operations` | M13-28, M13-15 | yes | the tools that write without a confirmation, the bounds of what they leave, limits, records (work file written 2026-12-24) |
+| M13-17 | #630 | `operations` | M13-28, M13-15, M13-20 | yes | the tools that write without a confirmation, the bounds of what they leave, limits, records (work file written 2026-12-24) |
 | M13-29 | #663 | `operations` | M13-17 | yes | requests are asked for, listed, withdrawn and carried out; the test of a confirmed source (split out of M13-18; work file written 2026-12-24) |
 | M13-18 | #631 | `operations` | M13-29 | yes | requests that a person confirms, and setting up a source (work file written 2026-12-24, with the contract that M13-29, M13-19 and M13-30 are built against) |
 | M13-19 | #632 | `console` | M13-28 | yes | the page lists the requests and shows what one asks for; it sends no write (work file written 2026-12-24) |
