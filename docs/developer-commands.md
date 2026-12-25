@@ -1651,12 +1651,15 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
     ends with `SourceChanging` and is tried again, and a dry run is refused.
   - **To take a credential away from a job that runs, change it at the source itself** (revoke the token there). Unbinding, switching off
     or removing the source, or deleting the file, reaches the next job only.
+  - A token that you replace on a schedule has to be valid for longer than the longest job, since a job does not read the file again.
   - **A volume that hangs** costs a job at most 5 seconds for each look: the job goes on without the credentials of that directory, so it
     fails with `SecretUnavailable` when its connector asks for one, and is tried again. The log has `source secrets not read` with the
     source id, the number of names (`unread`) and the kind of error. Sources without a credential go on working, and so do the
     heartbeats, the stop of the worker and the console. A dead `BRAIN_SOURCE_SECRETS_DIR` does not touch credentials in
     `BRAIN_SECRETS_DIR`; a dead `BRAIN_SECRETS_DIR` ends both kinds, since the two directories are compared at each read. When the volume
-    answers again, the next job works; nothing has to be restarted.
+    answers again, the next job works; nothing has to be restarted. Each of these jobs holds its runner for the 5 seconds, so many
+    sources on a dead volume slow the others down: with two runners, twenty of them in front of a source that works cost it about 50
+    seconds.
   - **A link in `BRAIN_SECRETS_DIR`** to a file whose name starts with `ui.` is refused.
 - **`dry-run`** works on a disabled source too. It calls `discover`, reads one page of changes from the beginning, and reads the evidence and
   content of the first `--sample` items (default 5, at most 20) within `--timeout` seconds (default 120, at most 900). It stores nothing in
