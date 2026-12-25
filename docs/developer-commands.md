@@ -1402,6 +1402,8 @@ uv run python -m brain.worker.console                                           
   connection, a restart of PostgreSQL too. So it holds one of the 4 for that limit and 1 second more: 11 seconds by default, 121 for the longest
   `list_gaps`. Four of them hold back every tool for that time (`rate_limited 1`). The console page goes on working.
 - **A long `list_gaps` is one for both doors,** a lost one too: while a client has one, a person who asks the console's API for one gets `busy`.
+- **A stop while PostgreSQL does not answer:** a call over `/mcp` that is under way can hold the end of the console for its whole 9 seconds. It then ends with
+  exit code 1 and `console_crashed` with `StopTimeout` in the log. The tools only read, so nothing is half done.
 - In the older protocol version (`2025-11-25`) a call whose client has gone ends at its time limit, not at once.
 - **No name is checked.** The server does not look at the `Host` header; the token protects it. A proxy is the place to refuse a name.
 - **Locking the client out:** `uv run python -m brain.operations.operator_identity disable operator-mcp` refuses every tool call from the next

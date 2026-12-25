@@ -370,6 +370,8 @@ Added 2026-12-24, after two reviews had each found a list without a bound. **Eve
 | one collection (`get_collection`) | 1 | name 4,096 and external id 2,048 bytes, each up to six times that when written with escapes: under 40 KiB | M13-20 |
 | one operator identity (`get_operator`) | 1 | fixed fields | M13-20 |
 
+`limit` does not bound what one source costs `list_gaps`: a source is counted whole for each page. In the review of PR #679 a source with 20,000 collections took 1.3 s and 30 MiB of Python's memory with `limit` 1, one with 1,000 took 0.1 s and 1.4 MiB (load 12 to 15).
+
 Measured on 2026-12-24 with answers of the largest size built in memory, encoded, and put into the MCP library's result (peak of what Python allocated; without the reading, which holds the text of the settings once more):
 
 | Answer | JSON | Over MCP | Peak |
