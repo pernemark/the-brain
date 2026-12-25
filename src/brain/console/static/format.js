@@ -13,14 +13,16 @@ const TYPES = new Map([
 
 // Every character that shows nothing, or shows as a blank, and those that reorder what follows.
 const UNSEEN = /[\p{Cc}\p{Cs}\p{Zs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\ufff9-\ufffb]/gu;
-const HIDDEN =
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
+const point = (character) =>
+  `[U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`;
 
-/** A server value inside a sentence of the page. Characters that would reorder or hide the
- *  sentence are written out. */
+/** A server value inside a sentence of the page. What does not show, or would reorder the sentence,
+ *  is written out, and so is a blank at either end or after another one. Text that has this very
+ *  form already gets its first bracket written out: no two values give the same text. */
 const words = (value) => (typeof value === "string" ? value : JSON.stringify(value) ?? "")
-  .replace(HIDDEN, (character) =>
-    `[U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`);
+  .replace(/\[(?=U\+[0-9A-F]{4,6}\])/g, point)
+  .replace(UNSEEN, (character) => (character === " " ? " " : point(character)))
+  .replace(/^ | $|(?<= ) /g, point);
 
 const unit = (code) => `\\u${code.toString(16).padStart(4, "0")}`;
 const escape = (character) => character.split("").map((each) => unit(each.charCodeAt(0))).join("");
@@ -28,9 +30,11 @@ const unseen = (text) =>
   text.replace(UNSEEN, (character) => (character === " " ? " " : escape(character)));
 
 /** A value that stands by itself, whole: what does not show is written as its JSON escape, and so
- *  is a blank at either end or after another one. */
+ *  is a blank at either end or after another one. The backslash of such an escape that the value
+ *  has as text is written out too: no two values give the same text. */
 export const escaped = (value) =>
-  unseen(typeof value === "string" ? value : JSON.stringify(value) ?? "")
+  unseen(typeof value === "string" ? value.replace(/\\(?=u[0-9a-f]{4})/gi, escape)
+    : JSON.stringify(value) ?? "")
     .replace(/^ | $|(?<= ) /g, escape);
 
 /** Settings as JSON to read or to edit. An escape stands for its character, so the text parses to

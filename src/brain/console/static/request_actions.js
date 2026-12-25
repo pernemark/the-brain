@@ -1,0 +1,92 @@
+// What a request can ask for: one entry for each action (`docs/work/M13-19.md` decision 6). Pure.
+// An action without an entry is one that this page does not know, and so is a key of a step that
+// its entry does not name.
+//
+// Each entry has:
+//   name      what the list and the outcome call it;
+//   keys      the further keys of its step, each with the check of its value;
+//   sentence  what it does, from its step, in the page's words alone;
+//   shows     what stands under the sentence: `names` (a key of the step), the credentials'
+//             `uses`, the `schedules`, who will see the content (`access`);
+//   by        "console" when this process carries it out, which looks at the list of operators
+//             and at the switch; the worker and the runner do not know the list;
+//   stop      how it is stopped once a person has confirmed it, by the state of its source, or
+//             null on purpose: `{ text, link }`, `link` for a link to the source.
+
+const isNames = (value) => Array.isArray(value) && value.length > 0
+  && value.every((each) => typeof each === "string");
+const isPositive = (value) => Number.isSafeInteger(value) && value > 0;
+
+const count = (n, unit) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+const lasting = (seconds) => (seconds % 60 === 0 ? count(seconds / 60, "minute")
+  : count(seconds, "second"));
+
+const TAKE_AWAY = { text: "Take the approval of the source away. The guide has the command." };
+const COMMAND = {
+  text: "Run the command 'onboard disable' for this source. It is off already, but the command "
+    + "ends the request too. The switch on this page can only switch it on.",
+};
+
+export const ACTIONS = new Map([
+  ["credentials", {
+    name: "Enter credentials",
+    keys: { fields: isNames },
+    sentence: () => "Use the credentials that you enter below.",
+    shows: { names: "fields" },
+    by: "console",
+    stop: null,
+  }],
+  ["approve", {
+    name: "Approve credentials",
+    keys: { references: isNames },
+    sentence: () => "Let this source use these credentials, and send them to the addresses below:",
+    shows: { names: "references", uses: true },
+    by: "console",
+    stop: { on: TAKE_AWAY, off: TAKE_AWAY, draft: TAKE_AWAY },
+  }],
+  ["test", {
+    name: "Test the connection",
+    keys: { sample: isPositive, timeout_seconds: isPositive },
+    sentence: (step) => "Connect once to the addresses below with these credentials, for at most "
+      + `${lasting(step.timeout_seconds)}, and look at up to ${count(step.sample, "item")}. `
+      + "Nothing is stored.",
+    shows: {},
+    by: "console",
+    stop: null,
+  }],
+  ["enable", {
+    name: "Switch on",
+    keys: {},
+    sentence: () => "Switch the source on. If it was never read, its first sync starts shortly; "
+      + "from then on it is read by its schedule. What is read can be found by everybody who may "
+      + "see it.",
+    shows: { schedules: true, access: true },
+    by: "console",
+    stop: { on: { text: "Switch the source off.", link: true }, off: COMMAND, draft: COMMAND },
+  }],
+]);
+
+/** The entry of a step whose action and values are known, else undefined. */
+export function entryOf(step) {
+  const entry = ACTIONS.get(step?.action);
+  const fits = entry !== undefined
+    && Object.entries(entry.keys).every(([key, check]) => check(step[key]));
+  return fits ? entry : undefined;
+}
+
+/** The keys of a step with an entry that this page has no words for. */
+export const strangeKeys = (step) => Object.keys(step).filter((key) =>
+  key !== "action" && !Object.hasOwn(ACTIONS.get(step.action).keys, key));
+
+const each = (request) => request.steps.map((step) => ACTIONS.get(step?.action));
+
+/** How to stop what the last of the steps that can be stopped does, or null. */
+export function stopOf(request) {
+  const stop = each(request).findLast((entry) => entry?.stop)?.stop;
+  const state = request.source?.state;
+  return stop !== undefined && Object.hasOwn(stop, state ?? "") ? stop[state] : null;
+}
+
+/** Whether the console itself carries out all of it. */
+export const isConsoles = (request) => request.steps.length > 0
+  && each(request).every((entry) => entry?.by === "console");

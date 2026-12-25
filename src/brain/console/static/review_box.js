@@ -203,6 +203,10 @@ const USES = new Map([
     line("is-alarm", within(make("strong"), elsewhere(credential), ...targets(review), "."))]],
 ]);
 
+/** The words for one credential of a review, by its `use`; none for a use that is not known. */
+export const credentialWords = (each, review) =>
+  (isReview(review) && USES.get(each.use)?.(each, review)) || [];
+
 /** "Where the credentials go": one entry for each name in the settings. */
 export function credentialsPart(review) {
   const part = make("div", "stack-small");
@@ -210,8 +214,8 @@ export function credentialsPart(review) {
   if (review.credentials.length === 0) part.append(line("", "The settings name no credential."));
   const list = make("ul", "places");
   for (const each of review.credentials) {
-    const words = USES.get(each.use)?.(each, review) ?? [];
-    list.append(within(make("li", "place"), line("", "Credential: ", boxed(each.name)), ...words));
+    list.append(within(make("li", "place"), line("", "Credential: ", boxed(each.name)),
+      ...credentialWords(each, review)));
   }
   part.append(list);
   if (review.credentials_more > 0) {

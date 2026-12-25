@@ -213,7 +213,7 @@ export function openDetail(shell, id) {
     runs.update(source);
   }
 
-  shell.header.open({ back: true });
+  shell.header.open({ back: "sources" });
   shell.header.set("Source", "", "Source");
   shell.main.replaceChildren(box);
   load(view, box, 2, read, show);

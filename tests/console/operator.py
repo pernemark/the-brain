@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import time
+
 from tests.console.fake import FakeConsole, Row
-from tests.console.page import Page
+from tests.console.page import LIMIT, Page
 from tests.console.stub import Request, Stub
+
+COUNT = "GET api/requests?state=waiting&limit=1"
 
 
 class Operator:
@@ -14,12 +18,19 @@ class Operator:
         self.fake = fake
 
     def sign_in(self, token: str | None = None) -> None:
+        asked = self.stub.lines().count(COUNT)
         self.page.fill("Operator token", token or self.stub.token)
         self.page.click("Sign in", "button")
         self.page.wait(
             "!document.querySelector('.sign-in') && !document.querySelector('#app').inert"
         )
         self.settled()
+        # The page asks for the number of requests once after each sign-in. It has arrived when this
+        # returns, so it is in no list of requests that a test begins now.
+        end = time.monotonic() + LIMIT
+        while self.stub.lines().count(COUNT) == asked:
+            assert time.monotonic() < end, "the page did not ask for the number of requests"
+            time.sleep(0.005)
 
     def settled(self) -> None:
         """Wait until the view has its content."""

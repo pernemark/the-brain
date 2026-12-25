@@ -6,6 +6,10 @@ import { openDetail } from "./detail_view.js";
 import { make, within } from "./dom.js";
 import { openForm } from "./form_view.js";
 import { PageHeader } from "./page_header.js";
+import { numberOf } from "./request_shape.js";
+import { openRequest } from "./request_view.js";
+import { RequestsCount } from "./requests_count.js";
+import { openRequests } from "./requests_view.js";
 import { signInCard } from "./sign_in.js";
 import { openSources } from "./sources_view.js";
 import { clearToasts } from "./toasts.js";
@@ -13,7 +17,8 @@ import { clearToasts } from "./toasts.js";
 const REFRESH = 30_000;
 const app = document.getElementById("app");
 const main = document.getElementById("main");
-const header = new PageHeader(document.getElementById("band"), leave);
+const count = new RequestsCount(() => { if (isRequests(shown)) route(); });
+const header = new PageHeader(document.getElementById("band"), count.entry, leave);
 let view = null;
 let shown = ""; // the hash of the view that is open
 let card = null; // the sign-in card, when it is shown
@@ -31,10 +36,18 @@ const shell = {
     shown = hash;
     window.history.replaceState(null, "", hash);
   },
+  /** This deployment has no requests: an address of theirs shows the sources. */
+  noRequests: () => count.absent(),
 };
+
+const isRequests = (hash) => /^#\/requests(\/|$)/.test(hash);
 
 function viewOf(hash) {
   if (hash === "#/add") return openForm(shell, null);
+  if (isRequests(hash) && !count.none) {
+    const number = numberOf(hash.slice("#/requests/".length));
+    return number === null ? openRequests(shell) : openRequest(shell, number);
+  }
   const [start, area, id, action, ...more] = hash.split("/");
   if (start === "#" && area === "sources" && validId(id) && more.length === 0) {
     if (action === undefined) return openDetail(shell, id);
@@ -58,7 +71,7 @@ function askToSignIn() {
   header.open({ signedIn: false });
   header.set("The Brain", "Operator console", "Sign in");
   card = signInCard("The token is kept in memory only. Reloading the page asks for it again.",
-    () => { card = null; route(); });
+    () => { card = null; route(); count.start(); });
   main.replaceChildren(card.element);
   card.input.focus();
 }
@@ -66,6 +79,7 @@ function askToSignIn() {
 /** "Sign out": end the session, then take everything it loaded out of the page. */
 function leave() {
   signOut();
+  count.end();
   view?.close();
   view = null;
   shown = "";
@@ -78,6 +92,7 @@ function leave() {
 /** The server ended the session: ask again over the view, which keeps its text and stays inert. */
 function expired() {
   view?.expire();
+  count.unknown();
   clearToasts();
   if (modal !== null) return;
   const before = document.activeElement;
@@ -92,6 +107,7 @@ function expired() {
     dialog.remove();
     if (shown !== window.location.hash) route();
     else if (before?.isConnected) before.focus();
+    count.start();
   });
   modal = dialog;
   dialog.addEventListener("cancel", (event) => event.preventDefault());
@@ -103,9 +119,9 @@ function expired() {
 }
 
 function tick() {
-  if (document.hidden || currentSession() === null || view === null || view.refresh === null) return;
-  if (busy() || dialogOpen() || view.blocked()) return;
-  view.refresh();
+  if (document.hidden || currentSession() === null || view === null) return;
+  if (view.refresh !== null && !busy() && !dialogOpen() && !view.blocked()) view.refresh();
+  count.ask();
 }
 
 whenExpired(expired);
