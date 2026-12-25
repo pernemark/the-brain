@@ -51,6 +51,7 @@ WITHOUT_OBJECT = {
     "samba": "a stand-in of a source",
     "zoekt-index": "a tool for a developer",
     "operator-identity": "a person runs it in the operator pod",
+    "operator-mcp-identity": "a person runs it in the operator pod: a job would make it unasked",
     "source-credentials-init": "the init container of the console makes the directory",
     "git-mirrors-init": "the volume's group (fsGroup) gives the write right",
     "spool-init": "it needs root; the init container of each pod makes the directory",

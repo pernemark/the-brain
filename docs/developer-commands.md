@@ -1298,7 +1298,9 @@ uv run python -m brain.operations.operator_identity enable operator
 
 The console's process ("Operator console" above) serves a second MCP server at `POST /mcp` on the operator listener, for a client that
 helps an operator. It is not the server of "MCP server": that one reads content for callers, this one shows the platform's sources and
-numbers. For now its tools only read.
+numbers. For now its tools only read. **It is off until a person gives it a token and makes its identity.** In the Compose stack: "On, off
+and a new token in the Compose stack" below. In a cluster: [deploy/README.md](../deploy/README.md), "The operator MCP server". For a
+process that you start yourself:
 
 ```bash
 export BRAIN_OPERATOR_IDENTITIES='["operator", "operator-mcp"]'                     # the second name is this server's
@@ -1334,14 +1336,22 @@ uv run python -m brain.worker.console                                           
   `operator_unreadable`: the file `operator_token` is there and cannot be read, so the two cannot be compared.
 - Everything else about the file is as in "Operator token": 32 to 4096 characters, read on every request, one warning for each state. Without
   the file the console works and `/mcp` is `401`.
-- **Refusals.** `401`: no token, a wrong one, no usable file. `403`: `operator-mcp` is not in `BRAIN_OPERATOR_IDENTITIES`, or any `Origin` header
+- **Refusals.** `401`: no token, a wrong one, no usable file (none, empty, too short, the same as the console's), or, where the file is mounted
+  alone, one that was replaced without a restart. **Under a flood of requests also the right token**, because the file could not be read within
+  4 seconds (`reason` `slow` in the log): try again. `403`: `operator-mcp` is not in `BRAIN_OPERATOR_IDENTITIES`, or any `Origin` header
   is sent (no browser is a client); at a tool call also when the identity does not exist or is disabled. `404`: the process is
-  `python -m brain.operations`, which has no such endpoint. `405`: another method than `POST`. `413`: a body over 320 KiB. `503`: the body did
+  `python -m brain.operations`, which has no such endpoint, or a proxy before it that does not pass `/mcp` on. `405`: another method than `POST`. `413`: a body over 320 KiB. `503`: the body did
   not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`, or 16 requests with the token are under way (from before the body to the end of the answer).
 - **Errors of a tool:** `unknown_tool`, `invalid` with the name of the argument, the console API's own `not_found`, `rate_limited <seconds>` and
   `unavailable`. The limits are 120 calls a minute and 4 at once for all clients together. None of the limits counts the console's page or its API, so a person can
   switch a source off while a client uses all of its own. The page also needs database connections: four calls can each hold one until
   `BRAIN_OPERATOR_TIMEOUT_SECONDS`, so keep `BRAIN_DATABASE_POOL_MAX` over 4 (default 10).
+- **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
+  console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
+  page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the
+  console and the operator MCP server").
+- In the older protocol version (`2025-11-25`) a call whose client has gone ends at its time limit, not at once.
+- **No name is checked.** The server does not look at the `Host` header; the token protects it. A proxy is the place to refuse a name.
 - **Locking the client out:** `uv run python -m brain.operations.operator_identity disable operator-mcp` refuses every tool call from the next
   one on; emptying the file refuses everything. The console's identity is another one.
 - **Logs.** One record for each call, `tool call`, with the tool, the outcome and `channel` `mcp`; no argument, name or setting. A refused token or
@@ -1350,7 +1360,72 @@ uv run python -m brain.worker.console                                           
   without a line, or a line for one that is gone, fails `tests/operations/test_operator_parity.py`. The line names the tool that does it or the
   item that will bring it; the reasons why something is not done over MCP are a closed list (`docs/work/M13-plan.md`).
 
+### On, off and a new token in the Compose stack (M13-23)
+
+`up` starts the stack with this server off: `secrets/operator_mcp_token` is there and empty, and the identity `operator-mcp` does not exist.
+`up`, `make-dev-secrets.sh` and an upgrade leave it so, and never touch a token or an identity that you made. The stack has to be up for the
+commands of the identity; on one that is not, they end with an error and change nothing.
+
+1. **On.** Write a token of its own into the file, never the console's, and make the identity. Neither needs a restart:
+
+   ```bash
+   openssl rand -hex 32 >secrets/operator_mcp_token
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity show operator-mcp
+   ```
+
+   The last line has to say `state: enabled`, `principals: 0`, `sources: 0` and `listed: true`.
+2. **The client.** Its address is `http://127.0.0.1:8081/mcp` and its one header `Authorization: Bearer <the content of secrets/operator_mcp_token>`,
+   as in "Connecting" above. Keep the token in a file that only the client's user can read, or in the client's own store for secrets: not on a
+   command line, where every process of the machine sees it, and not in a file that is shared or committed. The first call is `list_sources`.
+3. **When it is refused.** `401`: the token, "Refusals" above has each reason. `403`: the identity (`show` above), or the client sends an
+   `Origin` header. `404`: another process answers there.
+4. **A new token.** Write it in place, then give it to the client. The one before it is refused at once:
+
+   ```bash
+   openssl rand -hex 32 >secrets/operator_mcp_token
+   ```
+
+   Compose mounts the file itself. After an editor, `mv`, `rm` with `make-dev-secrets.sh`, or anything else that puts another file in its place,
+   the console keeps the old file, and **the old token works, whatever the new file says and also after an `up`,** until a restart, which ends the page's connections and every call under way, a connection test included:
+
+   ```bash
+   docker compose restart console
+   ```
+
+   When both files held the same token, replace both ("Rotate the token" under "Dev stack" for the console's).
+5. **Off, at once,** from the client's next call on:
+
+   ```bash
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity disable operator-mcp
+   ```
+
+   For good: empty the file as well, in place. Everything is `401` then, `initialize` too:
+
+   ```bash
+   truncate -s 0 secrets/operator_mcp_token
+   ```
+
+   **Only if the console still has this file.** When it was replaced or deleted at any time since the console started, or you do not know, the
+   old token still works after this: also run the restart under 4.
+
+   The console and its token go on working in each case. An identity that was disabled stays so, also after an `up`, and the first command under
+   "On" refuses it with exit 3: somebody locked it out. The way back is a command of its own. **If the token
+   leaked, write a new one first,** as under 4: `enable` lets in whoever has the one in the file.
+
+   ```bash
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity enable operator-mcp
+   ```
+
+   **A lock-out lasts as long as the database volume,** as for the console ("Dev stack"): after `down -v` the token is still in the file, and the
+   one-shot makes an enabled identity again. If the token leaked, replace it first.
+6. **What the client sees** goes to the provider of its model: "What leaves" and "Secrets" above.
+
+`scripts/dev/smoke-operator-mcp.sh` runs these commands on the running stack, with synthetic data, and leaves the server off as it was. It
+refuses, and changes nothing, when somebody has switched it on.
+
 Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp.py` needs PostgreSQL.
+`uv run pytest tests/operations/test_manifests_operator_mcp.py` needs nothing; it holds the commands above to those of the script.
 
 ## Console API (M13-5, M13-6)
 
@@ -1819,7 +1894,8 @@ docker compose down -v                           # stop and delete the stack's d
 
 - `make-dev-secrets.sh` creates `secrets/postgres_password`, `s3_access_key`, `s3_secret_key`, `s3_config.json` and
   `smb_password` (the one login account of the Samba stand-in; 32 random alphanumeric characters; mode 0600, directory 0700), `operator_token`
-  (what signs you in to the console; the same form and mode) and the four `opensearch_*` files (mode 0444; see "The search index" below), and keeps any file that already exists. Delete a file to rotate it. It prints nothing
+  (what signs you in to the console; the same form and mode), `operator_mcp_token` (mode 0600 and **empty**: the operator MCP server is off until
+  you write a token into it, "Operator MCP server"; the script never writes into it, and says in one line whether it has content; do not rotate this one by deleting it) and the four `opensearch_*` files (mode 0444; see "The search index" below), and keeps any file that already exists. Delete a file to rotate it. It prints nothing
   secret. Compose mounts these as `secrets:` files under `/run/secrets` (`brain` sees `postgres_password` as
   `database_password`). It never writes through a symlink: if `secrets/` or one of these files is a symlink (or not a
   regular file) it exits non-zero naming the path, before writing anything, and leaves the link alone; new files are written
@@ -1839,7 +1915,8 @@ docker compose down -v                           # stop and delete the stack's d
 - **The console in the stack** (M13-8). `console` is `python -m brain.worker.console` ("Operator console" above) from the same image,
   user and hardening as `worker`, published on `127.0.0.1:8081` only. Inside the stack it listens on every interface, so the other
   containers reach it too, and need the token. **In a checkout from before M13-8, run `scripts/dev/make-dev-secrets.sh` again** before the
-  next `up`: it adds `secrets/operator_token` and keeps the others. Without that file `up` fails with "bind source path does not exist".
+  next `up`: it adds `secrets/operator_token` and keeps the others. Without that file `up` fails with "bind source path does not exist". The same
+  holds for a checkout from before M13-23 and `secrets/operator_mcp_token`, which it makes empty.
   - **Two one-shots.** `operator-identity` runs `operator_identity add operator`, so a fresh stack has its operator. It exits 3, and the console does
     not start, when the enabled identity holds principals or sources. An identity that is disabled counts as disabled, whatever it holds: the
     console starts and answers 403. `source-credentials-init` gives the volume below to `${BRAIN_UID}:0` with
@@ -1879,7 +1956,10 @@ docker compose down -v                           # stop and delete the stack's d
     `BRAIN_SOURCE_SECRETS_DIR`, `BRAIN_LOCAL_ROOTS`, `BRAIN_EMBEDDINGS_CREDENTIAL_REF`, `BRAIN_MAX_ITEM_BYTES`, every `BRAIN_GIT_*` and every `BRAIN_FETCH_*`,
     and the SMB library's `LM_COMPAT_LEVEL`, `NTLM_ALLOW_WEAK_KEYS` and `PYSPNEGO_LOG_CFG`.
     `check-compose-services.sh` fails otherwise.
-  - `scripts/dev/smoke-console.sh` checks all of this on the running stack. It makes a new operator token and restarts services.
+  - **The operator MCP server** is `/mcp` of the same address, off until you switch it on ("Operator MCP server"). `operator-mcp-identity`, in the
+    profile `operator-mcp`, makes its identity when you run it; `up` never does.
+  - `scripts/dev/smoke-console.sh` checks all of this on the running stack. It makes a new operator token and restarts services. It runs
+    `smoke-operator-mcp.sh` too, so it refuses, before it changes anything, when you have switched the operator MCP server on.
 - **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker` and `console` (M13-8: a connection test of a GitHub source uses the mirrors and their locks) only, at `/data/git-mirrors`, and
   `BRAIN_GIT_MIRROR_DIR=/data/git-mirrors` points the mirror store there (the GitHub connector and the code index job use it). The
   one-shot `git-mirrors-init` (the worker's image, root with only `CHOWN` and `FOWNER`) gives the mount point to
@@ -1981,6 +2061,7 @@ scripts/dev/check-build-context.sh                                       # the b
 scripts/dev/smoke-zoekt-indexer.sh                                       # the running stack: a synthetic request indexed, found, removed
 scripts/dev/smoke-git-mirrors.sh                                         # the running stack: the mirror volume, a synthetic sync, the init's refusals
 scripts/dev/smoke-console.sh                                             # the running stack: the console, its volume and mounts, lock-out, rotation, stops, leaks
+scripts/dev/smoke-operator-mcp.sh                                        # the running stack: the operator MCP server off, on and off again (smoke-console.sh runs it)
 scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
 scripts/dev/smoke-console-browser.sh                                     # the running stack in Chrome: a source added, synced and removed in the console (below)
 ```
@@ -2024,13 +2105,13 @@ HTTP request) and `ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963` 
 tags, this tag is one build's timestamp and commit and does not move). Docker Hub is anonymous and rate-limited per address: a `429` on a pull means wait, not that the image is gone.
 
 **Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 512 MiB (and so has `mcp`, profile `mcp`, which is not in the sum below), `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
-`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 1536 MiB (it parses Office files in a child process that may use up to 768 MiB; the other 768 MiB covers one answer being decoded at a time, as with the default `BRAIN_WORKER_CONCURRENCY` of 1, so raise the limit with it, M07-5), `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 8064 MiB (the one-shots: `s3-init` 128 MiB, `migrate` and `operator-identity` 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
+`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 1536 MiB (it parses Office files in a child process that may use up to 768 MiB; the other 768 MiB covers one answer being decoded at a time, as with the default `BRAIN_WORKER_CONCURRENCY` of 1, so raise the limit with it, M07-5), `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 8064 MiB (the one-shots: `s3-init` 128 MiB, `migrate`, `operator-identity` and `operator-mcp-identity`, which only a person starts, 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
 `docker stats --no-stream` after a run shows the peak against each limit. `check-compose-services.sh` (needs `jq`; `test-check-compose-services.sh` runs it on synthetic JSON without Docker) fails, naming the service and the rule
 and never a value, when any service has an image without an exact version tag or digest (`latest`, `main`, `3` and `3.2` are floating; `postgres`, `chrislusf/seaweedfs` and `quay.io/samba.org/samba-server` are exact at two numbers,
 listed in the script), a published port not on `127.0.0.1`, `privileged`, `volumes_from`, `devices`, a `host`, `service:` or `container:` value of `pid`, `ipc`, `network_mode`, `userns_mode`, `uts` or `cgroup`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under
 `/run/secrets` is allowed, and `BRAIN_SOURCE_SECRETS_DIR` with exactly `/data/source-credentials`), a `-full` image tag (Tika's OCR and GIS extras), a capability added outside the list in the script (only `samba` adds `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`, and `git-mirrors-init` and `source-credentials-init` add `CHOWN` and `FOWNER`), or, for the
 hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileges`, or a writable root file system (the services that are read-only in `compose.yaml`); or when a long-running service (not `restart: "no"`, not profile-only) has no healthcheck or no memory or CPU limit.
-It also holds **allowlists** (M08-10 decision 6, M08-17 decision 5), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`; `init` and `stop_grace_period` only on `console`, which must have exactly `true` and `15s`. The settings a connection test shares with the worker must be equal in `worker` and `console` ("The console in the stack"). A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). Each service's secrets must be exactly its row of the secrets table (source and target; no `mode`, `uid` or `gid`), so the server key of `opensearch` and the operator token of `console` cannot reach another service. The mount table, the key sets and the secrets table name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every top-level secret is in the table of secret files and exactly `{name: <project>_<key>, file: secrets/<its file>}`. **A new service, mount, secret or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
+It also holds **allowlists** (M08-10 decision 6, M08-17 decision 5), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`; `init` and `stop_grace_period` only on `console`, which must have exactly `true` and `15s`. The settings a connection test shares with the worker must be equal in `worker` and `console` ("The console in the stack"). A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). Each service's secrets must be exactly its row of the secrets table (source and target; no `mode`, `uid` or `gid`), so the server key of `opensearch` and the two operator tokens of `console` cannot reach another service. `operator-mcp-identity` must be in the profile `operator-mcp` alone, and no service may wait for it: only a person starts it. The mount table, the key sets and the secrets table name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every top-level secret is in the table of secret files and exactly `{name: <project>_<key>, file: secrets/<its file>}`. **A new service, mount, secret or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
 
 **Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika`, `zoekt`, `zoekt-indexer` and `opensearch-secure` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
 fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600), the Zoekt index directory and the indexer's spool (mode 0700), and prints the `BRAIN_TEST_*` variables below. `zoekt` and
