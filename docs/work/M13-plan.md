@@ -288,6 +288,8 @@ It refuses every call until the owner has chosen how callers sign in ("Caller au
 
 Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not commands. No tool changes them.
 
+**One limit of two tools:** `retire_collection` and `reinstate_collection` need a source whose settings can be read. For one whose settings cannot, the command does it (`python -m brain.operations.retire`; `docs/work/M12-5.md`).
+
 **The test that keeps this true** (M13-15): it finds every module under `src/brain` that can be run, every subcommand and option of it, every route of the operator app and of the read API, and every action behind the console's catch-all routes, and looks each up in the table of the code (`operator_tools_policy.py`): a tool, one of the exceptions 1 to 5, or "no action". Something that is in neither the table nor served, or in the table and not served, is red. Until M13-24 a line may say `planned` with its item; M13-24 takes that word out of the code.
 
 ## Which process does what, with which rights
@@ -398,6 +400,15 @@ Measured on 2026-12-24 with answers of the largest size built in memory, encoded
 **For every item of M13 that brings tests** (added 2026-12-25; M13-28, M13-17, M13-29 and M13-18 come first): the shard `oper` will have less than a minute left once M13-20 and M07-13 have merged. Such an item moves a whole test file to a shard that names its files.
 
 **A restored queue, for the work files of M13-22 and M13-25** (added 2026-12-25, from the Security review of PR #688): a backup can hold a request that a person confirmed and that was not carried out yet. Within its 24 hours it runs when its performer starts, against a database and a bucket that are no longer those the person looked at. `purge`, `repair_content_store` with its `--allow` options and `remove` cannot be taken back. Each of the two work files decides how a restored queue is emptied before its performer starts, with a test, and what the guides say.
+
+**Two answers for the work file of M13-25** (added 2026-12-25, from the reviews of PR #693):
+
+- An `edit` that is asked for about a source that is `unconfirmed` is `invalid` over both channels: over MCP such an edit is made directly, and the console makes its own directly too.
+- **`retire` and `reinstate` need a source whose settings can be read,** since a request about a source carries its digest. The command does both for a source whose settings cannot be read (`docs/work/M12-5.md`). That difference stays: over MCP it is a limit, the refusal says to use the command, and the parity table and "The exceptions" name it. Only `remove` is asked for without a digest.
+
+**For the tests of M13-21, M13-22 and M13-25:** rows of `operator_requests` that a test puts in by hand fit the checks of the table (`docs/work/M13-29.md`, amendment 3, point 6), and a stored request of an unknown shape ends as `failed` with `invalid` at the worker and the runner too, without stopping them.
+
+**The search path of two trigger functions, for the work file of M13-24** (added 2026-12-25, from the Agent review of PR #693): the functions of migration 0029 have `SET search_path = pg_catalog`. PostgreSQL still looks types up in `pg_temp` first when the path does not name it. So whoever may change `steps`, which is the table's owner and by this plan no role ever, could get round the check that they do not change. The cure is `pg_catalog, pg_temp` for both, in a migration, with one test that has a type of its own in `pg_temp`. No planned item has a migration: the first item of M13 that gets one takes this in, else M13-24 does, as a small change of its own.
 
 ## Items
 
