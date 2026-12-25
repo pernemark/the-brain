@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Callable
 from uuid import UUID
 
 import pytest
@@ -146,18 +145,10 @@ def in_full(escaped: str) -> str | None:
     return items.archive_name(path)
 
 
-def outcome(name_of: Callable[[str], str | None], escaped: str) -> str | type[Exception] | None:
-    """The name, or the error: a character beyond U+00FF is one, and no job writes it."""
-    try:
-        return name_of(escaped)
-    except UnicodeEncodeError as error:
-        return type(error)
-
-
 def the_same(escaped: str) -> bool:
     """Checks one text; whether it is its own name."""
-    name = outcome(in_full, escaped)
-    assert outcome(items.name_of, escaped) == name, ascii(escaped)
+    name = in_full(escaped)
+    assert items.name_of(escaped) == name, ascii(escaped)
     assert (items._PLAIN.fullmatch(escaped) is not None) == (name == escaped), ascii(escaped)
     return name == escaped
 
@@ -167,7 +158,23 @@ def test_the_pattern_takes_what_is_its_own_name_and_nothing_else(seed: int) -> N
     chance = random.Random(seed)
     plain = ["a", "Z", "0", "9", "_", "~", "-", ".", ".", ".", "..", "/", "/", "a/"]
     odd = ["%2E", "%2E%2E", "%20", "%25", "%2F", "%00", "%C3%A5", "%FF"]
-    odd += ["%", "%2", "%2e", "%zz", "%41", "\n", "\r", "\x00", " ", "å", "日", "\u0660", "\\", ":"]
+    odd += [
+        "%",
+        "%2",
+        "%2e",
+        "%zz",
+        "%41",
+        "\n",
+        "\r",
+        "\x00",
+        " ",
+        "å",
+        "日",
+        "\u0660",
+        "\\",
+        ":",
+        "\ud800",
+    ]
     counted = {True: 0, False: 0}
     for number in range(20_000):
         texts = plain if number % 2 else plain + odd
@@ -210,6 +217,9 @@ def test_the_pattern_takes_what_is_its_own_name_and_nothing_else(seed: int) -> N
         ("a\nb", None),
         ("a b", None),
         ("å", None),
+        ("日", None),
+        ("a%20\u0660", None),
+        ("a/\ud800", None),
     ],
 )
 def test_names_of_escaped_paths(escaped: str, name: str | None) -> None:
@@ -221,7 +231,7 @@ def test_long_paths_that_nearly_fit() -> None:
     """Longer than any key of the manifest: nothing of the pattern is tried twice."""
     for part in ("a/", "...a/", "a" * 50 + "/", "." * 50 + "a/", "a", "."):
         text = part * (20_000 // len(part))
-        for end in ("", "b", "/", ".", "/..", "%", "%2E%2E%2E", "\n", "å"):
+        for end in ("", "b", "/", ".", "/..", "%", "%2E%2E%2E", "\n", "å", "日"):
             the_same(text + end)
 
 

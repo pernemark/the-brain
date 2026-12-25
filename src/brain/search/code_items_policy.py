@@ -83,7 +83,7 @@ def escape(path: bytes) -> str:
 
 
 def _unescape(text: str) -> bytes | None:
-    if _BARE_PERCENT.search(text) is not None:
+    if not text.isascii() or _BARE_PERCENT.search(text) is not None:
         return None
     return _ESCAPED.sub(lambda found: chr(int(found[1], 16)), text).encode("latin-1")
 

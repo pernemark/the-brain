@@ -32,6 +32,7 @@ CASES = {
     "a segment of many dots": "a/...../b",
     "a slash at the end": "a/",
     "a line end": "a\n",
+    "a character that no escaped path has": "日.txt",
 }
 
 
