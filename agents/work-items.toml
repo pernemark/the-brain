@@ -2300,6 +2300,15 @@ depends = ["M12-83"]
 shared = [".github/workflows/ci.yml"]
 title = "ci: the images are downloaded first, with a bounded number of tries"
 
+# Rule (c), as M12-77: what an address of a crawled page can cost. From the Security review of PR #718.
+[[item]]
+key = "M12-90"
+issue = 720
+lane = "connector/web"
+depends = ["M12-77", "M13-28"]
+security_critical = true
+title = "fix(connector/web): a long host name in a link does not hold up the worker"
+
 # Rule (b): when and where a source's credentials are read.
 [[item]]
 key = "M12-66"
