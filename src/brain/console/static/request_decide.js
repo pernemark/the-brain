@@ -45,7 +45,7 @@ const LONGEST = "Credential 1 of 2 is stored. Credential 2 of 2: "
   + `${ENTRY_OFF.store} ${TRY_AGAIN}`;
 
 /** What to say of an act that did not succeed, and what the next reading does. */
-function outcome(kind, { status, code }) {
+function outcome(kind, { status, code, unsure }) {
   const store = kind === "store";
   // No answer, one that cannot be read, or an error, whatever its code: it may have been done. A 503
   // of a write can come after its commit too.
@@ -59,7 +59,7 @@ function outcome(kind, { status, code }) {
   let found = REFUSED.get(code) ?? { text: "The server refused the request." };
   if (status === 403) found = { text: NOT_OPERATOR };
   if (store && code === "not_found") found = { text: "There is no such source." };
-  const text = store || found.ends ? `${found.text} ${ENDS[kind].refused}` : found.text;
+  const text = store || found.ends ? `${found.text} ${ENDS[kind][unsure ? "unknown" : "refused"]}` : found.text;
   return { text, all: found.all, own: found.own || store };
 }
 
@@ -205,6 +205,7 @@ export function decisionPart(number, view, { read, leave }) {
     /** `next` is on the screen from now on. With `same` it differs in what is stored alone. The
      *  focus goes to `target` when what had it is gone and no act of the person did that. */
     take(next, same, target) {
+      const { fields } = offerOf(next, { ...known, outdated: false, typed: false });
       const acted = after?.acted === true;
       const had = hasFocus();
       closeDialog();
@@ -212,7 +213,6 @@ export function decisionPart(number, view, { read, leave }) {
       known.outdated = false;
       known.waits = false;
       const cleared = !same && credentials.clear();
-      const { fields } = offerOf(request, { ...known, typed: false });
       credentials.take(request, fields, same);
       element.hidden = false;
       draw(true);

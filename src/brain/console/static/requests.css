@@ -31,6 +31,7 @@
 .request-fields .secret { max-width: 760px; }
 .request-fields .actions > .hint { flex: 1 1 320px; }
 .label-line.is-numbered { justify-content: flex-start; }
+.label-line.is-numbered label { flex: none; }
 .label-line.is-numbered .entered { margin-left: auto; min-width: 5em; text-align: right; }
 .label-line.is-numbered .entered::before { content: "\200b"; } /* its line is there without a text too */
 .decide-actions { align-items: start; }

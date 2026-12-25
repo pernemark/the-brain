@@ -118,6 +118,8 @@ def test_the_name_of_a_credential_draws_nothing_outside_its_box(
     person.shows(42)
     page.js("document.activeElement.blur()")
     assert page.js(INSIDE, BOX)
+    one_line = "(e => [e.getClientRects().length, e.offsetHeight < 30])(document.querySelector($0))"
+    assert page.js(one_line, ".request-fields label") == [1, True]
     monkeypatch.setattr(pictures, "BOX", BOX)
     ink = ", ".join(f"{at} 0 currentColor" for at in ("0 -26px", "0 26px", "-40px 0", "40px 0"))
     style = "void (document.querySelector($0).style.cssText = $1)"

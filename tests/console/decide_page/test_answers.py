@@ -504,6 +504,43 @@ def ask_two(fake: RequestConsole) -> Asked:
     return fake.ask(steps=steps("key", "token"))
 
 
+@pytest.mark.parametrize("answer", [LOST, Answer(503, {})], ids=["lost", "503"])
+def test_no_answer_to_a_second_value(
+    answer: Answer, person: Decider, page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    """This view stored the first one. Which of the two is there now nobody knows, also when the
+    time since when one is stored has not moved."""
+    person.shows(fake.ask())
+    person.type("the first")
+    person.store()
+    person.says("The credential is stored.")
+    assert "Stored just now" in page.text(".request-fields")
+    person.pass_()
+    person.type("the second")
+    stub.once("PUT", ".*", answer)
+    person.store()
+    person.says(WAITS if answer is LOST else ERROR_WAITS)
+    text = page.text(".content") + page.text(".request-fields")
+    assert "Stored just now" not in text
+    assert text.count("Stored earlier. Nobody has approved it for these settings") == 2
+
+
+@pytest.mark.parametrize("width", [1280, 768, 360])
+def test_the_place_of_the_longest_words(
+    width: int, person: Decider, page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    page.size(width, 900)
+    person.shows(ask_two(fake))
+    height = "document.querySelector('.decide .notice').offsetHeight"
+    before = page.js(height)
+    stub.once("PUT", ".*/token", refusal(409, "credential_entry_off", SERVERS))
+    person.type("one", 1, 2)
+    person.type("two", 2, 2)
+    person.store()
+    person.says(f"Credential 1 of 2 is stored. Credential 2 of 2: {NO_ENTRY_STORE}")
+    assert page.js(height) == before
+
+
 def test_the_second_of_two_is_refused(
     person: Decider, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:

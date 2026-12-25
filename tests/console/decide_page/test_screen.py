@@ -28,7 +28,6 @@ from tests.console.request_page.reader import NOTICE, SHOW_NOW
 from tests.console.stub import Answer, Request, Stub, refusal
 
 ONE = "api/requests/42"
-CHANGED_STORE = "This request or its source has changed. This value was not stored."
 CHANGED_CONFIRM = "This request or its source has changed. Nothing was confirmed."
 OTHER = "The state of this request has changed."
 ALL = {"reject": "on", "confirm": "on", "fields": "on", "why": None}
@@ -100,7 +99,7 @@ def test_a_value_that_was_stored_for_something_else(
     stub.once("PUT", ".*", other)
     person.type("s3cret")
     person.store()
-    person.says(CHANGED_STORE)
+    person.says("This request or its source has changed. The value may have been stored.")
     assert "Stored just now" not in page.visible_text()
     assert "it is not known for which address it was entered" in page.text(".request-fields")
     assert person.verbs() == ["PUT credentials/token"]
@@ -384,23 +383,28 @@ def test_the_two_buttons_keep_their_places(
 # --- an answer that cannot be drawn ---------------------------------------------------------------
 
 
-def too_deep(asked: Asked, fake: RequestConsole) -> Answer:
-    """No server of today gives it: settings nested so deep that writing them out fails, while
-    everything that the decision hangs on is as it should be."""
+def undrawable(what: str, asked: Asked, fake: RequestConsole) -> Answer:
+    """No server of today gives it: one part cannot be drawn, while everything that the decision
+    hangs on is as it should be."""
     whole = snapshot(asked, fake)
-    whole.body["request"]["source_detail"]["settings"]["deep"] = "@"
+    detail = whole.body["request"]["source_detail"]
+    if what == "a host that is no text":
+        detail["review"]["addresses"][0]["host"] = {"toString": 1, "valueOf": 1}
+        return whole
+    detail["settings"]["deep"] = "@"  # so deep that it cannot be written out again
     depth = 20_000
     return Answer(200, json.dumps(whole.body).replace('"@"', "[" * depth + "]" * depth).encode())
 
 
+@pytest.mark.parametrize("what", ["too deep", "a host that is no text"])
 @pytest.mark.parametrize("way", ["first", "show now", "after an act"])
 def test_what_cannot_be_drawn_cannot_be_decided(
-    way: str, person: Decider, page: Page, stub: Stub, fake: RequestConsole
+    way: str, what: str, person: Decider, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:
     page.expect_errors = True
     asked = ready(fake)
     if way == "first":
-        stub.once("GET", ONE, too_deep(asked, fake))
+        stub.once("GET", ONE, undrawable(what, asked, fake))
         person.go(f"#/requests/{asked.number}")
         page.wait("document.querySelector('.load-failure')")
     else:
@@ -408,7 +412,7 @@ def test_what_cannot_be_drawn_cannot_be_decided(
         asked.asked_at = "2026-12-22T14:00:01Z"
         if way == "show now":
             person.refresh()
-        stub.once("GET", ONE, too_deep(asked, fake))
+        stub.once("GET", ONE, undrawable(what, asked, fake))
         if way == "show now":
             page.click(SHOW_NOW, "button")
             page.wait("!document.querySelector('.notice [aria-busy=true]')")

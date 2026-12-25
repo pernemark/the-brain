@@ -156,7 +156,8 @@ export function requestCredentials(typed, store) {
         try {
           const { source } = await sent;
           if (source.id !== id || source.settings_digest !== shown) {
-            throw new Failure("", { status: 409, code: "changed" });
+            // It counts as `changed`, but it was an answer to say that something was stored.
+            throw Object.assign(new Failure("", { status: 409, code: "changed" }), { unsure: true });
           }
         } catch (error) {
           if (count > 1) error.before = `${told(done, count)}Credential ${place + 1} of ${count}: `;
