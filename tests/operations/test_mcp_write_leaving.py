@@ -191,17 +191,24 @@ async def place_is_taken(
             assert (await both.call(tool, source=other)).text == "rate_limited 1"
 
 
-@pytest.mark.parametrize("known", [True, False], ids=["refused", "left"])
+@pytest.mark.parametrize("outcome", ["refused", "left", "unavailable"])
 async def test_the_place_of_an_added_source(
-    bench: Bench, known: bool, monkeypatch: pytest.MonkeyPatch
+    bench: Bench, outcome: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One that was refused gives it back; of one whose client has left nobody knows."""
+    """One that was refused gives it back; of one whose client has left, or that failed at its
+    commit, nobody knows."""
     monkeypatch.setattr(mcp_limits, "ADDED_AN_HOUR", 1)
     async with doors(bench, limits=True, operator_timeout_seconds=60) as both:
         wanted = bench.definition("more", {})
-        if known:
+        if outcome == "refused":
             assert await both.refused("add_source", **{**wanted, "schedule": "x"}) == "invalid"
             assert not (await both.call("add_source", **wanted)).error
+        elif outcome == "unavailable":
+            fails = _TRIGGER.replace("PERFORM pg_advisory", "PERFORM 1 / 0; PERFORM pg_advisory")
+            await bench.conn.execute(fails.encode())
+            assert (await both.call("add_source", **wanted)).text == "unavailable"
+            assert await bench.rows(_SOURCES) == []
+            await bench.conn.execute("DROP FUNCTION at_the_commit CASCADE")
         else:
             async with held(bench, at_the_commit=False, tool="add_source"):
                 leaver = Leaver(both.server, wanted, "add_source")
@@ -212,6 +219,23 @@ async def test_the_place_of_an_added_source(
         told = await both.call("add_source", **{**wanted, "name": "third"})
         assert told.text.startswith("rate_limited 3")
         assert not (await both.call("check_source", **bench.definition("third"))).error
+
+
+async def test_the_stop_goes_through_when_every_other_limit_is_used_up(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("CALLS_A_MINUTE", "WRITES_A_MINUTE", "ADDED_AN_HOUR"):
+        monkeypatch.setattr(mcp_limits, name, 1)
+    async with doors(bench, limits=True) as both:
+        source = await both.add("draft")
+        await bench.conn.execute("UPDATE sources SET enabled = true")
+        for tool in ("list_sources", "unapprove_source"):
+            arguments = {} if tool == "list_sources" else {"source": source["id"]}
+            assert (await both.call(tool, **arguments)).text.startswith("rate_limited ")
+        monkeypatch.setattr(mcp_limits, "AT_ONCE", 0)
+        for _ in range(2):
+            await both.one("disable_source", source)
+        assert await bench.rows("SELECT enabled FROM sources") == [(False,)]
 
 
 # --- statements that were lost --------------------------------------------------------------------
