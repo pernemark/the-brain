@@ -161,10 +161,11 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # of many items in one call) and M12-75 and M12-76 (rule (a): withdrawn text that a late write or a late switch
 # puts back) were added flagged the same day. M12-74, M12-78 and M12-79 are not flagged.
 # M12-77 (rule (c): what a robots.txt can cost the worker) was added flagged the same day.
+# M12-90 (rule (c), as M12-77: what an address of a crawled page can cost) was added flagged on 2026-12-25.
 # M12-84 and M12-85 (rule (a): the decisions a restored database has lost, and who may read) likewise;
 # M12-81 (rule (a): whether a deleted item that is listed again comes back) was added flagged on 2026-12-25;
-# M12-82, M12-83, M08-27 and M10-16 are not flagged. M08-28 (rule (a): how the facts of a set are read) was added flagged
-# the same day; M08-29 is not flagged.
+# M12-82, M12-83, M12-86 to M12-89, M07-14, M08-27 and M10-16 are not flagged. M08-28 (rule (a): how the
+# facts of a set are read) was added flagged the same day; M08-29 is not flagged.
 # M13-12, the page fixes split out of M13-7, handles the typed token and credential, rule (b), and
 # M13-8 mounts the operator token and the credential volume, rule (b), as M08-10.
 # M13-13 looks for the entered credential in the running stack and tries it without a token, rule (d).
@@ -183,7 +184,7 @@ SECURITY_CRITICAL_FROM_M04 = {
     "M08-10", "M08-11", "M08-16", "M08-17", "M08-18", "M08-23", "M08-24", "M08-26", "M08-28", "M09-10", "M09-11", "M09-14", "M09-15", "M09-16", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M10-14", "M10-15", "M12-1", "M12-3", "M12-6", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
     "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M12-28", "M12-36", "M12-40", "M12-43",
-    "M12-47", "M12-48", "M12-49", "M12-50", "M12-53", "M12-54", "M12-55", "M12-57", "M12-59", "M12-62", "M12-63", "M12-66", "M12-68", "M12-69", "M12-71", "M12-72", "M12-73", "M12-75", "M12-76", "M12-77", "M12-81", "M12-84", "M12-85", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
+    "M12-47", "M12-48", "M12-49", "M12-50", "M12-53", "M12-54", "M12-55", "M12-57", "M12-59", "M12-62", "M12-63", "M12-66", "M12-68", "M12-69", "M12-71", "M12-72", "M12-73", "M12-75", "M12-76", "M12-77", "M12-81", "M12-84", "M12-85", "M12-90", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
     "M13-12", "M13-13",
     "M13-15", "M13-16", "M13-17", "M13-18", "M13-19", "M13-20", "M13-21", "M13-22",
     "M13-23", "M13-24", "M13-25", "M13-26", "M13-27", "M13-28", "M13-29", "M13-30",
