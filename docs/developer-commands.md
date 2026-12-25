@@ -527,42 +527,47 @@ the error names the variable.
 `uv run pytest -s tests/connectors/files/test_cost.py` prints the requests (SMB) or system calls (local) per file and the wall
 time of a pass over 200 files, on both backends.
 
-**What a reconcile costs** (M12-52, M12-71; measured on the Samba stand-in on one shared, loaded machine; not measured on a
-real server). A reconcile reads every file in `discover`, then makes one `permissions` call for each file, on a connection of
-its own. With `D` directories from the share root to the file's own (both counted), that is about `13 D + 49` requests a file,
-12 for each directory of a group of at most 250 entries, and the listings of the directories. Before M12-71 `discover` checked
-the directories again for every file, and it was `23 D + 49`. Elapsed time follows the round trip to the server.
+**What a reconcile costs** (M12-52, M12-71, M12-73; measured on the Samba stand-in on one shared, loaded machine; not measured
+on a real server). A reconcile reads every file in `discover`, then asks for the rights of up to 250 known files that need no
+content in one call, `permissions_of`, on one connection. With `D` directories from the share root to the file's own (both
+counted), that is about 39 requests a file (30 to read it, 9 for its rights), 28 for each different directory of a group (12 and
+16), 10 for each connection and the listings of the directories. So the cost follows how many files share a directory more than
+`D`. A file that is new, changed, moved or refused is asked for alone, as before: `13 D + 9` requests and 10 for its connection.
+Before M12-73 that was every file (`13 D + 49` in all), before M12-71 it was `23 D + 49`. Elapsed time follows the round trip to
+the server.
 
-| `D` | requests a file | before M12-71 | of them `permissions` |
-|---|---|---|---|
-| 2 | 82 | 101 | 45 |
-| 5 | 123 | 171 | 84 |
-| 7 | 166 | 232 | 110 |
+| `D` | files | requests a file | before M12-73 | before M12-71 | of them for the rights | before M12-73 |
+|---|---|---|---|---|---|---|
+| 2 | 200 | 46 | 82 | 101 | 9 | 45 |
+| 5 | 200 | 50 | 123 | 171 | 11 | 84 |
+| 7 | 200 | 71 | 166 | 232 | 14 | 110 |
+| 7 | 1,000 | 46 | | | 10 | |
 
-Files a day's window (24 h, the default) covers, one reconcile after another, extrapolated from the elapsed time of 200 files
-of 9 bytes **as measured under load** (the fastest run is the better guess). Against the load the file counts are too low (a
-quiet machine covers more). Against real files they are too high: the content has to be read as well. Against a larger share
-they are too high too: before M12-71, measured under load and not again since, a series of 1,000 files covered fewer files a
-day than one of 200 at the same `D`: 18 % fewer at `D` = 2 and 42 % at `D` = 7 without delay, 8 % at `D` = 7 with 5 ms (at
-`D` = 5 the runs differed too much to say).
+The requests are counted, none is computed; the formula rounds them. Files a day's window (24 h, the default) covers, one
+reconcile after another, **computed** from the elapsed time of 200 files of 9 bytes (1,000 in the last row) **as measured under
+load**. Against the load the file counts are too low (a quiet machine covers more). Against real files they are too high: the
+content has to be read as well.
 
-| added to each answer | `D` | runs | median run | fastest run | load, 4 cores |
-|---|---|---|---|---|---|
-| nothing (same host) | 2 | 3 | 798,000 | 886,000 | 6 to 8 |
-| nothing | 5 | 3 | (563,000) | (726,000) | 18 to 20 |
-| nothing | 7 | 3 | 371,000 | 374,000 | 10 to 11 |
-| 5 ms | 2 | 1 | 145,000 (the one run) | | 9 to 11 |
-| 5 ms | 5 | 3 | 94,000 | 100,000 | 5 to 12 |
-| 5 ms | 7 | 1 | 68,000 (the one run) | | 9 to 10 |
+| added to each answer | `D` | runs | median run | fastest run | before M12-73, median | load after and before, 4 cores |
+|---|---|---|---|---|---|---|
+| nothing (same host) | 2 | 3 | (1,411,000) | (1,635,000) | 486,000 | 16 to 17, 12 to 15 |
+| nothing | 5 | 3 | (1,321,000) | (1,992,000) | 309,000 | 11, 17 to 18 |
+| nothing | 7 | 3 | 1,081,000 | 1,224,000 | 426,000 | 11 to 12, 8 to 9 |
+| 5 ms | 2 | 1 | 230,000 (the one run) | | 125,000 | 16 to 17, 12 to 13 |
+| 5 ms | 5 | 1 | 233,000 (the one run) | | 89,000 | 8 to 11, 10 to 17 |
+| 5 ms | 7 | 1 | 167,000 (the one run) | | 64,000 | 7 to 12, 9 |
+| 5 ms, 1,000 files | 7 | 1 | 242,000 (the one run) | | | 9 to 18 |
 
 In brackets: the slowest and fastest run of that series differ by more than a factor of 1.5, so its elapsed time does not
-decide. Evidence older than the window hides an item, so each reconcile, and the pause before the next, must fit in the window:
-**a share of 100,000 files does not fit in half the window at 5 ms a request** in any series measured (`D` = 2, 5 and 7).
+decide. Evidence older than the window hides an item, so each reconcile, and the pause before the next, must fit in the window.
+Computed from the runs with 5 ms, a share of 100,000 files takes 10.4 hours at `D` = 2 (19.3 before M12-73), 10.3 at 5 (26.9) and
+14.3 at 7 (37.3), or 9.9 at 7 by the run of 1,000 files, which has more files in each directory. So **it fits in half the window
+at 5 ms a request, except where the directories are deep and hold few files**.
 
-The content (one run each, 200 files of 1 MiB, `D` = 5): 124 requests a file, since the 64 MiB of a group's files end it
-earlier. Without delay the requests on the files took 42 ms a file instead of 26, with 5 ms 269 instead of 273: on the same
+The content (before M12-73; one run each, 200 files of 1 MiB, `D` = 5): 124 requests a file, since the 64 MiB of a group's
+files end it earlier. Without delay the requests on the files took 42 ms a file instead of 26, with 5 ms 269 instead of 273: on the same
 host reading costs little beside the requests. This does not cover larger files: one read asks for at most 1 MiB, so each
-further MiB is one more request beside `13 D + 49`, and more where the server allows only smaller reads. A real network adds
+further MiB is one more request, and more where the server allows only smaller reads. A real network adds
 the time to carry the bytes, which was not measured.
 
 ```bash
