@@ -16,6 +16,7 @@ from tests.core.secret_hang_support import (
     OLD,
     OLD_URL,
     Held,
+    approved,
     asker,
     asking_rig,
     loop_gaps,
@@ -82,6 +83,29 @@ async def test_a_volume_that_hangs_ends_only_the_jobs_that_need_it(
         for place in hit:
             await run(rig, "sync", ids[place])
         assert asker(rig).asked[-len(hit) :] == [("changes", OLD_URL, OLD)] * len(hit)
+
+
+async def test_a_source_with_a_name_in_each_directory_waits_once(
+    engine_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both threads are at the dead ``BRAIN_SECRETS_DIR`` within the first 5 seconds."""
+    async with asking_rig(engine_url, tmp_path) as rig:
+        source_id = await new_source(rig, "entered")
+        directory = rig.settings.source_secrets_dir
+        assert directory is not None
+        (entered,) = [path.name for path in directory.iterdir()]
+        await approved(rig, "placed", entered, source_id=source_id)
+        asker(rig).keys = ("credential_ref", "other_ref")
+        held = hold(rig, monkeypatch, None)
+        task = asyncio.create_task(run(rig, "sync", source_id))
+        try:
+            async with asyncio.timeout(4):
+                while len(held.threads) < 2:
+                    await asyncio.sleep(0.005)
+        finally:
+            held.release()
+        await task
+        assert asker(rig).asked == [("changes", OLD_URL, OLD)] * 2
 
 
 async def test_the_worker_beats_and_stops_while_a_volume_hangs(
