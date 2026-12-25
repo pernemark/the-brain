@@ -209,7 +209,10 @@ of its steps and lets the second work at that moment.
 | Index lock and lock of the source: index job, `reindex`, the purge's documents, the sweep | The requests of one bulk call. The index refuses them over newer documents, by their version | `test_a_late_index_job`, `test_a_late_reindex_or_one_that_is_second`, `test_a_late_purge_of_an_item_that_is_back`, `test_the_documents_that_a_purge_took_stay_away`, `test_a_late_sweep` |
 | The same | Documents that nobody wrote since: a chunk past the present count, of the present revision, can be found and shown until the source's next index job | Accepted, `docs/work/M12-75.md` decision 5; `test_the_next_index_job_takes_what_a_late_call_left` |
 | The same, the update of the permission fields | Older permission fields, until the item's next evidence. It can hide the item, and gives nobody access | Accepted, `docs/work/M12-75.md` decision 3; `test_a_late_refresh_changes_permission_fields_only` |
-| Index lock (exclusive), rebuild lock, create lock: rebuild until its switch, the purge of replaced indexes, a first index job | Indexes deleted, the alias | Issue #623 |
+| Index lock (exclusive), rebuild lock, create lock: rebuild until its switch, the purge of replaced indexes, a first index job | The switch, the first alias and the deletion of an index. OpenSearch refuses each once the alias has moved on, and an alias a second index to write to; what is deleted was listed under the lock | `test_a_late_clean_up_deletes_no_live_index`, `test_an_index_that_goes_live_during_a_late_clean_up_stands`, `test_a_late_first_job_makes_no_second_alias`, `test_a_late_switch_leaves_the_alias_to_the_second`, and while the next holder cleans up `test_a_late_switch_during_a_clean_up_keeps_its_index` |
+| The same, a switch that nobody refuses because no other came before it; also with the session alive, when neither the switch nor the deletion after it got an answer | Documents that an index job on the old index has removed or made fewer meanwhile are in the new one, and can be found and shown until each source's next index job, which the rebuild runs at its end when its process is there | Accepted, `docs/work/M12-76.md` decision 6 and its third amendment; `test_what_a_late_switch_leaves_goes_with_an_index_job`, `test_a_switch_and_a_deletion_without_an_answer` |
+| The same, a bulk call to an index that was deleted meanwhile | An index that OpenSearch makes for it. No alias names it and no search reads it; the next rebuild or purge deletes it | Accepted, `docs/work/M12-76.md` decision 5 |
+| The same, the first switch of all, while another rebuild cleans up | That rebuild can delete the index that it made live. There was none before, and the rebuild builds one | Accepted, `docs/work/M12-76.md`, second amendment of 2026-12-25 |
 | Rebuild lock, a rebuild in its grace | The deletes of the indexes it replaced, whose names never come back | `test_a_rebuild_in_its_grace_deletes_only_what_it_replaced` |
 | Code lock, and in its transaction the source's row (`code_manifest.hold_source`): `code_index_job`, `code_purge` | The next holder's request in the spool can go, until the next job or purge | Accepted (1), `test_a_late_removal_takes_a_request_until_the_next_job` |
 | The same | An older archive, put in place before the next holder had deleted the drafts. No search gives it, but it can stay, with text that was purged meanwhile, until the first code index job or purge run after the indexer has taken it | Issue #641. The drafts: `test_the_draft_of_an_older_archive_is_deleted`, `test_the_draft_with_purged_files_is_deleted`, `test_an_archive_put_in_place_while_the_purge_looks_goes_with_the_next` |
@@ -221,7 +224,7 @@ of its steps and lets the second work at that moment.
 
 "Accepted (n)" is point n of the amendment in `docs/work/M12-63.md`. The tests are the three files `test_lost_locks.py` in `tests/core/`, `tests/operations/` and `tests/search/`, for the console
 `tests/operations/test_console_store_under_way.py`, and for the document index `test_late_writes.py`, `test_late_leftovers.py` and
-`test_late_refresh.py` in `tests/search/`.
+`test_late_refresh.py`, and for the index as a whole `test_late_lifecycle.py`, in `tests/search/`.
 
 ## Content store
 
@@ -761,6 +764,31 @@ index for the searches in flight.
 Exit codes: `0` success (`check`: ok); `1` a failure (the error's class name on stderr), including a failed catch-up after
 the switch; `2` usage or settings; `3` another rebuild or check runs, or index jobs kept the index too long; `4` `check`
 found the index not ok.
+
+**A rebuild or purge that loses its database session (M12-76)** fails, with `AdminShutdown` or another error of the database, or with
+`IndexRejected` when another rebuild has moved the alias meanwhile; so can one that kept its session, when such a late switch arrives
+while it cleans up. It deletes no live index, and the alias stays on one. Run it again.
+
+The switch can also arrive after the rebuild that sent it has failed: when its session ended right before it, or when the rebuild got an
+answer neither to the switch nor to the deletion of its new index (`IndexUnavailable`). Until each source's next index job the new index
+then lacks what changed since the rebuild began, and text that was withdrawn meanwhile can be found in it. So after a rebuild that ended
+with an error of the database or with `IndexUnavailable`, run `rebuild` again.
+
+**An unused index on a full disk.** A purge or a rebuild deletes an unused index in a request that names the live one too. While
+OpenSearch blocks changes to the live index because its disk is nearly full (`cluster_block_exception`; from 95 % by default), it refuses
+that request: the command ends with `IndexRejected` and deletes nothing. If you can free space in another way, do that and run the command
+again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule) and none ended with
+`IndexUnavailable` in the last minutes. As the user with the role `brain_index`, with the names of the example above:
+
+```bash
+worker() { curl --fail-with-body -sS -K <(printf 'user = "%s:%s"\n' brain-worker "$(cat worker/search_password)") --cacert "$ca" "$@"; }
+worker "$node/$alias-m*/_alias?pretty"      # every index with its aliases, in one answer
+worker -X DELETE "$node/<full name>"        # never a pattern
+```
+
+Only an index that stands there with `"aliases" : { }` is unused; one with the alias is live. When none has the alias, stop, and run
+`rebuild` once there is space. Ask once more directly before you delete. OpenSearch lifts the block by itself once there is space; then
+run the purge or the rebuild again, and `check`.
 
 **Writes that come too late (M12-75).** Every write of whole documents carries a version from the sequence `search_index_writes_seq`
 in PostgreSQL, taken by the holder of the source's index lock. OpenSearch refuses a lower one, so the late request of a job that has
