@@ -18,7 +18,7 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from uuid import UUID
 
 import psycopg
@@ -96,18 +96,27 @@ class Station:
         assert isinstance(found, datetime)
         return found
 
-    def start(self, *argv: str, **env: str) -> subprocess.Popen[str]:
-        return subprocess.Popen(
+    @contextlib.contextmanager
+    def start(
+        self, *argv: str, stderr: int | IO[str] = subprocess.PIPE, **env: str
+    ) -> Iterator[subprocess.Popen[str]]:
+        """The process, killed at the end when it still runs: one that waits would wait for ever."""
+        with subprocess.Popen(
             [sys.executable, *argv],
             cwd=REPO,
             env={**self.env, **env},
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=stderr,
             text=True,
-        )
+        ) as process:
+            try:
+                yield process
+            finally:
+                if process.poll() is None:
+                    process.kill()
 
     def run(self, *argv: str, **env: str) -> subprocess.CompletedProcess[str]:
-        with self.start(*argv, **env) as process:
+        with self.start(*argv, stderr=subprocess.PIPE, **env) as process:
             out, err = process.communicate(timeout=2 * LIMIT)
         assert self.roles.password not in out + err
         assert "Traceback" not in err
@@ -433,26 +442,21 @@ def finished(process: subprocess.Popen[str]) -> tuple[int, str, str]:
 
 def test_it_waits_for_the_row_and_says_so_once(station: Station) -> None:
     source_id = station.add()
-    said = ""
+    said = station.tmp / "stderr"
     with (
+        said.open("w") as into,
         station.held(source_id) as holder,
-        station.start(*PATIENT, "0.2", "disable", "wiki") as process,
+        station.start(*PATIENT, "0.2", "disable", "wiki", stderr=into) as process,
     ):
         station.waits(process)
-        assert process.stdout is not None
-        assert process.stderr is not None
-        while WAITING not in said:
-            line = process.stderr.readline()  # until it comes: no time is measured
-            assert line, "it ended without the line"
-            said += line
+        until(lambda: WAITING in said.read_text())
         time.sleep(1)  # room for a second one: too short a wait would only see less
         station.waits(process)  # it goes on waiting
         assert station.is_on(source_id)
         holder.rollback()
-        code = process.wait(2 * LIMIT)
-        out, said = process.stdout.read(), said + process.stderr.read()
+        code, out, _ = finished(process)
     assert not station.is_on(source_id)
-    assert (code, out.count("changed: true"), said.count(WAITING)) == (0, 1, 1)
+    assert (code, out.count("changed: true"), said.read_text().count(WAITING)) == (0, 1, 1)
     assert "waiting" not in out
 
 

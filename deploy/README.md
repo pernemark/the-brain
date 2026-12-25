@@ -476,7 +476,7 @@ but does not free the page from large bodies.
 person runs"). It needs the database alone and asks nothing back, so take it when the page does not answer. **The source is off when the
 command has ended with exit code 0, and only then:** 3 is a name that no source has, or a removed source; 1 is anything else, and then
 `python -m brain.worker.onboard show NAME` says whether it is on. The command waits as long as somebody holds the source, for example a
-console that stands still in the middle of a write. When it has not ended after 10 seconds it says so: restart the console (the last line of
+console that stands still in the middle of a write. When it has waited for 10 seconds it says so: restart the console (the last line of
 step 1), which frees the source, and the command goes on by itself. `python -m brain.operations.onboard` is not a command: it does nothing,
 says so and ends with 2.
 

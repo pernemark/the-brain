@@ -1911,7 +1911,7 @@ uv run python -m brain.worker.onboard disable team-wiki               # switch i
     that no source has, or a removed source: nothing was done. After 1 look with `show`, in the same way, whether it is on.
   - Readers no longer find its content, and it gets no further job. A job that runs goes on to its end.
   - **When somebody holds the source,** for example a console that stands still in the middle of a write, the command waits as long as that
-    takes. When it has not ended after 10 seconds it says so on stderr: restart the console (`docker compose restart console`), which frees
+    takes. When it has waited for 10 seconds it says so on stderr: restart the console (`docker compose restart console`), which frees
     the source, and the command goes on by itself. Ended with Ctrl+C it gives exit code 1, and the source is still on, unless it was just
     being stored: look with `show`.
   - **`python -m brain.operations.onboard` is not a command.** Whatever stands behind it, it does nothing, says so and ends with 2.
