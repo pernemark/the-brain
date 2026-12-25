@@ -85,7 +85,7 @@ def measure(case: str) -> tuple[float, float]:
         return await end(backend, confirm)
 
     smb_backend.open_smb = open_smb  # type: ignore[assignment]
-    SmbBackend.end_group = end_group  # type: ignore[method-assign]
+    SmbBackend.end_group = end_group  # type: ignore[method-assign,assignment]
     config: dict[str, object] = {
         "backend": "smb",
         "base_url": support.BASE_URL,

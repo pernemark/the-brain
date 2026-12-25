@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import os
 import random
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -84,8 +83,8 @@ class _Counting(View):
         super().__init__()
         self.asked: list[tuple[str, ...]] = []
 
-    async def lookup(self, external_ids: Sequence[str]) -> dict[str, KnownItem]:
-        self.asked.append(tuple(external_ids))
+    async def lookup(self, external_ids: tuple[str, ...]) -> dict[str, KnownItem]:
+        self.asked.append(external_ids)
         return await super().lookup(external_ids)
 
 
