@@ -410,6 +410,10 @@ async def test_a_look_that_lets_go_late_keeps_the_only_connection(rig: Rig) -> N
         await rig.time.asleep(60)
         rig.time.go_on(60)
         await until(lambda: looks.hanging)
+        # It does not hold the row meanwhile: who wants to end the request does not wait for it.
+        await rig.conn.execute(
+            "SELECT 1 FROM operator_requests WHERE number = %s FOR UPDATE NOWAIT", (number,)
+        )
         await rig.time.asleep(30)
         rig.time.go_on(30)
         await rig.time.asleep(5)

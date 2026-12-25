@@ -520,7 +520,7 @@ async def test_a_stop_while_the_pool_closes_leaves_no_connection(
             await asyncio.sleep(0.02)
 
 
-async def test_a_closing_that_fails_after_a_stop_is_not_logged_with_its_text(
+async def test_a_stop_waits_for_the_closing_and_does_not_log_its_error(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     begun, go = asyncio.Event(), asyncio.Event()
@@ -534,7 +534,9 @@ async def test_a_closing_that_fails_after_a_stop_is_not_logged_with_its_text(
     task = asyncio.create_task(rebuild_index._close(db.Database.__new__(db.Database)))
     await begun.wait()
     task.cancel()
-    await asyncio.sleep(0)
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert not task.done()  # so the request does not end before the pool has closed
     go.set()
     await asyncio.wait({task})
     assert task.cancelled()
