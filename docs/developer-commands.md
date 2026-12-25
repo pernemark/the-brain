@@ -798,8 +798,9 @@ with an error of the database or with `IndexUnavailable`, run `rebuild` again.
 **An unused index on a full disk.** A purge or a rebuild deletes an unused index in a request that names the live one too. While
 OpenSearch blocks changes to the live index because its disk is nearly full (`cluster_block_exception`; from 95 % by default), it refuses
 that request: the command ends with `IndexRejected` and deletes nothing. If you can free space in another way, do that and run the command
-again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule) and none ended with
-`IndexUnavailable` in the last minutes. As the user with the role `brain_index`, with the names of the example above:
+again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule) and none ended in
+the last minutes with `IndexUnavailable` or an error of the database, or was killed: its switch can still arrive.
+As the user with the role `brain_index`, with the names of the example above:
 
 ```bash
 worker() { curl --fail-with-body -sS -K <(printf 'user = "%s:%s"\n' brain-worker "$(cat worker/search_password)") --cacert "$ca" "$@"; }
