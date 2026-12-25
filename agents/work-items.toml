@@ -1207,6 +1207,25 @@ lane = "search"
 depends = ["M08-23", "M08-26"]
 title = "test(search): what the snapshot atoms cost in Zoekt"
 
+# At once, beside M08-29: without it a repository of more than about 100 to 200 MB of text is not in the code index.
+[[item]]
+key = "M08-30"
+issue = 733
+lane = "infra"
+depends = ["M12-78"]
+title = "fix(search): the Zoekt indexer keeps within its memory, whatever the size of an archive"
+
+# Rule (a), as M12-50: unfiltered counts for operators, and when a purged text leaves the index. In the lane
+# after M08-29 and before M08-28.
+[[item]]
+key = "M08-31"
+issue = 734
+lane = "search"
+depends = ["M08-30"]
+security_critical = true
+shared = ["migrations/"]
+title = "feat(search): a repository that the code index does not serve is recorded and shown"
+
 # The largest part of a code search with a broad word. After M12-76 and M12-78, before M08-28.
 [[item]]
 key = "M08-29"
