@@ -286,15 +286,11 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # Measured (M12-39): in the three attempts of CI run 51578075746 on 2026-12-24, under the shard
-    # map of that day, the highest median test times were about 580 s (`ghmore`) and 560 s
-    # (`extr`), a job adds about 100 to 170 s of set-up, and runners vary by up to a factor of two.
-    # The highest median job times were 11.7 minutes (`ghmore`) and 11.5 (`extr`); the slowest
-    # single job took 12.7 (`ghcyc` and `ghmore`).
-    # 25 minutes is more than twice 12, the limit for a shard job; a shard over 12 minutes means the
-    # map needs rebalancing (scripts/dev/ci-shards.toml), not a longer limit. tests/api and
-    # tests/search/leak must stay in different shards: in one pytest process, in that order, leak
-    # tests turn red.
+    # 25 minutes is far over what a shard takes. The rule by which the shard map is judged, the
+    # seconds it holds and the command that checks them are in the header of
+    # scripts/dev/ci-shards.toml; a shard over the rule means the map needs rebalancing, not a longer
+    # limit. tests/api and tests/search/leak must stay in different shards: in one pytest process, in
+    # that order, leak tests turn red.
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -346,6 +342,7 @@ jobs:
       BRAIN_TEST_S3_SECRET_KEY: ci-synthetic-s3-secret-key-0123456789
     steps:
       - uses: actions/checkout@v4
+        id: checkout
       # The Samba, Tika and Zoekt stand-ins for the backend tests (M04-9): from compose.yaml, under a
       # project of this run and shard with ephemeral loopback ports and a password file in a
       # temporary directory. Their BRAIN_TEST_* variables go to the environment of the later steps.
@@ -378,8 +375,10 @@ jobs:
           name: junit-${{ matrix.slug }}
           path: ${{ runner.temp }}/junit-${{ matrix.slug }}.xml
           retention-days: 14
+      # Without a checkout there is no script and nothing to remove (M12-82); the job is red by the
+      # step that failed, and is not made red a second time by this one.
       - name: Remove the stand-ins
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         run: scripts/dev/test-services.sh down "ci${GITHUB_RUN_ID}-${{ matrix.slug }}"
 
   # The gate: the one check named `ci` that branch protection and the merge gate read. It runs even
