@@ -448,11 +448,19 @@ def test_a_detail_that_does_not_fit_its_state_is_refused(value: dict[str, Any]) 
 
 @pytest.mark.parametrize("why_not", contract.WHY_NOT[1:])
 def test_a_request_that_waits_may_not_be_confirmable(why_not: str) -> None:
-    assert found(_waiting(confirmable=False, why_not=why_not)) == []
-    assert (
-        found(_waiting(confirmable=False, why_not=why_not, source_detail=None, credentials=[]))
-        == []
-    )
+    given = {"confirmable": False, "why_not": why_not, "asker_off": why_not == "asker_off"}
+    assert found(_waiting(**given)) == []
+    assert found(_waiting(**given, source_detail=None, credentials=[])) == []
+    # `asker_off` as a key and as the reason go together while a request waits, each way.
+    assert found(_waiting(**given | {"asker_off": why_not != "asker_off"})) != []
+
+
+def test_whether_the_asker_is_off_is_true_or_false() -> None:
+    """Of a request that waits it is the reason; of any other it is said as well."""
+    assert found(_waiting(asker_off=True)) != []
+    assert found(_done(asker_off=True)) == []
+    for value in (_waiting(asker_off=None), _done(asker_off=None), _done(asker_off="no")):
+        assert found(value) != []
 
 
 @pytest.mark.parametrize(
