@@ -57,10 +57,8 @@ class Place:
             )
 
     async def check(self) -> None:
-        """The bucket check over an old row whose object is gone, which makes it ask who named it."""
-        await self.owner.execute(
-            "UPDATE content_objects SET stored_at = now() - interval '2 days'"
-        )
+        """The bucket check over an old row whose object is gone, so that it asks who named it."""
+        await self.owner.execute("UPDATE content_objects SET stored_at = now() - interval '2 days'")
         ((part,),) = await self.owner.rows(
             "SELECT part_hash FROM extraction_parts ORDER BY kind, position LIMIT 1"
         )

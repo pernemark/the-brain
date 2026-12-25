@@ -29,7 +29,10 @@ ALLOWED_TABLES = {"gap_reads.py": frozenset({"assets", "asset_revisions"})}
 # statements and no other write.
 RIGHTS_TABLE = "database_grants_policy.py"
 RIGHTS_RULES = "database_access_policy.py"
-_GRANTS = "brain.operations.database_grants_policy."
+_GRANTS = (
+    "brain.operations.database_grants_policy.",
+    "brain.operations.database_rights_policy.",
+)
 RIGHTS_COMMAND = "database_roles.py"
 WRITES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "CREATE", "DROP", "GRANT")
 _WRITE = re.compile(r"\b(" + "|".join(WRITES) + r")\b", re.IGNORECASE)
@@ -73,7 +76,7 @@ def database_imports(source: str) -> list[str]:
         elif isinstance(node, ast.ImportFrom):
             names.extend(f"{node.module}.{alias.name}" for alias in node.names)
     allowed = ("collections.", "dataclasses.", "enum.", "typing.", "__future__.")
-    return [name for name in names if not name.startswith((*allowed, _GRANTS))]
+    return [name for name in names if not name.startswith((*allowed, *_GRANTS))]
 
 
 def test_the_package_exists_and_has_sql() -> None:
