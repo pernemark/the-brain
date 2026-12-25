@@ -7,6 +7,7 @@ by name in the `static` job). Synthetic trees only.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -364,7 +365,7 @@ def test_matrix_needs_no_installed_package() -> None:
 
 
 def test_the_stand_ins_are_removed_only_after_a_checkout() -> None:
-    job = CI.read_text(encoding="utf-8").split("\n  tests:\n", 1)[1].split("\n  ci:\n", 1)[0]
+    job = CI.read_text(encoding="utf-8").split("\n  tests:\n", 1)[1].split("\n  plain:\n", 1)[0]
     steps = [step.splitlines() for step in job.split("\n    steps:\n", 1)[1].split("\n      - ")]
 
     def value(step: list[str], key: str) -> list[str]:
@@ -378,3 +379,233 @@ def test_the_stand_ins_are_removed_only_after_a_checkout() -> None:
     ids = value(checkout[0], "id")
     assert len(ids) == 1
     assert value(remove[0], "if") == [f"always() && steps.{ids[0]}.outcome == 'success'"]
+
+
+# Jobs without services (M12-83).
+PLAIN_MAP = (
+    '[[shard]]\nslug = "a"\njob = "free"\npaths = ["tests/a"]\n'
+    '[[shard]]\nslug = "b"\njob = "free"\npaths = ["tests/b"]\n'
+    '[[shard]]\nslug = "c"\npaths = ["tests/c"]\n'
+    '[[shard]]\nslug = "d"\njob = "mem"\npaths = ["tests/d"]\n'
+)
+
+
+def test_a_shard_with_a_job_is_in_the_plain_matrix_and_not_in_the_other(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = str(write_map(tmp_path, PLAIN_MAP))
+    assert ci_shards.main(["matrix", "--map", path]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "include": [{"slug": "c", "name": "tests-c", "args": "tests/c"}]
+    }
+    assert ci_shards.main(["plain", "--map", path]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "include": [{"job": "free", "name": "tests-free"}, {"job": "mem", "name": "tests-mem"}]
+    }
+
+
+def test_a_map_without_a_plain_shard_gives_an_error_and_no_empty_matrix(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = write_map(tmp_path, '[[shard]]\nslug = "a"\npaths = ["tests/a"]\n')
+    assert ci_shards.main(["plain", "--map", str(path)]) == 1
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert len(out.err.splitlines()) == 1
+    assert "no shard with a `job`" in out.err
+
+
+@pytest.mark.parametrize(
+    "job",
+    ["1", '["free"]', '""', '"Free"', '"toolong1"', '"a b"', '"a"', '"c"'],
+    ids=["number", "list", "empty", "capital", "long", "space", "own slug", "another's slug"],
+)
+def test_a_bad_job_name_is_refused_with_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], job: str
+) -> None:
+    path = write_map(
+        tmp_path,
+        f'[[shard]]\nslug = "a"\njob = {job}\npaths = ["tests/a"]\n'
+        '[[shard]]\nslug = "c"\npaths = ["tests/c"]\n',
+    )
+    for command in ("matrix", "plain"):
+        assert ci_shards.main([command, "--map", str(path)]) == 1
+        out = capsys.readouterr()
+        assert out.out == ""
+        assert len(out.err.splitlines()) == 1
+        assert "job" in out.err
+
+
+def test_a_shard_without_services_holds_no_leak_suite() -> None:
+    whole = ["tests/a/leak/test_x.py::t", "tests/b/test_no_leak.py::t"]
+    per = {"tests/a": whole[:1], "tests/b": whole[1:]}
+    plain = [{**s, "job": "free"} for s in shards(a="tests/a")]
+    found = ci_shards.problems([*plain, *shards(b="tests/b")], fake(whole, per))
+    assert found == ["shard a has no services and holds a leak suite: tests/a/leak/test_x.py::t"]
+    assert ci_shards.problems(shards(a="tests/a", b="tests/b"), fake(whole, per)) == []
+
+
+# `run`, on shards made here: each is a real pytest process of its own.
+def run_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str, second: str, job: str = "free"
+) -> tuple[int, str]:
+    """Run the job of the shards `one` and `two`, whose test files hold `first` and `second`."""
+    for name, body in (("one", first), ("two", second)):
+        (tmp_path / "tests" / name).mkdir(parents=True)
+        (tmp_path / "tests" / name / f"test_{name}.py").write_text(body, encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text("[pytest]\ntestpaths = tests\n", encoding="utf-8")
+    monkeypatch.setattr(ci_shards, "PYTEST", [sys.executable, "-m", "pytest"])
+    monkeypatch.chdir(tmp_path)
+    path = write_map(
+        tmp_path,
+        '[[shard]]\nslug = "one"\njob = "free"\npaths = ["tests/one"]\n'
+        '[[shard]]\nslug = "two"\njob = "free"\npaths = ["tests/two"]\n',
+    )
+    printed: list[str] = []
+
+    def spy(*values: object, **options: object) -> None:
+        text = " ".join(str(v) for v in values)
+        printed.append(text)
+        # A shard that waits for this file learns that the other's output is out.
+        ended = re.search(r"===== end of (\w+) =====", text)
+        if ended:
+            (tmp_path / f"printed-{ended[1]}").touch()
+
+    monkeypatch.setattr(ci_shards, "print", spy, raising=False)
+    code = ci_shards.main(["run", job, "--junit-dir", str(tmp_path / "junit"), "--map", str(path)])
+    return code, "\n".join(printed)
+
+
+def quick(marker: str, ok: bool = True) -> str:
+    return f"def test_{marker}():\n    print('says-{marker}')\n    assert {ok}\n"
+
+
+def waits_for(other: str, marker: str, ok: bool = True) -> str:
+    """A test that goes on only when the output of the shard `other` is printed."""
+    return (
+        "import time\nfrom pathlib import Path\n\n\n"
+        f"def test_{marker}():\n"
+        "    deadline = time.monotonic() + 60\n"
+        f"    while not Path('printed-{other}').exists() and time.monotonic() < deadline:\n"
+        "        time.sleep(0.05)\n"
+        f"    Path('ran-to-its-end-{marker}').touch()\n"
+        f"    print('says-{marker}')\n"
+        f"    assert Path('printed-{other}').exists(), 'the other was not printed while I ran'\n"
+        f"    assert {ok}\n"
+    )
+
+
+def test_run_two_green_shards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    code, out = run_two(tmp_path, monkeypatch, quick("first"), waits_for("one", "second"))
+    assert code == 0, out
+    assert "===== one: exit 0 =====" in out
+    assert "===== two: exit 0 =====" in out
+    assert sorted(p.name for p in (tmp_path / "junit").iterdir()) == [
+        "junit-one.xml",
+        "junit-two.xml",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("first_ok", "second_ok"), [(False, True), (True, False)], ids=["red first", "red last"]
+)
+def test_run_a_red_shard_makes_the_job_red_and_both_run_to_their_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    first_ok: bool,
+    second_ok: bool,
+) -> None:
+    code, out = run_two(
+        tmp_path,
+        monkeypatch,
+        quick("first", first_ok),
+        waits_for("one", "second", second_ok),
+    )
+    assert code == 1
+    assert (tmp_path / "ran-to-its-end-second").exists()
+    # The output of each is whole, under its name. That the first to end was printed while the
+    # other still ran is what the other's own assertion says: it passes unless asked to fail.
+    one = out.split("===== one: exit ", 1)[1].split("===== end of one =====", 1)[0]
+    two = out.split("===== two: exit ", 1)[1].split("===== end of two =====", 1)[0]
+    assert ("1 passed" if first_ok else "1 failed") in one
+    assert ("1 passed" if second_ok else "1 failed") in two
+    assert "AssertionError: the other was not printed" not in two
+    red = "one" if not first_ok else "two"
+    assert f"ci-shards: shard {red} ended with 1" in out
+
+
+def test_run_a_shard_that_collects_nothing_is_red(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, out = run_two(tmp_path, monkeypatch, quick("first"), "")
+    assert code == 1
+    assert "ci-shards: shard two ended with 5" in out
+
+
+def test_run_names_a_skipped_test_and_is_red(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skips = "import pytest\n\n\ndef test_needs_a_service():\n    pytest.skip('none')\n"
+    code, out = run_two(tmp_path, monkeypatch, quick("first"), skips)
+    assert code == 1
+    assert "ci-shards: shard two skipped tests.two.test_two::test_needs_a_service" in out
+
+
+def test_run_is_red_when_a_junit_file_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "junit").mkdir()
+    # One left from before does not stand in for it.
+    (tmp_path / "junit" / "junit-two.xml").write_text("<testsuites />", encoding="utf-8")
+    leaves = "import os\n\n\ndef test_leaves():\n    os._exit(0)\n"
+    code, out = run_two(tmp_path, monkeypatch, quick("first"), leaves)
+    assert code == 1
+    assert "ci-shards: shard two: no readable JUnit file" in out
+
+
+def test_run_refuses_a_job_that_no_shard_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, out = run_two(tmp_path, monkeypatch, quick("first"), quick("second"), job="none")
+    assert code == 1
+    assert out == "ci-shards: no shard of the map has the job 'none'"
+    assert not (tmp_path / "junit").exists()
+
+
+# The workflow, read as text without its comment lines.
+def workflow_jobs() -> tuple[str, dict[str, str]]:
+    """What stands before `jobs:`, and the text of each job."""
+    lines = CI.read_text(encoding="utf-8").splitlines()
+    text = "\n".join(line for line in lines if not line.strip().startswith("#"))
+    head, body = text.split("\njobs:\n", 1)
+    parts = re.split(r"^  ([A-Za-z0-9_-]+):\n", body + "\n", flags=re.MULTILINE)
+    return head, dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def test_the_job_without_services_has_none() -> None:
+    head, jobs = workflow_jobs()
+    plain = jobs["plain"]
+    for text in (head, plain):
+        assert "BRAIN_TEST" not in text
+    for word in ("services:", "env:", "test-services.sh", "GITHUB_ENV", "docker", "container:"):
+        assert word not in plain, word
+    lines = [line.strip() for line in plain.splitlines()]
+    assert "matrix: ${{ fromJSON(needs.plan.outputs.plain) }}" in lines
+    assert [line for line in lines if "ci_shards.py" in line] == [
+        "run: uv run python scripts/dev/ci_shards.py run ${{ matrix.job }} "
+        '--junit-dir "$RUNNER_TEMP/junit"'
+    ]
+    plan = [line.strip() for line in jobs["plan"].splitlines()]
+    assert "plain: ${{ steps.matrix.outputs.plain }}" in plan
+    assert 'plain="$(python3 scripts/dev/ci_shards.py plain)"' in plan
+    assert 'echo "plain=$plain" >>"$GITHUB_OUTPUT"' in plan
+
+
+def test_the_gate_needs_every_other_job_and_counts_them() -> None:
+    _, jobs = workflow_jobs()
+    others = sorted(name for name in jobs if name != "ci")
+    assert "plain" in others
+    needs = re.findall(r"^    needs: \[(.*)\]$", jobs["ci"], flags=re.MULTILINE)
+    assert len(needs) == 1
+    assert sorted(needs[0].split(", ")) == others
+    assert re.findall(r"length == (\d+)", jobs["ci"]) == [str(len(others))]
