@@ -14,7 +14,7 @@ from brain.config import Settings
 from brain.core import secret_binding_policy
 from brain.core.catalog import secret_bindings
 from brain.core.source_secret_names_policy import source_secret_name
-from brain.operations import onboard, onboard_calc, onboard_checks
+from brain.operations import onboard, onboard_calc, onboard_checks, onboard_stop
 from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import INVALID, NAME_TAKEN, NOT_READY, Refused
 from tests.operations.onboard_support import EMBED, Desk, bound
@@ -418,7 +418,7 @@ async def test_the_functions_take_an_id_and_join_the_callers_transaction(desk: D
             await onboard.update(conn, source_id, changed, settings, types, person=True)
         ).plan.state == "outdated"
         assert (await onboard.show(conn, source_id, settings)).row.enabled
-        assert await onboard.unbind(conn, source_id)
+        assert await onboard_stop.unbind(conn, source_id)
         with pytest.raises(Refused) as bad:
             await onboard.update(
                 conn,

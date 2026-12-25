@@ -18,7 +18,7 @@ from brain.config import Settings
 from brain.core.content_ledger import ConnectionProvider
 from brain.core.secret_ahead import SecretThreads
 from brain.operations import dry_run as dry
-from brain.operations import onboard, onboard_confirm, onboard_definition
+from brain.operations import onboard, onboard_confirm, onboard_definition, onboard_stop
 from brain.operations.onboard_calc import CURRENT, Reference
 
 Fields = dict[str, Any]
@@ -127,7 +127,7 @@ async def bind(context: Context, name: str, digest: str, names: Sequence[str]) -
 
 async def unbind(context: Context, name: str) -> Result:
     async with context.connect() as conn:
-        return Result({"name": name, "existed": await onboard.unbind(conn, name)})
+        return Result({"name": name, "existed": await onboard_stop.unbind(conn, name)})
 
 
 async def dry_run(
