@@ -354,6 +354,7 @@ def test_what_is_no_address_is_not_understood_and_first(value: object) -> None:
         ("web", {"seeds": [SITE]}, "seeds[0]", SITE),
         ("web", {"seeds": [{}]}, "seeds[0].url", ""),
         ("confluence", {}, "base_url", ""),
+        ("confluence", {"base_url": "null"}, "base_url", "null"),
         ("jira", {}, "base_url", ""),
         ("github", {}, "api_url", ""),
         ("files", {"base_url": SITE}, "backend", ""),

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -176,6 +176,28 @@ def test_a_changed_copy_is_refused(name: str, change: Callable[[dict[str, Any]],
     change(changed)
     assert changed != value
     assert found(changed) != []
+
+
+def _paths(value: Any, path: tuple[str | int, ...] = ()) -> Iterator[tuple[str | int, ...]]:
+    yield path
+    items = value.items() if type(value) is dict else enumerate(value) if type(value) is list else ()
+    for key, each in items:
+        yield from _paths(each, (*path, key))
+
+
+@pytest.mark.parametrize("wrong", (1.5, [1.5], {"no": 1.5}, None, True, -1, "no", [], {}), ids=repr)
+def test_the_check_of_a_look_names_the_problem_at_every_place(wrong: Any) -> None:
+    """It raises for no value, and lets one that is of no key's type through nowhere."""
+    for name in ("checked", "checked-unknown-type", "detail-unconfirmed"):
+        body = example(name)["body"]
+        look = body.get("review") or body["source"]["review"]
+        assert review_check.review(look) == []
+        for path in _paths(look):
+            changed = {"review": copy.deepcopy(look)}
+            _set("review", *path, to=wrong)({"body": changed})
+            problems = review_check.review(changed["review"])
+            if wrong in (1.5, [1.5], {"no": 1.5}):
+                assert problems, path
 
 
 def test_bytes_that_are_not_json_are_refused() -> None:
