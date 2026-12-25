@@ -321,9 +321,10 @@ def test_the_table_is_named_only_by_the_coverage_module() -> None:
     }
     others = {p for p in named if not p.startswith(("permissions/", "testing/"))}
     # The rights of the database roles name every table (M12-36): as a bare name, never in a query.
-    rights = SRC_ROOT.joinpath(*GRANTS_POLICY)
-    assert others == {"core/coverage.py", "operations/database_grants_policy.py"}
-    assert more_than_a_name(texts(rights.read_bytes()).folded, "coverage_sources") == []
+    assert others == {"core/coverage.py", "operations/database_grants_tables_policy.py"}
+    for each in GRANTS_POLICY:
+        rights = SRC_ROOT.joinpath(*each).read_bytes()
+        assert more_than_a_name(texts(rights).folded, "coverage_sources") == []
 
 
 def test_the_coverage_rule_keeps_the_table_from_the_api(tmp_path: Path) -> None:

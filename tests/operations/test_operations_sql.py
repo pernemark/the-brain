@@ -24,12 +24,12 @@ BARRED_TABLES = (
 )
 # M12-3 decision 7: the one module that may name these two, by its exact file name.
 ALLOWED_TABLES = {"gap_reads.py": frozenset({"assets", "asset_revisions"})}
-# M12-36: the table of the database roles names every table and privilege, the rules of the check
-# name a privilege, and both reach no database; the command that gives the rights holds these
-# statements and no other write.
-RIGHTS_TABLE = "database_grants_policy.py"
+# M12-36: the table of the database roles (two files, M13-20) names every table and privilege, the
+# rules of the check name a privilege, and all three reach no database; the command that gives the
+# rights holds these statements and no other write.
+RIGHTS_TABLES = ("database_grants_tables_policy.py", "database_grants_policy.py")
 RIGHTS_RULES = "database_access_policy.py"
-_GRANTS = "brain.operations.database_grants_policy."
+_GRANTS = tuple(f"brain.operations.{name.removesuffix('.py')}." for name in RIGHTS_TABLES)
 RIGHTS_COMMAND = "database_roles.py"
 # M13-15 decision 7: the table of the operator's tools names commands (`onboard update`), and the
 # texts of the tools say what they do. Exempt from the words, by exact name, and not from the
@@ -78,7 +78,7 @@ def database_imports(source: str) -> list[str]:
             names.extend(f"{node.module}.{alias.name}" for alias in node.names)
     allowed = ("collections.", "dataclasses.", "enum.", "types.", "typing.", "__future__.")
     types = {f"mcp.types.{name}" for name in ("Tool", "ToolAnnotations")}  # plain models
-    left = [name for name in names if not name.startswith((*allowed, _GRANTS))]
+    left = [name for name in names if not name.startswith((*allowed, *_GRANTS))]
     return [name for name in left if name not in types]
 
 
@@ -92,9 +92,9 @@ def test_the_package_exists_and_has_sql() -> None:
 @pytest.mark.parametrize("path", sorted(PACKAGE.rglob("*.py")), ids=lambda p: p.name)
 def test_no_literal_reaches_a_barred_table_or_writes(path: Path) -> None:
     source, name = path.read_text(encoding="utf-8"), str(path.relative_to(PACKAGE))
-    if name in (RIGHTS_TABLE, RIGHTS_RULES, *TEXTS):
+    if name in (*RIGHTS_TABLES, RIGHTS_RULES, *TEXTS):
         assert database_imports(source) == []
-    if name != RIGHTS_TABLE:
+    if name not in RIGHTS_TABLES:
         assert problems(source, name) == []
 
 
