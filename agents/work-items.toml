@@ -1225,7 +1225,7 @@ depends = ["M08-22", "M08-25", "M12-76", "M12-78"]
 title = "perf(search): step 1 asks Zoekt for no more file names than it keeps"
 
 # Rule (a), as M12-50: unfiltered counts for operators, and when a purged text leaves the index. In the lane
-# after M08-29 and before M08-28.
+# after M08-29 and M08-28.
 [[item]]
 key = "M08-31"
 issue = 734
