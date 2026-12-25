@@ -433,7 +433,7 @@ async def test_a_switch_whose_answer_is_lost_keeps_the_new_index(world: World) -
     named: list[str] = []
 
     async def lose(request: httpx.Request) -> None:
-        if request.url.path == "/_aliases":
+        if request.url.path == "/_aliases" and not named:  # the switch, not the deletion after it
             named.extend(a["add"]["index"] for a in json.loads(request.content)["actions"][1:])
             await (await real.handle_async_request(request)).aread()
             raise httpx.ReadTimeout("synthetic")
