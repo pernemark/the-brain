@@ -2490,7 +2490,7 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
   | `code` | Files |
   |---|---|
   | `not_served` | The indexer took the archive of their repository, and Zoekt did not serve it when the last job looked. See "Code search" for what to do. An older version of some can still be found |
-  | `waiting` | An archive that an earlier job gave still waited at the last job: the indexer is down or behind |
+  | `waiting` | An archive that an earlier job gave still waited at the last job: the indexer is down or behind. After a `reindex` these can also be files that Zoekt serves |
   | `left_out` | The newest archive of their repository does not hold them: over 1 MiB or `BRAIN_MAX_ITEM_BYTES`, without a blob in the mirror, a path that is not UTF-8, or past the first 1 GiB. Also a file that came or changed since the last job, which the next one takes |
   | `no_archive` | Their repository has no archive: before its first `code_index` job; after a purge asked to remove it, until the first job after the indexer's pass; when every file is left out; without a mirror |
 

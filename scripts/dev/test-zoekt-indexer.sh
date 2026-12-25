@@ -969,6 +969,23 @@ for kind in link directory; do
   fi
 done
 
+# Names that only end like a request to remove are none of their repository, and are not logged.
+new_case
+shard_of "$name"
+: >"$spool/$name.delete.delete"
+: >"$spool/*.delete"
+: >"$spool/odd
+$name.delete"
+: >"$spool/$name-odd.delete"
+run --once "$spool" "$index"
+if [ "$rc" -eq 0 ] && has_shard "$name" && [ -z "$(ls -A "$spool")" ] && [ "$(calls)" -eq 0 ] &&
+  [ "$(grep -cxF 'zoekt-indexer: discarded an invalid name' "$c/log")" -eq 4 ] &&
+  ! grep -qE "removed|odd|\\*|$name" "$c/log"; then
+  ok "M08-31 9 an odd name that ends in .delete is thrown away and removes nothing"
+else
+  fail "M08-31 9 odd names that end in .delete (rc=$rc, log: $(tr '\n' ';' <"$c/log"))"
+fi
+
 # A purge can write thousands: the sign of life is there when the second is done. The request goes
 # last, after every shard and every older archive: an indexer killed in between finds it again.
 new_case
