@@ -254,7 +254,7 @@ def begun(limits: Limits) -> bool:
 
 def test_a_minute_holds_no_more_than_its_calls_wherever_it_begins() -> None:
     clock = Time()
-    limits = Limits(clock)
+    limits = Limits(lambda: 0, clock)
     for _ in range(CALLS_A_MINUTE // 2):
         assert begun(limits)
     clock.now += 40.5
@@ -275,7 +275,7 @@ def test_a_minute_holds_no_more_than_its_calls_wherever_it_begins() -> None:
 
 
 def test_a_call_that_fails_gives_its_place_back() -> None:
-    limits = Limits(Time())
+    limits = Limits(lambda: 0, Time())
     held = [limits.call() for _ in range(AT_ONCE)]
     for each in held:
         each.__enter__()
@@ -290,6 +290,19 @@ def test_a_call_that_fails_gives_its_place_back() -> None:
         held.append(limits.call())
         held[-1].__enter__()
     assert not begun(limits)
+
+
+def test_a_lost_statement_takes_a_place_and_no_call_of_the_minute() -> None:
+    lost = AT_ONCE - 1
+    limits = Limits(lambda: lost, Time())
+    with limits.call():
+        assert not begun(limits)
+    lost = AT_ONCE
+    with pytest.raises(RateLimited) as told, limits.call():
+        pass
+    assert told.value.seconds == 1
+    lost = 0
+    assert [begun(limits) for _ in range(CALLS_A_MINUTE)] == [*[True] * (CALLS_A_MINUTE - 1), False]
 
 
 # --- the texts ------------------------------------------------------------------------------------
