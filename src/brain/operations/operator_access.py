@@ -3,16 +3,22 @@
 An operator is a caller for whom all of these hold, checked in this order:
 
 1. ``brain.core.identity.authenticate`` returns a ``Caller`` for the single
-   ``Authorization: Bearer <token>`` header, through the deployment's authenticator;
+   ``Authorization: Bearer <token>`` header, through the authenticator of the request's door;
 2. its ``kind`` is exactly ``service`` (no user is ever an operator);
 3. its ``identity`` is exactly one of ``BRAIN_OPERATOR_IDENTITIES``: compared by exact string
-   equality, with no folding of case, whitespace or Unicode form;
+   equality, with no folding of case, whitespace or Unicode form; and it fits the door;
 4. ``brain.core.service_identities.load`` finds it enabled, inside the scrape's snapshot.
 
 Steps 1 to 3 are phase one (:func:`authenticate_operator`) and borrow no connection, so a user or
 an unlisted service is refused without taking one from the operator pool. Step 4 is phase two
 (:func:`confirm_operator`), on the snapshot's connection. With the list empty there is no operator.
 The list is configuration only: never stored in the catalog, never writable through any route.
+
+**Two doors** (``docs/work/M13-15.md`` decision 3). A request came over the network to the console's
+routes or to ``/metrics`` (:data:`CONSOLE`), or a tool of the operator MCP server made it inside
+this process (:data:`MCP`). :func:`door_of` reads that from a key of the scope that no request can
+set. Each door has its own authenticator, and :data:`MCP_NAME` fits the door ``mcp`` alone, any
+other name the door ``console`` alone, so neither token opens the other door.
 
 Operator data is operator-wide: an operator sees every source's id, connector type and counts,
 whatever the read entitlement of its service identity.
@@ -21,7 +27,8 @@ Answers: 401 ``invalid_credentials`` (with ``WWW-Authenticate: Bearer``) for eve
 failure, 403 ``forbidden`` for an authenticated caller that is not an operator, 503
 ``unavailable`` for any failure while reading or rendering. Each status has one body and one
 header set, all with ``Cache-Control: no-store``. Refusals are raised outside ``except`` blocks,
-``from None``, and logged with a class name at most, never an exception's text or an identity.
+``from None``, and logged with the door and a class name at most, never an exception's text or an
+identity.
 """
 
 from __future__ import annotations
@@ -32,8 +39,11 @@ from collections.abc import Iterable
 from typing import Final
 
 from fastapi import HTTPException
+from fastapi.responses import JSONResponse
+from starlette.types import Scope
 
 from brain.core import service_identities
+from brain.core.asgi_call import OPERATOR_DOOR
 from brain.core.identity import (
     AUTHENTICATION_TIMEOUT_SECONDS,
     Caller,
@@ -50,6 +60,10 @@ NO_STORE: Final = {"Cache-Control": "no-store"}
 _DETAILS: Final = {401: INVALID_CREDENTIALS, 403: FORBIDDEN, 503: UNAVAILABLE}
 _BEARER: Final = re.compile(r"[Bb][Ee][Aa][Rr][Ee][Rr] ([A-Za-z0-9._~+/-]+=*)")
 SERVICE: Final = "service"
+CONSOLE: Final = "console"
+MCP: Final = "mcp"
+MCP_NAME: Final = "operator-mcp"
+"""The service identity of the operator MCP server, listed and enabled like any other."""
 
 # Read at call time, so a test can shorten it.
 authentication_timeout_seconds: float = AUTHENTICATION_TIMEOUT_SECONDS
@@ -65,6 +79,29 @@ def refusal(status: int) -> HTTPException:
     """The one fixed answer for ``status`` (401, 403 or 503), whatever the reason."""
     headers = {**NO_STORE, "WWW-Authenticate": "Bearer"} if status == 401 else dict(NO_STORE)
     return HTTPException(status, detail=_DETAILS[status], headers=headers)
+
+
+def refused(status: int) -> JSONResponse:
+    """:func:`refusal` as an answer, for what is outside the framework's own handling."""
+    made = refusal(status)
+    return JSONResponse({"detail": made.detail}, status, made.headers)
+
+
+def door_of(scope: Scope) -> str:
+    """The door through which the request came. A value that is none of the two is given as it is:
+    no authenticator is for it and no name fits it."""
+    return str(scope.get(OPERATOR_DOOR, CONSOLE))
+
+
+def _refuse(status: int, door: str) -> HTTPException:
+    """The fixed ``status`` (401 or 403), logged with the door at which it was refused."""
+    _log.info("operator refused", extra={"fields": {"status": status, "door": door}})
+    return refusal(status)
+
+
+def _door_for(name: str) -> str:
+    """The one door that the operator ``name`` fits."""
+    return MCP if name == MCP_NAME else CONSOLE
 
 
 def unavailable(error: str) -> HTTPException:
@@ -107,17 +144,20 @@ async def _caller(authenticator: CallerAuthenticator | None, token: str) -> Call
 
 
 async def authenticate_operator(
-    authenticator: CallerAuthenticator | None, authorization: list[str], operators: frozenset[str]
+    authenticator: CallerAuthenticator | None,
+    authorization: list[str],
+    operators: frozenset[str],
+    door: str,
 ) -> str:
-    """Phase one: the name of a listed service caller, or the fixed 401 or 403. No connection."""
+    """Phase one: the name of a listed service caller that fits ``door``, whose ``authenticator``
+    is given, or the fixed 401 or 403. No connection."""
     token = _token(authorization)
     caller = None if token is None else await _caller(authenticator, token)
     if caller is None:
-        _log.info("operator refused", extra={"fields": {"status": 401}})
-        raise refusal(401) from None
-    if caller.kind != SERVICE or caller.identity not in operators:
-        _log.info("operator refused", extra={"fields": {"status": 403}})
-        raise refusal(403) from None
+        raise _refuse(401, door) from None
+    fits = door == _door_for(caller.identity)
+    if caller.kind != SERVICE or caller.identity not in operators or not fits:
+        raise _refuse(403, door) from None
     return caller.identity
 
 
@@ -134,6 +174,5 @@ async def confirm_operator(conn: Connection, name: str) -> None:
     except Exception as exc:
         error = type(exc).__name__
     if unknown:
-        _log.info("operator refused", extra={"fields": {"status": 403}})
-        raise refusal(403) from None
+        raise _refuse(403, _door_for(name)) from None
     raise unavailable(error) from None

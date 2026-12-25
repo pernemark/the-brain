@@ -116,6 +116,11 @@ spec:
               - secret:
                   name: brain-operator-token
                   items: [{key: operator_token, path: operator_token}]
+              # The operator MCP server's token. Without the Secret its endpoint refuses everyone.
+              - secret:
+                  name: brain-operator-mcp-token
+                  optional: true
+                  items: [{key: operator_mcp_token, path: operator_mcp_token}]
               - secret:
                   name: brain-ca
                   items: [{key: database_ca.pem, path: database_ca.pem}]

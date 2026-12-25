@@ -45,7 +45,8 @@ there, and the secrets in `BRAIN_SECRETS_DIR` still work.
 ## Operator token (M13-3)
 
 The operator listener accepts one bearer token, the content of the file `operator_token` in `BRAIN_SECRETS_DIR`
-(`brain.core.operator_token`; the console process, "Operator console" below, accepts it, and nothing else does).
+(`brain.core.operator_token`; the console process, "Operator console" below, accepts it, and nothing else does). The operator MCP
+server has a token of its own, `operator_mcp_token` ("Operator MCP server" below).
 
 ```bash
 (umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_token")            # create
@@ -1293,6 +1294,64 @@ uv run python -m brain.operations.operator_identity enable operator
 - Exit codes: 0 success, 2 usage, 3 refused (`not_listed`, `unknown`, `disabled`, `not_empty`), 1 anything else. `--json` prints one
   object. An unknown name is always refused, so a mistyped `disable` never looks like success.
 
+## Operator MCP server (M13-15)
+
+The console's process ("Operator console" above) serves a second MCP server at `POST /mcp` on the operator listener, for a client that
+helps an operator. It is not the server of "MCP server": that one reads content for callers, this one shows the platform's sources and
+numbers. For now its tools only read.
+
+```bash
+export BRAIN_OPERATOR_IDENTITIES='["operator", "operator-mcp"]'                     # the second name is this server's
+(umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_mcp_token")       # its own token, never a copy of the console's
+uv run python -m brain.operations.operator_identity add operator-mcp                # its service identity, enabled and empty
+uv run python -m brain.worker.console                                               # or start it again after the change of the setting
+```
+
+| Tool | Arguments | Gives |
+|---|---|---|
+| `list_sources` | `state`, `after` (a name), `limit` (1 to 500, default 100) | a short row for each source, removed ones too; `next` is the name to go on after |
+| `get_source` | `source` (its id, required) | the answer of `GET /api/sources/{id}`: settings, digest, names of credentials, runs |
+| `get_metrics` | `names` (a list) | the text of `/metrics`, or the metrics named |
+
+- **Connecting.** Streamable HTTP, `POST` only, JSON answers, no session: the protocol version `2026-07-28` and the older ones with a
+  handshake (`2025-11-25`). The address is the console's, and the client sends one header:
+
+  ```json
+  {"mcpServers": {"the-brain-operator": {"type": "http", "url": "http://127.0.0.1:8081/mcp", "headers": {"Authorization": "Bearer <the content of operator_mcp_token>"}}}}
+  ```
+
+- **Where the client runs.** On the operator's machine or in the internal network, where the listener can be reached. A client that runs
+  on somebody else's servers cannot reach it, and the listener is not for the internet.
+- **What leaves.** The client sends what a tool answers to the provider of its model: names of sources, their settings and addresses, error
+  classes and counts. If that must not leave, do not connect a client.
+- **Secrets.** A credential that was entered in the console, or that is kept in a file, is never in an answer; its name is. **A secret that
+  somebody wrote into an ordinary setting can be shown**, a key in an address or a header for example, and goes to that provider too. The
+  console shows the same. Look through the settings before you connect a client: replace such a secret, enter the new one as a credential.
+- **Never give a client the console's token.** With it a client could confirm in the console what a person must confirm, and a client keeps
+  its token in a file. Each token opens its own door only: the console's is `401` at `/mcp`, and this one at `/api` and `/metrics`.
+- **Both files with the same token:** `/mcp` refuses everyone and the console goes on. The log says once `operator token not usable` with
+  `file` `operator_mcp_token` and `reason` `same_as_operator`. Then **replace both**: the console's token has been in a client's hands. `reason`
+  `operator_unreadable`: the file `operator_token` is there and cannot be read, so the two cannot be compared.
+- Everything else about the file is as in "Operator token": 32 to 4096 characters, read on every request, one warning for each state. Without
+  the file the console works and `/mcp` is `401`.
+- **Refusals.** `401`: no token, a wrong one, no usable file. `403`: `operator-mcp` is not in `BRAIN_OPERATOR_IDENTITIES`, or any `Origin` header
+  is sent (no browser is a client); at a tool call also when the identity does not exist or is disabled. `404`: the process is
+  `python -m brain.operations`, which has no such endpoint. `405`: another method than `POST`. `413`: a body over 320 KiB. `503`: the body did
+  not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`, or 16 requests with the token are under way (from before the body to the end of the answer).
+- **Errors of a tool:** `unknown_tool`, `invalid` with the name of the argument, the console API's own `not_found`, `rate_limited <seconds>` and
+  `unavailable`. The limits are 120 calls a minute and 4 at once for all clients together. None of the limits counts the console's page or its API, so a person can
+  switch a source off while a client uses all of its own. The page also needs database connections: four calls can each hold one until
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS`, so keep `BRAIN_DATABASE_POOL_MAX` over 4 (default 10).
+- **Locking the client out:** `uv run python -m brain.operations.operator_identity disable operator-mcp` refuses every tool call from the next
+  one on; emptying the file refuses everything. The console's identity is another one.
+- **Logs.** One record for each call, `tool call`, with the tool, the outcome and `channel` `mcp`; no argument, name or setting. A refused token or
+  identity is `operator refused` with `door` `mcp` or `console`. **A proxy before it must not log bodies.**
+- **For a developer: every command, option, route and action has a line** in `src/brain/operations/operator_tools_policy.py`. A new one
+  without a line, or a line for one that is gone, fails `tests/operations/test_operator_parity.py`. The line names the tool that does it or the
+  item that will bring it; the reasons why something is not done over MCP are a closed list (`docs/work/M13-plan.md`).
+
+Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp.py` needs PostgreSQL.
+
 ## Console API (M13-5, M13-6)
 
 The console process ("Operator console", above) serves these routes: `create_operator_app(..., connector_types=...)` adds them. The reads:
@@ -1492,6 +1551,45 @@ same.
   reconcile with nothing deleted and no known page asked.
 - **Upgrade:** up to M12-53 a reconcile deleted the pages that a cut pass did not reach. They come back by themselves, as the same items,
   with the first sync or reconcile that reaches them. A page that no pass reaches does not: raise `max_pages` or `max_depth`, or add a seed.
+
+### A web source that is full (M12-68)
+
+A site can make new addresses for ever: a calendar, a session in the path, filters that combine. So the pages that one web source holds
+have a bound together, 192 MiB, where a page counts six times the length of its address and 1,792 bytes. That is about 90,000 pages with
+short addresses (100,000 at 40 characters), and about 14,000 with 2,048 characters. There is no setting for it.
+
+- **At the bound the source takes in no new page, and it deletes nothing for it.** The pages it holds are updated, asked for and deleted as
+  before. Each pass that leaves pages out logs the warning `web source is full` with the source id and their number (`count`), and answers
+  from the source say `scope_incomplete`. The warning names no address.
+- **It can be past the bound:** runs that are cut, or two worker processes at one source, can take it there, to 280 MiB at most with one
+  worker process and 44 MiB more for each further one.
+- **New pages of the whole source are missing until there is room,** also those of its other hosts and areas.
+- **A page that moves keeps its place at the new address** if that is no longer than the old one, or if there is room for the rest. Two
+  exceptions, in which the old page goes and the new address is missing until there is room: the source is more than 44 MiB over the bound
+  (over 236 MiB; the query below shows it), or it is over the bound at all and the sync stopped between the old address and the new one. If a
+  reconcile found the redirect by itself, because no pass reaches the page, the new address is taken in by a later pass as any new page: it
+  can be missing until there is room.
+- **What to do:** see which area fills the source, then add an exclude rule for it or narrow the scope. The next reconcile deletes the pages
+  that the rule covers, and the sync after it takes in what was left out.
+
+  ```sql
+  SELECT split_part(external_id, '/', 3) AS host,
+         split_part(split_part(external_id, '/', 4), '?', 1) AS area,
+         count(*) AS pages,
+         pg_size_pretty(sum(6 * length(external_id) + 1792)) AS taken,
+         pg_size_pretty(sum(sum(6 * length(external_id) + 1792)) OVER ()) AS taken_by_the_source
+  FROM assets
+  WHERE source_id = '<source id>' AND deleted_at IS NULL AND current_revision_id IS NOT NULL
+  GROUP BY 1, 2 ORDER BY sum(6 * length(external_id) + 1792) DESC LIMIT 20;
+  ```
+
+  If the area is needed as well, give it a source of its own.
+- **Memory:** with one source at the bound a worker needed at most 477 MiB of its 1,536 for a reconcile, and 141 MiB for a sync. The bound is
+  for each source, so with `BRAIN_WORKER_CONCURRENCY` above 1 the figures of several full sources add up. Reading what the source holds takes
+  6 to 10 seconds at the start of each pass of a source with 99,000 pages.
+  Deleted pages are not counted in the bound, but a reconcile reads them too, so a site that moves its pages all the time still raises its
+  memory slowly.
+- **Upgrade:** a source that is over the bound already keeps every page it has.
 
 ### A robots.txt over the bound (M12-77)
 

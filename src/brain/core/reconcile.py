@@ -10,7 +10,8 @@ so the per-run change keys ``reconcile:<run>:<kind>`` replay as no-ops):
 3. the listed items, the oldest evidence first (``brain.core.reconcile_order_calc``), in slices of
    ``BRAIN_SYNC_BATCH_SIZE``: for each slice first the reads
    (``fetch`` with ``put`` for the items that need content, whose stored content is not confirmed
-   (M12-22) or whose revision is ``denied`` (M12-26), ``permissions()`` for every item), with no
+   (M12-22) or whose revision is ``denied`` (M12-26), ``permissions()`` for every item, or
+   ``permissions_of`` for several that need no content, ``docs/work/M12-72.md``), with no
    database connection held, then one write transaction that takes the source's
    ``sync_checkpoints`` lock first and writes each item (``brain.core.reconcile_write``);
 4. the listed items the guard refused for their text (``docs/work/M02-15.md`` criterion 4 c), in
@@ -23,17 +24,18 @@ so the per-run change keys ``reconcile:<run>:<kind>`` replay as no-ops):
 6. the source's pass note (``brain.core.coverage``: ``Discovery.partial``), in a transaction that
    holds the checkpoint lock. The flag changes no other write.
 
-A rate limit of the source (``RateLimited``, ``docs/work/M12-20.md`` decision 5) in ``fetch`` or
-``permissions()`` ends the reads, not the writes: the units already read are written, then steps 4
-and 5 as always (the listing is complete), and then the error is raised, so there is no pass note
-and the run ends ``failed``. Of the listed items not reached, those a retired collection holds or
-hides (asked once per slice from there on, ``docs/work/M05-21.md`` decision 5) are still written as
-below; the others are not written, counted ``left_out``, and never
-missing. In ``discover`` it fails the run before anything is written.
+A rate limit of the source (``RateLimited``, ``docs/work/M12-20.md`` decision 5) in ``fetch``,
+``permissions()`` or ``permissions_of`` ends the reads, not the writes: the units already read are
+written, then steps 4 and 5 as always (the listing is complete), and then the error is raised, so
+there is no pass note and the run ends ``failed``. Of the listed items not reached, those a retired
+collection holds or hides (asked once per slice from there on, ``docs/work/M05-21.md`` decision 5)
+are still written as below; the others are not written, counted ``left_out``, and never missing. In
+``discover`` it fails the run before anything is written.
 
 The items read for this job already (**covered**, ``docs/work/M05-22.md`` decisions 2 and 3) come
 last. A limit at one of them does not fail the run: every other item has been read. Those not read
-again keep what they have and are counted ``kept``, and the run ends as one that met no limit.
+again keep what they have and are counted ``kept``, and the run ends as one that met no limit. How a
+limit beside the answers of ``permissions_of`` counts is ``brain.core.reconcile_read``'s.
 
 Everything reconcile writes comes from the snapshot's comparison under the lock: an item a sync
 changed since is left to that sync, counted ``skipped_concurrent`` and logged once per run with
@@ -43,8 +45,8 @@ failure record raised, ``error`` evidence is written after the rollback on every
 poison item is hidden at once.
 
 A listed item of a retired collection (``brain.core.catalog.retired_reads``, M12-13) counts as
-listed and is neither fetched, read nor written: ``held`` asks without a lock, only to save the
-fetch, and ``write_unit`` decides under the lock. They are counted ``retired``, and logged once per
+listed and is neither fetched, read nor written: the reader asks without a lock, only to save the
+calls, and ``write_unit`` decides under the lock. They are counted ``retired``, and logged once per
 run with the source id and the count only.
 
 The connector's known-items view reads, per read, on a connection of its own in a short read-only
@@ -61,14 +63,14 @@ from datetime import datetime
 
 from brain.core import coverage, engine_finish, engine_source, known_binding
 from brain.core.catalog import checkpoints, evidence, runs, snapshot, sources
-from brain.core.connector_api import Discovery, RateLimited, Source
+from brain.core.connector_api import Discovery, Source
 from brain.core.engine_counts import Counts, log_refused
 from brain.core.engine_env import Env, job_source
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 from brain.core.known_binding import BoundConnector
 from brain.core.reconcile_order_calc import in_order
-from brain.core.reconcile_read import held, not_reached, read_unit, refused_unit
+from brain.core.reconcile_read import Reader, refused_unit
 from brain.core.reconcile_write import Unit, Writer, write_unit
 
 logger = logging.getLogger(__name__)
@@ -158,25 +160,9 @@ async def _run(
     await _collections(env, w, discovery)
     size = env.settings.sync_batch_size
     order = in_order(discovery.items, before, read_before, job_created_at)
-    limit: RateLimited | None = None
-    unread = "left_out"
+    reader = Reader(env, w, totals, connector, source, before, order.covered_from)
     for start in range(0, len(order.items), size):
-        found = order.items[start : start + size]
-        units: list[Unit] = []
-        for index, item in enumerate(found):
-            if limit is not None:  # nothing is read any more
-                units += await not_reached(env, w, totals, before, found[index:], unread)
-                break
-            unit = await held(env, w, before, item)
-            try:
-                unit = unit or await read_unit(env, connector, source, before, item, w.meter)
-            except RateLimited as error:
-                limit = error
-                if start + index >= order.covered_from:
-                    unread = "kept"
-                totals.add(unread)
-            else:
-                units.append(unit)
+        units = await reader.read(order.items[start : start + size], start)
         if units:
             await _write(env, w, totals, units)
     refused = [entry for entry in checked.refused_items if entry.external_id is not None]
@@ -195,8 +181,8 @@ async def _run(
     missing = sorted(ext for ext, state in before.items() if state.live and ext not in names)
     for gone in _slices(missing, size):
         await _write(env, w, totals, [Unit(ext, before[ext], delete=True) for ext in gone])
-    if limit is not None and unread != "kept":  # after every write that needs no read
-        raise limit
+    if (failure := reader.failure) is not None:  # after every write that needs no read
+        raise failure
     await _pass_note(env, w, checked.partial)
 
 

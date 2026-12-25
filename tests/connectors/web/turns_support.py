@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from brain.connectors.web import listing_policy, turns, url_policy
+from brain.connectors.web import budget_calc, listing_policy, turns, url_policy
 from brain.connectors.web.site_rules import SiteRules
 from brain.core import connector_api
 
@@ -34,6 +34,7 @@ NORMALISE: Patched = (url_policy, "normalise")
 CHECK: Patched = (SiteRules, "check")
 LOAD: Patched = (SiteRules, "load")
 LISTED: Patched = (listing_policy, "uncrawled")
+COUNTED: Patched = (budget_calc, "charge_known")
 
 
 async def begin(w: Web) -> None:
@@ -117,6 +118,7 @@ def _back_off() -> Web:
 
 
 PLACES: dict[str, Place] = {
+    "known pages that are counted": Place(lambda: _known(_paths("k")), begin, COUNTED),
     "links": Place(lambda: _site({"/": html(*(AWAY + p for p in _paths("l")))}), crawl, NORMALISE),
     "links that robots.txt disallows": Place(
         lambda: _site({"/": html(*_paths("l"))}, "Disallow: /l"), crawl, CHECK

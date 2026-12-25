@@ -355,3 +355,23 @@ async def test_a_noted_refusal_takes_the_place_of_the_whole_answer() -> None:
     start, body = await through(edge.Edge(tools, never), [part(b"{}", False)])
     assert (start["status"], body["body"]) == (401, UNAUTHORIZED_BODY)
     assert (b"x", b"y") not in start["headers"]
+
+
+async def test_an_app_that_raises_after_its_answer_has_started_gets_no_second_one() -> None:
+    """``docs/work/M13-15.md`` criterion 9. What had gone out stays the only answer."""
+    sent: list[Message] = []
+
+    async def breaks(scope: Scope, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise RuntimeError("synthetic")
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    headers = [(b"authorization", b"Bearer abc")]
+    scope = {"type": "http", "method": "POST", "path": "/mcp", "headers": headers}
+    await edge.Edge(breaks, breaks)(scope, receive, send)
+    assert [(each["type"], each.get("status")) for each in sent] == [("http.response.start", 200)]

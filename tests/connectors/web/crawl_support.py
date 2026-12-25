@@ -99,19 +99,25 @@ class SiteTransport(ReplayTransport):
 @dataclass
 class View:
     """The known items of a source, as the engine's view gives them (M04-15): live ones, by id.
-    ``cut_after`` makes the read after that many pages fail; ``reads`` counts the reads."""
+    ``cut_after`` makes the read after that many pages fail; ``reads`` counts the reads, and
+    ``lookups`` holds the ids of each look-up: an ordinary source makes none (M12-68)."""
 
     items: dict[str, connector_api.KnownItem] = field(default_factory=dict)
     cut_after: int | None = None
     reads: int = 0
+    lookups: list[tuple[str, ...]] = field(default_factory=list)
 
     def add(self, *ids: str, hidden: bool = False, revision: str | None = "sha256:old") -> None:
         digest = None if hidden else connector_api.evidence_digest({connector_api.PUBLIC})
         for one in ids:
             self.items[one] = connector_api.KnownItem(one, "p", False, revision, "k", digest)
 
+    def delete(self, one: str) -> None:
+        self.items[one] = connector_api.KnownItem(one, "p", True, "sha256:old", "k", None)
+
     async def lookup(self, external_ids: tuple[str, ...]) -> dict[str, connector_api.KnownItem]:
-        raise AssertionError("discover reads the view in pages")
+        self.lookups.append(external_ids)
+        return {one: self.items[one] for one in external_ids if one in self.items}
 
     async def live_after(
         self, after: str | None, limit: int
@@ -119,7 +125,8 @@ class View:
         self.reads += 1
         if self.cut_after is not None and self.reads > self.cut_after:
             raise connector_api.KnownItemsUnavailable
-        ids = sorted(one for one in self.items if after is None or one > after)
+        live = (one for one, item in self.items.items() if not item.deleted)
+        ids = sorted(one for one in live if after is None or one > after)
         return tuple(self.items[one] for one in ids[:limit])
 
 

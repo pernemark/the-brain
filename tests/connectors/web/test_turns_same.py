@@ -261,8 +261,10 @@ async def test_a_turn_comes_before_anything_of_the_entry(monkeypatch: pytest.Mon
     waits = []
 
     def look() -> None:
-        assert one._frontier is not None
         frontier = one._frontier
+        if frontier is None:  # the pass counts what the source holds: it has no address yet
+            assert one._budget.crawl == len(loads) == 0
+            return
         held = [*frontier._admitted, *frontier._aliases]
         charged = sum(budget_calc.charge(address(text)) for text in held)
         buffered = one._budget.crawl - charged  # by the sitemaps, until their entries are offered

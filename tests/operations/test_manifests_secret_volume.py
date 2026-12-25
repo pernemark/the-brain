@@ -19,7 +19,7 @@ import pytest
 from brain.config import Settings
 from brain.core.db import connection_kwargs
 from brain.core.identity import AuthenticationFailed, authenticate
-from brain.core.operator_token import OperatorTokenAuthenticator
+from brain.core.operator_token import OPERATOR_MCP_TOKEN_SECRET, OperatorTokenAuthenticator
 from brain.core.s3_content_store import S3ContentStore
 from brain.core.secret_binding_policy import PLATFORM_SECRET_NAMES
 from brain.core.secret_refs import file_secret_reader, settings_secret
@@ -66,7 +66,7 @@ def volume(tmp_path: Path) -> SecretVolume:
 
 
 def read_all(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    """Each secret but the operator token, as the platform's own reader of it gives it."""
+    """Each secret but an operator's two tokens, as the platform's own reader of it gives it."""
     client: dict[str, Any] = {}
     monkeypatch.setattr("boto3.client", lambda _service, **kwargs: client.update(kwargs))
     S3ContentStore(settings, lambda: pytest.fail("no database"))
@@ -101,15 +101,22 @@ async def test_every_reader_follows_the_volume_and_its_rotation(
     volume: SecretVolume, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings = Settings(secrets_dir=volume.path)
-    operator = OperatorTokenAuthenticator(settings)
+    operators = {
+        "operator_token": OperatorTokenAuthenticator(settings),
+        "operator_mcp_token": OperatorTokenAuthenticator(
+            settings, secret=OPERATOR_MCP_TOKEN_SECRET, name="operator-mcp"
+        ),
+    }
     first, second = values("first"), values("second")
 
-    expected = {name: value for name, value in first.items() if name != "operator_token"}
+    expected = {name: value for name, value in first.items() if name not in operators}
     assert read_all(settings, monkeypatch) == expected
-    assert await accepts(operator, first["operator_token"])
+    for name, operator in operators.items():
+        assert await accepts(operator, first[name])
 
     volume.write(second)
-    expected = {name: value for name, value in second.items() if name != "operator_token"}
+    expected = {name: value for name, value in second.items() if name not in operators}
     assert read_all(settings, monkeypatch) == expected
-    assert await accepts(operator, second["operator_token"])
-    assert not await accepts(operator, first["operator_token"])
+    for name, operator in operators.items():
+        assert await accepts(operator, second[name])
+        assert not await accepts(operator, first[name])

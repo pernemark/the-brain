@@ -15,6 +15,11 @@ current evidence is ``known`` or ``unknown`` and not older than the job. ``error
 sync may have hidden the item at a limit, which the reconcile is there to lift. Covered items are
 still read, last, while the source answers; a limit at one of them leaves nothing undone.
 
+``parts`` cuts a slice of them into what is read together (``docs/work/M12-72.md`` decision 7).
+It keeps the order. An item that is fetched is a part by itself, so its permissions are read after
+its content, and the items before it are read before it. No part holds both covered items and
+others, because the part that meets a limit decides how the run ends.
+
 Nothing here decides who may see content, and no principal is seen here.
 """
 
@@ -27,8 +32,9 @@ from uuid import UUID
 
 from brain.core.catalog.evidence import CurrentEvidence
 from brain.core.catalog.snapshot import AssetState
+from brain.core.connector_evidence_group import MAX_EVIDENCE_GROUP
 from brain.core.connector_values import DiscoveredItem
-from brain.core.reconcile_calc import needs_ingest, unconfirmed
+from brain.core.reconcile_calc import needs_fetch, needs_ingest, unconfirmed
 
 COVERING = ("known", "unknown")
 
@@ -82,3 +88,21 @@ def in_order(
 
 def _oldest_first(items: list[tuple[datetime, DiscoveredItem]]) -> list[DiscoveredItem]:
     return [item for _, item in sorted(items, key=lambda entry: entry[0])]  # a stable sort
+
+
+def parts(
+    items: Sequence[DiscoveredItem],
+    before: Mapping[str, AssetState],
+    covered_from: int,
+    most: int = MAX_EVIDENCE_GROUP,
+) -> list[list[DiscoveredItem]]:
+    """``items`` in parts of at most ``most``, those from ``covered_from`` on by themselves."""
+    found: list[list[DiscoveredItem]] = []
+    alone = True  # the last part takes no further item
+    for index, item in enumerate(items):
+        fetched = needs_fetch(before.get(item.ref.external_id), item)
+        if alone or fetched or index == covered_from or len(found[-1]) >= most:
+            found.append([])
+        found[-1].append(item)
+        alone = fetched
+    return found

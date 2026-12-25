@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
 from brain.core import connector_text, guard_exceptions
-from brain.core.connector_errors import ContractViolation, InvalidValue
+from brain.core.connector_errors import ContractViolation, InvalidValue, RateLimited
 from brain.core.connector_evidence import PermissionEvidence
 from brain.core.connector_fields import as_tuple
 from brain.core.connector_rebuild_entries import (
@@ -91,7 +91,7 @@ def _ref(ref: object) -> ItemRef:
     return _built(ref, ItemRef)
 
 
-def _rebuilt[T](build: Callable[[], T], message: str) -> T:
+def guarded[T](build: Callable[[], T], message: str) -> T:
     """``build()``, or :class:`ContractViolation` with ``message`` for what it raises.
 
     Any ``Exception``, not only ``ValueError``: a connector can swap a field for an object whose
@@ -123,9 +123,27 @@ def _change_batch(batch: ChangeBatch) -> CheckedBatch:
     return CheckedBatch(rebuilt, entries)
 
 
-def _due() -> float:
+def next_turn() -> float:
     """When the event loop is due its next turn, counted from now."""
     return monotonic() + TURN_SECONDS
+
+
+def turn_is_due(at: float) -> bool:
+    return monotonic() >= at
+
+
+async def in_turns[T](steps: Iterator[T | None], message: str) -> T:
+    """What ``steps`` gives in the end, with a turn of the event loop wherever it gives None.
+
+    Each piece of work between two turns runs inside the guard (:func:`guarded`, with ``message``),
+    and the turn outside it, so a cancellation that arrives there ends the check as a cancellation.
+    """
+    result: T | None = None
+    while result is None:
+        result = guarded(lambda: next(steps), message)
+        if result is None:
+            await asyncio.sleep(0)
+    return result
 
 
 def _discovery(discovery: Discovery) -> Iterator[CheckedDiscovery | None]:
@@ -134,15 +152,15 @@ def _discovery(discovery: Discovery) -> Iterator[CheckedDiscovery | None]:
     What the listing holds is taken before the first turn: the two lists and ``partial``. Its values
     are read one by one, each once and in one go (``brain.core.connector_rebuild_entries``).
     """
-    due = _due()
+    due = next_turn()
     given_collections = _each(discovery.collections, DiscoveredCollection, "collections")
     given_items = _each(discovery.items, DiscoveredItem, "items")
     partial = field_values(discovery, Discovery)["partial"]  # never the class default
     collections: list[DiscoveredCollection | RefusedCollection] = []
     for collection in given_collections:
-        if monotonic() >= due:
+        if turn_is_due(due):
             yield None
-            due = _due()  # what others did in the turn is no work of this check
+            due = next_turn()  # what others did in the turn is no work of this check
         collections.append(collection_entry(collection))
     valid_collections = tuple(c for c in collections if type(c) is DiscoveredCollection)
     known = frozenset(c.external_id for c in valid_collections)
@@ -151,9 +169,9 @@ def _discovery(discovery: Discovery) -> Iterator[CheckedDiscovery | None]:
     )
     items: list[DiscoveredItem | RefusedItem] = []
     for item in given_items:
-        if monotonic() >= due:
+        if turn_is_due(due):
             yield None
-            due = _due()
+            due = next_turn()
         items.append(item_entry(item, known, refused_ids))
     refused_items = tuple(item for item in items if type(item) is RefusedItem)
     ids = [item.ref.external_id for item in items if type(item) is DiscoveredItem]
@@ -185,7 +203,7 @@ def _evidence(result: PermissionEvidence) -> PermissionEvidence:
 def change_batch(batch: ChangeBatch) -> CheckedBatch:
     """The batch's checkpoint and every :class:`Change` built again, each entry checked on its
     own: one refused entry is reported, never the whole batch (a refused checkpoint is)."""
-    return _rebuilt(lambda: _change_batch(batch), "changes returned an invalid batch")
+    return guarded(lambda: _change_batch(batch), "changes returned an invalid batch")
 
 
 async def discovery(result: Discovery) -> CheckedDiscovery:
@@ -193,32 +211,42 @@ async def discovery(result: Discovery) -> CheckedDiscovery:
 
     A listing can be as long as its source, so between two entries the event loop gets a turn as
     soon as :data:`TURN_SECONDS` have gone: heartbeats and other jobs go on
-    (``docs/work/M12-69.md``). Each piece of work between two turns runs inside the guard, and the
-    turn outside it, so a cancellation that arrives there ends the check as a cancellation. Nothing
-    is handed on before the last entry is checked.
+    (``docs/work/M12-69.md``; :func:`in_turns`). Nothing is handed on before the last entry is
+    checked.
 
     A connector must not alter a value after returning it. One that does so in a turn gets nothing
     past a rule, but the lists are of one moment and the values in them are not, so the listing can
     be a mixture of before and after.
     """
-    steps = _discovery(result)
-    checked: CheckedDiscovery | None = None
-    while checked is None:
-        checked = _rebuilt(lambda: next(steps), "discover returned an invalid discovery")
-        if checked is None:
-            await asyncio.sleep(0)
-    return checked
+    return await in_turns(_discovery(result), "discover returned an invalid discovery")
 
 
 def fetched(item: FetchedItem) -> FetchedItem:
     """A new item, its ref built again and its content hash recomputed; the hash the connector's
     item carries must be exactly that one."""
-    rebuilt = _rebuilt(lambda: _fetched(item), "fetch returned an invalid item")
-    if not _rebuilt(lambda: _same_hash(item, rebuilt), FORGED_HASH):
+    rebuilt = guarded(lambda: _fetched(item), "fetch returned an invalid item")
+    if not guarded(lambda: _same_hash(item, rebuilt), FORGED_HASH):
         raise ContractViolation(FORGED_HASH) from None
     return rebuilt
 
 
+def _retry_after(error: RateLimited) -> object:
+    """The number the connector's error holds, or None if reading it raises: a subclass may have
+    made it a property, and an error that cannot be read is still a limit."""
+    try:
+        return error.retry_after
+    except BaseException as raised:
+        if guard_exceptions.propagates(raised, guard_exceptions.cancelling()):
+            raise
+    return None
+
+
+def rate_limited(error: RateLimited) -> RateLimited:
+    """A new error of exactly the core's class that holds only the connector's ``retry_after``,
+    checked again (it may have been altered)."""
+    return RateLimited(_retry_after(error))
+
+
 def evidence(result: PermissionEvidence) -> PermissionEvidence:
     """New evidence: every principal parsed again from its string, ``read_at`` checked again."""
-    return _rebuilt(lambda: _evidence(result), "permissions returned invalid evidence")
+    return guarded(lambda: _evidence(result), "permissions returned invalid evidence")
