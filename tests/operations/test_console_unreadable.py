@@ -85,42 +85,45 @@ async def test_the_others_are_listed_and_written_as_always(
     before = [await row_of(bench, each) for each in (bad, plain)]
     caplog.set_level(logging.DEBUG)
     caplog.clear()
-    ids = sorted((bad["id"], plain["id"]))
+    # A removed source's settings are not read for the list, so it is not known to be a bad one.
+    ids = sorted(each["id"] for each in (bad, plain) if (each, state) != (bad, "removed"))
     text = ""
 
-    def one_warning_each() -> None:
+    def warnings(expected: list[str]) -> None:
         nonlocal text
         text += "".join(JsonFormatter().format(record) for record in caplog.records)
-        assert sorted(warned(caplog)) == ids
+        assert sorted(warned(caplog)) == expected
 
     other = await bench.add("other", ENTERED)
-    one_warning_each()
+    warnings([])
     listed = {each["name"]: each for each in (await bench.ok("GET", ""))["sources"]}
-    one_warning_each()
+    warnings(ids)
     assert set(listed) == {"bad", "plain", "other"}
-    assert {listed[name]["credential_state"] for name in ("bad", "plain")} == {"outdated"}
+    for name in ("bad", "plain"):
+        found = listed[name]["credential_state"], listed[name]["settings_digest"]
+        assert found == ("outdated", None)
     assert listed["bad"]["state"] == state
     assert listed["bad"]["last_sync"]["status"] == "succeeded"
     assert listed["other"]["credential_state"] == "missing"
 
-    # Another source goes through every write, and each answer has one warning per bad source.
+    # Another source goes through every write, and no answer has read the bad ones' settings.
     other = await bench.store(other)
-    one_warning_each()
+    warnings([])
     other = await bench.approve(other)
-    one_warning_each()
+    warnings([])
     other = await bench.edited(other, {**ENTERED, "a": 1})
-    one_warning_each()
+    warnings([])
     other = await bench.approve(other)
-    one_warning_each()
+    warnings([])
     await bench.post(other, "enable")
-    one_warning_each()
+    warnings([])
     await bench.post(other, "sync")
     await bench.post(other, "test")
     caplog.clear()
     await bench.post(other, "disable")
-    one_warning_each()
+    warnings([])
     await bench.ok("DELETE", f"/{other['id']}")
-    one_warning_each()
+    warnings([])
 
     # The bad one's own detail is the fixed 503, with one warning.
     response = await bench.send("GET", f"/{bad['id']}")

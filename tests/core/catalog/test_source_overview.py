@@ -432,6 +432,74 @@ async def test_a_removal_between_two_queries_does_not_change_the_answer(
         assert await overview(reader, settings_named=None) == []
 
 
+# --- what is read (docs/work/M13-28.md decision 6) ------------------------------------------------
+
+
+async def test_one_source_by_its_id_and_what_the_caller_makes_of_the_settings(
+    own_database_url: str,
+) -> None:
+    async with open_connections(own_database_url, 1) as (conn,):
+        await one_and_all(conn)
+
+
+async def one_and_all(aconn: AConn) -> None:
+    names = ("a", "b", "gone", "unreadable")
+    made_of = {
+        name: await sources.upsert(
+            aconn,
+            name=name,
+            connector_type="fake",
+            config={"token_ref": name, "n": 1},
+            schedule="0 * * * *",
+        )
+        for name in names
+    }
+    ids = {name: source.id for name, source in made_of.items()}
+    await bind_it(aconn, made_of["a"], "a")
+    for name in ("a", "gone"):
+        await seed(aconn, ids[name], [run("incremental", "succeeded", 1, 2)])
+    await remove(aconn, ids["gone"])
+    await aconn.execute(
+        "UPDATE sources SET config = ('{\"n\": ' || repeat('7', 5000) || '}')::jsonb "
+        "WHERE name = 'unreadable'"
+    )
+    made: list[tuple[Any, ...]] = []
+
+    def derive(*args: Any) -> str:
+        made.append(args)
+        return f"of {args[1]['token_ref']}"
+
+    listed = {
+        each.name: each
+        for each in await overview(aconn, settings_named=None, include_removed=True, derive=derive)
+    }
+    assert made == [("fake", {"token_ref": name, "n": 1}, "0 * * * *", None) for name in ("a", "b")]
+    assert {name: each.derived for name, each in listed.items()} == {
+        **{"a": "of a", "b": "of b"},
+        **{"gone": None, "unreadable": None},
+    }
+    # The settings of the removed one are not read for the list, and it is not a bad one.
+    gone = listed["gone"]
+    assert (gone.secret_names, gone.binding_state, gone.unreadable) == ((), "outdated", False)
+    for name, source_id in ids.items():
+        (one,) = await overview(
+            aconn, settings_named=None, include_removed=True, source_id=source_id, derive=derive
+        )
+        if name == "gone":  # asked for by its id, its settings are read
+            assert (one.secret_names, one.binding_state) == (("gone",), "none")
+            assert one.derived == "of gone"
+        else:
+            assert one == listed[name]
+    assert await overview(aconn, settings_named=None, source_id=ids["gone"]) == []
+    assert await overview(aconn, settings_named=None, source_id=uuid4()) == []
+
+    def failing(*_: Any) -> None:
+        raise ValueError("synthetic-canary")
+
+    (one,) = await overview(aconn, settings_named=None, source_id=ids["a"], derive=failing)
+    assert (one.unreadable, one.derived, one.binding_state) == (True, None, "outdated")
+
+
 # --- states (docs/work/M13-20.md decision 7) ------------------------------------------------------
 
 

@@ -305,10 +305,13 @@ async def test_the_list_has_the_digest_of_the_detail_in_every_state(
         if name.startswith("bad"):
             assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
             assert (source["settings_digest"], source["credential_state"]) == (None, "outdated")
+        elif name == "removed":  # the list does not read its settings (M13-28 decision 6)
+            assert response.json()["source"]["settings_digest"]
+            assert (source["settings_digest"], source["credential_state"]) == (None, "outdated")
         else:
             assert source["settings_digest"] == response.json()["source"]["settings_digest"]
             digests.add(source["settings_digest"])
-    assert len(digests) == 6  # each holds a credential name of its own
+    assert len(digests) == 5  # each holds a credential name of its own
     # The digest of the list is the one that `enable` and `test` take.
     assert (await bench.post(listed["off"], "test"))["report"]["passed"] is True
     assert (await bench.post(listed["off"], "enable"))["source"]["state"] == "on"

@@ -42,9 +42,10 @@ def nodes(plan: Any) -> Iterator[dict[str, Any]]:
         yield from nodes(child)
 
 
-async def reads_of_runs(conn: AConn, query: str, *params: Any) -> list[tuple[str, str | None]]:
+async def reads_of_runs(conn: AConn, query: str, params: Any) -> list[tuple[str, str | None]]:
     """(node type, index) of every node of the plan that reads ``sync_runs``."""
-    (found,) = await one(conn, f"EXPLAIN (FORMAT JSON) {query}", *params)
+    cursor = await conn.execute(f"EXPLAIN (FORMAT JSON) {query}".encode(), params)
+    ((found,),) = await cursor.fetchall()
     return [
         (node["Node Type"], node.get("Index Name"))
         for node in nodes(found[0]["Plan"])
@@ -59,12 +60,14 @@ async def test_no_run_query_scans_the_table(conn: AConn) -> None:
     await conn.execute("ANALYZE sources")
     await conn.execute("ANALYZE sync_runs")
     assert await one(conn, "SELECT count(*) FROM sync_runs") == (200_000,)
-    for include_removed in (False, True):
-        reads = await reads_of_runs(conn, source_overview._LATEST, include_removed)
+    (some_id,) = await one(conn, "SELECT id FROM sources WHERE name = 's2'")
+    for include_removed, source_id in ((False, None), (True, None), (True, some_id)):
+        wanted = {"removed": include_removed, "id": source_id}
+        reads = await reads_of_runs(conn, source_overview._LATEST, wanted)
         assert reads == [("Index Scan", INDEX)] * 2  # the latest, and the latest successful one
     for number in (1, 2):  # without any reconcile, and with some
         (source_id,) = await one(conn, "SELECT id FROM sources WHERE name = %s", f"s{number}")
-        reads = await reads_of_runs(conn, source_overview._RECENT, source_id, 100)
+        reads = await reads_of_runs(conn, source_overview._RECENT, (source_id, 100))
         assert [node for node, _ in reads] == ["Index Scan"]
         assert len(await recent_runs(conn, source_id, 100)) == 100
     found = {row.name: row for row in await overview(conn, settings_named=None)}

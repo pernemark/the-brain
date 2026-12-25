@@ -137,7 +137,7 @@ async def seed(conn: AConn, changes: dict[str, Any]) -> list[dict[str, Any]]:
         removed,
         "removed",
         "removed",
-        "not_needed",
+        "outdated",  # its settings are not read for the list (M13-28 decision 6)
         schedule="* * * * *",
         removed_at="2026-05-31T12:00:00.000000Z",
     )
@@ -169,7 +169,10 @@ async def seed(conn: AConn, changes: dict[str, Any]) -> list[dict[str, Any]]:
     cursor = await conn.execute(
         "SELECT id, connector_type, config, schedule, reconcile_schedule FROM sources"
     )
-    digests = {str(row[0]): settings_digest(*row[1:]) for row in await cursor.fetchall()}
+    digests: dict[str, str | None] = {
+        str(row[0]): settings_digest(*row[1:]) for row in await cursor.fetchall()
+    }
+    digests[str(removed)] = None
     return [{**each, "settings_digest": digests[each["id"]]} for each in expected]
 
 

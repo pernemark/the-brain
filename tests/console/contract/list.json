@@ -103,12 +103,12 @@
         "reconcile_schedule": "0 2 * * *",
         "next_sync_at": null,
         "next_reconcile_at": null,
-        "credential_state": "not_needed",
+        "credential_state": "outdated",
         "last_sync": null,
         "last_reconcile": null,
         "last_sync_success_at": null,
         "last_reconcile_success_at": null,
-        "settings_digest": "b5dafdc3a5ac67d89a406fba4a10faaa2ccf369ec4c919140afd41143c2bbeea"
+        "settings_digest": null
       },
       {
         "id": "7f0c1f0e-6f0a-4f5b-9a55-0d5f5a0f3c05",
