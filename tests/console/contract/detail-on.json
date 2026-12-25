@@ -38,12 +38,54 @@
         "mount_ref": "share_mount"
       },
       "settings_digest": "ad3dc2eaaf95ad8ef2b8552018849bc0f878a3874e688f3b64c52fba03f02fa3",
+      "unconfirmed": false,
       "references": [
         {
           "name": "share_mount",
           "stored": null
         }
       ],
+      "review": {
+        "addresses": [
+          {
+            "use": "read",
+            "understood": true,
+            "scheme": "file",
+            "host": null,
+            "port": null,
+            "subdomains": false,
+            "path": "/srv/share",
+            "written": "/srv/share",
+            "written_cut": false,
+            "where": "settings.root",
+            "count": 1
+          },
+          {
+            "use": "link",
+            "understood": true,
+            "scheme": "https",
+            "host": "files.example.org",
+            "port": 443,
+            "subdomains": false,
+            "path": null,
+            "written": "https://files.example.org/",
+            "written_cut": false,
+            "where": "settings.base_url",
+            "count": 1
+          }
+        ],
+        "more": 0,
+        "access": [],
+        "credentials": [
+          {
+            "name": "share_mount",
+            "use": "approved",
+            "used_by": [],
+            "more": 0
+          }
+        ],
+        "credentials_more": 0
+      },
       "credentials_left": false,
       "runs": [
         {

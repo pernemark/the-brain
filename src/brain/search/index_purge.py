@@ -37,7 +37,7 @@ async def purge_replaced(env: Env, conn: ledger.Conn, client: OpenSearchClient) 
     async with locks.rebuild_lock(conn), locks.create_lock(conn):
         live = await client.alias_targets(alias)
         if live:
-            return await index_rebuild.delete_unnamed(client, alias, live)
+            return await index_rebuild.delete_unnamed(client, conn, alias, live)
         if any(mapping.is_owned_index(alias, n) for n in await client.alias_indexes(alias)):
             raise IndexStale
         return 0

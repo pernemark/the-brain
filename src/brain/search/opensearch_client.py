@@ -5,7 +5,8 @@ TLS is verified (host name too) against ``search_ca_file`` and the system store,
 user is sent as Basic authentication over ``https`` only (``docs/work/M08-11.md`` 3 and 4).
 No redirect is followed, no proxy of the environment is used, and a response is read with a bound.
 Errors have fixed text and never hold anything of a response: ``IndexUnavailable`` for a
-connection error, a time-out or a ``5xx``, ``IndexOvertaken`` for a write that came too late,
+connection error, a time-out or a ``5xx`` (but the one that refuses an alias a second index to
+write to), ``IndexOvertaken`` for a write that came too late,
 ``IndexRejected`` for everything else unexpected.
 """
 
@@ -32,6 +33,9 @@ MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
 _EXISTS: Final = "resource_already_exists_exception"
 _MISSING_DOC: Final = "document_missing_exception"
 _CONFLICT: Final = "version_conflict_engine_exception"
+_MISSING_INDEX: Final = "index_not_found_exception"
+# The answer, with status 500, to an alias request that would leave an alias two write indexes.
+_SECOND_WRITE_INDEX: Final = "illegal_state_exception"
 
 
 def _parse(content: bytes) -> dict[str, Any]:
@@ -55,10 +59,39 @@ def _error_type(answer: dict[str, Any]) -> object:
     return error.get("type") if isinstance(error, dict) else None
 
 
+def _alias_error(status: int, content: bytes, leaving: str | None) -> type[SearchError] | None:
+    """What an alias request came to; ``None`` when it was carried out, or when the index that it
+    was to delete, ``leaving``, is not there."""
+    if status == 200:
+        return None
+    try:
+        answer = _parse(content)
+    except IndexRejected:
+        answer = {}
+    kind = _error_type(answer)
+    if status == 500 and kind != _SECOND_WRITE_INDEX:
+        return IndexUnavailable
+    if leaving is not None and status == 404 and kind == _MISSING_INDEX:
+        return None if answer["error"].get("index") == leaving else IndexRejected
+    return IndexRejected
+
+
 def _all_shards(status: int, answer: dict[str, Any]) -> None:
     shards = answer.get("_shards")
     if status != 200 or not isinstance(shards, dict) or shards.get("failed") != 0:
         raise IndexRejected
+
+
+def _given(index: str, alias: str) -> dict[str, Any]:
+    """The action that gives ``index`` the alias, as the one index to write to."""
+    return {"add": {"index": index, "alias": alias, "is_write_index": True}}
+
+
+def _taken(held: list[str], alias: str) -> list[dict[str, Any]]:
+    """The actions that take the alias from ``held``, each by its own name: a pattern would cover
+    the index of the security plugin, and a secured node refuses that (``docs/work/M08-19.md``).
+    When one of them has it no more, nothing of the request is done."""
+    return [{"remove": {"index": name, "alias": alias, "must_exist": True}} for name in held]
 
 
 def _missing_ids(actions: list[bulk_calc.Action], answer: dict[str, Any]) -> set[str]:
@@ -111,7 +144,10 @@ class OpenSearchClient:
         path: str,
         content: bytes | None = None,
         media_type: str = "application/json",
+        *,
+        read: int | None = None,
     ) -> tuple[int, bytes]:
+        """The status and the body; ``read`` is a ``5xx`` status that the caller tells apart."""
         failure: type[SearchError] | None = None
         status = 0
         received = bytearray()
@@ -128,7 +164,7 @@ class OpenSearchClient:
                         break
         except (httpx.HTTPError, httpx.InvalidURL):
             failure = IndexUnavailable
-        if failure is None and status >= 500:
+        if failure is None and status >= 500 and status != read:
             failure = IndexUnavailable
         if failure is not None:
             raise failure  # outside the handler: the cause, with its URL, is not chained
@@ -143,9 +179,10 @@ class OpenSearchClient:
             raise IndexRejected
 
     async def put_alias(self, index: str, alias: str) -> None:
-        status, _ = await self._call("PUT", f"/{index}/_alias/{alias}")
-        if status != 200:
-            raise IndexRejected
+        """Give ``index`` the alias, as the one index to write to. ``IndexRejected`` when another
+        index has it with that mark: only one can be that, and the alias stays there. Beside an
+        index without the mark, which only an older version gives the alias, it is carried out."""
+        await self._change_alias([_given(index, alias)])
 
     async def alias_targets(self, alias: str) -> list[str]:
         """The indexes ``alias`` points to; empty if there is no such alias.
@@ -166,17 +203,30 @@ class OpenSearchClient:
             raise IndexRejected
         return sorted(_parse(content))
 
-    async def switch_alias(self, index: str, alias: str) -> None:
-        """Move ``alias`` to ``index`` alone, in one atomic request.
+    async def switch_alias(self, index: str, alias: str, held: list[str]) -> None:
+        """Move ``alias`` from ``held``, the indexes it names, to ``index`` alone.
+        ``IndexRejected`` when it has moved on since: nothing is done then."""
+        await self._change_alias([*_taken(held, alias), _given(index, alias)])
 
-        Each index the alias names is removed by its own name: a pattern would cover the index of
-        the security plugin, and a secured node refuses that (``docs/work/M08-19.md``)."""
-        held = await self.alias_targets(alias)
-        actions = [{"remove": {"index": name, "alias": alias}} for name in held]
-        actions.append({"add": {"index": index, "alias": alias}})
-        status, _ = await self._call("POST", "/_aliases", json.dumps({"actions": actions}).encode())
-        if status != 200:
-            raise IndexRejected
+    async def delete_beside(self, name: str, alias: str, held: list[str]) -> None:
+        """Delete the index ``name`` while ``alias`` still names ``held``, one index or more, and
+        leave the alias there; a ``name`` that is not there is accepted. ``IndexRejected`` when
+        the alias has moved on since, maybe to ``name``: nothing is done then."""
+        kept = [_given(index, alias) for index in held]
+        if len(kept) > 1:  # of an alias that no request of today makes: only one can be written to
+            kept = [{"add": {"index": index, "alias": alias}} for index in held]
+        actions = [*_taken(held, alias), *kept, {"remove_index": {"index": name}}]
+        await self._change_alias(actions, leaving=name)
+
+    async def _change_alias(
+        self, actions: list[dict[str, Any]], *, leaving: str | None = None
+    ) -> None:
+        """All of ``actions`` or none, in one atomic request (``docs/work/M12-76.md``).
+        ``IndexRejected`` for a refusal. After ``IndexUnavailable`` it can still be carried out."""
+        body = json.dumps({"actions": actions}).encode()
+        status, content = await self._call("POST", "/_aliases", body, read=500)
+        if (error := _alias_error(status, content, leaving)) is not None:
+            raise error
 
     async def delete_index(self, name: str) -> None:
         """Delete the index ``name``; one that is not there is accepted."""

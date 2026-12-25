@@ -42,7 +42,8 @@ from typing import Any, Final
 from uuid import UUID
 
 from brain.core.catalog.errors import InvalidInput
-from brain.core.catalog.sources import REF_SUFFIX, Source, check_config_key
+from brain.core.catalog.source_config_policy import REF_SUFFIX, check_config_key
+from brain.core.catalog.sources import Source
 from brain.core.secret_names_policy import is_secret_name
 from brain.core.source_secret_names_policy import (
     field_of,

@@ -30,6 +30,7 @@ from tests.core.operator_request_support import put
 from tests.operations.onboard_support import DeskConnector, toml
 from tests.operations.purge_support import CANARY, bucket_of_its_own, purge_world
 from tests.operations.role_work import Place, Work, object_store
+from tests.operations.unconfirmed_support import insert
 from tests.search.code_support import SPOOL_DIR, CodeWorld
 from tests.search.support import World
 from tests.worker.support import database_fields, restored_logging, store_secrets
@@ -147,8 +148,21 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
         await command(onboarding, "enable", title)
         await command(onboarding, "unbind", title)
 
+    async def unconfirmed() -> None:
+        """A source that a client added (M13-28): shown with what to look at, and confirmed."""
+        title = f"client-{uuid4().hex}"
+        async with await psycopg.AsyncConnection.connect(place.url, autocommit=True) as conn:
+            await insert(conn, title, kind, {"page": "1"})
+        shown = await fields_of(onboarding, "show", title)
+        assert shown["unconfirmed"] is True
+        given = ("--digest", str(shown["digest"]))
+        assert (await fields_of(onboarding, "dry-run", title, *given))["passed"] is True
+        await command(onboarding, "enable", title, *given)
+        assert "unconfirmed" not in await fields_of(onboarding, "show", title)
+
     async def work() -> None:
         await onboarded()
+        await unconfirmed()
         identity = operator_identity.main
         await command(identity, "add", "operator")
         await command(identity, "disable", "operator")

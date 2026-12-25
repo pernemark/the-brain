@@ -209,7 +209,10 @@ of its steps and lets the second work at that moment.
 | Index lock and lock of the source: index job, `reindex`, the purge's documents, the sweep | The requests of one bulk call. The index refuses them over newer documents, by their version | `test_a_late_index_job`, `test_a_late_reindex_or_one_that_is_second`, `test_a_late_purge_of_an_item_that_is_back`, `test_the_documents_that_a_purge_took_stay_away`, `test_a_late_sweep` |
 | The same | Documents that nobody wrote since: a chunk past the present count, of the present revision, can be found and shown until the source's next index job | Accepted, `docs/work/M12-75.md` decision 5; `test_the_next_index_job_takes_what_a_late_call_left` |
 | The same, the update of the permission fields | Older permission fields, until the item's next evidence. It can hide the item, and gives nobody access | Accepted, `docs/work/M12-75.md` decision 3; `test_a_late_refresh_changes_permission_fields_only` |
-| Index lock (exclusive), rebuild lock, create lock: rebuild until its switch, the purge of replaced indexes, a first index job | Indexes deleted, the alias | Issue #623 |
+| Index lock (exclusive), rebuild lock, create lock: rebuild until its switch, the purge of replaced indexes, a first index job | The switch, the first alias and the deletion of an index. OpenSearch refuses each once the alias has moved on, and an alias a second index to write to; what is deleted was listed under the lock | `test_a_late_clean_up_deletes_no_live_index`, `test_an_index_that_goes_live_during_a_late_clean_up_stands`, `test_a_late_first_job_makes_no_second_alias`, `test_a_late_switch_leaves_the_alias_to_the_second`, and while the next holder cleans up `test_a_late_switch_during_a_clean_up_keeps_its_index` |
+| The same, a switch that nobody refuses because no other came before it; also with the session alive, when neither the switch nor the deletion after it got an answer | Documents that an index job on the old index has removed or made fewer meanwhile are in the new one, and can be found and shown until each source's next index job, which the rebuild runs at its end when its process is there | Accepted, `docs/work/M12-76.md` decision 6 and its third amendment; `test_what_a_late_switch_leaves_goes_with_an_index_job`, `test_a_switch_and_a_deletion_without_an_answer` |
+| The same, a bulk call to an index that was deleted meanwhile | An index that OpenSearch makes for it. No alias names it and no search reads it; the next rebuild or purge deletes it | Accepted, `docs/work/M12-76.md` decision 5 |
+| The same, the first switch of all, while another rebuild cleans up | That rebuild can delete the index that it made live. There was none before, and the rebuild builds one | Accepted, `docs/work/M12-76.md`, second amendment of 2026-12-25 |
 | Rebuild lock, a rebuild in its grace | The deletes of the indexes it replaced, whose names never come back | `test_a_rebuild_in_its_grace_deletes_only_what_it_replaced` |
 | Code lock, and in its transaction the source's row (`code_manifest.hold_source`): `code_index_job`, `code_purge` | The next holder's request in the spool can go, until the next job or purge | Accepted (1), `test_a_late_removal_takes_a_request_until_the_next_job` |
 | The same | An older archive, put in place before the next holder had deleted the drafts. No search gives it, but it can stay, with text that was purged meanwhile, until the first code index job or purge run after the indexer has taken it | Issue #641. The drafts: `test_the_draft_of_an_older_archive_is_deleted`, `test_the_draft_with_purged_files_is_deleted`, `test_an_archive_put_in_place_while_the_purge_looks_goes_with_the_next` |
@@ -221,7 +224,7 @@ of its steps and lets the second work at that moment.
 
 "Accepted (n)" is point n of the amendment in `docs/work/M12-63.md`. The tests are the three files `test_lost_locks.py` in `tests/core/`, `tests/operations/` and `tests/search/`, for the console
 `tests/operations/test_console_store_under_way.py`, and for the document index `test_late_writes.py`, `test_late_leftovers.py` and
-`test_late_refresh.py` in `tests/search/`.
+`test_late_refresh.py`, and for the index as a whole `test_late_lifecycle.py`, in `tests/search/`.
 
 ## Content store
 
@@ -769,17 +772,43 @@ Cost: every chunk is embedded again, and index jobs do nothing while the rebuild
 `index_deferred`; the catch-up does their work). A rebuild that fails before the alias switch leaves the alias and its index
 as they were. If the switch happened and the command then failed (its answer was lost, or a later step did), the alias names
 the new index, the command exits 1 and the old index stays; run `check`. A stopped or failed rebuild can leave an unused index
-that the next `rebuild` deletes. **After a rebuild that was stopped** (the process ended, or a request of it that ended with `stopped`)
+that the next `rebuild` deletes. **After a rebuild that was stopped** (the process ended, or a request of it that ended with `stopped` or `not_allowed`)
 search goes on with one index. Before the switch that is the old one, and `check` says `pending` for the items that the rebuild had come to:
 a change of theirs is not found until the next index job of their source, which writes their documents again. After the switch it is the new one, and
 `check` says `pending` only when something changed during the rebuild, which the next index job of that source brings in. So run
-`check`, and unless it says `ok`, start the rebuild again or reindex each source. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
+`check`, and unless it says `ok`, start the rebuild again or reindex each source. When the switch was just being made, it can still arrive
+after that `check`: "The switch can also arrive" below holds for it, and another rebuild puts everything right. `--lock-wait-seconds` (1 to 86400, default 600) bounds the wait for
 running index jobs; `--grace-seconds` (0 to 3600, default four times `BRAIN_SEARCH_TIMEOUT_SECONDS`) keeps the replaced
 index for the searches in flight.
 
 Exit codes: `0` success (`check`: ok); `1` a failure (the error's class name on stderr), including a failed catch-up after
 the switch; `2` usage or settings; `3` another rebuild or check runs, or index jobs kept the index too long; `4` `check`
 found the index not ok.
+
+**A rebuild or purge that loses its database session (M12-76)** fails, with `AdminShutdown` or another error of the database, or with
+`IndexRejected` when another rebuild has moved the alias meanwhile; so can one that kept its session, when such a late switch arrives
+while it cleans up. It deletes no live index, and the alias stays on one. Run it again.
+
+The switch can also arrive after the rebuild that sent it has failed: when its session ended right before it, or when the rebuild got an
+answer neither to the switch nor to the deletion of its new index (`IndexUnavailable`). Until each source's next index job the new index
+then lacks what changed since the rebuild began, and text that was withdrawn meanwhile can be found in it. So after a rebuild that ended
+with an error of the database or with `IndexUnavailable`, run `rebuild` again.
+
+**An unused index on a full disk.** A purge or a rebuild deletes an unused index in a request that names the live one too. While
+OpenSearch blocks changes to the live index because its disk is nearly full (`cluster_block_exception`; from 95 % by default), it refuses
+that request: the command ends with `IndexRejected` and deletes nothing. If you can free space in another way, do that and run the command
+again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule) and none ended with
+`IndexUnavailable` in the last minutes. As the user with the role `brain_index`, with the names of the example above:
+
+```bash
+worker() { curl --fail-with-body -sS -K <(printf 'user = "%s:%s"\n' brain-worker "$(cat worker/search_password)") --cacert "$ca" "$@"; }
+worker "$node/$alias-m*/_alias?pretty"      # every index with its aliases, in one answer
+worker -X DELETE "$node/<full name>"        # never a pattern
+```
+
+Only an index that stands there with `"aliases" : { }` is unused; one with the alias is live. When none has the alias, stop, and run
+`rebuild` once there is space. Ask once more directly before you delete. OpenSearch lifts the block by itself once there is space; then
+run the purge or the rebuild again, and `check`.
 
 **Writes that come too late (M12-75).** Every write of whole documents carries a version from the sequence `search_index_writes_seq`
 in PostgreSQL, taken by the holder of the source's index lock. OpenSearch refuses a lower one, so the late request of a job that has
@@ -1521,8 +1550,8 @@ The console process ("Operator console", above) serves these routes: `create_ope
 
 | Route | Answer |
 |---|---|
-| `GET /api/sources` | Every source, removed ones too, with its state, next runs, credential state and latest runs |
-| `GET /api/sources/{id}` | One source with its settings, references and newest 50 runs; 404 for any other value |
+| `GET /api/sources` | Every source, removed ones too, with its state, next runs, credential state and latest runs. The settings of a removed source are not read: `settings_digest` is null and `credential_state` is `outdated` |
+| `GET /api/sources/{id}` | One source with its settings, references, what to look at in them (`review`) and newest 50 runs; 404 for any other value |
 | `GET /api/gaps` | The object of `gaps --json` in pages, each source with its `id`. Query: `source` (an id), `only_gaps` (`true` or `false`), `after`, `limit` (1 to 500 collections, default 100), `timeout_seconds` (1 to 120) |
 | `GET /api/collections` | The object of `retire list --json`. Query: `source` (required), `after` (an external id), `limit` (1 to 1000, default 100) |
 | `GET /api/collection` | The object of `retire show --json`. Query: `source` and `collection` (an external id), both required |
@@ -1579,6 +1608,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | Request | What it does |
 |---|---|
 | `POST /api/sources` | Adds a source, switched off |
+| `POST /api/sources/check` | The body of `POST /api/sources`: refuses what adding would refuse and says what a person would have to look at (`review`); for the name of a live source of the same type it checks a change of that one. Stores nothing |
 | `PUT /api/sources/{id}` | Replaces the settings and both schedules; the switch stays |
 | `PUT /api/sources/{id}/credentials/{field}` | Stores a credential that the settings name as `console:<field>` |
 | `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
@@ -1588,6 +1618,10 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
 | `DELETE /api/sources/{id}` | Removes the source for good, then its credential files |
 
+- **Settings that no person has confirmed** (`unconfirmed`, M13-28) are those that a client wrote over MCP. The answers for one source have
+  `review`: from where the platform will read, who will see it, and which other sources use the same credentials. An edit, a stored
+  credential, an approval, a test and a switch-on by a person confirm the settings with the digest that was sent; switching off, a sync and
+  a removal do not. **No source has the mark before M13-17, and the page does not show it or `review` before M13-31.**
 - **After a 503 the outcome can be unknown.** Send the request again: a write that did happen is then refused as `changed` or
   `name_taken`, or repeating it is no error. `disable` and `DELETE` commit before their answer is read, so they hold although the
   answer is a 503.
@@ -1663,6 +1697,12 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **`bind`** takes the digest that `add`, `update` or `show` printed, so it binds only what you reviewed. A platform secret (the database
   password, a content store key, the embeddings credential and so on) is refused by name, in a definition too.
 - **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
+- **Settings that nobody has confirmed** (M13-28): those that a client wrote over MCP; no source has them before M13-17. For such a source
+  `show` also prints `unconfirmed: true`, the settings as one line of JSON, and `review`, one line of JSON for each entry: `addresses` (from
+  where the platform will read; `understood: false` comes first), `access` (who will see the content) and `credentials` (where each secret
+  would go, and which other sources use it; `new` and `changed` need a closer look). Read them, then give the digest that `show` printed:
+  `dry-run team-wiki --digest D`, `enable team-wiki --digest D`. Without `--digest` both are refused, and with another digest than that of
+  the settings of now too. The first command that goes through confirms the settings. For every other source `--digest` is optional.
 - **When a changed credential is used** (M12-66). A job reads the credentials of its source once, before it begins, and keeps them to its
   end. So does a dry run or a connection test.
   - A file that you replace is used by the next job. The settings are looked at again after the files were read, so a job never sends a
@@ -2346,7 +2386,7 @@ hardened services named in the script, no `cap_drop: [ALL]`, no `no-new-privileg
 It also holds **allowlists** (M08-10 decision 6, M08-17 decision 5), over the configuration Compose renders (never `compose.yaml` itself): every service must be in its mount table, and each service's volumes must be exactly its row (each entry compared as the whole rendered object: a named volume by its top-level key, a bind as the repository root plus a fixed path, read-only) and its tmpfs targets in its row; every key of a service must be in that service's key set (so `use_api_socket`, `develop`, `extra_hosts`, `labels` and any new key fail); `build` must be exactly the repository root and `Dockerfile`; `group_add` is allowed only as `["0"]` on `zoekt-indexer`; `security_opt` only as `no-new-privileges:true`; `init` and `stop_grace_period` only on `console`, which must have exactly `true` and `15s`. The settings a connection test shares with the worker must be equal in `worker` and `console` ("The console in the stack"). A service's `networks` is absent or only the default network, and top-level `networks` holds only the default network as Compose renders it (so no external network such as `host`). Each service's secrets must be exactly its row of the secrets table (source and target; no `mode`, `uid` or `gid`), so the server key of `opensearch` and the two operator tokens of `console` cannot reach another service. `operator-mcp-identity` must be in the profile `operator-mcp` alone, and no service may wait for it: only a person starts it. The mount table, the key sets and the secrets table name the same services. Top-level keys are only `name`, `networks`, `secrets`, `services` and `volumes`; every top-level volume is in the table and exactly `{name: <project>_<key>}` (no `external`, `driver`, `driver_opts` or other name); every top-level secret is in the table of secret files and exactly `{name: <project>_<key>, file: secrets/<its file>}`. **A new service, mount, secret or service key fails until a reviewed change adds it to these tables** (with a fixture in `test-check-compose-services.sh` where a new kind of value appears). The check covers only what Compose renders from the repository's files, not `docker compose run -v` or another `-f` file added by hand. No input fails.
 
 **Start them for tests: `scripts/dev/test-services.sh`.** It starts `samba`, `tika`, `zoekt`, `zoekt-indexer` and `opensearch-secure` from the same `compose.yaml` under a project named `brain-<suffix>` with ports Docker chooses on `127.0.0.1`, a
-fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600), the Zoekt index directory and the indexer's spool (mode 0700), and prints the `BRAIN_TEST_*` variables below. `zoekt` and
+fresh `mktemp -d` directory (mode 0700) holding the generated `smb_password` (file 0600), the Zoekt index directory and the indexer's spool (mode 0700), and prints the `BRAIN_TEST_*` variables below. It downloads the images that are missing first, with up to three tries (`scripts/dev/pull-images.sh`, M12-88); nothing else is tried again. `zoekt` and
 `zoekt-indexer` run as your own user and group there, so what your tests write into the spool and the index is readable and removable by both; the indexer needs no `spool-init` and no image build. On a shared machine, agents use it
 with a suffix of their own instead of `docker compose up` with the default project (which clashes on fixed ports and names), and run `down` when done:
 

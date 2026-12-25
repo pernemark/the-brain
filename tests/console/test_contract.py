@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.console import contract_check as contract
+from tests.console import review_check
 from tests.console.fake import FakeConsole
 from tests.console.stub import Request
 
 EXAMPLES = Path(__file__).parent / "contract"
 FILES = sorted(EXAMPLES.glob("*.json"))
+
+
+MARKS = ("unconfirmed", "exists", "understood", "subdomains", "written_cut", "name_cut", "current")
+LOOK = ("source", "review")
 
 
 def example(name: str) -> dict[str, Any]:
@@ -51,6 +56,9 @@ def test_every_answer_and_every_enumerated_value_has_an_example() -> None:
         ("status", contract.STATUSES),
         ("failed_call", contract.CALLS),
         ("failed_code", contract.FAILURES),
+        ("use", (*review_check.USES, *review_check.CREDENTIAL_USES)),
+        ("code", review_check.ACCESS),
+        ("scheme", review_check.SCHEMES),
     ):
         for value in values:
             assert f'"{key}": "{value}"' in text, (key, value)
@@ -58,7 +66,7 @@ def test_every_answer_and_every_enumerated_value_has_an_example() -> None:
         key for e in examples if "report" in e["body"] for key in e["body"]["report"]["outcomes"]
     }
     assert outcomes == set(contract.OUTCOMES)
-    for key in ("queued", "passed", "credentials_left", "credential_entry", "stored"):
+    for key in ("queued", "passed", "credentials_left", "credential_entry", "stored", *MARKS):
         assert f'"{key}": true' in text
         assert f'"{key}": false' in text
     assert '"stored": null' in text
@@ -120,6 +128,41 @@ def _drop(*path: str | int) -> Callable[[dict[str, Any]], None]:
         ("test-failed-page", _set("report", "items", to={"available": None})),
         ("test-failed-items", _set("report", "outcomes", to={"title": 1})),
         ("sync-queued", _set("queued", to="yes")),
+        ("list", _set("sources", 0, "unconfirmed", to=None)),
+        ("detail-on", _drop("source", "review")),
+        ("detail-on", _set(*LOOK, "credentials", to=[])),
+        ("detail-on", _set(*LOOK, "credentials_more", to=1)),
+        ("detail-on", _set(*LOOK, "more", to=1)),
+        ("detail-on", _set(*LOOK, "more", to=-1)),
+        ("detail-on", _set(*LOOK, "extra", to=1)),
+        (
+            "detail-unconfirmed",
+            lambda value: value["body"]["source"]["review"]["addresses"].reverse(),
+        ),
+        ("detail-unconfirmed", _set(*LOOK, "addresses", 0, "understood", to=True)),
+        ("detail-unconfirmed", _set(*LOOK, "addresses", 1, "understood", to=False)),
+        ("detail-unconfirmed", _set(*LOOK, "addresses", 1, "host", to=None)),
+        ("detail-unconfirmed", _set(*LOOK, "addresses", 1, "port", to=0)),
+        ("detail-unconfirmed", _set(*LOOK, "addresses", 1, "scheme", to="ftp")),
+        ("detail-outdated", _set(*LOOK, "addresses", 0, "path", to="/x")),
+        ("detail-unconfirmed", _set(*LOOK, "addresses", 1, "use", to="write")),
+        ("detail-unconfirmed", _set(*LOOK, "addresses", 1, "count", to=0)),
+        ("detail-unconfirmed", _set(*LOOK, "addresses", 1, "where", to="base_url")),
+        ("detail-unconfirmed", _set(*LOOK, "addresses", 1, "written", to="x" * 2_049)),
+        ("detail-unconfirmed", _drop(*LOOK, "addresses", 1, "written_cut")),
+        ("detail-unconfirmed", _set(*LOOK, "access", to=[{"code": "public", "where": None}])),
+        ("detail-unconfirmed", _set(*LOOK, "credentials", 0, "use", to="old")),
+        ("detail-unconfirmed", _set(*LOOK, "credentials", 0, "use", to="own")),
+        ("detail-unconfirmed", _set(*LOOK, "credentials", 0, "used_by", 0, "current", to=1.5)),
+        ("detail-unconfirmed", _set(*LOOK, "credentials", 0, "used_by", 0, "current", to=None)),
+        ("detail-unconfirmed", _set(*LOOK, "credentials", 0, "used_by", 0, "state", to="gone")),
+        ("detail-unconfirmed", _set(*LOOK, "credentials", 0, "used_by", 0, "name", to="x" * 201)),
+        ("detail-unconfirmed", _set(*LOOK, "credentials", 0, "more", to=1)),
+        ("checked", _set("exists", to=None)),
+        ("checked", _set("references", to=["ui.0.token"])),
+        ("checked", _set("references", to=[])),
+        ("checked", _set("warnings", to=[1])),
+        ("checked", _drop("review")),
         ("refused-changed", _set("error", "code", to="not_found")),
         ("refused-invalid-name", _set("error", "field", to="id")),
         ("refused-invalid-name", _set("error", "message", to="")),
@@ -133,6 +176,30 @@ def test_a_changed_copy_is_refused(name: str, change: Callable[[dict[str, Any]],
     change(changed)
     assert changed != value
     assert found(changed) != []
+
+
+def _paths(value: Any, path: tuple[str | int, ...] = ()) -> Iterator[tuple[str | int, ...]]:
+    yield path
+    items = (
+        value.items() if type(value) is dict else enumerate(value) if type(value) is list else ()
+    )
+    for key, each in items:
+        yield from _paths(each, (*path, key))
+
+
+@pytest.mark.parametrize("wrong", [1.5, [1.5], {"no": 1.5}, None, True, -1, "no", [], {}], ids=repr)
+def test_the_check_of_a_look_names_the_problem_at_every_place(wrong: Any) -> None:
+    """It raises for no value, and lets one that is of no key's type through nowhere."""
+    for name in ("checked", "checked-unknown-type", "detail-unconfirmed"):
+        body = example(name)["body"]
+        look = body.get("review") or body["source"]["review"]
+        assert review_check.review(look) == []
+        for path in _paths(look):
+            changed = {"review": copy.deepcopy(look)}
+            _set("review", *path, to=wrong)({"body": changed})
+            problems = review_check.review(changed["review"])
+            if wrong in (1.5, [1.5], {"no": 1.5}):
+                assert problems, path
 
 
 def test_bytes_that_are_not_json_are_refused() -> None:
@@ -157,6 +224,8 @@ def test_the_fake_console_keeps_to_the_contract() -> None:
         ("GET api/sources", None),
         (f"GET {one}", None),
         ("POST api/sources", new),
+        ("POST api/sources/check", {**new, "name": "another"}),
+        ("POST api/sources/check", {**new, "name": "platform-repos"}),
         (f"PUT {one}", {**same, **settings}),
         (f"PUT {one}/credentials/token", {**same, "value": "x"}),
         (f"POST {one}/approve", {**same, "references": ["console:token"]}),

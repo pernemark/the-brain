@@ -60,13 +60,13 @@ class Directory:
 
 @dataclass(frozen=True, repr=False)
 class SourceFacts:
-    """One source as the catalog has it: its overview, stored configuration and newest runs.
-    ``unreadable``: the ids of the other sources whose settings could not be read with it."""
+    """One source as the catalog has it: its overview, stored configuration, what a person has to
+    look at in it (``credential_uses.review``) and newest runs."""
 
     overview: SourceOverview
     config: Mapping[str, Any]
+    review: Mapping[str, Any]
     runs: Sequence[Run] = field(default=())
-    unreadable: tuple[UUID, ...] = ()
 
     def __repr__(self) -> str:
         return f"<SourceFacts {self.overview.id}>"
@@ -126,10 +126,11 @@ def source_json(
     source: SourceOverview, now: datetime, directory: Directory, digest: str | None
 ) -> dict[str, Any]:
     """One source of the list; the detail starts with the same keys. ``digest`` is the
-    ``settings_digest`` of its stored configuration, None when that cannot be read."""
+    ``settings_digest`` of its stored configuration, None when that cannot be read, and in the list
+    for a removed source, whose settings are not read there."""
     stored = directory.fields(source.id)
     credentials = credential_state(source.secret_names, source.id, stored, source.binding_state)
-    if source.unreadable:  # which secrets it names is not known: never `not_needed`
+    if digest is None:  # which secrets it names is not known: never `not_needed`
         credentials = OUTDATED
     sync, reconcile = source.last_sync, source.last_reconcile
     return {
@@ -148,26 +149,34 @@ def source_json(
         "last_sync_success_at": _time(source.last_sync_success_at),
         "last_reconcile_success_at": _time(source.last_reconcile_success_at),
         "settings_digest": digest,
+        "unconfirmed": source.unconfirmed,
     }
+
+
+def _listed_digest(source: SourceOverview) -> str | None:
+    if source.derived is None:
+        if source.unreadable or source.state == REMOVED:
+            return None
+        raise LookupError("a source that can be read has no digest")
+    return str(source.derived)
 
 
 def list_answer(
     sources: Iterable[SourceOverview],
-    digests: Mapping[UUID, str],
     connector_types: Iterable[str],
     now: datetime,
     directory: Directory,
 ) -> dict[str, Any]:
     """``GET api/sources``. By name in code-point order, whatever the database's collation.
-    ``digests`` has every source whose settings can be read; one that is missing is an error."""
+    ``derived`` of a source is its ``settings_digest``; one that is missing without a reason is an
+    error."""
     ordered = sorted(sources, key=lambda source: source.name)
     return {
         "now": shown_time(now),
         "credential_entry": directory.readable,
         "connector_types": sorted(connector_types),
         "sources": [
-            source_json(source, now, directory, None if source.unreadable else digests[source.id])
-            for source in ordered
+            source_json(source, now, directory, _listed_digest(source)) for source in ordered
         ],
     }
 
@@ -184,6 +193,7 @@ def detail_answer(facts: SourceFacts, now: datetime, directory: Directory) -> di
         **source_json(source, now, directory, digest),
         "settings": shown_settings(facts.config, source.id),
         "references": references(source.secret_names, source.id, stored),
+        "review": facts.review,
         "credentials_left": source.state == REMOVED and directory.left(source.id),
         "runs": [run_json(run) for run in facts.runs],
         "runs_limit": RUNS_LIMIT,

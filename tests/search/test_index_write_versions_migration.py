@@ -19,6 +19,9 @@ pytestmark = pytest.mark.anyio
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 NEW = "0027_index_write_versions"
+OLD_SOURCE = (
+    "INSERT INTO sources (name, connector_type, enabled) VALUES ('old', 'fake', true) RETURNING id"
+)
 OLD_ENTRY = (
     "INSERT INTO search_index_entries (asset_id, source_id, revision_id, link_outcome, "
     "extraction_id, evidence_id, meta_digest, terms_layout, index_name, chunks, reason, "
@@ -39,7 +42,8 @@ async def test_on_a_filled_database(tmp_path: Path) -> None:
     with temporary_database(services.database_url(), migrate=False) as url:
         upgrade(before, url)
         world = World(url)
-        source = await world.source()
+        # Not by `sources.upsert`: the code of today runs on the schema of today (0029) only.
+        ((source,),) = await world.rows(OLD_SOURCE)
         assets = [await world.add(source, f"a-{n}", lines(f"text {n}")) for n in range(3)]
         await world.execute(OLD_ENTRY)
         entries = await world.entries()
