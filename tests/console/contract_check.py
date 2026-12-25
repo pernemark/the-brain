@@ -200,7 +200,7 @@ def _names(settings: Any) -> set[str]:
     return names
 
 
-def _review(value: Any, names: list[str]) -> list[str]:
+def review_problems(value: Any, names: list[str]) -> list[str]:
     """The look at the settings, which names their credentials and no other."""
     found = review_check.review(value)
     if not found and (
@@ -231,7 +231,7 @@ def _detail(value: Any, where: str) -> list[str]:
         found.append(f"{where}.references show a stored name")
     if (value["credential_state"] == "not_needed") != (not names):
         found.append(f"{where}.credential_state does not fit the references")
-    found += [f"{where}.{each}" for each in _review(value["review"], names)]
+    found += [f"{where}.{each}" for each in review_problems(value["review"], names)]
     if len(value["runs"]) > value["runs_limit"]:
         found.append(f"{where}.runs are more than runs_limit")
     if not found and value["runs"] != sorted(
@@ -275,7 +275,7 @@ def _check_answer(body: Any) -> list[str]:
         found.append("references show a stored name")
     if not all(type(each) is str and each for each in body["warnings"]):
         found.append("warnings are not texts")
-    return found + _review(body["review"], names)
+    return found + review_problems(body["review"], names)
 
 
 def _report_answer(body: Any) -> list[str]:

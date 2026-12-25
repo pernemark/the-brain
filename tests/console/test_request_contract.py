@@ -27,8 +27,6 @@ ASK = "POST api/requests"
 CONFIRM = f"POST {ONE}/confirm"
 AT = "2026-12-24T09:00:00Z"
 DIGEST = "c53e8b8fb38548e3fd084be06b917de20d41e31f5c284ac509dd23296770bb45"
-# M13-28's keys of a `Detail` are looked for by name until the console's check has them.
-LATER = tuple(key for key in ("unconfirmed", "review") if key not in console.DETAIL)
 
 
 def example(name: str) -> dict[str, Any]:
@@ -233,7 +231,7 @@ def test_what_the_document_shows_as_sent_keeps_to_the_contract() -> None:
 # --- Each key of each example ----------------------------------------------------------------
 
 # Objects whose keys are not those of the contract: settings, and counts by free names.
-FREE = ("settings", "items", "refused", "changes", "outcomes", "review")
+FREE = ("settings", "items", "refused", "changes", "outcomes")
 
 
 def _walk(value: Any, path: tuple[Any, ...] = ()) -> Iterator[tuple[tuple[Any, ...], Any]]:
@@ -241,8 +239,7 @@ def _walk(value: Any, path: tuple[Any, ...] = ()) -> Iterator[tuple[tuple[Any, .
     yield path, value
     items = value.items() if type(value) is dict else enumerate(value)
     for key, each in items:
-        free = key in FREE and not (key == "review" and "review" not in LATER)
-        if type(each) in (dict, list) and not free:
+        if type(each) in (dict, list) and key not in FREE:
             yield from _walk(each, (*path, key))
 
 
@@ -272,11 +269,6 @@ def test_each_key_of_an_example_is_held(path: Path) -> None:
             at["one_more"] = 1
             assert _refused(changed), (where, "one more")
         for key in keys:
-            if key in LATER:
-                changed, at = _changed_copy(value, where)
-                del at[key]
-                assert _refused(changed), (where, key, "taken away")
-                continue
             changed, at = _changed_copy(value, where)
             at[key] = 1.5
             assert _refused(changed), (where, key, "another type")
@@ -532,8 +524,9 @@ def test_what_an_edit_proposes_has_the_contracts_form() -> None:
     for key in proposed:
         value["body"]["request"]["proposed"] = {k: v for k, v in proposed.items() if k != key}
         assert found(value) != [], key
-    # The review goes the way of a source's detail, which M13-28 brings.
-    assert ("review" in console.DETAIL) == hasattr(console, "_review")
+    # The review goes through the same check as that of a source.
+    value["body"]["request"]["proposed"] = {**proposed, "review": {**proposed["review"], "more": 1}}
+    assert found(value) != []
 
 
 def _result(outcome: str, code: str | None, report: Any, action: int = 2) -> dict[str, Any]:

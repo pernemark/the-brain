@@ -388,7 +388,7 @@ STEP_RESULT: dict[str, Check] = {
 
 
 def _ended_invalid(line: dict[str, Any]) -> bool:
-    return line["state"] == "failed" and line["failed_code"] == "invalid"
+    return (line["state"], line["failed_code"]) == ("failed", "invalid")
 
 
 def _unknown_shape(line: dict[str, Any], steps: Any) -> bool:
@@ -449,13 +449,9 @@ def _message(value: Any, number_: int) -> list[str]:
 
 
 def _source_detail(value: dict[str, Any], now: str) -> list[str]:
-    """The console's own check of a ``Detail``. The keys of M13-28 go through it once it has them;
-    until then they are looked for by name."""
-    later = [key for key in ("unconfirmed", "review") if key not in console.DETAIL]
-    missing = [f"source_detail has no key {key}" for key in later if key not in value]
-    rest = {key: each for key, each in value.items() if key not in later}
-    answer = {"now": now, "credential_entry": True, "source": rest}
-    return missing + console.problems("GET api/sources/{id}", 200, answer)
+    """The console's own check of a ``Detail``."""
+    answer = {"now": now, "credential_entry": True, "source": value}
+    return console.problems("GET api/sources/{id}", 200, answer)
 
 
 def _credentials(detail: dict[str, Any]) -> list[str]:
@@ -518,14 +514,8 @@ def _proposed(value: dict[str, Any]) -> list[str]:
         found.append("proposed.changes are more than 200")
     for place, change in enumerate(value["changes"]):
         found += _change(change, f"proposed.changes[{place}]")
-    # M13-28's check of a review, once the console's check has it.
-    review = getattr(console, "_review", None)
-    if review is not None:
-        found += [
-            f"proposed.{each}"
-            for each in review(value["review"], sorted(_names(value["settings"])))
-        ]
-    return found
+    names = sorted(_names(value["settings"]))
+    return found + [f"proposed.{each}" for each in console.review_problems(value["review"], names)]
 
 
 def _class_name(value: Any) -> str | None:
