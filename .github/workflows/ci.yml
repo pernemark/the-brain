@@ -42,6 +42,14 @@ jobs:
           scripts/dev/test-check-jvm-heaps.sh
           scripts/dev/test-make-dev-secrets.sh
           scripts/dev/test-zoekt-indexer.sh
+          scripts/dev/test-pull-images.sh
+      # The images come first, with three tries (M12-88), and nothing else is tried again. The base
+      # image of the build, by the name the Dockerfile gives it.
+      - name: Download the base image
+        run: |
+          set -euo pipefail
+          image="$(sed -n 's/^ARG PYTHON_IMAGE=//p' Dockerfile)"
+          scripts/dev/pull-images.sh --image "$image"
       - name: Build the image
         run: docker build -t brain:dev .
       # Plants sentinel files in secrets/ and as .env.*, builds a probe image of the build context
@@ -98,6 +106,13 @@ jobs:
         run: |
           set -euo pipefail
           scripts/dev/compose-config.sh --format json | scripts/dev/check-compose-services.sh
+      # The images of the stack, of every profile (M12-88); `brain:dev`, built above, is there.
+      - name: Download the images of the stack
+        run: |
+          set -euo pipefail
+          services="$(docker compose --profile '*' config --services)"
+          # One word for each service.
+          scripts/dev/pull-images.sh --profile '*' $services
       - name: Start the dev stack and wait for every healthcheck
         run: |
           set -euo pipefail
