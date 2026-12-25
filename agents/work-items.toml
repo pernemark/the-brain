@@ -2214,7 +2214,8 @@ depends = ["M12-72"]
 security_critical = true
 title = "fix(core): a reconcile does not hold the deleted items of its source"
 
-# Rule (a): both decide or tell what a restored database lets readers see. From the Security reviews of PR #695.
+# Rule (a): what a restored database lets readers see. From the Security reviews of PR #695. Before the first installation
+# whose backups count; before M12-85, which changes the same files.
 [[item]]
 key = "M12-84"
 issue = 697
@@ -2223,13 +2224,14 @@ depends = ["M12-36", "M13-7", "M13-16"]
 security_critical = true
 title = "feat(operations): save, compare and switch off what an older database brings back"
 
+# Rule (a). It can wait until the owner has chosen how callers sign in: no such identity can read anything before.
 [[item]]
 key = "M12-85"
 issue = 698
 lane = "operations"
-depends = ["M12-36", "M13-7"]
+depends = ["M12-84", "M13-25"]
 security_critical = true
-title = "feat(operations): commands for the service identities that read content"
+title = "feat(operations): commands and MCP tools for the service identities that read content"
 
 # Rule (b): when and where a source's credentials are read.
 [[item]]

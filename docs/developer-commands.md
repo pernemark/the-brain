@@ -1936,7 +1936,9 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    or `rebuild_index`. Before a restore wait until the worker's process has **ended**: a reconcile that goes on over it can show a deleted
    item again. After a failover end it at once (a second signal, or a kill).
 2. **If the old database still answers, keep what people decided,** to compare with. The file holds addresses, names
-   and principals and should hold no credential; keep it as safely as a backup:
+   and principals and should hold no credential; keep it as safely as a backup. `$DATABASE` is the address of the database, for example
+   `postgresql://OWNER@HOST/brain`. This and all SQL below run as the **owner of the tables**: the roles of the processes may not read it
+   all.
 
    ```bash
    umask 077
@@ -1958,15 +1960,22 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      could use at once, and those that read content. No command lists them (`SELECT * FROM service_identities;` and the two other tables).
      `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take those away again,
      and to switch such an identity on after that, there is only SQL.
-   - **Start the console, and look at every source:** its settings (scope, exclude rules, what counts as public, addresses), its approval
-     (`onboard unbind` if it was taken back), its retired collections (`retire retire`), and whether it was removed. **No connection test
-     and no `dry-run` before the settings are right:** both send the credential, also for a source that is off. Put the credential in
-     again for every source whose settings you put right, and for every one if you have no file to compare with, whether it was entered in
-     the console or is a file in `BRAIN_SECRETS_DIR`: the older one would go to the newer address.
-   - Then switch on what is right, source by source, and `operator-mcp` last.
+   - **Then start the console.** For every source, in this order:
+     - the settings: scope, exclude rules, what counts as public, addresses. **No connection test and no `dry-run` before they are right:**
+       both send the credential, also for a source that is off;
+     - the credential: put it in again if you changed the settings, or have no file to compare with. That holds for one that was entered
+       in the console and for a file in `BRAIN_SECRETS_DIR`: the older one would go to the newer address;
+     - the approval: `onboard unbind` if it was taken back, or approve again if you changed the settings;
+     - the retired collections: `retire retire`;
+     - whether it was removed: remove it again;
+     - when all of it is right, switch the source on.
+   - `operator-mcp` last.
 6. **`rebuild_index rebuild`,** with the worker still stopped ("Rebuilding the document index").
-7. **Start the worker.** Every source that is on needs a reconcile that **began** after this moment (one from the backup is taken up again
-   and does not count), succeeded and was not `partial` ("Finding gaps"): what a partial one did not see keeps the rights of the backup.
+7. **Start the worker.** Every source that is on needs a reconcile that
+   - **began** after this moment (the source's runs in the console; one from the backup is taken up again and does not count),
+   - succeeded, and
+   - was not `partial` ("Finding gaps"): what a partial one did not see keeps the rights of the backup.
+
    **Switch off again every source that does not get there,** or wait with step 8 until the freshness window has passed since the backup
    (below). One without a `reconcile_schedule` never gets there unless you give it one. Then look at `retire list` again: a collection
    that was first seen and retired since the backup is back only now.
