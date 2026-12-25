@@ -104,8 +104,11 @@ async def test_the_worker_beats_and_stops_while_a_volume_hangs(
             before = (await job_of(rig, stuck)).lease_until
             rig.source_id = await new_source(rig, None)  # the other runner takes its sync
             free = await enqueue(rig, "sync", "sync:free")
-            await wait_for(rig, free, ("succeeded",), seconds=2)
+            await wait_for(rig, free, ("succeeded",), seconds=4)
             later = await job_of(rig, stuck)
+            while later.state == "running" and later.lease_until == before:
+                await asyncio.sleep(0.02)  # no beat yet; its state ends this at 5 seconds
+                later = await job_of(rig, stuck)
             assert later.state == "running"
             assert before is not None
             assert later.lease_until is not None

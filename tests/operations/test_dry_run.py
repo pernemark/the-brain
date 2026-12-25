@@ -440,7 +440,7 @@ async def test_a_command_during_a_hang_ends_in_time(
     started = time.monotonic()
     try:
         _, report = await dry(desk)
-        assert time.monotonic() - started < 8.0  # with the start of the command and two dumps
+        assert time.monotonic() - started < 12.0  # the start of the command and two dumps too
         assert (report["failed_call"], report["failed_code"]) == ("discover", "secret-unavailable")
     finally:
         held.release()

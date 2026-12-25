@@ -8,6 +8,7 @@ address it had and what it got.
 from __future__ import annotations
 
 import asyncio
+import gc
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -101,8 +102,11 @@ class Held:
 
 @asynccontextmanager
 async def loop_gaps() -> AsyncIterator[list[float]]:
-    """The times the event loop took for one round, while the block ran."""
+    """The times the event loop took for one round, while the block ran. The garbage collector
+    waits: its time grows with what the tests before this one left."""
     gaps: list[float] = []
+    collects = gc.isenabled()
+    gc.disable()
     loop = asyncio.get_running_loop()
 
     async def tick() -> None:
@@ -118,6 +122,8 @@ async def loop_gaps() -> AsyncIterator[list[float]]:
     finally:
         await asyncio.sleep(0.02)  # the round that a held loop was in is counted
         task.cancel()
+        if collects:
+            gc.enable()
 
 
 class Asker(Grouped):

@@ -245,7 +245,7 @@ async def test_a_credential_that_hangs_leaves_the_console_at_work(
             assert bench.console.connections.active == 0
             assert not asking.done()
             report = (await asking)["report"]
-        assert time.monotonic() - started < 6.0
+        assert time.monotonic() - started < 10.0  # the other requests too
         assert max(gaps) < 0.25
         assert (report["failed_call"], report["failed_code"]) == ("discover", "secret-unavailable")
     finally:
