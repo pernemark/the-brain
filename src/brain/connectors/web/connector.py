@@ -4,7 +4,8 @@
 ``checkpoint_policy``); a fresh instance replays the pass's first steps without reporting them.
 ``discover`` runs one whole pass (``discovery``) and, after an incomplete one, asks each known page
 it did not reach (``known_pages``). Every ``ChangeBatch`` is ``partial`` when the pass
-so far is not complete (``report_calc``; M04-22). ``fetch`` returns a body
+so far is not complete (``report_calc``; M04-22) or left a new page out because the source is full
+(``room``; M12-68). ``fetch`` returns a body
 ``changes`` held or reads the page again. ``permissions`` gives ``public`` only for a URL in
 normal form, in the current scope, allowed by robots, whose latest observation on this instance
 (by the pass, ``fetch`` or ``permissions``) is an anonymous 2xx answer; a newer request always
@@ -30,7 +31,6 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import NoReturn
 from uuid import UUID
 
 from brain.connectors.web import (
@@ -39,7 +39,6 @@ from brain.connectors.web import (
     listing_policy,
     page_policy,
     page_read,
-    title_policy,
     url_policy,
 )
 from brain.connectors.web.connector_config_policy import WebSettings, parse_web_config
@@ -47,7 +46,6 @@ from brain.connectors.web.crawl import Pass
 from brain.connectors.web.observation_calc import Held, HeldBodies, Observations
 from brain.connectors.web.page_policy import PageOutcome, PageUnavailable
 from brain.connectors.web.page_read import Clocks, PageRead, Site
-from brain.connectors.web.polite_fetch import HostUnavailable
 from brain.connectors.web.site_rules import DISALLOWED
 from brain.connectors.web.url_policy import WebUrl
 from brain.core import connector_api
@@ -130,10 +128,13 @@ class WebConnector:
         run = self._run
         if run is None or run.epoch != epoch or run.crawl.position != position:
             run = _Run(epoch, await self._start(source, settings))
+            run.crawl.room.replay = True
             while run.crawl.position < position:
                 if await discovery.step(run.crawl, self._observed) is None:
                     return self._finished(source, epoch, [], run.crawl)
+            run.crawl.room.replay = False
             self._run = run
+        run.crawl.room.use(source.known)
         changes: list[connector_api.Change] = []
         for _ in range(settings.batch_pages):
             outcome = await discovery.step(run.crawl, self._observed)
@@ -144,8 +145,7 @@ class WebConnector:
                 changes.append(change)
             self._hold(outcome)
         next_checkpoint = checkpoint_policy.checkpoint_of(epoch, run.crawl.position)
-        partial = not run.crawl.report().complete
-        return connector_api.ChangeBatch(changes, next_checkpoint, False, partial=partial)
+        return connector_api.ChangeBatch(changes, next_checkpoint, False, partial=run.crawl.partial)
 
     def _finished(
         self,
@@ -157,8 +157,7 @@ class WebConnector:
         discovery.over(source, crawl)
         self._run = None
         following = checkpoint_policy.checkpoint_of(epoch + 1, 0)
-        partial = not crawl.report().complete
-        return connector_api.ChangeBatch(changes, following, True, partial=partial)
+        return connector_api.ChangeBatch(changes, following, True, partial=crawl.partial)
 
     def _hold(self, outcome: PageOutcome) -> None:
         content = outcome.content
@@ -228,11 +227,14 @@ class WebConnector:
         read = await self._read(source, settings, site, url)
         response = read.response
         if read.kind == "item" and response is not None:
-            title = None if read.facts is None else _clean(read.facts.title)
             return listing_policy.fetched_item(
-                url, response.content, response.media_type, title, read.observed_at
+                url,
+                response.content,
+                response.media_type,
+                page_read.title_of(read),
+                read.observed_at,
             )
-        _raise_for(read.kind, fetching=True)
+        page_read.raise_for(read.kind, fetching=True)
 
     async def permissions(
         self, source: connector_api.Source, item_ref: connector_api.ItemRef
@@ -252,28 +254,9 @@ class WebConnector:
         kind, observed_at = observed
         if kind in page_policy.READABLE:
             return connector_api.PermissionEvidence(frozenset({connector_api.PUBLIC}), observed_at)
-        _raise_for(kind, fetching=False)
+        page_read.raise_for(kind, fetching=False)
 
 
 def factory() -> WebConnector:
     """A new connector for the worker's registry: no argument, no I/O."""
     return WebConnector()
-
-
-def _clean(title: str | None) -> str | None:
-    return None if title is None else title_policy.clean_title(title)
-
-
-def _raise_for(kind: str, *, fetching: bool) -> NoReturn:
-    """The error of an outcome that gives neither content nor evidence."""
-    if kind in page_policy.GONE:
-        raise connector_api.ItemGone("the page is gone")
-    if kind == "denied":
-        raise connector_api.ItemDenied("the page is denied to anonymous readers")
-    if not fetching:
-        raise connector_api.PermissionUnknown("the page's permission evidence is unknown")
-    if kind == "too_large":
-        raise connector_api.ItemTooLarge("the page is larger than the item size limit")
-    if kind == "unavailable":
-        raise HostUnavailable
-    raise PageUnavailable

@@ -14,6 +14,10 @@ the URLs held for crawling past ``CRAWL_URL_BYTES``; the total never passes ``PA
 
 The other bounds of a pass: ``BATCH_BYTES`` of bodies held between ``changes`` and ``fetch``, and
 (``html_policy``) ``MAX_HTML_BYTES`` of HTML parsed per page with ``MAX_LINKS_PER_PAGE`` links.
+
+``KNOWN_URL_BYTES`` is no bound of a pass but of a source (``room``; ``docs/work/M12-68.md``): the
+same charge, summed over its live known pages that have a revision. It is about 90,000 pages with
+short addresses, and over four times what one pass can add.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ BATCH_BYTES = 16 * 1024 * 1024
 MAX_LISTED_UNCRAWLED = 1000
 LISTING_RESERVE_BYTES = 4 * 1024 * 1024
 CRAWL_URL_BYTES = PASS_URL_BYTES - LISTING_RESERVE_BYTES
+KNOWN_URL_BYTES = 192 * 1024 * 1024
 
 
 def charge(url: WebUrl) -> int:
@@ -35,6 +40,11 @@ def charge(url: WebUrl) -> int:
     if type(url) is not WebUrl:
         raise connector_api.InvalidValue("url must be a WebUrl")
     return URL_TEXT_FACTOR * len(url.text) + URL_OVERHEAD_BYTES
+
+
+def charge_known(text: str) -> int:
+    """The same for the address of a known page, which is a text."""
+    return URL_TEXT_FACTOR * len(text) + URL_OVERHEAD_BYTES
 
 
 class UrlBudget:

@@ -195,7 +195,7 @@ class KnownPages:
         outcome, heir = await self._crawl.ask(url)
         self._observed.observe(url.text, outcome.kind, outcome.observed_at, call=False)
         listed = listing_policy.listing_of(outcome)
-        if outcome.kind in FAILURES:
+        if outcome.kind in FAILURES and not outcome.silent:
             listed = listing_policy.uncrawled(url, "fetch_failed")
         if listed is None:
             self._listing.pop(url.text, None)

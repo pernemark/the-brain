@@ -7,7 +7,8 @@ and classifies the answer by ``page_policy``: a too large, refused or failed req
 given up, a redirect, a gone or denied page, a ``noindex`` page, or a readable item with the facts
 of its HTML. ``ResponseTooLarge`` is caught before ``FetchFailed`` (it is a subclass); every other
 exception, ``CancelledError`` included, propagates unchanged. ``observed_at`` is the injected wall
-clock when the response or the error arrived.
+clock when the response or the error arrived. ``outcome_of`` is the outcome of a pass that a read
+gives, and ``raise_for`` the error of one that gives neither content nor evidence.
 """
 
 from __future__ import annotations
@@ -15,10 +16,19 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import NoReturn
 
-from brain.connectors.web import html_policy, page_policy, robots_policy, url_policy
+from brain.connectors.web import (
+    html_policy,
+    identity_policy,
+    page_policy,
+    robots_policy,
+    title_policy,
+    url_policy,
+)
 from brain.connectors.web.connector_config_policy import WebSettings
 from brain.connectors.web.html_policy import PageFacts
+from brain.connectors.web.page_policy import TOO_LARGE, PageOutcome, PageUnavailable
 from brain.connectors.web.polite_fetch import HostUnavailable, PoliteFetcher
 from brain.connectors.web.site_rules import SiteRules
 from brain.connectors.web.url_policy import WebUrl
@@ -101,3 +111,48 @@ async def read_page(
     if noindex:
         return PageRead("noindex", observed_at)
     return PageRead("item", observed_at, None, response, facts, nofollow)
+
+
+def title_of(read: PageRead) -> str | None:
+    """The cleaned title of a readable page."""
+    title = None if read.facts is None else read.facts.title
+    return None if title is None else title_policy.clean_title(title)
+
+
+def revision_of(read: PageRead) -> str | None:
+    """The revision of a readable page's body."""
+    if read.kind != "item" or read.response is None:
+        return None
+    return identity_policy.revision_of(read.response.content)
+
+
+def outcome_of(
+    url: WebUrl, depth: int, read: PageRead, revision: str | None, *, first: bool
+) -> PageOutcome:
+    """What ``read`` means; ``first``: no other URL of the run holds the same content first."""
+    if read.kind == "too_large":
+        return PageOutcome(url, depth, "too_large", read.observed_at, TOO_LARGE)
+    response = read.response
+    if revision is None or response is None:
+        return PageOutcome(url, depth, read.kind, read.observed_at)
+    if not first:
+        return PageOutcome(url, depth, "duplicate", read.observed_at, revision)
+    media_type = response.media_type or "application/octet-stream"
+    return PageOutcome(
+        url, depth, "item", read.observed_at, revision, title_of(read), media_type, response.content
+    )
+
+
+def raise_for(kind: str, *, fetching: bool) -> NoReturn:
+    """The error of an outcome that gives neither content nor evidence."""
+    if kind in page_policy.GONE:
+        raise connector_api.ItemGone("the page is gone")
+    if kind == "denied":
+        raise connector_api.ItemDenied("the page is denied to anonymous readers")
+    if not fetching:
+        raise connector_api.PermissionUnknown("the page's permission evidence is unknown")
+    if kind == "too_large":
+        raise connector_api.ItemTooLarge("the page is larger than the item size limit")
+    if kind == "unavailable":
+        raise HostUnavailable
+    raise PageUnavailable

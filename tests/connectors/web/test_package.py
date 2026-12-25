@@ -26,6 +26,7 @@ ASYNC_MODULES = (
     "discovery.py",
     "known_pages.py",
     "page_read.py",
+    "room.py",
     "turns.py",
 )
 
