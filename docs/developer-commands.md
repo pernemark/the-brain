@@ -1353,6 +1353,16 @@ uv run python -m brain.worker.console                                          #
   the process has ended. So after `console_stopped` with a task still running, after a kill, or after a lost connection: store the
   source's credential again before you approve its settings or switch it on.
 
+- **Settings that nobody has confirmed.** A source that a client added over MCP says "Added over MCP. Nobody has confirmed its settings
+  yet." in the list and in its own view. The first time that you switch it on, test it, save it or approve its credential, a dialog comes
+  before anything is sent. It shows from where the platform will read, who can see the content, where each credential would go and which
+  other sources use it, and all settings. When you go on, you confirm them, and the dialog does not come again.
+  - **What the client wrote is in boxes.** A character that hides or reorders text is shown there as its escape, such as `\u202e`.
+  - **A credential that would go to another address** than the one it is approved for, or may do so, needs a button that is held.
+  - **No button to go on:** the page says what it cannot show (an address that cannot be read, more entries than are shown, or
+    something that this version of the page does not know). Change the settings in the form, or remove the source.
+  - **"Cancel" changes nothing.** A test counts as going on: it confirms the settings too.
+
 ### The operator identity
 
 ```bash
@@ -1601,7 +1611,10 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **Settings that no person has confirmed** (`unconfirmed`, M13-28) are those that a client wrote over MCP. The answers for one source have
   `review`: from where the platform will read, who will see it, and which other sources use the same credentials. An edit, a stored
   credential, an approval, a test and a switch-on by a person confirm the settings with the digest that was sent; switching off, a sync and
-  a removal do not. **No source has the mark before M13-17, and the page does not show it or `review` before M13-31.**
+  a removal do not. **No source has the mark before M13-17.** For a source with the mark these five requests also need
+  `"unconfirmed_shown": true`: who sends them has shown a person, for exactly this digest, that nobody has confirmed the settings. Without
+  the key, or with false, the answer is 409 `changed`. So a page that was open over an update cannot confirm what it did not show. For
+  every other source the key means nothing.
 - **After a 503 the outcome can be unknown.** Send the request again: a write that did happen is then refused as `changed` or
   `name_taken`, or repeating it is no error. `disable` and `DELETE` commit before their answer is read, so they hold although the
   answer is a 503.

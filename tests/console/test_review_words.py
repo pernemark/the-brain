@@ -298,7 +298,9 @@ READING = "The server's answer about these settings could not be read."
 STOPS: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "not understood": (edited("addresses", **UNREAD), "An address cannot be read"),
     "a link that is not understood": (
-        lambda review: review["addresses"].insert(0, {**review["addresses"][0], **UNREAD}),
+        lambda review: review["addresses"].insert(
+            0, {**review["addresses"][0], **UNREAD, "use": "link"}
+        ),
         "An address cannot be read",
     ),
     "more addresses": (left_out(more=1), "There are more addresses than are shown."),
@@ -485,11 +487,14 @@ def test_hostile_text_draws_nothing_outside_its_box(
 ) -> None:
     show(operator, hostile(fake, HOSTILE[kind]))
     page.js("document.activeElement.blur()")
-    paint = "void (document.querySelectorAll($0)[$1].style.color = $2)"
+    # Whether a font stacks accents differs between machines: a shadow of the text is ink above and
+    # below its line with every font.
+    ink = "0 -26px 0 currentColor, 0 26px 0 currentColor"
+    paint = "void (document.querySelectorAll($0)[$1].style.textShadow = $2)"
     for place in range(len(page.texts(BOX))):
-        with_text = around(page, place)
-        page.js(paint, BOX, place, "transparent")
+        before = around(page, place)
+        page.js(paint, BOX, place, ink)
         # `==` alone, since pytest would print two pictures.
-        same = around(page, place) == with_text
+        same = around(page, place) == before
         page.js(paint, BOX, place, "")
         assert same, place

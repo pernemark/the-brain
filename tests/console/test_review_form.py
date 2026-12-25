@@ -172,6 +172,43 @@ def test_after_loading_the_current_settings_it_comes_again(
     assert operator.writes()[-1].json["expected_digest"] == row.digest
 
 
+def test_it_comes_again_also_when_the_settings_loaded_are_the_ones_it_showed(
+    operator: Operator, page: Page, row: Row
+) -> None:
+    operator.edit(row)
+    page.fill("Access token", "s3cret")
+    before = row.settings
+    operator.press_main()
+    opened(page)
+    elsewhere(row)
+    go_on(page)
+    page.wait_text("The settings were changed since they were read.")
+    row.settings = before
+    page.click("Load the current settings")
+    page.wait("[...document.querySelectorAll('label')].some(e => e.control?.value === '')")
+    operator.idle()
+    page.quiet()
+    page.fill("Access token", "s3cret")
+    operator.stub.forget()
+    operator.press_main()
+    opened(page)
+    page.quiet()
+    assert operator.write_lines() == [CHECK]
+
+
+def test_it_depends_on_the_form_and_not_on_the_mark(
+    operator: Operator, page: Page, row: Row
+) -> None:
+    """Somebody else has confirmed the source since: this person has still seen nothing."""
+    operator.edit(row)
+    page.fill("Access token", "s3cret")
+    row.unconfirmed = False
+    operator.press_main()
+    assert "https://wiki.example.org:443" in opened(page)
+    page.quiet()
+    assert operator.write_lines() == [CHECK]
+
+
 def test_after_a_failure_it_comes_again_only_for_other_settings(
     operator: Operator, page: Page, stub: Stub, row: Row
 ) -> None:
