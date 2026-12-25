@@ -1,5 +1,5 @@
-// The one dialog that can be open over a view, and the written confirmation of a removal, for a
-// click that cannot be held.
+// The one dialog that can be open over a view, and the written confirmation of an act, for a click
+// that cannot be held.
 
 import { button, identify, make, within } from "./dom.js";
 import { inSentence } from "./format.js";
@@ -30,18 +30,26 @@ export function showDialog(dialog, first, closed = () => {}) {
   return true;
 }
 
-/** Ask whether to remove the source `name`; `confirmed` runs only for its own button. */
-export function askRemoval(name, confirmed) {
+/** Ask once more before an act of the person, for a click that cannot be held. `title` is a
+ *  question, `lines` say what it means, `act` is the name of its button; `confirmed` runs only for
+ *  that button. */
+export function askFirst({ title, lines, act }, confirmed) {
   const dialog = make("dialog", "card dialog");
-  const heading = make("h2", "", `Remove ${inSentence(name)}?`);
+  const heading = make("h2", "", title);
   dialog.setAttribute("aria-labelledby", identify(heading));
   const cancel = button("secondary", "Cancel", closeDialog);
-  const remove = button("danger", `Remove ${inSentence(name)}`, () => {
+  const go = button("danger", act, () => {
     closeDialog();
     confirmed();
   });
-  within(dialog, heading,
-    make("p", "", "Its content is hidden at once and its stored credential is deleted."),
-    within(make("div", "actions"), remove, cancel));
+  within(dialog, heading, ...lines.map((text) => make("p", "", text)),
+    within(make("div", "actions"), go, cancel));
   showDialog(dialog, cancel);
 }
+
+/** Ask whether to remove the source `name`. */
+export const askRemoval = (name, confirmed) => askFirst({
+  title: `Remove ${inSentence(name)}?`,
+  lines: ["Its content is hidden at once and its stored credential is deleted."],
+  act: `Remove ${inSentence(name)}`,
+}, confirmed);
