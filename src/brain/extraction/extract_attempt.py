@@ -104,6 +104,17 @@ async def repair(
     raise SetAside("result_not_reproduced")
 
 
+async def _whole(env: Env, record: store.StoredRecord) -> bool:
+    """Whether the record's result, if it has one, can be read and matches its hash."""
+    if record.result_hash is None:
+        return True
+    try:
+        await env.store.get(record.result_hash)
+    except (BlobNotFound, ContentIntegrityError):
+        return False
+    return True
+
+
 async def attempt(
     env: Env,
     conn: psycopg.AsyncConnection[Any],
@@ -113,11 +124,15 @@ async def attempt(
     blob: Blob,
     limits: store.Limits,
     outage: Outage,
+    *,
+    marked: bool,
 ) -> store.StoredRecord:
-    """The record of one candidate for one blob: the one there is, or a new one."""
+    """The record of one candidate for one blob: the one there is, or a new one. ``marked``: the
+    index job could not read the revision's result, so the one there is is read once, and made again
+    unless it is whole (another revision of the same content can have had it repaired)."""
     found = await store.find(conn, key, limits)
     if found is not None:
-        if found.lost:
+        if found.lost or (marked and not await _whole(env, found)):
             await repair(env, conn, selected, found, media_type, blob, limits, outage)
         return found
     if await blob.too_large(conn):

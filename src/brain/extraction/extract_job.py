@@ -19,7 +19,8 @@ is set aside with a stall (M07-10): its adapter's service is out (``ExtractorUna
 source blob is missing or damaged. No link is written, no later candidate is tried and the job goes
 on. A store or database failure still fails the job at once. An ``extracted`` link whose result blob
 is lost is pending too, and the candidate that made the record is run again; only the recorded
-result is stored (``result_not_reproduced`` otherwise).
+result is stored (``result_not_reproduced`` otherwise). So is a link that the index job has marked
+(M12-92): the recorded result is read, and made again only if it is gone or damaged.
 
 Revisions with no stall under their selection come first, by id, then the stalled ones, oldest
 attempt first. An adapter that could not be used ``OUTAGE_STOP`` times in a row is not asked again
@@ -88,7 +89,10 @@ async def _extract_revision(
         blob = Blob(env, pending.content_hash)
         for selected in candidates:
             key = store.RecordKey(pending.content_hash, essence, selected.name, selected.version)
-            record = await attempt(env, conn, selected, key, media_type, blob, limits, outage)
+            marked = pending.selection == store.LOST
+            record = await attempt(
+                env, conn, selected, key, media_type, blob, limits, outage, marked=marked
+            )
             primary = primary or record
             if record.status == "extracted":
                 winner = record

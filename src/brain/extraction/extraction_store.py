@@ -2,7 +2,8 @@
 
 Every function takes an open connection and runs its statements in one short transaction of its own.
 ``extractions`` rows are only inserted, never changed. A record whose result blob has no
-``content_objects`` row is *lost* (M07-10): a revision that links it is pending again. A
+``content_objects`` row is *lost* (M07-10): a revision that links it is pending again. So is one
+whose link the index job has marked (M12-92): a result can be gone or damaged while its row stays. A
 ``too_large`` or ``timeout`` failure depends on the deployment's limits, so its row holds the limits
 that applied; no other row does. A link is written only while its asset is live and the revision is
 still its current ``fetched`` revision (spec D2), checked by the writing statement itself; writing
@@ -57,6 +58,8 @@ class Limits:
 
 
 LIMIT_REASONS = ("too_large", "timeout")
+# The selection of a link whose result the index job could not read. No candidates make this one.
+LOST = "lost"
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +110,10 @@ _LINK = (
     "AND r.crawl_status = 'fetched' "
     "ON CONFLICT (revision_id) DO UPDATE SET selection = EXCLUDED.selection, "
     "outcome = EXCLUDED.outcome, extraction_id = EXCLUDED.extraction_id, updated_at = now()"
+)
+_MARK_LOST = (
+    "UPDATE revision_extractions SET selection = %s, updated_at = now() "
+    "WHERE revision_id = %s AND extraction_id = %s"
 )
 
 
@@ -195,3 +202,12 @@ async def write_link(
     async with conn.transaction():
         await conn.execute(_LINK, params)
         await conn.execute(extraction_stalls.DELETE, (pending.revision_id,))
+
+
+async def mark_lost(
+    conn: psycopg.AsyncConnection[Any], revision_id: UUID, extraction_id: UUID
+) -> None:
+    """Make the revision pending: the result of the record its link names cannot be read. Nothing
+    is written if the link names another record by now."""
+    async with conn.transaction():
+        await conn.execute(_MARK_LOST, (LOST, revision_id, extraction_id))

@@ -63,7 +63,7 @@ async def reindex_source(
     index a rebuild holds, leaves its part undone."""
     fields = {"source_id": str(source_id)}
     logger.info("reindex_started", extra={"fields": fields})
-    await index_job.index_source(env, embedder, client, source_id, finish=_sweep)
+    await index_job.index_source(env, embedder, client, source_id, finish=_sweep, mark_lost=True)
     await code_index_job.index_code(env, zoekt, source_id, force=True)
     logger.info("reindex_finished", extra={"fields": fields})
 

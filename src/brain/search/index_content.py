@@ -1,12 +1,15 @@
 """The documents of one asset, without their permission fields (``docs/work/M08-3.md`` 5, 7).
 
-Content comes only from the ``extracted`` link of the asset's current revision. Embedding goes
+Content comes only from the ``extracted`` link of the asset's current revision. A result that is
+gone or damaged is *lost*, not empty: the asset gets its title alone, and ``lost`` says which record
+(``docs/work/M12-92.md``). Embedding goes
 through ``brain.core.embeddings.embed`` only; a failure that may pass fails the job, one that the
 same text would meet again is recorded as the entry's reason.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
@@ -20,10 +23,13 @@ from brain.core.embeddings import (
     embed,
 )
 from brain.core.engine_env import Env
-from brain.extraction.records import extraction_for, load_document
+from brain.extraction.records import document_in, extraction_for, load_result
+from brain.extraction.slices import off_loop
 from brain.search import chunks_calc
 from brain.search.index_ledger import Conn, Pending
 from brain.search.search_errors import EmbeddingsUnavailable, IndexStale
+
+logger = logging.getLogger(__name__)
 
 EMBED_TIMEOUT: Final = 120.0
 TOO_MANY_CHUNKS: Final = "too_many_chunks"
@@ -35,6 +41,7 @@ _RECORDED: Final = frozenset({"rejected", "invalid_response"})
 class Content:
     documents: list[dict[str, Any]]
     reason: str | None
+    lost: UUID | None = None  # the record whose result is gone or damaged
 
 
 async def _vectors(
@@ -74,7 +81,15 @@ async def asset_content(
     """The documents of ``pending``, chunk 0 first and at least one."""
     async with conn.transaction():
         record = await extraction_for(conn, pending.revision_id)
-    document = None if record is None else await load_document(env.store, record)
+    document, lost = None, None
+    if record is not None and record.outcome == "extracted":
+        result = await load_result(env.store, record)
+        if result is None:
+            lost = record.extraction_id
+            names = {"revision_id": str(pending.revision_id), "extraction_id": str(lost)}
+            logger.warning("extraction_result_lost", extra={"fields": names})
+        else:
+            document = await off_loop(document_in, result)
     limit = chunks_calc.CHUNK_CHARS
     if embedder is not None:
         limit = min(limit, embedder.max_text_chars)
@@ -82,7 +97,7 @@ async def asset_content(
         document, limit=limit, max_chunks=chunks_calc.MAX_CHUNKS
     )
     title = chunks_calc.title_of(pending.title, pending.path)
-    extraction_id: UUID | None = None if record is None else record.extraction_id
+    extraction_id: UUID | None = None if record is None or lost else record.extraction_id
     documents: list[dict[str, Any]] = []
     for number, chunk in enumerate(chunks):
         fields: dict[str, Any] = {
@@ -110,4 +125,4 @@ async def asset_content(
                 fields["space_key"] = space.key
                 fields["embed_model"] = space.model
                 fields["embed_version"] = space.version
-    return Content(documents, reason)
+    return Content(documents, reason, lost)
