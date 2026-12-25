@@ -102,6 +102,23 @@ def test_an_address_of_a_request_where_there_are_none(
         page.wait("document.querySelector('.sign-in')")
 
 
+def test_a_number_that_comes_after_the_routes_were_not_there(
+    page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    reader = Reader(page, stub, fake)
+    reader.sign_in()
+    page.wait_text("Requests (0)")
+    held = stub.hold("GET", QUERY)
+    page.tick()
+    held.wait_arrived()
+    stub.once("GET", "api/requests/42", ABSENT)
+    page.js("void (location.hash = '#/requests/42')")
+    page.wait("document.title === 'Sources · The Brain'")
+    held.release()
+    page.quiet()
+    assert reader.entry() is None
+
+
 def test_without_an_answer_there_is_no_number(
     reader: Reader, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:

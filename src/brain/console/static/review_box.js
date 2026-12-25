@@ -7,7 +7,7 @@
 // `problemsOf` says that nobody can confirm these settings here.
 
 import { identify, make, within } from "./dom.js";
-import { escaped, knownType, settingsShown } from "./format.js";
+import { escaped, knownType, settingsText } from "./format.js";
 
 const SCHEMES = new Set(["http", "https", "smb", "file", null]);
 const HOST = /^[!-~]{1,253}$/;
@@ -230,9 +230,9 @@ export const needsHold = (review) =>
 
 // --- the settings --------------------------------------------------------------------------------
 
-/** All settings as JSON, whole, in a box with its own scroll bar. */
-export function settingsPart(settings) {
-  const text = settingsShown(settings);
+/** All settings as JSON, whole, in a box with its own scroll bar. `written` makes the text. */
+export function settingsPart(settings, written = settingsText) {
+  const text = written(settings);
   const count = plural(text.split("\n").length, "line", "lines");
   const label = line("secondary", `As JSON, ${count}.`);
   const box = make("pre", "client-text settings-text", text);

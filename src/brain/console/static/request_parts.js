@@ -4,7 +4,7 @@
 import { validId } from "./api.js";
 import { measured, person, scheduleParts, unknown } from "./client_text.js";
 import { link, make, setText, within } from "./dom.js";
-import { knownType, stamp, typeLabel } from "./format.js";
+import { knownType, settingsShown, stamp, typeLabel } from "./format.js";
 import { ACTIONS, entryOf, stopOf, strangeKeys } from "./request_actions.js";
 import { asked, problemsIn } from "./request_problems.js";
 import { CODES, OUTCOMES, SINCE, WHY_NOT, askerSentence, distance, leftBehind, stateSentence,
@@ -157,7 +157,8 @@ function sourceParts(request) {
   const where = card("Where the platform reads", placesPart(type, review));
   if (detail.unconfirmed) where.prepend(make("p", "unconfirmed", UNCONFIRMED));
   return [where, card("Who can see it", whoSees(review)),
-    card("Credentials", credentialsPart(request)), card("All settings", settingsPart(settings))];
+    card("Credentials", credentialsPart(request)),
+    card("All settings", settingsPart(settings, settingsShown))];
 }
 
 // --- the state -----------------------------------------------------------------------------------
