@@ -38,7 +38,9 @@ arbitrary user id in group 0: every pod was ready (Tika needed several minutes o
 ran before the CPU limits of Tika, Zoekt and its indexer and `suspend: false` of the schedules were added, and before the MCP
 server: **the MCP server was not tried on any cluster.** It was tried as the Compose service `mcp`, and its manifests were
 rendered and checked against the schemas. The claims for
-`ReadWriteMany` were `ReadWriteOnce` in that run. A run on a real cluster is the integration gate, which the owner marks.
+`ReadWriteMany` were `ReadWriteOnce` in that run. **The operator MCP server was not tried on any cluster either,** nor whether a Secret that
+is made or deleted while the console runs reaches its pod; it was tried in the Compose stack, with the MCP library's own client.
+A run on a real cluster is the integration gate, which the owner marks.
 A network policy does nothing without a CNI that enforces it:
 check yours.
 
@@ -76,7 +78,8 @@ patches:
 
 Never remove a setting of one of `worker`, `console` and the operator pod alone: what a connector runs with
 (`BRAIN_FETCH_*`, `BRAIN_LOCAL_ROOTS`, `BRAIN_MAX_ITEM_BYTES`, `BRAIN_GIT_*`, `BRAIN_EMBEDDINGS_CREDENTIAL_REF`) belongs in
-the ConfigMap `brain-sources`, which these three, the API and the MCP server read. A generated ConfigMap has no hash in its name, so after a change of a
+the ConfigMap `brain-sources`, which these three, the API and the MCP server read. When your overlay sets `BRAIN_OPERATOR_IDENTITIES` of
+`brain-console` or `brain-operator` itself, keep both names, `operator` and `operator-mcp`. A generated ConfigMap has no hash in its name, so after a change of a
 setting or a script run `kubectl rollout restart deployment -l app.kubernetes.io/name=brain`.
 
 ## Secrets
@@ -113,8 +116,7 @@ is also seen.
   repeat a name of this table: the pod does not start then.
 - The operator token is at least 32 characters (`openssl rand -hex 32`). It is mounted as part of a directory, so a new value
   is seen without a restart, after the kubelet has updated the volume. The token of the operator MCP server
-  (`docs/developer-commands.md`, "Operator MCP server") has the same form and must be another one: while both are the same, that
-  server refuses everyone.
+  ("The operator MCP server" below) has the same form and must be another one: while both are the same, that server refuses everyone.
 
 ### Database users
 
@@ -196,7 +198,8 @@ The order matters, and Kustomize has no hooks, so each step selects its objects 
    kubectl wait -n brain --for=condition=complete --timeout=5m job/prepare-store
    ```
 5. The operator's service identity, without which the console is of no use: in the operator pod (below),
-   `python -m brain.operations.operator_identity add operator`.
+   `python -m brain.operations.operator_identity add operator`. The operator MCP server stays off; who wants it switches it on later
+   ("The operator MCP server").
 6. The processes and the schedules:
    ```bash
    kubectl apply -n brain -k overlay -l brain.example/phase=processes
@@ -332,6 +335,75 @@ Every entry point of the image:
 | `python -m brain.evaluation.embedding_main` | the embeddings evaluation, not part of a deployment |
 | `python -m brain.extraction.docling_child` | started by the worker; never by hand |
 
+## The operator MCP server
+
+The console's process serves a second MCP server at `/mcp`, for a client that helps an operator
+(`docs/developer-commands.md`, "Operator MCP server": its tools, its refusals and its errors). **It is off after an installation and after
+an upgrade,** until a person does two things: makes the Secret `brain-operator-mcp-token`, and makes the identity `operator-mcp`. No job
+and no manifest does either. The commands of the identity run in the operator pod ("Commands a person runs").
+
+1. **On.** Write a token of its own into a file, never the console's; the file keeps it off the command line. Then the identity:
+
+   ```bash
+   (umask 077 && openssl rand -hex 32 >operator_mcp_token)
+   kubectl create secret generic -n brain brain-operator-mcp-token --from-file=operator_mcp_token
+   kubectl exec -n brain operator -- python -m brain.operations.operator_identity add operator-mcp
+   kubectl exec -n brain operator -- python -m brain.operations.operator_identity show operator-mcp
+   ```
+
+   The last line has to say `state: enabled`, `principals: 0`, `sources: 0` and `listed: true`. The console sees the token without a
+   restart when the kubelet has renewed the volume, which can take a minute or two. Kubernetes documents that for a Secret that is made
+   after the pod too; it was not tried. If `/mcp` stays `401`:
+
+   ```bash
+   kubectl rollout restart -n brain deployment/console
+   ```
+
+   This ends the page's connections and every call under way, a connection test included.
+2. **The client.** Its address is that of the console with `/mcp`, over TLS through your proxy (below), and its one header
+   `Authorization: Bearer <the content of the file>`. Keep the token in a file that only the client's user can read, or in the client's own
+   store for secrets, not on a command line and not in a file that is shared or committed; then delete the file that you made here. The first
+   call is `list_sources`. A client on somebody else's servers cannot reach it, and it is not for the internet.
+3. **When it is refused.** `401`: the token. There is no Secret, its value is empty or shorter than 32 characters, the volume is not renewed
+   yet, or it is the console's token; under a flood of requests also the right one, when the file cannot be read within 4 seconds. `403`: the
+   identity (`show` above), or the client sends an `Origin` header. `404`: a proxy that does not pass `/mcp` on, or another process. `503`: too
+   many requests at once (below), or a body that did not come in time.
+4. **A new token.** The one before it works until the kubelet has renewed the volume; the restart above ends that at once:
+
+   ```bash
+   (umask 077 && openssl rand -hex 32 >operator_mcp_token)
+   kubectl create secret generic -n brain brain-operator-mcp-token --from-file=operator_mcp_token --dry-run=client -o yaml | kubectl replace -n brain -f -
+   ```
+
+   When both Secrets held the same token, replace both: the console's has been in a client's hands.
+5. **Off, at once,** from the client's next call on:
+
+   ```bash
+   kubectl exec -n brain operator -- python -m brain.operations.operator_identity disable operator-mcp
+   ```
+
+   For good: delete the Secret as well, and restart the console with the line under 1, so that nothing keeps the old value. These two also do it
+   without an operator pod:
+
+   ```bash
+   kubectl delete secret -n brain brain-operator-mcp-token
+   ```
+
+   The console and its token go on working. A disabled identity stays so; `add` refuses it with exit 3, and the way back is:
+
+   ```bash
+   kubectl exec -n brain operator -- python -m brain.operations.operator_identity enable operator-mcp
+   ```
+
+6. **What the client sees** goes to the provider of its model: names of sources, their settings and addresses, error classes and counts. A
+   credential that was entered in the console or is kept in a file is never shown. **A secret that somebody wrote into an ordinary setting
+   can be**, so look through the settings first. For now its tools only read.
+
+**One client can block it.** At most 16 requests with the token are held at once, and one more is `503`. A client that does not read its
+answers holds its places without a limit of time. That blocks `/mcp` for every client, not the console. `disable` refuses the next call and
+frees no place that is held; the restart above does. A proxy in front
+bounds it ("A proxy in front of the console and the operator MCP server").
+
 ## The ingress in front of the MCP server and the API
 
 The base publishes nothing: the Ingress or Route is yours. In front of the MCP server it must:
@@ -378,6 +450,87 @@ nginx does not bound the time of a whole body; `limit_conn` bounds how many such
 `proxy_request_buffering on` none of them reaches the pod. An ingress without that buffering needs a time limit for the whole
 request. `/readyz` of the API and of the MCP server needs no token and opens a database connection for each call ("Database
 connections"): do not publish it.
+
+## A proxy in front of the console and the operator MCP server
+
+The base publishes neither. Who reaches them is your decision (ADR 0004): **an internal network only, never the internet.** Both are on the
+Service `console`, port 8081, which only the namespace of the ingress reaches. A proxy in front of them must:
+
+- **never log, trace or store** any of these, also not in an error log, a tracing agent, a web filter or a temporary file:
+  - a body of a request or an answer under `/mcp` or `/api`. It holds settings, names and reasons, and under `/api/.../credentials` a password;
+  - the `Authorization` header;
+  - the query of an address under `/api`, which can hold names of collections;
+- speak TLS to its clients. Between the proxy and the pod both tokens pass in plain text, so the way there has to be trusted;
+- **check the name.** The server does not look at the `Host` header, so a request for a name that you did not give out has to end here;
+- take a body of up to 320 KiB and have all of it before the pod gets the request; wait for an answer longer than the longest tool call, which
+  can take 120 seconds;
+- **hold fewer than 16 requests for `/mcp` at once, and only a few for each client.** That is what keeps one client from taking every place
+  ("The operator MCP server"). A time limit for sending does less: it counts between two writes, so a client that reads very slowly passes it;
+- add no `Origin` header and answer no preflight request (`OPTIONS`) of a browser itself. No page of another address is a client.
+
+**Who does not want the operator MCP server leaves `/mcp` out of the proxy.** A proxy that passes on everything to publish the page publishes
+`/mcp` with it: refused there as long as it is off, and reachable. Give it a name of its own, as below. Then its rules and its limits are not
+those of the page, and the page's name does not lead to it.
+
+An example for nginx, run inside the cluster, in the namespace that you labelled for the ingress. The figures and the outer names are
+examples. **It was run with nginx 1.28.3 against the console of the Compose stack,** with a certificate of its own,
+not in a cluster and not with an ingress controller. The read time was not tried to its end:
+
+```nginx
+# the whole /etc/nginx/nginx.conf: a second access_log elsewhere in `http` would log beside this one
+error_log /var/log/nginx/error.log crit;    # a line of the level `error` holds the whole request line, the query too
+events {}
+http {
+    log_format quiet '$remote_addr [$time_local] "$request_method $uri" $status $request_time';  # no query, header or body
+    access_log /var/log/nginx/console.log quiet;
+    limit_conn_zone "$server_name $binary_remote_addr" zone=one_client:10m;
+    limit_conn_zone $server_name                       zone=all_clients:1m;
+    upstream brain_console { server console.brain.svc:8081; }    # the Service `console` in your namespace, here `brain`
+
+    ssl_certificate     /etc/nginx/tls/fullchain.pem;    # yours, for both names
+    ssl_certificate_key /etc/nginx/tls/key.pem;
+    client_header_timeout 10s;
+    client_body_timeout 10s;
+    send_timeout 30s;                  # between two writes to the client, not for the whole answer
+    client_max_body_size 320k;
+    client_body_buffer_size 320k;      # with the next two lines no body of a request or an answer goes to a disk
+    proxy_request_buffering on;        # the pod gets a request only when nginx has all of its body
+    proxy_max_temp_file_size 0;
+    proxy_connect_timeout 5s;          # a pod that is away is a 502 or 504, soon
+    proxy_read_timeout 150s;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+
+    server {                           # a name that is not one of the two gets no answer
+        listen 443 ssl default_server;
+        server_name _;
+        ssl_reject_handshake on;
+        return 444;
+    }
+
+    server {                           # the page and its API
+        listen 443 ssl;
+        server_name brain-console.example.org;
+        limit_conn one_client 20;
+        location = /       { proxy_pass http://brain_console; }
+        location /static/  { proxy_pass http://brain_console; }
+        location /api/     { proxy_pass http://brain_console; }
+        location /         { return 404; }    # /mcp, /metrics and /healthz among them
+    }
+
+    server {                           # the operator MCP server: leave this one out if you do not want it
+        listen 443 ssl;
+        server_name brain-operator-mcp.example.org;
+        limit_conn one_client 5;
+        limit_conn all_clients 12;     # fewer than the server's 16
+        location = /mcp { proxy_pass http://brain_console; }
+        location /      { return 404; }
+    }
+}
+```
+
+A line of the level `crit` can hold a request line as well, when nginx itself is broken (a full disk for its log, say); who wants none at all writes
+`error_log /dev/null;`.
 
 ## Database connections
 
@@ -427,7 +580,7 @@ and nothing is lost.
 ## Differences from the Compose stack
 
 - **Not here:** PostgreSQL, the object store, OpenSearch and the sources are yours. `operator-identity` is a step of a
-  person, and the three `*-init` services are replaced by init containers and `fsGroup`.
+  person, and so is `operator-mcp-identity`, which is one in Compose too. And the three `*-init` services are replaced by init containers and `fsGroup`.
 - **Probes:** the API and the MCP server have HTTP probes (`/healthz` for liveness, `/readyz` for readiness), and every liveness probe waits for
   a startup probe.
 - **Indexer:** its command names the subdirectory `requests` of the spool.

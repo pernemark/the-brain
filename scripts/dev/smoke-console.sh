@@ -4,6 +4,8 @@
 # another one), over http://127.0.0.1:8081 with the token in secrets/operator_token, and needs curl and jq
 # on the host. It removes and starts `console`, `worker` and their one-shots several times, makes a
 # NEW operator token (rotation), and leaves the stack up. Set BRAIN_UID as for `docker compose up`.
+# Near its end it runs smoke-operator-mcp.sh (M13-23), which refuses, and so does this script, when
+# somebody has switched the operator MCP server on.
 #   scripts/dev/smoke-console.sh
 # Everything is SYNTHETIC: a source at a reserved host name that is never switched on, a random
 # credential, a repository of brain.testing.fake_git. No secret is printed or passed as an argument.
@@ -404,6 +406,10 @@ ask 200 token DELETE "/api/sources/$id"
 left="$(docker compose exec -T console ls -A /data/source-credentials)" || die "the credential directory cannot be listed"
 case "$left" in *"$stored"*) die "a credential file is still there after its source was removed" ;; esac
 pass "removing the source deletes its credential file"
+
+# --- the operator MCP server (M13-23), before the search for leaks --------------------------------
+
+scripts/dev/smoke-operator-mcp.sh || die "smoke-operator-mcp.sh failed"
 
 # The tokens before and after the rotation, and the credential; the logs of removed containers too.
 for secret in "$work/old.token" "$token_file" "$work/value"; do

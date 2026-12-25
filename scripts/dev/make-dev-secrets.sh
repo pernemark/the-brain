@@ -5,6 +5,9 @@
 # password under a running stack. To rotate, delete the file (or the whole directory) and run it
 # again. Files are mode 0600 and the directory 0700. Nothing secret is printed.
 #
+# One file stays empty: operator_mcp_token (M13-23). Without a token the operator MCP server refuses every
+# request, and only a person switches it on, by writing one into that file. This script never writes into it.
+#
 # For the stack's OpenSearch (M08-17) it makes, with openssl, a password, a synthetic CA certificate
 # and a server certificate with its key. These four files are 0444: the OpenSearch image runs as its
 # own user and must read them; the 0700 directory keeps other users of this machine out. The CA's
@@ -22,7 +25,7 @@ umask 077
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 dir="${BRAIN_SECRETS_OUT:-$root/secrets}"
-names=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password operator_token
+names=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password operator_token operator_mcp_token
   opensearch_password opensearch_ca.pem opensearch_server.pem opensearch_server_key.pem)
 certificate_days=365
 renew_seconds=$((30 * 24 * 3600))
@@ -90,6 +93,16 @@ ensure_secret() {
   local path="$dir/$1"
   if [ ! -s "$path" ]; then
     random_secret | install_file "$1"
+  fi
+  chmod 0600 "$path"
+}
+
+# Create "<name>" empty unless it exists, and never write into one that does, also when it appears just now:
+# with `noclobber` the shell makes the file itself or fails. Always leave it mode 0600.
+ensure_empty() {
+  local path="$dir/$1"
+  if [ ! -e "$path" ]; then
+    (set -o noclobber && : >"$path")
   fi
   chmod 0600 "$path"
 }
@@ -174,6 +187,9 @@ ensure_secret s3_secret_key
 ensure_secret smb_password
 # What signs the operator in to the console (M13-8). After a new one: docker compose restart console.
 ensure_secret operator_token
+# What an MCP client signs in with at the operator MCP server (M13-23): empty, so nobody can, until a person
+# writes a token into it (docs/developer-commands.md, "Operator MCP server").
+ensure_empty operator_mcp_token
 
 # The S3 store reads its identities from one JSON file. It is derived from the two key files, so
 # the three always agree; rewritten on every run (same content when the keys are unchanged).
@@ -191,3 +207,8 @@ chmod 0444 "$dir/opensearch_password"
 ensure_certificates
 
 echo "dev secrets ready in ${dir#"$root"/} (mode 0600, the opensearch_* files 0444, directory 0700)"
+if [ -s "$dir/operator_mcp_token" ]; then
+  echo "the operator MCP server has a token (operator_mcp_token)"
+else
+  echo "the operator MCP server is off: operator_mcp_token is empty"
+fi

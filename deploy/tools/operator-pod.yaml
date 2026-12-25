@@ -9,7 +9,7 @@ metadata:
   labels: {app.kubernetes.io/name: brain}
 data:
   BRAIN_DATABASE_USER: brain_operator_user
-  BRAIN_OPERATOR_IDENTITIES: '["operator"]'
+  BRAIN_OPERATOR_IDENTITIES: '["operator","operator-mcp"]'
   BRAIN_SEARCH_USERNAME: brain-worker
   BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
   BRAIN_SOURCE_SECRETS_DIR: /data/source-credentials/entered
