@@ -64,7 +64,7 @@ def test_one_click_does_not_store_a_credential_for_an_address_nobody_was_shown(
     case: str, operator: Operator, page: Page, row: Row
 ) -> None:
     operator.edit(row)
-    page.fill("Access token", "s3cret")
+    page.fill("Credential 1 of 1", "s3cret")
     values = change(page, case)
     operator.stub.forget()
     first = row.digest
@@ -86,7 +86,7 @@ def test_one_click_does_not_store_a_credential_for_an_address_nobody_was_shown(
     page.quiet()
     operator.idle()
     assert operator.write_lines() == [CHECK]
-    assert page.value("Access token") == "s3cret"
+    assert page.value("Credential 1 of 1") == "s3cret"
     assert page.js("document.activeElement === document.querySelector('#main .actions .primary')")
 
     operator.press_main()
@@ -146,7 +146,7 @@ def test_after_loading_the_current_settings_it_comes_again(
     operator: Operator, page: Page, row: Row
 ) -> None:
     operator.edit(row)
-    page.fill("Access token", "s3cret")
+    page.fill("Credential 1 of 1", "s3cret")
     first = row.digest
     operator.press_main()
     opened(page)
@@ -162,7 +162,7 @@ def test_after_loading_the_current_settings_it_comes_again(
     page.click("Load the current settings")
     page.wait("document.querySelector('.code').value.includes('elsewhere.example.org')")
     operator.idle()
-    page.fill("Access token", "s3cret")
+    page.fill("Credential 1 of 1", "s3cret")
     operator.press_main()
     assert "https://elsewhere.example.org:443" in opened(page)
     page.quiet()
@@ -176,7 +176,7 @@ def test_it_comes_again_also_when_the_settings_loaded_are_the_ones_it_showed(
     operator: Operator, page: Page, row: Row
 ) -> None:
     operator.edit(row)
-    page.fill("Access token", "s3cret")
+    page.fill("Credential 1 of 1", "s3cret")
     before = row.settings
     operator.press_main()
     opened(page)
@@ -188,7 +188,7 @@ def test_it_comes_again_also_when_the_settings_loaded_are_the_ones_it_showed(
     page.wait("[...document.querySelectorAll('label')].some(e => e.control?.value === '')")
     operator.idle()
     page.quiet()
-    page.fill("Access token", "s3cret")
+    page.fill("Credential 1 of 1", "s3cret")
     operator.stub.forget()
     operator.press_main()
     opened(page)
@@ -201,7 +201,7 @@ def test_it_depends_on_the_form_and_not_on_the_mark(
 ) -> None:
     """Somebody else has confirmed the source since: this person has still seen nothing."""
     operator.edit(row)
-    page.fill("Access token", "s3cret")
+    page.fill("Credential 1 of 1", "s3cret")
     row.unconfirmed = False
     operator.press_main()
     assert "https://wiki.example.org:443" in opened(page)
@@ -213,7 +213,7 @@ def test_after_a_failure_it_comes_again_only_for_other_settings(
     operator: Operator, page: Page, stub: Stub, row: Row
 ) -> None:
     operator.edit(row)
-    page.fill("Access token", "s3cret")
+    page.fill("Credential 1 of 1", "s3cret")
     page.fill("Sync schedule", CRON)
     stub.once("PUT", "api/sources/[^/]+", Answer(503, {}))
     operator.press_main()
@@ -244,7 +244,7 @@ def test_the_form_asks_about_its_own_source_and_not_one_with_a_similar_name(
     draft(fake).name = "team-wiki"
     row.name = f"team-wiki{end}"
     operator.edit(row)
-    page.fill("Access token", "s3cret")
+    page.fill("Credential 1 of 1", "s3cret")
     operator.press_main()
     opened(page)
     assert operator.writes()[-1].json["name"] == row.name
@@ -297,7 +297,7 @@ def test_the_end_of_the_session_ends_the_dialog_of_the_form(
     operator.flip("docs-site")
     gate.wait_arrived()
     operator.edit(row)
-    page.fill("Access token", "s3cret")
+    page.fill("Credential 1 of 1", "s3cret")
     page.fill("Sync schedule", CRON)
     operator.stub.forget()
     operator.press_main()
@@ -307,14 +307,14 @@ def test_the_end_of_the_session_ends_the_dialog_of_the_form(
     page.quiet()
     assert not page.exists(DIALOG)
     assert operator.write_lines() == [CHECK]
-    assert (page.value("Sync schedule"), page.value("Access token")) == (CRON, "")
+    assert (page.value("Sync schedule"), page.value("Credential 1 of 1")) == (CRON, "")
 
 
 def test_settings_that_the_server_refuses_are_shown_at_their_field(
     operator: Operator, page: Page, stub: Stub, row: Row
 ) -> None:
     operator.edit(row)
-    page.fill("Access token", "s3cret")
+    page.fill("Credential 1 of 1", "s3cret")
     operator.stub.forget()
     stub.once("POST", "api/sources/check", refusal(422, "invalid", "Not this.", "settings"))
     press(operator)
@@ -328,7 +328,7 @@ def test_an_answer_without_a_review_has_no_button(
     operator: Operator, page: Page, stub: Stub, row: Row
 ) -> None:
     operator.edit(row)
-    page.fill("Access token", "s3cret")
+    page.fill("Credential 1 of 1", "s3cret")
     stub.once("POST", "api/sources/check", Answer(200, {"now": operator.fake.now}))
     operator.press_main()
     text = opened(page)

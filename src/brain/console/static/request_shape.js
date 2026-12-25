@@ -51,6 +51,10 @@ export const isList = recordOf({
   now: isText, requests: listOf(recordOf(LINE)), next: orNull(isNumber), waiting: isCount,
 });
 
+/** Whether this is the answer to a decision about the request `number`. */
+export const isDecided = (answer, number) =>
+  recordOf({ now: isText, request: recordOf(LINE) })(answer) && answer.request.number === number;
+
 /** Whether this answers for the request `number`, and shows the settings of its own source. */
 export function isDetail(answer, number) {
   if (!recordOf({ now: isText, request: recordOf(DETAIL) })(answer)) return false;
@@ -75,6 +79,12 @@ export function shownOf(request) {
     source && [source.id, source.name, source.connector_type],
     detail && picked(detail, DETAILS)]);
 }
+
+/** The same without what storing a credential changes: whether each one is stored, and the mark
+ *  that nobody has confirmed the settings. */
+export const shownBesides = (request) => shownOf({ ...request,
+  credentials: [],
+  source_detail: request.source_detail && { ...request.source_detail, unconfirmed: false } });
 
 /** One request as the list shows it: a row with the same text is the same request. */
 export const rowOf = (line) => JSON.stringify([line.number, line.asked_at, line.asked_by,

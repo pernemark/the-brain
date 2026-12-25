@@ -104,7 +104,7 @@ a { color: inherit; }
 .back { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
 
 main { max-width: 1208px; margin: 0 auto; padding: 28px 24px 120px; }
-main:has(.sign-in, .field) { max-width: 808px; }
+main:has(.sign-in, .field):not(:has(.decide)) { max-width: 808px; }
 .stack { display: flex; flex-direction: column; gap: 16px; }
 .card { padding: 20px; border-radius: 16px; background: var(--surface); }
 .secondary, .hint { color: var(--secondary); }

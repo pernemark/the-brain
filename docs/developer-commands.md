@@ -1500,7 +1500,7 @@ uv run python -m brain.worker.console                                          #
   - **No button to go on:** the page says what it cannot show (an address that cannot be read, more entries than are shown, or
     something that this version of the page does not know). Change the settings in the form, or remove the source.
   - **"Cancel" changes nothing.** A test counts as going on: it confirms the settings too.
-- **Requests** (M13-19). What a client may not do by itself it asks for, and a person decides. "Requests (3)" at the top of each view says
+- **Requests** (M13-19, M13-30). What a client may not do by itself it asks for, and a person decides. "Requests (3)" at the top of each view says
   how many wait. The link is there only when the deployment has the routes for it (M13-29 and M13-18), and has no number when the page
   could not read it. Nothing opens or sounds when a request comes in.
   - **The list** has two filters, "Waiting" and "All", newest first, 50 at a time. It is read again every 30 seconds without moving a
@@ -1512,7 +1512,22 @@ uv run python -m brain.worker.console                                          #
   - **Text in a box was written by a client.** What the page itself says is never in one. A character that shows nothing or reorders text
     is written out, and so is a blank at an end or after another one.
   - **"This page does not know this"** means that the page is older than its server. Reload it. Such a request cannot be confirmed there.
-  - **The page only shows requests.** Entering a credential for one, confirming and rejecting come with M13-30.
+  - **Deciding on it** (M13-30) is at the end of the view of a request that waits, below everything that it shows. The routes for it come
+    with M13-18.
+    - **"Store"** stores what you typed in "Enter the credentials", each value once, and confirms nothing. A value is out of its field as
+      soon as it is sent, whatever the answer is, and also when you leave, sign out, or the request changes. For a source that nobody has
+      confirmed, storing confirms its settings.
+    - **"Stored earlier"** at a credential means that a value is there which nobody has approved for the settings on the screen, or not
+      since they changed. The page cannot know for which address it was entered. Only what you stored yourself in the open view is
+      "Stored just now". When in doubt type the value again.
+    - **"Confirm request 42"** is a click, and a button that is held when a credential may go to an address that nobody has approved it for.
+      From then on the request is carried out in your name, also when the client is switched off meanwhile. How to stop it stands under
+      "State". When it is not offered, a sentence in its place says why.
+    - **"Reject request 42"** works also for a request that cannot be confirmed. **A credential that you stored for it stays stored**, and is
+      used only after somebody has approved it for the source.
+    - Neither button works in the first second after the view was shown or has changed.
+    - **"No answer came." and "The server had an error."** What you did may have been done. The page never sends anything a second time. It reads the request again and shows how it stands. While that
+      does not work, nothing can be pressed; "Read again" tries it.
 
 ### The operator identity
 

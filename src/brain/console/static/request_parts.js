@@ -7,8 +7,8 @@ import { link, make, setText, within } from "./dom.js";
 import { knownType, settingsShown, stamp, typeLabel } from "./format.js";
 import { ACTIONS, entryOf, stopOf, strangeKeys } from "./request_actions.js";
 import { asked, problemsIn } from "./request_problems.js";
-import { CODES, OUTCOMES, SINCE, WHY_NOT, askerSentence, distance, leftBehind, stateSentence,
-  stopSentence } from "./request_text.js";
+import { CODES, OUTCOMES, SINCE, STORED_NOW, WHY_NOT, askerSentence, distance, leftBehind,
+  stateSentence, stopSentence } from "./request_text.js";
 import { accessPart, boxed, credentialWords, placesPart, settingsPart } from "./review_box.js";
 import { knownState, stateLabel } from "./source_text.js";
 import { reportText } from "./test_report.js";
@@ -112,14 +112,16 @@ function whatPart(request) {
 
 // --- the source ----------------------------------------------------------------------------------
 
-function credentialOf(each, review) {
+function credentialOf(each, review, mine) {
   const words = [];
   const say = (className, text) => words.push(line(className, text));
+  const own = each.stored === true && mine(each);
   if (each.field === null) say("", "A credential that this deployment already has.");
+  else if (own) say("", STORED_NOW);
   else if (each.stored === true) say("", `Stored since ${stamp(each.stored_at)} UTC.`);
   else if (each.asked) say("", "To be entered.");
   else say(WARNING, "Not stored, and this request does not ask for it.");
-  if (each.field !== null && each.stored === true) {
+  if (each.field !== null && each.stored === true && !own) {
     const since = SINCE.get(each.settings_since);
     if (since) say(since.warns ? WARNING : "", since.text);
   }
@@ -131,10 +133,10 @@ function credentialOf(each, review) {
   return within(make("li", "place"), line("", "Credential: ", boxed(each.name)), ...words);
 }
 
-function credentialsPart({ credentials, source_detail: { review } }) {
+function credentialsPart({ credentials, source_detail: { review } }, mine) {
   if (credentials.length === 0) return line("", "The settings name no credential.");
   const list = within(make("ul", "places"),
-    ...credentials.map((each) => credentialOf(each, review)));
+    ...credentials.map((each) => credentialOf(each, review, mine)));
   return review.credentials_more > 0 ? within(make("div", "stack-small"), list,
     line("is-alarm", `${review.credentials_more} more credentials are not shown.`)) : list;
 }
@@ -147,7 +149,7 @@ function withoutSettings({ state, source, source_detail: detail }) {
   return detail === null ? WHY_NOT.get("unreadable") : null;
 }
 
-function sourceParts(request) {
+function sourceParts(request, mine) {
   const { source, source_detail: detail } = request;
   const none = withoutSettings(request);
   if (none !== null) {
@@ -157,7 +159,7 @@ function sourceParts(request) {
   const where = card("Where the platform reads", placesPart(type, review));
   if (detail.unconfirmed) where.prepend(make("p", "unconfirmed", UNCONFIRMED));
   return [where, card("Who can see it", whoSees(review)),
-    card("Credentials", credentialsPart(request)),
+    card("Credentials", credentialsPart(request, mine)),
     card("All settings", settingsPart(settings, settingsShown))];
 }
 
@@ -246,11 +248,12 @@ function abovePart(request) {
   return [part];
 }
 
-/** `{elements, update(answer)}` of a request. */
-export function requestParts(request) {
+/** `{elements, update(answer)}` of a request. `mine(credential)` says whether the open view stored
+ *  it itself for these settings: the server cannot know for which ones it was entered. */
+export function requestParts(request, mine) {
   const state = statePart(request);
   return {
-    elements: [...abovePart(request), whatPart(request), ...sourceParts(request), state.element]
+    elements: [...abovePart(request), whatPart(request), ...sourceParts(request, mine), state.element]
       .map(measured),
     update: state.update,
   };

@@ -11,11 +11,15 @@
 //   by        "console" when this process carries it out, which looks at the list of operators
 //             and at the switch; the worker and the runner do not know the list;
 //   source    true when it is about a source, so that a request without one makes no sense;
+//   does      what a confirmation lets happen, as a part of the sentence "This ...", from the
+//             actions before it;
+//   confirm   how a person confirms it: by a "click", or by a "hold" for what cannot be undone;
 //   stop      how it is stopped once a person has confirmed it, by the state of its source, or
 //             null on purpose: `{ text, link }`, `link` for a link to the source.
 
+/** Names, each once. */
 const isNames = (value) => Array.isArray(value) && value.length > 0
-  && value.every((each) => typeof each === "string");
+  && value.every((each) => typeof each === "string") && new Set(value).size === value.length;
 const isPositive = (value) => Number.isSafeInteger(value) && value > 0;
 
 const count = (n, unit) => `${n} ${unit}${n === 1 ? "" : "s"}`;
@@ -36,6 +40,8 @@ export const ACTIONS = new Map([
     shows: { names: "fields" },
     by: "console",
     source: true,
+    does: () => "enters the credentials",
+    confirm: "click",
     stop: null,
   }],
   ["approve", {
@@ -45,6 +51,9 @@ export const ACTIONS = new Map([
     shows: { names: "references", uses: true },
     by: "console",
     source: true,
+    does: (before) => (before.includes("credentials") ? "lets the source use them"
+      : "lets the source use its credentials"),
+    confirm: "click",
     stop: { on: TAKE_AWAY, off: TAKE_AWAY, draft: TAKE_AWAY },
   }],
   ["test", {
@@ -56,6 +65,8 @@ export const ACTIONS = new Map([
     shows: {},
     by: "console",
     source: true,
+    does: () => "tests the connection",
+    confirm: "click",
     stop: null,
   }],
   ["enable", {
@@ -67,6 +78,8 @@ export const ACTIONS = new Map([
     shows: { schedules: true, access: true },
     by: "console",
     source: true,
+    does: (before) => (before.includes("approve") ? "switches it on" : "switches the source on"),
+    confirm: "click",
     stop: { on: { text: "Switch the source off.", link: true }, off: COMMAND, draft: COMMAND },
   }],
 ]);

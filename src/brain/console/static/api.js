@@ -4,7 +4,7 @@
 // opaque object that carries nothing. Every request belongs to a task (a session and the view that
 // asked), and an answer whose session or view is over is dropped unread (`Dropped`).
 
-import { isDetail, isList } from "./request_shape.js";
+import { isDecided, isDetail, isList } from "./request_shape.js";
 
 const LIMIT = 30_000;
 const WRITE_LIMIT = 60_000;
@@ -13,11 +13,13 @@ const TOKEN = /^[A-Za-z0-9._~+/-]+=*$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const FIELD = /^[a-z][a-z0-9_]{0,63}$/;
 const CODES = new Set([
-  "404 not_found", "409 name_taken", "409 changed", "409 removed", "409 not_ready", "409 not_on",
+  "404 not_found", "409 expired", "409 already_decided", "409 asker_off", "409 name_taken",
+  "409 changed", "409 removed", "409 not_ready", "409 not_on",
   "409 credential_entry_off", "413 too_large", "422 invalid",
 ]);
 const FIELDS = new Set([
   "name", "connector_type", "schedule", "reconcile_schedule", "settings", "value", "references",
+  "shown_digest", "asked_at",
 ]);
 export const NOT_OPERATOR = "This token is valid but its identity is not an enabled operator.";
 
@@ -41,6 +43,7 @@ export class Failure extends Error {
 }
 
 export const validId = (id) => typeof id === "string" && UUID.test(id);
+export const validField = (field) => typeof field === "string" && FIELD.test(field);
 export const tokenFormOk = (text) =>
   text.length >= 32 && text.length <= 4096 && TOKEN.test(text);
 export const currentSession = () => session;
@@ -201,8 +204,14 @@ export const switchSource = async (which, id, on, confirmation) => (on
   : answerOf(which, "POST", `${base(id)}/disable`, {}, id));
 
 export async function storeCredential(which, id, field, body) {
-  if (!FIELD.test(field)) throw new Failure("This credential has no valid name.");
+  if (!validField(field)) throw new Failure("This credential has no valid name.");
   return answerOf(which, "PUT", `${base(id)}/credentials/${field}`, body, id);
+}
+/** Store a value that a request asks for. The caller compares the source and the digest of the
+ *  answer: another one is a change, and not an answer that cannot be read. */
+export async function storeAsked(which, id, field, body) {
+  if (!validField(field)) throw new Failure("This credential has no valid name.");
+  return answerOf(which, "PUT", `${base(id)}/credentials/${field}`, body);
 }
 export async function queueSync(which, id) {
   return (await request(which, "POST", `${base(id)}/sync`, {})).value.queued === true;
@@ -230,6 +239,14 @@ export async function readRequest(which, number) {
   if (!isDetail(value, number)) throw unreadable();
   return value;
 }
+async function decide(which, number, verb, body) {
+  const { value } = await request(which, "POST", `api/requests/${number}/${verb}`, body);
+  if (!isDecided(value, number)) throw unreadable();
+}
+/** Let what the request `number` asks for happen. `body` says which one was shown
+ *  (request_offer.js). Nothing here sends it again. */
+export const confirmRequest = (which, number, body) => decide(which, number, "confirm", body);
+export const rejectRequest = (which, number) => decide(which, number, "reject", {});
 /** The answer for a path that this deployment does not have: it has no requests. */
 export const isAbsent = (error) =>
   error instanceof Failure && error.status === 404 && error.code === "";
