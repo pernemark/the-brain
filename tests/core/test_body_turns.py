@@ -320,9 +320,10 @@ async def test_the_look_leaves_no_question_behind(how: str) -> None:
     assert asked[0].cancelled()
 
 
-async def test_what_the_client_cannot_be_asked_is_the_request_s_error() -> None:
+async def test_a_look_that_fails_decides_nothing_and_whoever_asks_gets_the_error() -> None:
     async def fails() -> Message:
         raise ValueError("synthetic")
 
-    with pytest.raises(ValueError, match="synthetic"):
-        await look(fails)
+    async with still_there(fails) as receive:
+        with pytest.raises(ValueError, match="synthetic"):
+            await receive()
