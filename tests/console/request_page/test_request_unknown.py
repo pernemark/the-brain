@@ -202,6 +202,7 @@ def test_a_source_without_a_usual_id_has_no_link(
     fake.outside = True
     asked = fake.ask(steps=[ENABLE]).moved("running")
     row = fake.row("issue-tracker")
+    row.state = "on"
     for id_ in ("../../add", "x/edit", ""):
         row.id = id_
         text = " ".join(reader.request(asked).split())
