@@ -12,7 +12,7 @@ import base64
 import binascii
 from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from typing import Any, Final
 
 from brain.extraction.anchors import MAX_LINE
@@ -125,6 +125,36 @@ def by_place(groups: Sequence[Sequence[FileMatch]], bound: int) -> list[FileMatc
     the last place goes to the group that comes first."""
     rows = zip_longest(*groups)
     return [match for row in rows for match in row if match is not None][:bound]
+
+
+def first_share(bound: int, groups: int, most: int, margin: int) -> int:
+    """The files to ask each of ``groups`` for at first: ``margin`` times its even share of
+    ``bound``, never more than ``most``, the files one request may give (M08-29 decision 1)."""
+    return min(most, margin * -(-bound // max(groups, 1)))
+
+
+def asked_again(
+    sent: Sequence[int], kept: Sequence[int], asked: int, bound: int, most: int
+) -> dict[int, int]:
+    """The groups to ask once more, and for how many files, after each gave ``sent`` files of the
+    ``asked`` ones and ``kept`` of them passed the check of the snapshot (M08-29 decision 1). A
+    group is cut when it gave all that were asked and that was less than ``most``. It is asked
+    again when ``by_place`` could take a place beyond the files it kept: fewer than ``bound`` files
+    are there in all, or the last place taken comes after the first place the group lacks. The
+    number is what can then be needed of it, and ``most`` if it lost files to the check."""
+    cut = [group for group, files in enumerate(sent) if files >= asked and asked < most]
+    if not cut:
+        return {}
+    # The places (row, group) that have a file, in the order in which ``by_place`` takes them.
+    rows = range(max(kept))
+    places = ((row, group) for row in rows for group, files in enumerate(kept) if row < files)
+    last = next(islice(places, bound - 1, None), None)  # None: fewer files than the bound
+    missing = bound - sum(kept)
+    return {
+        group: most if kept[group] < sent[group] else min(most, missing + kept[group])
+        for group in cut
+        if last is None or (kept[group], group) < last
+    }
 
 
 def matching_lines(answer: object, wanted: FileMatch) -> tuple[CodeLines, ...] | None:

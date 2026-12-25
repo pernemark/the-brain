@@ -41,6 +41,9 @@ GROUP: Final = 500
 # The same for a request of step 1. Each shard Zoekt reads walks the ``branch:`` atoms of its whole
 # group, so a smaller group costs less CPU (M08-22 decision 2).
 NAMES_GROUP: Final = 50
+# A request of step 1 first asks for this many times its group's even share of the candidates, and
+# once more only where that could change what is taken (M08-29 decisions 1 and 3).
+NAMES_MARGIN: Final = 3
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -146,19 +149,35 @@ class ZoektClient:
         """The files that hold ``text`` in the repositories ``asked``, by name, each at its
         snapshot, asked for each ``NAMES_GROUP`` of them: at most ``CANDIDATE_BUDGET`` from one
         request, and in all that many for each ``GROUP`` repositories begun, taken by place
-        (``answers.by_place``). The answers hold no content. All requests share one deadline, and
-        one that fails fails all. **Only for repositories the caller may read in full**: the time
-        and any error depend on their content."""
+        (``answers.by_place``). A group is first asked for a share of that and once more where
+        more of it can be needed (``answers.asked_again``); the second answer then takes the place
+        of the first. The answers hold no content. All requests share one deadline, and one that
+        fails fails all. **Only for repositories the caller may read in full**: the time and any
+        error depend on their content."""
         deadline = self.deadline(until)
+        parts = [{name: asked[name] for name in one} for one in _groups(asked, NAMES_GROUP)]
+        bound = CANDIDATE_BUDGET * len(_groups(asked, GROUP))
+        share = answers.first_share(bound, len(parts), CANDIDATE_BUDGET, NAMES_MARGIN)
+        sent: list[int] = []
         found: list[list[answers.FileMatch]] = []
-        for group in _groups(asked, NAMES_GROUP):
-            part = {name: asked[name] for name in group}
-            body = {"Q": query.names_query(text, part), "Opts": _options(CANDIDATE_BUDGET)}
-            answer = await self._call("/api/search", body, deadline)
-            matches = answers.file_matches(answer, CANDIDATE_BUDGET)
-            found.append([one for one in matches if part.get(one.repository) == one.version])
-        begun = len(_groups(asked, GROUP))
-        return answers.by_place(found, CANDIDATE_BUDGET * begun)
+        for part in parts:
+            files, kept = await self._names(text, part, share, deadline)
+            sent.append(files)
+            found.append(kept)
+        passed = [len(kept) for kept in found]
+        again = answers.asked_again(sent, passed, share, bound, CANDIDATE_BUDGET)
+        for group, files in again.items():
+            _, found[group] = await self._names(text, parts[group], files, deadline)
+        return answers.by_place(found, bound)
+
+    async def _names(
+        self, text: str, part: Mapping[str, str], files: int, deadline: float
+    ) -> tuple[int, list[answers.FileMatch]]:
+        """One request of step 1 for at most ``files`` files: how many Zoekt gave, and those of
+        them that are of the snapshot asked for."""
+        body = {"Q": query.names_query(text, part), "Opts": _options(files)}
+        matches = answers.file_matches(await self._call("/api/search", body, deadline), files)
+        return len(matches), [one for one in matches if part.get(one.repository) == one.version]
 
     async def lines(
         self, text: str, file: answers.FileMatch, deadline: float
