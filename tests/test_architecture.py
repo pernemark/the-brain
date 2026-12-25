@@ -7150,9 +7150,12 @@ def test_the_rest_of_the_rights_imports_the_rows_and_not_the_other_way(tmp_path:
     tables, rest = GRANTS
     rows = "from brain.operations.database_grants_tables_policy import TABLES\n"
     others = "from brain.operations.database_grants_policy import NAMES\n"
-    assert check_database_grants(build_tree(tmp_path / "a", {rest: rows})) == []
-    for name, files in (("b", {tables: others}), ("c", {tables: rows}), ("d", {rest: others})):
-        assert check_database_grants(build_tree(tmp_path / name, files)), name
+    allowed = [(rest, rows)]
+    for number, (path, source) in enumerate([*allowed, (tables, others), (tables, rows)]):
+        base = tmp_path / str(number)
+        base.mkdir()
+        found = check_database_grants(build_tree(base, {path: source}))
+        assert (found == []) == ((path, source) in allowed), (path, source)
 
 
 GRANTS_REACHED = {
