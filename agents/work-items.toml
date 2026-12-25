@@ -2232,6 +2232,15 @@ depends = ["M12-56", "M12-62", "M12-63", "M12-64", "M12-75", "M12-76", "M12-78",
 security_critical = true
 title = "fix(core): the platform and the server notice a dead database connection within minutes"
 
+# Rule (a): the lock under which permission evidence is written. First in the lane after M12-57.
+[[item]]
+key = "M12-91"
+issue = 743
+lane = "core"
+depends = ["M12-57"]
+security_critical = true
+title = "fix(core): a sync and an index job of one source do not deadlock"
+
 # Low priority.
 [[item]]
 key = "M12-60"
