@@ -395,7 +395,7 @@ async def test_the_source_the_engine_builds_carries_the_configured_limit(engine_
         async with await psycopg.AsyncConnection.connect(engine_url, autocommit=True) as conn:
             row = await sources.get(conn, small.source_id)
         assert row is not None
-        built = source_for(Loaded(row, None), small.settings)
+        built = await source_for(Loaded(row, None), small.settings)
         assert built.limits.max_item_bytes == 1234
         assert built.connector_type == small.connector_type
 
