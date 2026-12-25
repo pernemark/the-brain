@@ -15,7 +15,6 @@ from brain.core.catalog import sources
 from brain.core.catalog.secret_bindings import unbind
 from brain.core.secret_binding_policy import config_digest
 from brain.operations import credential_uses
-from brain.operations.credential_review_policy import MAX_NAMES, MAX_USERS
 from tests.operations.console_support import add, approve, configure, own
 from tests.operations.console_write_support import NOW, Bench
 from tests.operations.reading_support import LARGEST, Readings, add_large, parsed_now
@@ -225,6 +224,17 @@ async def test_a_removed_source_is_named_and_none_of_its_settings_read(
     assert readings.marks == ["draft"]
 
 
+async def test_each_name_counts_with_its_own_approval(bench: Bench) -> None:
+    """The other source names both files, and is approved for one of them."""
+    config = {**wiki(), "second_ref": "second_key"}
+    other = await add(bench.conn, "other", connector_type="confluence", config=config)
+    await approve(bench.conn, other, KEY)
+    source_id = await draft(bench, config)
+    entry, second = await look(bench, source_id), await look(bench, source_id, "second_key")
+    assert (entry["use"], entry["used_by"][0]["current"]) == ("known", True)
+    assert (second["use"], second["used_by"][0]["current"]) == ("new", False)
+
+
 async def test_a_second_draft_with_the_clients_address_changes_nothing(bench: Bench) -> None:
     evil = wiki("https://evil.example.org")
     await draft(bench, evil, name="another-draft")
@@ -241,7 +251,7 @@ async def test_drafts_do_not_push_the_real_source_out(bench: Bench) -> None:
         await draft(bench, wiki(), name=f"another-{place}")
     entry = await look(bench, await draft(bench, wiki()))
     assert (entry["use"], entry["used_by"][0]["id"]) == ("new", str(other))
-    assert (len(entry["used_by"]), entry["more"]) == (MAX_USERS, 2)
+    assert (len(entry["used_by"]), entry["more"]) == (5, 2)
 
 
 async def test_the_order_of_those_that_are_named(bench: Bench) -> None:
@@ -321,10 +331,10 @@ async def test_the_most_names_one_statement_and_a_bounded_answer(bench: Bench, c
     assert len(response.content) < 2_500_000
     assert sum("jsonb_path_query" in text for text in readings.statements) == 1
     found = response.json()["source"]["review"]
-    assert [each["name"] for each in found["credentials"]] == names[:MAX_NAMES]
-    assert found["credentials_more"] == count - MAX_NAMES
+    assert [each["name"] for each in found["credentials"]] == names[:64]
+    assert found["credentials_more"] == count - 64
     for each in found["credentials"]:
-        assert (each["use"], len(each["used_by"]), each["more"]) == ("new", MAX_USERS, 1)
+        assert (each["use"], len(each["used_by"]), each["more"]) == ("new", 5, 1)
         assert all(user["name_cut"] and len(user["name"]) == 200 for user in each["used_by"])
 
 

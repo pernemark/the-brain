@@ -11,8 +11,9 @@ from uuid import UUID
 
 import pytest
 
+from brain.core.catalog import secret_bindings
 from brain.core.connector_api import Source
-from brain.operations import onboard_source
+from brain.operations import onboard, onboard_confirm, onboard_source
 from brain.operations.onboard_confirm import CHANGED_TEXT, UNCONFIRMED_TEXT
 from tests.operations.onboard_support import Desk, Outcome, bound
 from tests.operations.support import AConn
@@ -34,6 +35,13 @@ HOURLY = "0 * * * *"
 ACTS = ("bind", "dry-run", "enable")
 EACH = pytest.mark.parametrize("act", ACTS)
 WRONG = "0" * 64
+# Where the act is held, with its row lock and before the mark goes: whoever waits for the lock
+# comes in between if the comparison and the mark are in two transactions.
+HELD: dict[str, tuple[Any, str]] = {
+    "bind": (secret_bindings, "bind"),
+    "dry-run": (onboard_confirm, "locked"),
+    "enable": (onboard, "locked"),
+}
 
 
 async def draft(desk: Desk, conn: AConn, config: dict[str, Any] | None = None) -> UUID:
@@ -152,7 +160,7 @@ async def test_an_edit_that_waits_for_the_act_finds_the_mark_gone(
 ) -> None:
     source_id = await draft(desk, aconn, plain(act, A))
     given = await digest(desk)
-    held = Held(monkeypatch)
+    held = Held(monkeypatch, *HELD[act])
     marks = []
 
     async def client() -> None:

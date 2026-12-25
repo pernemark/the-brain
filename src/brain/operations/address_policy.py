@@ -96,7 +96,7 @@ def parsed(connector_type: str, text: str) -> tuple[str, str, int]:
         raise FetchRefused("url")
     trimmed = text.strip(_WEB_TRIM) if web else text
     found = _ADDRESS.match(trimmed)
-    if found is None or REFUSED.search(trimmed) or "@" in found[2]:
+    if found is None or REFUSED.search(trimmed):
         raise FetchRefused("url")
     scheme, authority = found[1].lower(), found[2]
     if connector_type in (CONFLUENCE, JIRA):  # their connectors read `:0443` as 443

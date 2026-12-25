@@ -17,7 +17,7 @@ from brain.core.catalog import source_confirmation, sources
 from brain.core.catalog.errors import CatalogError
 from brain.core.connector_api import Source
 from brain.core.secret_binding_policy import config_digest
-from brain.operations import console_write_routes, onboard, onboard_source
+from brain.operations import console_actions, console_write_routes, onboard, onboard_source
 from brain.operations.console_actions import Actions, Ask
 from brain.operations.onboard_confirm import confirmed, reviewed
 from tests.operations.console_support import own
@@ -42,7 +42,9 @@ UPDATED = "SELECT updated_at FROM sources WHERE id = %s"
 
 @dataclass(frozen=True)
 class Act:
-    """One act of a person: its request, the settings it needs, and where it holds its row lock."""
+    """One act of a person: its request, the settings it needs, and where it is held with its
+    row lock. ``test`` is held before the comparison: whoever waits for the lock comes in between
+    if the comparison and the mark are in two transactions."""
 
     method: str
     path: str
@@ -68,7 +70,7 @@ ACTS = {
     "approve": Act(
         "POST", "/approve", lambda source: {**seen(source), "references": ["placed"]}, "placed"
     ),
-    "test": Act("POST", "/test", seen, held=(source_confirmation, "confirm")),
+    "test": Act("POST", "/test", seen, held=(console_actions, "locked")),
     "enable": Act("POST", "/enable", seen),
 }
 EACH = pytest.mark.parametrize("name", ACTS)
@@ -161,6 +163,7 @@ async def test_an_edit_that_waits_for_the_act_finds_the_mark_gone(
     monkeypatch.setattr("brain.operations.dry_run.load", loads)
     bench.connector.hook = after_the_edit
     doing = asyncio.create_task(do(bench, act, source))
+    doing.add_done_callback(lambda _: loaded.set())  # a refused test loads nothing
     await held.wait(doing)
     editing = asyncio.create_task(client())
     await until_a_lock(bench.conn)
