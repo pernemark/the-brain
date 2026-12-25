@@ -399,6 +399,8 @@ def test_nothing_is_read_after_the_end(
         page.fill("Operator token", stub.token)
         page.click("Sign in", "button")
         page.wait("!document.querySelector('dialog')")
+        page.quiet()
+        assert reads(stub) == 1  # after the sign-in, and then every five seconds again
         reader.five_seconds()
         page.quiet()
-        assert reads(stub) == 1
+        assert reads(stub) == 2

@@ -175,6 +175,17 @@ async def test_the_candidates_are_those_of_answers_of_the_whole_budget(
     assert min(seen["exact"], seen["short"]) > 0, seen
 
 
+@pytest.mark.parametrize(
+    ("bound", "groups", "margin", "share"),
+    [(500, 3, 1, 167), (500, 3, 2, 334), (500, 2, 1, 250), (3000, 54, 3, 168), (500, 1, 1, 500)],
+)
+def test_a_share_that_does_not_divide_evenly_is_rounded_up(
+    bound: int, groups: int, margin: int, share: int
+) -> None:
+    """Before the margin, so that the groups together can fill the bound."""
+    assert answers.first_share(bound, groups, 500, margin) == share
+
+
 # --- criterion 3: what is asked ------------------------------------------------------------------
 
 

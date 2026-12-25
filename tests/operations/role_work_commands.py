@@ -147,6 +147,9 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
         await world.add(other[0][0], "known")
         assert (await fields_of(onboarding, "dry-run", title))["passed"] is True
         await command(onboarding, "enable", title)
+        assert (await fields_of(onboarding, "disable", title))["changed"] is True
+        ((on,),) = await world.rows("SELECT enabled FROM sources WHERE name = %s", title)
+        assert on is False
         await command(onboarding, "unbind", title)
 
     async def unconfirmed() -> None:

@@ -169,7 +169,8 @@ def _broken_close(pipes: Pipes) -> None:
 
 def _more_routes(pipes: Pipes) -> None:
     """``/stuck`` ignores its cancellation; after ``/crash`` the server's loop raises, while a
-    thread of the default pool hangs; ``/held`` answers once it is told to; ``/fault`` raises."""
+    thread of the default pool hangs; ``/held`` answers once it is told to, and ``/loop`` holds the
+    event loop until then; ``/fault`` raises."""
     real = create_operator_app
     crashed = threading.Event()
     tick = uvicorn.Server.on_tick
@@ -188,6 +189,10 @@ def _more_routes(pipes: Pipes) -> None:
         async def stuck() -> None:
             pipes.say("stuck")
             await _ignore()
+
+        @app.get("/loop")
+        async def loop() -> None:
+            pipes.ask("loop")
 
         @app.get("/held")
         async def held() -> dict[str, bool]:

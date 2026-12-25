@@ -213,12 +213,12 @@ export function openForm(shell, id) {
     if (value !== undefined) credentials.show(references(value), form.stored);
   }
 
-  function build(types, entry) {
+  function build(types, entry, unconfirmed) {
     credentials?.clear();
     first = sourceCard(types);
     second = credentialCard();
     third = approveCard({ next, anyway: switchOn, reload });
-    credentials = new FormCredentials(second, third, entry, edited);
+    credentials = new FormCredentials(second, third, entry, edited, unconfirmed);
     for (const [name, each] of Object.entries(first.fields)) {
       each.control.addEventListener("input", () => {
         each.error.clear();
@@ -241,7 +241,7 @@ export function openForm(shell, id) {
   }
 
   function showNew(answer) {
-    build(answer.connector_types, answer.credential_entry === true);
+    build(answer.connector_types, answer.credential_entry === true, false);
     const type = inputOf("connector_type");
     type.addEventListener("change", () => { choose(type.value); showStep(); });
     choose(answer.connector_types.length > 0 ? type.value : "");
@@ -252,7 +252,7 @@ export function openForm(shell, id) {
   function showExisting({ answer, text }) {
     const source = answer.source;
     if (source.state === "removed") throw new Failure("This source is removed.");
-    build(null, answer.credential_entry === true);
+    build(null, answer.credential_entry === true, Boolean(source.unconfirmed));
     form.type = source.connector_type;
     const settings = source.settings;
     form.shown = null;

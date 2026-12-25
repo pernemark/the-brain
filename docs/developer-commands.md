@@ -1507,7 +1507,7 @@ uv run python -m brain.worker.console                                          #
   - **No button to go on:** the page says what it cannot show (an address that cannot be read, more entries than are shown, or
     something that this version of the page does not know). Change the settings in the form, or remove the source.
   - **"Cancel" changes nothing.** A test counts as going on: it confirms the settings too.
-- **Requests** (M13-19). What a client may not do by itself it asks for, and a person decides. "Requests (3)" at the top of each view says
+- **Requests** (M13-19, M13-30). What a client may not do by itself it asks for, and a person decides. "Requests (3)" at the top of each view says
   how many wait. The link is there only when the deployment has the routes for it (M13-29 and M13-18), and has no number when the page
   could not read it. Nothing opens or sounds when a request comes in.
   - **The list** has two filters, "Waiting" and "All", newest first, 50 at a time. It is read again every 30 seconds without moving a
@@ -1519,7 +1519,22 @@ uv run python -m brain.worker.console                                          #
   - **Text in a box was written by a client.** What the page itself says is never in one. A character that shows nothing or reorders text
     is written out, and so is a blank at an end or after another one.
   - **"This page does not know this"** means that the page is older than its server. Reload it. Such a request cannot be confirmed there.
-  - **The page only shows requests.** Entering a credential for one, confirming and rejecting come with M13-30.
+  - **Deciding on it** (M13-30) is at the end of the view of a request that waits, below everything that it shows. The routes for it come
+    with M13-18.
+    - **"Store"** stores what you typed in "Enter the credentials", each value once, and confirms nothing. A value is out of its field as
+      soon as it is sent, whatever the answer is, and also when you leave, sign out, or the request changes. For a source that nobody has
+      confirmed, storing confirms its settings.
+    - **"Stored earlier"** at a credential means that a value is there which nobody has approved for the settings on the screen, or not
+      since they changed. The page cannot know for which address it was entered. Only what you stored yourself in the open view is
+      "Stored just now". When in doubt type the value again.
+    - **"Confirm request 42"** is a click, and a button that is held when a credential may go to an address that nobody has approved it for.
+      From then on the request is carried out in your name, also when the client is switched off meanwhile. How to stop it stands under
+      "State". When it is not offered, a sentence in its place says why.
+    - **"Reject request 42"** works also for a request that cannot be confirmed. **A credential that you stored for it stays stored**, and is
+      used only after somebody has approved it for the source.
+    - Neither button works in the first second after the view was shown or has changed.
+    - **"No answer came." and "The server had an error."** What you did may have been done. The page never sends anything a second time. It reads the request again and shows how it stands. While that
+      does not work, nothing can be pressed; "Read again" tries it.
 
 ### The operator identity
 
@@ -1653,7 +1668,8 @@ These five change something, at once and without a person. Each is the console's
   its way to the console.
   **If it takes long or ends with an error, look whether the source is off. If it is not, empty the token file ("Off, at once" below) and
   switch it off again:** the token is looked at before a body is read.
-  There is no command that switches a source off.
+- **A command switches a source off without the console,** also when the page does not answer: `python -m brain.worker.onboard disable NAME`
+  ("Source onboarding", with the line for the Compose stack).
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
   console. Four such answers to large bodies are enough to keep out every large call of the others. Disabling the identity refuses the next
   call but frees no place that is held. A restart of the console does, and it ends the
@@ -1906,6 +1922,7 @@ uv run python -m brain.worker.onboard dry-run team-wiki               # drive th
 uv run python -m brain.worker.onboard enable team-wiki                # switch it on
 uv run python -m brain.worker.onboard update team-wiki wiki.toml      # new configuration or schedules
 uv run python -m brain.worker.onboard unbind team-wiki                # its connector reads no secret from the next job on
+uv run python -m brain.worker.onboard disable team-wiki               # switch it off, the emergency stop
 ```
 
 - **Who can run it.** Whoever has the deployment's settings and the database password: it has no login. Anyone who can run it decides
@@ -1919,6 +1936,26 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **`bind`** takes the digest that `add`, `update` or `show` printed, so it binds only what you reviewed. A platform secret (the database
   password, a content store key, the embeddings credential and so on) is refused by name, in a definition too.
 - **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
+- **`disable` is the emergency stop** (M13-35). It asks nothing back and has no option but `--json`, and it needs the database alone: no
+  console, no MCP server, no worker. It works for every source that is not removed, also for one whose settings cannot be read. In the
+  Compose stack:
+
+  ```bash
+  BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity python -m brain.worker.onboard disable team-wiki
+  ```
+
+  - **The source is off when the command has ended with exit code 0, and only then.** `changed` says whether it was on before. 3 is a name
+    that no source has, or a removed source, and 2 a line that it does not understand: nothing was done. After 1 run it again: that does no
+    harm, and `changed` says whether the source was still on.
+  - Quote a name with blanks. Before one that begins with `-` put `--`: `python -m brain.worker.onboard disable -- -h`. It has no `--help`.
+  - Readers no longer find its content, and it gets no further job. A job that runs goes on to its end.
+  - **When somebody holds the source,** for example a console that stands still in the middle of a write, the command waits as long as that
+    takes. When it has waited for 10 seconds it says so on stderr: restart the console (`docker compose restart console`), which frees
+    the source, and the command goes on by itself. Ended with Ctrl+C while it waits it gives exit code 1, and the source is still on,
+    unless it was just being stored: run it again.
+  - **When the page stood still, restart the console in any case and run the command once more.** When it goes on, the console can still carry
+    out a "Switch on" that somebody had clicked before. `changed` says whether the source had been switched on again.
+  - **`python -m brain.operations.onboard` is not a command.** Whatever stands behind it, it does nothing, says so and ends with 2.
 - **Settings that nobody has confirmed** (M13-28): those that a client wrote over MCP. For such a source
   `show` also prints `unconfirmed: true`, the settings and each of the two schedules as one line of JSON, and `review`, one line of JSON for each entry: `addresses` (from
   where the platform will read; `understood: false` comes first), `access` (who will see the content) and `credentials` (where each secret

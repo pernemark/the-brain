@@ -37,13 +37,14 @@ Conn = psycopg.AsyncConnection[Any]
 Clock = Callable[[], datetime]
 
 # The times are seconds since 1970: a ``timestamptz`` outside the range of ``datetime`` would fail
-# the read of every group, and here only the group that holds it.
+# the read of every group, and here only the group that holds it. ``%b``: psycopg writes a list of
+# ids as text otherwise, and a search asks about every file the subject may read (M08-28).
 _GROUPS = (
     "SELECT k.position, a.source_id, s.connector_type, s.enabled, gone.deleted, "
     "a.current_evidence_id IS NOT NULL, e.status, e.principals, r.id IS NOT NULL, "
     "count(*), extract(epoch FROM min(e.read_at)), extract(epoch FROM max(e.read_at)) "
     f"{FACTS_FROM}"
-    "JOIN unnest(%s::int[], %s::uuid[]) AS k (position, id) ON k.id = a.id "
+    "JOIN unnest(%b::int[], %b::uuid[]) AS k (position, id) ON k.id = a.id "
     "LEFT JOIN asset_revisions r ON r.id = a.current_revision_id AND r.asset_id = a.id "
     "AND r.crawl_status = 'fetched' "
     "GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9"
@@ -152,7 +153,7 @@ async def whole_sets(
         piece = slice(first, first + MAX_IDS)
         # Not prepared: a plan kept for arrays of any size would expect few ids.
         cursor = await conn.execute(
-            _GROUPS.encode(), (positions[piece], wanted[piece]), prepare=False
+            _GROUPS.encode(), (positions[piece], wanted[piece]), prepare=False, binary=True
         )
         groups += [_Group(*row) for row in await cursor.fetchall()]
     now = clock()

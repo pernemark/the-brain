@@ -32,7 +32,7 @@ from brain.core.catalog.sources import Source
 from brain.core.connector_source import referenced_secrets
 from brain.core.secret_binding_policy import binding_state, config_digest, effective_names
 from brain.core.source_secret_names_policy import field_of
-from brain.operations import draft_bounds, onboard
+from brain.operations import draft_bounds, onboard, onboard_stop
 from brain.operations.console_actions import OK, Actions, Answer, Ask, Done, wanted_by
 from brain.operations.console_answer_calc import (
     MISSING,
@@ -215,7 +215,7 @@ class ConsoleWrites(Actions):
         stopped: list[SourceState] = []
 
         async def action(conn: Connection) -> Done:
-            ask.audited = await onboard.disable(conn, ask.id)
+            ask.audited = await onboard_stop.disable(conn, ask.id)
             if not ask.person:
                 stopped.extend(await states(conn, source_id=ask.id))
             return Done(ask.audited, self.clock())

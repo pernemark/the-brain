@@ -18,7 +18,7 @@ from tests.worker.support import database_fields, password_of
 from tests.worker.test_package import WORKER, imported_modules, under
 
 REPO = Path(__file__).resolve().parents[2]
-SUBCOMMANDS = ("check", "add", "update", "show", "bind", "unbind", "dry-run", "enable")
+SUBCOMMANDS = ("check", "add", "update", "show", "bind", "unbind", "dry-run", "enable", "disable")
 TYPE = "synthetic"
 BARRED = (
     "brain.core.catalog",
@@ -89,6 +89,7 @@ def test_every_subcommand_and_exit_code(own_database_url: str, tmp_path: Path) -
     updated = run(0, "update", "wiki", str(file))
     assert "\nenabled: true\n" in updated.stdout
     run(0, "unbind", "wiki")
+    assert run(0, "disable", "wiki").stdout.endswith("\nenabled: false\nchanged: true\n")
     # Every stdout is the result alone; the log is JSON on stderr.
     assert '"msg": "source updated"' in updated.stderr
     assert '"msg"' not in "".join(said[::2])

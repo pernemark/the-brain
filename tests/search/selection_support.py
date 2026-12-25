@@ -94,7 +94,7 @@ async def repository(
 
 def kind(text: str) -> str | None:
     """Which statement of the selection this is, if any."""
-    if "unnest(%s::int[], %s::uuid[])" in text:
+    if "unnest(%b::int[], %b::uuid[])" in text:
         return SETS
     if "code_index_files" in text and "array_agg" in text:
         return MANIFESTS

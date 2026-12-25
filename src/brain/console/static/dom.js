@@ -47,4 +47,9 @@ export function setWaiting(element, waiting) {
   if (waiting) element.setAttribute("aria-busy", "true");
   else element.removeAttribute("aria-busy");
 }
+/** The same for one that cannot be used now, for whatever reason. */
+export function setOff(element, off) {
+  element.setAttribute("aria-disabled", String(off));
+}
+export const isOff = (element) => element.getAttribute("aria-disabled") === "true";
 export const isWaiting = (element) => element.getAttribute("aria-busy") === "true";
