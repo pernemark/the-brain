@@ -62,12 +62,13 @@ export function isDetail(answer, number) {
 const LINES = ["asked_at", "asked_by", "channel", "needs_person", "expires_at", "decided_by",
   "started_at", "failed_code", "steps", "settings_digest", "confirmable", "why_not", "asker_off",
   "credentials", "proposed", "result"];
-const DETAILS = ["name", "connector_type", "state", "unconfirmed", "schedule",
-  "reconcile_schedule", "settings", "review", "settings_digest"];
+const DETAILS = ["state", "unconfirmed", "schedule", "reconcile_schedule", "settings", "review",
+  "settings_digest"];
 const picked = (value, keys) => keys.map((key) => value[key]);
 
 /** Everything of a request that its view shows, but for its state, and the state of its source
- *  when that is all the view has of it: two readings with the same text show the same. */
+ *  when that is all the view has of it: two readings with the same text show the same. The name
+ *  and the type of `source_detail` are those of `source` (`isDetail`). */
 export function shownOf(request) {
   const { source, source_detail: detail } = request;
   return JSON.stringify([picked(request, LINES),

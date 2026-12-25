@@ -97,6 +97,11 @@ def test_no_request_at_all(reader: Reader, page: Page, fake: RequestConsole) -> 
     page.wait_text("1 new request")
     assert not page.exists("#main .nothing")
     assert not page.exists(ROWS)
+    new = fake.asked.pop()  # taken back before anybody saw it
+    reader.refresh()
+    assert (page.texts("#main .nothing"), reader.notice()) == (["No requests yet."], "")
+    fake.asked.append(new)
+    reader.refresh()
     page.click("Show them")
     page.wait("document.querySelector($0)", ROWS)
     assert reader.notice() == ""
@@ -201,6 +206,23 @@ def test_waiting_ones_behind_the_end_of_an_answer(
     assert state_of(page, 93)[0] == "No longer waiting"
 
 
+def test_one_that_does_not_wait_any_more_stays_so(
+    reader: Reader, page: Page, fake: RequestConsole
+) -> None:
+    """Also when the answer ends before it later on, and says nothing of it."""
+    asked = [fake.ask(steps=[ENABLE]) for _ in range(50)]
+    reader.requests_list()
+    asked[0].moved("queued")
+    reader.refresh()
+    assert state_of(page, 42) == ["No longer waiting", "", ""]
+    for _ in range(3):
+        fake.ask(steps=[ENABLE])
+    reader.refresh()
+    page.wait_text("3 new requests")
+    assert state_of(page, 43)[2] == "As read at 2026-12-22 14:39 UTC"
+    assert state_of(page, 42) == ["No longer waiting", "", ""]
+
+
 def test_older_ones(reader: Reader, page: Page, stub: Stub, fake: RequestConsole) -> None:
     for _ in range(120):
         fake.ask(steps=[ENABLE])
@@ -257,6 +279,7 @@ def test_an_answer_to_an_earlier_question_is_not_used(
     assert reader.notice().startswith("Read at ")
     page.click("Read again")
     page.wait("document.querySelectorAll($0).length === 50", ROWS)
+    fake.ask(steps=[ENABLE])
     held = stub.hold("GET", r"api/requests\?limit=50")
     page.tick()
     held.wait_arrived()
@@ -291,6 +314,12 @@ def test_another_request_with_a_number_that_was_there(
         assert page.text(".request-body") == before, key
         assert state_of(page, 42) == ["No longer waiting", "", ""]
         setattr(asked, key, old)
+    # Under "All" nothing is known of the one that was there.
+    reader.requests_list("All")
+    asked.asked_at = "2026-12-22T14:30:00Z"
+    reader.refresh()
+    page.wait_text("1 new request")
+    assert state_of(page, 42) == [*STATES["waiting"], "As read at 2026-12-22 14:39 UTC"]
 
 
 def test_a_list_that_does_not_come(
@@ -300,6 +329,9 @@ def test_a_list_that_does_not_come(
     stub.once("GET", ".*limit=50", Answer(503, {}))
     reader.go("#/requests")
     assert page.exists("[role=alert]", "The service is not ready. Try again in a moment.")
+    reader.refresh()  # does nothing: the failure has its own button
+    assert page.exists(".load-failure")
+    assert (reader.notice(), page.exists(".content")) == ("", False)
     page.click("Try again")
     page.wait("document.querySelector($0)", ROWS)
     line = {**fake.asked[0].line(), "number": 2**53}
@@ -360,3 +392,32 @@ def test_a_long_name_is_cut_and_says_so(reader: Reader, page: Page, fake: Reques
     for length in (80, 81):
         fake.begin(length)
         check_name(length, reader, page, fake)
+
+
+def test_a_name_of_characters_that_show_nothing(
+    reader: Reader, page: Page, fake: RequestConsole
+) -> None:
+    """Written out it is long, and still nothing inside the link of a row takes the focus."""
+    fake.ask("docs-site", steps=[ENABLE])
+    fake.row("docs-site").name = "\U000e0041" * 80
+    reader.requests_list()
+    assert page.text(f"{ROWS} .client-text") == r"\udb40\udc41" * 80
+    assert "(cut)" not in page.text(ROWS)
+    assert not page.exists(f"{ROWS} [tabindex]")
+    assert not page.exists(f"{ROWS} .is-long")
+
+
+def test_a_request_that_waits_again(reader: Reader, page: Page, fake: RequestConsole) -> None:
+    """The state is that of the last answer that has the request."""
+    asked = fake.ask(steps=[ENABLE])
+    reader.requests_list()
+    fake.asked.clear()
+    reader.refresh()
+    assert state_of(page, 42)[0] == "No longer waiting"
+    fake.asked.append(asked)
+    reader.refresh()
+    assert state_of(page, 42)[0] == "Waiting"
+    for _ in range(50):
+        fake.ask(steps=[ENABLE])
+    reader.refresh()
+    assert state_of(page, 42)[2] == "As read at 2026-12-22 14:39 UTC"

@@ -37,7 +37,8 @@ FRAME = """
 INSIDE = """
 [...document.querySelectorAll($0)].every(e => { const s = getComputedStyle(e);
   const r = e.getBoundingClientRect(), p = e.closest('.card').getBoundingClientRect();
-  return s.unicodeBidi === 'isolate' && s.contain === 'paint' && s.overflowX !== 'visible'
+  return s.unicodeBidi === 'isolate' && s.contain === 'paint' && s.whiteSpaceCollapse === 'preserve'
+    && s.overflowX !== 'visible'
     && s.overflowY !== 'visible' && s.fontFamily.includes('mono') && s.borderStyle === 'solid'
     && r.left >= p.left && r.right <= p.right && r.top >= p.top && r.bottom <= p.bottom; })
 """
@@ -104,6 +105,9 @@ def check_box(kind: str, view: str, reader: Reader, page: Page, fake: RequestCon
     assert len(boxes) == expected
     assert set(boxes) == {whole[:80] if view == "list" else whole}
     assert ("(cut)" in page.text(".content")) is (view == "list" and len(text) > 80)
+    # A long one scrolls in its box, so its length stands behind it.
+    counted = page.text(".content").count("(5000 characters)")
+    assert counted == {"request": 4, "ended": 3}.get(view, 0) * (kind == "long")
     for width in (1280, 360):
         page.size(width, 900)
         assert page.js(INSIDE, BOX), width

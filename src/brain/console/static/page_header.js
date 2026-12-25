@@ -14,8 +14,8 @@ export class PageHeader {
     this.signOut = signOut;
   }
 
-  /** Start the header of a view. `back` names the list to link to; `add` shows the button "Add source";
-   *  `signedIn` shows "Sign out". */
+  /** Start the header of a view. `back` names the list to link to; `add` shows the button
+   *  "Add source"; `signedIn` shows "Requests" and "Sign out". */
   open({ back = null, add = false, signedIn = true }) {
     this.heading = make("h1");
     this.heading.tabIndex = -1;

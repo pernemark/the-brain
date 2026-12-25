@@ -75,9 +75,9 @@ class Filling {
     const fresh = requests.filter((line) =>
       !this.rows.has(rowOf(line)) && (this.next === null || line.number > this.next));
     this.now = answer.now;
+    this.none.hidden = this.rows.size > 0 || fresh.length > 0;
     if (fresh.length === 0) this.notice.say("");
     else {
-      this.none.hidden = true;
       this.notice.say(news(fresh.length, next !== null && fresh.length === requests.length),
         ["Show them", this.again]);
     }

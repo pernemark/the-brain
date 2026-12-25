@@ -64,7 +64,15 @@ def test_a_deployment_without_requests(page: Page, stub: Stub, fake: RequestCons
         )
     assert reader.entry() is None
     assert not [line for line in stub.lines() if line.startswith("GET api/requests")]
-    # The next sign-in asks again.
+    # The next sign-in asks again: over the view that is open, and from the beginning.
+    stub.once("GET", "api/sources", Answer(401, {}))
+    reader.sources()
+    page.fill("Operator token", stub.token)
+    page.click("Sign in", "button")
+    page.wait_text("Requests (0)")
+    stub.once("GET", QUERY, ABSENT)
+    reader.refresh()
+    assert reader.entry() is None
     page.click("Sign out")
     reader.sign_in()
     page.wait_text("Requests (0)")
@@ -130,6 +138,12 @@ def test_a_number_that_is_slow_holds_nothing_up(
     reader.refresh()
     assert stub.lines() == ["GET api/sources"]
     held.release()
+    page.quiet()
+    # Nobody sees it: nothing is asked for.
+    page.js("Object.defineProperty(document, 'hidden', { value: true, configurable: true })")
+    stub.forget()
+    reader.refresh()
+    assert stub.lines() == []
 
 
 def test_the_end_of_the_session_takes_the_number_away(

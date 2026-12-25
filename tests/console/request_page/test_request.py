@@ -14,6 +14,7 @@ from tests.console.fake import Row
 from tests.console.fake_requests import APPROVE, CREDENTIALS, ENABLE, TEST, Asked, RequestConsole
 from tests.console.page import Page
 from tests.console.request_page.reader import Reader
+from tests.console.request_page.test_requests_list import moved
 from tests.console.review_support import WIKI, draft, origin, reviewed, used, user
 from tests.console.stub import Answer, Stub
 
@@ -295,8 +296,6 @@ def test_every_address_and_all_settings(reader: Reader, page: Page, fake: Reques
 
 
 def check_without_settings(state: str, reader: Reader, page: Page, fake: RequestConsole) -> None:
-    from tests.console.request_page.test_requests_list import moved
-
     moved(fake, state)
     text = reader.request(42)
     assert reader.titles() == SHORT
@@ -311,3 +310,27 @@ def test_a_request_that_does_not_wait_has_no_settings(
     for state in contract.STATES[1:]:
         fake.begin(state)
         check_without_settings(state, reader, page, fake)
+
+
+def test_nothing_is_sent_and_nothing_can_be_typed(
+    reader: Reader, page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    """Everything that can be clicked is, in the list and in a request in each state. The stub's
+    fixture looks after every other test of this directory as well."""
+    for state in contract.STATES:
+        moved(fake, state)
+    stub.forget()
+    views = ["#/requests", *(f"#/requests/{each.number}" for each in fake.asked)]
+    for view in views:
+        reader.sources()
+        reader.go(view)
+        assert not page.exists("#main :is(input:not([type=radio]), textarea, select, form)")
+        assert not page.exists("#main [contenteditable]")
+        fake.asked[0].asked_at = f"2026-12-22T14:00:0{views.index(view)}Z"
+        reader.refresh()
+        page.js(
+            "document.querySelectorAll('#main *').forEach(e => { e.addEventListener('click',"
+            " (event) => { if (e.localName === 'a') event.preventDefault(); }); e.click(); })"
+        )
+        page.quiet()
+    assert {each.method for each in stub.requests} == {"GET"}

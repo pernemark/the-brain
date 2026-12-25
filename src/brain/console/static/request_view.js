@@ -5,7 +5,7 @@
 // something else the view counts as outdated until he asks for the new one. Only another state of
 // the request is shown at once.
 
-import { Dropped, currentSession, isAbsent, readRequest, task } from "./api.js";
+import { Dropped, isAbsent, readRequest, task } from "./api.js";
 import { isWaiting, make, setWaiting, within } from "./dom.js";
 import { load, refresh } from "./load.js";
 import { noticeLine } from "./notice_line.js";
@@ -36,7 +36,7 @@ export function openRequest(shell, number) {
     now: "",
     blocked: () => false,
     async refresh() {
-      if (reading) return;
+      if (reading || shown === null) return; // a first answer that failed has its own button
       reading = true;
       try {
         await refresh(view, read, take);
@@ -66,16 +66,13 @@ export function openRequest(shell, number) {
     if (active === (timer !== 0)) return;
     clearInterval(timer);
     timer = active ? setInterval(() => {
-      if (!document.hidden && currentSession() !== null) view.refresh();
+      if (!document.hidden) view.refresh();
     }, FOLLOW) : 0;
   }
 
   /** Show this answer; `words` say above it why it is another one. */
   function fill({ answer, order }, words = "") {
-    if (!content.isConnected) {
-      box.querySelector(".load-failure")?.remove();
-      box.append(content);
-    }
+    if (!content.isConnected) box.append(content);
     const held = whole.contains(document.activeElement);
     notice.say(words);
     newest = order;

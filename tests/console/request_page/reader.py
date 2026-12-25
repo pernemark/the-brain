@@ -19,6 +19,13 @@ CAUGHT_TIMERS = """
     last += 1; window.follows.set(last, run); return last; };
   window.clearInterval = (id) => { if (!window.follows.delete(id)) clear(id); }; })()
 """
+# How many answers the page waits for, from the first call on.
+COUNTED_FETCHES = """
+(() => { if (window.fetching === undefined) { const send = window.fetch; window.fetching = 0;
+  window.fetch = (...all) => { window.fetching += 1;
+    return send(...all).finally(() => { window.fetching -= 1; }); }; }
+  return window.fetching; })()
+"""
 
 
 class Reader(Operator):
@@ -73,6 +80,9 @@ class Reader(Operator):
         return self.page.texts(".content h2")
 
     def refresh(self) -> None:
-        """The thirty seconds are over, and what the server gave has reached the page."""
+        """The thirty seconds are over, and every answer to it has reached the page, however slow
+        the machine is."""
+        before = self.page.js(COUNTED_FETCHES)
         self.page.tick()
+        self.page.wait("window.fetching <= $0", before)
         self.page.quiet()

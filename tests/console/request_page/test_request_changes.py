@@ -84,7 +84,7 @@ def check_part(part: str, reader: Reader, page: Page, stub: Stub, fake: RequestC
     changed = copy.deepcopy(asked.detail())
     PARTS[part](changed)
     assert changed != asked.detail()
-    answer = {"now": "2026-12-22T14:50:00Z", "request": changed}
+    answer = {"now": "2026-12-22T19:00:00Z", "request": changed}
     stub.once("GET", "api/requests/42", Answer(200, answer))
     reader.refresh()
     assert reader.notice() == CHANGED
@@ -99,7 +99,7 @@ def check_part(part: str, reader: Reader, page: Page, stub: Stub, fake: RequestC
     assert page.js("document.activeElement.tagName") == "H1"
     assert not page.exists("button", SHOW_NOW)
     if part not in ("confirmable", "why_not", "channel", "needs_person"):
-        assert "That is in 23 hours." in page.text(".content")
+        assert "That is in 19 hours." in page.text(".content")
     # The new one is what the next answers are compared with.
     stub.once("GET", "api/requests/42", Answer(200, answer))
     reader.refresh()
@@ -212,8 +212,10 @@ def test_an_older_reading_is_not_used(
     )
     page.click(SHOW_NOW)
     late.wait_arrived()
-    page.click(SHOW_NOW)  # one at a time
     stub.forget()
+    page.click(SHOW_NOW)  # one at a time
+    page.quiet()
+    assert stub.lines() == []
     asked.moved("withdrawn", None)
     reader.go("#/requests")
     reader.go("#/requests/42")
@@ -247,8 +249,16 @@ def test_a_state_that_comes_before_the_answer_to_the_click(
 
 
 def test_an_answer_that_fails(reader: Reader, page: Page, stub: Stub, fake: RequestConsole) -> None:
-    asked = fake.ask()
-    text = reader.request(asked)
+    fake.ask()
+    stub.once("GET", "api/requests/42", Answer(503, {}))
+    reader.go("#/requests/42")
+    reader.refresh()
+    assert stub.lines().count(ONE) == 1
+    assert not page.exists(".content")
+    page.click("Try again")
+    page.wait_text(WAITS)
+    assert not page.exists(".load-failure")
+    text = page.text(".content")
     for _ in range(2):
         stub.once("GET", "api/requests/42", Answer(503, {}))
         reader.refresh()
