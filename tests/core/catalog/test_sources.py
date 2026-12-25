@@ -300,7 +300,17 @@ def test_every_caller_says_whether_a_person_adds_the_source() -> None:
     settings through as confirmed."""
     without, named = [], 0
     for path in sorted(SRC.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        others = {  # by another name a call would not be found below
+            f"{path.relative_to(SRC)}: {each.name} as {each.asname}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom | ast.Import)
+            for each in node.names
+            if (each.name == "upsert" and getattr(node, "module", "").endswith("sources"))
+            or (each.name.split(".")[-1] == "sources" and each.asname not in (None, "sources"))
+        }
+        assert not others
+        for node in ast.walk(tree):
             if not isinstance(node, ast.Call) or not ast.unparse(node.func).endswith(
                 "sources.upsert"
             ):

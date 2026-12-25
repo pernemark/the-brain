@@ -19,7 +19,8 @@ from brain.core import own_task
 from brain.operations import draft_bounds, mcp_limits, mcp_server, operator_tools_policy
 from tests.operations.console_support import LIST
 from tests.operations.console_write_support import Bench
-from tests.operations.mcp_write_support import Doors, doors
+from tests.operations.mcp_support import identities
+from tests.operations.mcp_write_support import WRITES, Doors, doors
 from tests.operations.support import AConn
 from tests.operations.test_leaving_clients import Cancel, Leaver, lose
 from tests.operations.unconfirmed_support import until_a_lock
@@ -107,7 +108,10 @@ async def prepared(both: Doors, tool: str) -> tuple[dict[str, Any], tuple[Any, .
 async def no_lock_and_no_connection(both: Doors) -> None:
     assert both.server.connections.active == 0
     await both.bench.conn.execute("SELECT 1 FROM sources FOR UPDATE NOWAIT")
-    taken = await both.bench.rows("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")
+    taken = await both.bench.rows(
+        "SELECT count(*) FROM pg_locks AS l JOIN pg_database AS d ON d.oid = l.database "
+        "WHERE l.locktype = 'advisory' AND d.datname = current_database()"
+    )
     assert taken == [(0,)]
 
 
@@ -198,7 +202,7 @@ async def place_is_taken(
             assert (await both.call(tool, source=other)).text == "rate_limited 1"
 
 
-@pytest.mark.parametrize("outcome", ["refused", "left", "unavailable"])
+@pytest.mark.parametrize("outcome", ["refused", "disabled", "left", "unavailable"])
 async def test_the_place_of_an_added_source(
     bench: Bench, outcome: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -209,6 +213,11 @@ async def test_the_place_of_an_added_source(
         wanted = bench.definition("more", {})
         if outcome == "refused":
             assert await both.refused("add_source", **{**wanted, "schedule": "x"}) == "invalid"
+            assert not (await both.call("add_source", **wanted)).error
+        elif outcome == "disabled":  # the caller is refused, before anything is looked at
+            await bench.conn.execute("UPDATE service_identities SET enabled = false")
+            assert (await both.server.raw_call("add_source", wanted)).status_code == 403
+            await identities(bench.conn)
             assert not (await both.call("add_source", **wanted)).error
         elif outcome == "unavailable":
             fails = _TRIGGER.replace("PERFORM pg_advisory", "PERFORM 1 / 0; PERFORM pg_advisory")
@@ -243,6 +252,21 @@ async def test_the_stop_goes_through_when_every_other_limit_is_used_up(
         for _ in range(2):
             await both.one("disable_source", source)
         assert await bench.rows("SELECT enabled FROM sources") == [(False,)]
+
+
+@pytest.mark.parametrize("tool", WRITES)
+async def test_which_tools_have_the_limit_of_the_writes(
+    bench: Bench, tool: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mcp_limits, "WRITES_A_MINUTE", 1)
+    async with doors(bench, limits=True) as both:
+        source = await both.add("draft", {"a": 1})
+        arguments = {
+            "add_source": bench.definition("more"),
+            "edit_source": {"source": source["id"], **both.bench.edit(source, {"a": 2})},
+        }.get(tool, {"source": source["id"]})
+        told = await both.call(tool, **arguments)
+        assert told.text.startswith("rate_limited ") is (tool != "disable_source"), told.text
 
 
 async def test_whatever_does_more_than_read_counts_as_a_write(

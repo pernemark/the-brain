@@ -31,6 +31,8 @@ from brain.operations.mcp_limits import (
 )
 from brain.operations.mcp_limits_calc import Window
 from brain.operations.onboard_source import Refused
+from brain.operations.operator_access import CONSOLE, MCP
+from brain.operations.operator_read import STOPS, Operator
 from brain.operations.operator_tools_policy import DIRECT, KINDS, served_tools
 
 ID = "00000000-0000-4000-8000-00000000000a"
@@ -204,6 +206,31 @@ async def test_two_run_ten_wait_in_their_order_and_the_next_is_refused() -> None
 
 
 @pytest.mark.anyio
+async def test_two_that_end_together_let_two_in() -> None:
+    stops = Stops(made())
+    await stops.begin("a", "b", "c", "d", "e")
+    for name in ("a", "b"):
+        stops.gates[name].set()
+    await turns()
+    assert stops.inside == ["a", "b", "c", "d"]
+
+
+def test_only_a_stop_of_a_client_counts_as_one() -> None:
+    """A switch-off of the page whose statement is lost takes none of the client's two places."""
+    counted = {
+        (door, stops): Operator("someone", door, stops=stops).counted
+        for door in (CONSOLE, MCP)
+        for stops in (False, True)
+    }
+    assert counted == {
+        (CONSOLE, False): CONSOLE,
+        (CONSOLE, True): CONSOLE,
+        (MCP, False): MCP,
+        (MCP, True): STOPS,
+    }
+
+
+@pytest.mark.anyio
 async def test_the_stop_goes_through_with_every_other_limit_used_up() -> None:
     clock = Time()
     limits = Limits(lambda: AT_ONCE, none, clock)
@@ -304,8 +331,8 @@ def test_each_tool_is_one_request_of_the_console() -> None:
         *("GET", f"/api/sources/{ID}"),
         *(b"", ID),
     )
-    assert app_call("list_gaps", {"source": ID}).source == ID
-    assert app_call("list_gaps", {"source": "canary"}).source == ""
+    for source in (ID, "canary"):  # nothing of a query for the record (M13-20, decision 10)
+        assert app_call("list_gaps", {"source": source}).source == ""
 
 
 def refusal(name: str, arguments: Any) -> str:
