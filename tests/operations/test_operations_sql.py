@@ -33,7 +33,7 @@ RIGHTS_COMMAND = "database_roles.py"
 # M13-15 decision 7: the table of the operator's tools names commands (`onboard update`), and the
 # texts of the tools say what they do. Exempt from the words, by exact name, and not from the
 # tables; both reach no database.
-TEXTS = ("operator_tools_policy.py", "mcp_text_parts.py", "mcp_texts.py")
+TEXTS = ("operator_tools_policy.py", "mcp_text_parts.py", "mcp_texts.py", "mcp_write_texts.py")
 # What such a module may import of the package: one of its own kind, which is checked as itself.
 _PLAIN = tuple(f"brain.operations.{name.removesuffix('.py')}." for name in (*RIGHTS_TABLES, *TEXTS))
 WRITES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "CREATE", "DROP", "GRANT")

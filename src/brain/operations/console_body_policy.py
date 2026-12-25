@@ -40,6 +40,7 @@ TEST: Final = "test"
 ENABLE: Final = "enable"
 DISABLE: Final = "disable"
 SYNC: Final = "sync"
+UNAPPROVE: Final = "unapprove"  # only the operator MCP server asks for it, as for `needs_person`
 REMOVE: Final = "remove"
 UNKNOWN: Final = "unknown"  # the path names no action
 
@@ -48,6 +49,9 @@ CHANGED: Final = "changed"
 NOT_ON: Final = "not_on"
 ENTRY_OFF: Final = "credential_entry_off"
 TOO_LARGE: Final = "too_large"
+# Only the door ``mcp`` gives these two (``docs/work/M13-17.md`` decisions 3 and 6).
+NEEDS_PERSON: Final = "needs_person"
+TOO_MANY_DRAFTS: Final = "too_many_drafts"
 
 MAX_BYTES: Final = 256 * 1024
 MAX_CREDENTIAL_BYTES: Final = 512 * 1024  # 64 KiB of text, each byte escaped as six at most
@@ -63,6 +67,8 @@ _STATUS: Final[Mapping[str, int]] = MappingProxyType(
         NOT_READY: 409,
         NOT_ON: 409,
         ENTRY_OFF: 409,
+        NEEDS_PERSON: 409,
+        TOO_MANY_DRAFTS: 409,
         TOO_LARGE: 413,
         INVALID: 422,
     }
@@ -74,6 +80,9 @@ _TEXTS: Final[Mapping[str, str]] = MappingProxyType(
         REMOVED: "This source is removed.",
         NOT_ON: "This source is switched off.",
         TOO_LARGE: "The request is too large.",
+        NEEDS_PERSON: "A person has confirmed these settings. Only a person changes them, in the "
+        "console.",
+        TOO_MANY_DRAFTS: "20 sources wait for a person. Confirm or remove them in the console.",
     }
 )
 _SETTINGS: Final = "settings"

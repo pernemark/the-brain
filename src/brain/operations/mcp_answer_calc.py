@@ -18,6 +18,7 @@ _KEPT: Final = (
     "connector_type",
     "state",
     "credential_state",
+    "unconfirmed",
     "last_sync",
     "last_sync_success_at",
 )
@@ -37,6 +38,11 @@ class Refused(ValueError):
 
 def invalid(field: str = "") -> Refused:
     return Refused(INVALID, field)
+
+
+def id_of(body: str) -> str:
+    """The id of the source of a ``DetailAnswer``."""
+    return str(json.loads(body)["source"]["id"])
 
 
 def _row(source: dict[str, Any]) -> dict[str, Any]:

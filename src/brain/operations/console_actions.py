@@ -12,9 +12,13 @@ into the answer and logs it, once.
 has confirmed: :meth:`Actions.confirmed`, only after the digest was compared, under that row lock
 and in that transaction. ``Ask.person`` has no default, so whoever builds one has to say it.
 
+The door decides whether one acts: every request of the console is a person's, and none that a tool
+of the operator MCP server makes (``docs/work/M13-17.md`` decision 3).
+
 **Records.** ``console write`` after the commit of a write; ``console write not stored`` when a
 transaction ended without a commit although onboarding had already written its own audit record.
-They hold the action, the source id and a class name, never a name, a setting or a digest.
+They hold the action, the door as ``channel``, the source id and a class name, never a name, a
+setting or a digest.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ from brain.operations.console_settings_policy import source_digest, stored_setti
 from brain.operations.onboard import Shown
 from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import NOT_FOUND, Refused, locked
+from brain.operations.operator_access import CONSOLE
 from brain.operations.operator_read import Budget, Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
 
@@ -70,10 +75,10 @@ class Ask:
         budget: Budget,
         started: float,
         *,
-        person: bool,
+        door: str,
     ) -> None:
         self.operator = operator
-        self.person = person  # a person acts, on settings that this person was shown
+        self.door = door
         self.action = action
         self.source_id = source_id
         self.field = field
@@ -86,13 +91,18 @@ class Ask:
         return f"<Ask {self.action}>"
 
     @property
+    def person(self) -> bool:
+        """A person acts, on settings that this person was shown."""
+        return self.door == CONSOLE
+
+    @property
     def id(self) -> UUID:
         if self.source_id is None:
             raise LookupError("the request names no source")
         return self.source_id
 
     def log(self, level: int, message: str, **fields: object) -> None:
-        held: dict[str, object] = {"action": self.action, **fields}
+        held: dict[str, object] = {"action": self.action, "channel": self.door, **fields}
         if self.source_id is not None:
             held["source_id"] = str(self.source_id)
         _log.log(level, message, extra={"fields": held})
@@ -165,7 +175,9 @@ class Actions:
         settings, types = self.settings(), self.connector_types
         entry = stored_settings(wanted.config, uuid4()) != wanted.config  # refuses a bad name
         first = replace(wanted, config={}) if entry else wanted
-        shown = await onboard.add(conn, first, settings, types, recorded=recorded)
+        shown = await onboard.add(
+            conn, first, settings, types, person=ask.person, recorded=recorded
+        )
         if recorded:
             ask.audited, ask.source_id = True, shown.row.id
         if not entry:

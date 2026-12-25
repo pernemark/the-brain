@@ -21,6 +21,16 @@ SOURCE: Final = "The `id` of a source in `list_sources`: a UUID."
 READING: Final = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 
+def writing(*, destructive: bool, idempotent: bool) -> ToolAnnotations:
+    """The hints of a tool that changes something in the platform, and nothing outside it."""
+    return ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=destructive,
+        idempotent_hint=idempotent,
+        open_world_hint=False,
+    )
+
+
 def text(description: str, **more: Any) -> dict[str, Any]:
     return {"type": "string", "description": description, **more}
 

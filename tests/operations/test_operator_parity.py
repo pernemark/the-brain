@@ -140,10 +140,21 @@ def test_no_tool_has_the_name_of_one_of_the_reading_server() -> None:
     assert len({tool_texts.NAME, mcp_texts.NAME}) == 2
 
 
+WRITING = ("add_source", "edit_source", "disable_source", "sync_source", "unapprove_source")
 SERVED = {
     *("list_sources", "get_source", "get_metrics", "list_gaps", "list_collections"),
     *("get_collection", "get_operator", "check_database_roles", "list_stalls"),
+    *("check_source", *WRITING),
 }
+
+
+def test_the_tools_of_this_kind_have_no_line_to_come(found: frozenset[str]) -> None:
+    """``docs/work/M13-17.md`` criterion 7. Only an edit that a person confirms is still to come."""
+    assert "M13-17" not in {use.planned for line in LINES.values() for use in line.uses}
+    for name in (ACTION + "edit", "brain.worker.onboard update"):
+        now, later = LINES[name].uses
+        assert (now.tool, now.planned, now.by_request) == ("edit_source", "", False)
+        assert (later.tool, later.planned, later.by_request) == ("edit_source", "M13-25", True)
 
 
 def test_what_is_served_now() -> None:
@@ -158,8 +169,11 @@ def test_what_is_served_now() -> None:
         "operator app: GET /api/operator",
         "operator app: GET /api/database-roles",
         "operator app: GET /api/stalls",
+        "operator app: POST /api/sources",
+        *(ACTION + name for name in ("add", "check", "edit", "unapprove", "disable", "sync")),
     }
-    assert {KINDS[name] for name in served_tools()} == {READ}
+    assert {name for name in served_tools() if KINDS[name] != READ} == set(WRITING)
+    assert {KINDS[name] for name in WRITING} == {DIRECT}
     assert set(KINDS.values()) == {READ, DIRECT, PERSON}
 
 
@@ -231,10 +245,7 @@ def test_a_tool_that_stores_a_request_does_not_open_the_route_it_asks_for(
     assert served_routes() == now
     everything = without_planned()
     monkeypatch.setattr(table, "_ROUTES", everything)
-    assert served_routes() == now | {
-        ROUTE + "POST /api/sources",
-        *(ACTION + name for name in ("add", "check", "edit", "disable", "sync")),
-    }
+    assert served_routes() == now
     assert {name for name in LINES if name.startswith(ACTION)} - served_routes() == ASKED_FOR
 
 

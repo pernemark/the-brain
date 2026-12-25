@@ -36,7 +36,9 @@ class Race:
 
     def add(self, config: dict[str, Any]) -> Write:
         definition = Definition("wiki", self.desk.type, config)
-        return lambda conn: onboard.add(conn, definition, self.settings, [self.desk.type])
+        return lambda conn: onboard.add(
+            conn, definition, self.settings, [self.desk.type], person=True
+        )
 
     def update(self, config: dict[str, Any]) -> Write:
         definition = Definition("wiki", self.desk.type, config)
@@ -158,6 +160,10 @@ async def test_two_names_do_not_wait_for_each_other(desk: Desk) -> None:
         await psycopg.AsyncConnection.connect(desk.url, autocommit=True) as two,
         one.transaction(),
     ):
-        await onboard.add(one, Definition("a", desk.type, {}), desk.settings, [desk.type])
+        await onboard.add(
+            one, Definition("a", desk.type, {}), desk.settings, [desk.type], person=True
+        )
         async with asyncio.timeout(WAIT):
-            await onboard.add(two, Definition("b", desk.type, {}), desk.settings, [desk.type])
+            await onboard.add(
+                two, Definition("b", desk.type, {}), desk.settings, [desk.type], person=True
+            )

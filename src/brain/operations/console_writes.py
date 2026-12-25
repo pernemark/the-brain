@@ -31,7 +31,7 @@ from brain.core.catalog.sources import Source
 from brain.core.connector_source import referenced_secrets
 from brain.core.secret_binding_policy import binding_state, config_digest, effective_names
 from brain.core.source_secret_names_policy import field_of
-from brain.operations import onboard
+from brain.operations import draft_bounds, onboard
 from brain.operations.console_actions import OK, Actions, Answer, Ask, Done, wanted_by
 from brain.operations.console_answer_calc import (
     MISSING,
@@ -43,6 +43,7 @@ from brain.operations.console_answer_calc import (
     credential_state,
 )
 from brain.operations.console_body_policy import REFERENCES
+from brain.operations.console_edit_policy import settings_to_write
 from brain.operations.console_reads import CredentialDirectory
 from brain.operations.console_settings_policy import stored_name, stored_settings
 from brain.operations.onboard_definition import Definition, check_shape
@@ -92,18 +93,25 @@ class ConsoleWrites(Actions):
         return self.same(row, ask)
 
     async def add(self, ask: Ask) -> Answer:
-        """Store a new source, switched off."""
+        """Store a new source, switched off. One that no person adds is ``unconfirmed``, and has
+        the bounds of a draft."""
         wanted = wanted_by(ask.body)
 
         async def action(conn: Connection) -> Done:
             check_shape(wanted)
-            return await self.done(conn, (await self.stored_new(conn, wanted, ask)).row.id)
+            if not ask.person:
+                await draft_bounds.room_for_one(conn)
+            source_id = (await self.stored_new(conn, wanted, ask)).row.id
+            if not ask.person:
+                await draft_bounds.small_enough(conn, source_id)
+            return await self.done(conn, source_id)
 
         done = await self.write(ask, action)
         return await self.detail(done.now, done.facts, status=ADDED)
 
     async def edit(self, ask: Ask) -> Answer:
-        """Replace the settings and both schedules; the switch stays as it is."""
+        """Replace the settings and both schedules; the switch stays as it is. Without a person
+        other settings only while nobody has confirmed those of the locked row."""
         body = ask.body
 
         async def action(conn: Connection) -> Done:
@@ -116,11 +124,20 @@ class ConsoleWrites(Actions):
                 body["reconcile_schedule"],
             )
             check_shape(given)
-            full = replace(given, config=stored_settings(given.config, row.id))
+            other = settings_to_write(
+                row.connector_type,
+                row.config,
+                stored_settings(given.config, row.id),
+                unconfirmed=row.unconfirmed,
+                person=ask.person,
+            )
+            full = replace(given, config=row.config if other is None else other)
             await onboard.update(
                 conn, row.id, full, self.settings(), self.connector_types, person=ask.person
             )
             ask.audited = True
+            if other is not None and not ask.person:
+                await draft_bounds.small_enough(conn, row.id)
             return await self.done(conn, row.id)
 
         done = await self.write(ask, action)

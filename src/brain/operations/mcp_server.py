@@ -1,5 +1,5 @@
 """The operator MCP server: the SDK's transport and tools that are each one request to the operator
-app (``docs/work/M13-15.md`` decisions 1, 5, 8 and 9).
+app (``docs/work/M13-15.md`` decisions 1, 5, 8 and 9, ``docs/work/M13-17.md``).
 
 It is a part of the console's app (``brain.operations.app``), at :data:`PATH`. A tool call is one
 request to that same app inside the process (``brain.core.asgi_call``) through the door ``mcp``,
@@ -9,7 +9,11 @@ between two requests: the transport is stateless, and a handler reads the caller
 request only.
 
 The handlers let no exception through: the SDK would log it with its message. Each call gives one
-log record, with the name of a tool of ours, the outcome and a class name at most.
+log record, with the name of a tool of ours, the outcome, the id of the one source that it is about
+and a class name at most.
+
+After a write without an answer (``unavailable``, or a client that left) nobody knows what became of
+it, so it is not repeated here and its places stay taken (``mcp_limits``).
 
 Only modules named ``mcp_*`` of this package import the SDK, and ``brain.operations.app`` imports
 this one only when the server is served: ``python -m brain.operations`` never loads the SDK.
@@ -38,18 +42,20 @@ from starlette.types import ASGIApp, Scope
 from brain.core.asgi_call import RawHeaders, request
 from brain.core.asgi_edge import refuse_request
 from brain.operations import mcp_texts
-from brain.operations.mcp_answer_calc import Refused
-from brain.operations.mcp_args_policy import app_call
+from brain.operations.mcp_answer_calc import Refused, id_of
+from brain.operations.mcp_args_policy import AppCall, app_call
 from brain.operations.mcp_edge import MAX_BODY_BYTES, Edge
 from brain.operations.mcp_limits import Limits, RateLimited
+from brain.operations.mcp_write_texts import ADD_SOURCE, DISABLE_SOURCE
 from brain.operations.operator_access import MCP, UNAVAILABLE
-from brain.operations.operator_read import OperatorReads
-from brain.operations.operator_tools_policy import served_tools
+from brain.operations.operator_read import STOPS, OperatorReads
+from brain.operations.operator_tools_policy import DIRECT, KINDS, served_tools
 
 PATH: Final = "/mcp"
 FORWARDED: Final = frozenset({b"authorization", b"x-request-id"})
 """The only headers of a request that reach the app again, as they came, repeats included."""
 
+_DONE: Final = frozenset({200, 201, 202})
 _ERRORS: Final = frozenset({404, 409, 413, 422})
 """The statuses of the operator app that are a tool error with the route's own body."""
 _SERVED: Final = served_tools()
@@ -71,12 +77,14 @@ def _forwarded(headers: RawHeaders) -> RawHeaders:
     return [pair for pair in headers if pair[0].lower() in FORWARDED]
 
 
-def _note(name: str, outcome: str, error: str) -> None:
+def _note(name: str, outcome: str, error: str, source: str) -> None:
     fields = {
         "channel": "mcp",
         "tool": name if name in _SERVED else "unknown",  # else it is the client's own text
         "outcome": outcome,
     }
+    if source:
+        fields["source_id"] = source
     level = logging.INFO
     if error:
         fields["error"] = error
@@ -89,7 +97,7 @@ class _Tools:
 
     def __init__(self, app: ASGIApp, reads: OperatorReads) -> None:
         self._app = app
-        self._limits = Limits(reads.lost[MCP].count)
+        self._limits = Limits(reads.lost[MCP].count, reads.lost[STOPS].count)
 
     async def listed(
         self, ctx: ServerRequestContext[Any], params: PaginatedRequestParams | None
@@ -101,9 +109,9 @@ class _Tools:
     ) -> CallToolResult:
         http: Any = ctx.request  # the HTTP request that carries this one call
         text, outcome, error = UNAVAILABLE, "cancelled", ""
+        about: list[str] = []  # the id of the source, as soon as it is known
         try:
-            with self._limits.call():
-                text, outcome = await self._call(http.scope, params)
+            text, outcome = await self._call(http.scope, params, about)
         except RateLimited as limited:
             text, outcome = f"rate_limited {limited.seconds}", "rate_limited"
         except Refused as refused:
@@ -111,20 +119,48 @@ class _Tools:
         except Exception as exc:
             outcome, error = UNAVAILABLE, type(exc).__name__
         finally:  # a cancelled call too: its client has gone, or the process ends
-            _note(params.name, outcome, error)
+            _note(params.name, outcome, error, "".join(about[-1:]))
         return _result(text, error=outcome != "ok")
 
-    async def _call(self, scope: Scope, params: CallToolRequestParams) -> tuple[str, str]:
-        """The text and the outcome. After a refusal of the caller the text holds nothing of the
-        answer, so that nothing leaves even where the refusal does not reach the edge."""
-        if params.name not in _SERVED:
-            raise Refused("unknown_tool")
-        made = app_call(params.name, params.arguments)
+    async def _call(
+        self, scope: Scope, params: CallToolRequestParams, about: list[str]
+    ) -> tuple[str, str]:
+        """The text and the outcome, within the limits of the tool."""
+        if params.name == DISABLE_SOURCE:  # the emergency stop: only its own bound holds it back
+            made = app_call(params.name, params.arguments)
+            about.append(made.source)
+            async with self._limits.stop(made.source):
+                return await self._ask(scope, made)
+        with self._limits.call():
+            if params.name not in _SERVED:
+                raise Refused("unknown_tool")
+            made = app_call(params.name, params.arguments)
+            about.append(made.source)
+            if KINDS[params.name] != DIRECT:
+                return await self._ask(scope, made)
+            adds = params.name == ADD_SOURCE
+            with self._limits.write(adds=adds) as written:
+                text, outcome = await self._ask(scope, made)
+                written.nothing = outcome in ("error", "refused")
+            if adds and outcome == "ok":
+                about.append(id_of(text))
+            return text, outcome
+
+    async def _ask(self, scope: Scope, made: AppCall) -> tuple[str, str]:
+        """The answer of the operator app. After a refusal of the caller the text holds nothing of
+        it, so that nothing leaves even where the refusal does not reach the edge."""
         headers = _forwarded(scope["headers"])
         answer = await request(
-            self._app, "GET", made.path, made.query, headers, scope.get("client"), door=MCP
+            self._app,
+            made.method,
+            made.path,
+            made.query,
+            headers,
+            scope.get("client"),
+            body=made.body,
+            door=MCP,
         )
-        if answer.status == 200:
+        if answer.status in _DONE:
             return made.shown(answer.body.decode("utf-8")), "ok"
         if answer.status in (401, 403):
             refuse_request(scope, answer.status)

@@ -35,7 +35,14 @@ from tests.mcp.support import (
     protocol_headers,
 )
 from tests.mcp.test_limits_and_failures import said
-from tests.operations.console_support import LIST, ActiveConnections, add, configure, directories
+from tests.operations.console_support import (
+    LIST,
+    UNKNOWN,
+    ActiveConnections,
+    add,
+    configure,
+    directories,
+)
 from tests.operations.console_write_support import until
 from tests.operations.mcp_support import CLIENT, UNAVAILABLE, Server, identities, serving
 from tests.operations.support import (
@@ -512,19 +519,19 @@ async def test_each_call_has_one_record(
         caplog.set_level(logging.INFO)
         await server.call("list_sources")
         await server.call("list_sources", {"limit": 0})
-        await server.call("get_source", {"source": "00000000-0000-4000-8000-000000000000"})
+        await server.call("get_source", {"source": UNKNOWN})
         await server.call(f"{CANARY}tool")
         await operator(aconn, MCP_NAME, enabled=False)
         await server.raw_call("get_metrics")
         await server.raw("tools/list")
     found = [record.__dict__["fields"] for record in caplog.records if record.msg == "tool call"]
     assert found == [
-        {"channel": "mcp", "tool": tool, "outcome": outcome}
-        for tool, outcome in (
-            ("list_sources", "ok"),
-            ("list_sources", "invalid"),
-            ("get_source", "error"),
-            ("unknown", "unknown_tool"),
-            ("get_metrics", "refused"),
+        {"channel": "mcp", "tool": tool, "outcome": outcome, **about}
+        for tool, outcome, about in (
+            ("list_sources", "ok", {}),
+            ("list_sources", "invalid", {}),
+            ("get_source", "error", {"source_id": UNKNOWN}),
+            ("unknown", "unknown_tool", {}),
+            ("get_metrics", "refused", {}),
         )
     ]

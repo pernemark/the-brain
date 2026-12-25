@@ -96,7 +96,9 @@ async def check(context: Context, path: Path) -> Result:
 async def add(context: Context, path: Path) -> Result:
     definition = onboard_definition.read(path)
     async with context.connect() as conn:
-        return _written(await onboard.add(conn, definition, context.settings, context.types))
+        return _written(
+            await onboard.add(conn, definition, context.settings, context.types, person=True)
+        )
 
 
 async def update(context: Context, name: str, path: Path) -> Result:

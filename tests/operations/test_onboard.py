@@ -391,12 +391,12 @@ async def test_the_functions_take_an_id_and_join_the_callers_transaction(desk: D
     definition = Definition("wiki", desk.type, dict(ONE))
     async with CountingConnections(desk.url)() as conn:
         async with conn.transaction(force_rollback=True):
-            await onboard.add(conn, definition, settings, types)
+            await onboard.add(conn, definition, settings, types, person=True)
         assert await desk.rows("SELECT 1 FROM sources") == []
-        added = await onboard.add(conn, definition, settings, types)
+        added = await onboard.add(conn, definition, settings, types, person=True)
         source_id, digest = added.row.id, added.plan.digest
         with pytest.raises(Refused) as taken:
-            await onboard.add(conn, definition, settings, types)
+            await onboard.add(conn, definition, settings, types, person=True)
         assert (taken.value.code, taken.value.field) == (NAME_TAKEN, "name")
         with pytest.raises(Refused) as early:
             await onboard.enable(conn, source_id, settings, person=True)
