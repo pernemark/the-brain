@@ -268,13 +268,16 @@ async def whole(conn: AConn, name: str) -> list[tuple[Any, ...]]:
 @pytest.mark.parametrize("unconfirmed", [True, False])
 async def test_a_new_source_has_the_mark_that_is_given(aconn: AConn, unconfirmed: bool) -> None:
     name = f"s-{uuid4()}"
-    made = await sources.upsert(aconn, name=name, connector_type="fake", unconfirmed=unconfirmed)
-    assert made.unconfirmed is unconfirmed
-    for given in {unconfirmed, False}:  # a row that is there keeps its mark, whatever is given
-        found = await sources.upsert(
-            aconn, name=name, connector_type="fake", config={"a": 1}, unconfirmed=given
+    async with aconn.transaction(force_rollback=True):  # no other test finds a marked source
+        made = await sources.upsert(
+            aconn, name=name, connector_type="fake", unconfirmed=unconfirmed
         )
-        assert (found.unconfirmed, found.config) == (unconfirmed, {"a": 1})
+        assert made.unconfirmed is unconfirmed
+        for given in {unconfirmed, False}:  # a row that is there keeps its mark, whatever is given
+            found = await sources.upsert(
+                aconn, name=name, connector_type="fake", config={"a": 1}, unconfirmed=given
+            )
+            assert (found.unconfirmed, found.config) == (unconfirmed, {"a": 1})
 
 
 async def test_settings_of_no_person_never_go_over_confirmed_ones(aconn: AConn) -> None:
