@@ -49,7 +49,7 @@ from brain.operations.mcp_limits import Limits, RateLimited
 from brain.operations.mcp_write_texts import ADD_SOURCE, DISABLE_SOURCE
 from brain.operations.operator_access import MCP, UNAVAILABLE
 from brain.operations.operator_read import STOPS, OperatorReads
-from brain.operations.operator_tools_policy import DIRECT, KINDS, served_tools
+from brain.operations.operator_tools_policy import KINDS, READ, served_tools
 
 PATH: Final = "/mcp"
 FORWARDED: Final = frozenset({b"authorization", b"x-request-id"})
@@ -136,7 +136,7 @@ class _Tools:
                 raise Refused("unknown_tool")
             made = app_call(params.name, params.arguments)
             about.append(made.source)
-            if KINDS[params.name] != DIRECT:
+            if KINDS[params.name] == READ:  # every other kind counts, one that is new too
                 return await self._ask(scope, made)
             adds = params.name == ADD_SOURCE
             with self._limits.write(adds=adds) as written:

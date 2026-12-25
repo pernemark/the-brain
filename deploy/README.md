@@ -239,17 +239,23 @@ off, for example the purge during a legal hold, set `suspend: true` in your over
 and switches them on without a word.
 
 **A restore of the database** has more steps than these, because what people have decided since the backup is lost with it. They are in
-`docs/developer-commands.md`, "After a restore", in the order in which they have to be done; do not leave one out. Here they are done with:
+`docs/developer-commands.md`, "After a restore", in the order in which they have to be done; do not leave one out. **`pg_dump` and every SQL
+of that list (steps 2, 3, 4, 5 and 7) run with your own client, as the owner of the tables:** the image has neither, and the operator pod has
+the operator's database user, which may not do all of it. The rest is done here with:
 
 - step 1, everything stopped: both `patch` lines above, then
   `kubectl scale -n brain deployment/api deployment/mcp deployment/console deployment/worker deployment/metrics --replicas=0`, and wait until no
   pod of the worker is there;
-- step 3, the migrations: the phases `setup` and `migrate` as above, and `database_roles` in the operator pod ("Commands a person runs").
-  **Not the phase `processes`:** it starts the API and the MCP server with the others;
-- steps 4 to 6, in the operator pod. Before the console starts look with `operator_identity show` at every name in
+- step 3, the migrations and the rights of the database's roles: delete the job `migrate`, then the phases `setup` and `migrate` as above, which
+  apply both. `database_roles check` runs in a pod made from that job ("Commands a person runs"). **Not the phase `processes`:** it starts the
+  API and the MCP server with the others;
+- step 4, **every source is switched off**, by the SQL of that step. `operator_identity disable operator-mcp`, if there is one, in the operator
+  pod;
+- step 5: first the identities, in the operator pod, before the console starts. Look with `operator_identity show` at every name in
   `BRAIN_OPERATOR_IDENTITIES`, the console's own `operator` too: an older backup brings back one that was disabled since, and with it whoever
-  had its token. Disable it again, and in any case `operator-mcp`. Then `kubectl scale -n brain deployment/console --replicas=1`, and
-  `rebuild_index rebuild` **after every restore**;
+  had its token. Disable it again; `operator-mcp` stays disabled. Then `kubectl scale -n brain deployment/console --replicas=1`, and every
+  source is put right in the console before it is switched on;
+- step 6, in the operator pod, **after every restore**: `python -m brain.worker.rebuild_index rebuild`;
 - step 7: `kubectl scale -n brain deployment/worker --replicas=1`;
 - step 8, only then the readers: the phases `processes` and `schedules`.
 

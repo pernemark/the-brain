@@ -15,7 +15,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from brain.operations import draft_bounds, mcp_limits
+from brain.operations import draft_bounds, mcp_limits, mcp_server, operator_tools_policy
 from tests.operations.console_support import LIST
 from tests.operations.console_write_support import Bench
 from tests.operations.mcp_write_support import Doors, doors
@@ -236,6 +236,20 @@ async def test_the_stop_goes_through_when_every_other_limit_is_used_up(
         for _ in range(2):
             await both.one("disable_source", source)
         assert await bench.rows("SELECT enabled FROM sources") == [(False,)]
+
+
+async def test_whatever_does_more_than_read_counts_as_a_write(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tools of the kind that a person confirms too, which are not built yet."""
+    monkeypatch.setattr(mcp_limits, "WRITES_A_MINUTE", 1)
+    async with doors(bench, limits=True) as both:
+        for _ in range(2):
+            assert not (await both.call("list_sources")).error
+        kinds = {**operator_tools_policy.KINDS, "list_sources": operator_tools_policy.PERSON}
+        monkeypatch.setattr(mcp_server, "KINDS", kinds)
+        assert not (await both.call("list_sources")).error
+        assert (await both.call("list_sources")).text.startswith("rate_limited ")
 
 
 # --- statements that were lost --------------------------------------------------------------------

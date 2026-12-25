@@ -66,7 +66,8 @@ for the name of a source that is there it checks a change of that one. It change
 platform would read, who would see the content, and who else uses the credentials.
 
 It does not see whether the connector accepts the settings: only the connection test in the \
-operator console shows that.
+operator console shows that. Nor does it say that you may change a source that is there: when a \
+person has confirmed its settings, `edit_source` answers `needs_person`.
 
 {_NO_SECRET}
 

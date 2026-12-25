@@ -3,8 +3,9 @@
 
 The settings count and not only the bindings: a client can take an approval away, and with the
 bindings alone it would first make the file one that nobody uses. One statement looks for all names
-in the settings of every source, inside PostgreSQL, and gives the first few users and the count of
-each name. So no settings are read for that.
+in the settings of every source, inside PostgreSQL, but for a removed one that no person had
+confirmed, and gives the first few users and the count of each name. So no settings are read for
+that.
 
 The settings themselves are read of at most :data:`MAX_READ` sources, only of those that have an
 approval for one of the names: no draft that nobody approved. One after the other, each let go
