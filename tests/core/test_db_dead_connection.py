@@ -132,7 +132,7 @@ async def test_the_readiness_check_and_the_commands_have_them(
 
     monkeypatch.setattr(content_check, "check", nothing)  # what the command does is not asked here
     monkeypatch.setattr(content_check, "S3ContentStore", lambda *_: None)
-    await content_check.execute(settings, content_check.parser().parse_args([]))
+    await content_check.execute(settings, dry_run=True, allow_missing=False, allow_unknown=False)
     migrations = Path(__file__).parents[2] / "migrations"
     assert migrate.upgrade(migrations, **db.connection_kwargs(settings)) == []
     assert opened == [(CLIENT, SERVER)] * 3
