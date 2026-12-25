@@ -389,6 +389,57 @@ async def test_a_cancelled_rebuild_leaves_nothing_that_refuses_the_next(
         assert (await site.ended(await site.ask(REINDEX, source))).state == "done"
 
 
+LETS_GO = {"the grant": "pg_try_advisory_lock(", "the release": "pg_advisory_unlock("}
+"""The statement on the rebuild lock that the cancellation meets."""
+
+
+@pytest.mark.parametrize("met", LETS_GO)
+async def test_a_lease_lost_at_the_rebuild_lock_leaves_it_to_the_next(
+    site: Site, monkeypatch: pytest.MonkeyPatch, met: str
+) -> None:
+    """The cancellation comes when the database has granted the lock and nobody knows it yet, or
+    when the release was not sent yet (M12-89). No session has the lock when the pool closes, and
+    the next rebuild of the same process is no ``RebuildBusy``."""
+    await site.indexed_source()
+    held = asyncio.Event()
+    left: list[Any] = []
+    execute, close = psycopg.AsyncConnection.execute, db.Database.close
+
+    async def cut(self: Any, query: Any, params: Any = None, **more: Any) -> Any:
+        text = query.decode() if isinstance(query, bytes) else str(query)
+        if held.is_set() or LETS_GO[met] not in text or params != (index_locks.REBUILD_LOCK,):
+            return await execute(self, query, params, **more)
+        if met == "the grant":
+            await execute(self, query, params, **more)
+        held.set()
+        return await asyncio.Event().wait()
+
+    async def look(self: db.Database) -> None:
+        with contextlib.suppress(TimeoutError):  # a session ends a moment after its connection
+            async with asyncio.timeout(10):
+                while (now := await site.world.rows(LOCKS)) != [(0,)]:
+                    await asyncio.sleep(0.02)
+        left.append(now)
+        await close(self)
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "execute", cut)
+    monkeypatch.setattr(db.Database, "close", look)
+    monkeypatch.setattr("brain.core.operator_request_loop.EXTEND_SECONDS", 0.05)
+    number = await site.ask(REBUILD)
+    async with site.loop():
+        await asyncio.wait_for(held.wait(), 60)
+        after = await site.ask(REBUILD)
+        await site.world.execute(
+            "UPDATE operator_requests SET lease_until = now() - interval '1 second' "
+            "WHERE number = %s",
+            number,
+        )
+        assert report(await site.ended(number)) == ("unknown", "stopped", None)
+        assert left == [[(0,)]]
+        found = await site.ended(after)
+        assert (found.state, found.failed_code) == ("done", None)
+
+
 async def test_a_connection_goes_with_its_lock_also_when_its_end_is_cut(site: Site) -> None:
     """A second cancellation can come while the first is still being cleaned up."""
     inside = asyncio.Event()
