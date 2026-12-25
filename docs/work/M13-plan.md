@@ -385,6 +385,8 @@ Measured on 2026-12-24 with answers of the largest size built in memory, encoded
 
 **For the work file of M13-22** (added 2026-12-25): beside `compose.yaml` it changes the closed tables in `scripts/dev/check-compose-services.sh` with their test, and `tests/operations/test_manifests*.py`; it authorises them.
 
+**For the work files of M13-21, M13-22 and M13-25** (added 2026-12-25, after M13-20): each authorises `src/brain/operations/database_grants_tables_policy.py` for a right on a table, `scripts/dev/ci-shards.toml`, and `tests/operations/test_operations_sql.py`, where every new file of tool texts goes into `TEXTS`. The shard `oper` has less than a minute left after M13-20 and M07-13: an item that brings tests there moves a whole test file to a shard that names its files. What a tool runs in the database goes through `OperatorReads`, which keeps its places until the statement has ended (M13-20), and a lost statement of another tool never holds back `disable_source`.
+
 ## Items
 
 In the order in which they give the owner something.
