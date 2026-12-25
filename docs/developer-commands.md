@@ -1975,8 +1975,9 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      - when all of it is right, switch the source on.
    - `operator-mcp` last.
 6. **`rebuild_index rebuild`,** with the worker still stopped ("Rebuilding the document index").
-7. **Note the time (`SELECT now();`), then start the worker.** Each source's next reconcile reads the rights of all its items. A source is
-   ready when this, with the time that you noted, does not name it any more:
+7. **Note the time (`SELECT now();`), then start the worker.** A source is ready when **both** hold:
+   - a reconcile of it began after that time and succeeded (its runs in the console);
+   - this, with the time that you noted, does not name it any more:
 
    ```sql
    SELECT s.name, count(*) FROM sources s JOIN assets a ON a.source_id = s.id
@@ -1985,18 +1986,18 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      GROUP BY s.name;
    ```
 
-   It counts the items that would be shown by rights that were read before, those that are gone at the source included. The console and
-   "Finding gaps" cannot tell you this: a reconcile out of the backup that is taken up again looks like a new one, and at a rate limit
-   it ends well without reading everything again; and `partial` is that of the latest pass, which can be a sync.
+   The first alone is not enough: a reconcile out of the backup that is taken up again looks like a new one, and at a rate limit it ends
+   well without reading everything again. The SQL counts the items that would be shown by rights that were read before. The SQL alone
+   is not enough either: a source without such an item in the backup is never named, and what is new comes with its first reconcile.
 
-   **Switch off again every source that does not get ready,** or wait with step 8 until the freshness window has passed since the backup
-   (below). One without a `reconcile_schedule` never gets there unless you give it one. Then look at `retire list` again: a collection
-   that was first seen and retired since the backup is back only now.
+   **Switch off again every source that does not get ready.** One without a `reconcile_schedule` never does unless you give it one. When
+   all are ready, look at `retire list` again: a collection that was first seen and retired since the backup is back only now.
 8. **Start the API and the MCP server,** and the schedules.
 
 **Later:** a source that you switch on, or a collection that you reinstate, is shown by the rights of the backup until its next reconcile
-has ended. Do it with the API and the MCP server stopped, or when the permission freshness window (`BRAIN_PERMISSION_FRESHNESS_SECONDS`, a
-day by default, or that of its type) has passed since the backup.
+has ended. So do it as in step 7, `retire list` included, with the API and the MCP server stopped. They can run when the permission
+freshness window (`BRAIN_PERMISSION_FRESHNESS_SECONDS`, a day by default, or that of its type) has passed since the backup and no
+collection of the source was retired since.
 
 **Not about access:** what was purged since is back, and its retention begins anew. Sources added since are gone, but not their entered
 credentials: replace those at their source. Commands in place of `pg_dump` and SQL are planned as M12-84 and M12-85.
