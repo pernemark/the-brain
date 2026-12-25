@@ -214,7 +214,7 @@ async def read_group(
     except RateLimited as error:
         return Reads({}, error)
     except Exception as error:
-        failed = type(error).__name__  # read below, outside this block: it is no context there
+        failed = reasons.reason_of(error)  # logged below, outside this block: no context there
     if checked is None:  # nothing of the call counts
         logger.warning(
             "a call for several items failed; each is asked for by itself",

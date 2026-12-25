@@ -25,7 +25,7 @@ Nothing here decides who may see content, and no principal is seen here.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -33,6 +33,7 @@ from uuid import UUID
 from brain.core.catalog.evidence import CurrentEvidence
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_evidence_group import MAX_EVIDENCE_GROUP
+from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
 from brain.core.reconcile_calc import needs_fetch, needs_ingest, unconfirmed
 
@@ -84,6 +85,18 @@ def in_order(
             dated.append((current.read_at, item))
     first = [*_oldest_first(dated), *undated]
     return ReadOrder([*first, *_oldest_first(last)], len(first))
+
+
+def listed_names(items: Sequence[DiscoveredItem], refused: Iterable[RefusedItem]) -> set[str]:
+    """The external ids the listing named: a refused item counts as listed, if it has one."""
+    names = {item.ref.external_id for item in items}
+    names.update(entry.external_id for entry in refused if entry.external_id is not None)
+    return names
+
+
+def unlisted(before: Iterable[str], names: Container[str]) -> list[str]:
+    """The ids of ``before`` that are not in ``names``, sorted."""
+    return sorted(ext for ext in before if ext not in names)
 
 
 def _oldest_first(items: list[tuple[datetime, DiscoveredItem]]) -> list[DiscoveredItem]:
