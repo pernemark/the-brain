@@ -42,7 +42,9 @@ ok() { echo "ok: $*"; }
 # which the indexer must never log. It writes STUB_SHARDS shards (default 1) into its -index
 # directory, then ends with STUB_RC, or is stopped by a signal with STUB_STOP=1 (SIGKILL: STUB_KILL=1).
 # With STUB_HOLD set it writes the archive's text into one shard, records its own pid in that file and
-# stays (M12-78), for the repository STUB_HOLD_REPO only if that is set. With STUB_GATE set it writes
+# stays (M12-78), for the repository STUB_HOLD_REPO only if that is set; with STUB_DEAF=1 it ignores
+# SIGTERM. With STUB_SLOW set it ends only two seconds after a SIGTERM, and then writes that
+# file. With STUB_GATE set it writes
 # <gate>/<repository>.started and waits for <gate>/<repository>.go. STUB_MARK: it copies the mark there.
 canary="canary-archive-path-$$/do-not-log"
 mkdir "$work/bin"
@@ -68,6 +70,12 @@ if [ -n "${STUB_GATE:-}" ]; then
   while [ ! -e "$STUB_GATE/$repo.go" ]; do sleep 1; done
 fi
 if [ -n "${STUB_HOLD:-}" ] && [ "${STUB_HOLD_REPO:-$repo}" = "$repo" ]; then
+  [ "${STUB_DEAF:-}" != 1 ] || trap "" TERM
+  if [ -n "${STUB_SLOW:-}" ]; then
+    trap 'sleep 2; : >"$STUB_SLOW"; exit 143' TERM
+    echo "$$" >"$STUB_HOLD"
+    while :; do sleep 1; done
+  fi
   cp -- "$a" "$out/${repo}_v16.00000.zoekt"
   echo "$$" >"$STUB_HOLD.tmp"
   mv "$STUB_HOLD.tmp" "$STUB_HOLD"
@@ -111,7 +119,8 @@ indexer_env() {
   cd "$c" && exec env PATH="${SHIMS:+$SHIMS:}$work/bin:$PATH" INDEXER_CASE="$c" STUB_LOG="$c/stub.log" \
     STUB_RC="${STUB_RC:-0}" STUB_CANARY="$canary" STUB_SHARDS="${STUB_SHARDS:-1}" STUB_STOP="${STUB_STOP:-}" \
     STUB_KILL="${STUB_KILL:-}" STUB_HOLD="${STUB_HOLD:-}" STUB_HOLD_REPO="${STUB_HOLD_REPO:-}" \
-    STUB_GATE="${STUB_GATE:-}" STUB_MARK="${STUB_MARK:-}" ZOEKT_INDEXER_ALIVE="$c/alive" "$@"
+    STUB_GATE="${STUB_GATE:-}" STUB_MARK="${STUB_MARK:-}" STUB_DEAF="${STUB_DEAF:-}" STUB_SLOW="${STUB_SLOW:-}" \
+    ZOEKT_INDEXER_TIMEOUT="${ZOEKT_INDEXER_TIMEOUT:-}" ZOEKT_INDEXER_ALIVE="$c/alive" "$@"
 }
 # The guard of `run`, by its path: a case may put its own `timeout` in front of the script's.
 guard="$(command -v timeout)"
@@ -724,8 +733,19 @@ for how in "3 STUB_RC 3" "137 STUB_KILL 1"; do
   no_process "a tool that ended with $status"
 done
 
-# The time-out: a `timeout` in front of the real one records the script's bound, and gives the tool of
-# $name alone a short one, so that no speed of the machine decides the next request.
+# The time-out: a `timeout` in front of the real one records the script's bounds, and gives the tool
+# of $name alone short ones, so that no speed of the machine decides the next request. A tool that
+# ignores SIGTERM (deaf) gets 10 s, so that it has said so before the signal comes, and is killed.
+for deaf in "" 1; do
+# coreutils' timeout ends with 124, the image's with the tool's 143; a killed tool with 137.
+bound=1
+ended_with="124|143"
+what="a tool over its time is stopped"
+if [ -n "$deaf" ]; then
+  bound=10
+  ended_with=137
+  what="a tool that ignores the time-out is killed"
+fi
 new_case
 gapped "$index"
 two_requests
@@ -733,25 +753,67 @@ before="$(cd "$index" && cksum "${name}"_v*)"
 mkdir "$c/shims"
 cat >"$c/shims/timeout" <<SHIM
 #!/bin/sh
-echo "\$1" >>"$c/bounds"
-bound="\$1"
-shift
-case "\$*" in *"-name $name "*) bound=1 ;; esac
+echo "\$1 \$2 \$3" >>"$c/bounds"
+flag="\$1" grace="\$2" bound="\$3"
+shift 3
+case "\$*" in *"-name $name "*) grace=1 bound=$bound ;; esac
 PATH="\${PATH#*:}"
-exec timeout "\$bound" "\$@"
+exec timeout "\$flag" "\$grace" "\$bound" "\$@"
 SHIM
 chmod 0755 "$c/shims/timeout"
-SHIMS="$c/shims" STUB_HOLD="$c/held" STUB_HOLD_REPO="$name" run --once "$spool" "$index"
-# coreutils' timeout ends with 124, the image's with the tool's 143.
-if [ "$rc" -eq 0 ] && grep -qE "index_failed $name\.$snap\.tar status=(124|143)\$" "$c/log" &&
+SHIMS="$c/shims" STUB_HOLD="$c/held" STUB_HOLD_REPO="$name" STUB_DEAF="$deaf" run --once "$spool" "$index"
+if [ "$rc" -eq 0 ] && grep -qE "index_failed $name\.$snap\.tar status=($ended_with)\$" "$c/log" &&
   has_log "indexed $other.$snap.tar" && [ -z "$(ls -A "$spool")" ] && [ ! -e "$index/.staging" ] &&
   [ ! -e "$index/.at-work" ] && [ "$(cd "$index" && cksum "${name}"_v*)" = "$before" ] &&
-  [ "$(cat "$c/bounds")" = "$(printf '1800\n1800')" ]; then
-  ok "M08-30 3 a tool over its time is stopped, its older shards stay, and the next request is done"
+  [ "$(cat "$c/bounds")" = "$(printf -- '-k 60 1800\n-k 60 1800')" ]; then
+  ok "M08-30 3 $what, its older shards stay, and the next request is done"
 else
-  fail "M08-30 3 the time-out (rc=$rc, log: $(cat "$c/log"))"
+  fail "M08-30 3 $what (rc=$rc, log: $(cat "$c/log"))"
 fi
 no_process "a time-out"
+done
+
+# A tool that its time-out does not end: the `timeout` in front only runs it. The script's `sleep 1`
+# is made short, and its turns are counted: past the bound and its minute (2 + 60 turns) no sign
+# comes any more, at whatever speed.
+new_case
+request
+mkdir "$c/shims"
+cat >"$c/shims/sleep" <<SHIM
+#!/bin/sh
+PATH="\${PATH#*:}"
+[ "\$1" = 1 ] || exec sleep "\$@"
+echo >>"$c/turns"
+exec sleep 0.02
+SHIM
+cat >"$c/shims/timeout" <<SHIM
+#!/bin/sh
+echo "\$1 \$2 \$3" >>"$c/bounds"
+shift 3
+exec "\$@"
+SHIM
+chmod 0755 "$c/shims/sleep" "$c/shims/timeout"
+turns_from() { [ "$(wc -l <"$c/turns" 2>/dev/null || echo 0)" -ge "$1" ]; }
+SHIMS="$c/shims" ZOEKT_INDEXER_TIMEOUT=2 STUB_HOLD="$c/held" start --once "$spool" "$index"
+wait_for "the tool to start" test -s "$c/held" || true
+wait_for "the turns past the bound" turns_from 80 || true
+signed=false
+[ -f "$c/alive" ] && signed=true
+older
+wait_for "further turns" turns_from 120 || true
+silent=false
+newer || silent=true
+waiting=false
+kill -0 "$pid" 2>/dev/null && [ -f "$spool/$name.$snap.tar" ] && waiting=true
+kill -KILL "$(cat "$c/held")" 2>/dev/null || true
+ended
+if [ "$signed" = true ] && [ "$silent" = true ] && [ "$waiting" = true ] && [ "$rc" -eq 0 ] &&
+  [ "$(cat "$c/bounds")" = "-k 60 2" ] && has_log "index_failed $name.$snap.tar status=137"; then
+  ok "M08-30 3 a tool that cannot be ended gets no further sign of life, and is waited for"
+else
+  fail "M08-30 3 a tool that cannot be ended (signed=$signed, silent=$silent, waiting=$waiting, rc=$rc, log: $(cat "$c/log"))"
+fi
+no_process "a tool that was waited for"
 
 # --- M08-30 5: SIGTERM is a stop, not a kill ---------------------------------------------------
 new_case
@@ -775,6 +837,39 @@ if [ "$rc" -eq 0 ] && has_log "indexed $name.$snap.tar" && has_log "indexed $oth
 else
   fail "M08-30 5 the start after SIGTERM (rc=$rc)"
 fi
+
+# The script ends after the tool, however long that takes to end.
+new_case
+request
+STUB_HOLD="$c/held" STUB_SLOW="$c/tool-ended" start "$spool" "$index"
+wait_for "the tool to start" test -s "$c/held" || true
+kill -TERM "$pid" 2>/dev/null || true
+ended
+if [ "$rc" -eq 143 ] && [ -e "$c/tool-ended" ]; then
+  ok "M08-30 5 at SIGTERM the script waits for the tool to end"
+else
+  fail "M08-30 5 SIGTERM with a slow tool (rc=$rc)"
+fi
+no_process "a run with a slow tool stopped by SIGTERM"
+
+# A tool that ignores SIGTERM. This holds for the image's `timeout`, which becomes the tool: the
+# one in front here does the same. (coreutils' stays a process of its own, and SIGKILL would end it
+# alone.)
+new_case
+request
+mkdir "$c/shims"
+printf '#!/bin/sh\nshift 3\nexec "$@"\n' >"$c/shims/timeout"
+chmod 0755 "$c/shims/timeout"
+SHIMS="$c/shims" STUB_HOLD="$c/held" STUB_DEAF=1 start "$spool" "$index"
+wait_for "the tool to start" test -s "$c/held" || true
+kill -TERM "$pid" 2>/dev/null || true
+ended
+if [ "$rc" -eq 143 ] && [ -f "$spool/$name.$snap.tar" ] && [ ! -e "$index/.at-work" ]; then
+  ok "M08-30 5 a tool that ignores SIGTERM is killed at a stop: exit 143, the request stays, no mark"
+else
+  fail "M08-30 5 SIGTERM with a deaf tool (rc=$rc)"
+fi
+no_process "a run with a deaf tool stopped by SIGTERM"
 
 # --- M08-30 4: the paths -----------------------------------------------------------------------
 new_case
@@ -963,6 +1058,20 @@ if [ "$rc" -eq 1 ] && [ "$(cat "$c/log")" = "$check_message" ] && [ -f "$spool/$
   ok "M08-30 5 behind a linked spool nothing is dropped and the mark stays"
 else
   fail "M08-30 5 a linked spool with a mark (rc=$rc, log: $(cat "$c/log"))"
+fi
+
+new_case
+printf 'synthetic archive\n' >"$spool/$name.$snap.tar"
+mkdir "$c/real-index"
+printf '%s\n' "$name.$snap.tar" >"$c/real-index/.at-work"
+rmdir "$index"
+ln -s "$c/real-index" "$index"
+run --once "$spool" "$index"
+if [ "$rc" -eq 1 ] && has_log "the index is not a directory" && [ -f "$spool/$name.$snap.tar" ] &&
+  [ "$(cat "$c/real-index/.at-work")" = "$name.$snap.tar" ]; then
+  ok "M08-30 5 behind a linked index no mark is read: the request and the mark stay"
+else
+  fail "M08-30 5 a linked index with a mark (rc=$rc, log: $(cat "$c/log"))"
 fi
 
 new_case

@@ -29,6 +29,9 @@ export LC_ALL=C
 NAME_RE='brain-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-r[0-9]{1,20}'
 # The healthcheck file (compose.yaml); the script tests point it into their temporary directory.
 ALIVE="${ZOEKT_INDEXER_ALIVE:-/tmp/indexer-alive}"
+# The tool's time in seconds for one archive (M08-30 decision 2). ZOEKT_INDEXER_TIMEOUT is for the
+# script tests alone, as ZOEKT_INDEXER_ALIVE: no setting of a deployment.
+LIMIT="${ZOEKT_INDEXER_TIMEOUT:-1800}"
 
 usage() {
   echo "usage: indexer.sh [--once] SPOOL INDEX | indexer.sh --init SPOOL" >&2
@@ -158,29 +161,40 @@ write_mark() {
   } >/dev/null 2>&1
 }
 
-# SIGTERM: end the tool, then the mark. The request stays for the next start.
+# SIGTERM: end the tool, then the mark. The request stays for the next start. A tool that has not
+# ended after five turns gets SIGKILL, so that the stop stays within Compose's 10 s. $! is the tool:
+# the image's `timeout` becomes the program it runs.
 stop() {
   if [ "$working" = true ]; then
     # $! is set as the tool starts, so a signal at any point after that finds it.
     kill "${!:-}" 2>/dev/null
-    wait "${!:-}" 2>/dev/null
+    turns=0
+    while kill -0 "${!:-}" 2>/dev/null && [ "$turns" -lt 5 ]; do
+      sleep 1
+      turns=$((turns + 1))
+    done
+    kill -KILL "${!:-}" 2>/dev/null
   fi
   rm -rf -- "$MARK" >/dev/null 2>&1
   exit 143
 }
 
 # run_tool <name> <snapshot> <archive>: the tool in the background, and the sign of life while it
-# runs. This loop is the script itself: a script that hangs gives none, and a tool that has ended,
-# after its time-out too, ends it. Returns the tool's status (M08-30 decision 3).
+# runs. This loop is the script itself: a script that hangs gives none, and a tool that has ended
+# ends it. A tool that ignores the SIGTERM of its time-out is killed a minute later. One that cannot
+# be killed (a volume that hangs) is waited for, but a minute after that time, counted in turns of
+# this loop, no sign is given any more, so that the probe finds the indexer dead. Returns the tool's status (M08-30 decision 3).
 run_tool() {
   # The branch is the snapshot too, so that a search can name the snapshot (M08-5): shards of an
   # older one, left by an interrupted replacement, are then never read. One shard at a time, of
   # 50 MB at most, bounds the memory (M08-30 decision 1).
   working=true
-  timeout 1800 zoekt-archive-index -incremental=false -disable_ctags -parallelism 1 -shard_limit 50000000 \
+  timeout -k 60 "$LIMIT" zoekt-archive-index -incremental=false -disable_ctags -parallelism 1 -shard_limit 50000000 \
     -name "$1" -branch "$2" -commit "$2" -index "$STAGING" "$3" >/dev/null 2>&1 &
+  turns=0
   while kill -0 "$!" 2>/dev/null; do
-    touch "$ALIVE"
+    [ "$turns" -ge $((LIMIT + 60)) ] || touch "$ALIVE"
+    turns=$((turns + 1))
     sleep 1
   done
   wait "$!"
