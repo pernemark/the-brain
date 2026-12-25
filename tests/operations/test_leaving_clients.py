@@ -179,7 +179,10 @@ async def test_until_then_every_place_is_taken(
         await database.comes_to(1)
         leaver.leave()
         await asked.wait()
-        await refused_long(server)
+        assert (await ask(server, "list_gaps", "timeout_seconds=60")).status_code == 409
+        # A second one of a client waits behind it for its turn, which is not free either.
+        before = len(server.asked)
+        second = asyncio.create_task(server.call("list_gaps", LONG))
         async with asyncio.timeout(2):  # and the waiting leaves the process its time
             assert not (await server.call("list_sources")).error
             assert (await server.console.get(LIST)).status_code == 200
@@ -191,6 +194,10 @@ async def test_until_then_every_place_is_taken(
             assert (await server.raw_call("list_sources")).status_code == 503
         assert (await database.running(), server.connections.active) == (1, 1)
         assert not leaver.task.done()
+        assert not second.done()
+        assert "/api/gaps" not in [each.path for each in server.asked[before:]]
+        second.cancel()
+        await asyncio.gather(second, return_exceptions=True)
         gate.set()
         await leaver.task
         assert (await database.running(), server.connections.active) == (0, 0)

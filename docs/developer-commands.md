@@ -1527,6 +1527,7 @@ These five change something, at once and without a person. Each is the console's
   `tool call` says `cancelled`. The console's record beside it is `console write` when the change is there. `console write not stored` with
   `CancelledError`, or no such record, says nothing of it: look with `list_sources`, or in the console.
 - **A long `list_gaps` is one for both doors,** a lost one too: while a client has one, a person who asks the console's API for one gets `busy`.
+  A second one of a client waits for the turn of the first ("One call works at a time"), and gets `busy` when that one was lost or the page has one.
 - **A stop while PostgreSQL does not answer:** a call over `/mcp` that is under way can hold the end of the console for its whole 9 seconds. It then ends with
   exit code 1 and `console_crashed` with `StopTimeout` in the log. A change that is cut there is stored as a whole or not at all, and nobody
   knows which: look with `list_sources` or in the console.

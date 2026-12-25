@@ -251,9 +251,15 @@ the operator's database user, which may not do all of it. The rest is done here 
 - step 3, the migrations and the rights of the database's roles: delete the job `migrate`, then the phases `setup` and `migrate` as above, which
   apply both. `database_roles check` runs in a pod made from that job ("Commands a person runs"). **Not the phase `processes`:** it starts the
   API and the MCP server with the others;
-- step 4, **every source is switched off and every request is taken out of the queue**, by the two SQL statements of that step. Without the
-  second the console and the worker carry out by themselves what the backup still has as queued. `operator_identity disable operator-mcp`, if
-  there is one, in the operator pod;
+- step 4, **every source is switched off** by the SQL statement of that step, **and every request is taken out of the queue.** Without the
+  second the console and the worker carry out by themselves what the backup still has as queued:
+
+  ```sql
+  UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
+  ```
+
+  A request that was taken out is shown as `lost`, and nobody carries it out. Then `operator_identity disable operator-mcp`, if there is one,
+  in the operator pod;
 - step 5: first the identities, in the operator pod, before the console starts. Look with `operator_identity show` at every name in
   `BRAIN_OPERATOR_IDENTITIES`, the console's own `operator` too: an older backup brings back one that was disabled since, and with it whoever
   had its token. Disable it again; `operator-mcp` stays disabled. Then `kubectl scale -n brain deployment/console --replicas=1`, and every
