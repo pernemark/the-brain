@@ -1,11 +1,11 @@
 """Criterion 11 of M04-4: no page, header or robots text leaves the connector.
 
 The canary is placed in turn in a page body, a ``<title>``, an ``href`` that is refused, an
-``X-Robots-Tag``, a ``Location`` header (out of scope, malformed, a downgrade, and an in-scope
-target disallowed by robots.txt) and a 500 body. It must appear in no exception (``str``,
-``repr``, ``args``, ``__cause__``, ``__context__``), no report key, no checkpoint, no change or
-listing field other than a page's own title, and no log record at ``DEBUG`` on the root logger.
-Every host is under ``.test`` and every page is synthetic.
+``X-Robots-Tag``, a ``Location`` header (out of scope, malformed, a downgrade, a private address, a
+port that is not allowed, and an in-scope target disallowed by robots.txt) and a 500 body. It must
+appear in no exception (``str``, ``repr``, ``args``, ``__cause__``, ``__context__``), no report key,
+no checkpoint, no change or listing field other than a page's own title, and no log record at
+``DEBUG`` on the root logger. Every host is under ``.test`` and every page is synthetic.
 """
 
 from __future__ import annotations
@@ -85,6 +85,9 @@ PLACES: dict[str, dict[str, Page]] = {
     },
     "bad location": {f"{SITE}/p": redirect(f"http://[{CANARY}]/")},
     "downgrade location": {f"{SITE}/p": redirect(f"http://site.test/{CANARY}")},
+    # refused after the page itself had answered, so the page is asked a second time (M12-48)
+    "private location": {f"{SITE}/p": redirect(f"https://10.0.0.5/{CANARY}")},
+    "port location": {f"{SITE}/p": redirect(f"https://site.test:8443/{CANARY}")},
     "500 body": {
         f"{SITE}/p": status(500, (("Content-Type", "text/plain"),), CANARY.encode("utf-8"))
     },

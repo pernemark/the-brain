@@ -23,6 +23,7 @@ from brain.core.fetch_values import authorization
 from brain.core.secret_refs import no_secrets
 from brain.testing.fake_fetch import (
     FAKE_PUBLIC_ADDRESS,
+    Answer,
     Replayed,
     ReplayTransport,
     SentHop,
@@ -33,9 +34,14 @@ from brain.testing.fake_fetch import (
 from .site_support import FakeClock
 
 SITE = "https://site.test"
+SHUT = "https://shut.test"  # its robots.txt can be read, and then its address is refused
 HOSTS = ("site.test", "other.test", "third.test", "far.test")
 Pairs = tuple[tuple[str, str], ...]
 HTML = "text/html; charset=utf-8"
+
+
+def _shut(earlier: int) -> tuple[str, ...]:
+    return ("10.0.0.5",) if earlier else (FAKE_PUBLIC_ADDRESS,)
 
 
 @dataclass(frozen=True)
@@ -179,7 +185,7 @@ def web(
     max_item_bytes: int = connector_api.SourceLimits().max_item_bytes,
     source_id: UUID | None = None,
     robots: bool = True,
-    answers: Mapping[str, tuple[str, ...]] | None = None,
+    answers: Mapping[str, Answer] | None = None,
     transport_type: type[SiteTransport] = SiteTransport,
     **fetch_settings: Any,
 ) -> Web:
@@ -191,7 +197,8 @@ def web(
             served.setdefault(f"{origin}/robots.txt", ROBOTS_OPEN)
     transport = transport_type([], pages=served)
     source_id = source_id or uuid4()
-    resolved = dict.fromkeys(HOSTS, (FAKE_PUBLIC_ADDRESS,)) | dict(answers or {})
+    resolved: dict[str, Answer] = dict.fromkeys(HOSTS, (FAKE_PUBLIC_ADDRESS,))
+    resolved |= {"shut.test": _shut} | dict(answers or {})
     fetcher = replay_fetcher(transport, source_id=source_id, answers=resolved, **fetch_settings)
     view = View()
     source = connector_api.Source(
