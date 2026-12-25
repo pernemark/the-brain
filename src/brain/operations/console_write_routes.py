@@ -20,6 +20,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from http import HTTPMethod
 from typing import Any, Final
 from uuid import UUID
 
@@ -33,7 +34,7 @@ from brain.operations import operator_access
 from brain.operations.console_actions import Answer, Ask
 from brain.operations.console_credentials import ConsoleCredentials
 from brain.operations.console_dry_run import ConsoleTest
-from brain.operations.console_routes import ConsoleReads, source_id_of
+from brain.operations.console_routes import SOURCE_REST, SOURCES, ConsoleReads, source_id_of
 from brain.operations.console_writes import ConsoleWrites
 from brain.operations.onboard_source import NOT_FOUND, Refused
 from brain.operations.read_snapshot import Connection
@@ -80,6 +81,20 @@ def removed(rest: str) -> Target:
     """``{id}``."""
     source_id = source_id_of(rest)
     return NOWHERE if source_id is None else Target(rules.REMOVE, source_id)
+
+
+_MEANT: Final[Mapping[str, Callable[[str], Target]]] = {
+    HTTPMethod.POST: posted,
+    HTTPMethod.PUT: put,
+    HTTPMethod.DELETE: removed,
+}
+
+
+def target_of(method: str, rest: str) -> Target:
+    """What ``rest``, all after ``/api/sources/``, means for a writing ``method``. The routes ask
+    this, and so does the door of the operator MCP server (``brain.operations.operator_door``)."""
+    meant = _MEANT.get(method)
+    return NOWHERE if meant is None else meant(rest)
 
 
 async def _nothing(conn: Connection) -> None:
@@ -137,7 +152,9 @@ class ConsoleWriteRoutes:
 
     async def answer(self, request: Request, target: Target) -> JSONResponse:
         """The whole answer, a refusal of the contract, or a fixed 401, 403 or 503."""
-        operator = await self.reads.authenticate(request.headers.getlist("authorization"))
+        operator = await self.reads.authenticate(
+            request.headers.getlist("authorization"), operator_access.door_of(request.scope)
+        )
         started = asyncio.get_running_loop().time()
         action, budget = target.action, self.reads.budget()
         ask = Ask(operator, action, target.source_id, target.field, {}, budget, started)
@@ -160,22 +177,23 @@ class ConsoleWriteRoutes:
         return JSONResponse(content, status_code=status)
 
 
-def add_write_routes(app: FastAPI, console: ConsoleWriteRoutes) -> None:
-    listed = "/api/sources"
-    anything = listed + "/{source_id:operator_rest}"
+def _target(request: Request) -> Target:
+    return target_of(request.method, request.path_params["source_id"])
 
-    @app.post(listed)
+
+def add_write_routes(app: FastAPI, console: ConsoleWriteRoutes) -> None:
+    @app.post(SOURCES)
     async def add_source(request: Request) -> JSONResponse:
         return await console.answer(request, Target(rules.ADD))
 
-    @app.post(anything)
+    @app.post(SOURCE_REST)
     async def post_source(request: Request) -> JSONResponse:
-        return await console.answer(request, posted(request.path_params["source_id"]))
+        return await console.answer(request, _target(request))
 
-    @app.put(anything)
+    @app.put(SOURCE_REST)
     async def put_source(request: Request) -> JSONResponse:
-        return await console.answer(request, put(request.path_params["source_id"]))
+        return await console.answer(request, _target(request))
 
-    @app.delete(anything)
+    @app.delete(SOURCE_REST)
     async def remove_source(request: Request) -> JSONResponse:
-        return await console.answer(request, removed(request.path_params["source_id"]))
+        return await console.answer(request, _target(request))

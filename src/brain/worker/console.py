@@ -1,11 +1,12 @@
 """The operator console as a process: ``python -m brain.worker.console`` (``docs/work/M13-7.md``
 decisions 6 to 9; ``docs/developer-commands.md``, "Operator console").
 
-It serves the operator app with the console's page and API, and ``/metrics`` too: in a deployment
-with a console it takes the place of ``python -m brain.operations``, with the same listener and
-settings. It is here because only the composition root registers connector types and accepts the
-operator token. It leases no job and runs no scheduler. A missing directory, database, token file
-or identity does not stop the start: each request answers for that.
+It serves the operator app with the console's page and API, the operator MCP server at ``/mcp``
+(``docs/work/M13-15.md``), and ``/metrics`` too: in a deployment with a console it takes the place
+of ``python -m brain.operations``, with the same listener and settings. It is here because only the
+composition root registers connector types and accepts an operator's tokens. It leases no job and
+runs no scheduler. A missing directory, database, token file or identity does not stop the start:
+each request answers for that.
 
 **The end.** A credential store on a hung volume keeps its thread, its transaction and the row lock
 of its source; the lock must outlive the thread, or a file could appear after a removal. Closing
@@ -48,11 +49,15 @@ from pydantic import ValidationError
 from brain.config import Settings
 from brain.core.connector_api import registered_types
 from brain.core.log import configure
-from brain.core.operator_token import OPERATOR_NAME, OperatorTokenAuthenticator
+from brain.core.operator_token import (
+    OPERATOR_MCP_TOKEN_SECRET,
+    OPERATOR_NAME,
+    OperatorTokenAuthenticator,
+)
 from brain.operations.__main__ import server_options
 from brain.operations.app import create_operator_app
 from brain.operations.console_page import PageFileUnavailable
-from brain.operations.operator_access import InvalidOperatorIdentities
+from brain.operations.operator_access import MCP_NAME, InvalidOperatorIdentities
 from brain.worker import composition
 from brain.worker.command_output import say, settings_error
 from brain.worker.connectors import CONNECTORS
@@ -173,14 +178,18 @@ async def _serve(server: _Server) -> NoReturn:
 
 
 def build(settings: Settings, connectors: composition.Entries) -> FastAPI:
-    """The app. The types it shows are those of the registry that a connection test asks, and it has
-    one authenticator, which warns once per state of the token file and not once per request."""
+    """The app. The types it shows are those of the registry that a connection test asks. It has
+    one authenticator for the page and one for the operator MCP server, each with a token file and
+    a name of its own; each warns once per state of its file and not once per request."""
     composition.connector_checks(settings, connectors)
     if OPERATOR_NAME not in settings.operator_identities:
         logger.warning("console has no operator")
     return create_operator_app(
         settings,
         authenticator=OperatorTokenAuthenticator(settings),
+        mcp_authenticator=OperatorTokenAuthenticator(
+            settings, secret=OPERATOR_MCP_TOKEN_SECRET, name=MCP_NAME
+        ),
         connector_types=registered_types(),
     )
 

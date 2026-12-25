@@ -104,6 +104,7 @@ def build_console(
     url: str,
     *,
     authenticator: CallerAuthenticator | None = None,
+    mcp_authenticator: CallerAuthenticator | None = None,
     connector_types: Collection[str] | None = TYPES,
     connections: Any = None,
     fake: FakeAuthenticator | None = None,
@@ -119,6 +120,7 @@ def build_console(
         connections=connections,
         clock=clock,
         connector_types=connector_types,
+        mcp_authenticator=mcp_authenticator,
     )
     return Console(app, fake, connections, clock)
 

@@ -426,7 +426,8 @@ def test_the_module_compares_no_token_or_digest_with_an_operator() -> None:
         if isinstance(node, ast.Compare)
         and any(isinstance(op, ast.Eq | ast.NotEq | ast.In | ast.NotIn) for op in node.ops)
     ]
-    assert equalities == ["problem != self._warned"]  # two reason codes
+    # Two names of files, and two reason codes.
+    assert equalities == ["secret != OPERATOR_TOKEN_SECRET", "problem != self._warned"]
     called = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
     assert not called & {"startswith", "endswith", "strip", "casefold", "lower", "__eq__"}
 
