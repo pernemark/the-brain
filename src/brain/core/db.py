@@ -17,9 +17,9 @@ read and the server is not asked. In an idle session the server sends something 
 to a session that listens for notifications, which no session of the platform does.
 
 Both ends of every connection notice that the other is gone (M12-57): the client after about a
-minute, the server after about three, so that a lock goes only when the client of its holder has
-given up. That client learns of it when it uses the connection again: until then it can still write
-outside PostgreSQL (M12-63).
+minute, the server after three to about five, so that a lock goes only when the client of its holder
+has given up. That client learns of it when it uses the connection again: until then it can still
+write outside PostgreSQL (M12-63).
 """
 
 from __future__ import annotations
