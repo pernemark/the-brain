@@ -18,7 +18,9 @@ Every such write goes through ``assets.apply_change`` or ``failures.record_faile
 a change row. Change rows go only in the purge (``brain.core.catalog.purge``, M12-6), which takes
 the checkpoint lock too and exchanges the log of an item for one new row: ``changed`` sees that by
 ``deleted_at``, the revision or the count. Coverage is not compared: every write of it goes with a
-change row.
+change row. Nor is ``content_lost`` (``docs/work/M12-93.md``): it says why an item is fetched and is
+nothing that a write relies on, and nothing here reads it. An extraction or the bucket check can
+make it true or false meanwhile, without the item's lock and without a change row.
 
 **Why one number is enough for the deleted items.** ``seen_to`` is the change with the highest
 ``asset_changes.seq`` of the source's assets. Whoever changes an asset's state logs a change row,
@@ -89,7 +91,9 @@ class AssetState:
     (None when it has none); ``last_change`` is the kind of its latest logged change;
     ``collection`` is the external id of its stored collection (None when it has none);
     ``coverage`` is the state of its coverage row (None when it has none); ``evidence`` is the id of
-    its current evidence (None when it has none)."""
+    its current evidence (None when it has none). ``content_lost`` says that the platform no longer
+    has the content of its current revision (``brain.core.catalog.lost_content``): only a reconcile
+    asks that, once for its snapshot, and sets it; from every function here it is False."""
 
     id: UUID
     external_id: str
@@ -103,6 +107,7 @@ class AssetState:
     collection: str | None
     coverage: str | None
     evidence: UUID | None
+    content_lost: bool = False
 
     @property
     def live(self) -> bool:

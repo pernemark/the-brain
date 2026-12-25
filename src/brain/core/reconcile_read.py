@@ -38,12 +38,13 @@ from brain.core.item_reads import (
 )
 from brain.core.job_types import read_clock
 from brain.core.known_binding import BoundConnector
-from brain.core.reconcile_calc import needs_fetch, needs_ingest, unconfirmed
+from brain.core.reconcile_calc import needs_fetch, needs_ingest, only_lost, unconfirmed
 from brain.core.reconcile_order_calc import parts
 from brain.core.reconcile_unit import Unit, Writer
 
 LEFT_OUT = "left_out"
 KEPT = "kept"
+CONTENT_LOST = "content_lost"  # fetched only because its stored content is lost
 
 
 @dataclass
@@ -111,6 +112,8 @@ class Reader:
             fetch = await fetch_item(
                 self.connector, self.source, item.ref, self.env.store, self.w.meter
             )
+            if only_lost(old, item):
+                self.totals.add(CONTENT_LOST)
             if fetch.status == GONE:  # treated like a missing item (no read, no evidence)
                 return Unit(ext, old, item, fetch, delete=True)
         read = await read_permissions(self.connector, self.source, item.ref, self.env.clock)
