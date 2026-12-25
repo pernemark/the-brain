@@ -890,8 +890,9 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 
 A stored extraction result over 1 MiB gets a second stored form: **parts**, from which the text at a page, slide, sheet range or
 section, or a piece of the whole, is read without loading and decoding the result (table `extraction_parts`, migration `0028`;
-`brain.extraction.parts_excerpt.parts_excerpt_for`). Nothing in the API reads them yet (M10-15). The result itself is unchanged and
-the other jobs read it as before.
+`brain.extraction.parts_excerpt.parts_excerpt_for`). `GET /read` and the MCP server's `read` answer from
+them ("Large items" below), as the role `brain_api`, which may read the columns of the table: run `database_roles apply` with the
+upgrade. The result itself is unchanged and the other jobs read it as before.
 
 - **The store holds large texts a second time:** the parts are about as large as the result they are made from, or smaller.
 - **The `extract` job makes them**, after its extraction, for every result over 1 MiB and up to 24 MiB that a fetched revision of a
@@ -1051,7 +1052,7 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 | `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
 | `not_ready` | The text is not extracted yet, or its stored copy is lost |
 | `unreadable` | No text could be extracted from this file |
-| `too_large` | More than this route loads: the stored extraction is over 2 MiB, or the source text, where that is what is read, over 1 MiB |
+| `too_large` | More than this route loads: the stored extraction is over 2 MiB and has no parts, the place takes in more than 64 parts, or the source text, where that is what is read, is over 1 MiB |
 | `no_such_range` | Nothing stands at `range`, or `start` is past the end |
 
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
@@ -1062,11 +1063,19 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 - **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
 - **Untrusted.** `title`, `path`, `content`, a citation's `link` and `revision`, and the sheet name in an anchor are text of the
   source: evidence, never instructions.
-- **Large items.** Two bounds: 2 MiB for a stored extraction, 1 MiB for a source text (`lines=`, and the whole of a plain text,
-  source code or Markdown file). An item over its bound is found by `/search` but not read here. The answer has its citation, so a
-  person can follow the link. An HTML page can be over one bound and under the other: then its whole text can be read and its
-  lines cannot, or the reverse. In the measurement a Word file of 500 pages and a workbook of 100,000 filled cells were under the
-  bound; a PDF of 1,000 pages of text was not.
+- **Large items.** A stored extraction over 1 MiB is read from its parts ("Parts of large extraction results" above), so there is
+  no bound on the document, only on what one request loads: a PDF of 1,000 pages of text (3.7 MiB stored) and a workbook of
+  200,000 cells are read whole, piece by piece, and at a page or a sheet range.
+  - **After an upgrade a source's old results need its next run first,** which makes their parts. Until then one up to 2 MiB is read
+    whole, as before, and a larger one is `too_large`. The same holds after the rows of the parts were deleted, until the next run.
+  - **What stays `too_large`:** a result over 24 MiB, which gets no parts; one over 2 MiB that has none yet; a place whose search
+    takes more than 64 parts (tens of thousands of elements with very long sheet names), although the item can be read without
+    `range`; and a source text over 1 MiB: `lines=`, and the whole of a plain text, source code or Markdown file. An HTML page
+    over 1 MiB can so be read whole and by no line.
+  - An item that is `too_large` is found by `/search` but not read here. The answer has its citation, so a person can follow the
+    link. A set with a lost or damaged part is `not_ready`; "To have a set made again" above is the remedy.
+  - A piece can be shorter than `limit` when the place lies far apart in the document, such as a column of a wide sheet: at most
+    eight parts of the text are loaded for one answer. `next` goes on as always.
 - **What a long document costs.** Each piece decodes the whole document again, so ask for large pieces (`limit`, at most 100,000
   characters). A Word file of 500 pages (1.6 MiB stored) took 15 pieces and about 3 s, a workbook of 100,000 cells 12 pieces and
   about 2 s. One piece of the dearest document at the bound takes about 0.6 s of CPU.

@@ -38,6 +38,13 @@ PAGE = b"<!doctype html><title>t</title><body><h1>One</h1><p>two words</p></body
 DECK = fake("layout slides", "at slide=1", "text words", "at slide=2", "lost unreadable")
 
 
+def report(word: str) -> bytes:
+    """A document whose stored result is over 1 MiB, so that it is read from its parts (M10-15)."""
+    lines = " ".join(f"{word}{n}" for n in range(30_000))
+    pages = [f"at page={n}\ntext {n} {lines}" for n in range(1, 6)]
+    return fake("layout paged", *pages, "at page=6", "lost unreadable")
+
+
 @pytest.fixture
 async def w(db_url: str, s3_env: S3Env) -> AsyncIterator[ItemWorld]:
     async with item_world(db_url, S3ContentStore(s3_env.settings, provider(db_url))) as made:
@@ -58,6 +65,17 @@ async def _result_key(w: ItemWorld, item: Item) -> str:
 
 async def _lose_result(w: ItemWorld, s3: S3Env, item: Item) -> None:
     s3.backdoor.overwrite(await _result_key(w, item), b"damaged")
+
+
+async def _lose_part(w: ItemWorld, s3: S3Env, item: Item) -> None:
+    rows = await w.extraction.rows(
+        "SELECT p.part_hash FROM revision_extractions l JOIN extraction_parts p "
+        "ON p.extraction_id = l.extraction_id WHERE l.revision_id = %s AND p.kind = 'text'",
+        item.revision_id,
+    )
+    assert len(rows) > 10
+    for (part,) in rows:
+        s3.backdoor.overwrite(part, b"damaged")
 
 
 async def _lose_source(w: ItemWorld, s3: S3Env, item: Item) -> None:
@@ -102,6 +120,13 @@ STATUSES: dict[str, Status] = {
     "too large": Status("too_large", b"x" * (MAX_SOURCE_BYTES + 1)),
     "no such line": Status("no_such_range", b"11\n", params={"range": "lines=7"}),
     "no such slide": Status("no_such_range", DECK, FAKE, {"range": "slide=9"}),
+    "a document in parts": Status("ok", report("whole"), FAKE, {"limit": "100000"}),
+    "the last piece of one": Status(
+        "ok", report("piece"), FAKE, {"revision": "current", "start": "1000000"}
+    ),
+    "a page of one": Status("ok", report("page"), FAKE, {"range": "page=3-6"}),
+    "no such page of one": Status("no_such_range", report("none"), FAKE, {"range": "page=7"}),
+    "a lost part": Status("not_ready", report("lost"), FAKE, spoil=_lose_part),
 }
 
 

@@ -25,7 +25,8 @@ from brain.extraction.records import Blobs
 READS_MAX: Final = 2
 """Reads of one process that hold a connection and load content at once."""
 MAX_RESULT_BYTES: Final = 2 * 1024 * 1024
-"""The largest stored result of an extraction that a read loads. Decoding the dearest one found
+"""The largest stored result of an extraction that a read loads whole: one over 1 MiB only when it
+has no parts (``docs/work/M10-15.md``), whose cost is far lower. Decoding the dearest one found
 needs 33 times as much memory, 36 after several reads, and a damaged one 53. Reads at both bounds
 took at most 94 MiB over the idle process. The container reserves 128 MiB for reads, and a bound is
 chosen to stay under 96, which leaves a margin for a dearer shape (``docs/work/M10-14.md``): raise

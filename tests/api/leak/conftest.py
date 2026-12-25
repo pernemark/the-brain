@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from brain.core.s3_content_store import S3ContentStore
+from brain.extraction import parts_calc
 from tests.api.leak.world import ApiLeakWorld, App, build, serving
 from tests.core.conftest import S3Env
 from tests.core.content_store_support import provider
@@ -19,8 +20,10 @@ def blobs(both: Both, s3_env: S3Env) -> S3ContentStore:
 
 
 @pytest.fixture
-async def leak(both: Both, blobs: S3ContentStore) -> ApiLeakWorld:
-    """The visible part of the world alone."""
+async def leak(both: Both, blobs: S3ContentStore, monkeypatch: pytest.MonkeyPatch) -> ApiLeakWorld:
+    """The visible part of the world alone. Every workbook is read from its parts (M10-15), which
+    only a result over 1 MiB has otherwise."""
+    monkeypatch.setattr(parts_calc, "PARTS_FROM_BYTES", 0)
     return await build(both, blobs)
 
 

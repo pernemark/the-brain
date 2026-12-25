@@ -52,9 +52,12 @@ async def main(rounds: int, names: list[str]) -> float:
     async def blob_size(_: Any, key: str) -> int:
         return Path(key).stat().st_size
 
+    async def no_parts(*_: Any, **__: Any) -> None:
+        """The dearest read: the result is loaded whole."""
+
     module: Any = excerpts
     module.source_for, module.any_extraction_for = source_for, extraction_for
-    module.blob_size = blob_size
+    module.blob_size, module.parts_excerpt_for = blob_size, no_parts
     store, decoder, none = ReadOnlyStore(Files()), DecodeThread(), None
 
     async def read(name: str) -> None:
@@ -64,6 +67,7 @@ async def main(rounds: int, names: list[str]) -> float:
             REVISIONS[name],
             LineAnchor(2, 10_000_000) if name == "text" else None,
             limit=100_000,
+            max_failures=100,
             max_result_bytes=MAX_RESULT_BYTES,
             max_source_bytes=MAX_SOURCE_BYTES,
             work=decoder.work,
