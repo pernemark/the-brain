@@ -306,7 +306,7 @@ The owner asked on 2026-12-22 for a user interface to add sources, check the las
 | M13-30 | #668 | `console` | M13-19 | yes | a person enters credentials and confirms or rejects a request (split out of M13-19; work file written 2026-12-24) |
 | M13-25 | #642 | `operations` | M13-18, M13-20, M13-30 | yes | what else a person confirms: edit, remove, retire, reinstate, operator identities (work file written 2026-12-25) |
 | M13-21 | #634 | `worker` | M13-16 | yes | the loop that carries out requests; reindex, index check and rebuild in the worker; no tool asks for them before M13-33 (work file written 2026-12-25; **Implemented**, see below) |
-| M13-22 | #635 | `infra` | M13-21 | yes | the request runner with its deployment: purge and bucket on request, with the purge's rights; no tool asks for them before M13-33 (work file written 2026-12-25) |
+| M13-22 | #635 | `infra` | M13-21 | yes | the request runner with its deployment: purge and bucket on request, with the purge's rights; no tool asks for them before M13-33 (work file written 2026-12-25; **Implemented**, see below) |
 | M13-33 | #706 | `operations` | M12-76, M13-21, M13-22, M13-25 | yes | the tools for the index, the purge and the bucket, and what the page shows for them (split out of M13-21 and M13-22 on 2026-12-25; work file written) |
 | M13-24 | #637 | `infra` | M13-21, M13-22, M13-23, M13-25, M13-30, M13-33 | yes | end to end with hostile text, leaks, parity without a gap |
 
