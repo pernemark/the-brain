@@ -215,8 +215,14 @@ async def test_empty_set_clears_pending_request_without_shard(code: CodeWorld, h
         empty.mkdir(mode=0o700)
         values = {"git_mirror_dir": str(empty)}
     await code.run(source, c.scripted(), **values)
-    assert os.listdir(code.spool) == []
+    # The indexer may be at work on the archive, so its shard is asked to go (M12-78).
+    assert code.requests(source) == ["r1.delete"]
     assert await snapshots(code, source) == []
+    await code.run(source, c.scripted(), **values)  # written again until the indexer takes it
+    assert code.requests(source) == ["r1.delete"]
+    (code.spool / f"brain-{source}-r1.delete").unlink()
+    await code.run(source, c.scripted(), **values)
+    assert os.listdir(code.spool) == []
 
 
 async def test_a_pending_removal_gives_way_to_a_new_archive(code: CodeWorld) -> None:

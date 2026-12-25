@@ -2,10 +2,11 @@
 
 Level-triggered and idempotent (``brain.core.job_registry``): for every repository of the source it
 asks whether an archive of the catalog's current files would hold what the newest manifest holds,
-and whether Zoekt serves that, completely, or its request is still the pending one. If not, it
-writes a new archive to the indexer's spool (M08-14, M08-15). A shard that is older than the
-catalog or missing, whatever the reason, is replaced by the next run. Until then its files map to
-revisions that are no longer current, which ``verify_hits`` drops.
+and whether Zoekt serves that, completely, or its request is the pending one. A request for anything
+else, left for instance by a job that lost its session, is accepted beside neither. If not, it
+writes a new archive to the indexer's spool (M08-14, M08-15, M12-78). A shard that is older than
+the catalog or missing, whatever the reason, is replaced by the next run. Until then its files map
+to revisions that are no longer current, which ``verify_hits`` drops.
 
 The manifest is written before its archive reaches the spool, and both while the source's row is
 held, so that it cannot go. The purge (``code_purge``, M12-6) takes the source's code lock, so no
@@ -52,15 +53,23 @@ class _Repository:
     listed: bool
     pending: frozenset[str]
     force: bool  # archive again, even what Zoekt already serves (a reindex)
+    stale: bool  # the purge saw an older snapshot: archive or remove, whatever is seen now
 
     @property
     def name(self) -> str:
         return query.repository_name(self.source_id, self.key)
 
+    def _nothing_else_waits(self, snapshot: str) -> bool:
+        """No request was seen but, at most, the archive of ``snapshot``. Any other one would be
+        indexed after what is accepted here."""
+        return self.pending <= {f"{snapshot}.tar"}
+
     async def is_done(self, files: list[CodeFile]) -> bool:
         """Whether ``files`` are what Zoekt serves, all of them, and the newest manifest
-        describes."""
+        describes, and no other request waits."""
         snapshot = items.snapshot_id(files)
+        if not self._nothing_else_waits(snapshot):
+            return False
         if self.served != {snapshot} or not self.complete:
             return False
         return await manifest.is_newest(self.conn, self.source_id, self.key, snapshot, files)
@@ -73,8 +82,9 @@ class _Repository:
         if newest is None:
             return False
         snapshot, rows = newest
-        waiting = self.pending == {f"{snapshot}.tar"}
-        if not waiting and not (self.served == {snapshot} and self.complete):
+        if not self._nothing_else_waits(snapshot):
+            return False
+        if not self.pending and not (self.served == {snapshot} and self.complete):
             return False
         if not rows <= {file.row for file in files}:
             return False
@@ -89,11 +99,12 @@ class _Repository:
             await self._remove()
             return
         # The archive of an unchanged repository is not made: that would read every blob.
-        if not self.force and await self.is_unchanged(mirror, files, max_bytes):
+        again = self.force or self.stale
+        if not again and await self.is_unchanged(mirror, files, max_bytes):
             return
         with self.spool.draft(self.name) as draft:
             held = await write_archive(mirror, files, draft.file, max_bytes)
-            if held and (self.force or not await self.is_done(held)):
+            if held and (again or not await self.is_done(held)):
                 await draft.sync()
                 snapshot = items.snapshot_id(held)
                 async with self.conn.transaction():
@@ -104,23 +115,31 @@ class _Repository:
             await self._remove()
 
     async def _remove(self) -> None:
-        """Nothing of the repository is indexed: no manifest, no pending archive, no shard."""
+        """Nothing of the repository is indexed: no manifest, no pending archive, no shard. What
+        the indexer may be at work on (a request was seen) is asked to go, not only deleted."""
         with self.spool.draft(self.name) as draft:
             await draft.sync()
             async with self.conn.transaction():
                 if await manifest.hold_source(self.conn, self.source_id):
                     await manifest.forget(self.conn, self.source_id, self.key)
-                    if self.listed:
+                    if self.listed or self.pending or self.stale:
                         draft.publish("delete")
                     else:
                         self.spool.clear(self.name)
 
 
 async def index_code(
-    env: Env, client: ZoektClient, source_id: UUID, *, force: bool = False
+    env: Env,
+    client: ZoektClient,
+    source_id: UUID,
+    *,
+    force: bool = False,
+    stale: frozenset[str] = frozenset(),
 ) -> None:
     """The code index job of one source. Without a Zoekt server or a spool it does nothing.
-    With ``force`` every repository with files is archived again, whatever Zoekt serves."""
+    With ``force`` every repository with files is archived again, whatever Zoekt serves. The
+    repositories of ``stale`` (mirror keys, from the purge) are archived again, or asked to be
+    removed, even if nothing of them is seen any more."""
     directory = env.settings.zoekt_spool_dir
     if directory is None or not client.configured:
         return
@@ -130,7 +149,7 @@ async def index_code(
         async with index_locks.code_lock(conn, source_id):
             spool = Spool(directory)
             pending = spool.pending(source_id)
-            keys = pending.keys() | await manifest.repositories(conn, source_id)
+            keys = pending.keys() | await manifest.repositories(conn, source_id) | stale
             names = {key: query.repository_name(source_id, key) for key in keys}
             newest = await manifest.newest(conn, source_id)
             # Every answer of Zoekt is read before anything is spooled or removed.
@@ -160,6 +179,7 @@ async def index_code(
                     listed,
                     pending.get(key, frozenset()),
                     force,
+                    key in stale,
                 )
                 await repository.update()
 
