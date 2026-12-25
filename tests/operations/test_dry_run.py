@@ -16,7 +16,7 @@ import psycopg
 import pytest
 
 from brain.config import Settings
-from brain.core import engine_source, jobs, secret_refs
+from brain.core import engine_source, jobs, secret_ahead, secret_refs
 from brain.core.catalog import checkpoints, runs, secret_bindings, sources
 from brain.core.connector_api import (
     ConnectorError,
@@ -33,11 +33,13 @@ from brain.core.connector_api import (
 )
 from brain.core.fetch_client import Fetcher
 from brain.core.s3_content_store import S3ContentStore
-from brain.operations import dry_run
+from brain.operations import dry_run, onboard_commands
 from brain.operations.dry_run_calc import Report, call_code, item_code
+from brain.operations.onboard_source import Refused
 from brain.search.opensearch_client import OpenSearchClient
 from brain.testing.fake_fetch import replay_fetcher
 from tests.console.contract_check import problems
+from tests.core.secret_hang_support import Held
 from tests.operations.onboard_support import Desk, Outcome
 
 pytestmark = pytest.mark.anyio
@@ -329,8 +331,9 @@ async def test_row_and_binding_are_of_one_snapshot(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, secret_reads: list[str]
 ) -> None:
     """Criterion 6 (g): between the read of the row and of the binding, the configuration is
-    changed and bound again. The run still reads the binding stored with the configuration it
-    read; read apart, the new binding would be outdated for the old configuration."""
+    changed and bound again. The run has the old pair, reads the file, sees the new pair and goes
+    on with that (M12-66). Read apart, the new binding would be outdated for the old configuration:
+    no name could be read, and nothing would be looked at again."""
     desk.secret("wiki_token", VALUE)
     await desk.ready("wiki", ONE)
     moved = {**ONE, "url": "https://elsewhere.test"}
@@ -357,8 +360,8 @@ async def test_row_and_binding_are_of_one_snapshot(
     found = await desk.run("dry-run", "wiki", "--json")
     assert changed
     assert found.code == 0, found.out
-    assert dict(desk.connector.sources[0].config) == ONE
-    assert secret_reads == ["wiki_token"]
+    assert [dict(source.config) for source in desk.connector.sources] == [moved]
+    assert secret_reads == ["wiki_token", "wiki_token"]
 
 
 async def test_no_connection_is_held_while_the_connector_works(desk: Desk) -> None:
@@ -422,3 +425,84 @@ async def test_a_result_that_breaks_the_contract(
     await desk.ready("wiki")
     _, report = await dry(desk)
     assert (report["failed_call"], report["failed_code"]) == ("discover", "contract-violation")
+
+
+# --- M12-66: a credential that hangs, and settings that change while it is read ------------------
+
+
+async def test_a_command_during_a_hang_ends_in_time(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real command, the real 5 seconds."""
+    desk.secret("wiki_token", VALUE)
+    await desk.ready("wiki", ONE)
+    held = Held().reads(monkeypatch, "read_secret_file")
+    started = time.monotonic()
+    try:
+        _, report = await dry(desk)
+        assert time.monotonic() - started < 8.0  # with the start of the command and two dumps
+        assert (report["failed_call"], report["failed_code"]) == ("discover", "secret-unavailable")
+    finally:
+        held.release()
+    assert (await dry(desk))[1]["passed"] is True
+
+
+def context(desk: Desk) -> onboard_commands.Context:
+    @asynccontextmanager
+    async def connect() -> AsyncIterator[psycopg.AsyncConnection[Any]]:
+        async with await psycopg.AsyncConnection.connect(desk.url, autocommit=True) as conn:
+            yield conn
+
+    return onboard_commands.Context(desk.settings, connect, [desk.type])
+
+
+async def test_ten_dry_runs_during_a_hang_start_one_thread(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(secret_ahead, "read_seconds", 0.05)
+    desk.secret("wiki_token", VALUE)
+    await desk.ready("wiki", ONE)
+    held = Held().reads(monkeypatch, "read_secret_file")
+    given = context(desk)
+    try:
+        for _ in range(10):
+            found = await onboard_commands.dry_run(given, "wiki", 1, 10)
+            assert found.passed is False
+        assert len(held.threads) == 1
+        assert held.threads[0].is_alive()
+    finally:
+        held.release()
+
+
+@pytest.mark.parametrize("edits", [1, 2])
+async def test_an_edit_while_the_credential_is_read(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, edits: int
+) -> None:
+    """The new address with the new credential after one edit; after two in a row a refusal, and no
+    call of the connector."""
+    desk.secret("wiki_token", VALUE)
+    await desk.ready("wiki", {**ONE, "url": "https://a.invalid"})
+    held = Held().reads(monkeypatch, "read_secret_file")
+    task = asyncio.create_task(onboard_commands.dry_run(context(desk), "wiki", 1, 10))
+    try:
+        for number in range(edits):
+            await held.arrived()
+            held.reached.clear()
+            url = f"https://b{number}.invalid"
+            await desk.ok("update", "wiki", desk.file("wiki", {**ONE, "url": url}))
+            digest = await desk.digest()
+            await desk.ok("bind", "wiki", "--digest", digest, "--secret", "wiki_token")
+            desk.secret("wiki_token", f"{VALUE}-{number}")
+            held.release_one()
+    finally:
+        held.release()
+    if edits == 2:
+        with pytest.raises(Refused) as info:
+            await task
+        assert info.value.code == "changed"
+        assert "wiki" not in str(info.value)
+        assert desk.connector.sources == []
+    else:
+        assert (await task).passed is True
+        assert [source.config["url"] for source in desk.connector.sources] == ["https://b0.invalid"]
+        assert desk.connector.read == [f"{VALUE}-0"]

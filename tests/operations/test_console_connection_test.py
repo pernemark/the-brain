@@ -10,8 +10,10 @@ from typing import Any
 
 import pytest
 
+from brain.core import secret_ahead
 from brain.core.connector_api import ConnectorError, FetchRefused, Source
 from brain.operations import console_dry_run, console_reads, dry_run
+from tests.core.secret_hang_support import Held, loop_gaps
 from tests.operations.console_support import BlockedListing
 from tests.operations.console_write_support import VALUE, Bench, seen, until
 from tests.operations.support import UNAVAILABLE_BODY, fetch
@@ -215,6 +217,56 @@ async def test_a_directory_that_cannot_be_read_stops_the_test_before_the_connect
     finally:
         if blocked is not None:
             blocked.release()
+
+
+PLACES = {
+    "console:token": "read_source_secret_file",
+    "operator_file": "read_secret_file",
+}
+
+
+@pytest.mark.parametrize("name", PLACES)
+async def test_a_credential_that_hangs_leaves_the_console_at_work(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """M12-66 criterion 2: the directory can be listed and the file does not answer. The real 5
+    seconds."""
+    (bench.settings.secrets_dir / "operator_file").write_text(VALUE)
+    source = await bench.store(await bench.add("wiki", CONFIG))
+    source = await bench.approve(await bench.edited(source, {"credential_ref": name}))
+    held = Held().reads(monkeypatch, PLACES[name])
+    started = time.monotonic()
+    try:
+        async with loop_gaps() as gaps:
+            asking = asyncio.create_task(bench.post(source, "test"))
+            await held.arrived()
+            assert (await fetch(bench.console.app, "/healthz", [])).status_code == 200
+            assert (await bench.detail(source))["id"] == source["id"]
+            assert bench.console.connections.active == 0
+            assert not asking.done()
+            report = (await asking)["report"]
+        assert time.monotonic() - started < 6.0
+        assert max(gaps) < 0.25
+        assert (report["failed_call"], report["failed_code"]) == ("discover", "secret-unavailable")
+    finally:
+        held.release()
+    assert (await bench.post(source, "test"))["report"]["passed"] is True
+
+
+async def test_ten_tests_during_a_hang_start_one_thread(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(secret_ahead, "read_seconds", 0.05)
+    source = await bench.ready("wiki", CONFIG)
+    held = Held().reads(monkeypatch, "read_source_secret_file")
+    try:
+        for _ in range(10):
+            report = (await bench.post(source, "test"))["report"]
+            assert report["failed_code"] == "secret-unavailable"
+        assert len(held.threads) == 1
+        assert held.threads[0].is_alive()
+    finally:
+        held.release()
 
 
 async def test_a_test_of_a_removed_source_reads_no_directory(
