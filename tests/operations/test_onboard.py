@@ -399,25 +399,35 @@ async def test_the_functions_take_an_id_and_join_the_callers_transaction(desk: D
             await onboard.add(conn, definition, settings, types)
         assert (taken.value.code, taken.value.field) == (NAME_TAKEN, "name")
         with pytest.raises(Refused) as early:
-            await onboard.enable(conn, source_id, settings)
+            await onboard.enable(conn, source_id, settings, person=True)
         assert (early.value.code, early.value.source_id) == (NOT_READY, source_id)
         assert (
             await onboard.bind(
-                conn, source_id, ["wiki_token"], expected_digest=digest, settings=settings
+                conn,
+                source_id,
+                ["wiki_token"],
+                expected_digest=digest,
+                settings=settings,
+                person=True,
             )
             == 1
         )
-        assert (await onboard.enable(conn, source_id, settings)).row.enabled
+        assert (await onboard.enable(conn, source_id, settings, person=True)).row.enabled
         changed = Definition("wiki", desk.type, {**ONE, "a": 1})
         assert (
-            await onboard.update(conn, source_id, changed, settings, types)
+            await onboard.update(conn, source_id, changed, settings, types, person=True)
         ).plan.state == "outdated"
         assert (await onboard.show(conn, source_id, settings)).row.enabled
         assert await onboard.unbind(conn, source_id)
         with pytest.raises(Refused) as bad:
             await onboard.update(
-                conn, source_id, Definition("wiki", desk.type, {"password": "x"}), settings, types
+                conn,
+                source_id,
+                Definition("wiki", desk.type, {"password": "x"}),
+                settings,
+                types,
+                person=True,
             )
         assert (bad.value.code, bad.value.field) == (INVALID, "config")
         with pytest.raises(Refused):
-            await onboard.enable(conn, uuid4(), settings)
+            await onboard.enable(conn, uuid4(), settings, person=True)

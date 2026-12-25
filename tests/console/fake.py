@@ -99,6 +99,7 @@ class Row:
     approved: tuple[str, frozenset[str]] | None = None
     runs: list[dict[str, Any]] = field(default_factory=list)
     credentials_left: bool = False
+    unconfirmed: bool = False
     shown: dict[str, Any] = field(default_factory=dict)  # replaces keys of every answer
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
@@ -158,6 +159,7 @@ class Row:
             "last_sync_success_at": success(syncs),
             "last_reconcile_success_at": success(reconciles),
             "settings_digest": self.digest,
+            "unconfirmed": self.unconfirmed,
         }
         return value | {key: each for key, each in self.shown.items() if key in value}
 

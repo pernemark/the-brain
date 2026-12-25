@@ -44,6 +44,7 @@
         ]
       },
       "settings_digest": "fb3ac12d98fb56cd7477318b2e1462e9c3ba60843c2adb0074ad04f68b91513f",
+      "unconfirmed": false,
       "references": [
         {
           "name": "console:token",

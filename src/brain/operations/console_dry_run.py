@@ -7,6 +7,9 @@
 - Only the settings the operator saw are tested: the dry run compares the digest with the very row
   that it builds the connector from (``docs/work/M13-26.md`` decision 3). The listing above comes
   before that, so its refusal can come ahead of ``changed``.
+- A person who tests settings that nobody has confirmed confirms them: the mark goes in a
+  transaction of its own, for the digest that the person sent, before the dry run loads the row
+  and builds a connector (``docs/work/M13-28.md`` decision 1).
 - One test at a time in the process; another one meanwhile is the fixed 503 at once.
 - The request waits :data:`wait_seconds` in all. A test that has not ended by then is cancelled
   and keeps the place until it has ended.
@@ -22,7 +25,7 @@ from typing import Any
 from brain.config import Settings
 from brain.core.catalog.source_overview import REMOVED as IS_REMOVED
 from brain.operations import operator_access
-from brain.operations.console_actions import OK, Actions, Answer, Ask
+from brain.operations.console_actions import OK, Actions, Answer, Ask, Done
 from brain.operations.console_answer_calc import SourceFacts, shown_time
 from brain.operations.console_body_policy import ENTRY_OFF
 from brain.operations.console_credentials import UNREADABLE
@@ -31,6 +34,7 @@ from brain.operations.console_writes import entered
 from brain.operations.dry_run import dry_run
 from brain.operations.onboard_source import REMOVED, Refused
 from brain.operations.operator_read import OperatorReads
+from brain.operations.read_snapshot import Connection
 
 # Counted from the start of the request; the page waits 150. Read at call time, so a test can
 # shorten it.
@@ -71,6 +75,8 @@ class ConsoleTest(Actions):
         listed = self.directory.configured and entered(facts)
         if listed and not (await self.directory.read([ask.id])).readable:
             raise Refused(ENTRY_OFF, UNREADABLE)
+        if facts.overview.unconfirmed and ask.person:  # a source never gets the mark later
+            await self.write(ask, lambda conn: self._confirm(conn, ask))
         report = await dry_run(
             self.reads.connections,
             self.settings(),
@@ -78,6 +84,10 @@ class ConsoleTest(Actions):
             expected_digest=ask.body["expected_digest"],
         )
         return report.as_dict()
+
+    async def _confirm(self, conn: Connection, ask: Ask) -> Done:
+        await self.confirmed(conn, await self.unchanged(conn, ask), ask)
+        return Done(True, self.clock())
 
     def _ended(self, task: asyncio.Task[dict[str, Any]]) -> None:
         self._running = None

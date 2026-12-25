@@ -123,7 +123,8 @@ SOURCE: dict[str, Check] = {
     "last_reconcile": _or_null(obj),
     "last_sync_success_at": _or_null(time),
     "last_reconcile_success_at": _or_null(time),
-    "settings_digest": _or_null(filled),  # null: the stored settings cannot be read
+    "settings_digest": _or_null(filled),  # null: they cannot be read, or removed
+    "unconfirmed": flag,  # no person has confirmed the settings
 }
 DETAIL: dict[str, Check] = {
     **SOURCE,

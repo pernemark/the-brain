@@ -29,6 +29,7 @@ NAME_TAKEN: Final = "name_taken"
 OTHER_TYPE: Final = "other_type"
 REMOVED: Final = "removed"
 NOT_READY: Final = "not_ready"
+UNCONFIRMED: Final = "unconfirmed"  # only a command gives it: the console always sends the digest
 
 _SNAPSHOT: Final = b"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
 

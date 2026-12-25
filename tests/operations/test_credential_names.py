@@ -177,7 +177,7 @@ async def test_the_refusal_chains_nothing_that_holds_the_value(desk: Desk) -> No
             for name, act in (
                 ("new", onboard.check),
                 ("new", onboard.add),
-                ("wiki", lambda conn, *given: onboard.update(conn, "wiki", *given)),
+                ("wiki", lambda conn, *given: onboard.update(conn, "wiki", *given, person=True)),
             ):
                 wanted = Definition(name, desk.type, {"token_ref": token}, None, None)
                 with pytest.raises(Refused) as caught:

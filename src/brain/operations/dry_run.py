@@ -37,6 +37,7 @@ from brain.operations.dry_run_calc import (
     call_code,
     item_code,
 )
+from brain.operations.onboard_confirm import seen
 from brain.operations.onboard_source import INVALID, Ref, Refused, live, load
 
 DEFAULT_SAMPLE: Final = 5
@@ -131,16 +132,20 @@ async def dry_run(
     source and for a type this process has not registered. ``connect`` gives a connection that is
     in no transaction.
 
-    With ``expected_digest`` (the console), a row with other settings is :class:`Refused`
-    (``changed``) before a connector is built or a secret is read. What was compared is what is
-    used: the row is loaded once, and a later change does not reach this run."""
+    With ``expected_digest`` (the console's, with the schedules in it), a row with other settings
+    is :class:`Refused` (``changed``) before a connector is built or a secret is read. What was
+    compared is what is used: the row is loaded once, and a later change does not reach this run.
+    Without it, settings that no person has confirmed are refused (``unconfirmed``)."""
     if not 0 < timeout_seconds <= MAX_TIMEOUT_SECONDS or not 1 <= sample <= MAX_SAMPLE:
         raise ValueError("the sample or the time-out of a dry run is out of range")
     async with connect() as conn:
         loaded = await load(conn, ref)
     row = live(loaded.row)
     if expected_digest is not None and expected_digest != source_digest(row):
-        raise Refused(CHANGED, CHANGED, source_id=row.id)
+        text = "the settings were changed since they were read"
+        raise Refused(CHANGED, text, source_id=row.id)
+    if expected_digest is None:
+        seen(row, None)
     if row.connector_type not in registered_types():
         raise Refused(
             INVALID,

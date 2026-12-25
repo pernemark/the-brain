@@ -19,6 +19,9 @@ read and what is written:
 
 All of it needs READ COMMITTED, the default: what is read after a lock is then the newest state.
 
+**A person confirms** (``brain.operations.onboard_confirm``). :func:`update`, :func:`bind` and
+:func:`enable` are told whether a person acts, without a default, so that no caller forgets it.
+
 **Enabling is gated.** A source is enabled only while every secret its configuration references is
 effective, by the engine's own rule. A platform secret never is.
 """
@@ -39,6 +42,7 @@ from brain.operations import onboard_calc
 from brain.operations.credential_name_policy import credential_refusal
 from brain.operations.onboard_calc import CURRENT, Plan, Reference
 from brain.operations.onboard_checks import validate
+from brain.operations.onboard_confirm import confirmed, seen
 from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import (
     INVALID,
@@ -162,10 +166,17 @@ async def add(
 
 
 async def update(
-    conn: Conn, ref: Ref, definition: Definition, settings: Settings, types: Collection[str]
+    conn: Conn,
+    ref: Ref,
+    definition: Definition,
+    settings: Settings,
+    types: Collection[str],
+    *,
+    person: bool,
 ) -> Shown:
     """Replace the configuration and the schedules of a source of the same name and type. A source
-    that is enabled stays enabled; a changed configuration voids its binding."""
+    that is enabled stays enabled; a changed configuration voids its binding. A person confirms the
+    settings that this writes."""
     warnings = validate(definition, settings, types)
     async with conn.transaction():
         row = await locked(conn, ref)
@@ -173,7 +184,9 @@ async def update(
             raise Refused(
                 INVALID, "`name` is not the name of this source", field="name", source_id=row.id
             )
-        shown = await _shown(conn, await _write(conn, definition, row), settings, warnings)
+        stored = await _write(conn, definition, row)
+        stored = await confirmed(conn, stored, person=person)
+        shown = await _shown(conn, stored, settings, warnings)
     _audit("source updated", shown.row)
     return shown
 
@@ -185,7 +198,13 @@ async def show(conn: Conn, ref: Ref, settings: Settings) -> Shown:
 
 
 async def bind(
-    conn: Conn, ref: Ref, names: Sequence[str], *, expected_digest: str, settings: Settings
+    conn: Conn,
+    ref: Ref,
+    names: Sequence[str],
+    *,
+    expected_digest: str,
+    settings: Settings,
+    person: bool,
 ) -> int:
     """Bind exactly ``names`` for the configuration with the digest the operator reviewed; the
     number of names. Refused here for a platform secret, with its own text; the catalog refuses it
@@ -197,9 +216,11 @@ async def bind(
         if text is not None:
             raise Refused(INVALID, text, source_id=row.id)
     with catalog_refusals(row.id):
-        bound = await secret_bindings.bind(
-            conn, row.id, names, expected_config_digest=expected_digest, settings_named=named
-        )
+        async with conn.transaction():  # it takes the row lock and compares the digest under it
+            bound = await secret_bindings.bind(
+                conn, row.id, names, expected_config_digest=expected_digest, settings_named=named
+            )
+            await confirmed(conn, row, person=person)
     _audit("source bound", row, bound=len(bound.names))
     return len(bound.names)
 
@@ -214,10 +235,14 @@ async def unbind(conn: Conn, ref: Ref) -> bool:
     return existed
 
 
-async def enable(conn: Conn, ref: Ref, settings: Settings) -> Shown:
-    """Enable the source, only while its binding is current and covers every reference."""
+async def enable(
+    conn: Conn, ref: Ref, settings: Settings, *, person: bool, expected_digest: str | None = None
+) -> Shown:
+    """Enable the source, only while its binding is current and covers every reference.
+    ``expected_digest`` is that of ``show``, required while the settings are not confirmed."""
     async with conn.transaction():
         row = await locked(conn, ref)
+        seen(row, expected_digest)
         shown = await _shown(conn, row, settings)
         if shown.plan.state != CURRENT:
             raise Refused(
@@ -235,6 +260,7 @@ async def enable(conn: Conn, ref: Ref, settings: Settings) -> Shown:
                 reconcile_schedule=row.reconcile_schedule,
                 enabled=True,
             )
+        stored = await confirmed(conn, stored, person=person)
     _audit("source enabled", stored)
     return Shown(stored, shown.plan)
 

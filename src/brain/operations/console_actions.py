@@ -8,6 +8,10 @@ the requests themselves are in ``console_writes``, ``console_sync``, ``console_c
 An operation gives an :data:`Answer` or raises ``onboard_source.Refused``. The route turns that
 into the answer and logs it, once.
 
+**A person's act** (``docs/work/M13-28.md`` decision 1) takes away the mark of settings that nobody
+has confirmed: :meth:`Actions.confirmed`, only after the digest was compared, under that row lock
+and in that transaction. ``Ask.person`` has no default, so whoever builds one has to say it.
+
 **Records.** ``console write`` after the commit of a write; ``console write not stored`` when a
 transaction ended without a commit although onboarding had already written its own audit record.
 They hold the action, the source id and a class name, never a name, a setting or a digest.
@@ -23,6 +27,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from brain.config import Settings
+from brain.core.catalog import source_confirmation
 from brain.core.catalog.sources import Source
 from brain.operations.console_answer_calc import SourceFacts, detail_answer
 from brain.operations.console_body_policy import CHANGED
@@ -50,8 +55,11 @@ class Ask:
         body: dict[str, Any],
         budget: Budget,
         started: float,
+        *,
+        person: bool,
     ) -> None:
         self.operator = operator
+        self.person = person  # a person acts, on settings that this person was shown
         self.action = action
         self.source_id = source_id
         self.field = field
@@ -126,6 +134,13 @@ class Actions:
         if ask.body["expected_digest"] != source_digest(row):
             raise Refused(CHANGED, CHANGED)
         return row
+
+    @staticmethod
+    async def confirmed(conn: Connection, row: Source, ask: Ask) -> None:
+        """``row`` came from :meth:`unchanged` in this transaction: when a person asks, this person
+        has seen its settings."""
+        if ask.person:
+            await source_confirmation.confirm(conn, row.id)
 
     async def done(self, conn: Connection, source_id: UUID, *, changed: bool = True) -> Done:
         """The facts of the answer, as this transaction leaves them."""

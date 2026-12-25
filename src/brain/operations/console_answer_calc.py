@@ -147,6 +147,7 @@ def source_json(
         "last_sync_success_at": _time(source.last_sync_success_at),
         "last_reconcile_success_at": _time(source.last_reconcile_success_at),
         "settings_digest": digest,
+        "unconfirmed": source.unconfirmed,
     }
 
 

@@ -55,11 +55,11 @@ async def by_the_command(bench: Bench, source: dict[str, Any], url: str = B["url
     source_id = UUID(source["id"])
     config = {"token_ref": own(source_id), "url": url}
     given = Definition(source["name"], bench.type, config, None, None)
-    await onboard.update(bench.conn, source_id, given, bench.settings, [bench.type])
+    await onboard.update(bench.conn, source_id, given, bench.settings, [bench.type], person=True)
     digest = config_digest(bench.type, config)
     names = [own(source_id)]
     await onboard.bind(
-        bench.conn, source_id, names, expected_digest=digest, settings=bench.settings
+        bench.conn, source_id, names, expected_digest=digest, settings=bench.settings, person=True
     )
 
 

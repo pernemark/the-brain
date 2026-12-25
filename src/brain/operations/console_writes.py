@@ -112,7 +112,9 @@ class ConsoleWrites(Actions):
             ask.audited, ask.source_id = True, row.id
             if entry:
                 full = replace(wanted, config=stored_settings(wanted.config, row.id))
-                await onboard.update(conn, row.id, full, settings, self.connector_types)
+                await onboard.update(
+                    conn, row.id, full, settings, self.connector_types, person=ask.person
+                )
             return await self.done(conn, row.id)
 
         done = await self.write(ask, action)
@@ -133,7 +135,9 @@ class ConsoleWrites(Actions):
             )
             check_shape(given)
             full = replace(given, config=stored_settings(given.config, row.id))
-            await onboard.update(conn, row.id, full, self.settings(), self.connector_types)
+            await onboard.update(
+                conn, row.id, full, self.settings(), self.connector_types, person=ask.person
+            )
             ask.audited = True
             return await self.done(conn, row.id)
 
@@ -152,7 +156,12 @@ class ConsoleWrites(Actions):
             pinned = config_digest(row.connector_type, row.config)
             try:
                 await onboard.bind(
-                    conn, row.id, names, expected_digest=pinned, settings=self.settings()
+                    conn,
+                    row.id,
+                    names,
+                    expected_digest=pinned,
+                    settings=self.settings(),
+                    person=ask.person,
                 )
             except Refused as error:  # about the names: nothing else is left to refuse
                 raise Refused(error.code, str(error), field=REFERENCES) from None
@@ -185,11 +194,15 @@ class ConsoleWrites(Actions):
         async def action(conn: Connection) -> Done:
             row = await self.unchanged(conn, ask)
             if row.enabled:
+                await self.confirmed(conn, row, ask)
                 return await self.done(conn, row.id, changed=False)
             state = await self._credentials(conn, row, directory)
             if state not in (READY, NOT_NEEDED):
                 raise Refused(NOT_READY, _NOT_READY_TEXTS.get(state, _OUTDATED_TEXT))
-            await onboard.enable(conn, row.id, self.settings())
+            pinned = config_digest(row.connector_type, row.config)
+            await onboard.enable(
+                conn, row.id, self.settings(), person=ask.person, expected_digest=pinned
+            )
             ask.audited = True
             return await self.done(conn, row.id)
 

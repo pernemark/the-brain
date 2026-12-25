@@ -66,6 +66,7 @@ async def seed(conn: AConn, changes: dict[str, Any]) -> list[dict[str, Any]]:
                 "next_sync_at": None,
                 "next_reconcile_at": None,
                 "credential_state": credential,
+                "unconfirmed": False,
                 **NO_RUNS,
                 **more,
             }

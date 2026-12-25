@@ -38,6 +38,7 @@
         "mount_ref": "share_mount"
       },
       "settings_digest": "ad3dc2eaaf95ad8ef2b8552018849bc0f878a3874e688f3b64c52fba03f02fa3",
+      "unconfirmed": false,
       "references": [
         {
           "name": "share_mount",

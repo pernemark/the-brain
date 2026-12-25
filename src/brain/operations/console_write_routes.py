@@ -158,7 +158,9 @@ class ConsoleWriteRoutes:
         )
         started = asyncio.get_running_loop().time()
         action, budget = target.action, self.reads.budget()
-        ask = Ask(operator, action, target.source_id, target.field, {}, budget, started)
+        ask = Ask(
+            operator, action, target.source_id, target.field, {}, budget, started, person=True
+        )
         failed: HTTPException | None = None
         status: int
         content: dict[str, Any]
