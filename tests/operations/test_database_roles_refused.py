@@ -40,6 +40,36 @@ def _writes(*tables: str, but: str = "") -> list[str]:
     return found
 
 
+CARRYING_OUT = [
+    # Of an identity they read the name and whether it is enabled, and nothing else (M13-21).
+    "SELECT * FROM service_identities",
+    "SELECT i FROM service_identities i",
+    "SELECT description FROM service_identities",
+    "SELECT created_at FROM service_identities",
+    "SELECT name FROM service_identities FOR SHARE",
+    "UPDATE service_identities SET name = name",
+    "UPDATE service_identities SET description = ''",
+    "UPDATE service_identities SET enabled = true",
+    "UPDATE service_identities SET created_at = now()",
+    "SELECT 1 FROM service_identity_principals",
+    "SELECT 1 FROM service_identity_sources",
+    # Of a request they change how far it is, never what it says or who confirmed it.
+    "INSERT INTO operator_requests DEFAULT VALUES",
+    "DELETE FROM operator_requests",
+    "TRUNCATE operator_requests",
+    "UPDATE operator_requests SET decided_by = 'operator'",
+    "UPDATE operator_requests SET decided_at = now()",
+    "UPDATE operator_requests SET needs_person = false",
+    "UPDATE operator_requests SET performer = 'worker'",
+    "UPDATE operator_requests SET channel = 'console'",
+    "UPDATE operator_requests SET source_id = NULL",
+    "UPDATE operator_requests SET settings_digest = NULL",
+    "UPDATE operator_requests SET asked_by = 'operator'",
+    "UPDATE operator_requests SET steps = '[]'",
+    "UPDATE operator_requests SET expires_at = now()",
+]
+"""What is refused to the two roles that carry requests out (M13-21, M13-22)."""
+
 BOUNDS: dict[Role, list[str]] = {
     Role.API: [
         *_writes(*WRITTEN),
@@ -90,32 +120,7 @@ BOUNDS: dict[Role, list[str]] = {
         "UPDATE collections SET retired_at = NULL",
         "DELETE FROM assets",
         "DELETE FROM permission_evidence",
-        # Of an identity it reads the name and whether it is enabled, and nothing else (M13-21).
-        "SELECT * FROM service_identities",
-        "SELECT i FROM service_identities i",
-        "SELECT description FROM service_identities",
-        "SELECT created_at FROM service_identities",
-        "SELECT name FROM service_identities FOR SHARE",
-        "UPDATE service_identities SET name = name",
-        "UPDATE service_identities SET description = ''",
-        "UPDATE service_identities SET enabled = true",
-        "UPDATE service_identities SET created_at = now()",
-        "SELECT 1 FROM service_identity_principals",
-        "SELECT 1 FROM service_identity_sources",
-        # Of a request it changes how far it is, never what it says or who confirmed it.
-        "INSERT INTO operator_requests DEFAULT VALUES",
-        "DELETE FROM operator_requests",
-        "TRUNCATE operator_requests",
-        "UPDATE operator_requests SET decided_by = 'operator'",
-        "UPDATE operator_requests SET decided_at = now()",
-        "UPDATE operator_requests SET needs_person = false",
-        "UPDATE operator_requests SET performer = 'worker'",
-        "UPDATE operator_requests SET channel = 'console'",
-        "UPDATE operator_requests SET source_id = NULL",
-        "UPDATE operator_requests SET settings_digest = NULL",
-        "UPDATE operator_requests SET asked_by = 'operator'",
-        "UPDATE operator_requests SET steps = '[]'",
-        "UPDATE operator_requests SET expires_at = now()",
+        *CARRYING_OUT,
     ],
     Role.OPERATOR: [
         *_writes("assets", "permission_evidence", "content_objects", "purge_record", "sync_runs"),
@@ -147,7 +152,7 @@ BOUNDS: dict[Role, list[str]] = {
         "UPDATE assets SET source_id = source_id",
         "DELETE FROM sources",
         "SELECT 1 FROM source_secret_bindings",
-        "SELECT 1 FROM service_identities",
+        *CARRYING_OUT,
     ],
 }
 

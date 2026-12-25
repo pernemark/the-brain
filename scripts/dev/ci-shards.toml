@@ -35,7 +35,7 @@
 # M13-19: the tests of the console's page were 339 s in eight runs from 51781038851 to 51794353009,
 # and those of the requests came to them. So the core's Git tests (73 s) went from `pgfree` to
 # `extr` (318 s in the same runs), and two files of the page (115 s of the 563 s that `pgfree` took in
-# run 51806696498) to `page` and `rest`: M13-30 brings more.
+# run 51806696498) to `page` and `conn`: M13-30 brings more.
 #
 # Shards without services (M12-83). A shard with `job = "<name>"` runs in the job `tests-<name>`,
 # which has no service containers and no stand-ins and sets no BRAIN_TEST_* variable; the job's
@@ -172,6 +172,7 @@ paths = [
   "tests/connectors/files",
   "tests/connectors/jira",
   "tests/connectors/web",
+  "tests/console/test_review_dialog.py",  # from `pgfree`, which had no room (M13-19)
 ]
 ignore = [
   # Three SMB files that `office` runs (M12-43).
@@ -287,6 +288,9 @@ ignore = [
 slug = "core"
 paths = [
   "tests/core",
+  # Two files of the request runner (M13-22): `oper`, where they would land, had no room.
+  "tests/operations/test_request_runner.py",
+  "tests/operations/test_runner_bucket.py",
 ]
 ignore = [
   "tests/core/test_git_api.py",
@@ -402,6 +406,10 @@ ignore = [
   "tests/operations/test_leaving_clients.py",
   "tests/operations/test_console_write_access.py",
   "tests/operations/test_gaps_cli.py",
+  # Three files of the request runner that `core` and `rest` run (M13-22).
+  "tests/operations/test_request_runner.py",
+  "tests/operations/test_runner_bucket.py",
+  "tests/operations/test_runner_purge.py",
 ]
 
 # The purge of operations and of the core's content, the bucket check and a file of `conn`: a
@@ -437,7 +445,7 @@ paths = [
   "tests/test_audit_allowlist.py",
   "tests/test_package.py",
   "tests/search/test_combined_usable.py",
-  "tests/console/test_review_dialog.py",  # from `pgfree`, which had no room (M13-19)
+  "tests/operations/test_runner_purge.py",  # from `oper` (M13-22), which had no room
 ]
 ignore = [
   "tests/api/leak",
@@ -521,7 +529,7 @@ paths = [
   "tests/console",  # from `page`
 ]
 ignore = [
-  "tests/console/test_review_dialog.py",  # `rest` runs it (M13-19)
+  "tests/console/test_review_dialog.py",  # `conn` runs it (M13-19)
   "tests/console/test_review_words.py",  # `page` runs it (M13-19)
 ]
 

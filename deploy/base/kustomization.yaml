@@ -16,6 +16,7 @@ resources:
   - tika.yaml
   - jobs.yaml
   - schedules.yaml
+  - request-runner.yaml
 configMapGenerator:
   - name: shared-directory
     files:

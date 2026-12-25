@@ -20,7 +20,7 @@ import psycopg
 import pytest
 
 from brain.config import Settings
-from brain.core import db, jobs
+from brain.core import db, jobs, operator_request_process
 from brain.core.catalog import sources
 from brain.core.engine_env import Env
 from brain.core.job_registry import JobHandler
@@ -361,7 +361,8 @@ async def test_a_secrets_volume_that_hangs_holds_no_sync(
     name = f"we{uuid4().hex[:8]}"
     connector = connector_of(name)
     if what == "the loop":
-        monkeypatch.setattr(request_steps, "connection_kwargs", hanging(db.connection_kwargs))
+        read = hanging(db.connection_kwargs)
+        monkeypatch.setattr(operator_request_process, "connection_kwargs", read)
     else:
         monkeypatch.setattr(rebuild_index, "OpenSearchClient", hanging(OpenSearchClient))
     number = await site.ask(REBUILD)

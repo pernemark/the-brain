@@ -1711,6 +1711,8 @@ OPERATOR_REQUESTS_MODULES = (
     # M13-21: the loop that carries them out, and its pure part.
     "brain.core.operator_request_loop",
     "brain.core.operator_request_steps_policy",
+    # M13-22: what the worker and the request runner have around the loop.
+    "brain.core.operator_request_process",
 )
 OPERATOR_REQUESTS_USERS = (
     *OPERATOR_REQUESTS_MODULES,
@@ -5560,6 +5562,7 @@ OPERATOR_REQUESTS_BAD = {
         ("operator_request_row", "change", "moved"),
         ("operator_request_loop", "RequestLoop", "Connect"),
         ("operator_request_steps_policy", "refusal_of", "Steps"),
+        ("operator_request_process", "run", "Own"),
     )
     for form, source in SOURCE_SECRETS_BAD.items()
 }

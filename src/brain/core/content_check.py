@@ -235,16 +235,19 @@ def parser() -> argparse.ArgumentParser:
     return made
 
 
-async def execute(settings: Settings, arguments: argparse.Namespace) -> Report:
+async def execute(
+    settings: Settings, *, dry_run: bool, allow_missing: bool, allow_unknown: bool
+) -> Report:
+    """One run. The caller says each of the three: no default lifts a limit."""
     store = S3ContentStore(settings, _no_connection)
     made = await psycopg.AsyncConnection.connect(**connection_kwargs(settings), autocommit=True)
     async with made as conn:
         return await check(
             conn,
             store,
-            dry_run=arguments.dry_run,
-            allow_missing=arguments.allow_missing,
-            allow_unknown=arguments.allow_unknown,
+            dry_run=dry_run,
+            allow_missing=allow_missing,
+            allow_unknown=allow_unknown,
         )
 
 
@@ -260,6 +263,7 @@ def _shown(report: Report, *, as_json: bool) -> str:
 
 def _run(arguments: argparse.Namespace) -> tuple[int, str]:
     """The exit code and what goes to stdout."""
+    options = {name: value for name, value in vars(arguments).items() if name != "json"}
     try:
         settings = Settings()
     except ValidationError:
@@ -267,7 +271,7 @@ def _run(arguments: argparse.Namespace) -> tuple[int, str]:
         return USAGE, ""
     core_log.configure(settings)
     try:
-        report = asyncio.run(execute(settings, arguments))
+        report = asyncio.run(execute(settings, **options))
     except MissingSecret as error:
         print(f"content_check: {error}", file=sys.stderr)  # names the file only
         return USAGE, ""
