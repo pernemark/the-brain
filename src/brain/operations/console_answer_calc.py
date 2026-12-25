@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 from uuid import UUID
 
-from brain.core.catalog.source_overview import ON, REMOVED, Run, SourceOverview
+from brain.core.catalog.source_overview import ON, REMOVED, Run, SourceOverview, SourceState
 from brain.core.cron_calc import InvalidCron, next_after
 from brain.core.secret_binding_policy import OUTDATED
 from brain.core.source_secret_names_policy import field_of, is_foreign
@@ -203,3 +203,10 @@ def detail_answer(facts: SourceFacts, now: datetime, directory: Directory) -> di
         "credential_entry": directory.readable,
         "source": detail,
     }
+
+
+def stopped_answer(now: datetime, source: SourceState) -> dict[str, Any]:
+    """What a client is told when it has switched a source off (``docs/work/M13-17.md``, amendment
+    8): nothing that comes from the settings."""
+    found = {"id": str(source.id), "name": source.name, "state": source.state}
+    return {"now": shown_time(now), "source": found}

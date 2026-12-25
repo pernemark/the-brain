@@ -111,9 +111,9 @@ def _never(exception: int) -> Line:
 
 _NO_ACTION: Final = Line(no_action=True)
 _SOURCE_FILE: Final = ("name", "connector_type", "settings", "schedule", "reconcile_schedule")
-_EDIT: Final = Line(
-    (Use("edit_source", (), "M13-17"), Use("edit_source", (), "M13-25", by_request=True))
-)
+_EDIT: Final = Line((Use("edit_source"), Use("edit_source", (), "M13-25", by_request=True)))
+"""At once while no person has confirmed the settings, and for the schedules alone. With M13-25 the
+other edits get the kind ``person``."""
 _SET_UP: Final = Use("set_up_source", ("steps",), "M13-18", by_request=True)
 _TEST: Final = (Use("test_source", (), "M13-29", by_request=True), _SET_UP)
 _STEP: Final = Line((_SET_UP,))
@@ -134,20 +134,21 @@ _ROUTES: Final[Mapping[str, Line]] = {
     ROUTE + "GET /api/operator": _by("get_operator"),
     ROUTE + "GET /api/database-roles": _by("check_database_roles"),
     ROUTE + "GET /api/stalls": _by("list_stalls"),
-    ROUTE + "POST /api/sources": _planned("M13-17", "add_source"),
+    ROUTE + "POST /api/sources": _by("add_source"),
     ROUTE + "GET /": _NO_ACTION,
     ROUTE + "GET /static/{name:operator_rest}": _NO_ACTION,
     ROUTE + "GET /healthz": _NO_ACTION,
     ROUTE + "POST /mcp": _NO_ACTION,
-    ACTION + "add": _planned("M13-17", "add_source"),
-    ACTION + "check": _planned("M13-17", "check_source"),
+    ACTION + "add": _by("add_source"),
+    ACTION + "check": _by("check_source"),
     ACTION + "edit": _EDIT,
     ACTION + "credential": _STEP,
     ACTION + "approve": _STEP,
     ACTION + "test": Line(_TEST),
     ACTION + "enable": _STEP,
-    ACTION + "disable": _planned("M13-17", "disable_source"),
-    ACTION + "sync": _planned("M13-17", "sync_source"),
+    ACTION + "unapprove": _by("unapprove_source", "source"),
+    ACTION + "disable": _by("disable_source", "source"),
+    ACTION + "sync": _by("sync_source", "source"),
     ACTION + "remove": Line((Use("remove_source", (), "M13-25", by_request=True),)),
     READ_API + "GET /healthz": _NO_ACTION,
     READ_API + "GET /readyz": _NO_ACTION,
@@ -163,21 +164,21 @@ READING: Final[Mapping[str, str]] = MappingProxyType(
 """The routes that the reading MCP server (``brain.mcp``) has a tool for: content, for callers."""
 
 _COMMANDS: Final[Mapping[str, Line]] = {
-    "brain.worker.onboard check": _planned("M13-17", "check_source"),
-    "brain.worker.onboard check FILE": _planned("M13-17", "check_source", *_SOURCE_FILE),
-    "brain.worker.onboard add": _planned("M13-17", "add_source"),
-    "brain.worker.onboard add FILE": _planned("M13-17", "add_source", *_SOURCE_FILE),
+    "brain.worker.onboard check": _by("check_source"),
+    "brain.worker.onboard check FILE": _by("check_source", *_SOURCE_FILE),
+    "brain.worker.onboard add": _by("add_source"),
+    "brain.worker.onboard add FILE": _by("add_source", *_SOURCE_FILE),
     "brain.worker.onboard update": _EDIT,
-    "brain.worker.onboard update NAME": _planned("M13-17", "edit_source", "source"),
-    "brain.worker.onboard update FILE": _planned("M13-17", "edit_source", *_SOURCE_FILE[2:]),
+    "brain.worker.onboard update NAME": _by("edit_source", "source"),
+    "brain.worker.onboard update FILE": _by("edit_source", *_SOURCE_FILE[2:]),
     "brain.worker.onboard show": _by("get_source"),
     "brain.worker.onboard show NAME": _by("get_source", "source"),
     "brain.worker.onboard bind": _STEP,
     "brain.worker.onboard bind NAME": _planned("M13-18", "set_up_source", "source"),
     "brain.worker.onboard bind --digest": _planned("M13-18", "set_up_source", "expected_digest"),
     "brain.worker.onboard bind --secret": _STEP,
-    "brain.worker.onboard unbind": _planned("M13-17", "unapprove_source"),
-    "brain.worker.onboard unbind NAME": _planned("M13-17", "unapprove_source", "source"),
+    "brain.worker.onboard unbind": _by("unapprove_source"),
+    "brain.worker.onboard unbind NAME": _by("unapprove_source", "source"),
     "brain.worker.onboard dry-run": Line(_TEST),
     "brain.worker.onboard dry-run NAME": _planned("M13-29", "test_source", "source"),
     "brain.worker.onboard dry-run --digest": _planned("M13-18", "set_up_source", "expected_digest"),

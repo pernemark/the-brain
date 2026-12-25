@@ -33,7 +33,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Protocol
+from typing import Final, Protocol
 
 from psycopg.pq import TransactionStatus
 
@@ -49,6 +49,9 @@ from brain.operations.write_transaction import write_transaction
 _NO_WORD = frozenset({TransactionStatus.ACTIVE, TransactionStatus.UNKNOWN})
 """A connection that was closed, or whose statement has not ended: the server may work on it."""
 
+STOPS: Final = "mcp, switching off"
+"""The key in :attr:`OperatorReads.lost` of what ``disable_source`` lost, beside the doors."""
+
 ConnectionFactory = Callable[[], AbstractAsyncContextManager[Connection]]
 
 
@@ -60,13 +63,21 @@ class _Transaction(Protocol):
 
 @dataclass(frozen=True, repr=False)
 class Operator:
-    """A caller that passed phase one. Made by :meth:`OperatorReads.authenticate` only."""
+    """A caller that passed phase one. Made by :meth:`OperatorReads.authenticate` only. ``stops``:
+    it asks for the emergency stop."""
 
     name: str
     door: str
+    stops: bool = False
 
     def __repr__(self) -> str:
         return "<Operator>"
+
+    @property
+    def counted(self) -> str:
+        """Where a statement counts that this request leaves in the server: one of another tool
+        never holds back ``disable_source``, nor one of that tool another (M13-17)."""
+        return STOPS if self.stops and self.door == operator_access.MCP else self.door
 
 
 class Budget:
@@ -115,8 +126,10 @@ class OperatorReads:
         self.connections = connections
         self.timeout = settings.operator_timeout_seconds
         self.tasks = OwnTasks()
-        self.lost = MappingProxyType({door: LostStatements() for door in self.authenticators})
-        """What requests through each door may have left in the server."""
+        self.lost = MappingProxyType(
+            {each: LostStatements() for each in (*self.authenticators, STOPS)}
+        )
+        """What requests may have left in the server, by :attr:`Operator.counted`."""
 
     def __repr__(self) -> str:
         return "<OperatorReads>"
@@ -196,7 +209,7 @@ class OperatorReads:
                         return await action(conn)
                 finally:
                     if conn.info.transaction_status in _NO_WORD:
-                        self.lost[operator.door].add(bound)
+                        self.lost[operator.counted].add(bound)
 
         try:
             return await self.tasks.run(work)

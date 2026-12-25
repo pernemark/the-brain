@@ -84,12 +84,17 @@ async def upsert(
     schedule: str | None = None,
     reconcile_schedule: str | None = None,
     enabled: bool = True,
+    unconfirmed: bool = False,
 ) -> Source:
     """Create the source named ``name``, or update its settings; the connector type is fixed.
 
     Applying the same call again changes nothing but ``updated_at``. A different connector type for
     an existing name raises :class:`SourceConflict`, and the name of a removed source
     :class:`SourceRemoved` (with any connector type); both change nothing.
+
+    ``unconfirmed`` is for a new source that no person adds (``docs/work/M13-17.md`` decision 4).
+    A row that is there keeps its mark, whatever is given. With it a row whose settings a person has
+    confirmed is not written: :class:`SourceConflict`.
     """
     if not name.strip():
         raise InvalidInput("source name must not be blank")
@@ -103,19 +108,30 @@ async def upsert(
     async with conn.transaction():
         cursor = await conn.execute(
             f"INSERT INTO sources (name, connector_type, config, schedule, reconcile_schedule, "
-            f"enabled) VALUES (%s, %s, %s, %s, %s, %s) "
+            f"enabled, unconfirmed) VALUES (%s, %s, %s, %s, %s, %s, %s) "
             f"ON CONFLICT (name) DO UPDATE SET config = EXCLUDED.config, "
             f"schedule = EXCLUDED.schedule, reconcile_schedule = EXCLUDED.reconcile_schedule, "
             f"enabled = EXCLUDED.enabled, updated_at = now() "
             f"WHERE sources.connector_type = EXCLUDED.connector_type "
-            f"AND sources.removed_at IS NULL RETURNING {_COLUMNS}",
-            (name, connector_type, Jsonb(stored), schedule, reconcile_schedule, enabled),
+            f"AND sources.removed_at IS NULL "
+            f"AND (sources.unconfirmed OR NOT EXCLUDED.unconfirmed) RETURNING {_COLUMNS}",
+            (
+                name,
+                connector_type,
+                Jsonb(stored),
+                schedule,
+                reconcile_schedule,
+                enabled,
+                unconfirmed,
+            ),
         )
         row = await cursor.fetchone()
         if row is None:  # refused, and the row is locked until the end: which refusal it was
             held = await get_by_name(conn, name)
             if held is not None and held.removed_at is not None:
                 raise SourceRemoved("the source with this name was removed")
+            if held is not None and held.connector_type == connector_type:
+                raise SourceConflict("a person has confirmed the source with this name")
     if row is None:
         raise SourceConflict("a source with this name has another connector type")
     return _source(row)

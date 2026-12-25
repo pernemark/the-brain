@@ -176,12 +176,15 @@ ACTIONS = {
     rules.EDIT: ("PUT", "/{id}"),
     rules.CREDENTIAL: ("PUT", "/{id}/credentials/token"),
     rules.APPROVE: ("POST", "/{id}/approve"),
+    rules.UNAPPROVE: ("POST", "/{id}/unapprove"),
     rules.TEST: ("POST", "/{id}/test"),
     rules.ENABLE: ("POST", "/{id}/enable"),
     rules.DISABLE: ("POST", "/{id}/disable"),
     rules.SYNC: ("POST", "/{id}/sync"),
     rules.REMOVE: ("DELETE", "/{id}"),
 }
+CLOSED = {rules.CREDENTIAL, rules.APPROVE, rules.TEST, rules.ENABLE, rules.REMOVE}
+"""What only a person does (``docs/work/M13-17.md`` decision 1)."""
 
 
 async def test_through_this_door_only_what_a_tool_is_for(
@@ -225,8 +228,13 @@ async def test_through_this_door_only_what_a_tool_is_for(
         before, borrowed = await bench.everything(), server.connections.borrows
         files = bench.files()
         read.clear()
-        refused = [(method, LIST + path.format(id=ids[0])) for method, path in ACTIONS.values()]
-        refused += [(method, LIST + path.format(id=ids[1])) for method, path in ACTIONS.values()]
+        asked = {
+            name: [(method, LIST + path.format(id=each)) for each in ids]
+            for name, (method, path) in ACTIONS.items()
+        }
+        refused = [each for name in CLOSED for each in asked[name]]
+        opened = {each for name in ACTIONS.keys() - CLOSED for each in asked[name]}
+        assert len(opened) == 1 + 1 + 4 * 2  # two of them name no source
         paths = [str(getattr(route, "path", "")) for route in server.app.routes]
         assert "/mcp" in paths
         for path in {*paths, "/nope", f"{LIST}/{ids[0]}/nope", "/static/console.js", "/api"}:
@@ -236,7 +244,7 @@ async def test_through_this_door_only_what_a_tool_is_for(
                 allowed = method == "GET" and (
                     shown.startswith((LIST, "/metrics")) or shown in ROUTES.values()
                 )
-                if not allowed:
+                if not allowed and (method, shown) not in opened:
                     refused.append((method, shown))
         assert len(refused) > 60
         for method, path in refused:
@@ -246,6 +254,10 @@ async def test_through_this_door_only_what_a_tool_is_for(
         assert server.connections.borrows == borrowed
         assert await bench.everything() == before
         assert bench.files() == files
+        for method, path in sorted(opened):  # the control: these are let through, to the body
+            assert (await through(method, path, b"no JSON"))[0] == 422, (method, path)
+        assert set(read) == {f"{method} {path}" for method, path in opened}
+        assert await bench.everything() == before
 
 
 async def test_what_a_tool_only_asks_for_stays_closed_when_the_tool_is_there(
@@ -342,6 +354,8 @@ async def test_an_unknown_door_is_nobodys(db_url: str, aconn: AConn, door: str) 
             made = await request(server.app, "GET", LIST, (), sent, None, door=door)
             assert (made.status, made.body) == (401, UNAUTHORIZED_BODY)
             made = await request(server.app, "POST", LIST, (), sent, None, door=door)
+            assert (made.status, made.body) == (401, UNAUTHORIZED_BODY)
+            made = await request(server.app, "DELETE", f"{LIST}/x", (), sent, None, door=door)
             assert (made.status, made.body) == (403, FORBIDDEN_BODY)
 
 

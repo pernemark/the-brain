@@ -5,6 +5,7 @@ is counted. Synthetic data only."""
 from __future__ import annotations
 
 import gc
+import random
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -25,6 +26,7 @@ from tests.operations.reading_support import (
     parsed_now,
 )
 from tests.operations.support import run
+from tests.operations.test_scrape_cost import nodes
 from tests.operations.unconfirmed_support import insert
 
 pytestmark = pytest.mark.anyio
@@ -230,6 +232,22 @@ async def test_a_removed_source_is_named_and_none_of_its_settings_read(
     assert readings.marks == ["draft"]
 
 
+@pytest.mark.parametrize("person", [True, False], ids=["confirmed", "never confirmed"])
+async def test_a_removed_draft_used_nothing(bench: Bench, person: bool) -> None:
+    """Nobody ever approved or tested it (``docs/work/M13-17.md``, amendment 6). As long as it is
+    live it is named."""
+    other = await insert(bench.conn, "other", "confluence", wiki(), unconfirmed=not person)
+    source_id = await draft(bench, wiki())
+    entry = await look(bench, source_id)
+    assert (entry["use"], [each["id"] for each in entry["used_by"]]) == ("new", [str(other)])
+    await bench.ok("DELETE", f"/{other}")
+    entry = await look(bench, source_id)
+    if person:
+        assert (entry["use"], [each["state"] for each in entry["used_by"]]) == ("new", ["removed"])
+    else:
+        assert (entry["use"], entry["used_by"]) == ("first", [])
+
+
 async def test_each_name_counts_with_its_own_approval(bench: Bench) -> None:
     """The other source names both files, and is approved for one of them."""
     config = {**wiki(), "second_ref": "second_key"}
@@ -315,6 +333,95 @@ async def test_a_text_that_only_holds_the_name_does_not_count(bench: Bench) -> N
     config = {"a": KEY + "x", "b": KEY.upper(), "c": f'"{KEY}"', KEY: 1}
     await add(bench.conn, "other", config=config)
     assert (await look(bench, await draft(bench, wiki())))["use"] == "first"
+
+
+PLAIN = (
+    "WITH found AS (SELECT s.id, t.value #>> '{}' AS name FROM sources AS s CROSS JOIN LATERAL "
+    "jsonb_path_query(s.config, 'strict $.** ? (@.type() == \"string\")') AS t (value) "
+    "WHERE s.id <> %s) "
+    "SELECT name, array_agg(DISTINCT id) FROM found WHERE name = ANY (%s) GROUP BY name"
+)
+"""What the lookup has to find, said in the plainest way: every text of the settings, compared."""
+HARD = [
+    *("placed", "a.b-c_d", 'q"uote', "back\\slash", "tail\\", '"', "50%", "%", "_", "a b"),
+    *(
+        "\u00e9t\u00e9",
+        "\u0416",
+        "\U0001f511",
+        "\x01",
+        "tab\there",
+        "line\nbreak",
+        "\x7f",
+        "\u2028",
+    ),
+    *("null", "0", "{}", "[]", "a/b", "\u0065\u0301t\u00e9"),
+]
+"""Names that JSON writes in another way than they are, or that mean something in a pattern."""
+
+
+def settings_with(some: random.Random, names: list[str], depth: int = 0) -> Any:
+    """Made-up settings in which the names are values, keys and parts of longer texts."""
+    if depth == 4 or some.random() < 0.3:
+        name = some.choice(names)
+        shown: list[Any] = [name, f"x{name}", f"{name}x", f'"{name}"', name.upper(), "", 0, None]
+        return some.choice(shown)
+    if some.random() < 0.5:
+        return [settings_with(some, names, depth + 1) for _ in range(some.randrange(4))]
+    return {
+        some.choice([some.choice(names), "a", "token_ref"]): settings_with(some, names, depth + 1)
+        for _ in range(some.randrange(4))
+    }
+
+
+async def test_the_lookup_finds_what_the_plain_comparison_finds(bench: Bench) -> None:
+    """Over made-up settings, for all names together, for each alone, and for some that no settings
+    have."""
+    some = random.Random(17)
+    for number in range(300):
+        await add(bench.conn, f"made-{number}", config={"x": settings_with(some, HARD)})
+    source_id = await draft(bench, {})
+    for names in (HARD, *([name] for name in HARD), ["absent"], ["absent", *HARD[3:5]]):
+        found = await credential_uses.other_users(bench.conn, source_id, names)
+        plain = {name: set(ids) for name, ids in await bench.rows(PLAIN, source_id, names)}
+        assert plain.keys() == set(names) - {"absent"}  # the control: each is a value somewhere
+        assert found.keys() == plain.keys()
+        for name, uses in found.items():
+            assert uses.count == len(plain[name])
+            assert {each.id for each in uses.users} <= plain[name]
+
+
+async def test_a_source_gives_each_of_the_names_that_it_holds(bench: Bench) -> None:
+    names = [f"key_{place}" for place in range(64)]
+    two = await add(bench.conn, "two", config={"x": [names[7], names[1]]})
+    every = await add(bench.conn, "every", config={"x": names})
+    source_id = await draft(bench, {})
+    found = await credential_uses.other_users(bench.conn, source_id, names)
+    assert {name: {each.id for each in uses.users} for name, uses in found.items()} == {
+        name: {two, every} if name in (names[1], names[7]) else {every} for name in names
+    }
+
+
+async def test_the_path_runs_for_no_row_without_a_name_and_for_no_removed_draft(
+    bench: Bench,
+) -> None:
+    """Counted in the plan. By the path alone it would run for each of the 31 rows."""
+    source_id = await draft(bench, wiki())
+    for number in range(10):
+        await insert(bench.conn, f"other-{number}", "web", {"a": KEY[:-1], "b": f"{KEY}x"})
+        gone = await insert(bench.conn, f"gone-{number}", "web", {"x_ref": KEY})
+        await bench.ok("DELETE", f"/{gone}")
+        await insert(bench.conn, f"uses-{number}", "web", {"x_ref": KEY}, unconfirmed=number > 3)
+    none: list[Any] = []
+    values = {
+        **{"ids": none, "bound": none, "times": none, "names": ["absent", KEY]},
+        **{"own": source_id, "length": 10, "most": 5},
+    }
+    query = f"EXPLAIN (ANALYZE, FORMAT JSON) {credential_uses._USERS}"
+    ((plan,),) = await (await bench.conn.execute(query.encode(), values)).fetchall()
+    paths = [
+        node for node in nodes(plan[0]["Plan"]) if node.get("Function Name") == "jsonb_path_query"
+    ]
+    assert [node["Actual Loops"] for node in paths] == [11]  # the ten and the source itself
 
 
 # --- the bounds -----------------------------------------------------------------------------------

@@ -178,12 +178,13 @@ async def test_each_write_leaves_one_record_after_its_commit(
     source = await bench.add("wiki", ENTERED)
     about = {"source_id": source["id"]}
     kind = {**about, "connector_type": bench.type}
+    door = {"channel": "console", **about}
 
     def wrote(action: str, *, changed: bool = True) -> tuple[str, dict[str, Any]]:
-        return "console write", {"action": action, "changed": changed, **about}
+        return "console write", {"action": action, "changed": changed, **door}
 
     def no(action: str, code: str) -> tuple[str, dict[str, Any]]:
-        return "console write refused", {"action": action, "code": code, **about}
+        return "console write refused", {"action": action, "code": code, **door}
 
     assert capture.told() == [("source added", kind), ("source updated", kind), wrote("add")]
     await bench.store(source)
@@ -221,7 +222,9 @@ async def test_each_write_leaves_one_record_after_its_commit(
     await bench.send("POST", f"/{source['id']}/sync", {})
     assert capture.told() == [no("sync", "removed")]
     await bench.send("POST", "/nothing/at-all", {})
-    assert capture.told() == [("console write refused", {"action": "unknown", "code": "not_found"})]
+    assert capture.told() == [
+        ("console write refused", {"action": "unknown", "code": "not_found", "channel": "console"})
+    ]
 
 
 async def test_a_write_that_was_rolled_back_never_says_that_it_was_stored(

@@ -2269,12 +2269,12 @@ security_critical = true
 title = "fix(core): a reconcile does not hold the deleted items of its source"
 
 # Rule (a): what a restored database lets readers see. From the Security reviews of PR #695. Before the first installation
-# whose backups count; before M12-85, which changes the same files.
+# whose backups count; before M12-85, which changes the same files. M13-34 only holds the lane first (large bodies at `/mcp`).
 [[item]]
 key = "M12-84"
 issue = 697
 lane = "operations"
-depends = ["M12-36", "M13-7", "M13-16"]
+depends = ["M12-36", "M13-7", "M13-16", "M13-34"]
 security_critical = true
 title = "feat(operations): save, compare and switch off what an older database brings back"
 

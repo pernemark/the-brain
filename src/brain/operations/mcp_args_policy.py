@@ -1,20 +1,24 @@
 """A tool call as one request to the operator app, or a refusal (pure, no I/O;
-``docs/work/M13-15.md`` decisions 5 and 6).
+``docs/work/M13-15.md`` decisions 5 and 6, ``docs/work/M13-17.md`` decision 1).
 
 The SDK checks neither a tool's name nor its arguments, so this module does, against the schemas
 that ``tools/list`` shows: an unknown tool, an unknown field, a missing one, a wrong type and a
 value outside the bounds are refused before the app is asked. So is an id that would be put into a
 path in any other form than the one that the API gives out, and text that is no Unicode text (a lone
-surrogate), which no query can hold. What else a query may hold is the route's to say.
+surrogate), which no query can hold. What else a query may hold is the route's to say, and what the
+settings, a name or a schedule in a body mean too.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Final
 
+from brain.operations import console_body_policy as actions
 from brain.operations import fact_query_policy as routes
 from brain.operations.mcp_answer_calc import Refused, families, invalid, sources_page
 from brain.operations.mcp_texts import (
@@ -29,6 +33,14 @@ from brain.operations.mcp_texts import (
     LIST_STALLS,
     SCHEMAS,
 )
+from brain.operations.mcp_write_texts import (
+    ADD_SOURCE,
+    CHECK_SOURCE,
+    DISABLE_SOURCE,
+    EDIT_SOURCE,
+    SYNC_SOURCE,
+    UNAPPROVE_SOURCE,
+)
 
 UNKNOWN_TOOL: Final = "unknown_tool"
 DEFAULT_LIMIT: Final = 100
@@ -39,6 +51,8 @@ _TYPES: Final[Mapping[str, type]] = {
     "integer": int,
     "boolean": bool,
     "array": list,
+    "object": dict,
+    "null": type(None),
 }
 _FACTS: Final[Mapping[str, str]] = {
     LIST_GAPS: routes.GAPS,
@@ -50,17 +64,28 @@ _FACTS: Final[Mapping[str, str]] = {
 }
 """The tools whose arguments are the query of a route, by the same names (``docs/work/M13-20.md``
 decision 2)."""
+_NEW: Final[Mapping[str, str]] = {ADD_SOURCE: "", CHECK_SOURCE: f"/{actions.CHECK}"}
+_ON_ONE: Final[Mapping[str, str]] = {
+    DISABLE_SOURCE: actions.DISABLE,
+    SYNC_SOURCE: actions.SYNC,
+    UNAPPROVE_SOURCE: actions.UNAPPROVE,
+}
+_SOURCES: Final = "/api/sources"
 
 
 @dataclass(frozen=True, repr=False)
 class AppCall:
     """``path`` is ASCII and holds nothing that would need decoding. ``shown`` makes the tool's
     text of the route's body when that is a 200. ``query`` is checked text, which is encoded where
-    the request is made (``brain.core.asgi_call``)."""
+    the request is made (``brain.core.asgi_call``), and ``body`` JSON. ``source`` is the id of the
+    one source that the call names, in the form that the API gives out, for its record."""
 
     path: str
     shown: Callable[[str], str]
     query: tuple[tuple[str, str], ...] = ()
+    method: str = "GET"
+    body: bytes = b""
+    source: str = ""
 
     def __repr__(self) -> str:
         return "<AppCall>"
@@ -68,7 +93,8 @@ class AppCall:
 
 def _fits(value: object, schema: Mapping[str, Any]) -> bool:
     # By exact type: ``True`` is no integer, and neither is ``1.0``.
-    if type(value) is not _TYPES[schema["type"]]:
+    kinds = schema["type"]
+    if type(value) not in [_TYPES[each] for each in ([kinds] if type(kinds) is str else kinds)]:
         return False
     if type(value) is int:
         least: int = schema["minimum"]
@@ -108,6 +134,42 @@ def _written(field: str, value: object) -> str:
     return text
 
 
+def _source(given: Mapping[str, Any]) -> str:
+    """The id that goes into a path, in the form that the API gives out."""
+    source = given["source"]
+    if not isinstance(source, str) or _UUID.fullmatch(source) is None:
+        raise invalid("source")
+    return source
+
+
+def _body(given: Mapping[str, Any], *fields: str) -> bytes:
+    """The body of a console action: each of ``fields``, null for one that was left out. A number
+    that JSON does not have is written as Python does, and the route refuses it. In UTF-8, or the
+    bound of a request would come before that of the settings; what has none goes as an escape."""
+    values = {each: given.get(each) for each in fields}
+    try:
+        with suppress(UnicodeEncodeError):
+            return json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return json.dumps(values).encode("ascii")
+    except (ValueError, RecursionError):  # over the limits of Python, whose text holds the value
+        pass
+    raise invalid("settings")
+
+
+def _write(name: str, given: Mapping[str, Any]) -> AppCall:
+    """The request of a tool of ``mcp_write_texts``."""
+    crons = ("schedule", "reconcile_schedule")
+    if name in _NEW:
+        body = _body(given, "name", "connector_type", "settings", *crons)
+        return AppCall(_SOURCES + _NEW[name], _whole, method="POST", body=body)
+    source = _source(given)
+    path = f"{_SOURCES}/{source}"
+    if name == EDIT_SOURCE:
+        body = _body(given, "expected_digest", "settings", *crons)
+        return AppCall(path, _whole, method="PUT", body=body, source=source)
+    return AppCall(f"{path}/{_ON_ONE[name]}", _whole, method="POST", body=b"{}", source=source)
+
+
 def app_call(name: str, arguments: Mapping[str, Any] | None) -> AppCall:
     """The request for the call ``name(arguments)``. :class:`Refused` when nothing may be asked."""
     if name not in SCHEMAS:
@@ -117,14 +179,16 @@ def app_call(name: str, arguments: Mapping[str, Any] | None) -> AppCall:
     if name == LIST_SOURCES:
         state, after = given.get("state"), given.get("after")
         limit = given.get("limit", DEFAULT_LIMIT)
-        return AppCall("/api/sources", lambda body: sources_page(body, state, after, limit))
+        return AppCall(_SOURCES, lambda body: sources_page(body, state, after, limit))
     if name == GET_SOURCE:
-        if _UUID.fullmatch(given["source"]) is None:
-            raise invalid("source")
-        return AppCall(f"/api/sources/{given['source']}", _whole)
+        source = _source(given)
+        return AppCall(f"{_SOURCES}/{source}", _whole, source=source)
     if name in _FACTS:
         query = tuple((field, _written(field, value)) for field, value in given.items())
+        # No id for the record: nothing of these queries is in a log (M13-20, decision 10).
         return AppCall(_FACTS[name], _whole, query)
+    if name == EDIT_SOURCE or name in _NEW or name in _ON_ONE:
+        return _write(name, given)
     if name == GET_METRICS:
         names = given.get("names")
         return AppCall("/metrics", _whole if names is None else lambda body: families(body, names))

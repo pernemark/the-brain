@@ -240,19 +240,40 @@ request runner has to be at 0 too:** take its patch ("The request runner") out o
 that a person has confirmed, whatever the CronJob's state. The hold is in force only when its pod is gone too: the line with
 `kubectl wait` above.
 
+**Before you go back to a version from before M13-17,** look at the sources that nobody has confirmed (the console, or
+`SELECT name FROM sources WHERE unconfirmed AND removed_at IS NULL;`), and confirm or remove each: an older version does not know the mark
+and switches them on without a word.
+
 ## After a restore of the database
 
-The steps are those of `docs/developer-commands.md`, "After a restore". Here "stop everything" means the replicas of `api`, `mcp`,
-`console`, `worker` and `request-runner` at 0, their pods gone, and both schedules suspended. Before the console, the worker and the request
-runner start again, switch every source off **and take every request out of the queue**, else they carry out by themselves what the backup
-still has as queued, a purge that was confirmed before the restore too. As the owner of the tables:
+It has more steps than an upgrade, because what people have decided since the backup is lost with it. They are in
+`docs/developer-commands.md`, "After a restore", in the order in which they have to be done; do not leave one out. **`pg_dump` and every SQL
+of that list (steps 2, 3, 4, 5 and 7) run with your own client, as the owner of the tables:** the image has neither, and the operator pod has
+the operator's database user, which may not do all of it. The rest is done here with:
 
-```sql
-UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
-```
+- step 1, everything stopped: both `patch` lines above, then
+  `kubectl scale -n brain deployment/api deployment/mcp deployment/console deployment/worker deployment/request-runner deployment/metrics --replicas=0`, and
+  wait until no pod of the worker and none of the request runner is there: a purge can still be at work in it;
+- step 3, the migrations and the rights of the database's roles: delete the job `migrate`, then the phases `setup` and `migrate` as above, which
+  apply both. `database_roles check` runs in a pod made from that job ("Commands a person runs"). **Not the phase `processes`:** it starts the
+  API and the MCP server with the others;
+- step 4, **every source is switched off** by the SQL statement of that step, **and every request is taken out of the queue.** Without the
+  second the console, the worker and the request runner carry out by themselves what the backup still has as queued, a purge that was confirmed
+  before the restore too:
 
-A request that was taken out is shown as `lost`, and nobody carries it out. Who still wants it asks for it again. The request
-runner starts last, with the schedules.
+  ```sql
+  UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
+  ```
+
+  A request that was taken out is shown as `lost`, and nobody carries it out. Then `operator_identity disable operator-mcp`, if there is one,
+  in the operator pod;
+- step 5: first the identities, in the operator pod, before the console starts. Look with `operator_identity show` at every name in
+  `BRAIN_OPERATOR_IDENTITIES`, the console's own `operator` too: an older backup brings back one that was disabled since, and with it whoever
+  had its token. Disable it again; `operator-mcp` stays disabled. Then `kubectl scale -n brain deployment/console --replicas=1`, and every
+  source is put right in the console before it is switched on;
+- step 6, in the operator pod, **after every restore**: `python -m brain.worker.rebuild_index rebuild`;
+- step 7: `kubectl scale -n brain deployment/worker --replicas=1`;
+- step 8, only then the readers: the phase `processes`, and last the phase `schedules`, which starts the request runner where your overlay has it on.
 
 ## Commands a person runs
 
@@ -412,7 +433,10 @@ and no manifest does either. The commands of the identity run in the operator po
    ```
 
    The console and its token go on working. A disabled identity stays so; `add` refuses it with exit 3, and the way back is the line below. **If
-   the token leaked, make a new one first,** as under 4 and with the restart: `enable` lets in whoever has the present one.
+   the token leaked, make a new one first,** as under 4 and with the restart: `enable` lets in whoever has the present one. **And look through
+   what he can have changed,** in the console: the sources that nobody has confirmed, those that were switched off or lost their approval, and
+   the schedules of all. The server cannot tell what he did from what your own client did. Look only `BRAIN_OPERATOR_TIMEOUT_SECONDS` (10 s by
+   default) after the `disable`, or after the restart: a change that was let in before it and waits for a lock is still stored.
 
    ```bash
    kubectl exec -n brain operator -- python -m brain.operations.operator_identity enable operator-mcp
@@ -426,18 +450,33 @@ and no manifest does either. The commands of the identity run in the operator po
    a collection can be the address of a site or the name of a person, for a personal space. The counts of `list_gaps` include items that nobody may see: they are for
    operators, not for users. A
    credential that was entered in the console or is kept in a file is never shown. **A secret that somebody wrote into an ordinary setting
-   can be**, so look through the settings first. For now its tools only read.
+   can be**, so look through the settings first.
+
+**What a client may change.** What nobody has confirmed yet, a client may change; what a person has confirmed, only a person changes. So it can
+add sources, which stay off and are read by nobody until a person has confirmed their settings, and change those; it can switch every source off,
+sync one that is on, take an approval away, and change the schedules of every source whose settings are not over 128 KiB. It cannot enter or approve a credential, test the
+connection, switch a source on, or remove one. The limits, and what to do when a client meets the bound of 20 sources that nobody has
+confirmed: `docs/developer-commands.md`, "Operator MCP server".
 
 **One client can block it.** At most 16 requests with the token are held at once, and one more is `503`. A client that does not read its
 answers holds its places without a limit of time. That blocks `/mcp` for every client, not the console. `disable` refuses the next call and
 frees no place that is held; the restart above does. A proxy in front
 bounds it ("A proxy in front of the console and the operator MCP server").
 
+**It can slow the page down.** One call of a tool works at a time, with a pause after it, and `disable_source` is not among them, so the page
+goes on beside a client that calls in a loop. But the body of every request is parsed before any limit sees it: a client that sends large ones
+on many connections without a pause can make a person wait several seconds, also for switching a source off. **If it takes long
+or ends with an error, look whether the source is off. If it is not, take the token away ("Off, at once" above: the Secret deleted and the
+console restarted) and switch it off again:** the token is looked at before a body is read. Disabling the identity refuses the client's calls,
+but does not free the page from large bodies. There is no command that switches a source off.
+`list_gaps` waits only for another `list_gaps`.
+
 **A client that leaves.** Its statement in PostgreSQL is cancelled, and its places (of the 16, of the 4 calls at once, the one of the
 long `list_gaps`) and its database connection are free when the statement has ended there, usually at once. When the server does not
 answer the cancel request, the connection is closed after a few seconds. **Such a lost statement can go on until its time limit**, whatever closed the
 connection, a restart of PostgreSQL too. So it holds one of the 4 for that limit and 1 second more: 11 seconds by default, 121 for the longest
-`list_gaps`. Four of them hold back every tool for that time (`rate_limited 1`). The console page goes on working.
+`list_gaps`. Four of them hold back every tool but `disable_source` for that time (`rate_limited 1`); a lost `disable_source` takes one of its
+own two places. The console page goes on working. Whether a change was stored whose client has left, the server cannot say: look in the console.
 
 **A long `list_gaps` is one for both doors,** a lost one too: while a client has one, a person who asks the console's API for one gets `busy`.
 
@@ -653,7 +692,7 @@ keep away. It is counted from the code, not measured.
 
 Without an update the base opens at most 81 (two pods of each server, one of `metrics`, no request runner; 84 with it), which fits in the default. Over the
 limit PostgreSQL refuses the new connection: that run, job step or readiness check gets an error until connections are free,
-and nothing is lost.
+and no stored content should be lost (expected from the code, not tried).
 
 ## Volumes
 

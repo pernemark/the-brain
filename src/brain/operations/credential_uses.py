@@ -3,8 +3,9 @@
 
 The settings count and not only the bindings: a client can take an approval away, and with the
 bindings alone it would first make the file one that nobody uses. One statement looks for all names
-in the settings of every source, inside PostgreSQL, and gives the first few users and the count of
-each name. So no settings are read for that.
+in the settings of every source, inside PostgreSQL, but for a removed one that no person had
+confirmed, and gives the first few users and the count of each name. So no settings are read for
+that.
 
 The settings themselves are read of at most :data:`MAX_READ` sources, only of those that have an
 approval for one of the names: no draft that nobody approved. One after the other, each let go
@@ -40,13 +41,29 @@ MAX_BYTES: Final = 65_536
 # a person confirmed come first, then those approved for the name, then those not removed, then the
 # last approved: a client cannot push the real source out with drafts of its own. The numbers and
 # lists of the settings are dropped by the path itself, before any name is compared.
+#
+# The path costs the most, so it runs only for a row whose text holds one of the names, and looks
+# for those alone: PostgreSQL writes the name as it writes the settings, so this leaves nothing out,
+# and the path decides. It compares by itself, since every text that it gives back is a row (15,000
+# in some settings of 64 KiB). The comparison after it takes nothing more away: it tells the planner
+# how few rows come. Without it PostgreSQL compiles the statement first, for a second or two.
+#
+# A removed source that no person had confirmed is not searched: it was never approved or tested, so
+# it used no credential, and a client's drafts would make this slower for good
+# (``docs/work/M13-17.md``, amendment 6). Each ``OFFSET 0`` keeps the order of the steps.
 _USERS: Final = (
     "WITH bound AS (SELECT * FROM unnest(%(ids)s::uuid[], %(bound)s::text[], "
     "%(times)s::timestamptz[]) AS b (source_id, name, bound_at)), "
     "named AS (SELECT source_id, name FROM bound UNION "
-    "SELECT s.id, t.value #>> '{}' FROM sources AS s CROSS JOIN LATERAL "
-    "jsonb_path_query(s.config, 'strict $.** ? (@.type() == \"string\")') AS t (value) "
-    "WHERE t.value #>> '{}' = ANY (%(names)s::text[])), "
+    "SELECT h.id, t.value #>> '{}' FROM (SELECT w.id, w.config, (SELECT jsonb_agg(n.name) "
+    "FROM unnest(%(names)s::text[]) AS n (name) "
+    "WHERE strpos(w.written, to_jsonb(n.name)::text) > 0) AS held "
+    "FROM (SELECT s.id, s.config, s.config::text AS written FROM sources AS s "
+    "WHERE NOT (s.unconfirmed AND s.removed_at IS NOT NULL) OFFSET 0) AS w OFFSET 0) AS h "
+    "CROSS JOIN LATERAL jsonb_path_query(h.config, "
+    "'strict $.** ? (@.type() == \"string\" && @ == $held[*])', "
+    "jsonb_build_object('held', h.held)) AS t (value) WHERE h.held IS NOT NULL "
+    "AND t.value #>> '{}' = ANY (%(names)s::text[])), "
     "placed AS (SELECT n.name AS credential, s.id, s.name, s.enabled, s.removed_at, "
     "b.source_id IS NOT NULL AS approved, count(*) OVER (PARTITION BY n.name) AS users, "
     "row_number() OVER (PARTITION BY n.name ORDER BY s.unconfirmed, b.source_id IS NULL, "
