@@ -1992,10 +1992,11 @@ uv run python -m brain.operations.purge [--json]
   gives it. An archive that such a job left in the spool of the code index is replaced by the run itself (M12-78). One that the
   indexer has just turned into a shard, before Zoekt lists it, the run does not see, and that job can have been lost long before the
   purge. What makes a removal certain is a further run, after the indexer has worked, that ends with 0, shows `repositories` 0 and
-  `waiting` 0, and finds the spool empty (`docker compose exec zoekt-indexer ls /data/spool` lists
-  nothing). Two zeros alone also show when the code step was busy or failed, and while the new archive
-  still waits. Each further run removes a mirror or a shard that came back, and the first one more than 24 hours later a blob ("Locks
-  that guard a write outside PostgreSQL"). For a disabled source no code index job runs, so only a purge puts a left-over shard right.
+  `waiting` 0, and finds the spool empty (`docker compose exec zoekt-indexer ls /data/spool` lists nothing; on Kubernetes `ls
+  /data/spool/requests` in the container `indexer` of the deployment `zoekt`). Two zeros alone also show when the code step was
+  busy or failed, and while the new archive still waits. Each further run removes a mirror or a shard that came back, and the
+  first one more than 24 hours later a blob ("Locks that guard a write outside PostgreSQL"). For a disabled source no code index
+  job runs, so only a purge puts a left-over shard right.
 - **Output.** `name: count` lines on stdout (`due name: count` with `--dry-run`), or one JSON object with `--json`. `waiting` counts
   the repositories that Zoekt still serves until its indexer has worked; the next run should show 0. Each step that did not finish has
   a line `busy: STEP source ID (CLASS)` or `failed: ...`, and the run goes on with the rest. Logs go to stderr. Neither holds a name,
