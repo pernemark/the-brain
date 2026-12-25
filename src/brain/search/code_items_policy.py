@@ -31,6 +31,9 @@ _ID = re.compile(r"repo/([1-9][0-9]{0,18})/file/([A-Za-z0-9._~%/-]+)")
 _REVISION = re.compile(r"git:([0-9a-f]{40}|[0-9a-f]{64})")
 _ESCAPED = re.compile(r"%([0-9A-F]{2})")
 _BARE_PERCENT = re.compile(r"%(?![0-9A-F]{2})")
+# An escaped path that is its own archive name: unreserved characters and slashes only, and in every
+# segment one that is not a dot. ``E`` writes a segment of dots escaped, whatever their number.
+_PLAIN = re.compile(r"\.*[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:/\.*[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*")
 _UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-")
 
 
@@ -114,7 +117,10 @@ def archive_name(path: bytes) -> str | None:
 
 def name_of(escaped: str) -> str | None:
     """The archive name of the file whose ``E(path)`` is ``escaped``, or ``None`` when there is
-    none."""
+    none. One pattern answers for a path without an escape, which nearly every path is: a search
+    asks this of every file it may read (M08-28 decision 2)."""
+    if _PLAIN.fullmatch(escaped) is not None:
+        return escaped
     path = _unescape(escaped)
     return None if path is None or escape(path) != escaped else archive_name(path)
 
