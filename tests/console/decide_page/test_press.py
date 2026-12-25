@@ -12,6 +12,7 @@ from brain.core.operator_request_policy import ACTIONS, MCP, plan
 from tests.console.decide_page.decider import (
     CARD,
     CONFIRM,
+    ERROR_WAITS,
     HOLD,
     MISSING,
     REJECT,
@@ -182,7 +183,7 @@ def _after_an_act(person: Decider, asked: Asked, fake: RequestConsole) -> None:
     person.shows(asked)
     person.stub.once("POST", ".*", Answer(503, {}))
     person.reject()
-    person.says("The service is not ready. Try again in a moment.")
+    person.says(ERROR_WAITS)
 
 
 def _emptied(person: Decider, asked: Asked, fake: RequestConsole) -> None:
@@ -443,7 +444,7 @@ def test_a_hold_after_one_that_the_server_refused(
     person.shows(ready(fake, since={}))
     stub.once("POST", ".*", Answer(503, {}))
     person.hold()
-    person.says("The service is not ready. Try again in a moment.")
+    person.says(ERROR_WAITS)
     person.pass_()
     assert not page.exists(f"{HOLD}.is-done")
     person.hold()

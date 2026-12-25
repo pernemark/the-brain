@@ -33,8 +33,16 @@ KNOWN = {"outdated": False, "refused": False, "entryOff": False, "typed": False,
 NOT_KNOWN = "This page does not know all of this request, so it cannot be confirmed here."
 NOBODY = "This token is valid but its identity is not an enabled operator."
 NO_ENTRY = (
-    "This deployment takes no credential in the browser. It reads secret files that its operator "
-    "placed: name one in the settings."
+    "This server cannot store or read credentials now. Open this request again to try once more."
+)
+AGAIN = (
+    "Open this request again to try once more. If it stays so, ask whoever runs this deployment."
+)
+NO_ENTRY_STORE = (
+    f"This server cannot store credentials now. The value may have been stored. {AGAIN}"
+)
+NO_ENTRY_CONFIRM = (
+    f"This server cannot read its stored credentials now. Nothing was confirmed. {AGAIN}"
 )
 WHY = {
     "asker_off": "The client that asked for this is switched off. This request cannot be confirmed "
@@ -252,7 +260,7 @@ def _entry_off(person: Decider, asked: Asked, fake: RequestConsole) -> None:
     fake.entry = False
     person.type("x")
     person.store()
-    person.says(f"{NO_ENTRY} This value was not stored.")
+    person.says(NO_ENTRY_STORE)
     person.pass_()
 
 

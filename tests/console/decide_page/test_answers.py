@@ -4,7 +4,6 @@ status and code. Each act is sent once and followed by a reading, whose answer i
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
 
 import pytest
 
@@ -12,6 +11,7 @@ from tests.console.decide_page.decider import (
     CARD,
     CHANGED,
     CLEARED,
+    ERROR_WAITS,
     LINE,
     MISSING,
     UNSENT,
@@ -20,14 +20,13 @@ from tests.console.decide_page.decider import (
     steps,
     two,
 )
-from tests.console.decide_page.test_offer import NO_ENTRY, ready
+from tests.console.decide_page.test_offer import NO_ENTRY, NO_ENTRY_CONFIRM, NO_ENTRY_STORE, ready
 from tests.console.decide_page.test_screen import ALL, GONE, OFF, ONE, show_now, snapshot
 from tests.console.fake_requests import Asked, RequestConsole
 from tests.console.page import Page
-from tests.console.stub import Answer, Reply, Stub, refusal
+from tests.console.stub import Answer, Reply, Request, Stub, refusal
 
 SERVERS = "The server's own words."
-NOT_READY = "The service is not ready. Try again in a moment."
 REFUSED = "The server refused the request."
 NOT_READ = "The request could not be read again."
 WORDS = {"confirm": "The request may have been confirmed.",
@@ -61,6 +60,16 @@ def once(person: Decider, stub: Stub, act: str) -> None:
         f"GET {ONE}",
     ]
     assert len(stub.writes()) == 1
+
+
+def after_all(fake: RequestConsole, answer: Answer) -> Callable[[Request], Answer]:
+    """The server does it, and then this is the answer."""
+
+    def done(request: Request) -> Answer:
+        fake(request)
+        return answer
+
+    return done
 
 
 # --- what the server refuses, by its own rules ----------------------------------------------------
@@ -112,7 +121,7 @@ REFUSALS: dict[str, tuple[Callable[[Asked, RequestConsole], None], str, str | No
     "expired": (_expired, "This request is too old. Nothing was done.", None),
     "already_decided": (_decided, "This request was decided already.", None),
     "not_ready": (_not_stored, "A credential is missing.", MISSING),
-    "credential_entry_off": (_no_entry, NO_ENTRY, NO_ENTRY),
+    "credential_entry_off": (_no_entry, NO_ENTRY_CONFIRM, NO_ENTRY),
 }
 
 
@@ -177,7 +186,7 @@ def test_a_refusal_of_a_rejection(
     assert person.offered() == GONE
 
 
-@pytest.mark.parametrize("code", ["changed", "removed", "credential_entry_off"])
+@pytest.mark.parametrize("code", ["changed", "removed"])
 def test_a_refusal_of_a_value(
     code: str, person: Decider, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:
@@ -195,23 +204,61 @@ def test_a_refusal_of_a_value(
     assert person.notice() == ""
 
 
+@pytest.mark.parametrize("stored", [False, True], ids=["not stored", "stored"])
+@pytest.mark.parametrize("count", [1, 2])
+def test_the_server_cannot_store_now(
+    count: int, stored: bool, person: Decider, page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    """It can fail after the value was put in place, so nobody knows."""
+    if count == 2:
+        fake.row("issue-tracker").settings = two()
+    asked = fake.ask(steps=steps("key", "token") if count == 2 else steps("token"))
+    person.shows(asked)
+    answer = refusal(409, "credential_entry_off", SERVERS)
+    stub.once("PUT", ".*/token", after_all(fake, answer) if stored else answer)
+    for place in range(count):
+        person.type("s3cret", place + 1, count)
+    person.store()
+    first = "Credential 1 of 2 is stored. Credential 2 of 2: " if count == 2 else ""
+    person.says(f"{first}{NO_ENTRY_STORE}")
+    assert "was not stored" not in page.visible_text()
+    assert fake.row("issue-tracker").stored >= ({"console:token"} if stored else set())
+    known = page.text(".content")
+    assert known.count("Stored just now") == count - 1  # the first of the two
+    assert known.count("Stored earlier. Nobody has approved it") == int(stored)
+    person.pass_()
+    gone = {"reject": "on", "confirm": None, "fields": None, "why": NO_ENTRY}
+    assert person.offered() == gone
+    person.refresh()
+    assert person.offered() == gone  # until the view is opened anew
+    person.shows(asked)
+    assert person.offered()["fields"] == "on"
+
+
 # --- other refusals, and no answer ----------------------------------------------------------------
 
 OTHERS: dict[str, tuple[Reply, str]] = {
-    "503": (Answer(503, {}), NOT_READY),
-    "503 with words": (refusal(503, "not_ready", SERVERS), NOT_READY),
     "an unknown code": (refusal(409, "odd", SERVERS), REFUSED),
     "invalid": (refusal(422, "invalid", SERVERS, "value"), REFUSED),
     "too large": (refusal(413, "too_large", SERVERS), REFUSED),
     "a refusal without a form": (Answer(400, b"<p>"), REFUSED),
 }
-NONE: dict[str, Reply] = {
-    "lost": LOST,
-    "not JSON": Answer(200, b"<html>"),
-    "another form": Answer(200, {"number": 42}),
-    "an error of the server": Answer(500, {}),
-    "an error on the way": Answer(504, b""),
+NO_ANSWER = "No answer came."
+ERROR = "The server had an error."
+# What says nothing about whether it was done, and how the page begins to tell it.
+NONE: dict[str, tuple[Answer, str]] = {
+    "lost": (LOST, NO_ANSWER),
+    "not JSON": (Answer(200, b"<html>"), NO_ANSWER),
+    "another form": (Answer(200, {"number": 42}), NO_ANSWER),
+    "500": (Answer(500, {}), ERROR),
+    "502": (Answer(502, b"<p>"), ERROR),
+    "503": (Answer(503, {}), ERROR),
+    "503 with a code of its own": (refusal(503, "not_ready", SERVERS), ERROR),
+    "503 with the code of a refusal": (refusal(503, "changed", SERVERS), ERROR),
+    "503 for the entry": (refusal(503, "credential_entry_off", SERVERS), ERROR),
+    "504": (Answer(504, b""), ERROR),
 }
+UNTRUE = (NOT_STORED, "Nothing was confirmed", "Nothing was rejected", SERVERS)
 
 
 @pytest.mark.parametrize("act", ["confirm", "reject", "store"])
@@ -246,7 +293,7 @@ def test_another_refusal_changes_nothing(
 def test_no_answer_and_it_still_waits(
     act: str, person: Decider, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:
-    for case, answer in NONE.items():
+    for case, (answer, begins) in NONE.items():
         fake.begin(case)
         asked = ready(fake)
         person.shows(asked)
@@ -258,11 +305,12 @@ def test_no_answer_and_it_still_waits(
         press(person, act)
         gate.wait_arrived()
         page.quiet()
-        assert person.line() == f"No answer came. {WORDS[act]}"
+        assert person.line() == f"{begins} {WORDS[act]}"
+        assert not any(words in page.visible_text() for words in UNTRUE)
         person.pass_()
         assert person.offered() == OFF
         gate.release()
-        person.says(WAITS)
+        person.says(f"{begins} It still waits.")
         once(person, stub, act)
         person.pass_()
         assert person.offered() == ALL
@@ -274,41 +322,35 @@ def test_no_answer_and_it_still_waits(
 def test_no_answer_although_it_was_done(
     act: str, state: str, person: Decider, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:
-    asked = ready(fake)
-    person.shows(asked)
-
-    def lost(request: Any) -> Answer:
-        fake(request)
-        return LOST
-
-    stub.once("POST", ".*", lost)
-    press(person, act)
-    person.says("No answer came. This is how the request stands now.")
-    once(person, stub, act)
-    assert asked.state == state
-    assert person.offered() == GONE
-    by = {"queued": "Confirmed by operator.", "rejected": "Rejected by operator."}[state]
-    assert person.section("State").startswith(by)
+    for case, (answer, begins) in NONE.items():
+        fake.begin(case)
+        asked = ready(fake)
+        person.shows(asked)
+        stub.once("POST", ".*", after_all(fake, answer))
+        press(person, act)
+        person.says(f"{begins} This is how the request stands now.")
+        once(person, stub, act)
+        assert asked.state == state
+        assert person.offered() == GONE
+        by = {"queued": "Confirmed by operator.", "rejected": "Rejected by operator."}[state]
+        assert person.section("State").startswith(by)
 
 
 def test_no_answer_although_the_value_was_stored(
     person: Decider, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:
     """The page cannot know which value is there."""
-    person.shows(fake.ask())
-
-    def lost(request: Any) -> Answer:
-        fake(request)
-        return LOST
-
-    stub.once("PUT", ".*", lost)
-    person.type("s3cret")
-    person.store()
-    person.says(WAITS)
-    text = page.text(".request-fields")
-    assert "Stored earlier. Nobody has approved it for these settings" in text
-    assert "Stored just now" not in text
-    assert person.notice() == ""
+    for case, (answer, begins) in NONE.items():
+        fake.begin(case)
+        person.shows(fake.ask())
+        stub.once("PUT", ".*", after_all(fake, answer))
+        person.type("s3cret")
+        person.store()
+        person.says(f"{begins} It still waits.")
+        text = page.text(".request-fields")
+        assert "Stored earlier. Nobody has approved it for these settings" in text
+        assert "Stored just now" not in text
+        assert person.notice() == ""
     person.pass_()
     assert person.offered() == ALL
     assert page.exists(f"{CARD} .hold")
@@ -326,12 +368,7 @@ def test_a_second_click_when_the_first_was_done(
     asked = ready(fake)
     person.shows(asked)
     before = snapshot(asked, fake)
-
-    def lost(request: Any) -> Answer:
-        fake(request)
-        return LOST
-
-    stub.once("POST", ".*", lost)
+    stub.once("POST", ".*", after_all(fake, LOST))
     stub.once("GET", ONE, before)
     person.confirm()
     person.says(WAITS)
@@ -428,7 +465,7 @@ def test_a_change_that_comes_with_a_refusal(
     row.settings = {**row.settings, "note": "another"}
     asked.digest = row.digest  # it could be confirmed
     press(person, act)
-    person.says(NOT_READY + (f" {NOT_STORED}" if act == "store" else ""))
+    person.says(ERROR_WAITS)
     person.pass_()
     assert person.offered() == {"reject": "on", "confirm": None, "fields": None, "why": CHANGED}
     assert "another" not in page.text(".content")
@@ -445,7 +482,7 @@ def test_a_credential_that_is_stored_elsewhere(
     stub.once("POST", ".*", Answer(503, {}))
     fake.row("issue-tracker").stored = {"console:token"}
     person.reject()
-    person.says(NOT_READY)
+    person.says(ERROR_WAITS)
     assert person.offered()["why"] == CHANGED
     fake.row("issue-tracker").stored = set()
     person.shows(asked)
@@ -453,7 +490,7 @@ def test_a_credential_that_is_stored_elsewhere(
     stub.once("PUT", ".*", Answer(503, {}))
     person.type("s3cret")
     person.store()
-    person.says(f"{NOT_READY} {NOT_STORED}")
+    person.says(ERROR_WAITS)
     assert person.notice() == ""
     person.pass_()
     assert person.offered() == ALL
@@ -487,6 +524,25 @@ def test_the_second_of_two_is_refused(
     person.says("Credential 2 of 2 is stored.")
     person.pass_()
     assert person.offered() == ALL
+
+
+def test_an_error_at_the_second_of_two(
+    person: Decider, page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    person.shows(ask_two(fake))
+    stub.once("PUT", ".*/token", Answer(503, {}))
+    after = stub.hold("GET", ONE)
+    person.type("one", 1, 2)
+    person.type("two", 2, 2)
+    person.store()
+    after.wait_arrived()
+    page.quiet()
+    assert person.line() == (
+        f"Credential 1 of 2 is stored. Credential 2 of 2: {ERROR} {WORDS['store']}"
+    )
+    after.release()
+    person.says(ERROR_WAITS)
+    assert page.texts(".request-fields .hint").count("Stored just now, for these settings.") == 1
 
 
 def test_the_first_of_two_is_refused(

@@ -1450,7 +1450,7 @@ uv run python -m brain.worker.console                                          #
     - **"Reject request 42"** works also for a request that cannot be confirmed. **A credential that you stored for it stays stored**, and is
       used only after somebody has approved it for the source.
     - Neither button works in the first second after the view was shown or has changed.
-    - **"No answer came."** The page never sends anything a second time. It reads the request again and shows how it stands. While that
+    - **"No answer came." and "The server had an error."** What you did may have been done. The page never sends anything a second time. It reads the request again and shows how it stands. While that
       does not work, nothing can be pressed; "Read again" tries it.
 
 ### The operator identity

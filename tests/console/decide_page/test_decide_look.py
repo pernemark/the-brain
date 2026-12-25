@@ -10,6 +10,7 @@ from tests.console.decide_page.decider import (
     CHANGED,
     CLEARED,
     CONFIRM,
+    ERROR_WAITS,
     LINE,
     REJECT,
     WHY,
@@ -104,7 +105,7 @@ def test_the_focus_while_something_is_sent(
     assert page.js(FOCUS, button)
     assert page.js("document.querySelector('.secret').readOnly")
     gate.release()
-    person.says("The service is not ready. Try again in a moment.")
+    person.says(ERROR_WAITS)
     assert page.js(FOCUS, button)
     person.pass_()
     assert page.js(FOCUS, button)
@@ -184,8 +185,8 @@ def test_contrast_and_width(
     stub.once("GET", "api/requests/42", Answer(503, {}))
     person.store()
     person.says(
-        "Credential 1 of 2 is stored. Credential 2 of 2: The service is not ready. Try again in a "
-        "moment. This value was not stored. The request could not be read again."
+        "Credential 1 of 2 is stored. Credential 2 of 2: The server had an error. The value may "
+        "have been stored. The request could not be read again."
     )
     looks("not read")
     page.click("Read again", "button")

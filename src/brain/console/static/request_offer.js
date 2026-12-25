@@ -5,12 +5,11 @@
 // `known` is what the view knows:
 //   outdated  the server has said something else since;
 //   refused   this identity may not decide (403);
-//   entryOff  this deployment takes no credential in the browser;
+//   entryOff  the server cannot store or read credentials now;
 //   typed     a field holds text that was not sent;
 //   waits     something was sent, and nothing was read since.
 
 import { NOT_OPERATOR } from "./api.js";
-import { ENTRY_OFF } from "./form_credentials.js";
 import { entryOf } from "./request_actions.js";
 import { problemsIn } from "./request_problems.js";
 import { WHY_NOT } from "./request_text.js";
@@ -21,6 +20,8 @@ const OUTDATED = "This request or its source has changed since you opened it. Go
   + "page and choose 'Show it as it is now'.";
 const UNSENT = "A field holds a value that is not stored. Store it or empty the field first.";
 const MISSING = "Store the credentials first.";
+const ENTRY_OFF = "This server cannot store or read credentials now. Open this request again to try "
+  + "once more.";
 const NOTHING = Object.freeze({
   reject: false, fields: false, confirm: false, on: false, clear: false, why: null,
 });

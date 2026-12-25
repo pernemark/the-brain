@@ -6,7 +6,6 @@
 import { Dropped, NOT_OPERATOR, confirmRequest, rejectRequest, task } from "./api.js";
 import { closeDialog } from "./confirm_dialog.js";
 import { isWaiting, make, setWaiting, within } from "./dom.js";
-import { ENTRY_OFF } from "./form_credentials.js";
 import { noticeLine } from "./notice_line.js";
 import { requestCredentials } from "./request_credentials.js";
 import { decisionCard } from "./request_card.js";
@@ -14,7 +13,6 @@ import { confirmBody, offerOf, wayOf } from "./request_offer.js";
 
 const CLEARED = "What you typed was cleared.";
 const NOT_READ = "The request could not be read again.";
-const NOT_READY = "The service is not ready. Try again in a moment.";
 const NO_REQUEST = "There is no such request.";
 const LONGEST = "Credential 1 of 2 is stored. Credential 2 of 2: This request or its source has "
   + "changed. This value was not stored.";
@@ -34,20 +32,32 @@ const REFUSED = new Map([
   ["expired", { text: "This request is too old. Nothing was done." }],
   ["already_decided", { text: "This request was decided already." }],
   ["not_ready", { text: "A credential is missing.", own: true }],
-  ["credential_entry_off", { text: ENTRY_OFF }],
   ["not_found", { text: NO_REQUEST }],
 ]);
+
+/** `credential_entry_off` says that no directory is set, that it cannot be read now, or that storing
+ *  failed on the way, perhaps after the value was put in place: the words are true for each. */
+const ENTRY_OFF = {
+  store: "This server cannot store credentials now. The value may have been stored.",
+  confirm: "This server cannot read its stored credentials now. Nothing was confirmed.",
+};
+const TRY_AGAIN = "Open this request again to try once more. If it stays so, ask whoever runs this "
+  + "deployment.";
 
 /** What to say of an act that did not succeed, and what the next reading does. */
 function outcome(kind, { status, code }) {
   const store = kind === "store";
-  // No answer, one that cannot be read, or an error on the way: it may have been done.
-  if (status === 0 || (status >= 500 && status !== 503)) {
-    return { text: `No answer came. ${ENDS[kind].unknown}`, lost: true, own: store };
+  // No answer, one that cannot be read, or an error, whatever its code: it may have been done. A 503
+  // of a write can come after its commit too.
+  if (status === 0 || status >= 500) {
+    const lost = status === 0 ? "No answer came." : "The server had an error.";
+    return { text: `${lost} ${ENDS[kind].unknown}`, lost, own: store };
+  }
+  if (code === "credential_entry_off" && Object.hasOwn(ENTRY_OFF, kind)) {
+    return { text: `${ENTRY_OFF[kind]} ${TRY_AGAIN}`, own: store };
   }
   let found = REFUSED.get(code) ?? { text: "The server refused the request." };
   if (status === 403) found = { text: NOT_OPERATOR };
-  if (status === 503) found = { text: NOT_READY };
   if (store && code === "not_found") found = { text: "There is no such source." };
   const text = store || found.ends ? `${found.text} ${ENDS[kind].refused}` : found.text;
   return { text, all: found.all, own: found.own || store };
@@ -162,7 +172,7 @@ export function decisionPart(number, view, { read, leave }) {
   function settled(cleared) {
     let text = after?.text ?? "";
     if (after?.lost) {
-      text = `No answer came. ${request.state === "waiting" ? "It still waits."
+      text = `${after.lost} ${request.state === "waiting" ? "It still waits."
         : "This is how the request stands now."}`;
     }
     after = null;

@@ -22,6 +22,7 @@ MISSING = "Store the credentials first."
 UNSENT = "A field holds a value that is not stored. Store it or empty the field first."
 CLEARED = "What you typed was cleared."
 WAITS = "No answer came. It still waits."
+ERROR_WAITS = "The server had an error. It still waits."
 # What is offered: `on` for what can be used now, `off` for what is there and cannot be.
 OFFERED = """
 (() => { const seen = (e) => e !== null && e.checkVisibility();

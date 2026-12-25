@@ -13,6 +13,7 @@ from tests.console.decide_page.decider import (
     CHANGED,
     CLEARED,
     CONFIRM,
+    ERROR_WAITS,
     HOLD,
     REJECT,
     WHY,
@@ -371,7 +372,7 @@ def test_the_two_buttons_keep_their_places(
     gate.wait_arrived()
     assert same()
     gate.release()
-    person.says("The service is not ready. Try again in a moment.")
+    person.says(ERROR_WAITS)
     assert same()
     person.type("x")
     assert page.js(PLACE, REJECT) == places[0]
