@@ -359,7 +359,7 @@ Added 2026-12-24, after two reviews had each found a list without a bound. **Eve
 | settings that a person wrote | not the client's | a request of 256 KiB each in the console, a file of 64 KiB for the command | M13-6 |
 | the list of sources | the sources; a client adds 20 | name 2,048, two schedules of 256 characters; no settings | M13-28, decision 6 |
 | `references`, and the names of `check` | in the settings | together less than the settings, and about 30 bytes for each | M13-5 |
-| `review.addresses` | 500 | `written` 2,048 characters, all together less than the settings; host 253; `where` a fixed form | M13-28, decision 3 |
+| `review.addresses` | 500 | `written` 2,048 characters, all together less than the settings; host 253; `where` a fixed form; `path`, in the one entry of a file share or a folder: `root`, or `share` and `share_path`, at most 4,096 bytes each | M13-28, decision 3 |
 | `review.access` | 3 | fixed codes | M13-28, decision 3 |
 | `review.credentials` | 64, with 5 users each and 5 addresses each | name 128, a user's name 200 characters, host 253 | M13-28, decision 3 |
 | settings of others, read and not given | 10 | 64 KiB each, one after the other | M13-28, decision 3 |
