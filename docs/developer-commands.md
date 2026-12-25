@@ -2356,11 +2356,14 @@ Tika's version and text extraction, no `/pipes`, no fetch header, the heap limit
 
 ## Backend test shards in CI (M01-10)
 
-CI runs the backend tests as parallel shard jobs (`tests-<slug>`), each with its own service containers, and a final job named `ci` that is green only when every shard, `static` and
+CI runs the backend tests as parallel shard jobs (`tests-<slug>`), each with its own service containers, three jobs without services (`tests-<job>`, M12-83) for the tests that need none, and a final job named `ci` that is green only when every one of them, `static` and
 `compose-smoke` succeeded. The shards are written in one place, `scripts/dev/ci-shards.toml`, whose header says how to add a test directory and how to rebalance. Locally:
 
 ```bash
-python3 scripts/dev/ci_shards.py matrix              # the shard matrix the workflow reads (JSON)
+python3 scripts/dev/ci_shards.py matrix              # the matrix of the shards with services (JSON)
+python3 scripts/dev/ci_shards.py plain               # the matrix of the jobs without services (JSON)
+CI=true uv run python scripts/dev/ci_shards.py run free --junit-dir <tmp>   # a job without services, as CI runs it (no BRAIN_TEST_* set; a skipped test is red)
+uv run python scripts/dev/ci_shards.py times <tmp>   # judge the map by the JUnit files of several runs, <tmp>/<run>/junit-<slug>.xml (the map's header says how to fetch them)
 uv run python scripts/dev/ci_shards.py check         # every test id is in exactly one shard (collection only, no services)
 uv run pytest tests/search                           # run one directory; a shard is its `paths` and `--ignore`s (`matrix`), with the BRAIN_TEST_* services below
 uv run python -m pytest scripts/dev/test_ci_shards.py -q   # tests of the check
