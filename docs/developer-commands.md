@@ -1488,7 +1488,7 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
 - **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
   1 anything else, with fixed text on stderr.
 
-### Exclude rules of a web source (M12-47, M12-55)
+### Exclude rules of a web source (M12-47, M12-55, M12-59)
 
 `exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and
 `subdomains`. A page that a rule covers is not part of the source, whatever `include`, a link or a sitemap says.
@@ -1499,8 +1499,9 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   `//private/a`, `/private%2Fa`, `/private%5Ca`, `/private%252Fa`, `/PRIVATE/a`, `/private;v=1/a` and `/;x/private/a`, not `/private` or
   `/privateer/a`. On a server that keeps upper and lower case apart this shuts out more than the rule says; the pass counts such a page as
   `excluded`. An `include` rule compares plain text, with case.
-- **End a prefix with `/`** when it names a directory. Without it the last name is the beginning of a name, and one that goes on with a
-  separate accent is covered in its plain spelling only: `/prive` covers `/prive%CC%81/a`, not `//prive%CC%81/a`.
+- **End a prefix with `/`** when it names one directory. A prefix without a slash at its end covers every name that begins so, whatever
+  accents its last letter has besides: `/prive` covers `/privet/a`, `/priv%C3%A9/a` and `//prive%CC%81/a`, and
+  `/priv%C3%A9` covers an `é` with a dot below too, not `/prive/a`. A Korean syllable at the end covers those that add a final consonant.
 - **An unclear path is covered by every exclude rule whose scheme, host and port fit, whatever its prefix,** and by an `include` rule only
   when its prefix is `/`: servers take it for different pages. Unclear are an encoded `..` or one with a `;` (`/x/..%2Fprivate/a`,
   `/x/..;/private/a`), a slash or backslash that is encoded behind a `;` (`/;%2Fx/a`), and more than three levels of encoding.
@@ -1508,11 +1509,15 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   `/docs/a`.
 - **Not covered,** because only the server knows: a rewrite or an alias, `index.html` for `/`, a page that takes its path from the query,
   trailing dots and spaces of Windows file names (`/private./a`), `%u0070` escapes, full-width letters, overlong UTF-8, letters in an old
-  one-byte encoding (`/priv%E9/a` for `/privé/`), the Turkish dotted and dotless i, control characters (`/private%09/a`), and the
-  `/(S(x))/` that ASP.NET puts before a path. To be sure, name what belongs to the source with `include`, or shut the area out at the server.
+  one-byte encoding (`/priv%E9/a` for `/privé/`), the Turkish dotted and dotless i, control characters (`/private%09/a`), the
+  `/(S(x))/` that ASP.NET puts before a path, and, for a prefix without a slash at its end, a Greek letter with an iota subscript that
+  carries a further accent. To be sure, name what belongs to the source with `include`, or shut the area out at the server.
 - **A redirect to an excluded address is still followed:** the pass requests the address (each time it reads the page that redirects, and
   again after a 429, a 503 or a timeout) and drops the answer. The page is not stored, named or shown. An exclude rule says what is part of
   the source, not what may be requested: do not rely on it for an address where a request does something.
+- **A page that redirects to another spelling of its own address** stays a page when only its escapes, the default port or a dropped query
+  parameter differ. When the address in the redirect has an escaped `.` or `..` segment (`/docs//%2e%2e/private/a`), the answer can come
+  from elsewhere: the page counts as `redirected` and is not part of the source, with or without an exclude rule.
 - **Pages that are indexed already** stay visible until the next reconcile that ends, or until the permission freshness window ends. A
   sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
 - **A rule that covers a seed, or an address of `sitemaps`,** contradicts the settings: from then on every sync and reconcile fails
@@ -1523,7 +1528,12 @@ uv run python -m brain.worker.onboard unbind team-wiki                # its conn
   or `sitemaps` address is another spelling of an excluded path (`/Docs/` excluded, `/docs/` the seed) fails from then on; one whose other
   pages are loses them with the next reconcile that ends. **A source without any exclude rule can be hit too:** an unclear address below an
   `include` prefix other than `/`, also one derived from the seeds, is out of scope now, so such a page leaves the source and such a seed
-  makes it fail. Any exclude rule whose scheme, host and port fit shuts out an unclear seed too, whatever its prefix, and the source fails. Run the dry run of a web source after the upgrade, and after a change of its rules.
+  makes it fail. Any exclude rule whose scheme, host and port fit shuts out an unclear seed too, whatever its prefix, and the source fails.
+- **Upgrade past M12-59:** a prefix without a slash at its end excludes more. Up to then `/prive` did not cover `/priv%C3%A9/a` or
+  `//prive%CC%81/a`; a stored source with such a rule loses such pages with the next reconcile that ends, and fails if one is its seed or in
+  `sitemaps`. A prefix that ends at an escaped `..` (`/x/%252e%252e`) no longer covers `/x/..foo`. A page that redirects to itself through
+  an escaped dot segment goes with the next sync or reconcile that reads it, in any source.
+- **Run the dry run** of a web source after the upgrade, and after a change of its rules.
 
 ### A web source over its limits (M12-53)
 

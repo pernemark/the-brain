@@ -85,6 +85,7 @@ NO_ROOM: dict[str, tuple[str, dict[str, Any], dict[str, Page]]] = {
     "held already": ("/kept", {}, {}),
     "read already": ("/gone", {}, {"/gone": status(404)}),
     "read already and held": ("/", {}, {}),
+    "its own address": ("/x/%2e%2e/ol", {}, {}),  # M12-59 decision 2
 }
 
 
