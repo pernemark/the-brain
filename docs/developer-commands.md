@@ -214,7 +214,9 @@ uv run python -m brain.operations.database_roles check   # changes nothing; prin
 
 `apply` takes every right on the platform's schema from the six roles and from `PUBLIC`, gives those of the list and checks the
 result, in one transaction. A process at work is not disturbed, as long as a
-release takes away only what the release before it no longer used: the old processes work with the new rights until they stop. What it cannot repair it refuses and names, with nothing changed: a role
+release takes away only what the release before it no longer used: the old processes work with the new rights until they stop. The
+release with migration `0030` takes more (M08-31): a purge of the release before that is still at work can then fail in its step `code`, and the
+next purge does it. What it cannot repair it refuses and names, with nothing changed: a role
 that is missing or has an attribute, a second membership, an object that a role owns, a right that somebody else gave, a table or a
 function that the list does not name. Exit codes: 0 applied or no difference, 1 the database failed, 2 usage, settings or a server
 older than 16, 3 a role is missing or a difference was found.

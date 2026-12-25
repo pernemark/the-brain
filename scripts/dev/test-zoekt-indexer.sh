@@ -969,25 +969,39 @@ for kind in link directory; do
   fi
 done
 
-# A purge can write thousands: the sign of life is there when the second is done.
+# A purge can write thousands: the sign of life is there when the second is done. The request goes
+# last, after every shard and every older archive: an indexer killed in between finds it again.
 new_case
 shard_of "$name"
 shard_of "$other"
 : >"$spool/$name.delete"
 : >"$spool/$other.delete"
 mkdir "$c/shims"
+tar_of "$name" "$snap"
+touch -d @1700000000 "$spool/$name.$snap.tar"
+echo "another shard" >"$index/${name}_v16.00001.zoekt"
 cat >"$c/shims/rm" <<SHIM
 #!/bin/sh
+for gone in "\$@"; do :; done
+echo "\${gone##*/}" >>"$c/gone"
 case "\$*" in *"/${other}_v"*) [ ! -f "$c/alive" ] || : >"$c/alive-between" ;; esac
 PATH="\${PATH#*:}"
 exec rm "\$@"
 SHIM
 chmod 0755 "$c/shims/rm"
 SHIMS="$c/shims" run --once "$spool" "$index"
-if [ "$rc" -eq 0 ] && [ "$(order)" = "removed $name.delete;removed $other.delete;" ] && [ -e "$c/alive-between" ]; then
+if [ "$rc" -eq 0 ] && [ -e "$c/alive-between" ] &&
+  [ "$(order)" = "discarded $name.$snap.tar;removed $name.delete;removed $other.delete;" ]; then
   ok "M08-31 9 the sign of life comes after each removal"
 else
   fail "M08-31 9 the sign of life between removals (rc=$rc, order: $(order))"
+fi
+gone="$(grep '^brain-' "$c/gone" | tr '\n' ';')"
+wanted="$name.$snap.tar;${name}_v16.00000.zoekt;${name}_v16.00001.zoekt;$name.delete;"
+if [ "$gone" = "$wanted${other}_v16.00000.zoekt;$other.delete;" ]; then
+  ok "M08-31 9 a .delete goes after all that it removes"
+else
+  fail "M08-31 9 what goes before a .delete ($gone)"
 fi
 
 new_case
