@@ -421,7 +421,8 @@ and no manifest does either. The commands of the identity run in the operator po
    The console and its token go on working. A disabled identity stays so; `add` refuses it with exit 3, and the way back is the line below. **If
    the token leaked, make a new one first,** as under 4 and with the restart: `enable` lets in whoever has the present one. **And look through
    what he can have changed,** in the console: the sources that nobody has confirmed, those that were switched off or lost their approval, and
-   the schedules of all. The server cannot tell what he did from what your own client did.
+   the schedules of all. The server cannot tell what he did from what your own client did. Look only `BRAIN_OPERATOR_TIMEOUT_SECONDS` (10 s by
+   default) after the `disable`, or after the restart: a change that was let in before it and waits for a lock is still stored.
 
    ```bash
    kubectl exec -n brain operator -- python -m brain.operations.operator_identity enable operator-mcp

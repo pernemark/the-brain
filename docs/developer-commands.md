@@ -1515,7 +1515,8 @@ These five change something, at once and without a person. Each is the console's
 - In the older protocol version (`2025-11-25`) a call whose client has gone ends at its time limit, not at once.
 - **No name is checked.** The server does not look at the `Host` header; the token protects it. A proxy is the place to refuse a name.
 - **Locking the client out:** `uv run python -m brain.operations.operator_identity disable operator-mcp` refuses every tool call from the next
-  one on; emptying the file refuses everything. The console's identity is another one.
+  one on; emptying the file refuses everything. A change that was let in before can still be stored for as long as
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS`. The console's identity is another one.
 - **Logs.** One record for each call, `tool call`, with the tool, the outcome, `channel` `mcp` and the id of the source when it is about one; no
   argument, name or setting. The console's records of a change (`console write`, `console write refused`, `console write not stored`) say with
   `channel` whether it came from the page (`console`) or from a client (`mcp`). A refused token or
@@ -1577,7 +1578,9 @@ commands of the identity; on one that is not, they end with an error and change 
    "On" refuses it with exit 3: somebody locked it out. The way back is a command of its own. **If the token
    leaked, write a new one first,** as under 4: `enable` lets in whoever has the one in the file. **And look through what he can have changed,**
    in the console: the sources that nobody has confirmed, those that were switched off or lost their approval, and the schedules of all. The
-   server cannot tell what he did from what your own client did; the records with `channel` `mcp` have the time and the source.
+   server cannot tell what he did from what your own client did; the records with `channel` `mcp` have the time and the source. **Look only
+   `BRAIN_OPERATOR_TIMEOUT_SECONDS` (10 s by default) after the `disable`, or after a restart of the console:** a change that was let in
+   before it and waits for a lock is still stored.
 
    ```bash
    BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity enable operator-mcp
