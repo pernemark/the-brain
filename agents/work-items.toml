@@ -960,6 +960,14 @@ depends = ["M07-12", "M10-14"]
 shared = ["migrations/"]
 title = "feat(extraction): a stored document that is read in parts"
 
+# Tests alone, small: about 45 s for each of two tests.
+[[item]]
+key = "M07-14"
+issue = 714
+lane = "extraction"
+depends = ["M07-5"]
+title = "test(extraction): a large workbook for a test is made in one pass"
+
 # ---- M08 -------------------------------------------------------------------------------
 
 [[item]]
@@ -2200,7 +2208,7 @@ title = "fix(operations): no edit or approval passes a credential that is still 
 key = "M12-57"
 issue = 575
 lane = "core"
-depends = ["M12-56", "M12-62", "M12-63", "M12-64", "M12-75", "M12-76", "M12-78"]
+depends = ["M12-56", "M12-62", "M12-63", "M12-64", "M12-75", "M12-76", "M12-78", "M12-86"]
 security_critical = true
 title = "fix(core): the platform and the server notice a dead database connection within minutes"
 
@@ -2259,6 +2267,39 @@ depends = ["M12-84", "M13-25"]
 security_critical = true
 title = "feat(operations): commands and MCP tools for the service identities that read content"
 
+# From the Security review of PR #716. First in the lane after M12-76. M13-21 does not merge without it (its work file).
+[[item]]
+key = "M12-89"
+issue = 719
+lane = "search"
+depends = ["M08-9", "M12-64"]
+title = "fix(search): a cancelled job leaves no lock of the index on a pooled connection"
+
+# Small. Found by the verification of M10. Before M12-57, which changes the same file.
+[[item]]
+key = "M12-86"
+issue = 702
+lane = "core"
+depends = ["M12-64"]
+title = "fix(core): a pooled connection that has ended is thrown away before it is used"
+
+# Low priority. Found by the verification of M10. M12-76 changes the same answers.
+[[item]]
+key = "M12-87"
+issue = 709
+lane = "search"
+depends = ["M12-76"]
+title = "feat(search): a job says that the index takes no writes because its disk is nearly full"
+
+# After M12-83, which has ci.yml.
+[[item]]
+key = "M12-88"
+issue = 710
+lane = "infra"
+depends = ["M12-83"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: the images are downloaded first, with a bounded number of tries"
+
 # Rule (b): when and where a source's credentials are read.
 [[item]]
 key = "M12-66"
@@ -2292,7 +2333,7 @@ title = "fix(search): a job that lost its lock deletes no live index and makes n
 key = "M12-78"
 issue = 641
 lane = "search"
-depends = ["M12-63"]
+depends = ["M12-63", "M12-89"]
 title = "fix(search): an older archive left in the spool is replaced by the next job and purge"
 
 # Low priority, after M12-66. From the measurements of M12-69; M12-81 changes the same read.
