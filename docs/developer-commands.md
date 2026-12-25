@@ -102,6 +102,21 @@ anything. Never edit an applied file; add a new migration. A file must not conta
 table while it runs: `asset_revisions` and the extraction tables (0024), `content_objects` (0026: 1.5 s for 1,000,000 rows, in a
 test with the data in memory; not tried on a larger installation). Upgrade with the worker stopped.
 `/readyz` includes a `database` check (a fresh connection and `SELECT 1`, 3 s timeout) and is 503 while PostgreSQL is down.
+**After a restart of PostgreSQL** requests are answered again within about two seconds after the server is healthy, without a
+restart of anything else (M12-86; this is for a server that refused connections meanwhile, with the default time-out of 3
+seconds. When it did not answer at all, a machine that restarts or a cut path, an attempt itself takes up to
+`BRAIN_DATABASE_CONNECT_TIMEOUT`, so it can be up to about five seconds): a pooled connection is looked at when it is taken,
+and one that has ended is replaced before it is used; and the pool gives up an attempt to connect after 5 seconds, so that
+the next request begins at once. The API, the MCP server, the operator listener, the console and the worker take their
+connections this way. While the server is away the log has `error connecting in 'pool-1'`, about once a second while somebody
+asks. What can still fail, as a 503 for a request and one attempt for a job: a statement or transaction that is under way
+when its session ends; a connection that ends between the look and the statement, so also a request made in the moment in
+which the sessions are being ended; and every request while the server is down, which fails after
+`BRAIN_DATABASE_CONNECT_TIMEOUT`, the first ones after a stop too, and so can one that was begun shortly before the server
+was healthy. With `BRAIN_DATABASE_CONNECT_TIMEOUT` below the pause of 2 seconds a request can end before the next attempt. A
+request that waits at the moment in which an attempt is given up starts none of its own: if no other comes, it fails, and the
+next one is answered. A server that vanished without a goodbye (a cut network, a lost machine) is not seen by this look. No
+statement, read or job is repeated.
 
 Check `/readyz` against the Compose stack (the `brain` container needs the image from `docker compose build`; run migrations
 first only if you want tables, `/readyz` needs none):
@@ -122,7 +137,7 @@ one list of these rights, with the rows of the tables and their columns in `data
 | `brain_console` | the console, and what its process answers over MCP. Since M13-20 it also reads what the gap report, the collections and the extraction stalls need: names of collections, states and reasons of items, no title, path or hash. Run `apply` with the upgrade: without these rights four of its routes are 503, and the tool `check_database_roles` says which are missing |
 | `brain_metrics` | the metrics listener (`python -m brain.operations`): reads only |
 | `brain_operator` | the commands a person runs: `brain.worker.onboard`, `reindex` and `rebuild_index`, `brain.operations.retire`, `gaps` and `operator_identity` |
-| `brain_purge` | the purge and the bucket check |
+| `brain_purge` | the purge and the bucket check, by their commands and by the request runner. Since M13-22 it reads the requests of an operator and the service identities' names and states, and writes how a request goes on: run `apply` with the upgrade |
 
 Once, as a user who may create roles (PostgreSQL 16 or later). The prefix `brain` can be another one, `[a-z][a-z0-9_]{0,30}`, for
 several deployments on one server:
@@ -204,7 +219,9 @@ of its steps and lets the second work at that moment.
 | --- | --- | --- |
 | Row of the source, `console_credentials` | The temporary file of a credential, which no reader reads; the store removes it when its session no longer answers, and nothing is put in place | `test_a_store_that_lost_its_session_before_the_sync_puts_nothing_in_place`, `test_a_store_on_a_frozen_path_puts_nothing_in_place`, `test_an_answer_that_was_held_up_on_its_way_is_an_old_one` |
 | The same, when the session ends during the rename, or within the last second before it | The credential file. The console refuses an edit and an approval until then; the command and another console process do not, and the next job can then send it to the new address | `test_edit_and_approval_wait_for_a_store_that_hangs_in_its_rename`; the rest accepted, `docs/work/M13-6.md`, amendment of M12-62 |
-| Run lock of the purge, `purge._alone` | The rest of the run: its steps have connections and locks of their own. It leaves no record of itself (exit 1) | `test_two_purges_at_once_purge_what_one_does` |
+| Run lock of the purge, `purge._alone`: the schedule, the command and the request runner | The rest of the run: its steps have connections and locks of their own. It leaves no record of itself (exit 1; in the runner the step `record` that stopped) | `test_two_purges_at_once_purge_what_one_does` |
+| Lease of a request of an operator, the request runner that can no longer extend it | What is under way in the store, the index and the files, until the loop's next look has cancelled it, within a minute or two. Nobody takes that request again; another purge finds the run lock taken and is `busy`, and another repair looks at each object once more before it writes | `test_a_purge_whose_person_may_not_act_any_more`, `test_ended_inside_a_purge` |
+| Lock of a Git mirror, a file: a purge that was stopped while the mirror goes | Nothing beside the next holder: the deletion ends in its thread first, however often it is cancelled, and only the end of the process ends both. The mirror is there in part then, until the next purge | `test_no_cancellation_gives_the_lock_back_while_files_go`, `test_a_stop_waits_for_the_deletion_of_a_mirror`, `test_ended_while_a_mirror_goes` |
 | Row of a blob, `content_purge` | One delete; a `put` of the same bytes at that moment can lose its object | Accepted, `docs/work/M12-29.md` decision 4 |
 | Index lock and lock of the source: index job, `reindex`, the purge's documents, the sweep | The requests of one bulk call. The index refuses them over newer documents, by their version | `test_a_late_index_job`, `test_a_late_reindex_or_one_that_is_second`, `test_a_late_purge_of_an_item_that_is_back`, `test_the_documents_that_a_purge_took_stay_away`, `test_a_late_sweep` |
 | The same | Documents that nobody wrote since: a chunk past the present count, of the present revision, can be found and shown until the source's next index job | Accepted, `docs/work/M12-75.md` decision 5; `test_the_next_index_job_takes_what_a_late_call_left` |
@@ -2078,6 +2095,67 @@ uv run python -m brain.core.content_check [--json]
   during the run so that more would be deleted or adopted than the counting pass allows: what was done until then stays, and a new
   run starts over; 2 usage or settings; 3 refused.
 
+## The request runner
+
+`python -m brain.operations.request_runner` (M13-22) carries out what an operator asked for and that needs the rights of the purge. It
+takes no arguments and has no listener: it looks into the queue twice a minute, one request at a time. **Until M13-33 nobody can ask for
+one of these actions**, so for now it finds nothing to do.
+
+| Action | The same as | Needs a person's confirmation |
+|---|---|---|
+| `count_purge` | `python -m brain.operations.purge --dry-run` | no |
+| `purge` | `python -m brain.operations.purge` | **yes** |
+| `check_content_store` | `python -m brain.core.content_check --dry-run` | no |
+| `repair_content_store` | `python -m brain.core.content_check`, with `--allow-missing` and `--allow-unknown` as the request says | **yes** |
+| `ensure_bucket` | `python -m brain.core.s3_content_store ensure-bucket` | no |
+
+- **It deletes for good, as the purge does.** A purge is carried out only by the window that the last count before the confirmation was made
+  with. Without such a count it is `not_counted`, and with another window since then `window_changed`; nothing is deleted in either case.
+- **Settings and secrets** are those of the purge, database user included. It starts without a window, a bucket or an index, and an action that
+  needs one fails with a code. **`BRAIN_PURGE_RETENTION_SECONDS` has to be the same in the runner and in the console**, which shows it to the
+  person who confirms. In the Compose stack neither has it, so there a purge and its count are always `no_window`.
+- **Codes of a request:** `no_window`, `not_counted`, `window_changed`, `clocks_differ`, `busy` (another purge is at work, the scheduled one too),
+  `refused` (a limit of the bucket check, "Checking the bucket"; nothing was written), `incomplete` (steps of a purge stopped, or the bucket
+  changed during a repair: what was done stays done), `unavailable` (the database, the store or the index does not answer), `stopped`,
+  `not_allowed` (whoever confirmed it, or asked for what needs nobody, is switched off), `error` with the class of the error.
+- **At most four hours for one request;** then it is cancelled and `stopped`. The next purge goes on where it was.
+- **At a stop** it cancels what runs, which has 20 seconds. Exit codes: 0 a clean stop; 1 work was left behind, which is `lost` in the queue and is
+  never taken again, or an error; 2 arguments or settings. Give it 30 seconds before it is killed.
+- **Never more than one of it.** Two would do no harm and help nothing.
+- **During a legal hold it has to be off,** as the scheduled purge has. In a cluster it is off until somebody switches it on
+  ([deploy/README.md](../deploy/README.md), "The request runner"). In the Compose stack it runs, without a window.
+
+### How to stop a confirmed request
+
+For now nobody can confirm a request: that comes with M13-33.
+
+A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
+confirmed it; it ends within about two minutes, and the search goes on with the index that is in use.
+
+Before you start `request-runner` again, make sure that nothing of it is left in the queue: else it goes on with the next request.
+
+What was done by then stays done. What a purge has deleted cannot be brought back.
+
+In the Compose stack (a cluster: [deploy/README.md](../deploy/README.md), the same title):
+
+```bash
+docker compose stop request-runner
+```
+
+A `docker compose up` starts it again as well, so do not run one before the queue is empty.
+
+Then take every request out of the queue, those that wait for the worker too: the statement in step 4 of "After a restore" below, as the owner of
+the tables. They are shown as `lost`, and nobody takes them. Only then:
+
+```bash
+docker compose start request-runner
+```
+
+To disable an operator: `python -m brain.operations.operator_identity disable NAME`.
+
+Tests: `uv run pytest tests/operations/test_request_runner.py tests/operations/test_runner_*.py` needs PostgreSQL, the object store, OpenSearch and
+Zoekt. `scripts/dev/smoke-request-runner.sh` tries it on the running stack.
+
 ## After a restore
 
 For a database restored from a backup, and for a failover to a replica that lagged behind. **Everything that people decided since then is
@@ -2085,8 +2163,8 @@ lost:** settings of sources and what they exclude, sources switched off or remov
 identities switched off or cut. Nothing reports that, and a reconcile does not mend it: it reads by the old settings. So readers stay out
 and every source is off until a person has looked at it. Whoever stops halfway has shown nothing.
 
-1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the schedules; no purge, `content_check`
-   or `rebuild_index`. Before a restore wait until the process of every worker has **ended**: a reconcile that goes on over it can show
+1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules; no purge,
+   `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**: a reconcile that goes on over it can show
    a deleted item again. After a failover end them at once (a second signal, or a kill).
 2. **If the old database still answers, keep what people decided,** to compare with. The file holds addresses, names
    and principals and should hold no credential; keep it as safely as a backup. `$DATABASE` is the address of the database, for example
@@ -2111,7 +2189,8 @@ and every source is off until a person has looked at it. Whoever stops halfway h
 4. **Switch every source off,** before any process starts: `UPDATE sources SET enabled = false, updated_at = now();`. No reader
    sees an item of a source that is off, and the worker does not read it. The same for `operator-mcp`, if there is one:
    `operator_identity disable operator-mcp`. **And take every request out of the queue** that a client or a person had asked for: the
-   console and the worker carry out by themselves what the backup still has as queued, in the first 24 hours after it.
+   console, the worker and the request runner carry out by themselves what the backup still has as queued, in the first 24 hours after it.
+   **A purge that was confirmed before the restore is among it:** it would run against a database and a bucket that nobody has compared yet.
 
    ```sql
    UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
@@ -2153,7 +2232,7 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    **Switch off again every source that does not get ready.** One without a `reconcile_schedule` never does unless you give it one. When
    all are ready, look at `retire list` again: a collection that was first seen and retired since the backup is back only now, and
    `retire retire` takes it. If one that you know was retired is not there, a pass can have missed it: keep its source off.
-8. **Start the API and the MCP server,** and the schedules.
+8. **Start the API and the MCP server,** and last the schedules and the request runner, where it was on.
 
 **Later:** a source that you switch on, or a collection that you reinstate, is shown by the rights of the backup until its next reconcile
 has ended. So do it as in step 7, `retire list` included, with the API and the MCP server stopped. They can run when the permission
@@ -2259,6 +2338,8 @@ docker compose down -v                           # stop and delete the stack's d
   port and only `BRAIN_DATABASE_HOST`, `BRAIN_CONTENT_STORE_ENDPOINT`, `BRAIN_TIKA_ENDPOINT`, `BRAIN_GIT_MIRROR_DIR`, `BRAIN_SOURCE_SECRETS_DIR`, `BRAIN_ZOEKT_URL`, `BRAIN_ZOEKT_SPOOL_DIR`, `BRAIN_SEARCH_URL`, `BRAIN_SEARCH_USERNAME` and `BRAIN_SEARCH_CA_FILE` set. It starts
   after `postgres`, `opensearch`, `s3` and `tika` are healthy and `s3-init`, `migrate`, `spool-init`, `git-mirrors-init` and `source-credentials-init` exited 0. Its healthcheck checks that PID 1 is `python -m brain.worker` (it has no HTTP
   endpoint; readiness through the job heartbeat is M12's); a worker that refuses to start exits 2, so `up --wait` fails.
+- `request-runner` (M13-22) is `python -m brain.operations.request_runner` ("The request runner") from the same image, user and hardening as `worker`,
+  with the secrets, the spool and the Git mirrors that a purge needs, no published port, and 30 seconds to stop.
 - **The console in the stack** (M13-8). `console` is `python -m brain.worker.console` ("Operator console" above) from the same image,
   user and hardening as `worker`, published on `127.0.0.1:8081` only. Inside the stack it listens on every interface, so the other
   containers reach it too, and need the token. **In a checkout from before M13-8, run `scripts/dev/make-dev-secrets.sh` again** before the
@@ -2307,20 +2388,20 @@ docker compose down -v                           # stop and delete the stack's d
     profile `operator-mcp`, makes its identity when you run it; `up` never does.
   - `scripts/dev/smoke-console.sh` checks all of this on the running stack. It makes a new operator token and restarts services. It runs
     `smoke-operator-mcp.sh` too, so it refuses, before it changes anything, when you have switched the operator MCP server on.
-- **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker` and `console` (M13-8: a connection test of a GitHub source uses the mirrors and their locks) only, at `/data/git-mirrors`, and
+- **Git mirrors** (M08-12). The named volume `git-mirrors` is mounted read-write in `worker`, `console` (M13-8: a connection test of a GitHub source uses the mirrors and their locks) and `request-runner` (M13-22: a purge deletes them) only, at `/data/git-mirrors`, and
   `BRAIN_GIT_MIRROR_DIR=/data/git-mirrors` points the mirror store there (the GitHub connector and the code index job use it). The
   one-shot `git-mirrors-init` (the worker's image, root with only `CHOWN` and `FOWNER`) gives the mount point to
-  `${BRAIN_UID}:0` with mode 0700 and exits 1 if it is a link or not a directory, and then neither starts. It puts
+  `${BRAIN_UID}:0` with mode 0700 and exits 1 if it is a link or not a directory, and then none of the three starts. It puts
   nothing into the volume. No other service mounts it, the indexer included. The volume has no size bound of its own
   (`BRAIN_GIT_MAX_MIRROR_BYTES` bounds each mirror; a quota is the deployment's). `scripts/dev/smoke-git-mirrors.sh` checks all of
   this on the running stack and syncs a synthetic repository in the worker.
-- **A changed `BRAIN_UID`** leaves the mirrors already in the volume owned by the old user, so `worker` and `console` cannot read them: the
-  init sets the owner of the mount point only. To recover, stop and remove `worker`, `console` and `git-mirrors-init`, remove the volume
+- **A changed `BRAIN_UID`** leaves the mirrors already in the volume owned by the old user, so `worker`, `console` and `request-runner` cannot read them: the
+  init sets the owner of the mount point only. To recover, stop and remove `worker`, `console`, `request-runner` and `git-mirrors-init`, remove the volume
   `<project>_git-mirrors` (`brain_git-mirrors` unless you chose another project name), then `up` with the new `BRAIN_UID`. The new
   user must be able to read the files in `secrets/`:
 
   ```bash
-  docker compose rm --stop --force worker console git-mirrors-init
+  docker compose rm --stop --force worker console request-runner git-mirrors-init
   docker volume rm brain_git-mirrors
   BRAIN_UID=<new user id> docker compose up -d --wait
   ```
@@ -2347,7 +2428,7 @@ docker compose down -v                           # stop and delete the stack's d
   Before every pass it checks the spool (a directory, not a link, writable, no sticky bit, nothing for
   others) and exits 1 otherwise. `spool-init` (one-shot, root with no capability) runs `indexer.sh --init /data/spool`: `chmod 2770`,
   then it requires owner 0, group 0, mode 2770, else exits 1, and neither the worker nor the indexer starts. The indexer runs as the
-  image's user plus group 0 (`group_add`), so it reads and deletes the worker's group-0 files. Only `spool-init`, `worker` and
+  image's user plus group 0 (`group_add`), so it reads and deletes the worker's group-0 files. Only `spool-init`, `worker`, `request-runner` and
   `zoekt-indexer` mount the spool; only `zoekt-indexer` and the `zoekt-index` tool write the index (`zoekt` mounts it read-only).
   `docker compose logs zoekt-indexer` shows what it did.
   `brain` 8000; `postgres` 16 on 5432 (user `brain`, database `brain`); `opensearch` 3.x single node, no published

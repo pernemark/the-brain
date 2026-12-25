@@ -1,6 +1,7 @@
 """What each role may do with the table of the operator requests (M13-16 criterion 7; M13-21
-criterion 10): the worker carries them out and never confirms one, the operator's commands empty a
-queue that a restore brought back, and nobody else has a right. Real PostgreSQL, synthetic data."""
+criterion 10; M13-22 criterion 7): the worker and the request runner carry them out and never
+confirm one, the operator's commands empty a queue that a restore brought back, and nobody else has
+a right. Real PostgreSQL, synthetic data."""
 
 from __future__ import annotations
 
@@ -68,6 +69,7 @@ def test_what_each_role_may_do_with_the_table() -> None:
         }
         allowed: dict[Role, set[str]] = {
             Role.WORKER: {*reads(*columns), *writes(*ENDING), *EVERY_READING},
+            Role.PURGE: {*reads(*columns), *writes(*ENDING), *EVERY_READING},
             Role.OPERATOR: {
                 *(*reads("state"), *EVERY_READING),
                 *writes("state", "started_at", "lease_until"),
@@ -87,7 +89,7 @@ def test_what_each_role_may_do_with_the_table() -> None:
         assert database_roles.execute("check", roles.prefix, conninfo=url) == []
 
 
-@pytest.mark.parametrize("role", [Role.WORKER, Role.OPERATOR])
+@pytest.mark.parametrize("role", [Role.WORKER, Role.PURGE, Role.OPERATOR])
 def test_no_role_that_changes_a_state_can_confirm(role: Role) -> None:
     with role_set() as roles, granted_database(roles) as url:
         with psycopg.connect(url, autocommit=True) as owner:
@@ -103,7 +105,8 @@ def test_no_role_that_changes_a_state_can_confirm(role: Role) -> None:
             assert conn.execute("SELECT state FROM operator_requests").fetchall() == [("waiting",)]
 
 
-def test_what_the_worker_reads_of_the_identities() -> None:
+@pytest.mark.parametrize("role", [Role.WORKER, Role.PURGE])
+def test_what_they_read_of_the_identities(role: Role) -> None:
     with role_set() as roles, granted_database(roles) as url:
         with psycopg.connect(url, autocommit=True) as owner:
             owner.execute("INSERT INTO service_identities (name) VALUES ('operator')")
@@ -114,7 +117,7 @@ def test_what_the_worker_reads_of_the_identities() -> None:
                     "AND attrelid = 'service_identities'::regclass"
                 )
             ]
-        with psycopg.connect(roles.url(url, Role.WORKER), autocommit=True) as conn:
+        with psycopg.connect(roles.url(url, role), autocommit=True) as conn:
             refused = {
                 column
                 for column in columns

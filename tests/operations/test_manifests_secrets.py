@@ -38,6 +38,7 @@ READS = {
     "console": {OWN, "operator_token", "operator_mcp_token"},
     "metrics": {OWN},
     "purge": {OWN, *STORE, "search_password"},
+    "request-runner": {OWN, *STORE, "search_password"},
     "content-check": {OWN, *STORE},
     "prepare-store": {*STORE},
     "operator": {OWN, *STORE, "search_password"},
@@ -133,7 +134,7 @@ def test_the_read_api_has_the_store_user_that_reads() -> None:
     readers = {name for name, secrets in found.items() if "brain-store-reader" in secrets}
     writers = {name for name, secrets in found.items() if "brain-store-writer" in secrets}
     assert readers == {"api", "mcp", "operator"}
-    assert writers == {"worker", "purge", "content-check", "prepare-store"}
+    assert writers == {"worker", "purge", "request-runner", "content-check", "prepare-store"}
 
 
 def test_the_example_policies_of_the_store() -> None:

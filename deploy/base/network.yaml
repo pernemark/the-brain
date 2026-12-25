@@ -17,7 +17,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, console, metrics, migrate, prepare-store, purge, content-check]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, console, metrics, migrate, prepare-store, purge, request-runner, content-check]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -36,7 +36,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, console, metrics, migrate, purge, content-check]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, console, metrics, migrate, purge, request-runner, content-check]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -53,7 +53,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, prepare-store, purge, content-check]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, prepare-store, purge, request-runner, content-check]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -70,7 +70,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge, request-runner]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -139,7 +139,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge]}
+      - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge, request-runner]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -161,7 +161,7 @@ spec:
     - from:
         - podSelector:
             matchExpressions:
-              - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge]}
+              - {key: app.kubernetes.io/component, operator: In, values: [api, mcp, worker, purge, request-runner]}
       ports:
         - {protocol: TCP, port: 6070}
 ---
