@@ -113,13 +113,13 @@ BRAIN_UID=$(id -u) docker compose up -d --wait && curl -fsS localhost:8000/ready
 ### Database roles (M12-36)
 
 Each kind of process has a database role with the rights it needs and no other. `src/brain/operations/database_grants_policy.py` is the
-one list of these rights; nothing else gives any. The owner of the tables, who runs the migrations, is none of the six.
+one list of these rights, with the rows of the tables and their columns in `database_grants_tables_policy.py` beside it; nothing else gives any. The owner of the tables, who runs the migrations, is none of the six.
 
 | Role | For |
 |---|---|
 | `brain_api` | the read API and the MCP server: reads only |
 | `brain_worker` | the worker |
-| `brain_console` | the console |
+| `brain_console` | the console, and what its process answers over MCP. Since M13-20 it also reads what the gap report, the collections and the extraction stalls need: names of collections, states and reasons of items, no title, path or hash. Run `apply` with the upgrade: without these rights four of its routes are 503, and the tool `check_database_roles` says which are missing |
 | `brain_metrics` | the metrics listener (`python -m brain.operations`): reads only |
 | `brain_operator` | the commands a person runs: `brain.worker.onboard`, `reindex` and `rebuild_index`, `brain.operations.retire`, `gaps` and `operator_identity` |
 | `brain_purge` | the purge and the bucket check |
@@ -862,7 +862,8 @@ with no stall, oldest attempt first; the row is deleted once the problem has end
 revisions in a row is not asked again in that run. The job fails, to be retried, only while a service stall is young (fewer than 5
 attempts) and it has attempts left; then it completes, so that indexing runs.
 
-List the stalls of current revisions of live assets (read-only; the output is for operators, not for users):
+List the stalls of current revisions of live assets (read-only; the output is for operators, not for users). An operator's MCP client has
+the same rows in pages, in the order of the revision ids, with the tool `list_stalls` ("Operator MCP server"):
 
 ```sql
 SELECT s.id AS source_id, s.name AS source, t.revision_id, t.reason, t.extractor, t.attempts, t.first_at, t.last_at
@@ -1312,6 +1313,12 @@ uv run python -m brain.worker.console                                           
 | `list_sources` | `state`, `after` (a name), `limit` (1 to 500, default 100) | a short row for each source, removed ones too; `next` is the name to go on after |
 | `get_source` | `source` (its id, required) | the answer of `GET /api/sources/{id}`: settings, digest, names of credentials, runs |
 | `get_metrics` | `names` (a list) | the text of `/metrics`, or the metrics named |
+| `list_gaps` | `source` (its id), `only_gaps`, `after`, `limit` (1 to 500 collections, default 100), `timeout_seconds` (1 to 120) | `GET /api/gaps`: what each source and collection holds, what is missing and why ("Finding gaps") |
+| `list_collections` | `source` (required), `after` (an external id), `limit` (1 to 1000, default 100) | `GET /api/collections`: the collections of a source, live or retired |
+| `get_collection` | `source`, `collection` (its external id); both required | `GET /api/collection` |
+| `get_operator` | `name` (required) | `GET /api/operator`: a service identity's state, how many principals and sources it holds, and whether it is listed |
+| `check_database_roles` | `prefix` (default `brain`) | `GET /api/database-roles`: what `database_roles check` finds; `apply` stays a command |
+| `list_stalls` | `source` (its id), `after` (a revision id), `limit` (1 to 500, default 100) | `GET /api/stalls`: the revisions set aside ("Extraction stalls") |
 
 - **Connecting.** Streamable HTTP, `POST` only, JSON answers, no session: the protocol version `2026-07-28` and the older ones with a
   handshake (`2025-11-25`). The address is the console's, and the client sends one header:
@@ -1322,8 +1329,10 @@ uv run python -m brain.worker.console                                           
 
 - **Where the client runs.** On the operator's machine or in the internal network, where the listener can be reached. A client that runs
   on somebody else's servers cannot reach it, and the listener is not for the internet.
-- **What leaves.** The client sends what a tool answers to the provider of its model: names of sources, their settings and addresses, error
-  classes and counts. If that must not leave, do not connect a client.
+- **What leaves.** The client sends what a tool answers to the provider of its model: names of sources, their settings and addresses, names
+  and external ids of collections, names of the database's roles, login users and objects, error classes and counts. If that must not leave,
+  do not connect a client.
+- **The numbers of `list_gaps` count items that nobody may see too.** They are for operators: do not pass them on to users.
 - **Secrets.** A credential that was entered in the console, or that is kept in a file, is never in an answer; its name is. **A secret that
   somebody wrote into an ordinary setting can be shown**, a key in an address or a header for example, and goes to that provider too. The
   console shows the same. Look through the settings before you connect a client: replace such a secret, enter the new one as a credential.
@@ -1338,8 +1347,8 @@ uv run python -m brain.worker.console                                           
   is sent (no browser is a client); at a tool call also when the identity does not exist or is disabled. `404`: the process is
   `python -m brain.operations`, which has no such endpoint. `405`: another method than `POST`. `413`: a body over 320 KiB. `503`: the body did
   not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`, or 16 requests with the token are under way (from before the body to the end of the answer).
-- **Errors of a tool:** `unknown_tool`, `invalid` with the name of the argument, the console API's own `not_found`, `rate_limited <seconds>` and
-  `unavailable`. The limits are 120 calls a minute and 4 at once for all clients together. None of the limits counts the console's page or its API, so a person can
+- **Errors of a tool:** `unknown_tool`, `invalid` with the name of the argument, the console API's own `not_found`, `invalid`, `busy` and
+  `old_server` (as JSON, "Console API"), `rate_limited <seconds>` and `unavailable`. The limits are 120 calls a minute and 4 at once for all clients together. None of the limits counts the console's page or its API, so a person can
   switch a source off while a client uses all of its own. The page also needs database connections: four calls can each hold one until
   `BRAIN_OPERATOR_TIMEOUT_SECONDS`, so keep `BRAIN_DATABASE_POOL_MAX` over 4 (default 10).
 - **Locking the client out:** `uv run python -m brain.operations.operator_identity disable operator-mcp` refuses every tool call from the next
@@ -1360,6 +1369,27 @@ The console process ("Operator console", above) serves these routes: `create_ope
 |---|---|
 | `GET /api/sources` | Every source, removed ones too, with its state, next runs, credential state and latest runs |
 | `GET /api/sources/{id}` | One source with its settings, references and newest 50 runs; 404 for any other value |
+| `GET /api/gaps` | The object of `gaps --json` in pages, each source with its `id`. Query: `source` (an id), `only_gaps` (`true` or `false`), `after`, `limit` (1 to 500 collections, default 100), `timeout_seconds` (1 to 120) |
+| `GET /api/collections` | The object of `retire list --json`. Query: `source` (required), `after` (an external id), `limit` (1 to 1000, default 100) |
+| `GET /api/collection` | The object of `retire show --json`. Query: `source` and `collection` (an external id), both required |
+| `GET /api/operator` | The object of `operator_identity show --json`. Query: `name` (required) |
+| `GET /api/database-roles` | `prefix`, `differences` (the lines of `database_roles check`) and `total`. Query: `prefix` (default `brain`) |
+| `GET /api/stalls` | The extraction stalls: `source`, `revision_id`, `reason`, `extractor`, `attempts`, `first_at`, `last_at`. Query: `source` (an id), `after` (a revision id), `limit` (1 to 500, default 100) |
+
+- **The last six (M13-20)** are the reads of four commands and of the query of "Extraction stalls", for the tools of the operator MCP server;
+  the page has no view of them. The bodies are ASCII: any other character of a name is written with an escape.
+  - **Pages.** A page ends at `limit` or before it would pass 256 KiB, never without one row. `next` is null, or what to give as `after`
+    with the same query. **Each page is a snapshot of its own**, so two pages can be of two states of the catalog. The list of
+    `differences` has no pages: past 256 KiB it is cut, and `total` is larger than its length.
+  - **A source that is removed between two pages of `/api/gaps`:** no row of another source is lost or given twice; what was left of the
+    removed one is not shown, as in the report without a name. With `source` the walk goes on through it.
+  - **Refusals** are `{"error": {"code", "field", "message"}}`: 404 `not_found` with the field `source`, `collection` or `name`; 422 `invalid`
+    with the field, or null for a key that the route does not have; 409 `busy` and `old_server` (before PostgreSQL 16). All but `busy` come after the operator check.
+  - **`timeout_seconds`** replaces `BRAIN_OPERATOR_TIMEOUT_SECONDS` for that one read. Above the setting it is a long read, and one runs at a
+    time in the process; the next is 409 `busy` at once. After a 503 ask for one `source`, a smaller `limit` or more time: the whole of a source is
+    counted for each page, so a small `limit` helps only where there are many sources.
+  - **The Compose stack** has one database user and none of the six roles, so `/api/database-roles` says of each that it does not exist.
+  - The address holds names (`source`, `name`, an external id). The platform logs the route alone; a proxy before it must not log queries.
 
 - `python -m brain.operations` passes no types and keeps its two routes. The JSON is in `docs/work/M13-9.md` (decisions 23 and 24), and the tests check every answer against it.
 - **Who may call them.** Operators only, through the same check as `/metrics`: the same 401, 403 and 503, and
@@ -1714,7 +1744,8 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 
 - **For operators only.** The numbers are not filtered by permission: a denied or failed item is a gap that nobody may see. It
   needs the deployment's settings and the database password, as `brain.operations.retire` does, and has no login and no
-  listener. Do not pass its output on to users. It names no item: to look at one, use the source itself.
+  listener. Since M13-20 an operator can also ask for it over MCP, with the tool `list_gaps` ("Operator MCP server"), or at `GET /api/gaps`
+  on the console's listener. Do not pass its output on to users. It names no item: to look at one, use the source itself.
 - **`SOURCE`** is the exact name of a source (no case folding or pattern). Without it, every source that is not removed is
   shown; a removed one only when named (`state: removed`).
 - **Per source**: `name` (`source` in the lines), `state` (`on`, `off`, `draft`, `removed`), `last_pass` (when the latest sync or
