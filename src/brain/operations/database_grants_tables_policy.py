@@ -51,6 +51,11 @@ def _read(*columns: str) -> dict[str, Columns]:
 
 _CHANGED: Final = (SELECT, INSERT, UPDATE, DELETE)
 _LOCK: Final = {UPDATE: ("updated_at",)}  # to lock a row, on a column that decides nothing
+# Who carries requests out: never who confirmed one, nor a new one.
+_CARRIES_OUT: Final[Rights] = {
+    **_on(SELECT),
+    UPDATE: ("state", "started_at", "lease_until", "finished_at", "result", "failed_code"),
+}
 
 TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     # --- the catalog ------------------------------------------------------------------------------
@@ -196,17 +201,8 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         PURGE: _on(SELECT, INSERT, UPDATE),
     },
     "operator_requests": {
-        # They carry them out: never who confirmed one, nor a new one.
-        **dict.fromkeys(
-            (WORKER, PURGE),
-            {
-                **_on(SELECT),
-                UPDATE: (
-                    *("state", "started_at", "lease_until", "finished_at", "result"),
-                    "failed_code",
-                ),
-            },
-        ),
+        WORKER: _CARRIES_OUT,
+        PURGE: _CARRIES_OUT,
         # To empty a queue that a restore brought back.
         OPERATOR: {**_read("state"), UPDATE: ("state", "started_at", "lease_until")},
     },
