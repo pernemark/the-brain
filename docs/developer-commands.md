@@ -102,6 +102,13 @@ anything. Never edit an applied file; add a new migration. A file must not conta
 table while it runs: `asset_revisions` and the extraction tables (0024), `content_objects` (0026: 1.5 s for 1,000,000 rows, in a
 test with the data in memory; not tried on a larger installation). Upgrade with the worker stopped.
 `/readyz` includes a `database` check (a fresh connection and `SELECT 1`, 3 s timeout) and is 503 while PostgreSQL is down.
+**After a restart of PostgreSQL** the first requests are answered, without a restart of anything else (M12-86): a pooled
+connection is looked at when it is taken, and one that has ended is replaced before it is used. The API, the MCP server, the
+operator listener, the console and the worker take their connections this way. What can still fail, as a 503 for a request and
+one attempt for a job: a statement or transaction that is under way when its session ends; a connection that ends between the look
+and the statement, so also a request made in the moment in which the sessions are being ended; and every request while the server
+is down, which fails after `BRAIN_DATABASE_CONNECT_TIMEOUT`, the first ones after a stop too. A server that vanished without a goodbye
+(a cut network, a lost machine) is not seen by this look. Nothing is repeated.
 
 Check `/readyz` against the Compose stack (the `brain` container needs the image from `docker compose build`; run migrations
 first only if you want tables, `/readyz` needs none):
