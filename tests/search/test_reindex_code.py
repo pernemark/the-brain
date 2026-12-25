@@ -54,8 +54,9 @@ async def test_a_lost_shard_is_repaired(both: Both, monkeypatch: pytest.MonkeyPa
         os.unlink(path)
     # Zoekt's list still names the snapshot, as after an interrupted replacement.
     listed = c.scripted(listed={name: snapshot})
-    await code.run(source, listed)
-    assert code.requests(source) == []
+    with code.held_back():
+        await code.run(source, listed)
+        assert code.requests(source) == []
 
     seen: list[int] = []
     real = Draft.sync

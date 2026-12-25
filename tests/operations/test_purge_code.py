@@ -90,9 +90,10 @@ async def test_an_enabled_source_is_archived_again(code: CodeWorld) -> None:
         ("assets", "external_id"),
         ("assets", "path"),
     }
-    totals = await purged(code)
+    with code.held_back():
+        totals = await purged(code)
+        assert code.requests(source) == []
     assert (totals["repositories"], totals["waiting"]) == (0, 0)
-    assert code.requests(source) == []
 
 
 async def test_a_disabled_source_loses_its_stale_repositories_alone(code: CodeWorld) -> None:
@@ -132,9 +133,11 @@ async def test_a_removed_source_loses_everything(code: CodeWorld) -> None:
     assert await manifests(code, source) == 0
     await code.until(source, {})
     assert shards(source) == []
-    totals = await purged(code)
+    with code.held_back():
+        totals = await purged(code)
+        assert code.requests(source) == []
     assert (totals["repositories"], totals["waiting"]) == (0, 0)
-    assert (code.requests(source), shards(second)) == ([], held)
+    assert shards(second) == held
     assert await manifests(code, second) == 1
 
 
@@ -147,9 +150,10 @@ async def test_a_file_that_left_the_index_before_writes_no_request(code: CodeWor
     await disable(code, source)
     await expire(code.connect.url)
     before = await code.newest(source, 1)
-    totals = await purged(code)
+    with code.held_back():
+        totals = await purged(code)
+        assert code.requests(source) == []
     assert (totals["deleted"], totals["repositories"]) == (1, 0)
-    assert code.requests(source) == []
     assert await code.newest(source, 1) == before
 
 
