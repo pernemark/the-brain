@@ -1123,8 +1123,7 @@ well-formed token, because the list is a constant.
 - **At the edge.** Another path is `404`, another method `405`, any `Origin` header `403` (no browser is a client; there is no
   setting for one), no single well-formed token `401`, a body over 64 KiB `413`. The body is read only after those checks. Put TLS
   and a time limit for slow bodies in the ingress.
-- **A client that goes away** ends its search at once in the newest protocol version. In the older mode the SDK cannot tell, and
-  the hold bound ends it.
+- **A client that goes away** does not end its call: it runs to its end, at most `BRAIN_API_RUN_TIMEOUT_SECONDS` after it got its place, and keeps its connection and its place among the searches or reads until then. A search or a read may wait for that place first, up to a quarter of that time. A client with a shorter time limit of its own that asks again at once can so hold both places of `read`.
 - **Logs.** The process logs no query, argument, title or text. **A proxy before it must not log request or answer bodies**: they
   hold what people ask and what they may read. Logger `mcp` stays at `WARNING`, because at `DEBUG` the SDK logs bodies that it
   cannot parse.

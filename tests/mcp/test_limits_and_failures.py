@@ -12,7 +12,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 from fastapi import FastAPI, Response
 
@@ -23,16 +22,14 @@ from tests.api.item_support import item_world
 from tests.api.read_support import pool_settings, reads_app
 from tests.api.run_support import CountingAuthenticator
 from tests.api.search_support import people, search_world
+from tests.mcp.leave_support import leaving
 from tests.mcp.support import (
     LEGACY,
     MODERN,
     Headers,
     Mcp,
     Told,
-    listening,
     mcp_over,
-    message,
-    protocol_headers,
     until,
 )
 
@@ -240,34 +237,27 @@ async def no_connection() -> AsyncIterator[Connection]:
     yield
 
 
-async def leave_during_a_search(w: Bounded, mcp: Mcp, mode: str) -> None:
-    """A client over a socket that closes it while the engines have its search."""
-    body = message("tools/call", {"name": "search", "arguments": NEEDLE}, mode)
-    headers = [*protocol_headers("tools/call", "search", mode), *mcp.bearer()]
-    async with listening(mcp.app) as url:
-        async with httpx.AsyncClient() as http:
-            task = asyncio.create_task(http.post(f"{url}/mcp", json=body, headers=headers))
-            await until(lambda: len(w.inside) == 1)
-            assert w.factory.open == 1
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-        started = time.perf_counter()
-        if mode == MODERN:
-            await until(lambda: w.factory.open == 0)
-            assert time.perf_counter() - started < 1  # not the hold bound, which is 3 s
-            return
-        await asyncio.sleep(0.5)
-        assert w.factory.open == 1  # accepted: the SDK does not cancel in this mode
-        await until(lambda: w.factory.open == 0)
-        assert time.perf_counter() - started < 3 + 1
+BOUND = 2
+"""The hold bound, in seconds, of the run whose client goes away."""
 
 
 @pytest.mark.parametrize("mode_", [MODERN, LEGACY], ids=["modern", "legacy"])
-async def test_a_client_that_goes_away_gives_the_connection_back(mode_: str) -> None:
-    async with bounded(api_run_timeout_seconds=3) as (w, mcp):
-        await leave_during_a_search(w, mcp, mode_)
-        w.gate.set()
-        assert not (await mcp.call("search", NEEDLE, mode=mode_)).error
+async def test_a_client_that_goes_away_leaves_its_call_to_end(mode_: str) -> None:
+    """A client that closes its socket while its search waits for a lock: in both protocols the
+    statement goes on and the connection stays taken until the run's hold bound ends them
+    (M10-16)."""
+    async with leaving(database_pool_max=4, api_run_timeout_seconds=BOUND) as world:
+        await world.db.hold()
+        async with world.client("search", mode_):
+            await world.waits(1)
+            assert world.pool.held == 1
+        started = time.perf_counter()
+        await asyncio.sleep(0.5)
+        assert (await world.db.active(), world.pool.held) == (1, 1)
+        await world.ended()  # the lock is still held
+        assert time.perf_counter() - started < BOUND + 3  # the margin is for a loaded machine
+        await world.db.release()
+        assert not (await world.mcp.call("search", NEEDLE, mode=mode_)).error
 
 
 async def test_a_pool_that_fails_says_nothing(mode: str, caplog: pytest.LogCaptureFixture) -> None:

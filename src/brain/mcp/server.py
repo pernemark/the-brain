@@ -130,7 +130,11 @@ def create_mcp_app(settings: Settings, api: FastAPI | None = None) -> Router:
         # The edge refuses every Origin; the SDK's own check would log the header's value.
         security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False),
         max_request_body_size=MAX_BODY_BYTES,
-        json_cancel_on_disconnect=True,
+        # A call whose client has gone runs to its end (M10-16). Cancelled as the SDK does it, at
+        # every ``await``, the request that stops a statement is cut: the pool gets its place back
+        # while the statement goes on in PostgreSQL, so the pool would bound nothing. The protocol
+        # asks for the cancellation; the hold bound of the run ends the call instead.
+        json_cancel_on_disconnect=False,
     )
 
     @asynccontextmanager
