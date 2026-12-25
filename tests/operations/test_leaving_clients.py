@@ -280,6 +280,22 @@ async def test_a_lost_long_read_keeps_its_places_until_it_has_ended(
             await asyncio.sleep(0.1)
 
 
+async def test_a_lost_short_read_keeps_no_long_one_out(
+    db_url: str, database: Database, cancels: Callable[[Cancel], None]
+) -> None:
+    cancels(lose)
+    async with serving(db_url, operator_timeout_seconds=10) as server, database.locked():
+        leaver = Leaver(server, {})
+        await database.comes_to(1)
+        leaver.leave()
+        await leaver.task
+        assert await database.running() == 1
+        long = asyncio.create_task(ask(server, "list_gaps", "timeout_seconds=60"))
+        await database.comes_to(2)
+        long.cancel()
+        await asyncio.gather(long, return_exceptions=True)
+
+
 async def test_a_lost_one_counts_no_longer_than_its_bound(db_url: str, database: Database) -> None:
     async with serving(db_url, operator_timeout_seconds=1) as server:
         async with database.locked():
