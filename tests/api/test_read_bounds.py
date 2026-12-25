@@ -2,6 +2,10 @@
 the bounds cost the process. Real PostgreSQL and the real route; synthetic data only. The numbers in
 the docstrings are the acceptance criteria of ``docs/work/M10-14.md``. The bounds stand here as
 numbers, so that a constant that is changed alone is red whatever it costs.
+
+No result here has parts (M10-15): a set is made for each over 1 MiB, and :func:`stored` takes it
+away, as it is before the first run of a source after an upgrade. So what is over 1 MiB is read
+whole, which is what these bounds are for.
 """
 
 from __future__ import annotations
@@ -101,6 +105,7 @@ async def stored(
             item.revision_id,
         )
         assert size == result_size(document) - len(FAKE) + len(essence_of(media_type) or "")
+        await w.execute("DELETE FROM extraction_parts")
     return item
 
 
@@ -212,9 +217,10 @@ async def test_an_item_out_of_sight_is_one_404_whatever_its_size(
 
 # ---- 4: the memory -------------------------------------------------------------------------------
 
-# MiB over the idle process. Measured: 77 for both, 70 for the document, 11 for the text. The limits
-# are a quarter over that, and 5 MiB over it for the text. The 96 here is a quarter over the 77, not
-# the 96 by which the work file chooses a bound: that one is for the whole process in the image.
+# MiB over the idle process. Measured: 75 to 80 for both, 70 for the document, 11 for the text. The
+# limits are a quarter over that, and 5 MiB over it for the text. The 96 here is a quarter over the
+# first figure, 77, not the 96 by which the work file chooses a bound: that one is for the whole
+# process in the image.
 PAIR, ALONE, TEXT = 96, 88, 16
 
 

@@ -193,8 +193,8 @@ async def readable(
     place: Place, settings: Settings, reads: Reads
 ) -> tuple[ItemWorld, dict[UUID, tuple[str, str | None]]]:
     """Items for ``/read`` in the content store of ``settings``, with the status and the text that
-    each gives: one read from its source, one from its extraction, one whose extraction failed and
-    one that no extractor takes."""
+    each gives: one read from its source, one from its extraction, one from the parts of a large one
+    (M10-15), one whose extraction failed and one that no extractor takes."""
     extraction = Extraction(place.url)
     store = S3ContentStore(settings, extraction.connect)
     extraction.store = store  # type: ignore[assignment]
@@ -205,12 +205,21 @@ async def readable(
     document = await items.item(
         "document", fake("layout paged", "at page=1", "text a paragraph"), FAKE, groups=mine
     )
+    page = "word " * 60_000
+    large = await items.item(
+        "large",
+        fake("layout paged", *(f"at page={n}\ntext {n} {page}" for n in range(1, 5))),
+        FAKE,
+        groups=mine,
+    )
     failed = await items.item("failed", b"not the format", FAKE, groups=mine)
     unknown = await items.item("unknown", b"some", "application/x-brain-none", groups=mine)
     await items.extract()
+    assert await extraction.rows("SELECT 1 FROM extraction_parts")  # what ``large`` is read from
     return items, {
         text.asset: ("ok", "as it is\n"),
         document.asset: ("ok", "a paragraph"),
+        large.asset: ("ok", "1 " + "word " * 3_999),
         failed.asset: ("unreadable", None),
         unknown.asset: ("unreadable", None),
     }

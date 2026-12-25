@@ -218,7 +218,9 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
             *("asset_id", "revision_id", "reason", "extractor", "attempts", "first_at", "last_at"),
         ),
     },
-    "extraction_parts": {  # none for the API: nothing there reads them yet (M10-15)
+    "extraction_parts": {
+        # Every column there is, named one by one: a later one is not read without a decision.
+        API: _read("extraction_id", "kind", "position", "format", "part_hash"),
         WORKER: _on(SELECT, INSERT, DELETE),
         PURGE: _on(SELECT),  # a row goes with its record, by the database
     },

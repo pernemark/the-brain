@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -12,6 +13,7 @@ import pytest
 from brain.api import read_route
 from brain.core.s3_content_store import S3ContentStore
 from tests.api.item_support import FAKE, OTHERS, fake, item_world
+from tests.api.parts_support import WHOLE_UP_TO, Given, forget, large, other_format, pages, text_of
 from tests.api.run_support import new_service
 from tests.api.search_support import search_world
 from tests.api.test_related_route import world as related_world
@@ -49,6 +51,39 @@ async def same(
     expected = direct.text if status == 200 else direct.json()["detail"]
     assert answer == Told(expected, status != 200)
     return answer
+
+
+async def test_a_document_in_parts(db_url: str, s3_env: S3Env, mode: str) -> None:
+    """M10-15 criterion 8: the pieces, a page, a place that is not there, a set that is not whole,
+    and ``too_large`` once there is no set."""
+    async with item_world(db_url, S3ContentStore(s3_env.settings, provider(db_url))) as w:
+        document = pages(WHOLE_UP_TO + 1, failures=2)
+        item = await large(w, document, revision="v1")
+        async with mcp_over(w.reads.app, w.reads.fake, w.reads.authenticator) as mcp:
+
+            async def read(expected: str, **more: Any) -> dict[str, Any]:
+                answer = await same(mcp, "read", {"asset": str(item.asset), **more}, mode=mode)
+                body: dict[str, Any] = json.loads(answer.text)
+                assert body["status"] == expected
+                return body
+
+            body = await read("ok", limit=100_000)
+            held = body["results"][0]["content"]
+            while body["next"] is not None:
+                body = await read("ok", limit=100_000, revision="v1", start=body["next"])
+                held += body["results"][0]["content"]
+            assert held == text_of(document)
+            await read("ok", range="page=7")
+            await read("ok", revision="v1", range="page=2-300", start=100_000)
+            await read("no_such_range", range="page=99999")
+            await other_format(w, item)
+            await read("too_large", range="page=7")
+            await forget(w, item)
+            await read("too_large")
+            await w.extract(None, Given({}))
+            await read("ok", range="page=7")
+            await w.execute("DELETE FROM extraction_parts WHERE kind = 'text' AND position = 0")
+            await read("not_ready")
 
 
 def scope(*values: object) -> tuple[str, str]:
