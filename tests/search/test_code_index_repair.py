@@ -108,8 +108,9 @@ async def test_an_interrupted_replacement_is_repaired(zoekt: CodeWorld, mix: str
         place(kept, numbered(shard_file(zoekt, source, 1), 1 if held == 2 else 2))
         await settles(zoekt, source, 1, (held, held + 1))
 
-    await zoekt.run(source)
-    assert zoekt.requests(source) == [f"r1.{snapshot}.tar"]
+    with zoekt.held_back():
+        await zoekt.run(source)
+        assert zoekt.requests(source) == [f"r1.{snapshot}.tar"]
     await settles(zoekt, source, 1, (3, 3))
     found = await zoekt.find("needle", source)
     assert sorted(line.text for hit in found.hits for line in hit.lines) == [
@@ -117,8 +118,9 @@ async def test_an_interrupted_replacement_is_repaired(zoekt: CodeWorld, mix: str
         "needle three",
         "needle two",
     ]
-    await zoekt.run(source)
-    assert zoekt.requests(source) == []
+    with zoekt.held_back():
+        await zoekt.run(source)
+        assert zoekt.requests(source) == []
     index = Path(services.require(services.ZOEKT_INDEX_DIR))
     assert len(list(index.glob(f"{c.repository_name(source, 1)}_v*"))) == 1
     assert not (index / ".staging").exists()
@@ -140,8 +142,9 @@ async def test_a_whole_repository_is_left_alone(zoekt: CodeWorld) -> None:
     await zoekt.repository(source, 1, files)
     await zoekt.index(source)
     await settles(zoekt, source, 1, (len(files), len(files)))
-    await zoekt.run(source)
-    assert zoekt.requests(source) == []
+    with zoekt.held_back():
+        await zoekt.run(source)
+        assert zoekt.requests(source) == []
 
 
 async def test_repositories_with_the_same_files_are_counted_apart(zoekt: CodeWorld) -> None:
@@ -162,8 +165,9 @@ async def test_repositories_with_the_same_files_are_counted_apart(zoekt: CodeWor
     place(kept, numbered(shard_file(zoekt, source, 3), 1))
     await settles(zoekt, source, 3, (2, 3))
 
-    await zoekt.run(source)
-    assert zoekt.requests(source) == [f"r3.{newest}.tar"]
+    with zoekt.held_back():
+        await zoekt.run(source)
+        assert zoekt.requests(source) == [f"r3.{newest}.tar"]
 
 
 async def test_a_shard_nobody_knows_is_removed(zoekt: CodeWorld) -> None:
@@ -174,8 +178,9 @@ async def test_a_shard_nobody_knows_is_removed(zoekt: CodeWorld) -> None:
     assert snapshot is not None
     await put(zoekt, source, 299, OLD, first_of(FILES, 1))
     await zoekt.until(source, {"r1": snapshot, "r299": OLD})
-    await zoekt.run(source)
-    assert zoekt.requests(source) == ["r299.delete"]
+    with zoekt.held_back():
+        await zoekt.run(source)
+        assert zoekt.requests(source) == ["r299.delete"]
     await zoekt.until(source, {"r1": snapshot})
 
 
@@ -194,8 +199,9 @@ async def test_the_list_bound_is_not_reached_however_many_repositories(
     monkeypatch.setattr(zoekt_client, "NAMES_GROUP", 2)
     found = await zoekt.find("needle", source)
     assert {hit.asset.id for hit in found.hits} == {hit.asset.id for hit in alone.hits}
-    await zoekt.run(source)
-    assert zoekt.requests(source) == []
+    with zoekt.held_back():
+        await zoekt.run(source)
+        assert zoekt.requests(source) == []
     monkeypatch.setattr(zoekt_client, "GROUP", 500)
     with pytest.raises(CodeIndexRejected):
         await zoekt.find("needle", source)
