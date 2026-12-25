@@ -42,6 +42,7 @@ async def catalog(aconn: AConn) -> Catalog:
     await aconn.execute(
         "UPDATE sources SET config = %s::jsonb WHERE name = 'unreadable'", (FORMS["integer"],)
     )
+    await aconn.execute("UPDATE sources SET connector_type = 'github' WHERE name = %s", (FULL,))
     await run(aconn, found[OFF], "backfill", "succeeded", NOW)
     await made.finished(found[FULL])
     await made.finished(found[OFF], partial=True)
@@ -80,6 +81,11 @@ async def fill(made: Catalog, source: UUID) -> None:
             await made.item(source, collection, evidence=evidence)
         await made.item(source, collection, deleted=True)
     await made.item(source, ids["A"])  # nothing is missing here
+    # A file of a repository that the code index does not have (M08-31).
+    file, _ = await made.item(source, ids["Z/\u0416"])
+    await made.conn.execute(
+        "UPDATE assets SET external_id = 'repo/1/file/' || id WHERE id = %s", (file,)
+    )
 
 
 def without_ids(found: dict[str, Any]) -> list[dict[str, Any]]:
@@ -115,7 +121,7 @@ async def test_the_gaps(db_url: str, catalog: Catalog, desk: Desk) -> None:
     # The control: the catalog has what the criterion names.
     everything = whole["sources"][names.index(FULL)]["collections"]
     kinds = {gap["kind"] for each in everything for gap in each["gaps"]}
-    assert len(kinds) == 8
+    assert len(kinds) == 9
     assert {each["retired"] for each in everything} == {True, False}
     assert None in {each["external_id"] for each in everything}
     states = {"discovered", "indexed", "stale", "denied", "skipped", "failed", "without_state"}

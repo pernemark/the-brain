@@ -1,5 +1,6 @@
 """Pure rules of ``python -m brain.operations.gaps`` (M12-3 decisions 5, 6 and 9): folding reasons,
-naming the gaps of extraction, indexing and permissions (M12-50), and the output. No I/O.
+naming the gaps of extraction, indexing, code search (M08-31) and permissions (M12-50), and the
+output. No I/O.
 
 Names come from connectors and are untrusted (spec D11): the line form escapes every text with
 ``retire_calc.escape``, so none can start a line, add a field or move the cursor.
@@ -26,6 +27,12 @@ INDEX_INCOMPLETE: Final = "index_incomplete"
 PERMISSION_UNKNOWN: Final = "permission_unknown"
 PERMISSION_ERROR: Final = "permission_error"
 PERMISSION_MISSING: Final = "permission_missing"
+CODE_NOT_INDEXED: Final = "code_not_indexed"
+# Its codes. What the last code index job saw, and what the newest manifest of the repository holds.
+NOT_SERVED: Final = "not_served"  # the indexer took the archive, and Zoekt does not serve it
+WAITING: Final = "waiting"  # an archive given by an earlier job was not taken yet
+LEFT_OUT: Final = "left_out"  # the newest archive does not hold the file at this revision
+NO_ARCHIVE: Final = "no_archive"  # the repository has none
 KINDS: Final = (NOT_EXTRACTED, NO_EXTRACTOR, EXTRACTION_FAILED, NOT_INDEXED, INDEX_INCOMPLETE)
 
 Fields = dict[str, Any]
@@ -39,6 +46,14 @@ class FetchedGroup:
     failure: str | None  # the code of a failed extraction
     entry_is_current: bool  # the index holds this revision
     incomplete: str | None  # why the index holds only part of it
+    items: int
+
+
+@dataclass(frozen=True)
+class CodeGroup:
+    """Files that code search does not have, for one reason."""
+
+    code: str
     items: int
 
 
@@ -85,6 +100,13 @@ def gaps(groups: Iterable[FetchedGroup], *, retired: bool) -> list[tuple[str, st
     return sorted(listed, key=lambda gap: (KINDS.index(gap[0]), -gap[2], gap[1] or ""))
 
 
+def code_gaps(groups: Iterable[CodeGroup], *, retired: bool) -> list[tuple[str, str, int]]:
+    """``(kind, code, items)``, the most frequent code first. A retired collection has none: its
+    items leave the index on purpose."""
+    listed = [(CODE_NOT_INDEXED, group.code, group.items) for group in groups if not retired]
+    return sorted(listed, key=lambda gap: (-gap[2], gap[1]))
+
+
 def permission_gaps(found: Unreadable, *, retired: bool) -> list[tuple[str, None, int]]:
     """``(kind, None, items)`` for each count that is not zero. A retired collection has none:
     nobody sees its items, whatever their permissions."""
@@ -96,7 +118,9 @@ def permission_gaps(found: Unreadable, *, retired: bool) -> list[tuple[str, None
     return [(kind, None, items) for kind, items in counted if items and not retired]
 
 
-def collection_fields(found: CollectionGaps, groups: Iterable[FetchedGroup]) -> Fields:
+def collection_fields(
+    found: CollectionGaps, groups: Iterable[FetchedGroup], code: Iterable[CodeGroup]
+) -> Fields:
     counts = found.counts
     return {
         "external_id": found.external_id,
@@ -113,6 +137,7 @@ def collection_fields(found: CollectionGaps, groups: Iterable[FetchedGroup]) -> 
             {"kind": kind, "code": code, "items": items}
             for kind, code, items in (
                 *gaps(groups, retired=counts.retired),
+                *code_gaps(code, retired=counts.retired),
                 *permission_gaps(found.unreadable, retired=counts.retired),
             )
         ],

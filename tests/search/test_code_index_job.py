@@ -95,8 +95,10 @@ async def test_an_unchanged_repository_reads_no_blob_and_spools_nothing(
         patch.setattr(Mirror, "blob", refuse)
         await run(code, source, r1=A)
     assert code.requests(source) == []
-    # Whatever else Zoekt serves is replaced: nothing, an older shard, or two shards at once.
+    # Whatever else Zoekt serves is replaced: nothing, an older shard, or two shards at once. Each
+    # time for the first job that sees it; the second one in a row waits (M08-31 decision 2).
     for served in ({}, {"r1": "0" * 64}):
+        await run(code, source, r1=A)
         await run(code, source, **served)
         assert code.requests(source) == [TAR]
         (code.spool / f"brain-{source}-{TAR}").unlink()
@@ -218,18 +220,22 @@ async def test_empty_set_clears_pending_request_without_shard(code: CodeWorld, h
     # The indexer may be at work on the archive, so its shard is asked to go (M12-78).
     assert code.requests(source) == ["r1.delete"]
     assert await snapshots(code, source) == []
-    await code.run(source, c.scripted(), **values)  # written again until the indexer takes it
+    await code.run(source, c.scripted(), **values)  # left until the indexer takes it (M08-31)
     assert code.requests(source) == ["r1.delete"]
     (code.spool / f"brain-{source}-r1.delete").unlink()
     await code.run(source, c.scripted(), **values)
     assert os.listdir(code.spool) == []
 
 
-async def test_a_pending_removal_gives_way_to_a_new_archive(code: CodeWorld) -> None:
+async def test_a_pending_removal_gives_way_to_no_archive(code: CodeWorld) -> None:
+    """The first job after the indexer has taken it archives the repository (M08-31)."""
     source = await code.source()
     await code.repository(source, 1, FILES)
     for name in (f"r1.{'0' * 64}.tar", "r1.delete"):
         (code.spool / f"brain-{source}-{name}").touch()
+    await run(code, source)
+    assert code.requests(source) == ["r1.delete"]
+    (code.spool / f"brain-{source}-r1.delete").unlink()
     await run(code, source)
     assert code.requests(source) == [TAR]
 

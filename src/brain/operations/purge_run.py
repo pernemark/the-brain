@@ -165,7 +165,6 @@ class Purge:
                     self.zoekt,
                     source.id,
                     source.connector_type,
-                    enabled=source.enabled,
                     removed=source.removed,
                 )
                 done["repositories"], done["waiting"] = code.repositories, code.waiting

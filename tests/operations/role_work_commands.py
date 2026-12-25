@@ -246,22 +246,30 @@ async def purge_work(place: Place) -> AsyncIterator[Work]:
             await world.rows("UPDATE collections SET retired_at = now() WHERE external_id = 'A'")
             await world.remove_source(other=True)
 
-        async def repository() -> None:
+        async def repository(*, enabled: bool) -> None:
             source = await code.source()
             await code.repository(source, 1, {b"kept.txt": b"kept", b"gone.txt": b"gone"})
             await code.index(source)
             await code.delete(source, 1, b"gone.txt")
+            if not enabled:
+                await code.execute("UPDATE sources SET enabled = false WHERE id = %s", source)
 
         async def work() -> None:
             await seeded()
-            await repository()
+            await repository(enabled=True)
+            await repository(enabled=False)
             await world.expire()
             await command(purge.main, "--dry-run")
             found = json.loads(await command(purge.main, "--json"))
             assert found["deleted"] >= 2, found
             assert found["retired"] >= 1, found
             assert found["removed"] >= 1, found
-            assert found["repositories"] >= 1, found  # archived again
+            # Each is asked to be removed, and its last manifest goes with the rows of its files.
+            assert found["repositories"] >= 2, found
+            manifests = (
+                "SELECT 1 FROM code_index_snapshots UNION ALL SELECT 1 FROM code_index_files"
+            )
+            assert await world.rows(manifests) == []
             stray = uuid4().bytes
             key = object_key(hashlib.sha256(stray).hexdigest())
             world.client.put_object(Bucket=world.bucket, Key=key, Body=stray)
