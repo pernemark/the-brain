@@ -194,6 +194,23 @@ async def test_a_lost_write_stops_the_switch(
 # --- criterion 7: the alias ---------------------------------------------------------------------
 
 
+def _taken(world: World, index: str) -> dict[str, Any]:
+    return {"remove": {"index": index, "alias": world.alias, "must_exist": True}}
+
+
+def _given(world: World, index: str) -> dict[str, Any]:
+    return {"add": {"index": index, "alias": world.alias, "is_write_index": True}}
+
+
+def _alias_requests(transport: support.Hooked) -> list[Any]:
+    """The actions of each request that changes an alias."""
+    return [
+        json.loads(body)["actions"]
+        for request, body in zip(transport.requests, transport.sent, strict=True)
+        if request == "POST /_aliases"
+    ]
+
+
 async def test_the_alias_moves_in_one_request(world: World) -> None:
     await _indexed(world)
     old = await world.index()
@@ -207,16 +224,12 @@ async def test_the_alias_moves_in_one_request(world: World) -> None:
 
     report = await support.rebuild(world, None, transport)
 
-    switches = [
-        json.loads(body)["actions"]
-        for request, body in zip(transport.requests, transport.sent, strict=True)
-        if request == "POST /_aliases"
-    ]
-    assert switches == [
-        [
-            {"remove": {"index": old, "alias": world.alias}},
-            {"add": {"index": report.index, "alias": world.alias}},
-        ]
+    *deletions, switch = _alias_requests(transport)
+    assert switch == [_taken(world, old), _given(world, report.index)]
+    # Each beside the live index, in one request that is refused once the alias has moved on.
+    assert deletions == [
+        [_taken(world, old), _given(world, old), {"remove_index": {"index": name}}]
+        for name in sorted(set(abandoned))
     ]
     assert not any("/_alias/" in r and r.startswith("PUT") for r in transport.requests)
     _assert_no_pattern_is_written(transport)
@@ -247,13 +260,9 @@ async def test_an_alias_on_two_indexes_loses_both_by_name(world: World) -> None:
 
     report = await support.rebuild(world, None, transport)
 
-    (switch,) = [
-        json.loads(body)["actions"]
-        for request, body in zip(transport.requests, transport.sent, strict=True)
-        if request == "POST /_aliases"
-    ]
-    removed = [{"remove": {"index": name, "alias": world.alias}} for name in sorted([old, other])]
-    assert switch == [*removed, {"add": {"index": report.index, "alias": world.alias}}]
+    (switch,) = _alias_requests(transport)
+    removed = [_taken(world, name) for name in sorted([old, other])]
+    assert switch == [*removed, _given(world, report.index)]
     _assert_no_pattern_is_written(transport)
     assert await world.index() == report.index
     assert sorted(await world.indexes()) == sorted([report.index, other])
