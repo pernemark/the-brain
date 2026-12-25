@@ -68,7 +68,8 @@ def test_whether_it_was_shown_is_true_false_or_left_out(action: str) -> None:
             assert rules.parse(action, raw)[rules.SHOWN] is value
         else:
             assert refused(action, raw).field is None
-    for wrong in (None, 0, 1, "true", [], {}):
+    others: list[object] = [None, 0, 1, "true", [], {}]
+    for wrong in others:
         assert refused(action, json.dumps({**good, rules.SHOWN: wrong}).encode()).field is None
 
 

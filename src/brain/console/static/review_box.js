@@ -76,8 +76,7 @@ function isReview(review) {
  *  not say. */
 function placeOf(place) {
   if (place.host === null) return ["a directory of this deployment"];
-  const host = make("strong", "host",
-    place.host.includes(":") ? `[${place.host}]` : place.host);
+  const host = make("strong", "host", place.host); // an IPv6 address comes in its brackets
   const origin = within(make("span", "origin"), place.scheme === null ? "" : `${place.scheme}://`,
     host, place.port === null ? "" : `:${place.port}`);
   const rest = [
