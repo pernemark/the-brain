@@ -287,6 +287,20 @@ def test_a_name_that_is_not_that_of_a_live_source_is_refused(station: Station) -
         assert "canary" not in found.stderr
 
 
+def test_a_name_that_looks_like_an_option(station: Station) -> None:
+    """A client may choose such a name: 0 for the help would look like a source that was stopped."""
+    for name in ("-h", "--help", "--json"):
+        source_id = station.add(name)
+        rows = station.rows()
+        found = station.run(*COMMAND, name)
+        assert station.rows() == rows, name
+        assert station.is_on(source_id)
+        assert (found.returncode, found.stdout) == (2, ""), (name, found)
+        found = station.run(*COMMAND, "--json", "--", name)
+        assert not station.is_on(source_id), name
+        assert (found.returncode, json.loads(found.stdout)["changed"]) == (0, True), name
+
+
 def test_the_module_of_the_same_name_does_nothing_and_says_so(station: Station) -> None:
     source_id = station.add()
     rows = station.rows()

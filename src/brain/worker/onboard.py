@@ -88,7 +88,8 @@ class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         del message
         self.print_usage(sys.stderr)
-        self.exit(USAGE, f"{self.prog}: invalid arguments; see --help\n")
+        more = "; see --help" if self.add_help else ""
+        self.exit(USAGE, f"{self.prog}: invalid arguments{more}\n")
 
 
 def _bounded(high: int) -> Callable[[str], int]:
@@ -110,7 +111,11 @@ def parser() -> argparse.ArgumentParser:
     )
     sub = top.add_subparsers(dest="command", required=True, parser_class=_Parser)
     for name, text in HELPS.items():
-        command = sub.add_parser(name, help=text, description=text, allow_abbrev=False)
+        # `disable --help` would end with 0 for a source of that name, which stays on.
+        helps = name != "disable"
+        command = sub.add_parser(
+            name, help=text, description=text, allow_abbrev=False, add_help=helps
+        )
         if name not in ("check", "add"):
             command.add_argument("name", metavar="NAME", help="exact source name")
         if name in ("check", "add", "update"):

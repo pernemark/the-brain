@@ -1908,12 +1908,16 @@ uv run python -m brain.worker.onboard disable team-wiki               # switch i
   ```
 
   - **The source is off when the command has ended with exit code 0, and only then.** `changed` says whether it was on before. 3 is a name
-    that no source has, or a removed source: nothing was done. After 1 look with `show`, in the same way, whether it is on.
+    that no source has, or a removed source, and 2 a line that it does not understand: nothing was done. After 1 run it again: that does no
+    harm, and `changed` says whether the source was still on.
+  - It has no `--help`. Before a name that begins with `-` put `--`: `python -m brain.worker.onboard disable -- -h`.
   - Readers no longer find its content, and it gets no further job. A job that runs goes on to its end.
   - **When somebody holds the source,** for example a console that stands still in the middle of a write, the command waits as long as that
     takes. When it has waited for 10 seconds it says so on stderr: restart the console (`docker compose restart console`), which frees
     the source, and the command goes on by itself. Ended with Ctrl+C it gives exit code 1, and the source is still on, unless it was just
-    being stored: look with `show`.
+    being stored: run it again.
+  - **When the page stood still, restart the console in any case and run the command once more.** When it goes on, the console can still carry
+    out a "Switch on" that somebody had clicked before. `changed` says whether the source had been switched on again.
   - **`python -m brain.operations.onboard` is not a command.** Whatever stands behind it, it does nothing, says so and ends with 2.
 - **Settings that nobody has confirmed** (M13-28): those that a client wrote over MCP. For such a source
   `show` also prints `unconfirmed: true`, the settings and each of the two schedules as one line of JSON, and `review`, one line of JSON for each entry: `addresses` (from
