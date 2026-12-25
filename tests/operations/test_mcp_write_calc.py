@@ -311,6 +311,20 @@ def request(name: str, arguments: Any) -> tuple[str, str, Any, str]:
     return made.method, made.path, json.loads(made.body), made.source
 
 
+def test_a_body_is_compact_and_in_utf_8() -> None:
+    """So the bound of a request, 256 KiB, comes after that of the settings, 128 KiB."""
+    given = {"name": "\u7ef4", "connector_type": "web", "settings": {"a": [1, "\U0001f600"]}}
+    body = app_call("add_source", given).body
+    assert body is not None
+    assert body.decode("utf-8") == (
+        '{"name":"\u7ef4","connector_type":"web","settings":{"a":[1,"\U0001f600"]},'
+        '"schedule":null,"reconcile_schedule":null}'
+    )
+    half = app_call("add_source", {**given, "name": "\ud800"}).body  # the route refuses it
+    assert half is not None
+    assert json.loads(half)["name"] == "\ud800"
+
+
 def test_each_tool_is_one_request_of_the_console() -> None:
     body = {**NEW, "schedule": None, "reconcile_schedule": None}
     assert request("add_source", NEW) == ("POST", "/api/sources", body, "")
