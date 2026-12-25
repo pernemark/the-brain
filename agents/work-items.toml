@@ -1207,11 +1207,12 @@ lane = "search"
 depends = ["M08-23", "M08-26"]
 title = "test(search): what the snapshot atoms cost in Zoekt"
 
-# At once, beside M08-29: without it a repository of more than about 100 to 200 MB of text is not in the code index.
+# At once. In `worker`, which is free, so that it is built beside M13-22 (`infra`) and M08-29; its scripts are
+# authorised. Without it a repository of more than about 100 to 200 MB of text is not in the code index.
 [[item]]
 key = "M08-30"
 issue = 733
-lane = "infra"
+lane = "worker"
 depends = ["M12-78"]
 title = "fix(search): the Zoekt indexer keeps within its memory, whatever the size of an archive"
 
