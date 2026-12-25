@@ -32,7 +32,7 @@ from brain.search.opensearch_client import OpenSearchClient
 from brain.testing.fake_connector import FakeBackend, FakeConnector
 from brain.testing.fake_content_store import FakeContentStore
 from brain.worker import composition, rebuild_index, request_steps
-from tests.operations.database_role_support import RoleSet, granted_database, role_set
+from tests.operations.database_role_support import RoleSet, execute, granted_database, role_set
 from tests.search.query_support import find, ids
 from tests.search.support import World
 from tests.worker.request_support import CHECK, REBUILD, REINDEX, Holding, Site, report
@@ -181,6 +181,36 @@ async def test_a_stop_during_a_rebuild(
     async with site.loop():
         assert (await site.ended(await site.ask(REBUILD))).state == "done"
     assert await world.indexes() == [await world.index()]
+
+
+async def test_a_rebuild_whose_person_cannot_be_looked_at_ends_with_the_lease(
+    site: Site, roles: RoleSet
+) -> None:
+    await site.indexed_source()
+    old = await site.world.index()
+    number = await site.ask(REBUILD)
+    own = roles.url(site.url, Role.WORKER)
+    launcher = ("tests.worker.request_launcher", "before", str(site.directory))
+    with started(own, site.directory, *launcher, **site.environment()) as worker:
+
+        async def held() -> bool:
+            return (site.directory / "held").exists()
+
+        async def refused() -> bool:
+            return "InsufficientPrivilege" in worker.output()
+
+        await until(held, BOUND)
+        with psycopg.connect(site.url, autocommit=True) as conn:
+            execute(conn, "REVOKE SELECT ON service_identities FROM {}", roles.role(Role.WORKER))
+        await until(refused, BOUND)
+        assert (await site.get(number)).state == "running"
+        (site.directory / "later").touch()
+        found = await site.ended(number)
+        worker.process.send_signal(signal.SIGTERM)
+        assert await asyncio.to_thread(worker.wait) == 0
+    assert found.failed_code == "unavailable"
+    assert report(found) == ("unknown", "unavailable", None)
+    assert await site.world.index() == old
 
 
 # --- beside the engine ----------------------------------------------------------------------------

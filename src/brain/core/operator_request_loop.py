@@ -9,11 +9,12 @@ it ended. It carries nothing out itself: whoever builds it gives ``carry_out`` a
   answer is no request: nothing is done, and the row is ``lost`` when its lease is over.
 - **Before anything is done** it works out again whether a person had to confirm the request, and
   asks ``may_act`` for the one in whose name it is done. No answer is no.
-- **While it works** it asks ``may_act`` again each minute: a clear no cancels the work. No answer
-  changes nothing then, since the lease already bounds a catalog that is away.
 - **The lease** is counted from before the call that gave it, so it ends here before it ends in the
-  database. It is extended each minute. When that is refused, or cannot be done until the lease is
-  over, the work is cancelled. Nothing else is taken until the work has ended.
+  database. Each minute one transaction asks ``may_act`` again and extends it, only after a yes. A
+  clear no, or a refusal to extend, cancels the work at once. Without an answer it is tried again
+  until the lease is over, and that cancels the work too: so nothing goes on for longer than a
+  lease after the last yes. Nothing else is taken until the work has ended.
+- **One connection at a time:** a transaction waits until the last one has let go of its own.
 - **A stop** cancels the work. The end of the request is still written, for as long as the process
   waits for :meth:`RequestLoop.run`.
 - No record holds a step, a result, the text of an error or a name: numbers, known actions and
@@ -58,12 +59,12 @@ LEASE_SECONDS: Final = 300.0  # what ``operator_requests`` gives
 EXTEND_SECONDS: Final = 60.0
 RETRY_SECONDS: Final = 5.0
 TRY_SECONDS: Final = 30.0
-"""How long one transaction of the loop, and ``may_act``, may take."""
+"""How long one transaction of the loop may take."""
 
 Conn = psycopg.AsyncConnection[Any]
 Connect = Callable[[], AbstractAsyncContextManager[Conn]]
 """A connection for one transaction."""
-MayAct = Callable[[str], Awaitable[bool]]
+MayAct = Callable[[Conn, str], Awaitable[bool]]
 """Whether this name may have something done now. It raises when that could not be looked at."""
 CarryOut = Callable[[Request, Steps], Awaitable[str | None]]
 """Does the steps in order, says how each ended, and gives None when all are done, else the fixed
@@ -74,10 +75,7 @@ is committed,** so that this is true whatever follows. What it raises becomes ``
 
 @dataclass
 class _Lease:
-    """When it is over, and the code that the work ends with once nothing extends it any more."""
-
     until: float
-    code: str = STOPPED
 
 
 class RequestLoop:
@@ -103,6 +101,7 @@ class RequestLoop:
         self._clock = clock
         self._woken = asyncio.Event()
         self._waits = Waits(sleep)
+        self._one = asyncio.Lock()  # held by whatever has the connection
 
     def __repr__(self) -> str:
         return f"<RequestLoop {self._performer}>"
@@ -152,7 +151,9 @@ class RequestLoop:
         stop = asyncio.create_task(self._stop.wait())
         try:
             await asyncio.wait({work, keep, stop}, return_when=asyncio.FIRST_COMPLETED)
-            cancelled = None if work.done() else lease.code
+            cancelled = None
+            if not work.done():
+                cancelled = keep.result() if keep.done() and not keep.exception() else STOPPED
             while not work.done():
                 work.cancel()  # again only after a while: a second one can cut its cleaning up
                 await self._waits.first(asyncio.wait({work}), self._sleep(TRY_SECONDS))
@@ -166,8 +167,13 @@ class RequestLoop:
         """Both looks, then the steps."""
         if (refusal := refusal_of(request)) is not None:
             return refusal
-        if (allowed := await self._allowed(request)) is not True:
-            return UNAVAILABLE if allowed is None else NOT_ALLOWED
+        try:
+            allowed = await self._transaction(lambda conn: self._allowed(conn, request))
+        except Exception as error:
+            self._failed("look", error)
+            return UNAVAILABLE
+        if not allowed:
+            return NOT_ALLOWED
         steps.at_work = True
         code = await self._carry_out(request, steps)
         if not (steps.complete if code is None else is_code(code)):
@@ -175,14 +181,10 @@ class RequestLoop:
         steps.at_work = False
         return code
 
-    async def _allowed(self, request: Request) -> bool | None:
-        """Whether the one in whose name it is done may have it done now. None: not known."""
+    async def _allowed(self, conn: Conn, request: Request) -> bool:
+        """Whether the one in whose name it is done may have it done now."""
         name = request.decided_by or request.asked_by  # whoever confirmed it acts
-        try:
-            return await self._waits.within(TRY_SECONDS, self._may_act(name)) is True
-        except Exception as error:
-            self._failed("look", error)
-            return None
+        return await self._may_act(conn, name) is True
 
     def _ended(
         self, work: asyncio.Task[str | None], cancelled: str | None
@@ -199,30 +201,32 @@ class RequestLoop:
             return UNAVAILABLE, None
         return ERROR, {"error_class": reason_of(error)}
 
-    async def _keep(self, request: Request, lease: _Lease) -> None:
-        """Extend the lease each minute, and look again at who acts. It returns when the lease is
-        over or refused, or on a clear no."""
+    async def _keep(self, request: Request, lease: _Lease) -> str:
+        """Extend the lease each minute, for one who may still act. When nothing extends it any
+        more: the code that the work ends with."""
+
+        async def refusal(conn: Conn) -> str | None:
+            if not await self._allowed(conn, request):
+                return NOT_ALLOWED
+            return None if await extend(conn, request.number, self._performer) else STOPPED
+
         pause = EXTEND_SECONDS
         while (left := lease.until - self._clock()) > 0:
             await self._sleep(min(pause, left))
             sent = self._clock()
             if sent >= lease.until:
-                return
+                break
             try:
-                extended = await self._transaction(
-                    lambda conn: extend(conn, request.number, self._performer), lease.until - sent
-                )
+                refused = await self._transaction(refusal, lease.until - sent)
             except Exception as error:
                 self._failed("extend", error)
                 pause = RETRY_SECONDS
                 continue
-            if not extended:
-                return
+            if refused is not None:
+                return refused
             lease.until = sent + LEASE_SECONDS
             pause = EXTEND_SECONDS
-            if await self._allowed(request) is False:
-                lease.code = NOT_ALLOWED
-                return
+        return UNAVAILABLE
 
     async def _end(self, number: int, code: str | None, result: Report, lease: _Lease) -> bool:
         """Write how it ended, once at least and again until the lease is over. False: it was never
@@ -257,7 +261,7 @@ class RequestLoop:
         after ``seconds``, and after :data:`TRY_SECONDS` at most: it may be committed or not."""
 
         async def transaction() -> T:
-            async with self._connect() as conn, conn.transaction():
+            async with self._one, self._connect() as conn, conn.transaction():
                 found = await work(conn)
             return found
 

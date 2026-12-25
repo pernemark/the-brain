@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -90,6 +91,7 @@ class Rig:
     lose: bool = False
     opened: int = 0
     open: int = 0
+    most: int = 0
     held: asyncio.Event | None = None
 
     def __post_init__(self) -> None:
@@ -107,6 +109,7 @@ class Rig:
     async def connect(self) -> AsyncIterator[AConn]:
         self.opened += 1
         self.open += 1
+        self.most = max(self.most, self.open)
         try:
             if self.held is not None:
                 await self.held.wait()
@@ -127,7 +130,7 @@ class Rig:
             ended("done")
         return None
 
-    async def _may_act(self, name: str) -> bool:
+    async def _may_act(self, conn: AConn, name: str) -> bool:
         self.asked.append(name)
         return True if self.allowed is None else await self.allowed(name)
 
@@ -144,6 +147,14 @@ class Rig:
                 await asyncio.wait_for(task, BOUND)
             finally:
                 task.cancel()
+
+    async def pass_time(self, until_: float, pauses: tuple[float, ...]) -> None:
+        """Go on to ``until_``, in the steps in which the loop is known to sleep."""
+        for pause in itertools.cycle(pauses):
+            if self.time.now >= until_:
+                return
+            await self.time.asleep(pause)
+            self.time.go_on(pause)
 
     async def idle(self) -> None:
         """Until it rests, because there is no request or after an error."""

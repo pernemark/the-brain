@@ -7,7 +7,8 @@ the answer of ``extend``, and of ``take``; ``InvalidSteps`` ending the loop; ``m
 asked for the asker, and taken as yes when it could not be asked; ``extend`` left out; the steps
 that were done lost at a cancellation; the next request taken before the cancelled work has ended;
 an end not tried again; the text of an exception in the report; the look at who acts left out while
-it works, an error there taken as a no, and the asker looked at."""
+it works; the lease extended without its yes, or before it; no answer taken as a no; the asker
+looked at; ``unavailable`` left as ``stopped``; a second connection beside one that hangs."""
 
 from __future__ import annotations
 
@@ -298,32 +299,107 @@ async def test_who_is_switched_off_ends_the_work(rig: Rig) -> None:
     assert set(rig.asked) == {PERSON}
 
 
-@pytest.mark.parametrize("how", ["raises", "hangs"])
-async def test_no_answer_while_it_works_changes_nothing(rig: Rig, how: str) -> None:
-    held = Held(rig)
+class Looks:
+    """``may_act`` that answers as ``now`` says: yes, no, or not at all."""
 
-    async def looked(name: str) -> bool:
-        if held.begun.is_set() and how == "raises":
+    def __init__(self) -> None:
+        self.now = "yes"
+        self.let_go = asyncio.Event()
+        self.let_go.set()
+
+    async def __call__(self, name: str) -> bool:
+        if self.now == "raises":
             raise psycopg.OperationalError(CANARY)
-        if held.begun.is_set():
-            await asyncio.Event().wait()
-        return True
+        if self.now == "hangs":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await self.let_go.wait()
+        return self.now == "yes"
 
-    rig.allowed, rig.carry = looked, held
+
+PAUSES = {"raises": (5.0,), "hangs": (30.0, 5.0)}
+"""What the loop sleeps while it gets no answer, after the first minute."""
+
+
+@pytest.mark.parametrize("how", PAUSES)
+async def test_without_an_answer_the_work_ends_with_the_lease(rig: Rig, how: str) -> None:
+    """Five minutes after the last yes, though the lease could be extended all the time."""
+    rig.allowed, rig.carry = (looks := Looks()), (held := Held(rig))
     number = await rig.add()
     async with rig.running():
         await held.begun.wait()
-        for asked in (2, 3):
-            await rig.time.asleep(60)
-            rig.time.go_on(60)
-            await until(lambda seen=asked: len(rig.asked) == seen)  # type: ignore[misc]
-            if how == "hangs":
-                await rig.time.asleep(30)
-                rig.time.go_on(30)
-        await rig.time.asleep(60)
+        begin = rig.time.now
+        lease = (await rig.get(number)).lease_until
+        looks.now = how
+        await rig.pass_time(begin + 60, (60.0,))
+        await rig.pass_time(begin + 270, PAUSES[how])
+        if how == "raises":
+            await rig.pass_time(begin + 295, PAUSES[how])
+        last = begin + 300 - rig.time.now
+        await rig.time.asleep(last)
         assert held.cancelled_at is None
+        assert (await rig.get(number)).lease_until == lease
+        rig.time.go_on(last)
+        found = await rig.ended(number)
+    assert held.cancelled_at == begin + 300
+    assert (found.state, found.failed_code) == ("failed", "unavailable")
+    assert [each[1:] for each in outcomes(found)] == [("unknown", "unavailable")]
+    assert rig.most == 1
+
+
+@pytest.mark.parametrize("how", PAUSES)
+@pytest.mark.parametrize("answer", ["yes", "no"])
+async def test_an_answer_that_comes_late_counts(rig: Rig, how: str, answer: str) -> None:
+    rig.allowed, rig.carry = (looks := Looks()), (held := Held(rig))
+    number = await rig.add()
+    async with rig.running():
+        await held.begun.wait()
+        begin, looks.now = rig.time.now, how
+        await rig.pass_time(begin + 60, (60.0,))
+        await rig.pass_time(begin + 200, PAUSES[how])
+        looks.now = answer  # before the next look, which begins when this test waits
+        if answer == "yes":
+            for _ in range(6):  # over the end of the first lease
+                await rig.time.asleep(60)
+                rig.time.go_on(60)
+            assert held.cancelled_at is None
+            held.go.set()
+        found = await rig.ended(number)
+    code = None if answer == "yes" else "not_allowed"
+    assert found.failed_code == code
+    assert [each[1:] for each in outcomes(found)] == [("unknown" if code else "done", code)]
+
+
+@pytest.mark.parametrize("how", PAUSES)
+async def test_a_stop_without_an_answer_is_a_stop(rig: Rig, how: str) -> None:
+    rig.allowed, rig.carry = (looks := Looks()), (held := Held(rig))
+    number = await rig.add()
+    async with rig.running():
+        await held.begun.wait()
+        looks.now = how
+        await rig.pass_time(rig.time.now + 60, (60.0,))
+        await rig.time.asleep(PAUSES[how][0])
+        rig.stop.set()
+        assert (await rig.ended(number)).failed_code == "stopped"
+
+
+async def test_a_look_that_lets_go_late_keeps_the_only_connection(rig: Rig) -> None:
+    rig.allowed, rig.carry = (looks := Looks()), (held := Held(rig))
+    number = await rig.add()
+    async with rig.running():
+        await held.begun.wait()
+        looks.now = "hangs"
+        looks.let_go.clear()
+        await rig.pass_time(rig.time.now + 60, (60.0,))
+        await rig.pass_time(rig.time.now + 35, (30.0, 5.0))  # given up, and tried again
+        await rig.time.asleep(30)
+        looks.now = "yes"
+        looks.let_go.set()
+        await rig.time.asleep(60)
         held.go.set()
         assert (await rig.ended(number)).state == "done"
+    assert rig.most == 1
 
 
 # --- the lease (criterion 5) ----------------------------------------------------------------------
@@ -454,6 +530,21 @@ async def test_an_extend_that_hangs_does_not_outlast_the_lease(rig: Rig) -> None
         await until(lambda: held.cancelled_at is not None)
         assert held.cancelled_at == begin + 300
         rig.held.set()
+
+
+async def test_a_database_that_is_back_for_the_end_gets_it(rig: Rig) -> None:
+    rig.carry = held = Held(rig, cleaning=True)
+    number = await rig.add()
+    async with rig.running():
+        await held.begun.wait()
+        begin, rig.away = rig.time.now, True
+        await rig.pass_time(begin + 60, (60.0,))
+        await rig.pass_time(begin + 300, (5.0,))
+        await until(lambda: held.cancelled_at is not None)
+        rig.away = False
+        held.cleaned.set()
+        found = await rig.ended(number)
+    assert (found.state, found.failed_code) == ("failed", "unavailable")
 
 
 async def test_the_first_lease_is_counted_from_before_the_take(rig: Rig) -> None:

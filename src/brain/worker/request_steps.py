@@ -177,16 +177,11 @@ async def run(
     :data:`STOP_SECONDS` then. An error of the loop does not come out. Tests give ``carry_out``."""
 
     own = Own(settings)
-
-    async def may_act(name: str) -> bool:
-        async with connected(own) as conn:
-            return await service_identities.is_enabled(conn, name)
-
     loop = RequestLoop(
         WORKER,
         connect=lambda: connected(own),
         carry_out=carry_out or carrying_out(own),
-        may_act=may_act,
+        may_act=service_identities.is_enabled,
         stop=stop,
     )
     task = asyncio.create_task(loop.run())
