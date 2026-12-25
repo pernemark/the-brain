@@ -15,7 +15,7 @@ import pytest
 from brain.core.catalog import assets, failures, snapshot, sources
 from brain.core.catalog.assets import Change
 from brain.core.catalog.revisions import RevisionInput
-from brain.core.catalog.snapshot import AssetState, changed, lock_asset, source_state
+from brain.core.catalog.snapshot import AssetState, SeenTo, changed, lock_asset, source_state
 from tests.core.catalog.conftest import AConn
 from tests.core.catalog.helpers import sha
 
@@ -203,25 +203,27 @@ async def test_a_change_between_the_two_reads_of_a_snapshot_counts_as_after_it(
 async def test_deleted_before_asks_for_a_deleted_asset_whose_last_change_the_snapshot_saw(
     aconn: AConn, source_id: UUID
 ) -> None:
-    async def before(item: str, number: int | None) -> bool:
-        return await snapshot.deleted_before(
-            aconn, await lock_asset(aconn, source_id, item), number
-        )
+    async def before(item: str, seen: SeenTo | None) -> bool:
+        return await snapshot.deleted_before(aconn, await lock_asset(aconn, source_id, item), seen)
 
-    assert await snapshot.seen_to(aconn, source_id) == 0
+    assert await snapshot.seen_to(aconn, source_id) == SeenTo(0, None)
     await add(aconn, source_id, "live")
     await add(aconn, source_id, "gone")
     earlier = await snapshot.seen_to(aconn, source_id)
     await assets.apply_change(aconn, Change(source_id, "gone", "deleted", "k2"))
-    number = await snapshot.seen_to(aconn, source_id)
-    assert number > earlier > 0
+    last = await snapshot.seen_to(aconn, source_id)
+    assert last.seq > earlier.seq > 0
+    rows = await aconn.execute("SELECT id FROM asset_changes WHERE seq = %s", (last.seq,))
+    assert await rows.fetchall() == [(last.row_id,)]
     await add(aconn, (await assets_source(aconn)).id, "theirs")
-    assert await snapshot.seen_to(aconn, source_id) == number  # another source's do not count
-    assert await before("gone", number)
-    assert not await before("gone", number - 1)
+    assert await snapshot.seen_to(aconn, source_id) == last  # another source's do not count
+    assert await before("gone", last)
+    assert not await before("gone", SeenTo(last.seq - 1, last.row_id))
+    assert not await before("gone", SeenTo(last.seq, uuid4()))  # M12-66: the row is not there
+    assert not await before("gone", SeenTo(last.seq, None))
     assert not await before("gone", None)
-    assert not await before("live", number)
-    assert not await before("nothing", number)
+    assert not await before("live", last)
+    assert not await before("nothing", last)
 
 
 async def test_a_rename_changes_only_the_change_count(aconn: AConn, source_id: UUID) -> None:

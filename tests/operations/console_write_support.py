@@ -230,7 +230,7 @@ class Bench:
         assert row is not None
         loaded = Loaded(row, await secret_bindings.get(self.conn, source_id))
         try:
-            return engine_source.source_for(loaded, self.settings).secret(key).reveal()
+            return (await engine_source.source_for(loaded, self.settings)).secret(key).reveal()
         except SecretUnavailable:
             return None
 

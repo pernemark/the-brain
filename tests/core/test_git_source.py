@@ -126,15 +126,15 @@ def _row(source_id: Any = SOURCE) -> sources.Source:
     return sources.Source(source_id, "fake", "synthetic", {}, None, None, True, now, now)
 
 
-def test_engine_passes_the_real_store_with_the_rows_fetcher(tmp_path: Path) -> None:
+async def test_engine_passes_the_real_store_with_the_rows_fetcher(tmp_path: Path) -> None:
     assert engine_source.mirrors_factory is real_mirrors
     settings = Settings.model_validate({"git_mirror_dir": str(tmp_path)})
-    built = source_for(Loaded(_row(), None), settings)
+    built = await source_for(Loaded(_row(), None), settings)
     assert built.mirrors.source_id == SOURCE
     assert built.mirrors.available
     assert built.mirrors.uses_fetcher(built.fetcher)
     assert built.fetcher.source_id == SOURCE
-    unset = source_for(Loaded(_row(), None), Settings())
+    unset = await source_for(Loaded(_row(), None), Settings())
     assert unset.mirrors.source_id == SOURCE
     assert not unset.mirrors.available
 

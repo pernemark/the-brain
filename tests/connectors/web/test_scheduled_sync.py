@@ -259,7 +259,7 @@ async def read_as_the_engine(r: Rig, external_id: str, path: str) -> str:
         assert loaded is not None
         read = await item_reads.read_permissions(
             engine_source.connector_for(loaded.row),
-            engine_source.source_for(loaded, r.settings),
+            await engine_source.source_for(loaded, r.settings),
             connector_api.ItemRef(external_id, path, None),
             env.clock,
         )

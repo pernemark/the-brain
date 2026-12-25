@@ -1,7 +1,7 @@
 """The dry run: drive a source's connector once, store nothing (``docs/work/M12-8.md`` decision 9).
 
 It runs on an enabled or a disabled source. The ``Source`` and the connector are the engine's own
-(``engine_source.source_for``, ``connector_for``): the same secret reader under the same binding,
+(``engine_source.settled_source``, ``connector_for``): the same secrets under the same binding,
 the same guarded fetcher under ``BRAIN_FETCH_ALLOW``, the same local roots and Git mirrors, and the
 same view of the known items (``known_binding``, each read in a read-only transaction of its own).
 
@@ -24,6 +24,8 @@ from brain.config import Settings
 from brain.core import engine_source, known_binding
 from brain.core.connector_api import Change, ConnectorError, ItemRef, Source, registered_types
 from brain.core.content_ledger import ConnectionProvider
+from brain.core.engine_errors import SourceChanging
+from brain.core.secret_ahead import SecretThreads
 from brain.operations.console_body_policy import CHANGED
 from brain.operations.console_settings_policy import source_digest
 from brain.operations.dry_run_calc import (
@@ -126,6 +128,7 @@ async def dry_run(
     sample: int = DEFAULT_SAMPLE,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     expected_digest: str | None = None,
+    threads: SecretThreads | None = None,
 ) -> Report:
     """Drive the connector of the source ``ref`` names. :class:`Refused` for an unknown or removed
     source and for a type this process has not registered. ``connect`` gives a connection that is
@@ -133,27 +136,39 @@ async def dry_run(
 
     With ``expected_digest`` (the console), a row with other settings is :class:`Refused`
     (``changed``) before a connector is built or a secret is read. What was compared is what is
-    used: the row is loaded once, and a later change does not reach this run."""
+    used. The row is loaded and compared again once its credentials were read, as for a job; a later
+    change does not reach this run. One that is changed at both looks is ``changed`` as well.
+
+    ``threads`` read the credentials (``secret_ahead``). Whoever runs more than one dry run passes
+    its own pair, so that a volume that hangs holds no more than that."""
     if not 0 < timeout_seconds <= MAX_TIMEOUT_SECONDS or not 1 <= sample <= MAX_SAMPLE:
         raise ValueError("the sample or the time-out of a dry run is out of range")
-    async with connect() as conn:
-        loaded = await load(conn, ref)
-    row = live(loaded.row)
-    if expected_digest is not None and expected_digest != source_digest(row):
-        raise Refused(CHANGED, CHANGED, source_id=row.id)
-    if row.connector_type not in registered_types():
-        raise Refused(
-            INVALID,
-            "the source's connector type is not registered",
-            field="connector_type",
-            source_id=row.id,
-        )
+
+    async def looked_up() -> engine_source.Loaded:
+        async with connect() as conn:
+            loaded = await load(conn, ref)
+        row = live(loaded.row)
+        if expected_digest is not None and expected_digest != source_digest(row):
+            raise Refused(CHANGED, CHANGED, source_id=row.id)
+        if row.connector_type not in registered_types():
+            raise Refused(
+                INVALID,
+                "the source's connector type is not registered",
+                field="connector_type",
+                source_id=row.id,
+            )
+        return loaded
+
+    try:
+        opened = await engine_source.settled_source(looked_up, settings, threads or SecretThreads())
+    except SourceChanging:
+        raise Refused(CHANGED, "the source was changed meanwhile, run it again") from None
+    assert opened is not None  # a source that is switched off is given too
+    row, source = opened[0].row, opened[1]
     connector = known_binding.BoundConnector(
         engine_source.connector_for(row), known_binding.own_connection(connect)
     )
-    report = await _Run(connector, engine_source.source_for(loaded, settings)).go(
-        sample, timeout_seconds
-    )
+    report = await _Run(connector, source).go(sample, timeout_seconds)
     fields = {
         "source_id": str(row.id),
         "passed": report.passed,

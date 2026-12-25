@@ -270,22 +270,26 @@ async def test_the_binding_is_read_in_the_source_rows_snapshot(
 ) -> None:
     """Between the engine's two reads, the configuration changes and the operator binds the new
     one (both committed). In one REPEATABLE READ snapshot the engine sees the old row with the old
-    binding, a consistent pair, and reads. Mutation 10: reading the binding outside the row's
-    snapshot pairs the old row with the new binding, which is outdated for it: refused."""
+    binding, a consistent pair, and reads the file; then it sees the new pair, and goes on with that
+    (M12-66). Mutation 10: reading the binding outside the row's snapshot pairs the old row with the
+    new binding, which is outdated for it: refused, and nothing is looked at again."""
     async with probe_rig(engine_url, secrets_dir) as rig:
         await configure(rig, CONFIG)
         await bind_names(rig, "a_token")
         real = secret_bindings.get  # what the engine imports as get_binding
+        elsewhere = "https://elsewhere.invalid/api"
+        todo = [elsewhere]
 
         async def change_between(conn: Any, source_id: Any) -> Any:
-            await configure(rig, {**CONFIG, "base_url": "https://elsewhere.invalid/api"})
-            await bind_names(rig, "a_token")
+            if todo:
+                await configure(rig, {**CONFIG, "base_url": todo.pop()})
+                await bind_names(rig, "a_token")
             return await real(conn, source_id)
 
         monkeypatch.setattr(engine_source, "get_binding", change_between)
         await rig.sync()
         assert probe(rig).outcomes == ["read:" + A_VALUE]
-        assert probe(rig).sources[0].config["base_url"] == CONFIG["base_url"]
+        assert [each.config["base_url"] for each in probe(rig).sources] == [elsewhere]
 
 
 async def test_the_job_start_line_counts_unbound_names_and_names_none(
