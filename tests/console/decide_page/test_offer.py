@@ -282,7 +282,7 @@ def test_the_sentence_in_the_page_and_reject_with_each(
         assert (found["reject"], found["confirm"]) == ("on", None)
         assert (found["fields"] is None) is (case not in ("typed", "missing"))
         clear = case in ("typed", "missing", "outdated")
-        assert ("carried out in your name" in person.card()) is clear
+        assert ("carried out in your name" in person.decision()) is clear
         stub.forget()
         person.reject()
         person.says("Request 42 is rejected." + (" " if case == "typed" else "")

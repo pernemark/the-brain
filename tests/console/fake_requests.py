@@ -22,11 +22,11 @@ ASKED = "2026-12-22T14:00:00Z"
 UNTIL = "2026-12-23T14:00:00Z"
 STORED = "2026-12-22T13:00:00Z"
 DIGEST = "0" * 64
-CREDENTIALS = {"action": "credentials", "fields": ["token"]}
-APPROVE = {"action": "approve", "references": ["console:token"]}
-TEST = {"action": "test", "sample": 5, "timeout_seconds": 120}
-ENABLE = {"action": "enable"}
-SET_UP = [CREDENTIALS, APPROVE, TEST, ENABLE]
+CREDENTIALS: dict[str, Any] = {"action": "credentials", "fields": ["token"]}
+APPROVE: dict[str, Any] = {"action": "approve", "references": ["console:token"]}
+TEST: dict[str, Any] = {"action": "test", "sample": 5, "timeout_seconds": 120}
+ENABLE: dict[str, Any] = {"action": "enable"}
+SET_UP: list[dict[str, Any]] = [CREDENTIALS, APPROVE, TEST, ENABLE]
 OVER = ("done", "failed", "rejected", "withdrawn", "expired", "lost")
 
 

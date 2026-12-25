@@ -95,7 +95,7 @@ def test_what_this_view_stored_itself(person: Decider, page: Page, fake: Request
     for part in parts:
         assert own in page.text(part)
         assert unknown not in page.text(part)
-    assert ELSEWHERE not in person.card()
+    assert ELSEWHERE not in person.decision()
     # Somebody else stores another one: it is not this one any more.
     asked.stored_at = "2026-12-22T15:00:00Z"
     person.refresh()
@@ -373,7 +373,7 @@ def test_a_credential_that_is_stored(person: Decider, page: Page, fake: RequestC
                 person.pass_()
             held = since != "same" and not own
             assert page.exists(HOLD) is held
-            assert (ELSEWHERE in person.card()) is held
+            assert (ELSEWHERE in person.decision()) is held
             person.shows(asked)  # opened anew it is nobody's
             assert page.exists(HOLD) is (since != "same")
     fake.begin("no approve")

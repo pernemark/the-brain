@@ -116,5 +116,6 @@ class Decider(Reader):
     def verbs(self) -> list[str]:
         return [verb for verb, _ in self.sent()]
 
-    def card(self) -> str:
+    def decision(self) -> str:
+        """The card with the decision."""
         return self.page.text(CARD)

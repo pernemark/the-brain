@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -189,6 +190,8 @@ def test_the_label_in_the_form(
     assert told() == [labels, names, 2]
     second.release()
     page.wait_text("Not this.")
+    assert told() == [labels, names, 2]
+    page.fill("Settings", json.dumps({**settings, "note": 1}))  # the fields are looked at anew
     assert told() == [labels, names, 2]
     # Opened anew it is a source like every other.
     person.sources()
