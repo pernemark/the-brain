@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import io
+import itertools
 import zipfile
 from typing import Any
 from xml.sax.saxutils import escape
@@ -208,9 +209,10 @@ def workbook(
             f'ContentType="{_SHEET_TYPE}.worksheet+xml"/>'
         )
         rows = []
-        for row in sorted({row for row, _ in cells}):
-            inside = "".join(_cell(r, c, cells[r, c]) for r, c in sorted(cells) if r == row)
-            rows.append(f'<row r="{row}">{inside}</row>')
+        # One sort and one pass: the time grows with the cells, not with the rows times them.
+        for row, inside in itertools.groupby(sorted(cells.items()), key=lambda cell: cell[0][0]):
+            written = "".join(_cell(r, c, value) for (r, c), value in inside)
+            rows.append(f'<row r="{row}">{written}</row>')
         parts[f"xl/worksheets/sheet{index}.xml"] = (
             f'<worksheet xmlns="{_MAIN}"><sheetData>{"".join(rows)}</sheetData></worksheet>'
         )

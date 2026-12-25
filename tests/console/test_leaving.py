@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from tests.console.fake import FakeConsole
 from tests.console.operator import Operator
-from tests.console.page import Page
+from tests.console.page import LIMIT, Page
 from tests.console.stub import HEADERS, TOKEN, Answer, Stub
 from tests.console.test_sign_in import CANARY, everywhere
 
@@ -159,6 +161,11 @@ def test_no_request_carries_a_cookie_or_a_referer_or_uses_the_cache(
     page.js("document.querySelector('.hold').click()")
     page.click("Remove team-share", "button")
     page.wait_text("team-share is removed.")
+    # The page counts a request before it sends it, so one may be on its way (M12-83): wait until
+    # both sides agree. Past the limit, the comparison below is red as it is.
+    deadline = time.monotonic() + LIMIT
+    while len(page.js("window.asked")) != len(stub.lines()) and time.monotonic() < deadline:
+        time.sleep(0.01)
     # Each read reached the server, although an answer of ten minutes' life was there.
     assert stub.lines().count(f"GET api/sources/{row.id}") == 2
     assert stub.lines().count("GET api/sources") >= 3

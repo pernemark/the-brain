@@ -13,9 +13,13 @@ current configuration, and not a platform secret). Its read function itself refu
 name before any filesystem call, so reaching the reader's private function gives no more than
 ``read``. The threat this answers is a configuration author less trusted than the operator, not
 hostile code in the worker process; rotating a credential at its source is the operator's real
-revocation (a job already running keeps the reader it started with). It reads only a regular
+revocation (a job already running keeps the values it started with). It reads only a regular
 file of at most 64 KiB that resolves inside the secrets directory: a symlink leaving the
-directory is refused, one inside it (as Kubernetes mounts secrets, through ``..data``) is read.
+directory is refused, one inside it (as Kubernetes mounts secrets, through ``..data``) is read,
+but not one that leads to a reserved name.
+
+A file on a dead mount can block whoever reads it for ever. So the engine reads the names of that
+reader ahead (``secret_ahead.read_ahead``), and the connector's reader answers from memory.
 
 Two directories (``docs/work/M13-2.md``). ``BRAIN_SECRETS_DIR`` holds the files the operator
 places. ``BRAIN_SOURCE_SECRETS_DIR`` holds the credentials the operator enters in the console
@@ -55,6 +59,7 @@ MAX_SECRET_BYTES = 64 * 1024
 _REDACTED = "**********"
 NOT_REFERENCED = "the secret is not referenced by this source's config"
 NOT_BOUND = "the secret is not bound to this source by the operator"
+UNREADABLE = "the secret is missing or unreadable"
 
 
 class SecretNotBound(SecretUnavailable):
@@ -123,7 +128,7 @@ class SecretReader:
         except SecretNotBound:
             refusal = NOT_BOUND
         except Exception:
-            refusal = "the secret is missing or unreadable"
+            refusal = UNREADABLE
         if refusal is not None:
             # Outside the handler: the underlying error may name the file or carry bytes from it.
             raise SecretUnavailable(refusal)
@@ -151,8 +156,8 @@ def read_secret_file(directory: Path, name: str) -> str:
     """The value of ``directory/name``: a regular file inside ``directory`` (after resolving
     symlinks) of at most :data:`MAX_SECRET_BYTES`, UTF-8, one trailing newline removed.
 
-    A reserved name (``ui.``) is refused. Raises ``ValueError`` or ``OSError``;
-    :class:`SecretReader` turns either into fixed text.
+    A reserved name (``ui.``) is refused, also as the file that a link leads to. Raises
+    ``ValueError`` or ``OSError``; :class:`SecretReader` turns either into fixed text.
     """
     if not is_secret_name(name) or is_reserved(name):  # `ui.`: never in this directory
         raise ValueError("invalid secret name")
@@ -160,6 +165,8 @@ def read_secret_file(directory: Path, name: str) -> str:
     target = (root / name).resolve(strict=True)
     if not target.is_relative_to(root) or target == root:
         raise ValueError("the secret resolves outside the secrets directory")
+    if is_reserved(target.name):
+        raise ValueError("the secret resolves to a reserved name")
     if not stat.S_ISREG(os.stat(target, follow_symlinks=False).st_mode):
         raise ValueError("the secret is not a regular file")  # never open a FIFO or a device
     # O_NONBLOCK: should the file be swapped for a FIFO after the check, open does not block.

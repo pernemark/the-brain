@@ -15,7 +15,7 @@ import re
 import tokenize
 import unicodedata
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -1577,18 +1577,62 @@ CHANGE_LOG_TABLE_MODULES = frozenset(
     {"brain.core.catalog.assets", "brain.core.catalog.failures", "brain.core.catalog.purge"}
 )
 DELETED_AT_MODULES = frozenset({"brain.core.catalog.assets", "brain.core.catalog.purge"})
+# M12-66: the table's name alone, which a statement put together elsewhere could take, and the
+# private writers of ``assets``: each writes without the checks of ``apply_change``.
+CHANGE_LOG_NAME = re.compile(r'\s*(?:"?\w+"?\s*\.\s*)?"?asset_changes"?\s*')
+CHANGE_LOG_NAMERS = frozenset(
+    {*CHANGE_LOG_TABLE_MODULES, "brain.operations.database_grants_tables_policy"}
+)
+ASSETS_MODULE = "brain.core.catalog.assets"
+ASSETS_PRIVATE = frozenset({"_apply", "_lock", "_log"})
+SQL_COMMENT = re.compile(r"/\*(?:(?!/\*|\*/).)*\*/|--[^\n]*", re.DOTALL)
+
+
+def _without_comments(text: str) -> str:
+    """A folded text without its SQL comments, the innermost of nested ones first."""
+    while (less := SQL_COMMENT.sub(" ", text)) != text:
+        text = less
+    return text
 
 
 def _writes_table(text: str, table: str) -> bool:
     """Whether a folded text has a statement that writes the table, with or without its schema,
-    quotes or ``ONLY``."""
-    return bool(
-        re.search(
-            r"\b(?:insert\s+into|update|delete\s+from|merge\s+into|copy|truncate(?:\s+table)?|"
-            r'alter\s+table)\s+(?:only\s+)?(?:"?\w+"?\s*\.\s*)?"?' + table + r"\b",
-            LOCKING.sub(" ", text),
-        )
+    quotes or ``ONLY``, behind an SQL comment, or as any table of a ``TRUNCATE``. The text is read
+    with its comments too: what looks like one can be part of a string."""
+    named = r'(?:only\s+)?(?:"?\w+"?\s*\.\s*)?"?' + table + r"\b"
+    statement = re.compile(
+        r"\b(?:(?:insert\s+into|update|delete\s+from|merge\s+into|copy|alter\s+table)\s+|"
+        r'truncate(?:\s+table)?\s+(?:[\w."*\s]+,)*\s*)' + named
     )
+    return any(statement.search(LOCKING.sub(" ", each)) for each in {text, _without_comments(text)})
+
+
+def _reaches_assets(refs: Sequence[Ref], tree: ast.Module) -> bool:
+    """Whether a module imports ``assets`` of the catalog, or has an attribute of that name."""
+    return any(ref.name is not None and "assets" in ref.name.split(".") for ref in refs) or any(
+        isinstance(node, ast.Attribute) and node.attr == "assets" for node in ast.walk(tree)
+    )
+
+
+def _private_writers(refs: Sequence[Ref], tree: ast.Module) -> list[tuple[int, str]]:
+    """Where a module reaches ``ASSETS_PRIVATE``: an import; an attribute of anything but ``self``
+    and ``cls``, or a string, in a module that has ``assets``; or a dotted string that names it."""
+    found = [
+        (ref.line, f"imports {ref.name}")
+        for ref in refs
+        if ref.name is not None
+        and ref.name in {f"{ASSETS_MODULE}.{name}" for name in ASSETS_PRIVATE}
+    ]
+    has_it = _reaches_assets(refs, tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in ASSETS_PRIVATE:
+            if has_it and not receiver_is(node.value, ("self", "cls")):
+                found.append((node.lineno, f"attribute {node.attr} of assets"))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            *before, last = node.value.split(".")
+            if last in ASSETS_PRIVATE and (before[-1:] == ["assets"] or (has_it and not before)):
+                found.append((node.lineno, "a string naming a private writer of assets"))
+    return found
 
 
 def check_change_log_writers(root: Path) -> list[Violation]:
@@ -1597,8 +1641,10 @@ def check_change_log_writers(root: Path) -> list[Violation]:
     imports it (a ``*`` import of its module too), has it as an attribute, a name or a string, and
     none of the others has a dynamic import without a literal name. A text, folded as
     ``collection-states`` does, that writes rows of ``asset_changes`` is only in ``assets``,
-    ``failures`` and ``purge`` of the catalog; one that writes ``assets`` and names ``deleted_at``
-    only in ``assets`` and ``purge``."""
+    ``failures`` and ``purge`` of the catalog, and so is a text that is exactly the table's name,
+    but for the policy of the database roles; one that writes ``assets`` and names ``deleted_at``
+    only in ``assets`` and ``purge``. The private writers of ``assets`` are reached by nobody
+    else."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         module = module_name(root, path)
@@ -1613,7 +1659,11 @@ def check_change_log_writers(root: Path) -> list[Violation]:
         def add(line: int, detail: str, shown: str = shown) -> None:
             found.append(Violation(shown, line, "change-log-writers", detail))
 
-        for ref in imports_of(tree, package_of(root, path)):
+        refs = list(imports_of(tree, package_of(root, path)))
+        if module != ASSETS_MODULE:
+            for line, detail in _private_writers(refs, tree):
+                add(line, detail)
+        for ref in refs:
             if ref.name is None:
                 add(ref.line, "dynamic import without a literal name")
             elif not barred.keys().isdisjoint(ref.name.split(".")) or ref.name in {
@@ -1640,6 +1690,8 @@ def check_change_log_writers(root: Path) -> list[Violation]:
         for line, text in folded:
             if module not in CHANGE_LOG_TABLE_MODULES and _writes_table(text, "asset_changes"):
                 add(line, "a statement that writes asset_changes")
+            if module not in CHANGE_LOG_NAMERS and CHANGE_LOG_NAME.fullmatch(text):
+                add(line, "a string that is the name of asset_changes")
             if (
                 module not in DELETED_AT_MODULES
                 and "deleted_at" in text
@@ -5203,6 +5255,46 @@ CHANGE_LOG_STATEMENTS = {
     "update only": "x = 'UPDATE ONLY asset_changes SET kind = %s'\n",
     "delete": "x = 'DELETE FROM asset_changes WHERE asset_id = %s'\n",
     "truncate": "x = 'TRUNCATE TABLE asset_changes'\n",
+    "truncate, second table": "x = 'TRUNCATE jobs, ONLY public.asset_changes'\n",
+    "truncate, third table": "x = 'truncate table a,\\n b *,\"asset_changes\" CASCADE'\n",
+    "after a comment": "x = 'INSERT INTO /* the log */ asset_changes (kind) VALUES (%s)'\n",
+    "after nested comments": "x = 'UPDATE /* a /* b */ c */ asset_changes SET kind = %s'\n",
+    "after a line comment": "x = 'DELETE FROM -- the log\\n asset_changes'\n",
+    "beside a string like a comment": "x = \"SELECT '--'; DELETE FROM asset_changes\"\n",
+}
+# M12-66: each is found by its own part of the rule and by no other.
+CHANGE_LOG_NAMES = {
+    "a constant": "T = 'asset_changes'\n",
+    "a constant, bytes": "T = b'asset_changes'\n",
+    "schema and quotes": 'T = \' "public"."asset_changes" \'\n',
+    "put together": "T = 'asset_' + 'changes'\n",
+    "an argument": "x = sql.Identifier('public', 'asset_changes')\n",
+}
+ASSETS_WRITERS = {
+    form.format(name=name): (source.format(name=name), detail.format(name=name))
+    for name in sorted(ASSETS_PRIVATE)
+    for form, (source, detail) in {
+        "import {name}": (
+            "from brain.core.catalog.assets import {name} as f\n",
+            "imports brain.core.catalog.assets.{name}",
+        ),
+        "attribute {name}": (
+            "from brain.core.catalog import assets as a\nx = a.{name}\n",
+            "attribute {name} of assets",
+        ),
+        "attribute {name} through another module": (
+            "from brain.core import ingest_item\nx = ingest_item.assets.{name}\n",
+            "attribute {name} of assets",
+        ),
+        "string {name}": (
+            "from brain.core.catalog import assets\nx = getattr(assets, '{name}')\n",
+            "a string naming a private writer of assets",
+        ),
+        "dotted string {name}": (
+            "x = 'brain.core.catalog.assets.{name}'\n",
+            "a string naming a private writer of assets",
+        ),
+    }.items()
 }
 DELETED_AT_STATEMENTS = {
     "update": "x = 'UPDATE assets SET deleted_at = now() WHERE id = %s'\n",
@@ -5249,6 +5341,47 @@ def test_the_change_log_rule_fails_on_a_statement_in_another_module(
     tmp_path: Path, module: str, source: str
 ) -> None:
     assert change_log_violations(tmp_path, {module: source}) == {module}
+
+
+@pytest.mark.parametrize("module", OTHER_MODULES)
+@pytest.mark.parametrize("source", CHANGE_LOG_NAMES.values(), ids=CHANGE_LOG_NAMES.keys())
+def test_the_change_log_rule_fails_on_the_name_of_the_table(
+    tmp_path: Path, module: str, source: str
+) -> None:
+    found = check_change_log_writers(build_tree(tmp_path, {module: source}))
+    assert {v.detail for v in found} == {"a string that is the name of asset_changes"}
+
+
+@pytest.mark.parametrize("module", [*OTHER_MODULES, "core/ingest_item.py", "core/item_writes.py"])
+@pytest.mark.parametrize("form", ASSETS_WRITERS)
+def test_the_change_log_rule_fails_on_a_private_writer_of_assets(
+    tmp_path: Path, module: str, form: str
+) -> None:
+    source, detail = ASSETS_WRITERS[form]
+    found = check_change_log_writers(build_tree(tmp_path, {module: source}))
+    assert [v.detail for v in found] == [detail]
+
+
+def test_the_change_log_rule_leaves_other_private_names_and_the_policy_of_the_roles(
+    tmp_path: Path,
+) -> None:
+    own = "class A:\n    def f(self) -> None:\n        self._lock()\n        cls._apply = 1\n"
+    names = "".join(CHANGE_LOG_NAMES.values())
+    files = {
+        "core/own.py": "from brain.core.catalog import assets\n" + own,
+        "core/other.py": "x = store._lock\ny = getattr(store, '_log')\nz = 'store._apply'\n",
+        "core/reads.py": "x = 'SELECT 1 FROM asset_changes -- asset_changes'\n"
+        "y = 'SELECT /* DELETE */ 1 FROM asset_changes'\nz = 'asset_changes_seq_seq'\n",
+        "core/catalog/assets.py": "async def _lock() -> None: ...\nx = _lock\n" + names,
+        "core/catalog/failures.py": names,
+        "core/catalog/purge.py": names,
+        "operations/database_grants_tables_policy.py": names,
+        "testing/rows.py": names + "".join(source for source, _ in ASSETS_WRITERS.values()),
+    }
+    assert change_log_violations(tmp_path, files) == set()
+    moved = {"operations/database_grants_policy.py": names, "core/catalog/sources.py": names}
+    (tmp_path / "b").mkdir()
+    assert change_log_violations(tmp_path / "b", moved) == set(moved)
 
 
 def test_the_change_log_rule_gives_each_module_its_own_part_only(tmp_path: Path) -> None:

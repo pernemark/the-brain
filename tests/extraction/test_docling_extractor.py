@@ -523,6 +523,40 @@ async def test_the_same_bytes_give_the_same_encoding(
     assert b'"elements"' in found.pop()
 
 
+class CountedCells(dict[tuple[int, int], object]):
+    """Cells that count how often they are gone through, or taken to be sorted."""
+
+    passes = 0
+
+    def __iter__(self) -> Iterator[tuple[int, int]]:
+        self.passes += 1
+        return super().__iter__()
+
+    def keys(self) -> Any:
+        self.passes += 1
+        return super().keys()
+
+    def values(self) -> Any:
+        self.passes += 1
+        return super().values()
+
+    def items(self) -> Any:
+        self.passes += 1
+        return super().items()
+
+
+def test_a_test_workbook_goes_through_its_cells_as_often_for_many_rows_as_for_few() -> None:
+    def passes(rows: int) -> int:
+        where = ((row, column) for row in range(1, rows + 1) for column in (1, 2))
+        cells = CountedCells(dict.fromkeys(where, 1))
+        inputs.workbook([("Data", cells, False)])
+        return cells.passes
+
+    few = passes(3)
+    assert few > 0
+    assert passes(300) == few
+
+
 @pytest.mark.parametrize(
     ("build", "media_type", "count"),
     [

@@ -4,7 +4,7 @@ Reconcile reads ``discover`` (and may fetch and read permissions) before it hold
 checkpoint lock, so a sync can commit in between. ``take`` reads its snapshot. ``source_state`` is
 every **live** asset of the source, in **one statement** (one READ COMMITTED statement sees one
 snapshot). Deleted assets and tombstones stay in the catalog for good, so a reconcile does not hold
-them (``docs/work/M12-81.md``): in their place it holds one number, ``seen_to``. ``lock_asset``
+them (``docs/work/M12-81.md``): in their place it holds one change, ``seen_to``. ``lock_asset``
 re-reads one asset with ``SELECT ... FOR UPDATE`` by ``(source_id, external_id)``, never by a
 remembered asset id, and counts its changes in a second statement, after the lock is held, so the
 counts it returns are those of the last committed state (a subquery inside the locking statement
@@ -18,17 +18,26 @@ the checkpoint lock too and exchanges the log of an item for one new row: ``chan
 ``deleted_at``, the revision or the count. Coverage is not compared: every write of it goes with a
 change row.
 
-**Why one number is enough for the deleted items.** ``seen_to`` is the highest
+**Why one number is enough for the deleted items.** ``seen_to`` is the change with the highest
 ``asset_changes.seq`` of the source's assets. Whoever changes an asset's state logs a change row,
 and takes the source's checkpoint lock before that, which it holds to its commit. So the changes of
 one source are numbered in the order of their commits: every one that commits after the snapshot has
 a higher number than all that the snapshot saw. An asset that is locked and deleted, and whose last
-change has at most ``seen_to``, was therefore deleted at the snapshot and is as it was
+change has at most its number, was therefore deleted at the snapshot and is as it was
 (``deleted_before``). It holds for one source only: the change of another source can commit with a
 higher number while one of this source waits for its commit, so ``seen_to`` is never the highest
 number of the table. ``deleted_at`` cannot say it either: it is the beginning of a transaction and
 not its commit. ``tests/test_architecture.py`` (rule ``change-log-writers``) holds who writes the
 log, and a test that the sequence gives one number at a time.
+
+**The number counts only while its row is there** (``docs/work/M12-66.md``, amendment after M12-81).
+A database that goes back, by a restore or a failover to a replica that lagged behind, gives the
+numbers out again, and a reconcile holds no connection that would end with it. So ``seen_to`` has
+the ``id`` of the row too, a random one, and ``deleted_before`` looks for it in the same statement:
+a database that went back to before that row has lost it, and what gets its number later has another
+id. A purge that took the row makes every deleted item count as changed for the rest of the run,
+which is the safe side.
+
 Evidence-only writes log none and need none: reconcile records the evidence it read whatever else
 changed (``docs/work/M02-5.md``, amendment M02-11 10 d), but for an item whose current evidence is
 another row than here and is ``error`` (``evidence``, and ``docs/work/M05-21.md`` decision 1).
@@ -59,6 +68,15 @@ _STATE = (
     "LEFT JOIN collections k ON k.id = a.collection_id AND k.source_id = a.source_id "
     "LEFT JOIN coverage_items v ON v.asset_id = a.id"
 )
+
+
+@dataclass(frozen=True)
+class SeenTo:
+    """The last change of a source that a snapshot saw: its ``seq`` and the ``id`` of its row; 0 and
+    None for a source without one."""
+
+    seq: int
+    row_id: UUID | None
 
 
 @dataclass(frozen=True)
@@ -127,26 +145,25 @@ async def source_state(
     return {state.external_id: state for state in map(_state, await cursor.fetchall())}
 
 
-async def seen_to(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> int:
-    """The highest ``seq`` of the changes of the source's assets, deleted ones included; 0 without
-    one."""
+async def seen_to(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> SeenTo:
+    """The change with the highest ``seq`` among those of the source's assets, deleted ones
+    included."""
     cursor = await conn.execute(
-        "SELECT coalesce(max(c.seq), 0) FROM asset_changes c JOIN assets a ON a.id = c.asset_id "
-        "WHERE a.source_id = %s",
+        "SELECT c.seq, c.id FROM asset_changes c JOIN assets a ON a.id = c.asset_id "
+        "WHERE a.source_id = %s ORDER BY c.seq DESC LIMIT 1",
         (source_id,),
     )
     row = await cursor.fetchone()
-    assert row is not None  # an aggregate
-    return int(row[0])
+    return SeenTo(0, None) if row is None else SeenTo(int(row[0]), UUID(str(row[1])))
 
 
 async def take(
     conn: psycopg.AsyncConnection[Any], source_id: UUID
-) -> tuple[int, dict[str, AssetState]]:
-    """``seen_to`` and ``source_state``. The number is read first: if the caller's transaction does
+) -> tuple[SeenTo, dict[str, AssetState]]:
+    """``seen_to`` and ``source_state``. The change is read first: if the caller's transaction does
     not give both statements one snapshot, a change between them counts as after the snapshot."""
-    number = await seen_to(conn, source_id)
-    return number, await source_state(conn, source_id)
+    last = await seen_to(conn, source_id)
+    return last, await source_state(conn, source_id)
 
 
 async def lock_asset(
@@ -171,15 +188,17 @@ async def lock_asset(
 
 
 async def deleted_before(
-    conn: psycopg.AsyncConnection[Any], now: AssetState | None, seen_to: int | None
+    conn: psycopg.AsyncConnection[Any], now: AssetState | None, seen_to: SeenTo | None
 ) -> bool:
     """Whether the asset, as ``lock_asset`` returned it in this transaction, is deleted and has not
-    changed since the snapshot with ``seen_to``. Without that number, or without a change row, it
-    counts as changed."""
+    changed since the snapshot with ``seen_to``. Without ``seen_to``, when its row is gone, or
+    without a change row of its own, it counts as changed."""
     if now is None or now.live or seen_to is None:
         return False
     cursor = await conn.execute(
-        "SELECT max(seq) <= %s FROM asset_changes WHERE asset_id = %s", (seen_to, now.id)
+        "SELECT max(c.seq) <= %s AND EXISTS (SELECT 1 FROM asset_changes s WHERE s.id = %s) "
+        "FROM asset_changes c WHERE c.asset_id = %s",
+        (seen_to.seq, seen_to.row_id, now.id),
     )
     row = await cursor.fetchone()
     return row is not None and row[0] is True
