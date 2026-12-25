@@ -1708,6 +1708,9 @@ OPERATOR_REQUESTS_MODULES = (
     "brain.core.operator_request_bounds",
     "brain.core.operator_request_reads",
     "brain.core.operator_request_row",
+    # M13-21: the loop that carries them out, and its pure part.
+    "brain.core.operator_request_loop",
+    "brain.core.operator_request_steps_policy",
 )
 OPERATOR_REQUESTS_USERS = (
     *OPERATOR_REQUESTS_MODULES,
@@ -1752,6 +1755,40 @@ def check_operator_requests(root: Path) -> list[Violation]:
             ):
                 add(node.lineno, "a string naming the module of the operator requests")
     return found
+
+
+TAKING_REQUESTS = ("take", "start")
+ABANDON_QUEUED = "abandon_queued"
+
+
+def check_restored_requests(root: Path) -> list[Violation]:
+    """While a module takes a request out of the queue (``take`` or ``start`` of
+    ``brain.core.operator_requests``, imported or as an attribute in a module that imports it),
+    that module has ``abandon_queued``: what empties a queue that a restore of the database brought
+    back (``docs/work/M13-18.md``, amendment 3, point 8)."""
+    home = "brain.core.operator_requests"
+    users: list[Violation] = []
+    for path, shown, tree in modules(root):
+        if module_name(root, path) == home:
+            if any(
+                isinstance(node, ast.AsyncFunctionDef) and node.name == ABANDON_QUEUED
+                for node in tree.body
+            ):
+                return []
+            continue
+        names = {ref.name: ref.line for ref in imports_of(tree, package_of(root, path))}
+        lines = [names[name] for name in (f"{home}.{t}" for t in TAKING_REQUESTS) if name in names]
+        if f"{home}.*" in names:
+            lines.append(names[f"{home}.*"])
+        if home in names:
+            lines += [
+                node.lineno
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Attribute) and node.attr in TAKING_REQUESTS
+            ]
+        detail = f"takes a request, and {home} has no {ABANDON_QUEUED}"
+        users += [Violation(shown, line, "restored-requests", detail) for line in lines]
+    return users
 
 
 # M13-28 decision 1 and its second amendment of 2026-12-25: a person's act alone takes away the mark
@@ -3247,6 +3284,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "source-overview": check_source_overview,
     "change-log-writers": check_change_log_writers,
     "operator-requests": check_operator_requests,
+    "restored-requests": check_restored_requests,
     "source-confirmed": check_source_confirmed,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
@@ -3832,6 +3870,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "api/ov.py": "from brain.core.catalog.source_overview import overview\n",
             "core/cl.py": "from brain.core.catalog.assets import apply_change\n",
             "api/rq.py": "from brain.core.operator_requests import confirm\n",
+            "worker/tk.py": "from brain.core.operator_requests import take\n",
             "core/uc.py": "x = 'UPDATE sources SET unconfirmed = false'\n",
             "api/dr.py": "from brain.operations import database_roles\n",
             "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
@@ -5519,6 +5558,8 @@ OPERATOR_REQUESTS_BAD = {
         ("operator_request_bounds", "look_at_bounds", "Refused"),
         ("operator_request_reads", "get", "Request"),
         ("operator_request_row", "change", "moved"),
+        ("operator_request_loop", "RequestLoop", "Connect"),
+        ("operator_request_steps_policy", "refusal_of", "Steps"),
     )
     for form, source in SOURCE_SECRETS_BAD.items()
 }
@@ -5567,6 +5608,41 @@ def test_the_operator_requests_rule_allows_its_users(tmp_path: Path) -> None:
         "api/other.py": "from brain.core import operator_request_policy\n",
     }
     assert check_operator_requests(build_tree(tmp_path, files)) == []
+
+
+# --- M13-21 decision 5: whoever takes a request brings what empties a restored queue --------------
+
+TAKES_A_REQUEST = {
+    "from": "from brain.core.operator_requests import Request, take\n",
+    "start": "from brain.core.operator_requests import start as begin\n",
+    "star": "from brain.core.operator_requests import *\n",
+    "module": "from brain.core import operator_requests as r\nx = r.take\n",
+    "dotted": "import brain.core.operator_requests\nx = brain.core.operator_requests.start\n",
+    "relative": "from ..core.operator_requests import take\n",
+}
+
+
+@pytest.mark.parametrize("source", TAKES_A_REQUEST.values(), ids=TAKES_A_REQUEST.keys())
+def test_the_restored_requests_rule(tmp_path: Path, source: str) -> None:
+    files = {
+        "worker/x.py": source,
+        "core/operator_requests.py": "async def take() -> None: ...\n",
+    }
+    without, with_it = tmp_path / "without", tmp_path / "with"
+    without.mkdir()
+    with_it.mkdir()
+    found = check_restored_requests(build_tree(without, files))
+    assert {(v.path, v.rule) for v in found} == {("brain/worker/x.py", "restored-requests")}
+    files["core/operator_requests.py"] += "async def abandon_queued() -> int: ...\n"
+    assert check_restored_requests(build_tree(with_it, files)) == []
+
+
+def test_the_restored_requests_rule_leaves_others_alone(tmp_path: Path) -> None:
+    files = {
+        "worker/x.py": "from brain.core.operator_requests import ask, finish\n",
+        "worker/y.py": "from threading import Thread\nThread().start()\n",
+    }
+    assert check_restored_requests(build_tree(tmp_path, files)) == []
 
 
 # --- M13-28: only a person's act takes away the mark of a source --------------------------------

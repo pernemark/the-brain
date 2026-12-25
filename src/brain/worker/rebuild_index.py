@@ -16,13 +16,16 @@ import argparse
 import asyncio
 import contextlib
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass
 
 from pydantic import ValidationError
 
 from brain.config import Settings
 from brain.core import db, job_types
 from brain.core import log as core_log
+from brain.core.content_store import ContentStore
+from brain.core.embeddings import Embedder
 from brain.core.engine_env import Env
 from brain.core.http_embedder import HttpEmbedder
 from brain.core.s3_content_store import S3ContentStore
@@ -32,7 +35,7 @@ from brain.search.search_errors import IndexBusy, RebuildBusy
 from brain.worker.command_output import say, settings_error
 
 OK, FAILED, USAGE, BUSY, NOT_OK = 0, 1, 2, 3, 4
-# The command's own connection, an index job's and the content store's.
+# Its own connection, an index job's and the content store's.
 POOL_NEEDED = 3
 DEFAULT_LOCK_WAIT = 600
 MAX_LOCK_WAIT = 86_400
@@ -100,35 +103,90 @@ def _checked_line(report: index_rebuild.CheckReport) -> str:
     return f"not ok {report.state}: {detail}"
 
 
-async def _run(settings: Settings, arguments: argparse.Namespace) -> int:
-    pool = max(settings.database_pool_max, POOL_NEEDED)
+@dataclass(frozen=True)
+class Parts:
+    """What a rebuild and a check work with."""
+
+    env: Env
+    embedder: Embedder | None
+    client: OpenSearchClient
+
+
+_Built = tuple[db.Database, ContentStore, HttpEmbedder | None, OpenSearchClient]
+
+
+def _built(settings: Settings, pool: int) -> _Built:
+    """Reads the secret files; nothing is connected yet."""
+    least = min(settings.database_pool_min, pool)
+    database = db.Database(
+        settings.model_copy(update={"database_pool_max": pool, "database_pool_min": least})
+    )
+    embedder = None if settings.embeddings_endpoint is None else HttpEmbedder(settings)
+    store = S3ContentStore(settings, database.connection)
+    return database, store, embedder, OpenSearchClient(settings)
+
+
+async def _close(database: db.Database) -> None:
+    """To its end, also when this is cancelled meanwhile: a pool whose closing is cut leaves its
+    connections open. It is bounded itself."""
+    closing = asyncio.create_task(database.close())
+    try:
+        await asyncio.shield(closing)
+    except asyncio.CancelledError:
+        await asyncio.wait({closing})
+        if not closing.cancelled():
+            closing.exception()  # looked at, so that the event loop does not log it with its text
+        raise
+
+
+async def _here(build: Callable[[], _Built]) -> _Built:
+    return build()
+
+
+@contextlib.asynccontextmanager
+async def opened(
+    settings: Settings,
+    pool: int,
+    *,
+    build: Callable[[Callable[[], _Built]], Awaitable[_Built]] = _here,
+) -> AsyncIterator[Parts]:
+    """The parts, with a pool of their own of at most ``pool`` connections; closed at the end.
+    ``build`` runs what reads the secret files: a process that does other work too has it done
+    beside its event loop."""
     async with contextlib.AsyncExitStack() as resources:
-        database = db.Database(settings.model_copy(update={"database_pool_max": pool}))
-        await database.open()
-        resources.push_async_callback(database.close)
-        env = Env(
-            settings,
-            database.connection,
-            S3ContentStore(settings, database.connection),
-            job_types.utc_now,
-        )
-        embedder = None
-        if settings.embeddings_endpoint is not None:
-            embedder = HttpEmbedder(settings)
-            resources.push_async_callback(embedder.aclose)
-        client = OpenSearchClient(settings)
+        database, store, embedder, client = await build(lambda: _built(settings, pool))
         resources.push_async_callback(client.aclose)
+        if embedder is not None:
+            resources.push_async_callback(embedder.aclose)
+        resources.push_async_callback(_close, database)
+        await database.open()
+        env = Env(settings, database.connection, store, job_types.utc_now)
+        yield Parts(env, embedder, client)
+
+
+async def check(parts: Parts) -> index_rebuild.CheckReport:
+    return await index_rebuild.check(parts.env, parts.embedder, parts.client)
+
+
+async def rebuild(
+    parts: Parts, *, lock_wait: float, grace: float | None
+) -> index_rebuild.RebuildReport:
+    """``grace`` None: four search time-outs."""
+    if grace is None:
+        grace = SEARCH_REQUESTS * parts.env.settings.search_timeout_seconds
+    return await index_rebuild.rebuild(
+        parts.env, parts.embedder, parts.client, lock_wait=lock_wait, grace=grace
+    )
+
+
+async def _run(settings: Settings, arguments: argparse.Namespace) -> int:
+    async with opened(settings, max(settings.database_pool_max, POOL_NEEDED)) as parts:
         if arguments.command == "check":
-            checked = await index_rebuild.check(env, embedder, client)
+            checked = await check(parts)
             print(_checked_line(checked))
             return OK if checked.state == index_rebuild.OK else NOT_OK
-        grace = arguments.grace_seconds
-        report = await index_rebuild.rebuild(
-            env,
-            embedder,
-            client,
-            lock_wait=arguments.lock_wait_seconds,
-            grace=SEARCH_REQUESTS * settings.search_timeout_seconds if grace is None else grace,
+        report = await rebuild(
+            parts, lock_wait=arguments.lock_wait_seconds, grace=arguments.grace_seconds
         )
         print(_rebuilt_line(report))
         if report.catch_up_failed:

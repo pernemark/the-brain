@@ -70,6 +70,7 @@ __all__ = [
     "Refused",
     "Request",
     "RequestLine",
+    "abandon_queued",
     "ask",
     "confirm",
     "confirmed_queued",
@@ -218,6 +219,18 @@ async def extend(conn: psycopg.AsyncConnection[Any], number: int, performer: str
         f"AND performer = %(performer)s AND lease_until > {_AT_ONCE}",
         {"number": number, "performer": performer},
     )
+
+
+async def abandon_queued(conn: psycopg.AsyncConnection[Any]) -> int:
+    """After a restore of the database, before any process starts: take every queued request out of
+    the queue, whoever would carry it out and whoever confirmed it. How many. They are ``lost``
+    from now on, so nobody takes them; who still wants one asks for it again. Both guides have the
+    statement ("After a restore")."""
+    cursor = await conn.execute(
+        "UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() "
+        "WHERE state = 'queued'"
+    )
+    return cursor.rowcount
 
 
 async def _end(
