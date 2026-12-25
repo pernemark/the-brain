@@ -14,6 +14,11 @@ check and one mapping of failures:
 3. any other failure is the one fixed 503, logged by class name only and raised without a chained
    exception. An ``HTTPException`` of the action is such a failure too.
 
+Each transaction, the wait for its connection included, runs in a task of its own
+(``brain.core.own_task``): when the caller is cancelled it is cancelled once, and the
+caller goes on only when it has ended, with its statement. One that ends with its connection closed
+may have left a statement in the server, and is counted there.
+
 The transactions of one request share a :class:`Budget` of ``BRAIN_OPERATOR_TIMEOUT_SECONDS``. A
 read can have a bound of its own in the place of that setting (``docs/work/M13-20.md`` decision 6).
 
@@ -30,13 +35,19 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Protocol
 
+from psycopg.pq import TransactionStatus
+
 from brain.config import Settings
 from brain.core.identity import CallerAuthenticator
+from brain.core.own_task import LostStatements, OwnTasks
 from brain.core.run_bound import run_bound
 from brain.operations import operator_access
 from brain.operations.onboard_source import Refused
 from brain.operations.read_snapshot import Connection, read_snapshot
 from brain.operations.write_transaction import write_transaction
+
+_NO_WORD = frozenset({TransactionStatus.ACTIVE, TransactionStatus.UNKNOWN})
+"""A connection that was closed, or whose statement has not ended: the server may work on it."""
 
 ConnectionFactory = Callable[[], AbstractAsyncContextManager[Connection]]
 
@@ -52,6 +63,7 @@ class Operator:
     """A caller that passed phase one. Made by :meth:`OperatorReads.authenticate` only."""
 
     name: str
+    door: str
 
     def __repr__(self) -> str:
         return "<Operator>"
@@ -102,6 +114,9 @@ class OperatorReads:
         )
         self.connections = connections
         self.timeout = settings.operator_timeout_seconds
+        self.tasks = OwnTasks()
+        self.lost = MappingProxyType({door: LostStatements() for door in self.authenticators})
+        """What requests through each door may have left in the server."""
 
     def __repr__(self) -> str:
         return "<OperatorReads>"
@@ -115,7 +130,8 @@ class OperatorReads:
         return Operator(
             await operator_access.authenticate_operator(
                 self.authenticators.get(door), authorization, self.operators, door
-            )
+            ),
+            door,
         )
 
     async def read[T](
@@ -165,18 +181,25 @@ class OperatorReads:
     ) -> T | Refused:
         refused: int | None = None
         error = ""
-        try:
-            async with (
-                budget.spend(),
-                self.connections() as conn,
-                transaction(conn, timeout_seconds=seconds or self.timeout),
-            ):
+        bound = seconds or self.timeout
+
+        async def work() -> T:
+            nonlocal refused
+            async with budget.spend(), self.connections() as conn:
                 try:
-                    await operator_access.confirm_operator(conn, operator.name)
-                except Exception as exc:
-                    refused = getattr(exc, "status_code", None)  # 403 or 503, logged there
-                    raise
-                return await action(conn)
+                    async with transaction(conn, timeout_seconds=bound):
+                        try:
+                            await operator_access.confirm_operator(conn, operator.name)
+                        except Exception as exc:
+                            refused = getattr(exc, "status_code", None)  # 403 or 503, logged there
+                            raise
+                        return await action(conn)
+                finally:
+                    if conn.info.transaction_status in _NO_WORD:
+                        self.lost[operator.door].add(bound)
+
+        try:
+            return await self.tasks.run(work)
         except Refused as exc:
             return _plain(exc)
         except Exception as exc:

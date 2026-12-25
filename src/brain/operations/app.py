@@ -189,8 +189,12 @@ def create_operator_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # The server ends first, and its calls with it; an error of the pool leaves as it is.
-        async with nullcontext() if pool is None else pool.lifespan(app), mcp:
-            yield
+        async with nullcontext() if pool is None else pool.lifespan(app):
+            try:
+                async with mcp:
+                    yield
+            finally:
+                await reads.tasks.ended()
 
     app = FastAPI(
         title="The Brain operator",

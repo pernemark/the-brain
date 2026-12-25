@@ -164,11 +164,13 @@ class FactRoutes:
 
     @contextmanager
     def _one_long(self, seconds: int | None) -> Iterator[None]:
-        """Around the whole read, a cancelled one too. Nothing waits: the second is refused."""
+        """Around the whole read, a cancelled one too. Nothing waits: the second is refused, also
+        while the server may work on a statement that the first has left there."""
         if seconds is None or seconds <= self._reads.timeout:
             yield
             return
-        if self._long:
+        lost = sum(each.count(over=self._reads.timeout) for each in self._reads.lost.values())
+        if self._long or lost:
             raise Refused(fact_query_policy.BUSY)
         self._long = True
         try:

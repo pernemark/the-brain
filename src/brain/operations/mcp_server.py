@@ -87,9 +87,9 @@ def _note(name: str, outcome: str, error: str) -> None:
 class _Tools:
     """The handlers. They hold the operator app and nothing of a caller."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, reads: OperatorReads) -> None:
         self._app = app
-        self._limits = Limits()
+        self._limits = Limits(reads.lost[MCP].count)
 
     async def listed(
         self, ctx: ServerRequestContext[Any], params: PaginatedRequestParams | None
@@ -147,7 +147,7 @@ class OperatorMcp:
 
     def __init__(self, app: ASGIApp, reads: OperatorReads) -> None:
         _quiet_sdk()
-        tools = _Tools(app)
+        tools = _Tools(app, reads)
         server: Server[Any] = Server(
             mcp_texts.NAME,
             version=mcp_texts.VERSION,
