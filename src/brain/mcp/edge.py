@@ -51,7 +51,7 @@ PATH: Final = "/mcp"
 HEALTH: Final = frozenset({"/healthz", "/readyz"})
 MAX_BODY_BYTES: Final = 16 * 1024
 """The SDK parses a body before anything verifies the token. The longest call that the read API's
-routes accept has about 8 KB in UTF-8."""
+routes accept has about 12 KB in UTF-8."""
 MAX_ENVELOPE_BYTES: Final = 4 * 1024
 """The name of the client, its capabilities and the id: an ordinary one has a few hundred bytes."""
 SMALL_BODY_BYTES: Final = 2 * 1024

@@ -1659,15 +1659,15 @@ These five change something, at once and without a person. Each is the console's
   bodies of more than 8 KiB one is parsed at a time, in the order in which they came, with a pause as after a call. Its turn is over when its
   tool begins, and then the call waits for its turn among the calls. At most four are held at once, from the end of their
   reading to the end of their answers; a fifth is `503` at once, and nothing was done: send it again after a second. A body whose client has
-  left before its turn is not parsed. The tools without settings
-  send less than 8 KiB and wait for none of this, `disable_source` among them.
+  left before its turn is not parsed. The tools without settings send less than 8 KiB and wait for none of this, `disable_source` among them.
   **What this does not hold back:** a client that sends without a pause on many connections still takes some of the page's time. In the
   measurements a person's switching off then took under a second in the middle, and up to a few seconds on a machine that other work filled.
-  **A client that opens new connections without end** can hold the page back whatever its bodies are, on a machine that is short of CPU: each
-  request is taken in and its token looked at. A proxy that bounds the new connections for `/mcp` helps against it; else end the client, or
-  its way to the console.
-  **If it takes long or ends with an error, look whether the source is off. If it is not, empty the token file ("Off, at once" below) and
-  switch it off again:** the token is looked at before a body is read.
+  **If it takes long or ends with an error, look whether the source is off. If it is not, switch it off with the command below,** which needs
+  nothing of the console. An empty token file ("Off, at once" below) ends the reading of bodies: the token is looked at before a body is read.
+- **Whoever reaches the port can stop the page by opening connections without end,** without a token and whatever the bodies are. A person's
+  request can then wait for a minute and more and end with an error, `401` with a good token too. The page comes back by itself within
+  about half a minute once they stop. Until M13-36 only a bound on the connections in front of the port helps (deploy/README.md, "A proxy in
+  front of the console and the operator MCP server"). The command below switched a source off meanwhile.
 - **A command switches a source off without the console,** also when the page does not answer: `python -m brain.worker.onboard disable NAME`
   ("Source onboarding", with the line for the Compose stack).
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the

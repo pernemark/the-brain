@@ -470,13 +470,15 @@ bounds it ("A proxy in front of the console and the operator MCP server").
 **It can slow the page down.** One call of a tool works at a time, with a pause after it, and `disable_source` is not among them, so the page
 goes on beside a client that calls in a loop. Large bodies take turns as well, before they are parsed, and a fifth at once is `503`. A client that
 sends without a pause on many connections still takes some of the page's time: in the measurements a person's switching off took under a second
-in the middle, and up to a few on a machine that other work filled. A client that opens new connections without end can hold the page back
-whatever its bodies are, where the pod is short of CPU: a proxy that bounds the new connections for `/mcp` helps against it; else end the
-client, or its way to the console. **If it takes long
-or ends with an error, look whether the source is off. If it is not, take the token away ("Off, at once" above: the Secret deleted and the
-console restarted) and switch it off again:** the token is looked at before a body is read. Disabling the identity refuses the client's calls,
-but its bodies are read and parsed all the same.
+in the middle, and up to a few on a machine that other work filled. **If it takes long
+or ends with an error, look whether the source is off. If it is not, switch it off with the command below,** which needs nothing of the
+console. Taking the token away ("Off, at once" above: the Secret deleted and the console restarted) ends the reading of bodies: the token is
+looked at before a body is read. Disabling the identity refuses the client's calls, but its bodies are read and parsed all the same.
 `list_gaps` waits only for another `list_gaps`.
+
+**Whoever reaches the port can stop the page by opening connections without end,** without a token. A person's request can then wait for a
+minute and more and end with an error. The page comes back by itself within about half a minute once they stop. Until M13-36 only a
+bound on the connections in front of the port helps ("A proxy in front of the console and the operator MCP server").
 
 **A command switches a source off without the console:** `python -m brain.worker.onboard disable NAME`, in the operator pod ("Commands a
 person runs"). It needs the database alone and asks nothing back, so take it when the page does not answer. **The source is off when the
