@@ -29,12 +29,13 @@ ALLOWED_TABLES = {"gap_reads.py": frozenset({"assets", "asset_revisions"})}
 # rights holds these statements and no other write.
 RIGHTS_TABLES = ("database_grants_tables_policy.py", "database_grants_policy.py")
 RIGHTS_RULES = "database_access_policy.py"
-_GRANTS = tuple(f"brain.operations.{name.removesuffix('.py')}." for name in RIGHTS_TABLES)
 RIGHTS_COMMAND = "database_roles.py"
 # M13-15 decision 7: the table of the operator's tools names commands (`onboard update`), and the
 # texts of the tools say what they do. Exempt from the words, by exact name, and not from the
 # tables; both reach no database.
-TEXTS = ("operator_tools_policy.py", "mcp_texts.py")
+TEXTS = ("operator_tools_policy.py", "mcp_text_parts.py", "mcp_texts.py", "mcp_write_texts.py")
+# What such a module may import of the package: one of its own kind, which is checked as itself.
+_PLAIN = tuple(f"brain.operations.{name.removesuffix('.py')}." for name in (*RIGHTS_TABLES, *TEXTS))
 WRITES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "CREATE", "DROP", "GRANT")
 _WRITE = re.compile(r"\b(" + "|".join(WRITES) + r")\b", re.IGNORECASE)
 # The whole of each literal of the command that holds such a word: rights, never rows or objects.
@@ -78,7 +79,7 @@ def database_imports(source: str) -> list[str]:
             names.extend(f"{node.module}.{alias.name}" for alias in node.names)
     allowed = ("collections.", "dataclasses.", "enum.", "types.", "typing.", "__future__.")
     types = {f"mcp.types.{name}" for name in ("Tool", "ToolAnnotations")}  # plain models
-    left = [name for name in names if not name.startswith((*allowed, *_GRANTS))]
+    left = [name for name in names if not name.startswith((*allowed, *_PLAIN))]
     return [name for name in left if name not in types]
 
 

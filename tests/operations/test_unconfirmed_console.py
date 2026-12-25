@@ -20,6 +20,7 @@ from brain.core.secret_binding_policy import config_digest
 from brain.operations import console_actions, console_write_routes, onboard, onboard_source
 from brain.operations.console_actions import Actions, Ask
 from brain.operations.onboard_confirm import confirmed, reviewed
+from brain.operations.operator_access import CONSOLE, MCP
 from tests.operations.console_support import own
 from tests.operations.console_write_support import VALUE, Bench, shown
 from tests.operations.unconfirmed_support import (
@@ -363,11 +364,11 @@ async def test_an_act_of_no_person_leaves_the_mark(
     bench: Bench, name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The act is done without a word about the dialog, which is a person's; ``Ask`` alone says
-    that no person acts, as M13-17 will for its door."""
+    that no person acts, by the door of the request."""
 
-    def nobody(*args: Any, person: bool) -> Ask:
-        assert person is True  # what every request of the console says today
-        return Ask(*args, person=False)
+    def nobody(*args: Any, door: str) -> Ask:
+        assert door == CONSOLE
+        return Ask(*args, door=MCP)
 
     act = ACTS[name]
     source = await draft(bench, act)
@@ -421,10 +422,11 @@ async def test_a_source_is_confirmed_only_inside_a_transaction(bench: Bench) -> 
 
 
 @pytest.mark.parametrize(
-    "asked", [Ask, onboard.update, onboard.bind, onboard.enable, confirmed, reviewed]
+    "asked",
+    [Ask, onboard.add, onboard.update, onboard.bind, onboard.enable, confirmed, reviewed],
 )
 def test_whether_a_person_acts_has_no_default(asked: Callable[..., Any]) -> None:
     """So no caller forgets it: a client would confirm its own settings."""
-    person = inspect.signature(asked).parameters["person"]
+    person = inspect.signature(asked).parameters["door" if asked is Ask else "person"]
     assert person.kind is inspect.Parameter.KEYWORD_ONLY
     assert person.default is inspect.Parameter.empty

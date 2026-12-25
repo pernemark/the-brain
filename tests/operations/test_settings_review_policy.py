@@ -6,6 +6,7 @@ from __future__ import annotations
 import itertools
 import json
 from collections.abc import Callable
+from encodings import idna
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -173,6 +174,25 @@ def test_a_label_that_is_too_long_never_reaches_punycode(
     lengths = codec_lengths(monkeypatch)
     assert [each.understood for each in addresses("web", in_web(key, host))].count(False) == 1
     assert max(lengths, default=0) <= 63
+
+
+@pytest.mark.parametrize("key", ["seeds", "include"])
+@pytest.mark.parametrize("host", ["\ufdfa" * 4, "0" + "\ufdfa" * 2_600], ids=["72", "46 800"])
+def test_a_label_that_grows_is_measured_before_nameprep_walks_it(
+    key: str, host: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One character becomes 18, and nameprep looks at each of them in Python. How much a client
+    can have that way is bounded by the size of the settings alone."""
+    prepared: list[str] = []
+    real = idna.nameprep
+
+    def noted(label: str) -> str:
+        prepared.append(label)
+        return real(label)
+
+    monkeypatch.setattr(idna, "nameprep", noted)
+    assert [each.understood for each in addresses("web", in_web(key, host))].count(False) == 1
+    assert prepared == []
 
 
 @pytest.mark.parametrize("key", ["seeds", "include"])

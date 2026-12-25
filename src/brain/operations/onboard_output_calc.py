@@ -5,19 +5,21 @@ One line per scalar and per entry of a list; a table is ``key=value`` pairs on o
 text is escaped (``retire_calc.escape``), so a name cannot start a line or move the cursor.
 
 What a client wrote and no person has confirmed is not in that form, since a text could imitate
-another key there: the settings are one line of ASCII JSON, and so is each entry of ``review``
-(``docs/work/M13-28.md`` decision 2).
+another key there: the settings are one line of ASCII JSON, and so are each schedule and each entry
+of ``review`` (``docs/work/M13-28.md`` decision 2, ``docs/work/M13-17.md`` amendment 5).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Any
 
 from brain.operations.retire_calc import as_json, escape
 
 NOTHING = "-"
 SETTINGS = "settings"
 REVIEW = "review"
+SCHEDULES = ("schedule", "reconcile_schedule")
 
 
 def _shown(value: object) -> str:
@@ -50,8 +52,9 @@ def text_lines(fields: Mapping[str, object]) -> list[str]:
         if key == REVIEW and isinstance(value, Mapping):
             found.extend(_review_lines(value))
             continue
-        if key == SETTINGS and isinstance(value, Mapping):
-            found.append(f"{key}: {as_json(value)}")
+        if key in SCHEDULES or (key == SETTINGS and isinstance(value, Mapping)):
+            written: Any = value  # a schedule is a JSON string, or null
+            found.append(f"{key}: {as_json(written)}")
             continue
         entries = value if isinstance(value, list) and value else [value]
         found.extend(f"{key}: {_shown(entry)}" for entry in entries)

@@ -19,8 +19,8 @@ read and what is written:
 
 All of it needs READ COMMITTED, the default: what is read after a lock is then the newest state.
 
-**A person confirms** (``brain.operations.onboard_confirm``). A change, :func:`bind` and
-:func:`enable` are told whether a person acts, without a default, so that no caller forgets it.
+**A person confirms** (``brain.operations.onboard_confirm``). :func:`add`, a change, :func:`bind`
+and :func:`enable` are told whether a person acts, without a default, so that no caller forgets it.
 
 **Enabling is gated.** A source is enabled only while every secret its configuration references is
 effective, by the engine's own rule. A platform secret never is.
@@ -97,10 +97,10 @@ def _audit(message: str, row: Source | SourceState, **fields: int) -> None:
     logger.info(message, extra={"fields": held})
 
 
-async def _write(conn: Conn, definition: Definition, row: Source | None) -> Source:
-    """``definition`` through the catalog's own checks and write: a new source is disabled, an
-    existing one (``row``) keeps its flag. Neither another source's name nor one that looks like a
-    credential is written."""
+async def _write(conn: Conn, definition: Definition, row: Source | None, *, person: bool) -> Source:
+    """``definition`` through the catalog's own checks and write: a new source is disabled, and
+    ``unconfirmed`` unless a person adds it; an existing one (``row``) keeps both. Neither another
+    source's name nor one that looks like a credential is written."""
     known = None if row is None else row.id
     for name, paths in onboard_calc.key_paths(definition.config).items():
         text = onboard_calc.reserved_refusal(name, paths[0], known) or credential_refusal(
@@ -118,6 +118,7 @@ async def _write(conn: Conn, definition: Definition, row: Source | None) -> Sour
             schedule=definition.schedule,
             reconcile_schedule=definition.reconcile_schedule,
             enabled=False if row is None else row.enabled,
+            unconfirmed=row is None and not person,
         )
 
 
@@ -141,7 +142,7 @@ async def check(
     warnings = validate(definition, settings, types)
     async with conn.transaction(force_rollback=True):
         row = await sources.get_by_name(conn, definition.name)
-        await _write(conn, definition, row)
+        await _write(conn, definition, row, person=True)  # a command, and nothing stays
     known = None if row is None else row.id
     named = settings.embeddings_credential_ref
     found = onboard_calc.references(definition.config, known, named)
@@ -154,11 +155,13 @@ async def add(
     settings: Settings,
     types: Collection[str],
     *,
+    person: bool,
     recorded: bool = True,
 ) -> Shown:
-    """Store a new source, disabled. The name of an existing source, a removed one too, is
-    refused, and that source keeps its settings. Not ``recorded``, here and for a change: the caller
-    only looks what this gives, and rolls it back."""
+    """Store a new source, disabled, and ``unconfirmed`` unless a person adds it. The name of an
+    existing source, a removed one too, is refused, and that source keeps its settings. Not
+    ``recorded``, here and for a change: the caller only looks what this gives, and rolls it
+    back."""
     warnings = validate(definition, settings, types)
     async with conn.transaction():
         await conn.execute(_ADD_LOCK, (onboard_calc.add_lock_key(definition.name),))
@@ -168,7 +171,8 @@ async def add(
             if held.removed_at is not None:
                 text = "a removed source holds this name"
             raise Refused(NAME_TAKEN, text, field="name", source_id=held.id)
-        shown = await _shown(conn, await _write(conn, definition, None), settings, warnings)
+        stored = await _write(conn, definition, None, person=person)
+        shown = await _shown(conn, stored, settings, warnings)
     if recorded:
         _audit("source added", shown.row)
     return shown
@@ -194,7 +198,7 @@ async def update(
             raise Refused(
                 INVALID, "`name` is not the name of this source", field="name", source_id=row.id
             )
-        stored = await _write(conn, definition, row)
+        stored = await _write(conn, definition, row, person=person)
         stored = await confirmed(conn, stored, person=person)
         shown = await _shown(conn, stored, settings, warnings)
     if recorded:
@@ -271,6 +275,7 @@ async def enable(
                 schedule=row.schedule,
                 reconcile_schedule=row.reconcile_schedule,
                 enabled=True,
+                unconfirmed=False,  # the row is there, and keeps its mark
             )
         stored = await confirmed(conn, stored, person=person)
     _audit("source enabled", stored)

@@ -357,6 +357,8 @@ Added 2026-12-24, after two reviews had each found a list without a bound. **Eve
 | In the answer | Number | Bytes | Where |
 |---|---|---|---|
 | settings of a draft | 20 drafts | 64 KiB each, as the database writes them | M13-17, decision 6 |
+| the answer of `disable_source` | 1 | id, name of 2,048, state; no settings | M13-17, amendment 8 |
+| settings of an ask, before anything goes through them | 1 | 128 KiB as compact JSON | M13-17, amendment 8 |
 | settings that a person wrote | not the client's | a request of 256 KiB each in the console, a file of 64 KiB for the command | M13-6 |
 | the list of sources | the sources; a client adds 20 | name 2,048, two schedules of 256 characters; no settings | M13-28, decision 6 |
 | `references`, and the names of `check` | in the settings | together less than the settings, and about 30 bytes for each | M13-5 |

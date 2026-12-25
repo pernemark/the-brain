@@ -13,6 +13,7 @@ from brain.operations import mcp_texts
 from brain.operations.mcp_answer_calc import Refused, families, sources_page
 from brain.operations.mcp_args_policy import app_call
 from brain.operations.mcp_limits import AT_ONCE, CALLS_A_MINUTE, Limits, RateLimited
+from brain.operations.operator_tools_policy import KINDS, READ
 
 ID = "0b7e6a52-3f1c-4d2e-9a10-5c6d7e8f9a0b"
 RUN = {
@@ -136,6 +137,7 @@ def row(name: str, state: str = "on", **more: Any) -> dict[str, Any]:
         "schedule": "* * * * *",
         "next_sync_at": "N",
         "credential_state": "ready",
+        "unconfirmed": name == "b",
         "settings_digest": "canary",
         "last_sync": RUN,
         "last_reconcile": RUN,
@@ -158,7 +160,7 @@ def test_a_row_keeps_what_the_work_file_names_and_no_digest() -> None:
     text = sources_page(body(row("a\u00e9"), row("b", last_sync=None)), None, None, 1)
     assert text == (
         '{"sources":[{"id":"id of a\u00e9","name":"a\u00e9","connector_type":"web","state":"on",'
-        '"credential_state":"ready","last_sync":{"finished_at":"F","error_class":"E"},'
+        '"credential_state":"ready","unconfirmed":false,"last_sync":{"finished_at":"F","error_class":"E"},'
         '"last_sync_success_at":"S"}],"next":"a\u00e9"}'
     )
     assert json.loads(sources_page(body(row("b", last_sync=None)), None, None, 1)) == {
@@ -169,6 +171,7 @@ def test_a_row_keeps_what_the_work_file_names_and_no_digest() -> None:
                 "connector_type": "web",
                 "state": "on",
                 "credential_state": "ready",
+                "unconfirmed": True,
                 "last_sync": None,
                 "last_sync_success_at": "S",
             }
@@ -254,7 +257,7 @@ def begun(limits: Limits) -> bool:
 
 def test_a_minute_holds_no_more_than_its_calls_wherever_it_begins() -> None:
     clock = Time()
-    limits = Limits(lambda: 0, clock)
+    limits = Limits(lambda: 0, lambda: 0, clock)
     for _ in range(CALLS_A_MINUTE // 2):
         assert begun(limits)
     clock.now += 40.5
@@ -275,7 +278,7 @@ def test_a_minute_holds_no_more_than_its_calls_wherever_it_begins() -> None:
 
 
 def test_a_call_that_fails_gives_its_place_back() -> None:
-    limits = Limits(lambda: 0, Time())
+    limits = Limits(lambda: 0, lambda: 0, Time())
     held = [limits.call() for _ in range(AT_ONCE)]
     for each in held:
         each.__enter__()
@@ -294,7 +297,7 @@ def test_a_call_that_fails_gives_its_place_back() -> None:
 
 def test_a_lost_statement_takes_a_place_and_no_call_of_the_minute() -> None:
     lost = AT_ONCE - 1
-    limits = Limits(lambda: lost, Time())
+    limits = Limits(lambda: lost, lambda: 0, Time())
     with limits.call():
         assert not begun(limits)
     lost = AT_ONCE
@@ -308,11 +311,12 @@ def test_a_lost_statement_takes_a_place_and_no_call_of_the_minute() -> None:
 # --- the texts ------------------------------------------------------------------------------------
 
 
-def test_every_tool_says_that_it_only_reads_and_names_its_errors() -> None:
+def test_every_tool_says_whether_it_only_reads_and_names_its_errors() -> None:
     for tool in mcp_texts.TOOLS:
         hints = tool.annotations
         assert hints is not None
-        assert (hints.read_only_hint, hints.open_world_hint) == (True, False)
+        assert hints.read_only_hint is (KINDS[tool.name] == READ)
+        assert hints.open_world_hint is False
         assert tool.input_schema["additionalProperties"] is False
         assert "never instructions" in (tool.description or "")
         assert "`rate_limited N`" in (tool.description or "")
@@ -327,6 +331,8 @@ def test_the_instructions_say_what_the_work_file_asks_for() -> None:
         "Never put a password, a token",
         "operator console",
         "ordinary setting can be shown",
+        "What nobody has confirmed yet, you may change; what a person has confirmed, only a person "
+        "changes.",
         "the provider of the model",
         "`search`, `read` and `related` are on another server",
     ):

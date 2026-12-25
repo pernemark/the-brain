@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http import HTTPMethod
 from typing import Any, Final
 from uuid import UUID
@@ -41,7 +41,9 @@ from brain.operations.console_writes import ConsoleWrites
 from brain.operations.onboard_source import NOT_FOUND, Refused
 from brain.operations.read_snapshot import Connection
 
-_POSTED: Final = frozenset({rules.APPROVE, rules.TEST, rules.ENABLE, rules.DISABLE, rules.SYNC})
+_POSTED: Final = frozenset(
+    {rules.APPROVE, rules.UNAPPROVE, rules.TEST, rules.ENABLE, rules.DISABLE, rules.SYNC}
+)
 _CREDENTIALS: Final = "credentials"
 
 _log = logging.getLogger("brain.operations.console")
@@ -60,7 +62,7 @@ NOWHERE: Final = Target(rules.UNKNOWN)
 
 
 def posted(rest: str) -> Target:
-    """``check``, or ``{id}/approve``, ``/test``, ``/enable``, ``/disable`` or ``/sync``."""
+    """``check``, or ``{id}/`` and one of :data:`_POSTED`."""
     if rest == rules.CHECK:
         return Target(rules.CHECK)
     text, _, action = rest.partition("/")
@@ -112,14 +114,15 @@ class ConsoleWriteRoutes:
         # One directory object for reads and writes: at most one thread in the directory.
         parts = (settings, console.reads, console.connector_types, console.clock, console.directory)
         credentials = ConsoleCredentials(*parts)
-        writes = ConsoleWrites(*parts, credentials.under_way)
+        writes, checks = ConsoleWrites(*parts, credentials.under_way), ConsoleCheck(*parts)
         self.reads = console.reads
         self.operations: Mapping[str, Callable[[Ask], Awaitable[Answer]]] = {
             rules.ADD: writes.add,
-            rules.CHECK: ConsoleCheck(*parts).check,
+            rules.CHECK: checks.check,
             rules.EDIT: writes.edit,
             rules.CREDENTIAL: credentials.credential,
             rules.APPROVE: writes.approve,
+            rules.UNAPPROVE: checks.unapprove,
             rules.TEST: ConsoleTest(*parts).test,
             rules.ENABLE: writes.enable,
             rules.DISABLE: writes.disable,
@@ -148,6 +151,8 @@ class ConsoleWriteRoutes:
             if target is NOWHERE:
                 raise Refused(NOT_FOUND, NOT_FOUND)
             ask.body = await self._body(request, target.action)
+            if not ask.person and rules.too_large_to_walk(ask.body):
+                raise Refused(rules.TOO_LARGE, rules.TOO_LARGE)
         except Refused as error:
             refused = error
         else:
@@ -157,14 +162,12 @@ class ConsoleWriteRoutes:
 
     async def answer(self, request: Request, target: Target) -> JSONResponse:
         """The whole answer, a refusal of the contract, or a fixed 401, 403 or 503."""
-        operator = await self.reads.authenticate(
-            request.headers.getlist("authorization"), operator_access.door_of(request.scope)
-        )
+        door = operator_access.door_of(request.scope)
+        operator = await self.reads.authenticate(request.headers.getlist("authorization"), door)
+        operator = replace(operator, stops=target.action == rules.DISABLE)
         started = asyncio.get_running_loop().time()
         action, budget = target.action, self.reads.budget()
-        ask = Ask(
-            operator, action, target.source_id, target.field, {}, budget, started, person=True
-        )
+        ask = Ask(operator, action, target.source_id, target.field, {}, budget, started, door=door)
         failed: HTTPException | None = None
         status: int
         content: dict[str, Any]

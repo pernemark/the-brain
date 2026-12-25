@@ -362,8 +362,8 @@ paths = [
 ]
 
 # Relationships but one file, the leak suite of the MCP server (M10-8) but one file, and two files
-# of the read API (M12-83: `rest` and `oper` had no room). A new file of the first two lands here. The
-# api files come last, after the leak suite.
+# each of the read API and of operations (M12-83, M13-17: `rest` and `oper` had no room). A new file
+# of the first two lands here. The api files come after the leak suite.
 [[shard]]
 slug = "page"
 paths = [
@@ -371,6 +371,8 @@ paths = [
   "tests/mcp/leak",
   "tests/api/test_read_parts_real.py",
   "tests/api/test_read_end_to_end.py",
+  "tests/operations/test_draft_bounds.py",  # `oper`, where both would land, had no room (M13-17)
+  "tests/operations/test_mcp_write_tools.py",
   # What the worker carries out for an operator (M13-21): `github`, where they would land, had no room.
   "tests/worker/test_request_process.py",
   "tests/worker/test_request_steps.py",
@@ -382,7 +384,7 @@ ignore = [
 ]
 
 # The operator operations without the purge files, two files of the database roles, one of the gap
-# report and the five below. A new file of operations lands here.
+# report and the seven below. A new file of operations lands here.
 [[shard]]
 slug = "oper"
 paths = [
@@ -406,6 +408,9 @@ ignore = [
   "tests/operations/test_leaving_clients.py",
   "tests/operations/test_console_write_access.py",
   "tests/operations/test_gaps_cli.py",
+  # Two files that `page` runs (M13-17).
+  "tests/operations/test_draft_bounds.py",
+  "tests/operations/test_mcp_write_tools.py",
   # Three files of the request runner that `core` and `rest` run (M13-22).
   "tests/operations/test_request_runner.py",
   "tests/operations/test_runner_bucket.py",
