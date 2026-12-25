@@ -39,6 +39,8 @@ from brain.operations.console_reads import (
 from brain.operations.operator_read import OperatorReads
 from brain.operations.read_snapshot import Connection
 
+SOURCES: Final = "/api/sources"
+SOURCE_REST: Final = SOURCES + "/{source_id:operator_rest}"  # everything after it, unparsed
 NOT_FOUND: Final = {
     "error": {"code": "not_found", "field": None, "message": "There is no such source."}
 }
@@ -97,7 +99,7 @@ class ConsoleReads:
     def __repr__(self) -> str:
         return "<ConsoleReads>"
 
-    async def list_sources(self, authorization: list[str]) -> JSONResponse:
+    async def list_sources(self, authorization: list[str], door: str) -> JSONResponse:
         async def catalog(
             conn: Connection,
         ) -> tuple[datetime, list[SourceOverview], dict[UUID, str]]:
@@ -106,7 +108,7 @@ class ConsoleReads:
             listed = await overview(conn, settings_named=named, include_removed=True)
             return now, listed, await read_digests(conn, listed)
 
-        now, found, digests = await self.reads.read(authorization, catalog)
+        now, found, digests = await self.reads.read(authorization, door, catalog)
         note_unreadable(each.id for each in found if each.unreadable)
 
         async def answer() -> dict[str, Any]:
@@ -115,7 +117,7 @@ class ConsoleReads:
 
         return await _rendered(answer)
 
-    async def one_source(self, authorization: list[str], text: str) -> JSONResponse:
+    async def one_source(self, authorization: list[str], door: str, text: str) -> JSONResponse:
         async def catalog(conn: Connection) -> tuple[datetime, SourceFacts | None]:
             now = self.clock()  # after the check
             source_id = source_id_of(text)
@@ -123,7 +125,7 @@ class ConsoleReads:
                 return now, None
             return now, await read_source(conn, source_id, settings_named=self.settings_named)
 
-        now, facts = await self.reads.read(authorization, catalog)
+        now, facts = await self.reads.read(authorization, door, catalog)
         if facts is None:
             return JSONResponse(NOT_FOUND, status_code=404)
         note_unreadable(facts.unreadable)
@@ -145,12 +147,17 @@ async def _rendered(answer: Callable[[], Awaitable[dict[str, Any]]]) -> JSONResp
     raise failed from None  # outside the handler: no chained exception
 
 
-def add_console_routes(app: FastAPI, console: ConsoleReads) -> None:
-    @app.get("/api/sources")
-    async def list_sources(request: Request) -> JSONResponse:
-        return await console.list_sources(request.headers.getlist("authorization"))
+def _asks(request: Request) -> tuple[list[str], str]:
+    """What phase one of the check is given."""
+    return request.headers.getlist("authorization"), operator_access.door_of(request.scope)
 
-    @app.get("/api/sources/{source_id:operator_rest}")
+
+def add_console_routes(app: FastAPI, console: ConsoleReads) -> None:
+    @app.get(SOURCES)
+    async def list_sources(request: Request) -> JSONResponse:
+        return await console.list_sources(*_asks(request))
+
+    @app.get(SOURCE_REST)
     async def one_source(request: Request) -> JSONResponse:
         text = request.path_params["source_id"]
-        return await console.one_source(request.headers.getlist("authorization"), text)
+        return await console.one_source(*_asks(request), text)

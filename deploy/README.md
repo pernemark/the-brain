@@ -102,6 +102,7 @@ is also seen.
 | `brain-search-reader` | `search_password` | api, mcp |
 | `brain-search-writer` | `search_password` | worker, purge, operator |
 | `brain-operator-token` | `operator_token` | console |
+| `brain-operator-mcp-token` (optional) | `operator_mcp_token` | console |
 | `brain-ca` | `database_ca.pem`, `search_ca.pem` | migrate, api, mcp, worker, console, metrics, purge, content-check, operator |
 | `brain-embeddings` (optional) | every key | api, mcp, worker, operator |
 | `brain-source-secrets` (optional) | every key | worker, console, operator |
@@ -111,7 +112,9 @@ is also seen.
 - `brain-source-secrets` holds the files a source's `*_ref` settings name. Its keys, and those of `brain-embeddings`, must not
   repeat a name of this table: the pod does not start then.
 - The operator token is at least 32 characters (`openssl rand -hex 32`). It is mounted as part of a directory, so a new value
-  is seen without a restart, after the kubelet has updated the volume.
+  is seen without a restart, after the kubelet has updated the volume. The token of the operator MCP server
+  (`docs/developer-commands.md`, "Operator MCP server") has the same form and must be another one: while both are the same, that
+  server refuses everyone.
 
 ### Database users
 

@@ -1,11 +1,13 @@
 """What a listener puts around an app, with small apps and by ASGI messages alone
-(``docs/work/M13-27.md`` criteria 2 and 3), and what both ``asgi_*`` modules may hold (decision 3).
-Synthetic data only."""
+(``docs/work/M13-27.md`` criteria 2 and 3; ``docs/work/M13-15.md`` decision 5), and what both
+``asgi_*`` modules may hold (M13-27 decision 3). Synthetic data only."""
 
 from __future__ import annotations
 
 import ast
+import gc
 import inspect
+import weakref
 
 import pytest
 from starlette.types import Message, Receive, Scope, Send
@@ -13,6 +15,7 @@ from starlette.types import Message, Receive, Scope, Send
 from brain.core import asgi_call, asgi_edge
 from brain.core.asgi_edge import (
     Gone,
+    RefusalLost,
     TooLarge,
     no_store,
     read_already,
@@ -183,6 +186,47 @@ async def test_without_one_the_answer_is_the_apps() -> None:
     key = asgi_edge._REFUSED.encode()
     for headers in ([], [(key, b"401")]):
         assert await serve({"type": "http", "headers": headers, "query_string": key}, None) == OWN
+
+
+async def never(status: int, send: Send) -> None:
+    raise AssertionError("no refusal is sent")
+
+
+async def test_a_refusal_that_nobody_would_send_raises() -> None:
+    """In a scope that was never wrapped, in a copy, and after the answer has started. The app's
+    own answer goes out, so the app must know (M13-15 decision 5)."""
+    with pytest.raises(RefusalLost) as told:
+        refuse_request({"type": "http"}, 401)
+    assert str(told.value) == ""
+
+    scope: Scope = {"type": "http"}
+    sent: list[Message] = []
+    send = unless_refused(scope, noting(sent), never)
+    with pytest.raises(RefusalLost):
+        refuse_request(dict(scope), 401)
+    await send(OWN[0])
+    with pytest.raises(RefusalLost):
+        refuse_request(scope, 403)
+    for message in OWN[1:]:
+        await send(message)
+    assert sent == OWN
+
+
+async def test_the_scope_of_one_request_is_not_kept_by_its_note() -> None:
+    """No cycle: what a request held is given back when it ends, without the collector."""
+
+    class Held(dict[str, object]):
+        pass
+
+    scope = Held(type="http")
+    unless_refused(scope, noting([]), never)
+    gone = weakref.ref(scope)
+    gc.disable()
+    try:
+        del scope
+        assert gone() is None
+    finally:
+        gc.enable()
 
 
 # --- the modules ----------------------------------------------------------------------------------

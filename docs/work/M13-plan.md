@@ -204,7 +204,7 @@ It cannot send a credential anywhere, make anything visible, read from a new add
 | one source with its runs (`GET /api/sources/{id}`) | `get_source` | R | M13-15 |
 | add (`POST /api/sources`) | `add_source` | D | M13-17 |
 | change (`PUT /api/sources/{id}`) | `edit_source` | D while `unconfirmed`, or for schedules alone; else P | M13-17, M13-25 |
-| enter a credential (`PUT .../credentials/{field}`) | `set_up_source`, step `credentials` | P; typed in the console | M13-18, M13-19 |
+| enter a credential (`PUT .../credentials/{field}`) | `set_up_source`, step `credentials` | P; typed in the console | M13-18, M13-30 |
 | approve (`POST .../approve`) | `set_up_source`, step `approve` | P | M13-18 |
 | test (`POST .../test`) | `test_source`; for an `unconfirmed` one `set_up_source`, step `test` | D; P | M13-29; M13-18 |
 | check settings without storing them (`POST /api/sources/check`, new) | `check_source` | R | M13-28, M13-17 |
@@ -215,7 +215,7 @@ It cannot send a credential anywhere, make anything visible, read from a new add
 | remove (`DELETE /api/sources/{id}`) | `remove_source` | P | M13-25 |
 | the numbers for monitoring (`GET /metrics`) | `get_metrics` | R | M13-15 |
 | the list of requests, one of them, take one's own back | `list_requests`, `get_request`, `withdraw_request` | R, R, D | M13-29 |
-| confirm or reject a request | none | **exception 1** | M13-18, M13-19 |
+| confirm or reject a request | none | **exception 1** | M13-18, M13-30 |
 
 One `set_up_source` holds all the steps that a new source needs, in the order credentials, approve, test, enable, so that a person confirms once for each source.
 
@@ -317,12 +317,12 @@ Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not co
 - The steps run in order by the console's own operations; the first that is refused ends the request, and the result says which steps were done.
 - Everything that takes long is a request too, also without a person: `test_source`, `reindex_source` and the counts answer with a number, and `get_request` gives the result. So no client waits minutes for one answer.
 
-**What the page shows** (M13-18, M13-19):
+**What the page shows** (M13-18, M13-19, M13-30; for each action by name in `docs/work/M13-19.md` decision 6):
 
 - the settings as the server holds them, for a change the lines that change, and what cannot be undone;
 - every place that the platform will read from, by the connector's own settings and not only what looks like an address (the `include` rules of a web source, a share, a directory): each as the guarded fetcher parses it, the host in its ASCII form and the port, beside the text as written;
 - the settings that decide who may see the content, marked as such, and that the pages of a web source are public;
-- which credentials are used: the fields to type now; one that was stored earlier, since when, and whether the settings, the address above all, have changed since it was entered or approved; a file of the deployment by its name;
+- which credentials are used: the fields to type now; one that was stored earlier, since when, and whether the settings, the address above all, have changed since it was entered or approved; a file of the deployment by its name, with the sources that use it and whether it would go to a new address;
 - the two `--allow` options of the bucket repair in words;
 - text that a client or a source supplied as text, marked, with control and direction characters made visible.
 
@@ -339,7 +339,43 @@ Each tool call leaves one record: the tool, the outcome, `channel: mcp`, the sou
 - M13-15 brings the token's key into the console's volume in the manifests, optional, so that the pod starts without it. M13-23, right after it: the token's secret in Compose, the identity in `BRAIN_OPERATOR_IDENTITIES` and what makes it, as `operator` is made: a one-shot in Compose, a person's command in the operator pod in Kubernetes (*corrected 2026-12-24:* a job there would make it unasked). A proxy in front must not log bodies.
 - M13-22 brings its own process: one replica, the purge's network rules, no way in. It is stopped beside a restore, as the schedules are, and it starts without a bucket.
 - Connections: a tool call holds one of the console's pool at a time. The runner holds two at most.
-- Memory: the MCP library comes into the console's process; M13-15 measures it against the 384 MiB.
+- Memory: the MCP library comes into the console's process; M13-15 measures it against the 384 MiB; what the answers add is in the next part.
+
+### What an answer can cost
+
+Added 2026-12-24, after two reviews had each found a list without a bound. **Every list and text in an answer that a client can fill has a bound in number and in bytes, and an item that adds one adds a line here.**
+
+| In the answer | Number | Bytes | Where |
+|---|---|---|---|
+| settings of a draft | 20 drafts | 64 KiB each, as the database writes them | M13-17, decision 6 |
+| settings that a person wrote | not the client's | a request of 256 KiB each in the console, a file of 64 KiB for the command | M13-6 |
+| the list of sources | the sources; a client adds 20 | name 2,048, two schedules of 256 characters; no settings | M13-28, decision 6 |
+| `references`, and the names of `check` | in the settings | together less than the settings, and about 30 bytes for each | M13-5 |
+| `review.addresses` | 500 | `written` 2,048 characters, all together less than the settings; host 253; `where` a fixed form | M13-28, decision 3 |
+| `review.access` | 3 | fixed codes | M13-28, decision 3 |
+| `review.credentials` | 64, with 5 users each and 5 addresses each | name 128, a user's name 200 characters, host 253 | M13-28, decision 3 |
+| settings of others, read and not given | 10 | 64 KiB each, one after the other | M13-28, decision 3 |
+| `runs` | 50 | fixed fields; `error_class` is a class name | M13-5 |
+| `warnings` | the schedules' | fixed texts | M13-6 |
+| requests in a list | 100 | a short row each, a name of 2,048 | M13-29, decision 7 |
+| `credentials` of a request | 64 | fixed fields | M13-18, the contract |
+| `steps` of a request | 4 | 256 KiB | M13-16, decision 6 |
+| `result` | one for each step | 64 KiB | M13-16, decision 6 |
+| `proposed.changes` | 200, `where` 512 characters | `before` and `after` together less than the two settings | M13-18, the contract; built by M13-25 |
+| a call's body | 1 | 320 KiB, the ask in it 256 KiB | M13-15, M13-18 |
+
+Measured on 2026-12-24 with answers of the largest size built in memory, encoded, and put into the MCP library's result (peak of what Python allocated; without the reading, which holds the text of the settings once more):
+
+| Answer | JSON | Over MCP | Peak |
+|---|---|---|---|
+| a draft, all bounds used up | 1.1 MB | 1.3 MB | 6 MiB |
+| a person's source with 256 KiB | 1.1 MB | 1.3 MB | 9 MiB |
+| a request to edit 256 KiB with 200 changes | 2.6 MB | 2.9 MB | 24 MiB |
+| 100 requests | 0.5 MB | 0.9 MB | 3 MiB |
+| without the bound of 64 names | 64 MB | 125 MB | 397 MiB |
+| without the bound of 200 changes | 52 MB | 54 MB | 235 MiB |
+
+**The sum:** four calls at once (M13-15) and two `disable_source` beside them (M13-17), the largest answer each: 4 times 24 and 2 times 9, about 115 MiB. With 384 MiB for the process, 270 are left for the process itself, the page's own requests and one connection test. These are figures of a model, not of the process: M13-17, M13-29 and M13-25 each measure the process with their largest answers at once, and **over 300 MiB the Developer stops for the Architect.** A test that reads a large item (up to 50 MiB, one test at a time, M13-29) is measured there beside them.
 
 ## Items
 
@@ -357,10 +393,11 @@ In the order in which they give the owner something.
 | M13-17 | #630 | operations: the six tools that write at once, what a client may change, the bounds of drafts, the limits, the records | yes | M13-28, M13-15 |
 | M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17 |
 | M13-18 | #631 | operations: a person confirms or rejects; `set_up_source` with its four steps; what the page is given. Its work file holds the contract | yes | M13-29 |
-| M13-19 | #632 | console: the page of requests, built against the exact JSON in the work file of M13-18, as M13-9 was before its API | yes | M13-28 |
-| M13-25 | #642 | operations: what else a person confirms: `edit_source`, `remove_source`, `retire_collection`, `reinstate_collection`, `change_operator`, with what the page shows for them | yes | M13-18, M13-19, M13-20 |
-| M13-21 | #634 | worker: reindex, index check, rebuild, with what the page shows for them | yes | M13-18, M13-19, M12-76 |
-| M13-22 | #635 | operations: the runner with its deployment, purge, bucket check, making the bucket, with what the page shows for them | yes | M13-18, M13-19 |
+| M13-19 | #632 | console: the page lists the requests and shows what one asks for, built against the exact JSON in the work file of M13-18, as M13-9 was before its API. It sends no write | yes | M13-28 |
+| M13-30 | #668 | console: a person enters the credentials of a request and confirms or rejects it | yes | M13-19 |
+| M13-25 | #642 | operations: what else a person confirms: `edit_source`, `remove_source`, `retire_collection`, `reinstate_collection`, `change_operator`, with what the page shows for them | yes | M13-18, M13-30, M13-20 |
+| M13-21 | #634 | worker: reindex, index check, rebuild, with what the page shows for them | yes | M13-18, M13-30, M12-76 |
+| M13-22 | #635 | operations: the runner with its deployment, purge, bucket check, making the bucket, with what the page shows for them | yes | M13-18, M13-30 |
 | M13-24 | #637 | infra: end to end, hostile text, leaks, no `planned` left | yes | all of them |
 
 What the owner has after which item:
@@ -372,14 +409,14 @@ What the owner has after which item:
 | M13-26, M13-28 | nothing new; the console and the commands are ready for a second writer |
 | M13-17 | checking and adding a source, changing a draft, switching off, syncing, taking an approval away |
 | M13-29 | testing the connection of a source that a person has confirmed |
-| M13-18 and M13-19 | a whole new source, credential included, with one confirmation in the console |
+| M13-18 and M13-30 | a whole new source, credential included, with one confirmation in the console |
 | M13-25 | changing and removing a confirmed source, retiring collections, operator identities |
 | M13-21, M13-22 | the index; the purge and the bucket |
 | M13-24 | everything, proved end to end |
 
-M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, each into two pull requests that can be read whole: M13-28 is the first part of M13-17 and M13-29 the first of M13-18.
+M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, each into two pull requests that can be read whole: M13-28 is the first part of M13-17 and M13-29 the first of M13-18. The page was split the same day with its work file: M13-19 shows and sends nothing but `GET`, M13-30 decides.
 
-- The items of the lane `operations` are built one after another: M13-26, M13-15, M13-20, M13-28, M13-17, M13-29, M13-18, M13-25, M13-22. When M13-16 has merged before M13-15 or M13-20 can start, M13-28 goes first. Beside them: M13-23 (lane `infra`) with M13-20, and M13-19 (lane `console`) as soon as M13-28 has merged.
+- The items of the lane `operations` are built one after another: M13-26, M13-15, M13-20, M13-28, M13-17, M13-29, M13-18, M13-25, M13-22. When M13-16 has merged before M13-15 or M13-20 can start, M13-28 goes first. Beside them: M13-23 (lane `infra`) with M13-20, and M13-19, then M13-30 (lane `console`), as soon as M13-28 has merged.
 - Each item has one pull request; the merge gate lets no second one through.
 - `migrations/` is held until a pull request has merged, so M13-16 and M12-75 are built one after the other, M12-75 first.
 - The work file of M13-18 is written before M13-19 starts; it holds the contract. Until the routes are there, the page shows no Requests.

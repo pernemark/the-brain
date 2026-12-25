@@ -1,16 +1,19 @@
 """The request to an app inside the process, without any server around it (``docs/work/M13-27.md``
-criterion 2). Synthetic data only."""
+criterion 2; with a method, a body and a door: ``docs/work/M13-15.md`` decisions 3 and 5).
+Synthetic data only."""
 
 from __future__ import annotations
 
 import asyncio
 import dataclasses
+from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from brain.core.asgi_call import Answer, get, values
+from brain.core.asgi_call import OPERATOR_DOOR, Answer, get, request, values
 
 pytestmark = pytest.mark.anyio
 
@@ -58,6 +61,48 @@ async def test_the_whole_request_that_an_app_gets() -> None:
         },
         {"type": "http.request", "body": b"", "more_body": False},
     ]
+
+
+async def scopes_of(call: Callable[[ASGIApp], Awaitable[Answer]]) -> tuple[Scope, Message]:
+    """The scope and the body that an app gets from ``call``."""
+    asked: list[Any] = []
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        asked.extend((dict(scope), await receive()))
+        await send(start())
+        await send({"type": "http.response.body"})
+
+    await call(app)
+    scope, message = asked
+    return scope, message
+
+
+async def test_a_method_and_a_body_change_nothing_else() -> None:
+    headers = [(b"a", b"b")]
+    query = [("q", "x")]
+    got, empty = await scopes_of(lambda app: get(app, "/p", query, headers, None))
+    same = await scopes_of(lambda app: request(app, "GET", "/p", query, headers, None))
+    assert same == (got, empty)
+    posted, body = await scopes_of(
+        lambda app: request(app, "POST", "/p", query, headers, None, body=b"\x00{}")
+    )
+    assert posted == {**got, "method": "POST"}
+    assert body == {"type": "http.request", "body": b"\x00{}", "more_body": False}
+
+
+async def test_only_a_caller_that_names_a_door_puts_one_into_the_scope() -> None:
+    """A server builds a scope from the network, so a header or a query is never this key."""
+    key = OPERATOR_DOOR.encode()
+    for call in (get, partial(request, method="GET")):
+        scope, _ = await scopes_of(
+            lambda app, call=call: call(  # type: ignore[misc]
+                app, path="/", query=[(OPERATOR_DOOR, "mcp")], headers=[(key, b"mcp")], client=None
+            )
+        )
+        assert OPERATOR_DOOR not in scope
+    plain, body = await scopes_of(lambda app: get(app, "/", (), [], None))
+    opened = await scopes_of(lambda app: request(app, "GET", "/", (), [], None, door="mcp"))
+    assert opened == ({**plain, OPERATOR_DOOR: "mcp"}, body)
 
 
 async def test_the_state_of_one_request_is_not_that_of_the_next() -> None:
