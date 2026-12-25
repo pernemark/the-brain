@@ -397,7 +397,11 @@ and no manifest does either. The commands of the identity run in the operator po
    kubectl exec -n brain operator -- python -m brain.operations.operator_identity enable operator-mcp
    ```
 
-6. **What the client sees** goes to the provider of its model: names of sources, their settings and addresses, error classes and counts. A
+6. **What the client sees** goes to the provider of its model: names of sources, their settings and addresses, names and external ids of
+   collections, the names of operator identities that are asked for, names of the database's roles, login users and objects, names of
+   adapters, error classes, counts, times, and the revision ids of stalled items. `check_database_roles` tells the provider how the
+   database's users are called. No password is among it. The counts of `list_gaps` include items that nobody may see: they are for
+   operators, not for users. A
    credential that was entered in the console or is kept in a file is never shown. **A secret that somebody wrote into an ordinary setting
    can be**, so look through the settings first. For now its tools only read.
 

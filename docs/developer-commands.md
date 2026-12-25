@@ -1331,10 +1331,12 @@ uv run python -m brain.worker.console                                           
 
 - **Where the client runs.** On the operator's machine or in the internal network, where the listener can be reached. A client that runs
   on somebody else's servers cannot reach it, and the listener is not for the internet.
-- **What leaves.** The client sends what a tool answers to the provider of its model: names of sources, their settings and addresses, names
-  and external ids of collections, names of the database's roles, login users and objects, error classes and counts. If that must not leave,
-  do not connect a client.
-- **The numbers of `list_gaps` count items that nobody may see too.** They are for operators: do not pass them on to users.
+- **What leaves.** The client sends what a tool answers to the provider of its model: names of sources, their settings and addresses, names and external ids of
+  collections, the names of operator identities that are asked for, names of the database's roles, login users and objects, names of
+  adapters, error classes, counts, times, and the revision ids of stalled items. `check_database_roles` tells the provider how the
+  database's users are called. No password is among it. The counts of `list_gaps` include items that nobody may see: they are for
+  operators, not for users. If that must not
+  leave, do not connect a client.
 - **Secrets.** A credential that was entered in the console, or that is kept in a file, is never in an answer; its name is. **A secret that
   somebody wrote into an ordinary setting can be shown**, a key in an address or a header for example, and goes to that provider too. The
   console shows the same. Look through the settings before you connect a client: replace such a secret, enter the new one as a credential.
