@@ -103,7 +103,8 @@ def test_after_a_refresh_the_switch_sends_the_new_digest(
     page.wait_text("eng-wiki is off.")
     assert operator.write_lines() == [ENABLE, DISABLE]
     on, off = operator.writes()
-    assert (on.json, off.json) == ({"expected_digest": row.digest}, {})
+    assert on.json == {"expected_digest": row.digest, "unconfirmed_shown": False}
+    assert off.json == {}
 
 
 @SERVERS

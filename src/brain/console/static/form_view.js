@@ -2,14 +2,16 @@
 
 import { Dropped, Failure, listSources, readForForm, switchSource, task, testSource }
   from "./api.js";
+import { closeDialog } from "./confirm_dialog.js";
 import { isWaiting, make, setText, setWaiting } from "./dom.js";
 import { ENTRY_OFF, FormCredentials } from "./form_credentials.js";
 import { approveCard, credentialCard, sourceCard } from "./form_fields.js";
-import { adopt, fingerprint, saveAndApprove } from "./form_save.js";
-import { inSentence, typeLabel } from "./format.js";
+import { adopt, fingerprint, pinned, saveAndApprove, shownFirst } from "./form_save.js";
+import { inSentence, settingsText, typeLabel } from "./format.js";
 import { lossy, readObject } from "./json_scan.js";
 import { load } from "./load.js";
 import { references } from "./references.js";
+import { ACTS } from "./review_dialog.js";
 import { READY, switched } from "./source_text.js";
 import { hint, template } from "./templates.js";
 import { say, warn } from "./toasts.js";
@@ -23,7 +25,7 @@ export function openForm(shell, id) {
   const box = make("div", "handoff fx");
   const content = make("div", "content stack");
   const form = { id: null, name: "", digest: "", saved: null, state: "draft", now: "",
-    credentialState: "", nextSync: null, stored: new Set(), type: "" };
+    credentialState: "", nextSync: null, stored: new Set(), type: "", unconfirmed: false, shown: null };
   let proposed = "";
   let step = SAVE;
   let stale = false; // the settings changed elsewhere: only "Load the current settings" goes on
@@ -37,7 +39,7 @@ export function openForm(shell, id) {
     closed: false,
     blocked: () => true,
     refresh: null,
-    expire() { credentials?.clear(); },
+    expire() { closeDialog(); credentials?.clear(); },
     close() { view.closed = true; credentials?.clear(); },
   };
 
@@ -122,6 +124,8 @@ export function openForm(shell, id) {
     const ready = checked();
     if (ready === null) return;
     await run(async (which, at) => {
+      const act = ready.names.length === 0 ? ACTS.save : ACTS.approve;
+      if (!(await shownFirst(which, form, ready.values, act))) return;
       await saveAndApprove(which, form, ready.values, ready.names, credentials.fields(),
         { created: becomeEdit, at });
       if (!READY.has(form.credentialState)) {
@@ -133,11 +137,24 @@ export function openForm(shell, id) {
     });
   }
 
-  const test = () => run(async (which) => {
+  /** Run `action` on the settings that the server has. Those that nobody has confirmed are the ones
+   *  in the fields: a change of a field goes back to the first step. */
+  async function onStored(act, action) {
+    if (!form.unconfirmed) { await run(action); return; }
+    clearErrors();
+    const ready = checked();
+    if (ready === null) return;
+    await run(async (which) => {
+      if (await shownFirst(which, form, ready.values, act)) await action(which);
+    });
+  }
+
+  const test = () => onStored(ACTS.test, async (which) => {
     third.skip.hidden = true;
     third.report.running();
     try {
-      const report = await testSource(which, form.id, form.digest);
+      const report = await testSource(which, form.id, pinned(form));
+      form.unconfirmed = false; // the person confirmed them by it
       third.report.show(report);
       if (report.passed === true) setStep(form.state === "on" ? DONE : SWITCH);
       else third.skip.hidden = form.state === "on";
@@ -147,9 +164,10 @@ export function openForm(shell, id) {
     }
   });
 
-  const switchOn = () => run(async (which) => {
-    const answer = await switchSource(which, form.id, true, form.digest);
+  const switchOn = () => onStored(ACTS.enable, async (which) => {
+    const answer = await switchSource(which, form.id, true, pinned(form));
     form.state = answer.source.state;
+    form.unconfirmed = false;
     say(switched(inSentence(form.name), answer.source, answer.now));
     if (form.state === "on") setStep(DONE);
   });
@@ -233,6 +251,7 @@ export function openForm(shell, id) {
     build(null, answer.credential_entry === true);
     form.type = source.connector_type;
     const settings = source.settings;
+    form.shown = null;
     adopt(form, answer, fingerprint({ schedule: source.schedule,
       reconcile_schedule: source.reconcile_schedule, settings }));
     inputOf("name").value = source.name;
@@ -240,7 +259,7 @@ export function openForm(shell, id) {
     for (const name of ["name", "connector_type"]) inputOf(name).readOnly = true;
     inputOf("schedule").value = source.schedule ?? "";
     inputOf("reconcile_schedule").value = source.reconcile_schedule ?? "";
-    inputOf("settings").value = JSON.stringify(settings, null, 2);
+    inputOf("settings").value = settingsText(settings);
     setText(first.typeHint, hint(form.type));
     first.typeHint.hidden = first.typeHint.textContent === "";
     unsafe = lossy(text) !== null;

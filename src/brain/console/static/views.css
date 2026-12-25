@@ -58,3 +58,52 @@ dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); 
 dialog::backdrop { background: #0b0a10a6; }
 .dialog.card[open] { display: flex; flex-direction: column; gap: 16px; }
 .sign-in-dialog { padding: 0; border-radius: 16px; background: var(--surface); }
+
+.unconfirmed { color: var(--warn-text); font-size: 14px; font-weight: 600; }
+.unconfirmed::before { content: "! "; }
+
+/* What to look at before settings are used. The text of a client is in a box that nothing of it
+   leaves: not by its direction, its length or what stands above its letters. */
+.client-text {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--field-line);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--field);
+  font: 14px/1.5 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: clip;
+  vertical-align: middle;
+  unicode-bidi: isolate;
+  contain: paint;
+}
+.client-text.is-long { max-height: 9em; overflow: auto; }
+.settings-text { display: block; max-height: 22em; margin: 0; padding: 10px 12px; overflow: auto; }
+
+.review-dialog { width: min(760px, calc(100vw - 32px)); padding: 0; overflow: hidden; }
+.review-dialog.card[open] { gap: 0; }
+.review-body { display: flex; flex: 0 1 auto; flex-direction: column; gap: 16px; padding: 20px; overflow: auto; }
+.review-body > * { flex: none; }
+.review-body:focus-visible { outline-offset: -4px; }
+.review-body h3 { margin: 0; font-size: 17px; }
+.stack-small { display: flex; flex-direction: column; gap: 8px; }
+.stack-small > * { margin: 0; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+.facts dt { color: var(--secondary); }
+.facts dd { margin: 0; }
+.places { display: flex; flex-direction: column; gap: 12px; }
+.place { display: flex; flex-direction: column; gap: 4px; padding-left: 12px; border-left: 3px solid var(--field-line); }
+.place .secondary { font-size: 14px; }
+.origin { display: inline-block; max-width: 100%; }
+.host { font-weight: 800; unicode-bidi: isolate; }
+.place-line { font-size: 17px; }
+:is(.is-warning, .is-alarm) { padding: 8px 12px; border-radius: 10px; }
+.is-warning { color: var(--warn-text); background: var(--warn); }
+.is-alarm { color: var(--bad-text); background: var(--bad); }
+.review-actions { flex: none; padding: 16px 20px; border-top: 1px solid var(--muted); }
+.review-actions > .is-alarm { flex: 1 1 100%; max-height: 40vh; overflow: auto; }
+@media (max-width: 600px) { .facts { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
