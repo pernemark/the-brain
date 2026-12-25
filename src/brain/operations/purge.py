@@ -23,7 +23,7 @@ import contextlib
 import hashlib
 import json
 import sys
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import timedelta
 from typing import Any, Final
 
@@ -48,6 +48,12 @@ MAX_CLOCK_DIFFERENCE: Final = timedelta(seconds=300)
 NO_POLICY: Final = "no retention policy"
 RUNNING: Final = "another purge is running"
 CLOCKS: Final = "the clocks disagree"
+CODES: Final[Mapping[str, str]] = {
+    NO_POLICY: "no_window",
+    RUNNING: "busy",
+    CLOCKS: "clocks_differ",
+}
+"""What a request of an operator ends with for each of these (``runner_steps``)."""
 RUN_LOCK: Final = int.from_bytes(
     hashlib.sha256(b"brain-purge\x00").digest()[:8], "big", signed=True
 )
