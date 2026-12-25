@@ -54,7 +54,7 @@ def mode(request: pytest.FixtureRequest) -> str:
 
 def patient(url: str) -> AbstractAsyncContextManager[Server]:
     """The app, started. No large body waits too long for its turn on a slow machine."""
-    return serving(url, operator_timeout_seconds=120)
+    return serving(url, operator_timeout_seconds=30)
 
 
 async def settled() -> None:

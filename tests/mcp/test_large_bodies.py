@@ -71,7 +71,7 @@ class Holding(FakeAuthenticator):
 
 @pytest.fixture
 async def mcp(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Mcp]:
-    monkeypatch.setattr(edge, "LONGEST_WAIT", 120.0)  # for a slow machine
+    monkeypatch.setattr(edge, "LONGEST_WAIT", 30.0)  # for a slow machine
     fake = Holding()
     counting = CountingAuthenticator(fake)
 
