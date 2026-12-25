@@ -260,6 +260,11 @@ ignore = [
   "tests/core/test_db_give_back.py",
   "tests/core/test_ingest_limited.py",
   "tests/core/test_content_delete_requests.py",
+  # Four files that `misc` runs (M13-16).
+  "tests/core/test_operator_requests.py",
+  "tests/core/test_operator_requests_migration.py",
+  "tests/core/test_operator_requests_races.py",
+  "tests/core/test_operator_requests_table.py",
 ]
 
 # The Docling files, the adapter runtime, three SMB files and a search file, listed one by one.
@@ -396,4 +401,9 @@ paths = [
   "tests/connectors/files/test_smb_read_races.py",  # from `conn`
   "tests/connectors/files/test_smb_limits.py",  # from `oper`
   "tests/references/test_linear.py",  # from `rest`
+  # The operator requests (M13-16): `core`, where they would land, had no room.
+  "tests/core/test_operator_requests.py",
+  "tests/core/test_operator_requests_migration.py",
+  "tests/core/test_operator_requests_races.py",
+  "tests/core/test_operator_requests_table.py",
 ]
