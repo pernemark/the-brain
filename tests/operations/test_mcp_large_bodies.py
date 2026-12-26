@@ -18,11 +18,11 @@ import pytest
 from mcp.server import runner
 from starlette.types import Message, Receive, Scope, Send
 
-from brain.core.body_turns import LOOK_ROUNDS
 from brain.operations import mcp_edge, mcp_server
 from brain.operations.console_body_policy import MAX_WALKED_BYTES
 from brain.operations.mcp_edge import (
     LARGE_AT_ONCE,
+    LOOK_ROUNDS,
     MAX_ENVELOPE_BYTES,
     SMALL_BODY_BYTES,
 )
@@ -342,6 +342,36 @@ async def test_a_client_that_leaves_gives_the_turn_and_the_place_back(
         assert sdk.begun == ["a", "c"]
         await asyncio.wait([first])
         await until(lambda: edge_of(server)._large == 0)
+
+
+async def test_who_leaves_while_he_waits_gives_his_place_back_at_once(
+    db_url: str, mode: str
+) -> None:
+    """``docs/work/M13-37.md``, criterion 2: over sockets, while the one before is still at work."""
+    async with patient(db_url) as server, listening(server.app) as url:
+        sdk, edge = sdk_of(server), edge_of(server)
+        sdk.hold("a")
+        headers = [*protocol_headers("tools/list", mode=mode), *server.bearer()]
+
+        async def post(name: str) -> None:
+            async with httpx.AsyncClient(base_url=url) as http:
+                await http.post("/mcp", content=large(name, mode=mode), headers=headers)
+
+        first = asyncio.create_task(listed(server, "a", mode))
+        await until(lambda: sdk.begun == ["a"])
+        leave = [asyncio.create_task(post("leaves")) for _ in range(LARGE_AT_ONCE - 1)]
+        await until(lambda: edge._large == LARGE_AT_ONCE)
+        assert (await ask(server, large(mode=mode), mode)).status_code == 503
+        for each in leave:
+            each.cancel()
+        await until(lambda: edge._large == 1)
+        others = [asyncio.create_task(listed(server, "b", mode)) for _ in leave]
+        await until(lambda: edge._large == LARGE_AT_ONCE)
+        assert sdk.begun == ["a"]
+        sdk.gates["a"].set()
+        await asyncio.gather(first, *others)
+        assert sdk.begun == ["a", "b", "b", "b"]
+        await until(lambda: edge._large == 0)
 
 
 @pytest.mark.parametrize("late", range(LOOK_ROUNDS + 3))
