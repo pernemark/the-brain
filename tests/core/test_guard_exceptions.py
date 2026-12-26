@@ -32,6 +32,7 @@ from brain.core.connector_api import (
 from brain.core.connector_registry import CheckedConnector
 from brain.core.identity import (
     AuthenticationFailed,
+    AuthenticationUndecided,
     Caller,
     DirectoryIdentity,
     MappingUnavailable,
@@ -318,7 +319,7 @@ async def timed_map(adapter: Stalls) -> object:
 
 
 TIMED: dict[str, tuple[Callable[[Stalls], Awaitable[object]], type[Exception], str]] = {
-    "authenticate": (timed_authenticate, AuthenticationFailed, "authentication failed"),
+    "authenticate": (timed_authenticate, AuthenticationUndecided, "authentication failed"),
     "map_principals": (timed_map, MappingUnavailable, "the mapping provider is unavailable"),
 }
 timed = pytest.mark.parametrize(("call", "fixed", "text"), TIMED.values(), ids=TIMED.keys())

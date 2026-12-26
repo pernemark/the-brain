@@ -432,12 +432,12 @@ and no manifest does either. The commands of the identity run in the operator po
    call is `list_sources`. A client on somebody else's servers cannot reach it, and it is not for the internet. **It needs no way to
    the console's port, 8081:** give it none, in the proxy and in your NetworkPolicy.
 3. **When it is refused.** `401`: the token. There is no Secret, its value is empty or shorter than 32 characters, the volume is not renewed
-   yet, or it is the console's token; under a flood of requests also the right one, when the file cannot be read within 4 seconds. `403`: the
-   identity (`show` above), or the client sends an `Origin` header. `404`: the console's port, 8081, which was
-   the address before M13-36; a proxy that does not pass `/mcp` on; or another process. **No connection at all:**
+   yet, or it is the console's token. `403`: the identity (`show` above), or the client sends an `Origin` header. `404`: the console's
+   port, 8081, which was the address before M13-36; a proxy that does not pass `/mcp` on; or another process. **No connection at all:**
    `BRAIN_OPERATOR_MCP_HTTP_PORT` is not set, and the console's log has a warning that names it. `503`: too
-   many requests at once (below), or a body that did not come in time. **The connection ends without an answer:** the call was too large, or
-   refused before all of it was read (a wrong token among others), or the port had no place left (below). Try with a small call such as
+   many requests at once (below), a body that did not come in time, or the file of the token could not be read within 4 seconds, which says
+   nothing about the token: try again. **The connection ends without an answer:** the call was too large, or refused before all of it was
+   read (a wrong token among others), or the port had no place left (below). Try with a small call such as
    `list_sources`, which gets its answer. **For a call that changes something look at the source before you call again.**
 4. **A new token.** The one before it works until the kubelet has renewed the volume; the restart above ends that at once:
 
@@ -522,8 +522,7 @@ looked at before a body is read. Disabling the identity refuses the client's cal
 cannot tell a person from anybody else, so it has no bound. A person's request can then wait for a minute and more and end with an error; the
 page comes back by itself within about half a minute once they stop. So let only people's browsers reach that port, through a proxy that
 bounds the connections of each ("A proxy in front of the console and the operator MCP server") and takes the whole request before it passes it on, as
-nginx does by itself: until M12-103 is in, 16 connections that send requests which the server refuses half-way, and come again at once, are enough to
-make a person wait about 4 seconds and get an error. What one connection may cost before its token is
+nginx does by itself. What one connection may cost before its token is
 looked at is bounded by the server, there and at every other listener (`docs/developer-commands.md`, "What a listener reads before the token").
 
 **A command switches a source off without the console:** `python -m brain.worker.onboard disable NAME`, in the operator pod ("Commands a

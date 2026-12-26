@@ -108,8 +108,12 @@ async def serving(port: Again, app: ASGIApp) -> AsyncIterator[None]:
                 assert max(port.reads, default=0) <= READ
                 assert port.errors == []
             finally:
-                server.should_exit = True
-                await task
+                # All is checked: uvicorn's own stop would sleep a tenth of a second or two each time.
+                for each in server.servers:
+                    each.close()
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
     finally:
         logging.getLogger("uvicorn.error").removeHandler(noted)
 

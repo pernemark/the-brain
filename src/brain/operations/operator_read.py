@@ -5,9 +5,9 @@ Every route of the operator app that uses the catalog goes through :class:`Opera
 check and one mapping of failures:
 
 1. phase one (:meth:`OperatorReads.authenticate`), with no connection borrowed and with the
-   authenticator of the door through which the request came: 401 or 403. It gives an
-   :class:`Operator`, which every transaction below asks for. A request with several transactions
-   authenticates once;
+   authenticator of the door through which the request came: 401 or 403, or 503 when nobody could
+   judge the token. It gives an :class:`Operator`, which every transaction below asks for. A
+   request with several transactions authenticates once;
 2. one connection and one transaction: a ``REPEATABLE READ READ ONLY`` snapshot for a read
    (``read_snapshot``), a READ COMMITTED transaction for a write (``write_transaction``). Inside
    it, first, phase two (``operator_access.confirm_operator``, 403), then the route's own action;
@@ -150,7 +150,7 @@ class OperatorReads:
         return Budget(self.timeout)
 
     async def authenticate(self, authorization: list[str], door: str) -> Operator:
-        """Phase one: a listed service caller for ``door``, or the fixed 401 or 403. No
+        """Phase one: a listed service caller for ``door``, or the fixed 401, 403 or 503. No
         connection."""
         return Operator(
             await operator_access.authenticate_operator(

@@ -10,9 +10,11 @@ import hmac
 import inspect
 import logging
 import os
+import random
 import secrets
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Awaitable, Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,12 +29,14 @@ from brain.core.identity import (
     AUTHENTICATION_TIMEOUT_SECONDS,
     MAX_CREDENTIAL_LENGTH,
     AuthenticationFailed,
+    AuthenticationUndecided,
     Caller,
     authenticate,
 )
 from brain.core.log import JsonFormatter
 from brain.core.operator_token import (
     CALLER_LIFETIME,
+    ERROR,
     MALFORMED,
     OPERATOR_NAME,
     OPERATOR_TOKEN_SECRET,
@@ -327,7 +331,7 @@ async def test_a_hung_read_refuses_all_with_one_thread_and_one_warning(
         asked = [ask(operator, token if n % 2 else "wrong") for n in range(20)]
         found = await asyncio.gather(*asked, return_exceptions=True)
         assert {(type(each), str(each)) for each in found} == {
-            (AuthenticationFailed, "authentication failed")
+            (AuthenticationUndecided, "authentication failed")
         }
         assert reasons(caplog) == [SLOW]
         names = [each.name for each in threading.enumerate()]
@@ -357,7 +361,7 @@ async def test_a_full_default_pool_does_not_stop_the_read(
         gate.set()
 
 
-async def test_no_request_shares_a_read_so_none_sees_an_old_token(
+async def test_one_read_for_all_who_waited_and_none_sees_an_old_token(
     operator: OperatorTokenAuthenticator, file: Path, token: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     file.write_text(token)
@@ -369,20 +373,272 @@ async def test_no_request_shares_a_read_so_none_sees_an_old_token(
         file.write_text(new)
         old, fresh = (asyncio.create_task(ask(operator, value)) for value in (token, new))
         await asyncio.sleep(0)
-        for count in (1, 2, 3):
+        for count in (1, 2):
             await held.reached(count)
             held.release()
         assert (await before).identity == OPERATOR_NAME
         assert (await fresh).identity == OPERATOR_NAME
         with pytest.raises(AuthenticationFailed):
             await old
-        assert len(held.threads) == 3
+        assert len(held.threads) == 2
     finally:
         held.release()
 
 
 def test_the_wait_ends_before_the_guard_s() -> None:
     assert operator_token.read_timeout_seconds == 4.0 < AUTHENTICATION_TIMEOUT_SECONDS
+
+
+# --- M12-103: one read for all who waited before it began ----------------------------------------
+
+
+@pytest.fixture
+def patient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No limit of time ends a wait before the test does what it waits for."""
+    monkeypatch.setattr(operator_token, "read_timeout_seconds", 60.0)
+
+
+async def outcomes(asked: Iterable[Awaitable[Caller]]) -> list[object]:
+    """For each the operator's name, or the class of its refusal, whose text is always the same."""
+    found = await asyncio.gather(*asked, return_exceptions=True)
+    texts = {str(each) for each in found if isinstance(each, BaseException)}
+    assert texts <= {"authentication failed"}
+    return [each.identity if isinstance(each, Caller) else type(each) for each in found]
+
+
+async def waiting(
+    operator: OperatorTokenAuthenticator, presented: Iterable[str]
+) -> list[asyncio.Task[Caller]]:
+    """All have asked when this returns."""
+    asked = [asyncio.create_task(ask(operator, each, wait=60)) for each in presented]
+    await asyncio.sleep(0)
+    return asked
+
+
+async def test_each_of_the_group_is_judged_by_its_own_token_and_the_new_file(
+    operator: OperatorTokenAuthenticator,
+    file: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    patient: None,
+) -> None:
+    """Criterion 1, and 2 for the group: the file is replaced while 200 wait."""
+    file.write_text(token)
+    held = HeldReads(monkeypatch)
+    (before,) = await waiting(operator, [token])
+    try:
+        await held.reached(1)
+        new = secrets.token_hex(32)
+        presented = [new, token, "wrong", secrets.token_hex(32)] * 50
+        group = await waiting(operator, presented)
+        file.write_text(new)
+        held.release()
+        await held.reached(2)
+        file.write_text(token)  # after the second read, and before the third
+        (late,) = await waiting(operator, [new])
+        held.release()
+        await held.reached(3)
+        held.release()
+        assert await outcomes([before]) == [OPERATOR_NAME]
+        assert await outcomes(group) == [OPERATOR_NAME, *[AuthenticationFailed] * 3] * 50
+        assert await outcomes([late]) == [AuthenticationFailed]
+        assert len(held.threads) == 3
+    finally:
+        held.release()
+
+
+async def test_after_a_deletion_nobody_comes_in(
+    operator: OperatorTokenAuthenticator,
+    file: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    patient: None,
+) -> None:
+    file.write_text(token)
+    held = HeldReads(monkeypatch)
+    (before,) = await waiting(operator, [token])
+    try:
+        await held.reached(1)
+        file.unlink()
+        after = await waiting(operator, [token] * 20)
+        held.release()  # the next read finds no file and so does not wait
+        assert await outcomes([before]) == [OPERATOR_NAME]
+        assert await outcomes(after) == [AuthenticationFailed] * 20
+    finally:
+        held.release()
+
+
+async def test_no_request_is_judged_by_a_file_that_was_replaced_before_it_asked(
+    operator: OperatorTokenAuthenticator, file: Path, monkeypatch: pytest.MonkeyPatch, patient: None
+) -> None:
+    """300 rotations at random moments among 20 askers. What is asserted holds in every order: the
+    token before the one that is there when somebody asks is refused, and the one that is there may
+    be refused only when it was replaced before the answer."""
+    real, chance = read_secret, random.Random(103)
+    tokens = [secrets.token_hex(32) for _ in range(301)]
+    staged = file.with_name("staged")
+    current = 0
+    asked = 0
+
+    def late(name: str, settings: Settings | None = None) -> SecretStr:
+        found = real(name, settings)
+        time.sleep(0.001)  # an old content comes back after the file was replaced
+        return found
+
+    def place(number: int) -> None:
+        nonlocal current
+        staged.write_text(tokens[number])
+        staged.replace(file)
+        current = number
+
+    async def asker(chance: random.Random) -> None:
+        nonlocal asked
+        while current < 300:
+            there = current
+            older = there > 0 and chance.random() < 0.5
+            presented = tokens[there - 1] if older else tokens[there]
+            (found,) = await outcomes([ask(operator, presented, wait=60)])
+            asked += 1
+            if older:
+                assert found is AuthenticationFailed
+            else:
+                assert found == OPERATOR_NAME or current > there
+            await asyncio.sleep(chance.random() * 0.002)
+
+    monkeypatch.setattr(operator_token, "read_secret", late)
+    place(0)
+    askers = [asyncio.create_task(asker(random.Random(each))) for each in range(20)]
+    for number in range(1, 301):
+        await asyncio.sleep(chance.random() * 0.004)
+        place(number)
+    await asyncio.gather(*askers)
+    assert asked >= 20
+
+
+async def test_a_hanging_volume_takes_nothing_from_who_stays(
+    operator: OperatorTokenAuthenticator,
+    file: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    patient: None,
+) -> None:
+    """Criterion 3: twenty give up at once, the first of the group among them."""
+    file.write_text(token)
+    held = HeldReads(monkeypatch)
+    (before,) = await waiting(operator, [token])
+    try:
+        await held.reached(1)
+        group = await waiting(operator, [token] * 40)
+        for each in group[:20]:
+            each.cancel()
+        await asyncio.wait(group[:20])
+        assert len(held.threads) == 1
+        for count in (1, 2):
+            await held.reached(count)
+            held.release()
+        assert await outcomes([before, *group[20:]]) == [OPERATOR_NAME] * 21
+        assert len(held.threads) == 2
+    finally:
+        held.release()
+
+
+async def test_who_waits_for_a_turn_that_never_comes_has_the_same_limit(
+    operator: OperatorTokenAuthenticator,
+    file: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Criterion 3: behind a read that hangs, each waits its own time, the turn included, and no
+    second thread starts. The guard would let them wait for a minute here."""
+    file.write_text(token)
+    held = HeldReads(monkeypatch)
+    monkeypatch.setattr(operator_token, "read_timeout_seconds", 60.0)
+    (first,) = await waiting(operator, [token])
+    try:
+        await held.reached(1)
+        monkeypatch.setattr(operator_token, "read_timeout_seconds", 0.3)
+        async with asyncio.timeout(20):
+            found = await outcomes(await waiting(operator, [token, "wrong"] * 10))
+        assert found == [AuthenticationUndecided] * 20
+        assert len(held.threads) == 1
+        assert reasons(caplog) == [SLOW]
+        held.release()
+        await held.reached(2)  # the read that they left is still done
+        assert await outcomes([first]) == [OPERATOR_NAME]
+    finally:
+        held.release()
+    monkeypatch.undo()
+    assert (await ask(operator, token)).identity == OPERATOR_NAME  # the volume answers again
+
+
+async def test_a_loop_that_stands_still_over_both_limits_decides_nothing(
+    operator: OperatorTokenAuthenticator,
+    file: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Criterion 3: the guard's own limit ends the wait, for every token alike. The log has no
+    ``slow`` then: it was not the volume."""
+    file.write_text(token)
+    monkeypatch.setattr(operator_token, "read_timeout_seconds", 0.2)
+    held = HeldReads(monkeypatch)
+    try:
+        presented = [token, "wrong"] * 10
+        asked = [asyncio.create_task(ask(operator, each, wait=0.25)) for each in presented]
+        await asyncio.sleep(0)  # each has begun to wait, in this same turn of the event loop
+        time.sleep(0.4)  # which stands still until both limits are over
+        assert await outcomes(asked) == [AuthenticationUndecided] * 20
+        assert reasons(caplog) == []
+    finally:
+        held.release()
+
+
+async def test_an_error_of_the_read_decides_nothing_and_is_told_once(
+    operator: OperatorTokenAuthenticator,
+    file: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    patient: None,
+) -> None:
+    """Criterion 4. The text and the frames of the error hold the token."""
+    caplog.set_level(logging.DEBUG)
+    file.write_text(token)
+
+    def broken(name: str, settings: Settings | None = None) -> SecretStr:
+        found = token
+        raise ValueError(f"cannot use {found}")
+
+    presented = [token, "wrong"] * 10
+    with monkeypatch.context() as patched:
+        patched.setattr(operator_token, "read_secret", broken)
+        for _ in range(2):  # and one warning for both
+            found = await asyncio.gather(
+                *await waiting(operator, presented), return_exceptions=True
+            )
+            assert {type(each) for each in found} == {AuthenticationUndecided}
+            said = "".join(everything(each) for each in found if isinstance(each, BaseException))
+            assert token not in said
+            assert "ValueError" not in said
+    assert errors(caplog) == [{"reason": ERROR, "error": "ValueError"}]
+    assert (await ask(operator, token)).identity == OPERATOR_NAME
+
+    def refused_start(self: threading.Thread) -> None:
+        raise RuntimeError(f"no thread for {token}")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(threading.Thread, "start", refused_start)
+        assert await outcomes(await waiting(operator, presented)) == [AuthenticationUndecided] * 20
+    assert errors(caplog)[1:] == [{"reason": ERROR, "error": "RuntimeError"}]
+    assert (await ask(operator, token)).identity == OPERATOR_NAME
+    for record in caplog.records:
+        assert token not in JsonFormatter().format(record) + repr(record.__dict__)
+
+
+def errors(caplog: pytest.LogCaptureFixture) -> list[dict[str, str]]:
+    return [r.__dict__["fields"] for r in caplog.records if r.name == operator_token.__name__]
 
 
 # --- criterion 6: the comparison -----------------------------------------------------------------
