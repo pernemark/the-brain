@@ -2767,11 +2767,21 @@ depends = ["M13-29", "M13-34", "M13-35"]
 security_critical = true
 title = "fix(operations): switching off ends the requests that would undo it"
 
+# Rules (a) and (b). A fault on main (Security review of PR #791): somebody else's new credential follows a change of
+# address. M13-18 compares the same value, so it comes first. The page is authorised.
+[[item]]
+key = "M13-41"
+issue = 794
+lane = "operations"
+depends = ["M13-40", "M13-38"]
+security_critical = true
+title = "fix(operations): an approval covers only the stored credential that was shown"
+
 [[item]]
 key = "M13-18"
 issue = 631
 lane = "operations"
-depends = ["M13-29", "M13-40", "M13-38"]
+depends = ["M13-29", "M13-41"]
 security_critical = true
 title = "feat(operations): a person confirms or rejects what a client asked for over MCP"
 
