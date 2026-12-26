@@ -1,0 +1,190 @@
+"""How requests of an operator are ended from outside, because somebody switched off what they would
+switch on, or the one in whose name they are done (``docs/work/M13-38.md`` decisions 1 and 5).
+
+A request is ended by ending its lease, for every performer. One that was ``queued`` is ``lost``
+then; the performer of one that is ``running`` gets a no from its next ``extend`` and stops. What it
+did before stays done. One that waits for a person, one that is over, ``expired`` or ``lost`` stays
+as it is.
+
+**Locking and ending are two calls** in the caller's READ COMMITTED transaction, so that a step of a
+request can extend its own lease between them: it gives the number of its own request to
+:func:`hold`, and ends the others only after a yes.
+
+- :func:`hold` locks every ``queued`` and ``running`` row that fits, whatever its times say: a row
+  whose lease another transaction has just extended, and not committed yet, looks like a lost one.
+- :func:`end` reads the clock once they are locked, and ends those that could still act.
+
+Lock order, everywhere: the source, then the requests by their numbers, then the identity.
+
+**Whoever switches something off does not wait for a row for long.** :func:`hold` has a limit for
+all rows together, ``statement_timeout``: a ``lock_timeout`` counts anew for each. What was switched
+off is committed also when its requests could not be ended (:func:`end_or_go_on`).
+
+No record or error holds a name, a number or a step.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+from dataclasses import dataclass
+from typing import Any, Final
+from uuid import UUID
+
+import psycopg
+from psycopg.pq import TransactionStatus
+
+from brain.core.operator_request_bounds import OperatorRequestError
+from brain.core.operator_request_reads import QUEUED_UNTIL
+from brain.core.principals import is_name
+
+logger = logging.getLogger(__name__)
+
+ENABLE: Final = "enable"
+APPROVE: Final = "approve"
+IDENTITY: Final = "identity"
+
+MOST_SECONDS: Final = 2.0
+LEAST_SECONDS: Final = 0.05
+COMMAND: Final = math.inf
+"""What is left to a command: it has no time of its own, so it waits for the most."""
+
+_AT_ONCE: Final = "clock_timestamp()"
+_OF_A_SOURCE: Final = "source_id = %(source)s AND steps @> %(step)s::jsonb"
+# The one who confirmed it, or the one who asked when nobody had to: whoever it is done for.
+_IN_A_NAME: Final = "coalesce(decided_by, asked_by) = %(name)s"
+_SEEN: Final = (
+    "SELECT current_setting('transaction_isolation'), current_setting('statement_timeout')"
+)
+_LIMIT: Final = "SELECT set_config('statement_timeout', %s, true)"
+
+
+class NoTime(OperatorRequestError):
+    """There is too little time left to wait for a row. Nothing was sent."""
+
+
+@dataclass(frozen=True, repr=False)
+class Which:
+    """The requests to end. Made by :func:`of_source` and :func:`in_name`."""
+
+    why: str
+    source_id: UUID | None = None
+    name: str | None = None
+
+    def __repr__(self) -> str:
+        return f"<Which {self.why}>"
+
+
+@dataclass(frozen=True, repr=False)
+class Held:
+    """The rows that :func:`hold` has locked, but for the caller's own."""
+
+    others: list[int]
+
+    def __repr__(self) -> str:
+        return f"<Held {len(self.others)}>"
+
+
+def of_source(action: str, source_id: UUID) -> Which:
+    """Those about this source with a step ``enable``, or ``approve``."""
+    if action not in (ENABLE, APPROVE):
+        raise OperatorRequestError("requests are not ended for this action")
+    return Which(action, source_id=source_id)
+
+
+def in_name(name: str) -> Which:
+    """Those that are done in this name."""
+    if not is_name(name):
+        raise OperatorRequestError("a request is done in the name of a service identity")
+    return Which(IDENTITY, name=name)
+
+
+async def hold(
+    conn: psycopg.AsyncConnection[Any], which: Which, *, left: float | None, own: int | None = None
+) -> Held:
+    """Lock the requests that fit, in the order of their numbers, until the transaction ends.
+
+    ``left``: the seconds that the caller has left. It waits for half of them, and for
+    :data:`MOST_SECONDS` at most; under :data:`LEAST_SECONDS` :class:`NoTime` comes and no statement
+    is sent. A held row is ``psycopg.errors.QueryCanceled``. :data:`COMMAND` for a command. None
+    sets no limit: for a step of a request, whose transaction has its own. ``own`` is the number of
+    that request: it is locked with the others and never ended."""
+    limit = None if left is None else min(MOST_SECONDS, left / 2)
+    if limit is not None and limit < LEAST_SECONDS:
+        raise NoTime("there is no time left to end requests")
+    if conn.info.transaction_status != TransactionStatus.INTRANS:
+        raise OperatorRequestError("requests are ended inside a transaction")
+    row = await (await conn.execute(_SEEN)).fetchone()
+    if row is None or row[0] != "read committed":  # an older snapshot misses what committed since
+        raise OperatorRequestError("requests are ended in a read committed transaction")
+    if limit is not None:
+        await conn.execute(_LIMIT, (str(int(limit * 1000)),))
+    fits = _IN_A_NAME if which.source_id is None else _OF_A_SOURCE
+    cursor = await conn.execute(
+        "SELECT number FROM operator_requests "
+        f"WHERE (state IN ('queued', 'running') AND {fits}) OR number = %(own)s::bigint "
+        "ORDER BY number FOR UPDATE",
+        {
+            "source": which.source_id,
+            "step": json.dumps([{"action": which.why}]),
+            "name": which.name,
+            "own": own,
+        },
+    )
+    others = [number for (number,) in await cursor.fetchall() if number != own]
+    if limit is not None:
+        await conn.execute(_LIMIT, (row[1],))
+    return Held(others)
+
+
+async def end(conn: psycopg.AsyncConnection[Any], held: Held) -> int:
+    """End those that could still act: how many. In the transaction of :func:`hold`."""
+    cursor = await conn.execute(
+        f"UPDATE operator_requests SET state = 'running', lease_until = {_AT_ONCE}, "
+        f"started_at = coalesce(started_at, {_AT_ONCE}) WHERE number = ANY(%s) AND "
+        f"((state = 'queued' AND {QUEUED_UNTIL} > {_AT_ONCE}) "
+        f"OR (state = 'running' AND lease_until > {_AT_ONCE}))",
+        (held.others,),
+    )
+    return cursor.rowcount
+
+
+@dataclass(frozen=True, repr=False)
+class Ended:
+    """How the ending went: how many, or the class of the error that rolled it back."""
+
+    which: Which
+    count: int = 0
+    error: str | None = None
+
+    def __repr__(self) -> str:
+        return f"<Ended {self.count}>"
+
+    def record(self) -> None:
+        """Once the transaction is committed. Nothing when there was no request to end."""
+        which = self.which
+        about = {} if which.source_id is None else {"source_id": str(which.source_id)}
+        fields: dict[str, object] = {"why": which.why, **about}
+        if self.error is not None:
+            fields["error"] = self.error
+            logger.warning("operator requests not ended", extra={"fields": fields})
+        elif self.count:
+            fields["count"] = self.count
+            logger.info("operator requests ended", extra={"fields": fields})
+
+
+async def end_or_go_on(
+    conn: psycopg.AsyncConnection[Any], which: Which, *, left: float | None
+) -> Ended:
+    """:func:`hold` and :func:`end` in a savepoint. An error is given back and not raised, so what
+    the caller switched off before is committed all the same. Not one after which the transaction
+    itself is gone: then nothing is off, and it is raised."""
+    try:
+        async with conn.transaction():
+            return Ended(which, await end(conn, await hold(conn, which, left=left)))
+    except Exception as error:
+        # A lost connection: psycopg would leave the caller's block without a commit or an error.
+        if conn.info.transaction_status != TransactionStatus.INTRANS:
+            raise
+        return Ended(which, error=type(error).__name__)

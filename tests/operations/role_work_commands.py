@@ -168,6 +168,8 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
         await onboarded()
         await unconfirmed()
         identity = operator_identity.main
+        # A round without a right of `disable` leaves it off (M13-38).
+        await world.rows("UPDATE service_identities SET enabled = true RETURNING 1")
         await command(identity, "add", "operator")
         await command(identity, "disable", "operator")
         await command(identity, "enable", "operator")
