@@ -105,3 +105,5 @@
 - #803 M12-103 a43500d (179): during a flood a person can still sign in and switch a source off; when the token file cannot be read in time the console says to try again and keeps the session.
 - #804 M10-18 d9650b5 (180): an older version of a document is cited with the place where it is now, not a former name or folder; one that cannot be cited is answered as one that never was.
 - #802 M12-98 976afcf (181): one slow or piecemeal request no longer holds up the others at any of the listeners; leave the read API rate limits on.
+- #809 (3eeedfa, 182): plans M05-25, M05-26, M12-106 to M12-108 (GitHub: links after a rewrite, issues after a rename). Nothing for the operator.
+- #810 (d41fb49, 183): M13-41, a stored password is only used for the address the page showed when it was stored or approved. Reload open console pages after the update. "Enter the password again whenever the address is changed" can be dropped, except when the page says that a stored password is not approved and its address is unknown.
