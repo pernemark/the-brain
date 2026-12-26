@@ -131,7 +131,7 @@ def press(someone: Operator) -> None:
     was entered for, the button that has to be held then (``docs/work/M13-41.md`` decision 5)."""
     page = someone.page
     someone.press_main()
-    page.wait("window.held || !document.querySelector('#main [aria-busy=true]')")
+    page.wait("Boolean(window.held) || !document.querySelector('#main [aria-busy=true]')")
     if page.exists(FORM_HOLD):
         hold(page)
 

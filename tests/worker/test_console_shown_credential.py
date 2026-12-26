@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -215,48 +214,62 @@ def test_let_go_a_click_that_no_hold_can_precede_and_escape(site: Site, chrome: 
         # A direct request is refused for what was not shown, and for nothing else.
         old = {**stated(before), "schedule": None, "reconcile_schedule": None, "settings": B}
         store(process, before, SECOND)
-        response = process.send("PUT", f"{API}/{row.id}", old)
-        assert (response.status_code, response.json()["error"]["code"]) == (409, "changed")
+        approval = {**stated(before), "references": ["console:token"]}
+        for method, end, body in (("PUT", "", old), ("POST", "/approve", approval)):
+            response = process.send(method, f"{API}/{row.id}{end}", body)
+            assert (response.status_code, response.json()["error"]["code"]) == (409, "changed")
 
 
-OTHERS: dict[str, tuple[str, dict[str, Any], dict[str, Any]]] = {
-    "capital letters": ("confluence", A, {"base_url": "https://A.example.org"}),
-    "a dot at the end": ("confluence", A, {"base_url": "https://a.example.org."}),
-    "the usual port": ("confluence", A, {"base_url": "https://a.example.org:443"}),
-    "another port": ("confluence", A, {"base_url": "https://a.example.org:8443"}),
-    "another path": ("confluence", A, {"base_url": "https://a.example.org/second"}),
-    "another share": ("files", SMB, {"share": "archive"}),
-    "another port of a share": ("files", SMB, {"port": 1445}),
-    "all subdomains": (
-        "web",
-        WEB,
-        {"include": [{"host": "docs.example.org", "subdomains": True}]},
+# Each is another address than the one for which the credential is stored: written otherwise,
+# another port, another share, all subdomains, one more, and one too long to be shown whole.
+OTHERS: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]] = {
+    "confluence": (
+        A,
+        [
+            {"base_url": "https://A.example.org"},
+            {"base_url": "https://a.example.org."},
+            {"base_url": "https://a.example.org:443"},
+            {"base_url": "https://a.example.org:8443"},
+            {"base_url": "https://a.example.org/second"},
+            {"base_url": "https://a.example.org/" + "a" * 3000},
+        ],
     ),
-    "one more": ("web", WEB, {"include": [*WEB["include"], {"host": "b.example.org"}]}),
-    "cut for the page": ("confluence", A, {"base_url": "https://a.example.org/" + "a" * 3000}),
+    "files": (SMB, [{"share": "archive"}, {"port": 1445}]),
+    "web": (
+        WEB,
+        [
+            {"include": [{"host": "docs.example.org", "subdomains": True}]},
+            {"include": [*WEB["include"], {"host": "b.example.org"}]},
+        ],
+    ),
 }
 
 
-@pytest.mark.parametrize("case", OTHERS)
+@pytest.mark.parametrize("kind", OTHERS)
 def test_what_the_server_says_of_another_address_brings_a_hold(
-    site: Site, chrome: Browser, case: str
+    site: Site, chrome: Browser, kind: str
 ) -> None:
-    kind, before, changes = OTHERS[case]
+    before, changes = OTHERS[kind]
     with form(site, chrome, before, kind) as (process, someone, row):
         page = someone.page
-        write(page, {**before, **changes})
-        assert ASKED in asked(someone)
-        assert now(process, row)["settings"] == before
+        for change in changes:
+            write(page, {**before, **change})
+            assert not page.exists(FORM_HOLD), change  # an edit takes the question back
+            assert ASKED in asked(someone), change
+            assert now(process, row)["settings"] == before
         write(page, before)  # changed back: nothing to ask, and nothing to send
         someone.press_main()
         page.wait_text("Test connection")
         assert not page.exists(FORM_HOLD)
         assert now(process, row)["settings"] == before
-        write(page, {**before, **changes})
+        write(page, {**before, **changes[-1]})
         asked(someone)
         hold(page)
-        page.wait_text(APPROVED)
-        assert now(process, row)["settings"] == {**before, **changes}
+        someone.idle()
+        page.wait_text("Test connection")
+        found = now(process, row)
+        assert found["settings"] == {**before, **changes[-1]}
+        assert found["credential_state"] == "ready"
 
 
 def test_two_changes_one_after_the_other_and_back(site: Site, chrome: Browser) -> None:
@@ -277,7 +290,6 @@ def test_ordinary_work_has_no_hold(site: Site, chrome: Browser) -> None:
     """Another space, a new address with its credential, and an edit after them."""
     with form(site, chrome) as (process, someone, row):
         page = someone.page
-        told = f"[...document.querySelectorAll('.toast')].filter(e => e.innerText.includes('{NAME}'"
         for count, (settings, value) in enumerate(((SPACE, ""), (B, AGAIN), ({**B, "n": 1}, ""))):
             write(page, settings)
             page.fill("Access token", value)
@@ -287,13 +299,13 @@ def test_ordinary_work_has_no_hold(site: Site, chrome: Browser) -> None:
                 " === 'Test connection'"
             )
             someone.idle()
-            assert not page.exists(FORM_HOLD), (count, told)
+            assert not page.exists(FORM_HOLD), count
             assert now(process, row)["settings"] == settings
             assert job_reads(site, row.id) == (VALUE if count == 0 else AGAIN)
         assert UNAPPROVED not in page.visible_text()
 
 
-def test_two_credentials_one_after_the_other(site: Site, chrome: Browser, tmp_path: Path) -> None:
+def test_two_credentials_one_after_the_other(site: Site, chrome: Browser) -> None:
     """Both entered in one go for another address: each store has the state of the one before."""
     two = {**A, "private_key_ref": "console:private_key"}
     with form(site, chrome) as (process, someone, row):
@@ -302,7 +314,7 @@ def test_two_credentials_one_after_the_other(site: Site, chrome: Browser, tmp_pa
         page.fill("Access token", AGAIN)
         page.fill("Private key", SECOND)
         someone.press_main()
-        page.wait_text(APPROVED.replace("its credential is", "its credentials are"))
+        page.wait_text(APPROVED)
         someone.idle()
         assert not page.exists(FORM_HOLD)
         found = now(process, row)
