@@ -194,21 +194,25 @@ def test_nothing_that_is_not_understood(person: Decider, page: Page, fake: Reque
 
 
 def test_the_bodies(person: Decider, page: Page, fake: RequestConsole) -> None:
-    """The digest is that of the settings on the screen, and never the request's own."""
+    """The digest is that of the settings on the screen, and never the request's own; the state is
+    the one in which the request shows its source, also without its settings."""
     row = fake.row("issue-tracker")
     asked = fake.ask(digest="1" * 64)
     request = asked.detail()
     assert request["settings_digest"] != request["source_detail"]["settings_digest"] == row.digest
     assert page.js(CONFIRMS, request) == {
         "shown_digest": row.digest,
+        "shown_state": row.source_state,
         "asked_at": asked.asked_at,
     }
     assert page.js(CONFIRMS, {**request, "source_detail": None}) == {
         "shown_digest": None,
+        "shown_state": row.source_state,
         "asked_at": asked.asked_at,
     }
     assert page.js(STORES, request, "a\n") == {
         "expected_digest": row.digest,
+        "shown_state": row.source_state,
         "unconfirmed_shown": True,
         "value": "a\n",
     }

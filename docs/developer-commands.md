@@ -223,7 +223,9 @@ uv run python -m brain.operations.database_roles check   # changes nothing; prin
 result, in one transaction. A process at work is not disturbed, as long as a
 release takes away only what the release before it no longer used: the old processes work with the new rights until they stop. The
 release with migration `0030` takes more (M08-31): a purge of the release before that is still at work can then fail in its step `code`, and the
-next purge does it. What it cannot repair it refuses and names, with nothing changed: a role
+next purge does it. The release with migration `0031` needs a right more (M10-17): without `apply`, a `/read` that names a revision is
+a `503`, and every other answer is as before.
+Then let a reconcile of each source finish: the text of an item that changes before its first one is lost for older citations. What it cannot repair it refuses and names, with nothing changed: a role
 that is missing or has an attribute, a second membership, an object that a role owns, a right that somebody else gave, a table or a
 function that the list does not name. Exit codes: 0 applied or no difference, 1 the database failed, 2 usage, settings or a server
 older than 16, 3 a role is missing or a difference was found.
@@ -531,6 +533,17 @@ link-local IPv4 address. List exact, narrow networks only.
 
 The layer ignores every proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `.netrc`. Tests use
 `brain.testing.fake_fetch` (`replay_fetcher`, `ReplayTransport`, `FakeResolver`): recorded exchanges, synthetic names, no network.
+
+**Two patterns of h11 are replaced** (M12-102). h11 parses each answer that the platform fetches and each request at the
+listeners. In its version 0.16.0 one line with many blanks, in a header, a trailer or before a chunk, held the whole process for
+seconds. `brain.core.h11_patterns` puts two linear patterns that accept the same in their place, by being imported: every module
+that imports `httpx`, `httpcore`, `httpx2`, `httpcore2`, `uvicorn` or `h11` has the line
+`import brain.core.h11_patterns  # noqa: F401`, and `tests/test_architecture.py` is red without it. **If you upgrade h11,** and
+its `header_field_re` or `chunk_header_re` (`h11/_readers.py`) is another, nothing that imports the module starts, and the tests
+are red: the `RuntimeError` names the pattern. Look at both. If the new ones need no more than time in proportion to the line,
+remove the module, its imports and its rules, and keep criteria 3, 4, 6 and 7 of `docs/work/M12-102.md`; if not, write h11's new
+texts and linear ones into the module. `uv run pytest tests/core/test_h11_patterns.py -q` needs no service; it also says when h11
+has a pattern that nobody has looked at.
 
 ## Local roots
 
@@ -1357,12 +1370,14 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 | `status` | Meaning |
 |---|---|
 | `ok` | `results[0].content` is the text; `citation.anchor` is the place it covers, `null` for the whole item |
-| `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
+| `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why. Without `revision` the current text is given, if the caller may see it |
 | `not_ready` | The text is not extracted yet, or its stored copy is lost |
 | `unreadable` | No text could be extracted from this file |
 | `too_large` | More than this route loads: the stored extraction is over 2 MiB and has no parts, it lies in more than 64 parts and a place was asked for, or the source text, where that is what is read, is over 1 MiB |
 | `no_such_range` | Nothing stands at `range`, or `start` is past the end |
 
+- **Who can open an older citation** (M10-17): whoever may see the item now and was named by the last permissions read while the
+  cited revision was the current one, and nobody for a revision that was replaced before a read was recorded for it.
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
   the extracted text leaves out too: tags and their attribute values, comments, scripts, styles and the head. Without a range an
   HTML page gives its extracted text; plain text, source code and Markdown give the whole source text.
@@ -1656,6 +1671,11 @@ uv run python -m brain.worker.console                                          #
   - **No button to go on:** the page says what it cannot show (an address that cannot be read, more entries than are shown, or
     something that this version of the page does not know). Change the settings in the form, or remove the source.
   - **"Cancel" changes nothing.** A test counts as going on: it confirms the settings too.
+- **"This source has changed since this form was filled"** (M13-40): somebody edited, approved or switched the source since the form got its
+  last answer, or the answer to your own request was lost. Nothing was saved, approved or switched on. "Load the current settings" shows
+  what is there now. **"Stored, not approved for these settings"** at a credential means that a value is there, and the page cannot know
+  for which address it was entered: when you do not know either, enter it again before you approve. A tab that was in the background
+  reads again as soon as you are back at it, but not while a dialog is open or text is typed in a form.
 - **Requests** (M13-19, M13-30). What a client may not do by itself it asks for, and a person decides. "Requests (3)" at the top of each view says
   how many wait. The link has no number when the page could not read it. Deciding on a request needs the routes of M13-18, and until then no client can make one that waits. Nothing opens or sounds when a request comes in.
   - **The list** has two filters, "Waiting" and "All", newest first, 50 at a time. It is read again every 30 seconds without moving a
@@ -2084,6 +2104,11 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
 | `DELETE /api/sources/{id}` | Removes the source for good, then its credential files |
 
+- **The state that was shown** (`source_state`, M13-40). Every answer for a source has it beside `settings_digest`. An edit, a stored
+  credential, an approval and a switch-on send it back as `shown_state`; every other value, and none, is 409 `changed`. It is another
+  one after each edit, approval, `unapprove` and switch, also when the settings are the same again: then the stored credential can be
+  one that somebody entered for another address. So take it from the last answer, never from an older one: each write answers with the
+  source as it is then. A connection test does not take it. A page that was open over the update to this version has to be reloaded.
 - **Settings that no person has confirmed** (`unconfirmed`, M13-28) are those that a client wrote over MCP. The answers for one source have
   `review`: from where the platform will read, who will see it, and which other sources use the same credentials. An edit, a stored
   credential, an approval, a test and a switch-on by a person confirm the settings with the digest that was sent; switching off, a sync and
@@ -2151,8 +2176,9 @@ spaces = ["TEAM"]
 ```bash
 uv run python -m brain.worker.onboard check wiki.toml                 # validate; writes nothing
 uv run python -m brain.worker.onboard add wiki.toml                   # create the source, disabled; prints the digest
-uv run python -m brain.worker.onboard show team-wiki                  # digest, referenced names and their places, binding
+uv run python -m brain.worker.onboard show team-wiki                  # digest, state, referenced names and their places, binding
 uv run python -m brain.worker.onboard bind team-wiki --digest D --secret team_wiki_token   # exactly these names
+uv run python -m brain.worker.onboard bind team-wiki --digest D --source-state S --secret ui.ID.token   # one entered in the console
 uv run python -m brain.worker.onboard dry-run team-wiki               # drive the connector once; prints counts
 uv run python -m brain.worker.onboard enable team-wiki                # switch it on
 uv run python -m brain.worker.onboard update team-wiki wiki.toml      # new configuration or schedules
@@ -2170,6 +2196,10 @@ uv run python -m brain.worker.onboard disable team-wiki               # switch i
   no secret until you bind again with the new digest. A change of only the schedules keeps the binding.
 - **`bind`** takes the digest that `add`, `update` or `show` printed, so it binds only what you reviewed. A platform secret (the database
   password, a content store key, the embeddings credential and so on) is refused by name, in a definition too.
+- **A credential that was entered in the console** (`ui.<id>.<field>`) is bound only with `--source-state`, the `source_state` that `show`
+  prints (M13-40); for a file in `BRAIN_SECRETS_DIR` it can be left out, and is compared when it is there. When somebody has changed
+  the source since, also there and back again, `bind` is refused: run `show` again. `show` has a `note` while such a credential is not
+  approved for the settings: when you do not know for which address it was entered, enter it again in the console first.
 - **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
 - **`disable` is the emergency stop** (M13-35). It asks nothing back and has no option but `--json`, and it needs the database alone: no
   console, no MCP server, no worker. It works for every source that is not removed, also for one whose settings cannot be read. In the

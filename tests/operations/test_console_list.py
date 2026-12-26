@@ -12,7 +12,7 @@ import pytest
 
 from brain.core.secret_refs import Secret
 from brain.core.source_secrets import store
-from brain.operations.console_settings_policy import settings_digest
+from brain.operations.console_settings_policy import settings_digest, source_state
 from tests.operations.console_support import (
     Console,
     add,
@@ -173,8 +173,25 @@ async def seed(conn: AConn, changes: dict[str, Any]) -> list[dict[str, Any]]:
     digests: dict[str, str | None] = {
         str(row[0]): settings_digest(*row[1:]) for row in await cursor.fetchall()
     }
-    digests[str(removed)] = None
-    return [{**each, "settings_digest": digests[each["id"]]} for each in expected]
+    # An approval counts only while it covers the settings, whatever it leaves out of them.
+    covers = {
+        "credential outdated": False,
+        **dict.fromkeys([f"credential {each}" for each in ("missing", "ready", "partial")], True),
+    }
+    cursor = await conn.execute(
+        "SELECT id, name, updated_at, bound_at FROM sources LEFT JOIN source_secret_bindings "
+        "ON source_id = id"
+    )
+    states: dict[str, str | None] = {}
+    for source_id, name, updated, bound_at in await cursor.fetchall():
+        assert (bound_at is not None) is (name in covers), name
+        at = bound_at if covers.get(name) else None
+        states[str(source_id)] = source_state(source_id, updated, at)
+    digests[str(removed)] = states[str(removed)] = None
+    return [
+        {**each, "settings_digest": digests[each["id"]], "source_state": states[each["id"]]}
+        for each in expected
+    ]
 
 
 async def test_every_case_gives_exactly_the_expected_json(

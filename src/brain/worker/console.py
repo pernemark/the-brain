@@ -52,6 +52,7 @@ import uvicorn
 from fastapi import FastAPI
 from pydantic import ValidationError
 
+import brain.core.h11_patterns  # noqa: F401
 from brain.config import Settings
 from brain.core.connector_api import registered_types
 from brain.core.log import configure

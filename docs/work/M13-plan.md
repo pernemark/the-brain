@@ -227,7 +227,7 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `... add FILE` | `add_source` | D | M13-17 |
 | `... update NAME FILE` | `edit_source` | D or P, as above | M13-17, M13-25 |
 | `... show NAME` | `get_source` | R | M13-15 |
-| `... bind NAME --digest --secret` | `set_up_source`, step `approve` | P | M13-39 |
+| `... bind NAME --digest --secret --source-state` | `set_up_source`, step `approve` | P | M13-39 |
 | `... unbind NAME` | `unapprove_source` | D | M13-17 |
 | `... dry-run NAME --sample --timeout` | `test_source`; `set_up_source`, step `test`; with both options | D; P | M13-29; M13-39 |
 | `... enable NAME` | `set_up_source`, step `enable` | P | M13-39 |

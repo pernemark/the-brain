@@ -71,6 +71,82 @@ async def test_record_inserts_a_row_and_moves_the_pointer(aconn: AConn, asset_id
     assert await assets.current_evidence_id(aconn, asset_id) == recorded.id
 
 
+# --- the text it was recorded for (docs/work/M10-17.md decision 3) ---------------------------
+
+
+async def names(conn: AConn, evidence_id: UUID) -> str | None:
+    """The revision that the row names."""
+    ((name,),) = await rows(
+        conn,
+        "SELECT r.source_revision FROM permission_evidence e LEFT JOIN asset_revisions r "
+        "ON r.id = e.revision_id WHERE e.id = %s",
+        evidence_id,
+    )
+    assert name is None or isinstance(name, str)
+    return name
+
+
+async def report(conn: AConn, asset_id: UUID, kind: str, revision: RevisionInput | None) -> None:
+    """A change of the item with the next revision, which becomes the current one."""
+    ((source, external_id),) = await rows(
+        conn, "SELECT source_id, external_id FROM assets WHERE id = %s", asset_id
+    )
+    key = uuid4().hex
+    await assets.apply_change(
+        conn, Change(source, external_id, kind, key, path="docs/a.md", revision=revision)
+    )
+
+
+async def test_a_row_names_the_fetched_current_revision(aconn: AConn, asset_id: UUID) -> None:
+    first = await evidence.record(aconn, asset_id, "known", ["public"], past(9))
+    unread = await evidence.record_unreadable(aconn, asset_id, "error", past(8))
+    await report(aconn, asset_id, "changed", RevisionInput("rev-2", content_hash=sha("rev-2")))
+    second = await evidence.record(aconn, asset_id, "known", ["public"], past(7))
+    found = [await names(aconn, row.id) for row in (first, unread, second)]
+    assert found == ["rev-1", "rev-1", "rev-2"]
+
+
+@pytest.mark.parametrize("status", ["failed", "denied", "skipped", None])
+async def test_a_row_names_no_revision_without_content(
+    aconn: AConn, source_id: UUID, status: str | None
+) -> None:
+    """Nor later, when that revision is fetched after all: the row says what was so at its time.
+    Mutation: a revision without content is named."""
+    observed = status and RevisionInput("rev-1", crawl_status=status, reason=status)
+    added = Change(source_id, "doc-2", "added", "c1", path="docs/b.md", revision=observed or None)
+    asset = (await assets.apply_change(aconn, added)).asset_id
+    assert asset is not None
+    before = await evidence.record(aconn, asset, "known", ["public"], past(9))
+    assert before.is_current
+    assert await names(aconn, before.id) is None
+    await report(aconn, asset, "changed", RevisionInput("rev-1", content_hash=sha("rev-1")))
+    after = await evidence.record(aconn, asset, "known", ["public"], past(8))
+    assert [await names(aconn, row.id) for row in (before, after)] == [None, "rev-1"]
+
+
+async def test_a_late_row_names_no_revision(aconn: AConn, asset_id: UUID) -> None:
+    """Mutation: it does."""
+    when = past()
+    await evidence.record(aconn, asset_id, "known", ["public"], when)
+    late = await evidence.record(aconn, asset_id, "known", ["public"], when - timedelta(seconds=1))
+    same = await evidence.record(aconn, asset_id, "known", ["public"], when)
+    assert (late.is_current, await names(aconn, late.id)) == (False, None)
+    assert (same.is_current, await names(aconn, same.id)) == (True, "rev-1")
+
+
+async def test_a_row_of_a_deleted_item_names_no_revision(aconn: AConn, asset_id: UUID) -> None:
+    """Its text may be gone from the source, and the purge goes by it. Mutation: it is named."""
+    await report(aconn, asset_id, "deleted", None)
+    assert await rows(
+        aconn,
+        "SELECT 1 FROM assets a JOIN asset_revisions r ON r.id = a.current_revision_id "
+        "WHERE a.id = %s AND a.deleted_at IS NOT NULL AND r.crawl_status = 'fetched'",
+        asset_id,
+    )
+    row = await evidence.record(aconn, asset_id, "known", ["public"], past())
+    assert (row.is_current, await names(aconn, row.id)) == (True, None)
+
+
 @pytest.mark.parametrize("status", ["unknown", "error"])
 async def test_unknown_and_error_evidence_is_stored_without_principals(
     aconn: AConn, asset_id: UUID, status: str

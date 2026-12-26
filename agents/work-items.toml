@@ -2303,6 +2303,16 @@ depends = ["M12-93"]
 security_critical = true
 title = "fix(core): a store that refuses writes does not hold back withdrawn rights and deletions"
 
+# Rule (c): the parser of every request before the token, and of every answer that is fetched. First in the lane: one
+# line without a token is enough. M12-98 comes after it.
+[[item]]
+key = "M12-102"
+issue = 788
+lane = "core"
+depends = []
+security_critical = true
+title = "fix(core): one line of blanks does not hold up a listener or a worker"
+
 # Rule (a), as M12-13. From the Security review of PR #758. It uses a function of M12-95.
 [[item]]
 key = "M12-96"
@@ -2445,6 +2455,14 @@ lane = "infra"
 depends = ["M12-83"]
 shared = [".github/workflows/ci.yml"]
 title = "ci: the images are downloaded first, with a bounded number of tries"
+
+# From the figures in PR #776. When the lane is free after M13-36; nobody waits for it.
+[[item]]
+key = "M12-101"
+issue = 782
+lane = "infra"
+depends = ["M12-83"]
+title = "ci: the test shards have room again"
 
 # Rule (c), as M12-77: what an address of a crawled page can cost. From the Security review of PR #718.
 [[item]]
@@ -2884,6 +2902,16 @@ lane = "mcp"
 depends = ["M13-34"]
 security_critical = true
 title = "fix(mcp): a client that floods does not shut out the larger calls of others"
+
+# Rule (c): the outermost edge of every endpoint, before any token. It widens the protocol class of M13-36. Next in the
+# lane after M12-102, which changes the same files, and before M12-96.
+[[item]]
+key = "M12-98"
+issue = 772
+lane = "core"
+depends = ["M12-102", "M13-36", "M13-37"]
+security_critical = true
+title = "fix(core): no listener lets a request in small pieces hold up the others"
 
 # Rule (d). It takes the word `planned` out of the parity table of M13-15. migrations/: the search path of the two
 # trigger functions of 0029 (docs/work/M13-plan.md).

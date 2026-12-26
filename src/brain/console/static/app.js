@@ -138,4 +138,6 @@ window.addEventListener("pagehide", () => {
   signOut();
 });
 setInterval(tick, REFRESH);
+// What a hidden tab shows can be old: when somebody looks at it again it is read at once.
+document.addEventListener("visibilitychange", tick);
 askToSignIn();

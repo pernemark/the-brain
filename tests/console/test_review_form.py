@@ -22,7 +22,7 @@ from tests.console.review_support import (
     opened,
 )
 from tests.console.stub import Answer, Stub, refusal
-from tests.console.test_form import WIKI, fill, press
+from tests.console.test_form import CHANGED, WIKI, fill, press
 
 ONE = "api/sources/{id}"
 CHECK, UPDATE = "POST api/sources/check", f"PUT {ONE}"
@@ -73,7 +73,7 @@ def test_one_click_does_not_store_a_credential_for_an_address_nobody_was_shown(
     page.quiet()
     assert operator.write_lines() == [CHECK]
     name = {"name": "client-draft", "connector_type": "confluence"}
-    assert operator.writes()[0].json == {**name, **values}
+    assert operator.said()[0] == {**name, **values}
     assert "https://wiki.example.org:443" in text
     assert "s3cret" not in text
     assert values["settings"]["spaces"][0]["key"] in page.text(".settings-text")
@@ -95,7 +95,7 @@ def test_one_click_does_not_store_a_credential_for_an_address_nobody_was_shown(
     page.wait_text("client-draft is saved and its credential is approved.")
     updated = [] if case == "nothing" else [UPDATE]
     assert operator.write_lines() == [CHECK, CHECK, *updated, TOKEN, APPROVE]
-    sent = [each.json for each in operator.writes()[2:]]
+    sent = operator.said()[2:]
     if updated:
         assert sent.pop(0) == {**confirming(first), **values}
     assert sent == [
@@ -131,7 +131,7 @@ def test_a_draft_that_needs_no_credential_is_shown_before_its_test(
     assert operator.write_lines() == [CHECK]
     go_on(page)
     page.wait_text("Test failed" if step == "anyway" else "Test passed")
-    assert operator.writes()[-1].json == confirming(row.digest)
+    assert operator.said()[-1] == confirming(row.digest)
     operator.idle()
     if step == "anyway":
         page.click("Switch on anyway")
@@ -139,7 +139,7 @@ def test_a_draft_that_needs_no_credential_is_shown_before_its_test(
         operator.press_main()
     page.wait_text("client-draft is on.")
     assert operator.write_lines() == [CHECK, TEST, ENABLE]
-    assert operator.writes()[-1].json == confirming(row.digest)
+    assert operator.said()[-1] == confirming(row.digest)
 
 
 def test_after_loading_the_current_settings_it_comes_again(
@@ -152,10 +152,10 @@ def test_after_loading_the_current_settings_it_comes_again(
     opened(page)
     elsewhere(row)
     go_on(page)
-    page.wait_text("The settings were changed since they were read.")
+    page.wait_text(CHANGED)
     page.quiet()
     assert operator.write_lines() == [CHECK, TOKEN]
-    assert operator.writes()[-1].json == {**confirming(first), "value": "s3cret"}
+    assert operator.said()[-1] == {**confirming(first), "value": "s3cret"}
     assert row.unconfirmed
     assert row.stored == set()
     operator.stub.forget()
@@ -169,7 +169,7 @@ def test_after_loading_the_current_settings_it_comes_again(
     assert operator.write_lines() == [CHECK]
     go_on(page)
     page.wait_text("is approved.")
-    assert operator.writes()[-1].json["expected_digest"] == row.digest
+    assert operator.said()[-1]["expected_digest"] == row.digest
 
 
 def test_it_comes_again_also_when_the_settings_loaded_are_the_ones_it_showed(
@@ -182,7 +182,7 @@ def test_it_comes_again_also_when_the_settings_loaded_are_the_ones_it_showed(
     opened(page)
     elsewhere(row)
     go_on(page)
-    page.wait_text("The settings were changed since they were read.")
+    page.wait_text(CHANGED)
     row.settings = before
     page.click("Load the current settings")
     page.wait("[...document.querySelectorAll('label')].some(e => e.control?.value === '')")
@@ -247,7 +247,7 @@ def test_the_form_asks_about_its_own_source_and_not_one_with_a_similar_name(
     page.fill("Credential 1 of 1", "s3cret")
     operator.press_main()
     opened(page)
-    assert operator.writes()[-1].json["name"] == row.name
+    assert operator.said()[-1]["name"] == row.name
     shown = "team-wiki" + "".join(f"\\u{ord(each):04x}" for each in end)
     assert shown in page.texts(f"{DIALOG} .client-text")
     assert "team-wiki" not in page.texts(f"{DIALOG} .client-text")
@@ -262,12 +262,12 @@ def test_a_schedule_that_was_not_touched_stays_as_it_is(
     operator.edit(row)
     operator.press_main()
     opened(page)
-    assert operator.writes()[-1].json["schedule"] == cron
-    assert operator.writes()[-1].json["reconcile_schedule"] == cron
+    assert operator.said()[-1]["schedule"] == cron
+    assert operator.said()[-1]["reconcile_schedule"] == cron
     go_on(page)
     page.wait_text("Test passed")
     assert operator.write_lines() == [CHECK, TEST]
-    assert operator.writes()[-1].json == confirming(row.digest)
+    assert operator.said()[-1] == confirming(row.digest)
 
 
 def test_a_save_that_sends_nothing_confirms_nothing(

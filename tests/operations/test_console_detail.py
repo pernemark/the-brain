@@ -16,7 +16,7 @@ import pytest
 from brain.core.secret_refs import Secret
 from brain.core.source_secret_names_policy import temporary_name
 from brain.core.source_secrets import store
-from brain.operations.console_settings_policy import settings_digest
+from brain.operations.console_settings_policy import settings_digest, source_state
 from tests.operations.console_support import (
     LIST,
     NOT_FOUND_BODY,
@@ -42,6 +42,10 @@ async def test_the_whole_answer(db_url: str, aconn: AConn, tmp_path: Path) -> No
     store(settings(**changes), source_id, "token", Secret("synthetic-value"))
     await approve(aconn, source_id, own(source_id))
     await run(aconn, source_id, "backfill", "succeeded", NOW - timedelta(hours=1))
+    cursor = await aconn.execute(
+        "SELECT updated_at, bound_at FROM sources JOIN source_secret_bindings ON source_id = id"
+    )
+    [times] = await cursor.fetchall()
     shown = {
         "kind": "backfill",
         "status": "succeeded",
@@ -69,6 +73,7 @@ async def test_the_whole_answer(db_url: str, aconn: AConn, tmp_path: Path) -> No
             "last_reconcile_success_at": None,
             "settings": {**config, "token_ref": "console:token"},
             "settings_digest": settings_digest("web", config, "0 * * * *", None),
+            "source_state": source_state(source_id, *times),
             "unconfirmed": False,
             "references": [{"name": "console:token", "stored": True}],
             "review": {

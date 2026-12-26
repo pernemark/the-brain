@@ -21,6 +21,10 @@ function put(parent, children) {
   parent.replaceChildren(...children);
 }
 
+/** The settings of a `Detail`, and the state of the source in which it shows them, as one text. */
+const viewOf = (detail) => JSON.stringify([detail?.settings_digest, detail?.source_state]);
+const stateOf = (request) => viewOf(request.source_detail);
+
 /** Which ones were stored: "Credentials 1 and 3 of 3 are stored. ". */
 function told(places, count) {
   if (places.length === 0) return "";
@@ -39,8 +43,8 @@ export function requestCredentials(typed, store) {
   const entry = [make("h2", "", "Enter the credentials"), list, make("p", "hint", WHERE),
     within(make("div", "actions"), press, confirms)];
   let fields = []; // those on the screen: `{field, about, name}`
-  let digest = ""; // the settings that they are for
-  const stored = new Map(); // by name: what this view stored: `digest`, for which settings, and
+  let shown = ""; // the settings that they are for, and the state in which their source was shown
+  const stored = new Map(); // by name: what this view stored: `shown`, for which of these, and
   // `at`, since when, by the first answer after it
   let off = false;
 
@@ -54,7 +58,7 @@ export function requestCredentials(typed, store) {
 
   const mine = (each) => {
     const own = stored.get(each.name);
-    return own !== undefined && own.digest === digest && own.at === each.stored_at;
+    return own !== undefined && own.shown === shown && own.at === each.stored_at;
   };
 
   function fieldOf(each) {
@@ -84,7 +88,7 @@ export function requestCredentials(typed, store) {
 
   /** Take the settings of `request` for `mine`, before anything of it is on the screen. */
   function learn(request) {
-    digest = request.source_detail?.settings_digest ?? "";
+    shown = stateOf(request);
     for (const each of request.credentials) {
       // The first answer after the page's own act says since when it is stored.
       const own = stored.get(each.name);
@@ -145,7 +149,8 @@ export function requestCredentials(typed, store) {
      *  the one on the screen, and give the words for it. Stops with a `Failure` at the first that is
      *  not taken: `before` has the words for what was stored until then, and for which one it is. */
     async send(which, request) {
-      const { id, settings_digest: shown } = request.source_detail;
+      const { id } = request.source_detail;
+      const now = stateOf(request);
       const count = fields.length;
       const done = [];
       for (const [place, { field, name }] of fields.entries()) {
@@ -155,7 +160,8 @@ export function requestCredentials(typed, store) {
         field.clear();
         try {
           const { source } = await sent;
-          if (source.id !== id || source.settings_digest !== shown) {
+          // Storing a value for the settings as they are changes no state of the source.
+          if (source.id !== id || viewOf(source) !== now) {
             // It counts as `changed`, but it was an answer to say that something was stored.
             throw Object.assign(new Failure("", { status: 409, code: "changed" }), { unsure: true });
           }
@@ -163,7 +169,7 @@ export function requestCredentials(typed, store) {
           if (count > 1) error.before = `${told(done, count)}Credential ${place + 1} of ${count}: `;
           throw error;
         }
-        stored.set(name, { digest: shown, at: undefined });
+        stored.set(name, { shown: now, at: undefined });
         done.push(place + 1);
       }
       return told(done, count).trim();

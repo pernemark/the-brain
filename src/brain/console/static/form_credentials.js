@@ -56,7 +56,7 @@ export class FormCredentials {
   }
 
   /** One field for each `console:` name of `found`; the ones that stay keep their text. */
-  show(found, stored) {
+  show(found, stored, approved) {
     const wanted = this.entry ? found.fields : [];
     for (const [name, field] of this.#fields) {
       if (wanted.includes(name)) continue;
@@ -66,7 +66,8 @@ export class FormCredentials {
     }
     const before = this.#fields;
     this.#fields = new Map(wanted.map((name) => [name, before.get(name)
-      ?? new CredentialField(name, stored.has(nameOf(name)), this.changed, this.numbered)]));
+      ?? new CredentialField(name, stored.has(nameOf(name)), this.changed, this.numbered,
+        approved)]));
     this.fields().forEach((field, place) => {
       if (this.numbered) field.number(place + 1, wanted.length);
       const there = this.second.set.children[place];

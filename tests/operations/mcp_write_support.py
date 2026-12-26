@@ -59,7 +59,7 @@ class Doors:
 
     async def edit(self, source: dict[str, Any], config: Any, **keys: Any) -> Told:
         """Settings in the place of those of ``source`` as it was read."""
-        arguments = self.bench.edit(source, config, **keys)
+        arguments = self.bench.edit_by_a_client(source, config, **keys)
         return await self.call("edit_source", source=source["id"], **arguments)
 
     async def one(self, tool: str, source: dict[str, Any]) -> dict[str, Any]:

@@ -24,7 +24,7 @@ CONFIGS: dict[str, dict[str, Any]] = {
     "one": {"token_ref": "console:token"},
     "two": {"token_ref": "console:token", "more": {"key_ref": "console:key"}},
 }
-DIFFER = ("id", "name", "unconfirmed", "settings_digest", "last_sync", "runs")
+DIFFER = ("id", "name", "unconfirmed", "settings_digest", "source_state", "last_sync", "runs")
 
 
 def alike(answer: dict[str, Any]) -> dict[str, Any]:
@@ -57,7 +57,9 @@ async def test_each_tool_gives_what_the_console_gives(bench: Bench, kind: str) -
         assert tool["settings"] == config
 
         other = {**config, "n": 2}
-        told = await both.ok("edit_source", source=tool["id"], **both.bench.edit(tool, other))
+        told = await both.ok(
+            "edit_source", source=tool["id"], **both.bench.edit_by_a_client(tool, other)
+        )
         asked = await both.bench.ok("PUT", f"/{page['id']}", both.bench.edit(page, other))
         assert alike(told) == alike(asked)
         assert (told["source"]["unconfirmed"], told["source"]["settings"]) == (True, other)
@@ -111,7 +113,7 @@ async def test_what_the_tools_refuse_changes_nothing(bench: Bench) -> None:
             for name in ("add_source", "check_source"):
                 assert await both.refused(name, **{**new, **wrong}) == expected, (name, wrong)
         assert await both.refused("add_source", **{**new, "name": "draft"}) == "name_taken"
-        edit = both.bench.edit(source, {"a": 2})
+        edit = both.bench.edit_by_a_client(source, {"a": 2})
         stale = {**edit, "expected_digest": "0" * 64}
         assert await both.refused("edit_source", source=source["id"], **stale) == "changed"
         assert await both.refused("sync_source", source=source["id"]) == "not_on"

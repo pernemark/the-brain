@@ -37,15 +37,31 @@ from brain.core.secret_binding_policy import (
     MAX_BOUND_NAMES,
     Binding,
     config_digest,
+    is_current,
     platform_secret_names,
 )
 from brain.core.secret_names_policy import is_secret_name
 from brain.core.source_secret_names_policy import is_foreign
 
-__all__ = ["Binding", "Bound", "bind", "bound_at", "get", "list_all", "unbind", "using"]
+__all__ = [
+    "Binding",
+    "Bound",
+    "approved_at",
+    "bind",
+    "bound_at",
+    "get",
+    "get_bound",
+    "list_all",
+    "list_bound",
+    "unbind",
+    "using",
+]
 
 _SELECT = "SELECT config_digest, secret_names FROM source_secret_bindings WHERE source_id = %s"
-_SELECT_ALL = "SELECT source_id, config_digest, secret_names FROM source_secret_bindings"
+_SELECT_BOUND = (
+    "SELECT source_id, config_digest, secret_names, bound_at FROM source_secret_bindings "
+    "WHERE %(id)s::uuid IS NULL OR source_id = %(id)s::uuid"
+)
 _SELECT_USING = (
     "SELECT source_id, config_digest, secret_names, bound_at FROM source_secret_bindings "
     "WHERE secret_names && %s::text[]"
@@ -85,15 +101,6 @@ async def bound_at(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> datet
     return None if row is None else row[0]
 
 
-async def list_all(conn: psycopg.AsyncConnection[Any]) -> dict[UUID, Binding]:
-    """Every stored binding (current or not) by source id, in one query."""
-    cursor = await conn.execute(_SELECT_ALL)
-    return {
-        row[0]: Binding(row[0], frozenset(str(name) for name in row[2]), str(row[1]))
-        for row in await cursor.fetchall()
-    }
-
-
 @dataclass(frozen=True, repr=False)
 class Bound:
     """A binding, and when the operator made it."""
@@ -105,13 +112,42 @@ class Bound:
         return f"<Bound {self.binding}>"
 
 
+def _bound(row: tuple[Any, ...]) -> Bound:
+    source_id, digest, names, moment = row
+    return Bound(Binding(source_id, frozenset(str(name) for name in names), str(digest)), moment)
+
+
+async def get_bound(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> Bound | None:
+    """The source's binding as stored (current or not) with its time, or None."""
+    cursor = await conn.execute(_SELECT_BOUND, {"id": source_id})
+    row = await cursor.fetchone()
+    return None if row is None else _bound(row)
+
+
+async def list_bound(conn: psycopg.AsyncConnection[Any]) -> dict[UUID, Bound]:
+    """Every stored binding (current or not) with its time by source id, in one query."""
+    cursor = await conn.execute(_SELECT_BOUND, {"id": None})
+    return {row[0]: _bound(row) for row in await cursor.fetchall()}
+
+
+async def list_all(conn: psycopg.AsyncConnection[Any]) -> dict[UUID, Binding]:
+    """Every stored binding (current or not) by source id, in one query."""
+    return {source_id: bound.binding for source_id, bound in (await list_bound(conn)).items()}
+
+
+def approved_at(bound: Bound | None, digest: str | None) -> datetime | None:
+    """When the settings with this ``config_digest`` were approved. A binding for other settings is
+    no approval of them. Without a digest, for settings that cannot be read, a binding counts as it
+    is (``docs/work/M13-40.md`` decision 1)."""
+    if bound is None or (digest is not None and not is_current(bound.binding, digest)):
+        return None
+    return bound.bound_at
+
+
 async def using(conn: psycopg.AsyncConnection[Any], names: Collection[str]) -> list[Bound]:
     """Every stored binding (current or not) that has one of the ``names``, in one query."""
     cursor = await conn.execute(_SELECT_USING, (list(names),))
-    return [
-        Bound(Binding(row[0], frozenset(str(name) for name in row[2]), str(row[1])), row[3])
-        for row in await cursor.fetchall()
-    ]
+    return [_bound(row) for row in await cursor.fetchall()]
 
 
 def _checked_names(names: object, source_id: UUID, settings_named: str | None) -> list[str]:

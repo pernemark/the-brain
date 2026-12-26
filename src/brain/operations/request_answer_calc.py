@@ -55,6 +55,7 @@ class LineSource:
     enabled: bool
     removed_at: datetime | None
     has_run: bool
+    updated_at: datetime
 
     def __repr__(self) -> str:
         return f"<LineSource {self.id}>"
@@ -71,13 +72,15 @@ class LineSource:
 @dataclass(frozen=True, repr=False)
 class Found:
     """One request as a snapshot has it. ``facts`` and ``binding`` are those of its source while it
-    waits; ``facts`` is None then when the settings cannot be read."""
+    waits; ``facts`` is None then when the settings cannot be read. ``source_state`` is there in
+    both cases."""
 
     request: Request
     source: LineSource | None
     asker_off: bool
     facts: SourceFacts | None = None
     binding: Binding | None = None
+    source_state: str | None = None
 
     def __repr__(self) -> str:
         return f"<Found {self.request.number}>"
@@ -221,6 +224,7 @@ def detail_json(found: Found, now: datetime, directory: Directory) -> dict[str, 
         **line_json(request, found.source),
         "steps": request.steps,
         "settings_digest": request.settings_digest,
+        "source_state": found.source_state,
         "confirmable": reason is None,
         "why_not": reason,
         "asker_off": found.asker_off,

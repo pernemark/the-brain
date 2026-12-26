@@ -15,7 +15,7 @@ import pytest
 from brain.operations import console_page
 from brain.worker import console
 from tests.console.stub import HEADERS
-from tests.worker.console_process import API, ENTERED, TYPE, Site, started, until
+from tests.worker.console_process import API, ENTERED, TYPE, Site, started, stated, until
 
 UNAUTHORIZED = {"detail": "invalid_credentials"}
 IDENTITY = "brain.operations.operator_identity"
@@ -127,7 +127,7 @@ def test_it_leases_no_job_and_queues_what_it_is_asked_to(site: Site) -> None:
     site.identity()
     with started(site) as process:
         source = process.add({})
-        body = {"expected_digest": source["settings_digest"]}
+        body = stated(source)
         assert process.send("POST", f"{API}/{source['id']}/enable", body).status_code == 200
         assert process.send("POST", f"{API}/{source['id']}/sync", {}).status_code == 202
         assert process.send("GET", "/metrics").text.startswith("# HELP brain_")

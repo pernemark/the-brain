@@ -222,7 +222,8 @@ async def test_a_source_may_reference_its_own_entered_credential(desk: Desk) -> 
     assert (await desk.ok("check", desk.file("wiki", config)))["references"][0]["name"] == own
     updated = await desk.ok("update", "wiki", desk.file("wiki", config))
     assert updated["source_id"] == added["source_id"]
-    await desk.ok("bind", "wiki", "--digest", updated["digest"], "--secret", own)
+    state = ("--source-state", (await desk.ok("show", "wiki"))["source_state"])
+    await desk.ok("bind", "wiki", "--digest", updated["digest"], "--secret", own, *state)
     await desk.ok("enable", "wiki")
     other = {"credential_ref": source_secret_name(uuid4(), "token")}
     assert "`ui.`" in await desk.refused("update", "wiki", desk.file("wiki", other))
@@ -332,7 +333,9 @@ async def test_bind_refuses(desk: Desk) -> None:
     await desk.ok("bind", "wiki", "--digest", digest, "--secret", "site_key")
 
     async def refused(*names: str, stated: str = digest) -> str:
-        return await desk.refused("bind", "wiki", "--digest", stated, *bound(*names))
+        state = (await desk.ok("show", "wiki"))["source_state"]
+        given = ("--digest", stated, "--source-state", state)
+        return await desk.refused("bind", "wiki", *given, *bound(*names))
 
     assert "not referenced" in await refused("other_token")
     assert "1 to 64" in await refused()
@@ -407,6 +410,7 @@ async def test_the_functions_take_an_id_and_join_the_callers_transaction(desk: D
                 source_id,
                 ["wiki_token"],
                 expected_digest=digest,
+                expected_state=None,
                 settings=settings,
                 person=True,
             )
